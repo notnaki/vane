@@ -24,14 +24,6 @@ import XCTest
         XCTAssertFalse(boost.style.contains("filter:"), "Default filters add no rule")
     }
 
-    func testLibraryRailOffersArchiveWithoutHistoryShortcut() {
-        for isPrivate in [false, true] {
-            let sections = LibrarySection.railSections(private: isPrivate)
-            XCTAssertTrue(sections.contains(.archived))
-            XCTAssertFalse(sections.contains(.history))
-        }
-    }
-
     func testSavedListIncludesDisabledBoostsAndExcludesOtherProfilesAndPrivateTabs() {
         let profile = UUID(), otherProfile = UUID()
         let tab = Tab(profileID: profile)

@@ -2,8 +2,8 @@ import Foundation
 
 /// The look every page Vane draws itself shares — error, https-only, view source, sign-in
 /// return — so the rare ones don't fall back to an unstyled text blob.
-enum PageStyle {
-    static let css = """
+package enum PageStyle {
+    package static let css = """
     :root {
       color-scheme: light dark;
       --bg: #ffffff; --fg: #1c1c1e; --dim: #6b6b70;
@@ -64,118 +64,7 @@ enum PageStyle {
         }
     }
 
-    /// Plain language for the failure, in the words a person would use to describe it.
-    /// Split out from `html` so it can be asserted without rendering anything.
-    static func summary(for error: Error) -> (title: String, detail: String) {
-        let e = error as NSError
-        guard e.domain == NSURLErrorDomain else {
-            return ("This page didn’t load", e.localizedDescription)
-        }
-        switch e.code {
-        case NSURLErrorNotConnectedToInternet:
-            return ("You’re offline", "This Mac isn’t connected to the internet. Check Wi-Fi and try again.")
-        case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
-            return ("Can’t find that server", "No computer answers to that name. The address may be misspelled, or the site may no longer exist.")
-        case NSURLErrorCannotConnectToHost:
-            return ("Connection refused", "The server is reachable but turned the connection away. It may be down, or nothing may be listening on that port.")
-        case NSURLErrorTimedOut:
-            return ("The server took too long", "It never answered. It may be overloaded, or something on the network may be dropping the connection.")
-        case NSURLErrorNetworkConnectionLost:
-            return ("The connection dropped", "The network went away mid-request.")
-        case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate,
-             NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasUnknownRoot,
-             NSURLErrorServerCertificateNotYetValid, NSURLErrorClientCertificateRejected,
-             NSURLErrorClientCertificateRequired:
-            return ("The secure connection failed", "Vane couldn’t verify this site’s identity, so it stopped rather than send your data to it. This is either a broken certificate or someone in the way.")
-        case NSURLErrorUnsupportedURL:
-            return ("Vane can’t open that address", "Nothing here knows how to handle this kind of link.")
-        case NSURLErrorHTTPTooManyRedirects:
-            return ("The site keeps redirecting", "It sent Vane in a loop and never arrived at a page.")
-        case NSURLErrorBadServerResponse:
-            return ("The server answered with nonsense", "What came back wasn’t a response Vane could read.")
-        case NSURLErrorFileDoesNotExist, NSURLErrorResourceUnavailable:
-            return ("That file isn’t there", "The address points at something that doesn’t exist.")
-        case NSURLErrorInternationalRoamingOff, NSURLErrorDataNotAllowed:
-            return ("The network refused the request", "This connection isn’t allowed to reach that address.")
-        default:
-            return ("This page didn’t load", e.localizedDescription)
-        }
-    }
-
-    static func html(for error: Error, url: URL?) -> String {
-        let (title, detail) = summary(for: error)
-        let e = error as NSError
-        let shown = url?.absoluteString ?? ""
-        let code = "\(e.domain) \(e.code)"
-        return """
-        <!doctype html>
-        <html><head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>\(escape(title))</title>
-        <style>
-        \(PageStyle.css)
-          .code { margin-top: 1.75rem; font-size: 11px; color: var(--dim);
-                  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-        </style>
-        </head><body><main>
-          <h1>\(escape(title))</h1>
-          <p>\(escape(detail))</p>
-          \(shown.isEmpty ? "" : "<code class=\"url\">\(escape(shown))</code>")
-          <button onclick="location.reload()">Try Again</button>
-          <div class="code">\(escape(code))</div>
-        </main></body></html>
-        """
-    }
-
-    /// Enough escaping for text dropped into element content. The inputs are a url and a
-    /// system error string, never markup.
-    private static func escape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;")
-         .replacingOccurrences(of: "<", with: "&lt;")
-         .replacingOccurrences(of: ">", with: "&gt;")
-         .replacingOccurrences(of: "\"", with: "&quot;")
-    }
-
-    // MARK: - check
-
-    static func check() -> [(String, Bool)] {
-        func err(_ code: Int, _ domain: String = NSURLErrorDomain) -> NSError {
-            NSError(domain: domain, code: code, userInfo: [NSLocalizedDescriptionKey: "raw description"])
-        }
-        let offline = summary(for: err(NSURLErrorNotConnectedToInternet))
-        let dns = summary(for: err(NSURLErrorCannotFindHost))
-        let refused = summary(for: err(NSURLErrorCannotConnectToHost))
-        let tls = summary(for: err(NSURLErrorServerCertificateUntrusted))
-        let timeout = summary(for: err(NSURLErrorTimedOut))
-        let page = html(for: err(NSURLErrorCannotFindHost),
-                        url: URL(string: "https://no-such-host.example/a&b"))
-        return [
-            ("cancelled (-999) is not shown", shouldShow(err(NSURLErrorCancelled)) == false),
-            ("a real failure is shown", shouldShow(err(NSURLErrorCannotFindHost))),
-            ("download-shaped frame interruption is not shown",
-             shouldShow(err(102, "WebKitErrorDomain")) == false),
-            ("no internet says offline", offline.title == "You’re offline"),
-            ("host not found says can’t find the server", dns.title == "Can’t find that server"),
-            ("dns lookup failure maps to the same message as host not found",
-             summary(for: err(NSURLErrorDNSLookupFailed)).title == dns.title),
-            ("connection refused says refused", refused.title == "Connection refused"),
-            ("every tls code lands on the secure-connection message",
-             [NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate,
-              NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasUnknownRoot,
-              NSURLErrorServerCertificateNotYetValid]
-                .allSatisfy { summary(for: err($0)).title == tls.title }),
-            ("timeout says the server took too long", timeout.title == "The server took too long"),
-            ("distinct codes get distinct messages",
-             Set([offline, dns, refused, tls, timeout].map(\.title)).count == 5),
-            ("an unmapped code falls back to the system description",
-             summary(for: err(-1234)).detail == "raw description"),
-            ("a non-url-domain error still gets a page",
-             summary(for: err(7, "SomeOtherDomain")).detail == "raw description"),
-            ("the page names the failing url", page.contains("no-such-host.example")),
-            ("the url is html-escaped", page.contains("a&amp;b") && !page.contains("a&b")),
-            ("the page offers a reload", page.contains("location.reload()")),
-            ("the page adapts to dark mode", page.contains("prefers-color-scheme: dark")),
-        ]
-    }
+    /// The page itself (wording, markup and the offline Snake game) is VaneTools'
+    /// `ErrorPageContent`, reached through `ToolsHooks` once per failed load, never per frame.
+    static func html(for error: Error, url: URL?) -> String { ToolsHooks.errorPageHTML(error, url) }
 }

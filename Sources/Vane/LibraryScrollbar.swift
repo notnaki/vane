@@ -3,7 +3,9 @@ import SwiftUI
 
 /// Scroll geometry and drag mapping share the same inset, clamping, and minimum thumb.
 struct LibraryScrollbarMetrics: Equatable {
-    static let railWidth: CGFloat = 18
+    /// The list's own inset beside its rows (`Look.inset`): the rail takes hover and clicks
+    /// only there, never over a row. The thumb is drawn over the edge without hit testing.
+    static let railWidth: CGFloat = 8
     var viewport: CGFloat = 0
     var content: CGFloat = 0
     var offset: CGFloat = 0
@@ -37,6 +39,8 @@ struct LibraryScrollView<Content: View>: View {
     @State private var interaction = LibraryScrollbarInteraction()
     @State private var dragOrigin: CGFloat?
     @State private var bridge = LibraryScrollbarBridge()
+    @State private var scrolled = false
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
 
@@ -47,7 +51,9 @@ struct LibraryScrollView<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            content.padding(.trailing, LibraryScrollbarMetrics.railWidth)
+            // No strip reserved for the rail: rows run to the search bar's trailing edge,
+            // as Arc's do, and the thumb floats in the list's own inset over them.
+            content
                 .background(LibraryScrollAnchor(bridge: bridge))
         }
         .scrollIndicators(.never)
@@ -67,6 +73,19 @@ struct LibraryScrollView<Content: View>: View {
             } else if old.scrolls && old.offset != new.offset {
                 interaction.pulse(at: now)
             }
+        }
+        // The sidebar's cutoff line: once rows pass under the search bar, a hairline
+        // marks where they go, as Arc's Library does.
+        .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.minY > 0.5 } action: { _, value in
+            scrolled = value
+        }
+        .overlay(alignment: .top) {
+            Rectangle().fill(Look.hairline)
+                .frame(height: 1 / max(1, displayScale))
+                .opacity(scrolled ? 1 : 0)
+                .animation(animation, value: scrolled)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .onScrollPhaseChange { _, phase in
             guard metrics.scrolls else { return }
@@ -107,7 +126,9 @@ struct LibraryScrollView<Content: View>: View {
                 .animation(animation, value: interaction.width)
                 .opacity(interaction.visible ? 0.65 : 0)
                 .animation(animation, value: interaction.visible)
-                .padding(.trailing, 3)
+                // Centred in the rail at every width, so the thumb never draws past the
+                // part of the rail that takes the pointer.
+                .padding(.trailing, (LibraryScrollbarMetrics.railWidth - interaction.width) / 2)
                 .offset(y: metrics.top)
                 .allowsHitTesting(false)
         }

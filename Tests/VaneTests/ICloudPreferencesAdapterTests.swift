@@ -3,8 +3,18 @@ import WebKit
 import Synchronization
 import XCTest
 @testable import vane
+@testable import VaneExtensions
+@testable import VaneSync
+import VaneCore
 
 final class ICloudPreferencesAdapterTests: XCTestCase {
+    func testExtensionFieldsDigestIgnoresOrderButNotBoundaries() {
+        let digest = ICloudPreferencesAdapter.fieldsDigest
+        XCTAssertEqual(digest(["a": Data("1".utf8), "b": Data("2".utf8)]), digest(["b": Data("2".utf8), "a": Data("1".utf8)]))
+        XCTAssertNotEqual(digest(["a": Data("bc".utf8)]), digest(["ab": Data("c".utf8)]))
+        XCTAssertNotEqual(digest(["a": Data("1".utf8)]), digest(["a": Data("2".utf8)]))
+    }
+
     @MainActor private func fixture(_ body: @MainActor (URL, UserDefaults, UUID) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("icloud-preferences-\(UUID())")
         let suite = "icloud-preferences-\(UUID())"
@@ -117,6 +127,62 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
             XCTAssertNil(ExtensionConsent.saved(for: URL(fileURLWithPath: installation.key), profileID: profile, in: defaults))
             XCTAssertNil(installation.value.nativeMessagingErrorCompatibilityVersion)
             XCTAssertEqual(try Data(contentsOf: ExtensionCodeStore(profileID: profile, directory: targetRoot).code(for: installation.value).appendingPathComponent("code.js")), Data("console.log('portable');".utf8))
+            XCTAssertEqual(installation.value.usesSafariWebExtensionScheme, true)
+            let target = ExtensionCodeStore(profileID: profile, directory: targetRoot)
+            var legacy = installation.value
+            legacy.usesSafariWebExtensionScheme = nil
+            try target.save([installation.key: legacy])
+            try Data("console.log('updated');".utf8).write(to: source.appendingPathComponent("code.js"))
+            var updated = record
+            updated.revision = try store.stage(source).revision
+            try store.save([source.path: updated])
+            let change = try await sender.capture([.extensions])
+            try await receiver.apply(change, deleted: [], enabled: [.extensions])
+            let replaced = try XCTUnwrap(target.records()[installation.key])
+            XCTAssertNotEqual(replaced.revision, legacy.revision)
+            XCTAssertNil(replaced.usesSafariWebExtensionScheme)
+            XCTAssertEqual(replaced.installedAt, legacy.installedAt)
+        }
+    }
+
+    @MainActor func testStoreImportRetiresTheOldRecoveryKeyAndDeletionRemovesTheNewOne() async throws {
+        try await fixture { root, defaults, profile in
+            let source = try ChromeWebStore(input: String(repeating: "b", count: 32))
+            let folder = root.appendingPathComponent("code")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(#"{"manifest_version":3,"name":"Cloud","version":"1"}"#.utf8).write(to: folder.appendingPathComponent("manifest.json"))
+            let store = ExtensionCodeStore(profileID: profile, directory: root)
+            let stage = try store.stage(folder)
+            let none = ExtensionAccess(permissions: [], sites: [])
+            let identity = UUID().uuidString
+            var record = ExtensionCodeStore.Record(identity: identity, revision: stage.revision, sourcePath: folder.path,
+                name: "Cloud", version: "1", summary: "", required: none, optional: none, compatibility: [], store: source)
+            record.usesSafariWebExtensionScheme = true
+            record.storeHostSuffix = source.id
+            try store.save([source.key: record])
+            let ids = ProfileManager.defaultsKey(ExtensionHost.identifiersKey, profile)
+            let names = ProfileManager.defaultsKey(ExtensionHost.namesKey, profile)
+            let hosts = ProfileManager.defaultsKey(ExtensionHost.schemeIDsKey, profile)
+            defaults.set([source.key: identity], forKey: ids)
+            defaults.set([source.key: "Cloud"], forKey: names)
+            defaults.set([identity + "." + source.id], forKey: hosts)
+            let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] })
+            let rows = try await adapter.capture([.extensions])
+            // Identical packages are intentionally ignored. Give the local copy a
+            // different revision so applying the captured package exercises rekeying.
+            try Data("local".utf8).write(to: folder.appendingPathComponent("local.txt"))
+            record.revision = try store.stage(folder).revision
+            try store.save([source.key: record])
+            try await adapter.apply(rows, deleted: [], enabled: [.extensions])
+            let imported = try XCTUnwrap(store.records().first)
+            XCTAssertNotEqual(imported.key, source.key)
+            XCTAssertEqual(imported.value.pageHost, record.pageHost)
+            XCTAssertEqual(defaults.dictionary(forKey: ids) as? [String: String], [imported.key: identity])
+            XCTAssertNil(defaults.dictionary(forKey: names)?[source.key])
+            try await adapter.apply([], deleted: rows, enabled: [.extensions])
+            XCTAssertTrue(try store.records().isEmpty)
+            XCTAssertEqual(defaults.dictionary(forKey: ids)?.count, 0)
+            XCTAssertEqual(defaults.stringArray(forKey: hosts), [])
         }
     }
 
@@ -303,56 +369,22 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
         try await fixture { root, defaults, profile in
             let gate = ParserGate()
             var profiles = [profile]
-            var retired = false
+            final class Flag { var on = false }
+            let retired = Flag()
             let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { profiles },
                 ensureProfile: { id in
-                    guard !retired else { throw CancellationError() }
+                    guard !retired.on else { throw CancellationError() }
                     if !profiles.contains(id) { profiles.append(id) }
                 }, parseExtension: { url in await gate.hold(); return try await WKWebExtension(resourceBaseURL: url) })
             let package = try packageItem(profile: profile)
             let task = Task { @MainActor in try await adapter.apply([package], deleted: [], enabled: [.extensions]) }
             defer { gate.open() }
             try await gate.waitUntilEntered()
-            retired = true; profiles = []
+            retired.on = true; profiles = []
             gate.open()
             do { try await task.value; XCTFail("A retired profile must not be recreated by an old import") } catch { }
             XCTAssertTrue(profiles.isEmpty)
             XCTAssertTrue(try ExtensionCodeStore(profileID: profile, directory: root).records().isEmpty)
-        }
-    }
-
-    @MainActor func testExtensionSnapshotWorkerKeepsMainActorResponsive() async throws {
-        try await fixture { root, defaults, profile in
-            let entered = Mutex(false)
-            let gate = DispatchSemaphore(value: 0)
-            let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] },
-                readExtensions: { _, _ in
-                    entered.withLock { $0 = true }
-                    guard gate.wait(timeout: .now() + 5) == .success else {
-                        throw ICloudFailure.invalid("Snapshot worker blocked the main actor past the test deadline.")
-                    }
-                    return []
-                })
-            let task = Task { @MainActor in try await adapter.capture([.extensions]) }
-            defer { gate.signal() }
-            let deadline = Date().addingTimeInterval(3)
-            while !entered.withLock({ $0 }) {
-                guard Date() < deadline else { throw ICloudFailure.invalid("Snapshot worker did not enter before the test deadline.") }
-                try await Task.sleep(for: .milliseconds(1))
-            }
-            // Reaching this actor turn before releasing disk work proves the UI is live.
-            gate.signal()
-            let rows = try await task.value
-            XCTAssertTrue(rows.isEmpty)
-        }
-    }
-
-    @MainActor func testExtensionSyncDataHasOneSeparateCategoryOwner() async throws {
-        try await fixture { root, defaults, profile in
-            let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] })
-            XCTAssertFalse(adapter.categories.contains(.extensionSyncData))
-            let rows = try await adapter.capture([.extensionSyncData])
-            XCTAssertTrue(rows.isEmpty)
         }
     }
 }

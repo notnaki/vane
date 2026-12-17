@@ -24,7 +24,7 @@ enum ReadingQueueSearch {
 }
 
 struct ReadingQueueHost: View {
-    @ObservedObject var origin: TabStore
+    let origin: TabStore
     var body: some View {
         if origin.isPrivate { Text("Offline saving is unavailable in private browsing.").padding() }
         else { ReadingQueuePane(origin: origin) }
@@ -34,8 +34,8 @@ struct ReadingQueueHost: View {
 struct ReadingQueuePane: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @StateObject private var collection = ReadingQueueCollection()
-    @ObservedObject var origin: TabStore
-    @ObservedObject private var library = Library.shared
+    let origin: TabStore
+    @Bindable private var library = Library.shared
     @StateObject private var preparation = Feel07ArticlePreparation()
     @ObservedObject private var batterySaver = BatterySaver.shared
     @State private var hoveredArticle: ReadingQueueIdentity?
@@ -64,7 +64,7 @@ struct ReadingQueuePane: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: Look.inset) {
-            LibraryHead(section: .readingQueue, filtering: filter != .all, query: $library.query) {
+            LibraryHead(store: origin, section: .readingQueue, filtering: filter != .all, query: $library.query) {
                 Picker("Show", selection: $filter) { ForEach(ReadingQueueFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                     .pickerStyle(.menu)
             } actions: { Button("Retry / Refresh") { collection.reload(); message = nil } }
@@ -138,7 +138,7 @@ struct ReadingQueuePane: View {
     private func openSaved(_ item: ReadingQueueItem) {
         guard !origin.isPrivate, item.article.hasOfflineContent != false,
               let repository = collection.repository(for: item.profileID) else { return }
-        SavedReaderWindow.show(articleID: item.article.id, repository: repository, origin: origin, preparation: preparation)
+        ReaderHooks.showSavedCopy(item.article.id, repository, origin, preparation)
     }
     private func row(_ item: ReadingQueueItem) -> some View {
         let article = item.article
@@ -153,7 +153,7 @@ struct ReadingQueuePane: View {
                 guard !origin.isPrivate, collection.repository(for: item.profileID) != nil else { return }
                 if article.hasOfflineContent == false {
                     if article.hasQueueMetadata != false, let url = ReadingArticleCodec.webURL(article.sourceURL) {
-                        SavedReaderLivePage.open(url, profileID: item.profileID); Library.close(origin)
+                        Library.leadClose(origin); SavedReaderLivePage.open(url, profileID: item.profileID); Library.close(origin)
                     }
                 } else { openSaved(item) }
             } label: {
@@ -188,7 +188,7 @@ struct ReadingQueuePane: View {
             .disabled(article.hasQueueMetadata == false)
         Button("Open Live Page") {
             guard !origin.isPrivate, article.hasQueueMetadata != false, collection.repository(for: item.profileID) != nil, let url = ReadingArticleCodec.webURL(article.sourceURL) else { return }
-            SavedReaderLivePage.open(url, profileID: item.profileID); Library.close(origin)
+            Library.leadClose(origin); SavedReaderLivePage.open(url, profileID: item.profileID); Library.close(origin)
         }
         .disabled(article.hasQueueMetadata == false)
         if article.hasOfflineContent != false {
@@ -196,5 +196,19 @@ struct ReadingQueuePane: View {
         }
         Divider()
         Button("Remove", role: .destructive) { perform { try await ownedRepository(item.profileID).remove(article.id) } }
+    }
+}
+
+@MainActor package enum SavedReaderLivePage {
+    @discardableResult package static func open(_ url: URL, profileID: UUID) -> TabStore? {
+        guard profileID != Profile.incognito.id,
+              let profile = ProfileManager.shared.profiles.first(where: { $0.id == profileID }) else { return nil }
+        if ReadingArticleCodec.webURL(url.absoluteString) != nil {
+            let store = Windows.switchTo(profile: profile)
+            store.newTab(url); store.window?.makeKeyAndOrderFront(nil)
+            return store
+        }
+        if url.scheme?.lowercased() == "mailto" { NSWorkspace.shared.open(url) }
+        return nil
     }
 }

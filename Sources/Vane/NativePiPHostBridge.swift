@@ -12,7 +12,7 @@ import WebKit
     private static var owners: [ObjectIdentifier: Owner] = [:]
     private static var installed = false
     private static var entryInstalled = false
-    private final class Source {
+    fileprivate final class Source {
         weak var tab: Tab?
         weak var web: WKWebView?
         init(tab: Tab, web: WKWebView) { self.tab = tab; self.web = web }
@@ -22,7 +22,7 @@ import WebKit
     private typealias Present = @convention(c) (AnyObject, Selector, NSViewController) -> Void
 
     @MainActor final class DirectCapture {
-        weak var web: WKWebView?
+        fileprivate let sources: [UUID: Source]
         let parent: NSView
         let video: NSView
         let originalFrame: NSRect
@@ -30,15 +30,15 @@ import WebKit
         let sourceFrame: NSRect
         let session: Session
         fileprivate var ready = false
-        init(web: WKWebView, parent: NSView, video: NSView, frame: NSRect, sourceFrame: NSRect, session: Session) {
-            self.web = web; self.parent = parent; self.video = video
+        fileprivate init(sources: [UUID: Source], parent: NSView, video: NSView, frame: NSRect, sourceFrame: NSRect, session: Session) {
+            self.sources = sources; self.parent = parent; self.video = video
             self.originalFrame = video.frame; self.frame = frame; self.sourceFrame = sourceFrame; self.session = session
         }
     }
 
     static func register(tab: Tab, web: WKWebView) {
         sources = sources.filter { $0.value.tab != nil && $0.value.web != nil }
-        if captures[tab.id]?.web !== web { cancel(for: tab.id) }
+        if captures[tab.id]?.sources[tab.id]?.web !== web { cancel(for: tab.id) }
         sources[tab.id] = Source(tab: tab, web: web)
         installEntry()
     }
@@ -49,13 +49,15 @@ import WebKit
     }
 
     static func cancel(for id: UUID) {
-        captures.removeValue(forKey: id)?.session.endPresentation()
+        guard let capture = captures[id] else { return }
+        captures = captures.filter { $0.value !== capture }
+        capture.session.endPresentation()
     }
 
     static func claim(for tab: Tab) -> DirectCapture? {
         guard let capture = captures[tab.id], capture.ready else { return nil }
-        captures[tab.id] = nil
-        guard capture.web === tab.existingWeb, tab.pictureInPicture else {
+        captures = captures.filter { $0.value !== capture }
+        guard capture.sources[tab.id]?.web === tab.existingWeb, tab.pictureInPicture else {
             capture.session.endPresentation()
             return nil
         }
@@ -97,8 +99,6 @@ import WebKit
               method_getImplementation(resize) != method_getImplementation(baseResize),
               let boundsChanged = class_getInstanceMethod(type(of: delegate), NSSelectorFromString("boundsDidChangeForVideoViewContainer:")),
               signature(boundsChanged) == "v24@0:8@16" else { return false }
-        // Visible split views can share a window. Only consume a presentation whose
-        // inline rectangle identifies one registered source; ambiguous hosts stay native.
         // WebKit passes rootViewToWindow's rectangle unchanged to this container.
         // Its frame is already in window coordinates, even under a flipped host.
         let rect = video.frame
@@ -106,8 +106,15 @@ import WebKit
             guard let tab = $0.tab, let web = $0.web, tab.existingWeb === web, web.window === window else { return false }
             return web.convert(web.bounds, to: nil).contains(NSPoint(x: rect.midX, y: rect.midY))
         }
-        guard candidates.count == 1, let source = candidates.first, let tab = source.tab, let web = source.web,
-              captures[tab.id] == nil else { return false }
+        // The card keeps every page it has shown, hidden, under the same rectangle, and
+        // WebKit names no page here. Hold the host for each candidate; the presenting
+        // page's own mode event claims it, so a hidden neighbour never shows the native shell.
+        // A tab already hosting a PiP is not the one presenting a new video, and holding for
+        // it would let its own return (tab swap) cancel this entry; it only counts when alone.
+        let fresh = candidates.filter { $0.tab.map { !PiPMinimizeControls.isAttached($0.id) } ?? false }
+        let holders = Dictionary((fresh.isEmpty ? candidates : fresh).compactMap { source in source.tab.map { ($0.id, source) } },
+                                uniquingKeysWith: { first, _ in first })
+        guard !holders.isEmpty, holders.keys.allSatisfy({ captures[$0] == nil }) else { return false }
         let sourceFrame = window.convertToScreen(rect)
         var frame = sourceFrame
         guard frame.width > 0, frame.height > 0,
@@ -125,14 +132,14 @@ import WebKit
         let session = Session(controller: controller, delegate: delegate, close: nil)
         owners = owners.filter { $0.value.session != nil }
         owners[ObjectIdentifier(controller)] = Owner(session)
-        let capture = DirectCapture(web: web, parent: parent, video: video, frame: frame, sourceFrame: sourceFrame, session: session)
-        captures[tab.id] = capture
-        Task { @MainActor [weak tab, weak web] in
+        let capture = DirectCapture(sources: holders, parent: parent, video: video, frame: frame, sourceFrame: sourceFrame, session: session)
+        for id in holders.keys { captures[id] = capture }
+        Task { @MainActor in
             // WebKit sets EnteringPIP after this intercepted call returns. Its normal
             // resize callback then acknowledges entry without presenting PIPAgent.
-            guard let tab, let web, tab.existingWeb === web, captures[tab.id] === capture,
-                  controller.value(forKey: "delegate") as? NSObject === delegate else {
-                if let tab, captures[tab.id] === capture { captures[tab.id] = nil }
+            let held = captures.values.contains { $0 === capture }
+            guard held, controller.value(forKey: "delegate") as? NSObject === delegate else {
+                captures = captures.filter { $0.value !== capture }
                 session.endPresentation()
                 return
             }
@@ -140,8 +147,8 @@ import WebKit
             controller.setValue(nil, forKey: "delegate")
             capture.ready = true
             try? await Task.sleep(for: .seconds(3))
-            if captures[tab.id] === capture {
-                captures[tab.id] = nil
+            if captures.values.contains(where: { $0 === capture }) {
+                captures = captures.filter { $0.value !== capture }
                 session.endPresentation()
             }
         }

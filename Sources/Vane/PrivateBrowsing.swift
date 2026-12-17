@@ -7,6 +7,10 @@ import Foundation
         DownloadLibrary.endPrivateSession()
         TidyTitles.forget(Profile.incognito.id)
         DeveloperMode.clearPrivateState()
-        WebsiteDataWindow.closePrivate()
+        ActAsChrome.endPrivateSession()
+        SettingsHooks.closePrivateWebsiteData()
+        Blocker.endPrivateSession()
+        _ = Favicons.forget(Profile.incognito.id)
+        Store.forget(Profile.incognito.id)   // in-memory history and bookmarks
     }
 }

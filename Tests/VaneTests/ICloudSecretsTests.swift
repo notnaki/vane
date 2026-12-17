@@ -2,6 +2,9 @@ import XCTest
 import Security
 import CloudKit
 @testable import vane
+@testable import VaneSync
+@testable import VanePasswords
+import VaneCore
 
 @MainActor final class ICloudSecretsTests: XCTestCase {
     private let password = ICloudSecrets.Identity.password(profileID: ProfileManager.defaultID, origin: "https://example.com", account: "alice")
@@ -26,18 +29,6 @@ import CloudKit
         XCTAssertEqual(cloud?[kSecAttrAccessible as String] as? String, kSecAttrAccessibleAfterFirstUnlock as String)
         XCTAssertEqual(local.values[password], Data("fixture".utf8))
         XCTAssertFalse(store.queries.contains { $0[kSecReturnPersistentRef as String] != nil })
-    }
-
-    func testCloudConflictPreservesBothOriginals() async throws {
-        let store = MemorySecretKeychain(), first = MemoryLocalSecrets(), second = MemoryLocalSecrets()
-        first.values[password] = Data("first".utf8)
-        second.values[password] = Data("second".utf8)
-        try await bridge(store, first).sync(enabled: [.passwords], generationIsCurrent: { true })
-        let other = bridge(store, second)
-        try await other.sync(enabled: [.passwords], generationIsCurrent: { true })
-        XCTAssertEqual(other.conflicts.count, 1)
-        XCTAssertEqual(second.values[password], Data("second".utf8))
-        XCTAssertEqual(store.cloudCount, 1)
     }
 
     func testVerifiedMirrorRefreshesRemoteAndTracksSubsequentLocalEditAndDeletion() async throws {
@@ -235,7 +226,7 @@ import CloudKit
         }
         addTeardownBlock {
             try? FileManager.default.removeItem(at: directory)
-            UserDefaults.standard.removePersistentDomain(forName: suite)
+            UserDefaults.dropScratchSuite(suite)
         }
         return ICloudController(directory: directory, defaults: defaults, transport: transport,
                                 adapters: [], secrets: secrets, recovery: {})

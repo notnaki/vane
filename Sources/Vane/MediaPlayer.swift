@@ -9,11 +9,11 @@ import WebKit
 /// Return to the tab and it goes away again, because the page's own player is right there.
 ///
 /// The split here is deliberate: `MediaTray` is the *rule* (which tab, if any, the tray is
-/// for) and is pure, so `selfcheck --pure` can drive it; `MediaState` is the live state the
+/// for) and is pure; `MediaState` is the live state the
 /// page reports; `MediaTrayView` only draws. The rule is the part that is easy to get wrong
 /// — two tabs playing, a muted tab, a tab closed while it was the one on the tray — and the
 /// part a screenshot cannot prove.
-enum MediaTray {
+package enum MediaTray {
     static let messageName = "vanemedia"
 
     // MARK: - The rule
@@ -74,7 +74,7 @@ enum MediaTray {
 
     /// The page's own idea of what is playing. Everything here is read out of the page and
     /// never written back into it.
-    struct Info: Equatable {
+    package struct Info: Equatable {
         var title = ""
         var artist = ""
         var playing = false
@@ -154,31 +154,57 @@ enum MediaTray {
     /// The three things the tray can ask the page to do. An enum, so the only strings that
     /// ever reach `evaluateJavaScript` are these three literals — nothing from the page and
     /// nothing from a title is ever evaluated.
-    enum Command: String { case playpause, next, prev, pause, pauseAll }
+    package enum Command: String { case playpause, next, prev, pause, pauseAll }
 
     /// How fast one frame is allowed to talk. A gate on the interval was wrong: a page
     /// legitimately reports three or four times in the same millisecond as it loads — one
     /// per `setActionHandler`, one for the metadata, one for `play` — and dropping those
     /// keeps the *first*, which is the empty one. A bucket passes the burst and still cuts a
     /// page posting in a loop down to `refill` a second.
-    struct Bucket {
-        static let burst = 12.0
-        static let refill = 8.0
+    package struct Bucket {
+        package static let burst = 12.0
+        package static let refill = 8.0
 
         var tokens = Bucket.burst
         var at: Date
+        package init(tokens: Double = Bucket.burst, at: Date) { self.tokens = tokens; self.at = at }
+
+        /// The tokens there would be at `now`, without spending one.
+        func level(at now: Date) -> Double {
+            min(Bucket.burst, tokens + max(0, now.timeIntervalSince(at)) * Bucket.refill)
+        }
 
         /// True if this message is allowed through.
-        mutating func take(_ now: Date) -> Bool {
-            tokens = min(Bucket.burst, tokens + max(0, now.timeIntervalSince(at)) * Bucket.refill)
+        package mutating func take(_ now: Date) -> Bool {
+            tokens = level(at: now)
             at = now
             guard tokens >= 1 else { return false }
             tokens -= 1
             return true
         }
+
+        /// The buckets still worth remembering at `now`. One that has refilled completely
+        /// admits exactly what a new one would, so forgetting it never lifts a limit — which
+        /// is what lets a page whose adverts have come and gone go on hearing new frames.
+        package static func pruned<Key: Hashable>(_ buckets: [Key: Bucket], at now: Date) -> [Key: Bucket] {
+            buckets.filter { $0.value.level(at: now) < Bucket.burst }
+        }
     }
 
-    static func command(_ c: Command) -> String {
+    /// How many origins one tab may keep a bucket for at once.
+    static let maxBuckets = 64
+
+    /// Whether a report from a document with no row yet may go on to the rate limit. One
+    /// that says nothing has nothing to add, and a goodbye has nothing to remove: every
+    /// advert frame says goodbye as it unloads, and admitting those would spend the tab's
+    /// buckets on documents that never showed anything.
+    package static func admitsNewSource(_ d: [String: Any]) -> Bool {
+        d["gone"] as? Bool != true
+            && (d["hasMedia"] as? Bool == true || d["playing"] as? Bool == true
+                || !(d["title"] as? String ?? "").isEmpty || !(d["artist"] as? String ?? "").isEmpty)
+    }
+
+    package static func command(_ c: Command) -> String {
         "window.__vaneMedia && window.__vaneMedia('\(c.rawValue)')"
     }
 
@@ -215,14 +241,26 @@ enum MediaTray {
       // A short sound nobody asked for is a notification, not a player: it is never the
       // element the tray is for, so it cannot start a card or make a paused one look
       // resumed. See `notificationLength`. No activation API, no rule.
-      var prompted = new WeakSet();
+      // A video that has never made a sound is decoration (a hero loop, a muted autoplaying
+      // ad), not a player: Arc shows no tray for it either. Once heard it stays one, so
+      // muting a video you are watching keeps its card. Not activation: a click lasts
+      // seconds, and a feed's muted video starting in that window is still an ad.
+      var prompted = new WeakSet(), heard = new WeakSet();
       function counts(el) {
-        return el.tagName !== 'AUDIO' || el.loop || el.duration >= \(Int(notificationLength)) || prompted.has(el);
+        if (el === pipMedia) { return true; }
+        if (el.tagName !== 'AUDIO') { return !el.muted || heard.has(el); }
+        return el.loop || el.duration >= \(Int(notificationLength)) || prompted.has(el);
+      }
+      function hear(ev) {
+        var el = ev.target;
+        if (el && el.tagName === 'VIDEO' && !el.muted && !el.paused) { heard.add(el); }
       }
       document.addEventListener('play', function (ev) {
         var ua = navigator.userActivation;
         if (!ua || ua.isActive) { prompted.add(ev.target); }
+        hear(ev);
       }, true);
+      document.addEventListener('volumechange', hear, true);
       function post(msg) {
         pending = msg;
         if (queued) { return; }
@@ -357,7 +395,7 @@ enum MediaTray {
       Object.defineProperty(window, '__vaneMedia', { value: drive });
       // Captured at the document, like the audio and PiP listeners, so a player built after
       // load is covered without re-injecting anything.
-      ['play', 'pause', 'ended', 'emptied', 'loadedmetadata'].forEach(function (e) {
+      ['play', 'pause', 'ended', 'emptied', 'loadedmetadata', 'volumechange'].forEach(function (e) {
         document.addEventListener(e, report, true);
       });
       window.addEventListener('pagehide', function () {
@@ -374,8 +412,8 @@ enum MediaTray {
 /// What the pages are saying, app-wide. One store rather than one per window: a tab belongs
 /// to exactly one window's strip, and the tray in that window is the only thing that reads
 /// its row.
-@MainActor final class MediaState: ObservableObject {
-    static let shared = MediaState()
+@MainActor package final class MediaState: ObservableObject {
+    package static let shared = MediaState()
 
     /// A document token distinguishes even same-origin sibling frames. The WKFrameInfo
     /// that delivered its latest report is also the destination for its controls.
@@ -444,12 +482,12 @@ enum MediaTray {
         }?.key
     }
 
-    func info(for id: UUID) -> MediaTray.Info? {
+    package func info(for id: UUID) -> MediaTray.Info? {
         guard let source = source(for: id) else { return nil }
         return reports[id]?[source]?.info
     }
 
-    func isPlaying(_ tab: Tab) -> Bool {
+    package func isPlaying(_ tab: Tab) -> Bool {
         info(for: tab.id)?.playing == true || TabAudio.isPlaying(tab)
     }
 
@@ -475,16 +513,19 @@ enum MediaTray {
         let o = frame.securityOrigin
         let source = Source(main: frame.isMainFrame,
                             origin: "\(o.protocol)://\(o.host):\(o.port)", token: token)
-        // Cheap empty-document rejection precedes admission. Text cleanup only happens
-        // after the trusted-origin bucket admits this message.
-        if d["gone"] as? Bool != true && d["hasMedia"] as? Bool != true && d["playing"] as? Bool != true
-            && (d["title"] as? String ?? "").isEmpty && (d["artist"] as? String ?? "").isEmpty
-            && reports[tab.id]?[source] == nil { return }
+        // Cheap empty-document and goodbye rejection precedes admission. Text cleanup only
+        // happens after the trusted-origin bucket admits this message.
+        if reports[tab.id]?[source] == nil && !MediaTray.admitsNewSource(d) { return }
         // Rate limits use WebKit's trusted origin, independent of the document token.
-        // Quiet reports and pagehide must not reset this bucket.
+        // Quiet reports and pagehide must not reset this bucket; only a bucket that has
+        // refilled completely, and so limits nothing, is forgotten to make room.
         let origin = Origin(main: frame.isMainFrame, address: source.origin)
-        if buckets[tab.id]?[origin] == nil && (buckets[tab.id]?.count ?? 0) >= 64 { return }
         let now = Date.now
+        if buckets[tab.id]?[origin] == nil, let existing = buckets[tab.id], existing.count >= MediaTray.maxBuckets {
+            let kept = MediaTray.Bucket.pruned(existing, at: now)
+            buckets[tab.id] = kept
+            if kept.count >= MediaTray.maxBuckets { return }
+        }
         var bucket = buckets[tab.id]?[origin] ?? MediaTray.Bucket(at: now)
         let allowed = bucket.take(now)
         buckets[tab.id, default: [:]][origin] = bucket
@@ -508,7 +549,7 @@ enum MediaTray {
         if d["hasMedia"] as? Bool != true && !i.playing && i.title.isEmpty && i.artist.isEmpty {
             rows[source] = nil
         } else {
-            if i.playing && rows[source]?.info.playing != true { dismissed.remove(tab.id) }
+            if i.playing && rows[source]?.info.playing != true, dismissed.contains(tab.id) { dismissed.remove(tab.id) }
             rows[source] = Report(info: i, frame: frame, at: now)
         }
         reports[tab.id] = rows.isEmpty ? nil : rows
@@ -517,7 +558,7 @@ enum MediaTray {
         }
     }
 
-    func forget(_ id: UUID) {
+    package func forget(_ id: UUID) {
         // Each published write notifies every observer, even when nothing was removed.
         if reports[id] != nil { reports[id] = nil }
         buckets[id] = nil
@@ -571,8 +612,13 @@ enum MediaTray {
     func returned(to tab: Tab) {
         let id = tab.id
         if !tab.pictureInPicture { releaseSelection(id); pipSources[id] = nil }
-        held.remove(id)
-        if minimized.remove(id) != nil { PictureInPicture.exitIfAuto(tab) }
+        // Runs on every tab selection. A published write notifies every tray and
+        // offscreen page even when nothing is removed; most tabs hold no media.
+        if held.contains(id) { held.remove(id) }
+        if minimized.contains(id) {
+            minimized.remove(id)
+            PictureInPicture.exitIfAuto(tab)
+        }
     }
 
     func dismiss(_ tab: Tab, then: (@MainActor (Bool) -> Void)? = nil) {
@@ -598,6 +644,7 @@ enum MediaTray {
     }
 
     func send(_ c: MediaTray.Command, to tab: Tab, then: (@MainActor (Bool) -> Void)? = nil) {
+        let wasHeld = held.contains(tab.id)
         if c == .playpause { held.insert(tab.id) }
         let source = source(for: tab.id)
         if let source { preferred[tab.id] = source }
@@ -612,6 +659,11 @@ enum MediaTray {
             if !ok {
                 // A removed frame must never send a later click to a main-frame decoy.
                 if let source { self.drop(source, of: tab.id) }
+                // Nothing was paused, so there is no paused card to keep up — unless a
+                // minimize has since taken the hold for its own card.
+                if c == .playpause, !wasHeld, !self.minimized.contains(tab.id), self.held.contains(tab.id) {
+                    self.held.remove(tab.id)
+                }
                 Toasts.show("Couldn’t control playback. Open the playing tab to try again.")
             }
             then?(ok)
@@ -624,7 +676,7 @@ enum MediaTray {
     }
 
     /// `send`'s failure cleanup, for a caller that holds the frame rather than the source.
-    func drop(_ frame: WKFrameInfo, of id: UUID) {
+    package func drop(_ frame: WKFrameInfo, of id: UUID) {
         if let source = reports[id]?.first(where: { $0.value.frame === frame })?.key { drop(source, of: id) }
     }
 }
@@ -862,227 +914,13 @@ private struct TrayHover: ViewModifier {
 
 // MARK: - check
 
-extension MediaTray {
-    /// The rule and the payload, proved offline: no window server, no WKWebView, no page.
-    nonisolated static func check() -> [(String, Bool)] {
-        var out: [(String, Bool)] = []
-        func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
-
-        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
-        let a = UUID(uuidString: "00000000-0000-0000-0000-0000000000AA")!
-        let b = UUID(uuidString: "00000000-0000-0000-0000-0000000000BB")!
-        let c = UUID(uuidString: "00000000-0000-0000-0000-0000000000CC")!
-        func row(_ id: UUID, _ playing: Bool, _ at: Double) -> Playing {
-            Playing(id: id, playing: playing, lastActive: t0.addingTimeInterval(at))
-        }
-
-        // MARK: which tab the tray is for
-        assert("no tabs, no tray", showing([], current: nil) == nil)
-        assert("a silent browser has no tray",
-               showing([row(a, false, 0), row(b, false, 1)], current: a) == nil)
-        assert("the tab you are looking at never gets a tray: its own player is right there",
-               showing([row(a, true, 1)], current: a) == nil)
-        assert("leaving a playing tab docks it",
-               showing([row(a, true, 1), row(b, false, 2)], current: b) == a)
-        assert("two playing tabs: the tray follows the one you were in most recently",
-               showing([row(a, true, 1), row(b, true, 5), row(c, false, 9)], current: c) == b)
-        assert("the current tab playing does not hide another tab's tray",
-               showing([row(a, true, 1), row(b, true, 5)], current: b) == a)
-        assert("the tray goes when the audio stops",
-               showing([row(a, false, 1), row(b, false, 2)], current: b) == nil)
-        assert("the tray goes when the tab is closed", showing([row(b, false, 2)], current: b) == nil)
-        assert("going back to the tab takes the tray away",
-               showing([row(a, true, 1), row(b, false, 2)], current: a) == nil)
-        // The mute state is drawn, not decided: a muted tab is still `playing`, which is
-        // the whole reason the rule asks `isPlaying` and not `isAudible`.
-        assert("a muted tab keeps its tray", showing([row(a, true, 1)], current: b) == a)
-        assert("the same input always picks the same tab",
-               showing([row(a, true, 3), row(b, true, 3)], current: c)
-                   == showing([row(b, true, 3), row(a, true, 3)], current: c))
-
-        // MARK: paused from the tray
-        assert("a tab paused from the tray keeps the tray, or pause would delete its button",
-               showing([row(a, false, 1)], current: b, held: [a]) == a)
-        assert("a held tab still loses the tray when you go back to it",
-               showing([row(a, false, 1)], current: a, held: [a]) == nil)
-        assert("a held tab that was closed takes no tray with it",
-               showing([row(b, false, 2)], current: b, held: [a]) == nil)
-        assert("held and playing are both candidates; the most recent tab still wins",
-               showing([row(a, false, 9), row(b, true, 1)], current: c, held: [a]) == a
-                   && showing([row(a, false, 1), row(b, true, 9)], current: c, held: [a]) == b)
-        assert("two windows can each hold their own tab",
-               showing([row(a, false, 9), row(b, false, 1)], current: c, held: [a, b]) == a)
-
-        // MARK: the page's payload
-        let full: [String: Any] = ["title": "Sonata", "artist": "Glenn Gould",
-                                   "playing": true, "next": true, "prev": false]
-        assert("a full payload parses", info(from: full)
-            == Info(title: "Sonata", artist: "Glenn Gould", playing: true, next: true, prev: false))
-        assert("title and artist are shown on one line",
-               info(from: full)?.line == "Sonata — Glenn Gould")
-        assert("a track with no artist is just the track",
-               Info(title: "Sonata", playing: true).line == "Sonata")
-        assert("a page with no metadata still reports whether it is playing",
-               info(from: ["playing": true])
-                   == Info(title: "", artist: "", playing: true, next: false, prev: false))
-        assert("no skip handlers means no skip buttons",
-               info(from: ["playing": true])?.next == false)
-        assert("a non-dictionary payload is ignored", info(from: "playing") == nil)
-        assert("a payload with no playing flag is ignored",
-               info(from: ["title": "Sonata"]) == nil)
-        assert("a payload whose playing flag is not a boolean is ignored",
-               info(from: ["playing": "yes"]) == nil)
-        assert("an empty payload is ignored", info(from: [String: Any]()) == nil)
-
-        // MARK: what a page is allowed to put on the tray
-        assert("an admitted title is capped before it reaches text layout",
-               info(from: ["playing": true, "title": String(repeating: "a", count: maxRawTextBytes)])?
-                   .title == String(repeating: "a", count: maxText))
-        assert("an oversized raw title is rejected before sanitization",
-               info(from: ["playing": true, "title": String(repeating: "a", count: maxRawTextBytes + 1)]) == nil)
-        assert("an oversized raw artist is rejected before sanitization",
-               info(from: ["playing": true, "artist": String(repeating: "a", count: maxRawTextBytes + 1)]) == nil)
-        assert("leading whitespace cannot bypass the raw title limit",
-               info(from: ["playing": true, "title": String(repeating: " ", count: maxRawTextBytes + 1) + "late"]) == nil)
-        assert("the raw title limit also bounds multibyte UTF-8 input",
-               info(from: ["playing": true, "title": String(repeating: "🙂", count: maxRawTextBytes / 2)]) == nil)
-        assert("newlines and tabs collapse: the tray is one line",
-               clean("Nocturne\n\tin\r\nE-flat") == "Nocturne in E-flat")
-        assert("control characters do not survive", clean("Son\u{0}ata") == "Son ata")
-        assert("a bidi override cannot paint a title as another site's",
-               clean("evil\u{202E}moc.knab") == "evil moc.knab")
-        assert("surrounding whitespace is trimmed", clean("   Sonata   ") == "Sonata")
-        assert("an all-control title comes out empty, not as spaces", clean("\u{0}\u{1}\n") == "")
-        assert("ordinary text is left exactly alone", clean("Sonata — Glenn Gould") == "Sonata — Glenn Gould")
-        assert("the artist is scrubbed too, not just the title",
-               info(from: ["playing": true, "artist": "Glenn\nGould"])?.artist == "Glenn Gould")
-
-        // MARK: how fast a page is allowed to talk
-        let t = Date(timeIntervalSince1970: 0)
-        var bucket = Bucket(at: t)
-        assert("a page's first report is always taken", bucket.take(t))
-        assert("a load's burst of reports all get through",
-               (0..<Int(Bucket.burst) - 1).allSatisfy { _ in bucket.take(t) })
-        assert("a page posting in a loop is cut off", !bucket.take(t))
-        assert("and is let back in at the refill rate",
-               bucket.take(t.addingTimeInterval(1 / Bucket.refill + 0.001)))
-        var idle = Bucket(at: t)
-        _ = idle.take(t)
-        assert("an hour of silence does not bank more than one burst", {
-            let later = t.addingTimeInterval(3600)
-            return (0..<Int(Bucket.burst)).allSatisfy { _ in idle.take(later) } && !idle.take(later)
-        }())
-        assert("a clock that goes backwards does not refill the bucket", {
-            var b = Bucket(at: t)
-            for _ in 0..<Int(Bucket.burst) { _ = b.take(t) }
-            return !b.take(t.addingTimeInterval(-100))
-        }())
-
-        // MARK: the commands, which are the only strings that reach the page
-        assert("play/pause presses the page's player",
-               command(.playpause) == "window.__vaneMedia && window.__vaneMedia('playpause')")
-        assert("every command is a fixed literal, never a page string",
-               Command.allCases.allSatisfy { command($0).hasSuffix("('\($0.rawValue)')") })
-
-        // MARK: the script says what it claims to
-        assert("the script posts to the handler the app registers",
-               script.contains("webkit.messageHandlers.\(messageName).postMessage"))
-        assert("the script remembers the page's media-session handlers rather than faking them",
-               script.contains("handlers[action] = fn") && script.contains("orig(action, fn)"))
-        assert("wrapping setActionHandler still calls the page's own, so the media keys work",
-               script.contains("var orig = ms.setActionHandler.bind(ms)"))
-        assert("a track change is noticed through the metadata setter",
-               script.contains("desc.set.call(this, v)"))
-        assert("the metadata wrapper reads, never writes",
-               script.contains("get: function () { return desc.get.call(this); }"))
-        assert("the script covers both media elements",
-               script.contains("getElementsByTagName('video')") && script.contains("getElementsByTagName('audio')"))
-        assert("the listeners are capturing, so late players are caught",
-               script.contains("document.addEventListener(e, report, true)"))
-        assert("skip only fires a handler the page actually registered",
-               script.contains("await skip({ action: action })"))
-        assert("the bridge is exposed under one name, and cannot be overwritten",
-               script.contains("Object.defineProperty(window, '__vaneMedia', { value: drive })"))
-
-        // MARK: finished, paused and notification sounds
-        assert("a pause is not finished, so its held card stays resumable",
-               !finished(["playing": false, "hasMedia": true, "ended": false]))
-        assert("silence alone is never finished", !finished(["playing": false]))
-        assert("a player that ran to the end is finished",
-               payload(from: ["playing": false, "ended": true] as NSDictionary).map(finished) == true)
-        assert("a document that left is finished", finished(["playing": false, "gone": true]))
-        assert("unreported sound shorter than a notification takes no tray",
-               !outlastsNotification(since: t0, now: t0.addingTimeInterval(notificationLength - 1)))
-        assert("unreported sound that goes on does",
-               outlastsNotification(since: t0, now: t0.addingTimeInterval(notificationLength))
-                   && outlastsNotification(since: nil, now: t0))
-        // The real script against a stand-in document: JavaScriptCore, still no WKWebView.
-        let js = JSContext()!
-        js.evaluateScript("""
-        var window = this, sent = [], listeners = {}, active = false, audios = [];
-        var crypto = { getRandomValues: function (a) { return a; } };
-        var navigator = { userActivation: { get isActive() { return active; } } };
-        var Node = { DOCUMENT_POSITION_FOLLOWING: 4 };
-        var queueMicrotask = function (f) { f(); };
-        var webkit = { messageHandlers: { vanemedia: { postMessage: function (m) { sent.push(m); } } } };
-        var document = {
-          getElementsByTagName: function (n) { return n === 'audio' ? audios : []; },
-          addEventListener: function (e, f) { (listeners[e] = listeners[e] || []).push(f); }
-        };
-        window.addEventListener = function () {};
-        function el(duration) {
-          var e = { tagName: 'AUDIO', paused: true, ended: false, duration: duration, isConnected: true,
-            getAttribute: function () { return null; }, setAttribute: function () {},
-            play: function () { e.paused = false; },
-            compareDocumentPosition: function (o) { return audios.indexOf(o) > audios.indexOf(e) ? 4 : 2; } };
-          audios.push(e);
-          return e;
-        }
-        function fire(name, e) { (listeners[name] || []).forEach(function (f) { f({ target: e }); }); }
-        function start(e) { e.paused = false; e.ended = false; fire('play', e); return sent[sent.length - 1]; }
-        """)
-        js.evaluateScript(script)
-        func page(_ source: String) -> Bool { js.evaluateScript(source)?.toBool() == true }
-        assert("a short sound nobody asked for is not a player",
-               page("var ding = el(1); start(ding).playing === false"))
-        assert("the same length played by a click is",
-               page("active = true; var voice = el(1); var r = start(voice); active = false; voice.paused = true; fire('pause', voice); r.playing === true"))
-        assert("nor is a short sound that loops, or a short video",
-               page("var hum = el(1); hum.loop = true; var h = start(hum); hum.paused = true; fire('pause', hum); var clip = el(1); clip.tagName = 'VIDEO'; var c = start(clip); clip.paused = true; fire('pause', clip); h.playing && c.playing"))
-        assert("a pause reports paused, not ended", page("""
-            var song = el(200), r = start(song); song.paused = true; fire('pause', song);
-            var p = sent[sent.length - 1]; r.playing === true && p.playing === false && p.ended === false
-            """))
-        assert("a notification does not make the paused player look resumed",
-               page("var n = sent.length; start(ding); ding.paused = true; fire('pause', ding); sent.length === n"))
-        // Resolves on JavaScriptCore's microtask drain, when this evaluation returns.
-        js.evaluateScript("window.__vaneMedia('playpause');")
-        assert("and the tray's play button still resumes that player, not the notification",
-               page("!song.paused && ding.paused && sent[sent.length - 1].playing === true"))
-        assert("running to the end reports ended",
-               page("voice.ended = hum.ended = clip.ended = true; song.ended = true; fire('ended', song); var e = sent[sent.length - 1]; e.ended === true && e.playing === false"))
-        assert("a longer ringtone ending does not report a paused player as ended", page("""
-            var tune = el(200); start(tune); tune.paused = true; fire('pause', tune);
-            var ring = el(30); start(ring); ring.paused = true; ring.ended = true; fire('ended', ring);
-            var r = sent[sent.length - 1]; r.ended === false && r.playing === false
-            """))
-        assert("a finished player is reported ended even beside one that never played", page("""
-            var idle = el(100); var last1 = el(300); start(last1); last1.paused = true; last1.ended = true;
-            fire('ended', last1); sent[sent.length - 1].ended === true
-            """))
-        assert("a sound whose length is not known yet is not a player",
-               page("start(el(NaN)); sent[sent.length - 1].playing === false"))
-        return out
-    }
-}
-
 extension MediaTray.Command: CaseIterable {}
 
 extension MediaState {
     /// Every frame whose latest report says it is playing, in every tab that has a live web
     /// view — all windows, Spaces, profiles, Little Vane and private ones alike. A sleeping
     /// tab has no web view and so no report, which is why reading this never wakes one.
-    var playingFrames: [(tab: UUID, frame: WKFrameInfo)] {
+    package var playingFrames: [(tab: UUID, frame: WKFrameInfo)] {
         reports.flatMap { id, rows in rows.values.filter { $0.info.playing }.map { (id, $0.frame) } }
     }
 }

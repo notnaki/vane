@@ -412,8 +412,10 @@ extension EnvironmentValues {
 
     private static let presentation = NSSelectorFromString("_doAfterNextPresentationUpdate:")
 
+    /// `admitDisabled`: the caller knows the pages are at rest although a gesture just
+    /// left their `resizeLayout` disabled (a Library close let go off a swipe).
     static func targets(in root: NSView, nextSize: NSSize, leadingExpansion: CGFloat = 0,
-                        heightExpansion: CGFloat = 0) -> [PreparedPageResize] {
+                        heightExpansion: CGFloat = 0, admitDisabled: Bool = false) -> [PreparedPageResize] {
         let delta = NSSize(width: nextSize.width - root.bounds.width,
                            height: nextSize.height - root.bounds.height + heightExpansion)
         var result: [PreparedPageResize] = []
@@ -422,7 +424,7 @@ extension EnvironmentValues {
             guard !view.isHiddenOrHasHiddenAncestor else { return }
             if let host = view as? WebHost {
                 guard !host.offscreen else { return }
-                guard host.resizeLayout.enabled else { admitted = false; return }
+                guard host.resizeLayout.enabled || admitDisabled else { admitted = false; return }
                 let layout = host.resizeLayout
                 let dx = delta.width + leadingExpansion - layout.leadingWidth(at: nextSize.width)
                     + layout.leadingWidth(at: root.bounds.width)
@@ -495,9 +497,6 @@ extension EnvironmentValues {
             }
         }
         pages.forEach { $0.prepare() }
-#if DEBUG
-        ResizeTimingDiagnostics.record("sidebar.prepare.start")
-#endif
         armDeadline(after: 0.25)
         for page in pages {
             let callback: @MainActor @Sendable () -> Void = { [weak self] in self?.presented() }
@@ -575,9 +574,6 @@ extension EnvironmentValues {
         guard active, !published else { return }
         remaining -= 1
         guard remaining == 0 else { return }
-#if DEBUG
-        ResizeTimingDiagnostics.record("sidebar.prepare.presented")
-#endif
         guard ownsLayout, isCurrent(), pages.allSatisfy(\.stillOwned) else { cancel(); return }
         pages.forEach { $0.installNativeGeometry() }
         published = true
@@ -604,11 +600,9 @@ extension EnvironmentValues {
     private func timedOut(_ token: UUID) {
         guard active, deadlineToken == token else { return }
         let shouldCommit = !published && ownsLayout && isCurrent()
-#if DEBUG
-        if !published { ResizeTimingDiagnostics.record("sidebar.prepare.timeout") }
-#endif
         cancel()
-        // A stalled WebContent process must not disable the sidebar command.
-        if shouldCommit { commit() }
+        // A stalled WebContent process must not disable the sidebar command. `cancel`
+        // already ran it when it commits on cancel.
+        if shouldCommit && !commitsOnCancel { commit() }
     }
 }

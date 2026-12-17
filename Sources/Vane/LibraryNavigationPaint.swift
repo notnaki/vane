@@ -309,6 +309,16 @@ extension EnvironmentValues {
         if interrupted { resumeLatestTarget() }
     }
 
+    /// A finger taking over a render-server slide at `value`. The page is laid out on the
+    /// slide's shared edge, as a finger's phases between the endpoints are, so the phase
+    /// on screen is accepted as it is; the endpoint the bridge already accepted would
+    /// otherwise show for the frames until the finger's first phase is.
+    func takeOver(at value: CGFloat) {
+        cancel()
+        requestedProgress = value
+        Motion.instant { progress = value }
+    }
+
     /// A cancellation stops at the phase on screen, so a reversal can take over from
     /// there. SwiftUI only sends the bridge another request when its target changes.
     /// A swipe dragged all the way and released at its endpoint cancels with that
@@ -330,7 +340,6 @@ extension EnvironmentValues {
 final class LibraryPaintView: NSView {
     weak var paint: LibraryNavigationPaint?
     var target: CGFloat = 0
-    var isSettled: Bool { paint?.progress == target && paint?.isPreparing == false }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow !== window { paint?.cancel() }
@@ -356,13 +365,18 @@ struct LibraryPaintBridge: NSViewRepresentable {
     let endLeading: CGFloat
     let targetLeading: CGFloat
     let currentLeading: CGFloat
+    var sidebarSliding = false
     /// The slide is interpolating toward its model value, rather than following fingers.
     let animating: Bool
     func makeNSView(context: Context) -> LibraryPaintView { LibraryPaintView() }
     func updateNSView(_ view: LibraryPaintView, context: Context) {
         view.paint = paint; view.target = min(1, max(0, target))
+        (view.window as? VaneWindow)?.sidebarPageSliding = sidebarSliding
         paint.request(target, marker: view, startLeading: startLeading, endLeading: endLeading, targetLeading: targetLeading, currentLeading: currentLeading, animating: animating)
     }
     func makeCoordinator() -> LibraryNavigationPaint { paint }
-    static func dismantleNSView(_ view: LibraryPaintView, coordinator: LibraryNavigationPaint) { coordinator.cancel() }
+    static func dismantleNSView(_ view: LibraryPaintView, coordinator: LibraryNavigationPaint) {
+        (view.window as? VaneWindow)?.sidebarPageSliding = false
+        coordinator.cancel()
+    }
 }

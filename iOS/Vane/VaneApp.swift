@@ -11,13 +11,17 @@ import AVFoundation
                 // Links from other apps, including when Vane is the default browser,
                 // a Mac backup opened from Files or AirDrop, and `vane://` links from widgets and controls.
                 .onOpenURL { url in
-                    if url.isFileURL { MacBackupImport.start(url, library: model.library, sync: model.sync); return }
+                    if url.isFileURL { MacBackupImport.start(url, library: model.library, sync: model.sync, confirm: true); return }
                     if let link = VaneLink(url) { return model.handle(link) }
                     guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
                     model.handle(.open(url))
                 }
         }
-        .onChange(of: phase) { _, phase in if phase == .active { model.browser.archiveIdle(); Task { await model.sync.run() } } }
+        .onChange(of: phase) { _, phase in
+            if phase == .active { model.browser.archiveIdle(); Task { await model.sync.run() } }
+            // Pending tab and history writes land before the app can be suspended.
+            if phase == .background { model.browser.flush(wait: true) }
+        }
         // A hardware keyboard on iPad (and iPhone): the Mac's shortcuts, listed when ⌘ is held.
         .commands {
             let browser = model.browser
@@ -53,7 +57,10 @@ import AVFoundation
         library.deviceName = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         sync = Sync(library: library)
         let (library, browser, sync) = (library, browser, sync)
-        if !library.spaces.contains(where: { $0.id == browser.spaceID }), let first = library.spaces.first { browser.switchSpace(first.id) }
+        library.onSpacesChanged = {
+            if let first = library.spaces.first { browser.adoptTabs(keeping: Set(library.spaces.map(\.id)), fallback: first.id) }
+        }
+        library.onSpacesChanged()
         library.onEdit = { sync.soon() }
         browser.onVisit = { tab in
             if let profile = library.publishingProfile(for: tab.spaceID) { library.addVisit(tab.url, title: tab.title, profile: profile) }

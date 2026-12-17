@@ -32,7 +32,8 @@ WKWebExtension *VaneCreateResourceExtension(NSDictionary<NSString *, NSData *> *
 
 // macOS 26 can retire a pool with stale extension IPC receivers. The public
 // lifetime owner remains necessary there; cache invalidation uses the public
-// website-data API independently. Newer runtimes never instantiate these owners.
+// website-data API independently. Newer runtimes use only the browser owner,
+// so tabs share one pool instead of each starting its own.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 @interface VaneWebProcessPoolOwner () {

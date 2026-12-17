@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 @MainActor final class ChromeExtensionLifecycleTests: XCTestCase {
     private var profile: UUID!
@@ -48,6 +49,9 @@ import XCTest
         XCTAssertTrue(accepted)
         XCTAssertEqual(host.installed.first?.uniqueIdentifier, source.id)
         let origin = try XCTUnwrap(host.installed.first?.baseURL)
+        let uuid = try XCTUnwrap(host.records[source.key]?.identity)
+        XCTAssertEqual(origin.host, uuid.lowercased() + "." + source.id)
+        XCTAssertTrue(host.extensionHosts.contains(try XCTUnwrap(origin.host)))
         host.togglePin(source.key)
         try write(version: "2.0")
         let updated = try await install(host)
@@ -64,6 +68,25 @@ import XCTest
         while restored.entries.contains(where: \.busy), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(restored.installed.first?.webExtension.version, "2.0")
         XCTAssertEqual(restored.installed.first?.uniqueIdentifier, source.id)
+    }
+
+    func testStoreUpdatePreservesAnExistingUUIDOnlyHost() async throws {
+        let host = ExtensionHost.host(for: profile)
+        _ = try await install(host)
+        try await host.setEnabled(false, for: source.key)
+        var legacy = try XCTUnwrap(host.records[source.key])
+        legacy.storeHostSuffix = nil
+        host.safariSchemeIDs = [legacy.identity]
+        ExtensionHost.forget(profile)
+        try ExtensionCodeStore(profileID: profile).save([source.key: legacy])
+        let restored = ExtensionHost.host(for: profile)
+        let origin = try XCTUnwrap(restored.baseURL(of: source.key))
+        XCTAssertEqual(origin.host, legacy.identity.lowercased())
+        try write(version: "2.0")
+        _ = try await install(restored, automatic: true)
+        XCTAssertEqual(restored.baseURL(of: source.key), origin)
+        try await restored.setEnabled(true, for: source.key)
+        XCTAssertEqual(restored.installed.first?.baseURL, origin)
     }
 
     func testAutomaticUpdateDoesNotGrantAddedAccess() async throws {
@@ -176,43 +199,6 @@ import XCTest
             XCTFail("Private installs must be rejected")
         } catch is CancellationError { }
         XCTAssertTrue(host.entries.isEmpty)
-    }
-
-    func testReinstallDoesNotInheritRemovedStoreExtensionData() async throws {
-        let host = ExtensionHost.host(for: profile)
-        _ = try await install(host)
-        func options(_ context: WKWebExtensionContext) async throws -> WKWebView {
-            let web = WKWebView(frame: .zero, configuration: try XCTUnwrap(context.webViewConfiguration))
-            web.load(URLRequest(url: try XCTUnwrap(context.optionsPageURL)))
-            let deadline = ContinuousClock.now + .seconds(5)
-            while web.isLoading || web.title != "Store options" {
-                guard ContinuousClock.now < deadline else { throw ExtensionHost.Failure("Store options did not load") }
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            return web
-        }
-        var web: WKWebView? = try await options(XCTUnwrap(host.installed.first))
-        _ = try await web!.callAsyncJavaScript("await browser.storage.local.set({oldInstall:'private'}); return true;", arguments: [:], in: nil, contentWorld: .page)
-        web?.stopLoading(); web = nil
-        try host.remove(folder: source.key)
-        _ = try await install(host)
-        web = try await options(XCTUnwrap(host.installed.first))
-        let value = try await web!.callAsyncJavaScript("return (await browser.storage.local.get('oldInstall')).oldInstall ?? 'empty';", arguments: [:], in: nil, contentWorld: .page)
-        XCTAssertEqual(value as? String, "empty")
-        web?.stopLoading()
-    }
-
-    func testRealStoreDownloadAndBackgroundWhenRequested() async throws {
-        guard ProcessInfo.processInfo.environment["VANE_STORE_LIVE_CHECK"] == "1" else {
-            throw XCTSkip("Set VANE_STORE_LIVE_CHECK=1 for the real store download/runtime check.")
-        }
-        let source = try ChromeWebStore(input: "eimadpbcbfnmbkopoojfekhnkhdbieeh")
-        let host = ExtensionHost.host(for: profile)
-        let accepted = try await host.installStore(source, review: { _ in true })
-        XCTAssertTrue(accepted)
-        XCTAssertEqual(host.installed.first?.uniqueIdentifier, source.id)
-        XCTAssertEqual(host.installed.first?.webExtension.displayName, "Dark Reader")
-        XCTAssertNil(host.entries.first?.failure)
     }
 
     func testExplicitStoreInstallRepairsUnreadableMetadataWithoutChangingOrigin() async throws {

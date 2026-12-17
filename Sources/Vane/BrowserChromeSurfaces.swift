@@ -2,9 +2,10 @@ import AppKit
 import SwiftUI
 
 /// Shared chrome geometry for the live browser and the guided sample.
-struct SidebarChrome<Content: View>: View {
+package struct SidebarChrome<Content: View>: View {
     @ViewBuilder var content: Content
-    var body: some View {
+    package init(@ViewBuilder content: () -> Content) { self.content = content() }
+    package var body: some View {
         VStack(spacing: Look.inset) { content }
             .padding(.horizontal, Look.inset)
             .padding(.bottom, Look.footerInset)
@@ -12,34 +13,37 @@ struct SidebarChrome<Content: View>: View {
     }
 }
 
-/// Draw the sample's resting lights with the same native painter as VaneWindow.
-struct BrowserSampleTrafficLights: NSViewRepresentable {
-    final class Lights: NSView {
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); needsDisplay = true }
-        override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); needsDisplay = true }
-        override func draw(_ dirtyRect: NSRect) {
-            let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
-                .compactMap { window?.standardWindowButton($0) }
-            let discs = (0..<3).map { index in
-                // Vane keeps AppKit's horizontal positions. Read this host's actual
-                // buttons; the documented native positions cover offscreen renderers.
-                let left = buttons.count == 3
-                    ? buttons[index].convert(buttons[index].bounds, to: nil).midX - Look.lightDisc / 2
-                    : 18.75 + CGFloat(index) * 23
-                return CGRect(x: left - Look.inset, y: 0, width: Look.lightDisc, height: Look.lightDisc)
-            }
-            TrafficLightRest.drawDiscs(discs, key: true)
-        }
+package enum BrowserPageFrame {
+    package static let hiddenKey = "mainWindowHidesPageFrame"
+    package static let thicknessKey = "windowBorderThickness"
+    package static let opacityKey = "windowBorderOpacity"
+    package static let defaultOpacity = 0.35
+    package static let thicknessRange = 1.0...16.0
+
+    /// Until the user sets an opacity or picks a border colour, the gap shows only the
+    /// window's wash, as it did before borders had a colour.
+    package static func opacity(stored: Double?, border: String) -> Double {
+        stored ?? (border.isEmpty ? 0 : defaultOpacity)
     }
-    func makeNSView(context: Context) -> Lights { Lights() }
-    func updateNSView(_ view: Lights, context: Context) { view.needsDisplay = true }
+
+    static func gap(hidden: Bool, thickness: Double) -> CGFloat {
+        hidden ? 0 : min(max(thickness, thicknessRange.lowerBound), thicknessRange.upperBound)
+    }
+
+    // Native sidebar and Library transitions need the same inset as the SwiftUI card.
+    static var gap: CGFloat {
+        gap(hidden: UserDefaults.vane.bool(forKey: hiddenKey),
+            thickness: UserDefaults.vane.object(forKey: thicknessKey) as? Double ?? Look.cardGap)
+    }
 }
 
-struct BrowserPageSurface: ViewModifier {
+package struct BrowserPageSurface: ViewModifier {
     var radius: CGFloat = Look.pageRadius
     var edgeToEdge = false
-    func body(content: Content) -> some View {
+    package init(radius: CGFloat = Look.pageRadius, edgeToEdge: Bool = false) {
+        self.radius = radius; self.edgeToEdge = edgeToEdge
+    }
+    package func body(content: Content) -> some View {
         content
             .clipShape(.rect(cornerRadius: radius))
             .background {
@@ -61,11 +65,12 @@ struct BrowserPageSurface: ViewModifier {
     }
 }
 
-struct BrowserPaneSurface: ViewModifier {
+package struct BrowserPaneSurface: ViewModifier {
     @Environment(\.spaceChromeTheme) private var theme
     var active: Bool
     var enabled = true
-    func body(content: Content) -> some View {
+    package init(active: Bool, enabled: Bool = true) { self.active = active; self.enabled = enabled }
+    package func body(content: Content) -> some View {
         content
             .clipShape(.rect(cornerRadius: enabled ? Look.paneRadius : 0))
             .overlay {

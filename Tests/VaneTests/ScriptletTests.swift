@@ -1,6 +1,7 @@
 import JavaScriptCore
 import XCTest
 @testable import vane
+import VaneCore
 
 /// Windowless: parsing is pure, and the library runs in a bare JSContext with small stubs
 /// for the browser globals it touches. DOM scriptlets are covered by BlockerWebKitTests.

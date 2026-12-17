@@ -190,6 +190,11 @@ import SwiftUI
         self.prepareRow = prepareRow
         self.nativeRows = nativeRows
         let authorized = Set(rows)
+        // A row a fold parks stays mounted and enabled, so SwiftUI would keep its focus.
+        if let token = activeToken, let control = controls[token], !authorized.contains(control.row),
+           let window = container.window, ownsResponder(token: token, in: window) {
+            window.makeFirstResponder(nil)
+        }
         controls = controls.filter { authorized.contains($0.value.row) && $0.value.anchor != nil }
         if let activeToken, controls[activeToken] == nil { self.activeToken = nil }
         if let pending, !authorized.contains(pending.row) {
@@ -257,6 +262,8 @@ import SwiftUI
             }
         } else if activeToken == token { activeToken = nil }
     }
+    /// Whether `row` is one the section shows: a row a collapse parked, still mounted, is not.
+    func admits(_ row: String) -> Bool { rows.contains(row) }
     func requestFocus(token: UUID, row: String) {
         diagnose("request row=\(row) token=\(token) authorized=\(rows.contains(row)) controls=\(controls.count) containerWindow=\(container?.window?.windowNumber ?? -1)")
         guard rows.contains(row) else { return }
@@ -478,7 +485,8 @@ import SwiftUI
             }
             descendants.forEach(visit)
         }
-        container.subviews.forEach { visit($0) }
+        // Not the owners a fold or a scroll hid: they rest where shown rows do.
+        container.subviews.filter { !$0.isHidden }.forEach { visit($0) }
         return result.sorted {
             if $0.1 != $1.1 { return $0.1 < $1.1 }
             if abs($0.2.minX - $1.2.minX) > 0.5 { return $0.2.minX < $1.2.minX }
@@ -487,6 +495,13 @@ import SwiftUI
     }
     func accessibilityChildrenInNavigationOrder() -> [any NSAccessibilityElementProtocol] {
         accessibilityChildren().compactMap { $0 as? any NSAccessibilityElementProtocol }
+    }
+    /// Out of the key loop while its rows are kept for a later visit, which `configure`
+    /// resumes; their controls stay registered.
+    func suspend() {
+        let controls = self.controls, rows = self.rows
+        detach()
+        self.controls = controls; self.rows = rows
     }
     func detach() {
         prepareRow?(nil)

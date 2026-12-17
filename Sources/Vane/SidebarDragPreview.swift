@@ -33,6 +33,25 @@ enum FavouriteLanding {
         return min(count, row * columns + column)
     }
 
+    /// The landing index for tiles already shown in the grid, by the slot under the pointer:
+    /// entering a neighbour takes its place at once, rather than only past its middle.
+    /// Nil when none of `moving` is displayed. Callers use it only for favourites already in the grid.
+    static func reorderIndex(at point: CGPoint, frame: CGRect, displayed: [Tab.ID],
+                             moving: Set<Tab.ID>, columns: Int) -> Int? {
+        guard let first = displayed.firstIndex(where: moving.contains) else { return nil }
+        let columns = max(1, columns)
+        let pitch = tileWidth(width: frame.width, columns: columns) + Look.inset
+        let row = max(0, Int(floor((point.y - frame.minY) / (Look.tileHeight + Look.inset))))
+        let column = max(0, min(columns - 1, Int(floor((point.x - frame.minX) / pitch))))
+        let slot = row * columns + column
+        let remaining = displayed.filter { !moving.contains($0) }
+        guard slot < displayed.count else { return remaining.count }
+        if moving.contains(displayed[slot]) { return remainingIndex(gap: slot, favourites: displayed, moving: moving) }
+        let over = remaining.firstIndex(of: displayed[slot])!
+        // Moving forward lands after the tile under the pointer, moving back lands before it.
+        return first < slot ? over + 1 : over
+    }
+
     /// Convert a gap in the fixed on-screen grid to an index after the dragged tiles leave.
     static func remainingIndex(gap: Int, favourites: [Tab.ID], moving: Set<Tab.ID>) -> Int {
         let gap = min(max(0, gap), favourites.count)
@@ -58,7 +77,6 @@ enum FavouriteLanding {
     private var ghost: NSPanel?
     private weak var sourceWindow: NSWindow?
     var ownsGhost: Bool { Dragging.shared.sourcePreview === self }
-    var isTracking: Bool { timer != nil }
 
     func prepareSource(in store: TabStore) {
         self.store = store
@@ -116,6 +134,7 @@ enum FavouriteLanding {
 
     func setDestination(_ next: Destination?) {
         guard destination != next else { return }
+        if next?.index != destination?.index { TrackpadHaptics.snap(to: next.map { "favourite-\($0.index)" }) }
         Dragging.shared.favouriteShape(next?.width, from: self)
         Motion.animate(Look.quick) { destination = next }
     }
@@ -161,6 +180,7 @@ enum FavouriteLanding {
     }
 
     private func track() {
+        Dragging.shared.endIfReleased()
         guard let store, let window = root?.window ?? (ownsGhost ? sourceWindow : nil),
               store.window === window, root?.isHiddenOrHasHiddenAncestor != true,
               let id = Dragging.shared.tab,
@@ -198,10 +218,15 @@ enum FavouriteLanding {
                                                     index: destination?.index)
         let physicalColumns = SidebarWidth.favouriteColumns(max(1, displayed.count),
                                                              width: SidebarWidth.inWindow(store))
-        let gap = FavouriteLanding.index(at: point, frame: frame, count: displayed.count,
-                                         columns: physicalColumns)
-        let index = FavouriteLanding.remainingIndex(gap: gap, favourites: displayed,
-                                                     moving: moving)
+        // Only a reorder takes the slot under the pointer. A row from the lists shows in
+        // `displayed` once it has a destination, but keeps the nearest-gap rule throughout.
+        let reorder = favourites.contains(where: moving.contains)
+            ? FavouriteLanding.reorderIndex(at: point, frame: frame, displayed: displayed,
+                                            moving: moving, columns: physicalColumns) : nil
+        let index = reorder
+            ?? FavouriteLanding.remainingIndex(gap: FavouriteLanding.index(at: point, frame: frame,
+                                                   count: displayed.count, columns: physicalColumns),
+                                               favourites: displayed, moving: moving)
         let finalColumns = SidebarWidth.favouriteColumns(remaining + incoming.count,
                                                          width: SidebarWidth.inWindow(store))
         setDestination(Destination(index: index,
@@ -349,12 +374,12 @@ extension EnvironmentValues {
 }
 
 extension TabStore {
-    func dropInFavourites(_ ids: [Tab.ID], at index: Int) {
-        feedback.withoutArrivalHighlight { placeInFavourites(ids, at: index) }
+    func dropInFavourites(_ ids: [Tab.ID], at index: Int, fromPane: Bool = false) {
+        feedback.withoutArrivalHighlight { placeInFavourites(ids, at: index, fromPane: fromPane) }
     }
 
-    private func placeInFavourites(_ ids: [Tab.ID], at index: Int) {
-        let ids = sidebarMoveTabs(ids, in: self)
+    private func placeInFavourites(_ ids: [Tab.ID], at index: Int, fromPane: Bool) {
+        let ids = landTabs(ids, fromPane: fromPane, in: self)
         let others = tabs.filter { $0.kind == .favourite && !ids.contains($0.id) }
         let position = min(max(0, index), others.count)
         if position < others.count {

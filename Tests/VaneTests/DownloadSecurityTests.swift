@@ -1,6 +1,8 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneAI
+@testable import VaneDownloads
 
 @MainActor final class DownloadSecurityTests: XCTestCase {
     override func setUp() async throws { TestEnvironment.prepare() }
@@ -61,6 +63,20 @@ import XCTest
         XCTAssertEqual(Downloads.uniqueDestination(in: dir, suggested: "فاتورة.txt").lastPathComponent, "فاتورة.txt")
     }
 
+    func testSaveLinkAsNeverSuggestsAHiddenName() {
+        XCTAssertEqual(Downloads.saveAsFilename(anchor: ".zshrc", server: "file.bin", disposition: nil), "zshrc")
+        XCTAssertEqual(Downloads.saveAsFilename(anchor: "\u{200E}..profile", server: "file.bin", disposition: nil), "profile")
+        XCTAssertEqual(Downloads.saveAsFilename(anchor: "..", server: "file.bin", disposition: nil), "file.bin")
+        XCTAssertEqual(Downloads.saveAsFilename(anchor: "...", server: "file.bin", disposition: nil), "file.bin")
+    }
+
+    func testSitesCannotNameHiddenFiles() {
+        XCTAssertEqual(Downloads.unhidden(".bash_profile"), "bash_profile")
+        XCTAssertEqual(Downloads.unhidden("..."), "")
+        XCTAssertEqual(Downloads.unhidden("\u{200E}.zshrc"), "zshrc")
+        XCTAssertEqual(Downloads.unhidden("report.v2.pdf"), "report.v2.pdf")
+    }
+
     func testRestoredBidiNameIsSafeToDisplayWithoutChangingFileIdentity() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -92,7 +108,7 @@ import XCTest
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let previous = HTTPSOnly.defaults
         HTTPSOnly.defaults = defaults
-        defer { HTTPSOnly.defaults = previous; defaults.removePersistentDomain(forName: suite) }
+        defer { HTTPSOnly.defaults = previous; UserDefaults.dropScratchSuite(suite) }
         let profile = UUID(), other = UUID()
         let source = URL(string: "http://download.example:80/file?token=fixture#part")!
         HTTPSOnly.enabled = true
@@ -116,7 +132,7 @@ import XCTest
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let previous = HTTPSOnly.defaults
         HTTPSOnly.defaults = defaults
-        defer { HTTPSOnly.defaults = previous; defaults.removePersistentDomain(forName: suite) }
+        defer { HTTPSOnly.defaults = previous; UserDefaults.dropScratchSuite(suite) }
         let profile = UUID()
         let plain = URL(string: "http://download.example/file")!
         HTTPSOnly.enabled = true
@@ -136,7 +152,7 @@ import XCTest
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let previous = HTTPSOnly.defaults
         HTTPSOnly.defaults = defaults
-        defer { HTTPSOnly.defaults = previous; defaults.removePersistentDomain(forName: suite) }
+        defer { HTTPSOnly.defaults = previous; UserDefaults.dropScratchSuite(suite) }
         let profile = UUID()
         let plain = URL(string: "http://download.example/file")!
         HTTPSOnly.enabled = true
@@ -160,7 +176,7 @@ import XCTest
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let previous = HTTPSOnly.defaults
         HTTPSOnly.defaults = defaults
-        defer { HTTPSOnly.defaults = previous; defaults.removePersistentDomain(forName: suite) }
+        defer { HTTPSOnly.defaults = previous; UserDefaults.dropScratchSuite(suite) }
         let profile = UUID()
         let source = URL(string: "https://a.example/file")!
         let transfer = URL(string: "http://b.example/file")!

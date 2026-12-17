@@ -1,5 +1,9 @@
 import XCTest
 @testable import vane
+@testable import VaneBlocker
+@testable import VaneReader
+@testable import VaneSync
+import VaneCore
 
 @MainActor final class ICloudContentAdapterTests: XCTestCase {
     private struct Fixture {
@@ -19,7 +23,7 @@ import XCTest
                          subscriptionValidation: @escaping (String) async throws -> Void = { _ in }) throws -> Fixture {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("icloud-content-\(UUID())")
         let suite = "icloud-content-\(UUID())", defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { try? FileManager.default.removeItem(at: directory); UserDefaults.standard.removePersistentDomain(forName: suite) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory); UserDefaults.dropScratchSuite(suite) }
         if let initialBoard {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try JSONEncoder().encode(EaselStore.Archive(boards: [initialBoard])).write(to: EaselStore.file(profileID: ProfileManager.defaultID, directory: directory))

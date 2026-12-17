@@ -8,8 +8,7 @@ import WebKit
 /// the last row clicked and this one, and everything the sidebar can do to one tab it can
 /// then do to all of them at once.
 ///
-/// A pure value with no reference to the store, so `selfcheck --pure` can prove the range
-/// arithmetic and the section confinement without a window. `TabStore` holds one of these
+/// A pure value with no reference to the store. `TabStore` holds one of these
 /// and is the only thing that knows which tabs are real.
 ///
 /// ponytail: a `Set` plus an anchor, not an ordered collection. The *order* a bulk action
@@ -17,7 +16,7 @@ import WebKit
 /// (`TabStore.section`) — storing a second order here would be a copy that can drift from
 /// the one on screen. Ceiling: a selection spanning two sections is impossible by
 /// construction; Arc's is too, so there is nothing above this ceiling to reach for.
-struct Selection: Equatable, Sendable {
+package struct Selection: Equatable, Sendable {
     /// One section of the sidebar in the order it is drawn. A ⇧-click's range and ⌘A are
     /// confined to one of these — a run of rows that spans Pinned *and* Today is not a run
     /// the user can see, so it is not one they can make.
@@ -27,7 +26,7 @@ struct Selection: Equatable, Sendable {
         /// folded-up folder is not on screen and so is not in a range that crosses it.
         let ids: [Tab.ID]
 
-        init(kind: TabKind, ids: [Tab.ID]) {
+        package init(kind: TabKind, ids: [Tab.ID]) {
             self.kind = kind
             self.ids = ids
         }
@@ -81,7 +80,7 @@ struct Selection: Equatable, Sendable {
     }
 
     /// Escape, and a plain click on any row.
-    mutating func clear() {
+    package mutating func clear() {
         ids = []
         section = nil
         anchor = nil
@@ -99,7 +98,7 @@ struct Selection: Equatable, Sendable {
     /// are dropped, so nothing selected is a tab that no longer exists. `live` is in strip
     /// order rather than a set: an anchor whose row has gone hands over to the first
     /// survivor *in that order*, so the next ⇧-click ranges from the same place twice.
-    mutating func keep(_ live: [Tab.ID]) {
+    package mutating func keep(_ live: [Tab.ID]) {
         guard !ids.isEmpty else { return }
         let alive = Set(live)
         ids.formIntersection(alive)
@@ -230,13 +229,20 @@ extension TabStore {
     func moveSelection(to kind: TabKind) {
         let ids = selectedTabs.map(\.id)
         guard !ids.isEmpty else { return }
-        ids.forEach { move($0, to: kind) }
+        TabStore.bulkMoveOrder(ids, to: kind).forEach { move($0, to: kind) }
         // ponytail: Favourites are tiles, and a tile does not draw the row fill — a selection
         // that lands there is one the user can neither see nor click their way out of, so it
         // ends at the grid's edge. Upgrade path: give the tile the same ticked/edge treatment
         // `SidebarRow` has and this becomes `moved(to: .favourite)` like the other two.
         selectionLanded(ids, in: kind)
         axAnnounce("Moved \(ids.count) tab\(ids.count == 1 ? "" : "s") to \(TabMenu.name(kind)).")
+    }
+
+    /// The order to `move` a run of rows in so it lands in the order it was drawn. `move`
+    /// puts a row at the head of Today and at the end of the other sections, so a run
+    /// headed for Today goes last-first. Pure, so `selfcheck --pure` can prove it.
+    package nonisolated static func bulkMoveOrder<T>(_ ids: [T], to kind: TabKind) -> [T] {
+        kind == .today ? ids.reversed() : ids
     }
 
     /// "Move to Folder ▸". Pinned only: a folder holds pinned rows and nothing else.
@@ -260,7 +266,7 @@ extension TabStore {
             guard let self else { return }
             for id in ids { await Spaces.moveAsync(id, to: space, as: kind, from: self) }
             let gone = ids.filter { id in !tabs.contains { $0.id == id } }.count
-            let name = spaces.first { $0.id == space }?.name ?? "the space"
+            let name = strip.first { $0.id == space }?.name ?? "the space"
             axAnnounce(gone == ids.count ? "Moved \(gone) tab\(gone == 1 ? "" : "s") to \(name)."
                        : "Moved \(gone) of \(ids.count) tabs to \(name).")
         }
@@ -405,7 +411,7 @@ struct BulkMenu: View {
             }
         }
         if kind == .pinned {
-            let folders = store.pins.entries.compactMap(\.folder)
+            let folders = store.menuFolders(in: store.pins)
             if !folders.isEmpty {
                 Menu("Move to Folder") {
                     ForEach(folders) { folder in
@@ -433,7 +439,7 @@ private struct MoveSelectionToSpaceMenu: View {
         // Never in a private window: it is in no Space, so with `currentSpaceID` nil every
         // Space in the profile would look like somewhere to move to — and moving there
         // writes the page down. The same guard `MoveToSpaceMenu` has.
-        let others = store.isPrivate ? [] : store.spaces.filter { $0.id != store.currentSpaceID }
+        let others = store.isPrivate ? [] : store.strip.filter { $0.id != store.currentSpaceID }
         if !others.isEmpty {
             Menu("Move \(count) Tabs to Space") {
                 ForEach(others) { space in
@@ -451,136 +457,3 @@ private struct MoveSelectionToSpaceMenu: View {
 }
 
 // MARK: - Checks
-
-extension Selection {
-    /// `vane selfcheck` — the range arithmetic and the section confinement, offline.
-    nonisolated static func check() -> [(String, Bool)] {
-        let ids = (0..<5).map { _ in UUID() }
-        let today = Section(kind: .today, ids: ids)
-        let pinned = Section(kind: .pinned, ids: [ids[0], ids[1]])
-        var out: [(String, Bool)] = []
-
-        var s = Selection()
-        out.append(("a fresh selection is empty and belongs to no section",
-                    s.isEmpty && s.section == nil && s.anchor == nil))
-        s.toggle(ids[1], in: today)
-        out.append(("⌘-click takes the row and the section with it",
-                    s.ids == [ids[1]] && s.section == .today && s.anchor == ids[1]))
-        s.toggle(ids[3], in: today)
-        out.append(("a second ⌘-click adds rather than replaces", s.ids == [ids[1], ids[3]]))
-        s.toggle(ids[3], in: today)
-        out.append(("⌘-clicking a selected row takes it back out", s.ids == [ids[1]]))
-        s.toggle(ids[1], in: today)
-        out.append(("⌘-clicking the last one left empties the selection",
-                    s.isEmpty && s.section == nil))
-
-        s = Selection()
-        s.toggle(ids[1], in: today)
-        s.range(anchor: nil, to: ids[3], in: today)
-        out.append(("⇧-click takes the run from the anchor down",
-                    s.ids == Set(ids[1...3]) && s.anchor == ids[1]))
-        s.range(anchor: nil, to: ids[2], in: today)
-        out.append(("a second ⇧-click shrinks the same run instead of walking the anchor",
-                    s.ids == Set(ids[1...2]) && s.anchor == ids[1]))
-        s.range(anchor: nil, to: ids[0], in: today)
-        out.append(("⇧-click upwards ranges the other way", s.ids == Set(ids[0...1])))
-        s.range(anchor: nil, to: ids[1], in: today)
-        out.append(("⇧-click on the anchor itself leaves one row", s.ids == [ids[1]]))
-
-        s = Selection()
-        s.range(anchor: ids[2], to: ids[4], in: today)
-        out.append(("with nothing selected, ⇧-click ranges from the current tab",
-                    s.ids == Set(ids[2...4])))
-        s = Selection()
-        s.range(anchor: nil, to: ids[2], in: today)
-        out.append(("…and with no current tab either, it selects just the row clicked",
-                    s.ids == [ids[2]]))
-
-        s = Selection()
-        s.toggle(ids[2], in: today)
-        s.toggle(ids[0], in: pinned)
-        out.append(("a ⌘-click in another section starts over rather than spanning both",
-                    s.ids == [ids[0]] && s.section == .pinned))
-        s.range(anchor: nil, to: ids[1], in: pinned)
-        out.append(("the run stays inside its own section", s.ids == Set(pinned.ids)))
-        s.range(anchor: nil, to: ids[4], in: today)
-        out.append(("⇧-click into another section ranges from the row clicked, alone",
-                    s.ids == [ids[4]] && s.section == .today))
-
-        s = Selection()
-        s.selectAll(in: today)
-        out.append(("⌘A takes the whole section", s.ids == Set(ids) && s.section == .today))
-        s.selectAll(in: Section(kind: .today, ids: []))
-        out.append(("⌘A on an empty section changes nothing", s.ids == Set(ids)))
-        s.clear()
-        out.append(("Escape clears everything, anchor included",
-                    s.isEmpty && s.section == nil && s.anchor == nil))
-
-        s = Selection()
-        s.range(anchor: nil, to: ids[4], in: today)
-        s.range(anchor: nil, to: ids[0], in: today)
-        s.keep(Array(ids[0...2]))
-        out.append(("tabs that left the store leave the selection", s.ids == Set(ids[0...2])))
-        out.append(("the anchor's row survived, so the anchor is left where it was",
-                    s.anchor == ids[0]))
-        s.keep([ids[2], ids[1]])
-        out.append(("an anchor whose row has gone hands over in strip order, not set order",
-                    s.anchor == ids[2] && s.ids == Set(ids[1...2])))
-        s.keep([])
-        out.append(("a selection whose tabs have all gone is no selection at all",
-                    s.isEmpty && s.section == nil))
-
-        s = Selection()
-        s.selectAll(in: today)
-        s.moved(to: .pinned)
-        out.append(("a bulk pin moves the selection's section with it",
-                    s.section == .pinned && s.ids == Set(ids)))
-        var empty = Selection()
-        empty.moved(to: .pinned)
-        out.append(("…but an empty selection is not given one", empty.section == nil))
-
-        s = Selection()
-        s.toggle(UUID(), in: today)
-        out.append(("a row that is not in the section cannot be selected", s.isEmpty))
-
-        s = Selection()
-        s.toggle(ids[0], in: today)
-        out.append(("one tab announces itself in the singular",
-                    s.announcement == "1 tab selected."))
-        s.toggle(ids[1], in: today)
-        out.append(("two announce in the plural", s.announcement == "2 tabs selected."))
-
-        // Switching Space empties the strip without going through `close`, so `switchTo`
-        // clears by hand (Engine.swift). What must hold afterwards: the next ⌘-click in the
-        // *same* kind starts a new set rather than adding to the one left behind — `toggle`
-        // only resets when the kind differs, so a stale set of the same kind would survive
-        // and the bulk menu would count tabs the window no longer has.
-        s = Selection()
-        s.selectAll(in: today)
-        s.clear()
-        s.toggle(ids[3], in: today)
-        out.append(("a ⌘-click after the selection was cleared holds only that row",
-                    s.ids == [ids[3]] && s.anchor == ids[3]))
-
-        // A pane that is not its split's lead has no row, so the store leaves it out of the
-        // section (`TabStore.hasRow`). Everything downstream has to honour that: a row the
-        // section does not list can be reached by neither ⇧-click nor ⌘A, so no bulk action
-        // can ever name a tab the sidebar never drew.
-        let hidden = ids[2]
-        let drawn = Section(kind: .today, ids: ids.filter { $0 != hidden })
-        s = Selection()
-        s.toggle(ids[0], in: drawn)
-        s.range(anchor: nil, to: hidden, in: drawn)
-        out.append(("⇧-click onto a row the section does not list changes nothing",
-                    s.ids == [ids[0]]))
-        s.range(anchor: nil, to: ids[3], in: drawn)
-        out.append(("…and a run drawn over it steps past it rather than through it",
-                    s.ids == [ids[0], ids[1], ids[3]] && !s.contains(hidden)))
-        s = Selection()
-        s.selectAll(in: drawn)
-        out.append(("⌘A takes the rows the section lists and no others",
-                    s.count == 4 && !s.contains(hidden)))
-
-        return out
-    }
-}

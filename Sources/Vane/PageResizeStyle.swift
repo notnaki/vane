@@ -19,33 +19,7 @@ import WebKit
     @discardableResult static func prepare(_ web: WKWebView, nextSize: NSSize? = nil, completion: (() -> Void)? = nil) -> UUID? {
         guard let viewport = viewportSize(nextSize ?? web.bounds.size, insets: web.safeAreaInsets, zoom: web.pageZoom) else { return nil }
         let preparation = UUID()
-#if DEBUG
-        ResizeTimingDiagnostics.record("style.javascript.dispatched", width: viewport.width, height: viewport.height)
-        let traceID = ResizeTimingDiagnostics.stateSink == nil ? nil : UUID()
-        let tracePage = traceID.map { _ in String(describing: ObjectIdentifier(web)) }
-        if let traceID, let tracePage {
-            ResizeTimingDiagnostics.recordState("style.javascript.dispatched", fields: [
-                "operation": traceID.uuidString, "page": tracePage,
-                "viewport": NSStringFromSize(viewport), "frame": NSStringFromRect(web.frame),
-                "bounds": NSStringFromRect(web.bounds), "zoom": String(Double(web.pageZoom))
-            ])
-        }
-#endif
-        web.evaluateJavaScript(source + "(\(Double(viewport.width)), \(Double(viewport.height)), '\(preparation.uuidString)')", in: nil, in: world) { result in
-#if DEBUG
-            let event: String
-            switch result {
-            case .success: event = "style.javascript.completed"
-            case .failure: event = "style.javascript.failed"
-            }
-            ResizeTimingDiagnostics.record(event, width: viewport.width, height: viewport.height)
-            if let traceID, let tracePage {
-                ResizeTimingDiagnostics.recordState(event, fields: [
-                    "operation": traceID.uuidString, "page": tracePage,
-                    "viewport": NSStringFromSize(viewport)
-                ])
-            }
-#endif
+        web.evaluateJavaScript(source + "(\(Double(viewport.width)), \(Double(viewport.height)), '\(preparation.uuidString)')", in: nil, in: world) { _ in
             completion?()
         }
         return preparation
@@ -60,11 +34,6 @@ import WebKit
     static func finish(_ web: WKWebView) { finish(web, matching: nil) }
 
     static func finish(_ web: WKWebView, matching preparation: UUID?) {
-#if DEBUG
-        ResizeTimingDiagnostics.recordState("style.finish.dispatched", fields: [
-            "page": String(describing: ObjectIdentifier(web)), "frame": NSStringFromRect(web.frame)
-        ])
-#endif
         let expected = preparation.map { "'\($0.uuidString)'" } ?? "null"
         web.evaluateJavaScript("""
         (() => { const state = globalThis.__vaneResizeStyle;

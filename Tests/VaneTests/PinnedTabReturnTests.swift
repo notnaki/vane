@@ -6,6 +6,15 @@ import XCTest
     private let home = URL(string: "about:blank#pinned-home")!
     private let away = URL(string: "about:blank#separated-page")!
 
+    func testLastTodayTabHandsOverToMostRecentlyUsedOpenPin() {
+        let d = { (t: Double) in Date(timeIntervalSince1970: t) }
+        XCTAssertEqual(TabStore.recentOpenPin(kinds: [.favourite, .pinned, .pinned, .pinned],
+                                              lastActive: [d(9), d(1), d(5), d(7)],
+                                              open: [true, true, true, false]), 2)
+        XCTAssertNil(TabStore.recentOpenPin(kinds: [.favourite, .pinned], lastActive: [d(0), d(0)],
+                                            open: [true, false]))
+    }
+
     func testSeparateRestoresPinAndOpensAwayURLAtHeadOfToday() throws {
         for selected in [false, true] {
             try withStore { store in

@@ -65,9 +65,10 @@ private final class InstallerSession: NSObject, VaneUpdateInstalling {
     func markHealthy(target: URL, withReply reply: @escaping (Bool, NSError?) -> Void) {
         do {
             let owner = try launchOwner(target)
+            // Health only keeps or removes the previous copy; it never runs it.
             reply(BundleReplacement.markHealthy(at: target,
                 verifyRecovery: { (try? UpdateInstallation.verifyForRelaunch($0)) != nil },
-                verifyPrevious: UpdateInstallation.recoverablePrevious, owner: owner), nil)
+                verifyPrevious: UpdateInstallation.retainablePrevious, owner: owner), nil)
         } catch { reply(false, error as NSError) }
     }
 

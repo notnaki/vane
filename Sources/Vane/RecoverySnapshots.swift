@@ -2,7 +2,7 @@ import Foundation
 
 /// Session generations are published atomically. Damaged or unsupported originals are
 /// evidence, never an empty session: preserve them before publishing replacement bytes.
-enum RecoverySnapshots {
+package enum RecoverySnapshots {
     struct Generations: Equatable, Sendable {
         let current: Data?
         let previous: Data?
@@ -57,7 +57,7 @@ enum RecoverySnapshots {
 
     /// Explicit profile deletion also removes its local recovery generations. Other
     /// profiles and user-created/exported library backups remain independent.
-    static func forget(profileID: UUID, in directory: URL) {
+    package static func forget(profileID: UUID, in directory: URL) {
         let fm = FileManager.default
         let names = [ProfileManager.sessionURL(for: profileID, in: directory).lastPathComponent,
                      ProfileManager.spacesURL(for: profileID, in: directory).lastPathComponent,
@@ -82,7 +82,7 @@ enum RecoverySnapshots {
     /// Runs before profile/session restoration can mutate any saved state. Each unclean
     /// launch gets an independent directory, including the launch after another failed
     /// restore. Failure aborts startup rather than risking the originals.
-    static func preserveLaunch(in directory: URL) throws {
+    package static func preserveLaunch(in directory: URL) throws {
         let fm = FileManager.default
         let files = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter {
             let name = $0.lastPathComponent
@@ -96,5 +96,26 @@ enum RecoverySnapshots {
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: archive, withIntermediateDirectories: true)
         for file in files { try fm.copyItem(at: file, to: archive.appendingPathComponent(file.lastPathComponent)) }
+        prune(archive.deletingLastPathComponent(), keeping: keptLaunches)
+    }
+
+    /// How many unclean launches keep their copies. Each holds a full set of session
+    /// files, and a crash loop would otherwise add one per launch forever.
+    package static let keptLaunches = 3
+
+    /// Removes all but the newest `count` launch folders in `root`. Only after the new
+    /// copy is complete, so the newest originals are never the ones at risk.
+    static func prune(_ root: URL, keeping count: Int) {
+        let fm = FileManager.default
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .creationDateKey]
+        let folders = ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: Array(keys))) ?? []).compactMap { url -> (URL, Date)? in
+            // Never traverse or remove an unexpected symlink or file.
+            guard let values = try? url.resourceValues(forKeys: keys), values.isDirectory == true,
+                  values.isSymbolicLink != true, UUID(uuidString: url.lastPathComponent) != nil else { return nil }
+            return (url, values.creationDate ?? .distantPast)
+        }
+        for (folder, _) in folders.sorted(by: { $0.1 > $1.1 }).dropFirst(max(0, count)) {
+            try? fm.removeItem(at: folder)
+        }
     }
 }

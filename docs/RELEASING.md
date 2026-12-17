@@ -40,12 +40,12 @@ not renumber history or require an immediate release.
 
 | Number or control | Meaning / when to change it |
 | --- | --- |
-| `PATCH`, the third number | Routine fixes, security fixes, polish, and small compatible improvements. This is the default release bump. `0.0.39` → `0.0.40`. |
-| `MINOR`, the second number | A meaningful feature milestone or a substantial group of compatible improvements. Resets patch to zero: `0.0.39` → `0.1.0`. |
+| `PATCH`, the third number | Only fixes, security fixes, polish, and small tweaks to existing features (a new setting, filter, or option on something users already have). No headline feature. `0.2.6` → `0.2.7`. |
+| `MINOR`, the second number | Required when the release ships at least one headline feature: something a user would name in “what's new” as a new thing Vane can do, such as a new sync, import source, web platform API, system integration, panel, or interface style. Resets patch to zero: `0.2.6` → `0.3.0`. |
 | `MAJOR`, the first number | A deliberately declared major milestone or incompatible change. Resets minor and patch to zero: `0.8.4` → `1.0.0`. Moving to `1.0.0` is a separate readiness decision, never a date or commit-count threshold. |
 | Leading `0` | Vane is still before its `1.0` milestone. No number of patches automatically rolls it to the next minor or major; `0.0.99` → `0.0.100` is valid. |
 | `channel=stable` / `channel=nightly` | Selects what the release workflow publishes. Defaults to Stable on manual dispatch; scheduled runs select Nightly. This does not change anyone's in-app channel preference. |
-| `bump=patch` / `minor` / `major` | Controls the next Stable version on manual dispatch. Defaults to patch and is ignored for Nightly or a pushed tag. Calculation starts from the numerically highest exact `vMAJOR.MINOR.PATCH` tag, including a tag without a published release; prerelease tags do not count. With no stable tags, patch starts at `v0.0.1`. |
+| `bump=patch` / `minor` / `major` | Controls the next Stable version on manual dispatch; choose it with [Choosing the Stable bump](#choosing-the-stable-bump). Defaults to patch and is ignored for Nightly or a pushed tag. Calculation starts from the numerically highest exact `vMAJOR.MINOR.PATCH` tag, including a tag without a published release; prerelease tags do not count. With no stable tags, patch starts at `v0.0.1`. |
 | `v` in `v0.0.40` | Git tag prefix. The release build strips it before stamping the app version. |
 | `-nightly.YYYYMMDD.N` | Marks a Nightly prerelease. The core is the next patch after the highest stable tag; the date is the workflow run's original UTC creation date, not its eventual publication date. `N` is the next available numeric counter for that core and date, normally starting at 1. |
 | Workflow run ID / attempt | GitHub execution identifiers, not the current public nightly counter. The run ID is stored in the annotated tag as `vane-release-run:ID` so a publication retry can reuse its tag and source. Legacy nightlies used the run ID as their last number. |
@@ -66,6 +66,23 @@ revision that day uses `.2`; an unchanged revision produces nothing. A new date
 starts at `.1`. A deliberate Stable patch publishes `v0.0.40`, which outranks all
 `0.0.40-nightly.…` versions; subsequent nightlies use `0.0.41-nightly.…`. Choosing
 minor instead publishes `v0.1.0` and subsequent nightlies use `0.1.1-nightly.…`.
+
+### Choosing the Stable bump
+
+Before dispatching, list the user-facing changes since the last stable tag
+(`git log --format=%s vLAST..main`) and choose:
+
+1. Any headline feature (see `MINOR` above) → `minor`. Size is not the test: one
+   headline feature is enough, and many fixes are not.
+2. Otherwise → `patch`. Commit count does not matter; a large batch of fixes and
+   polish is still a patch.
+3. `major` only by explicit maintainer decision.
+
+When in doubt between patch and minor, choose minor. The headline features become
+the top of the release notes. For context only: 0.2.4 (Ask on Page, Streamlined
+style) and 0.2.6 (WebUSB/Web Bluetooth, Shortcuts and Siri, new browser imports)
+shipped headline features as patches. Those tags stay as they are; do not
+renumber them.
 
 ## Publish a release
 
@@ -139,8 +156,7 @@ New installations default to Stable even when the app was downloaded from a nigh
 release; select Nightly explicitly to continue receiving early builds. Stable and
 Nightly store conditional-request headers and cached offers separately.
 
-Focused fixtures: `python3 scripts/test-update-channel.py`,
-`python3 scripts/test-prepare-nightly.py`, `python3 scripts/test-release-workflow.py`,
+Focused fixtures: `python3 scripts/test-update-channel.py`
 and `swift test --filter UpdaterChannelTests`.
 
 ### When a published release reaches the app
@@ -166,7 +182,7 @@ returning to the app if at least five minutes have elapsed since the last check,
 and on its minute timer once at least 30 minutes have elapsed. After a network or
 rate-limit error, automatic activation/timer checks back off to one hour. These
 intervals live in `Release.activationFloor`, `Release.period`, and
-`Release.backoffPeriod` in [Updater.swift](../Sources/Vane/Updater.swift); launch
+`Release.backoffPeriod` in [Updater.swift](../Sources/VaneUpdater/Updater.swift); launch
 delay and timer tick are in `Updater.begin()`. **Check for Updates…** bypasses the
 automatic toggle and timing floors. Active downloads/installations and updates
 awaiting relaunch keep their existing transaction rather than starting another.
@@ -331,6 +347,9 @@ installation and upgrade still need to be exercised separately.
 - Exercise a clean-Mac install and upgrade/rollback separately. Retain the exact archive, revision, macOS version, signature, and results.
 - Review [compatibility evidence](REAL-SITE-COMPATIBILITY.md); do not convert skipped/account/device checks into passes.
 - Confirm all task-owned browser/helper processes exited and remove only owned test resources.
+- For a stable release, add its section to `release-notes.html` on the `website` branch, with `id` set to the exact tag (for example `v0.2.6`). Updated apps open `https://vane.so/release-notes.html#<tag>` from the "See What's New" button on their "Update Complete" card; user-facing changes only.
+- Make each stable release's notes visual, not a wall of bullets. Lead with its 3–5 biggest features, each with a short heading, one sentence and a screenshot or short looping video. List the smaller changes and fixes after them as short bullets without media. Older sections stay as they are. The first release that uses media adds its figure/video styling to `site.css` on the `website` branch (responsive `max-width`) and bumps the `site.css?v=` cache version in every HTML page.
+- Release-note media: put files in `media/release-notes/<tag>/` on the `website` branch. Every image or video gets `width`/`height` so the page doesn't jump while it loads. Images also get `alt` text and `loading="lazy"`. Videos are MP4 under about 5 MB with `autoplay muted loop playsinline preload="none"` and a poster image. Under `prefers-reduced-motion`, drop `autoplay` and show `controls`. Use one capture per feature, in whichever theme reads best. Agents don't take over the user's screen, so capture from an isolated demo copy or ask the user for captures. Never block the release on them: if media is still missing at publish time, ship that feature text-only.
 
 Passkeys additionally need Apple’s managed browser entitlement approval, matching
 provisioning, and registration/sign-in validation. A Developer ID certificate or

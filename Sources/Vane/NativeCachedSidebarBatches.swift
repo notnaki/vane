@@ -10,7 +10,6 @@ import SwiftUI
         guard let value = getenv("VANE_EXPERIMENT_NATIVE_ROW_BATCH_CACHE") else { return true }
         return strcmp(value, "0") != 0
     }
-    static let provenance = "native-row-batch-stable-owners-v2"
 }
 private struct NativeCachedSidebarBatchesKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
@@ -26,10 +25,11 @@ struct NativeCachedSidebarBatchCounts: Sendable {
     var graphDetaches = 0
     var graphEvictions = 0
     var rootUpdates = 0
+    /// Owners an update left as they were: their root would have captured the same.
+    var keptRoots = 0
     /// Section updates SwiftUI delivered; each one resubmits every cached owner's root.
     var configures = 0
-    /// Of those, updates with the same structural revision and disclosure sample:
-    /// only the environment changed.
+    /// Of those, updates with the same structural revision: only the environment changed.
     var environmentConfigures = 0
     var rangeChanges = 0
     var protectionOwnerTreeScans = 0
@@ -37,31 +37,6 @@ struct NativeCachedSidebarBatchCounts: Sendable {
     var inactiveScopeHits = 0
     var inactiveScopeMisses = 0
     var inactiveScopeEvictions = 0
-    /// Disclosure frames an owner's rows were placed again by SwiftUI, and frames its
-    /// carrier presented instead.
-    var disclosureRowPlacements = 0
-    var disclosureCarrierMoves = 0
-    /// Interpolated disclosure samples presented, however many owners each reached.
-    var disclosureUpdates = 0
-}
-@MainActor protocol NativeCachedSidebarBatchesReporting: AnyObject {
-    var usesThreeBatchBudget: Bool { get }
-    var requestedMaxGraphBudget: Int { get }
-    var visibleCoverageExceedsBudget: Bool { get }
-    var residentRowRange: Range<Int> { get }
-    var stagingEnabled: Bool { get }
-    var attachedLogicalRows: Int { get }
-    var cachedLogicalRows: Int { get }
-    var attachedGraphCount: Int { get }
-    /// Nominal viewport plus two endpoint owners; interaction keepalives,
-    /// tall viewports, AX expansion and reordered sparse owners may exceed it.
-    var nominalAttachedGraphBudget: Int { get }
-    var attachedGraphBudgetExceeded: Bool { get }
-    var cachedGraphCount: Int { get }
-    var inactiveGraphCount: Int { get }
-    var batchCacheProvenance: String { get }
-    var batchCounts: NativeCachedSidebarBatchCounts { get }
-    var recordsProtectionTreeScans: Bool { get set }
 }
 
 /// A row never changes hosting owner while its structural model identity exists.
@@ -70,200 +45,21 @@ private struct NativeSidebarOwnedSlot: Identifiable {
     let row: SidebarRows.Row
     let index: Int
     var rollout: SidebarFolderRolloutGeometry?
+    /// A row a collapse hid, kept mounted but drawn nowhere, so unfolding it again updates
+    /// its views instead of building them afresh. See `NativeCachedSidebarBatchesView.parked`.
+    var parked = false
     var id: String { row.id }
 }
 
-/// Only rows whose visibility differs from the section's resting baseline enter
-/// the animation vector. A large unchanged outline adds no per-frame arithmetic.
-struct NativeSidebarDisclosureVisibility: VectorArithmetic {
-    var rowCount: CGFloat = 0
-    var changes: [String: CGFloat] = [:]
-    static let zero = Self()
-    func change(for row: String) -> CGFloat { changes[row, default: 0] }
-    // SwiftUI runs this arithmetic several times for every animation frame. A disclosure
-    // from rest has one empty operand, and the rest is done in place with one hash per row.
-    static func + (lhs: Self, rhs: Self) -> Self {
-        var result = lhs
-        result += rhs
-        return result
-    }
-    static func - (lhs: Self, rhs: Self) -> Self {
-        var result = lhs
-        result -= rhs
-        return result
-    }
-    static func += (lhs: inout Self, rhs: Self) {
-        lhs.rowCount += rhs.rowCount
-        lhs.combine(rhs.changes) { $0 + $1 }
-    }
-    static func -= (lhs: inout Self, rhs: Self) {
-        // The same IEEE results as adding the operand scaled by -1.
-        lhs.rowCount -= rhs.rowCount
-        lhs.combine(rhs.changes) { $0 - $1 }
-    }
-    /// A sum of exactly zero leaves the sparse vector, as does a zero that was never in it.
-    private mutating func combine(_ other: [String: CGFloat], _ operation: (CGFloat, CGFloat) -> CGFloat) {
-        guard !other.isEmpty else { return }
-        // Interpolation combines a vector with a scaled copy of itself: the same rows in
-        // the same storage order. Checking that is a walk; then no row is hashed at all.
-        if changes.count == other.count, changes.keys.elementsEqual(other.keys) {
-            var cancelled = false
-            var index = changes.values.startIndex
-            for delta in other.values {
-                let value = operation(changes.values[index], delta)
-                changes.values[index] = value
-                if value == 0 { cancelled = true }
-                changes.values.formIndex(after: &index)
-            }
-            if cancelled { changes = changes.filter { $0.value != 0 } }
-            return
-        }
-        for (row, delta) in other {
-            if let index = changes.index(forKey: row) {
-                let value = operation(changes.values[index], delta)
-                if value == 0 { changes.remove(at: index) }
-                else { changes.values[index] = value }
-            } else {
-                let value = operation(0, delta)
-                if value != 0 { changes[row] = value }
-            }
-        }
-    }
-    mutating func scale(by rhs: Double) {
-        rowCount *= CGFloat(rhs)
-        var index = changes.values.startIndex
-        while index != changes.values.endIndex {
-            changes.values[index] *= CGFloat(rhs)
-            changes.values.formIndex(after: &index)
-        }
-    }
-    var magnitudeSquared: Double {
-        Double(rowCount * rowCount + changes.values.reduce(0) { $0 + $1 * $1 })
-    }
-}
-
-struct NativeSidebarDisclosureSample: Equatable {
-    let baseline: Set<String>
-    let visibility: NativeSidebarDisclosureVisibility
-    let isSettled: Bool
-    init(baseline: Set<String>, visibility: NativeSidebarDisclosureVisibility, isSettled: Bool) {
-        self.baseline = baseline
-        self.isSettled = isSettled
-        // SwiftUI can still supply the interrupted modifier's interpolated data
-        // after an explicit immediate settlement rebased its nonanimated state.
-        // A settled basis is authoritative; that old curve cannot expand it again.
-        self.visibility = isSettled ? .init(rowCount: CGFloat(baseline.count)) : visibility
-    }
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.visibility == rhs.visibility && lhs.baseline == rhs.baseline && lhs.isSettled == rhs.isSettled
-    }
-    func progress(for row: String) -> CGFloat {
-        min(1, max(0, (baseline.contains(row) ? 1 : 0) + visibility.change(for: row)))
-    }
-    func starting(from previous: Self?, transaction: Transaction, sameScope: Bool,
-                  membershipUnchanged: Bool, reducedMotion: Bool) -> Self {
-        guard sameScope, !isSettled, !transaction.disablesAnimations, !reducedMotion,
-              transaction.animation != nil || membershipUnchanged,
-              let previous, previous.baseline == baseline else { return self }
-        // Structural layout probes carry the destination before the outer
-        // extent presents its first interpolated frame. Keep the last visible
-        // pose until presentDisclosure delivers that frame, but adopt the new
-        // unsettled lifecycle so closing rows remain retained during motion.
-        return Self(baseline: baseline, visibility: previous.visibility, isSettled: isSettled)
-    }
-}
-
-private struct NativeSidebarDisclosureSampleKey: EnvironmentKey {
-    static let defaultValue: NativeSidebarDisclosureSample? = nil
-}
-private extension EnvironmentValues {
-    var nativeSidebarDisclosureSample: NativeSidebarDisclosureSample? {
-        get { self[NativeSidebarDisclosureSampleKey.self] }
-        set { self[NativeSidebarDisclosureSampleKey.self] = newValue }
-    }
-}
-
-/// Keep the baseline stable across ordinary renders and interruptible disclosure.
-/// Scope changes already cross the native bridge as immediate handoffs.
-@MainActor final class NativeSidebarDisclosureBaseline: @MainActor ObservableObject {
-    let objectWillChange = ObservableObjectPublisher()
-    private var scope: SidebarNativeReadinessScope?
-    private var captured = false
-    private var target = Set<String>()
-    private var scheduledRevision: UUID?
-    private var completionRevision: UUID?
-    private(set) var rows = Set<String>()
-    private(set) var revision = UUID()
-    private var needsCompletion = false
-    var isSettled: Bool { !needsCompletion }
-    private var targetCaptured = false
-    private(set) var visibility = NativeSidebarDisclosureVisibility.zero
-    func capture(_ ids: Set<String>, scope: SidebarNativeReadinessScope?) {
-        if !captured || self.scope != scope {
-            captured = true
-            self.scope = scope
-            rows = ids
-            targetCaptured = false
-            needsCompletion = false
-            revision = UUID(); scheduledRevision = nil; completionRevision = nil
-        }
-        if target != ids {
-            needsCompletion = targetCaptured
-            revision = UUID(); target = ids; scheduledRevision = nil; completionRevision = nil
-        }
-        targetCaptured = true
-        let changes = Dictionary(uniqueKeysWithValues: rows.symmetricDifference(target).map {
-            ($0, target.contains($0) ? CGFloat(1) : CGFloat(-1))
-        })
-        visibility = NativeSidebarDisclosureVisibility(rowCount: CGFloat(target.count), changes: changes)
-    }
-    func registerCompletion(in transaction: inout Transaction) {
-        guard needsCompletion else { return }
-        let value = visibility
-        let revision = revision
-        if transaction.disablesAnimations {
-            // An explicit immediate update cancels this disclosure. Its endpoint
-            // does not own an animation completion, and a removed callback from
-            // the interrupted curve may remain pending for that curve's lifetime.
-            // Rebase outside the update, guarded by this exact target revision.
-            finished(value, revision: revision)
-            return
-        }
-        guard completionRevision != revision else { return }
-        completionRevision = revision
-        transaction.addAnimationCompletion(criteria: .removed) { [weak self] in
-            self?.finished(value, revision: revision)
-        }
-    }
-    private func finished(_ value: NativeSidebarDisclosureVisibility, revision: UUID) {
-        guard self.revision == revision, needsCompletion, value == visibility,
-              scheduledRevision != revision else { return }
-        scheduledRevision = revision
-        // Updating the basis during native/SwiftUI update is unsafe. At rest,
-        // replace it outside that callback, with no animation and identical pose.
-        DispatchQueue.main.async { [weak self] in
-            _ = self?.commitSettledVisibility(value, revision: revision)
-        }
-    }
-    private var structuralKey: NativeSidebarStructuralKey?
-    private var structuralRevision = UUID()
-    /// One revision per structural input. A section that cannot name its inputs
-    /// gets a new one on every pass, which reconfigures the native owners.
-    func structuralRevision(for key: NativeSidebarStructuralKey?) -> UUID {
-        guard let key else { structuralKey = nil; return UUID() }
-        if key != structuralKey { structuralKey = key; structuralRevision = UUID() }
-        return structuralRevision
-    }
-    @discardableResult func commitSettledVisibility(_ value: NativeSidebarDisclosureVisibility, revision: UUID) -> Bool {
-        guard self.revision == revision, value == visibility, needsCompletion else { return false }
-        Motion.instant {
-            objectWillChange.send()
-            rows = target
-            visibility = NativeSidebarDisclosureVisibility(rowCount: CGFloat(target.count), changes: [:])
-            needsCompletion = false
-            scheduledRevision = nil
-        }
-        return true
+/// One revision per structural input. A section that cannot name its inputs gets a new
+/// one on every pass, which reconfigures the native owners.
+@MainActor final class NativeSidebarStructuralRevision {
+    private var key: NativeSidebarStructuralKey?
+    private var revision = UUID()
+    func revision(for key: NativeSidebarStructuralKey?) -> UUID {
+        guard let key else { self.key = nil; return UUID() }
+        if key != self.key { self.key = key; revision = UUID() }
+        return revision
     }
 }
 
@@ -286,200 +82,6 @@ struct NativeSidebarStructuralKey: Equatable {
     let protectedRows: Set<String>
     let readinessSection: String?
     let owner: ObjectIdentifier?
-}
-
-/// Prefixes are captured once per structural update. Per-frame placement touches
-/// only the sparse visibility changes and the bounded set of mounted owners.
-struct NativeSidebarDisclosureLayout {
-    private struct Position {
-        let index: Int
-        let parent: String?
-        let shownInBaseline: Bool
-    }
-    let order: [String]
-    private var positions: [String: Position] = [:]
-    private var baselinePrefix: [CGFloat] = [0]
-    private var subtreeEnds: [String: Int] = [:]
-    private var representatives: [String: String] = [:]
-    let travelLimits: [String: CGFloat]
-    init(order: [String], baseline: Set<String>, groups: [String: String],
-         parents: [String: String] = [:], travelLimits: [String: CGFloat] = [:]) {
-        self.order = order
-        self.travelLimits = travelLimits
-        let parents = parents.merging(groups) { actual, _ in actual }
-        let ids = Set(order)
-        for (index, row) in order.enumerated() {
-            let parent = parents[row].flatMap { ids.contains($0) ? $0 : nil }
-            positions[row] = Position(index: index, parent: parent, shownInBaseline: baseline.contains(row))
-            baselinePrefix.append(baselinePrefix.last! + (baseline.contains(row) ? 1 : 0))
-            if let parent {
-                if representatives[parent] == nil ||
-                    (baseline.contains(row) && !baseline.contains(representatives[parent]!)) {
-                    representatives[parent] = row
-                }
-            }
-            var ancestor = parent
-            var visited = Set<String>()
-            while let folder = ancestor, visited.insert(folder).inserted {
-                subtreeEnds[folder] = index + 1
-                ancestor = parents[folder]
-            }
-        }
-    }
-    func frame(visibility: NativeSidebarDisclosureVisibility) -> Frame { Frame(layout: self, visibility: visibility) }
-    /// One sparse index and geometry cache is shared by every native owner for
-    /// this sample. Prefix queries never rescan the changing descendant set.
-    final class Frame {
-        private let layout: NativeSidebarDisclosureLayout
-        private let visibility: NativeSidebarDisclosureVisibility
-        private let changedIndices: [Int]
-        private let changedPrefix: [CGFloat]
-        private var origins: [String: CGFloat] = [:]
-        private var edges: [String: CGFloat] = [:]
-        private var clips: [String: CGFloat] = [:]
-        private(set) var indexProbes = 0
-        var indexedContributionCount: Int { changedIndices.count }
-        init(layout: NativeSidebarDisclosureLayout, visibility: NativeSidebarDisclosureVisibility) {
-            self.layout = layout
-            self.visibility = visibility
-            let changes = visibility.changes.compactMap { row, delta -> (Int, CGFloat)? in
-                layout.positions[row].map { ($0.index, delta) }
-            }.sorted { $0.0 < $1.0 }
-            changedIndices = changes.map(\.0)
-            var prefix: [CGFloat] = [0]
-            for (_, delta) in changes { prefix.append(prefix.last! + delta) }
-            changedPrefix = prefix
-        }
-        private func changedPrefix(before bound: Int) -> CGFloat {
-            guard bound > 0 else { return 0 }
-            var lower = 0
-            var upper = changedIndices.count
-            while lower < upper {
-                indexProbes += 1
-                let middle = (lower + upper) / 2
-                if changedIndices[middle] < bound { lower = middle + 1 }
-                else { upper = middle }
-            }
-            return changedPrefix[lower]
-        }
-        private func sum(_ range: Range<Int>) -> CGFloat {
-            layout.baselinePrefix[range.upperBound] - layout.baselinePrefix[range.lowerBound]
-                + changedPrefix(before: range.upperBound) - changedPrefix(before: range.lowerBound)
-        }
-        private func progress(_ row: String) -> CGFloat {
-            min(1, max(0, (layout.positions[row]?.shownInBaseline == true ? 1 : 0) + visibility.change(for: row)))
-        }
-        func position(for row: String) -> CGFloat? {
-            origin(for: row, depth: 0)
-        }
-        private func origin(for row: String, depth: Int) -> CGFloat? {
-            if let cached = origins[row] { return cached }
-            guard let position = layout.positions[row], depth < 64 else { return nil }
-            guard let parent = position.parent, let header = layout.positions[parent],
-                  header.index < position.index,
-                  let headerY = origin(for: parent, depth: depth + 1),
-                  let representative = layout.representatives[parent] else {
-                let value = sum(0..<position.index)
-                origins[row] = value
-                return value
-            }
-            let end = layout.subtreeEnds[parent, default: header.index + 1]
-            let revealed = min(progress(parent), progress(representative))
-            let headerVisibility = progress(parent)
-            let fraction = headerVisibility > 0 ? revealed / headerVisibility : 0
-            let prefix: CGFloat
-            let extent: CGFloat
-            if revealed > 0 {
-                prefix = sum((header.index + 1)..<position.index) / revealed
-                extent = max(0, sum((header.index + 1)..<end) / revealed)
-            } else {
-                // A completely folded group is masked. Its full-spacing hidden pose
-                // remains defined even when both visibility factors are zero.
-                prefix = CGFloat(position.index - header.index - 1)
-                extent = CGFloat(end - header.index - 1)
-            }
-            let value = headerY + 1 + prefix - min(extent, layout.travelLimits[parent] ?? extent) * (1 - fraction)
-            origins[row] = value
-            return value
-        }
-        func revealEdge(for header: String) -> CGFloat? {
-            if let cached = edges[header] { return cached }
-            guard let y = position(for: header) else { return nil }
-            var edge = y + 1
-            var ancestor = layout.positions[header]?.parent
-            var visited = Set<String>()
-            while let parent = ancestor, visited.insert(parent).inserted {
-                if let y = position(for: parent) { edge = max(edge, y + 1) }
-                ancestor = layout.positions[parent]?.parent
-            }
-            edges[header] = edge
-            return edge
-        }
-        func clipTop(for row: String) -> CGFloat? {
-            if let cached = clips[row] { return cached }
-            guard let parent = layout.positions[row]?.parent,
-                  let edge = revealEdge(for: parent),
-                  let y = position(for: row) else { return nil }
-            let value = edge - y
-            clips[row] = value
-            return value
-        }
-        /// Moving an owner whole by `offset` and clipping it above `edge`, both in points.
-        typealias CarrierMove = (offset: CGFloat, edge: CGFloat?)
-        /// The one move that turns `rows` laid out at `rest` into this frame's pose, or nil
-        /// when there is none. It exists when every row is displaced equally, every clip
-        /// that differs from the resting one is at a single shared edge the resting clip
-        /// already lies above, and nothing else of the owner paints above that edge.
-        func carrierMove(of rows: [String], from rest: Frame, pitch: CGFloat, rowHeight: CGFloat) -> CarrierMove? {
-            // A hundredth of a point: far inside a pixel, well outside float error.
-            let tolerance: CGFloat = 0.01
-            var offset: CGFloat?
-            var edge: CGFloat?
-            var highest = CGFloat.infinity
-            for row in rows {
-                guard let y = position(for: row), let resting = rest.position(for: row) else { return nil }
-                let travel = (y - resting) * pitch
-                if let offset { guard abs(offset - travel) <= tolerance else { return nil } } else { offset = travel }
-                switch (clipTop(for: row), rest.clipTop(for: row)) {
-                // Unclipped rows keep their adornments up to a row height outside their slot.
-                case (nil, nil): highest = min(highest, y * pitch - rowHeight)
-                case let (clip?, restClip?):
-                    let revealed = (y + clip) * pitch
-                    if abs(clip - restClip) * pitch <= tolerance { highest = min(highest, revealed) }
-                    else if restClip > clip { return nil }
-                    else if let edge { guard abs(edge - revealed) <= tolerance else { return nil } }
-                    else { edge = revealed }
-                default: return nil
-                }
-            }
-            guard let offset else { return nil }
-            if let edge, highest < edge - tolerance { return nil }
-            return (offset, edge)
-        }
-    }
-}
-
-/// This is the sole interpolation for both the outer extent and native strips.
-/// Per-row components also cover equal-height close/open swaps between folders.
-///
-/// Each interpolated sample is handed to the native bridge as its own value. Writing it
-/// into the environment instead makes AppKit pass a changed environment to every hosting
-/// root under the bridge, and every row and native control in them adopts it again on
-/// every frame of the disclosure.
-private struct NativeSidebarDisclosureExtent<Content: View>: View, Animatable {
-    let baseline: Set<String>
-    let isSettled: Bool
-    var visibility: NativeSidebarDisclosureVisibility
-    let content: (NativeSidebarDisclosureSample) -> Content
-    nonisolated var animatableData: NativeSidebarDisclosureVisibility {
-        get { visibility }
-        set { visibility = newValue }
-    }
-    var body: some View {
-        let sample = NativeSidebarDisclosureSample(baseline: baseline, visibility: visibility, isSettled: isSettled)
-        return content(sample)
-            .frame(height: max(0, sample.visibility.rowCount * (Look.rowHeight + Look.rowGap) - Look.rowGap))
-    }
 }
 
 /// Independent native owners must start one folder strip in one transaction.
@@ -548,6 +150,8 @@ private struct SidebarFolderRolloutGeometry {
     let clipTop: CGFloat
     let start: NativeSidebarRolloutStart
     var closing = false
+    /// Core Animation carries this strip on its owner's layer; the row itself stays at rest.
+    var native = false
 }
 
 /// Folder contents roll as one strip beneath their header, keeping row spacing.
@@ -569,23 +173,6 @@ private struct SidebarFolderRollout: AnimatableModifier {
     }
 }
 
-private struct SidebarSharedFolderRollout: ViewModifier {
-    let clipTop: CGFloat?
-    func body(content: Content) -> some View {
-        content.clipShape(SidebarSharedFolderRolloutClip(top: clipTop))
-    }
-}
-private struct SidebarSharedFolderRolloutClip: Shape {
-    let top: CGFloat?
-    func path(in rect: CGRect) -> Path {
-        guard let top else {
-            // With no rollout, leave normal row adornments outside its bounds.
-            return Path(rect.insetBy(dx: -Look.rowHeight, dy: -Look.rowHeight))
-        }
-        return Path(CGRect(x: rect.minX, y: top, width: rect.width, height: max(0, rect.maxY - top)))
-    }
-}
-
 private struct SidebarFolderRolloutClip: Shape {
     let top: CGFloat
     func path(in rect: CGRect) -> Path {
@@ -602,33 +189,16 @@ private struct SidebarFolderRolloutRow<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var saver = BatterySaver.shared
     let requested: SidebarFolderRolloutGeometry?
-    let sharedProgress: CGFloat?
-    let sharedClipTop: CGFloat?
     let content: Content
     let finished: (UUID) -> Void
-    init(geometry: SidebarFolderRolloutGeometry?, sharedProgress: CGFloat?, sharedClipTop: CGFloat?, finished: @escaping (UUID) -> Void,
+    package init(geometry: SidebarFolderRolloutGeometry?, finished: @escaping (UUID) -> Void,
          @ViewBuilder content: () -> Content) {
         _geometry = State(initialValue: geometry)
         requested = geometry
-        self.sharedProgress = sharedProgress
-        self.sharedClipTop = sharedClipTop
         self.finished = finished
         self.content = content()
     }
     var body: some View {
-        if let sharedProgress {
-            content.modifier(SidebarSharedFolderRollout(clipTop: sharedClipTop))
-                // Each sample is already interpolated by the outer section.
-                // A second native-root animation would separate drawing and hits.
-                .animation(nil, value: sharedProgress)
-                .onChange(of: reduceMotion || saver.isActive) { _, reduced in
-                    if reduced, let requested, requested.closing { finished(requested.id) }
-                }
-        } else {
-            independentRollout
-        }
-    }
-    private var independentRollout: some View {
         content.modifier(SidebarFolderRollout(progress: progress,
             geometry: geometry, reduced: suppressed || reduceMotion || saver.isActive))
             .onAppear {
@@ -743,11 +313,19 @@ extension View {
     func configure(row: String, generation: UInt64, committed: @escaping (NativeSidebarRowLayoutView) -> Void) {
         self.rowID = row
         self.committed = committed
+        // A kept root still carries the generation it was set with; `reissue` moved past it.
+        let generation = max(generation, self.generation)
         if self.generation != generation || committedGeneration == nil {
             self.generation = generation
             committedGeneration = nil
             needsLayout = true
         }
+    }
+    /// The owner kept this row's root through an update; its layout commits the new one.
+    func reissue(_ generation: UInt64) {
+        self.generation = generation
+        committedGeneration = nil
+        needsLayout = true
     }
     override func layout() {
         super.layout()
@@ -787,72 +365,86 @@ private struct NativeSidebarRowLayoutAnchor: NSViewRepresentable {
     }
 }
 
-/// A native hosting boundary must honor both the caller's transaction and the
-/// two motion policies before assigning its structural placement animation.
-@MainActor enum NativeSidebarPlacementMotion {
-    static func animation(transaction: Transaction, reduceMotion: Bool, reducedByPolicy: Bool) -> Animation? {
-        transaction.disablesAnimations || reduceMotion || reducedByPolicy ? nil : (transaction.animation ?? Look.quick)
-    }
-}
-
-/// The section's interpolated disclosure sample and shared frame. Each slot reads its
-/// own placement here, so a frame of the curve updates only the placement of rows,
-/// never their owners' roots, environments or row content.
-@MainActor @Observable final class NativeSidebarDisclosurePose {
-    private(set) var sample: NativeSidebarDisclosureSample?
-    private(set) var frame: NativeSidebarDisclosureLayout.Frame?
-    /// Changes exactly when the sampled visibility does.
-    private(set) var revision = 0
-    // The bridge presents from updateNSView, where SwiftUI tracks observed reads.
-    // Comparing against these copies keeps it from depending on its own writes.
-    @ObservationIgnored private var presentedSample: NativeSidebarDisclosureSample?
-    @ObservationIgnored private var presentedFrame: NativeSidebarDisclosureLayout.Frame?
-    @ObservationIgnored private var presentedRevision = 0
-    /// Whether any slot has a different placement to render.
-    @discardableResult func present(sample: NativeSidebarDisclosureSample?, frame: NativeSidebarDisclosureLayout.Frame?) -> Bool {
-        var changed = false
-        if sample?.visibility != presentedSample?.visibility {
-            presentedRevision &+= 1
-            revision = presentedRevision
-            changed = true
-        }
-        if sample != presentedSample { presentedSample = sample; self.sample = sample; changed = true }
-        if frame !== presentedFrame { presentedFrame = frame; self.frame = frame; changed = true }
-        return changed
-    }
-}
-
 private struct NativeSidebarPlacedSlot<Content: View>: View {
     let slot: NativeSidebarOwnedSlot
-    let pose: NativeSidebarDisclosurePose
+    /// Core Animation carries the owner whole: its rows land at their new places at once,
+    /// while rows that come or go still fade where they are.
+    let carried: Bool
+    let placement: Animation?
     let finished: (UUID) -> Void
     let content: Content
     var body: some View {
-        let sample = pose.sample
-        let frame = pose.frame
-        let pitch = Look.rowHeight + Look.rowGap
-        SidebarFolderRolloutRow(geometry: slot.rollout, sharedProgress: sample.map { $0.progress(for: slot.id) },
-            sharedClipTop: frame?.clipTop(for: slot.id).map { $0 * pitch }, finished: finished) { content }
-            .allowsHitTesting(slot.rollout?.closing != true)
-            .disabled(slot.rollout?.closing == true)
-            .accessibilityHidden(slot.rollout?.closing == true)
-            .offset(y: (frame?.position(for: slot.id) ?? CGFloat(slot.index)) * pitch)
-            // This sample already owns the interpolation. Suppress the inherited
-            // transaction around placement itself, not merely around the row
-            // content inside the offset modifier.
-            .animation(nil, value: frame == nil ? nil : pose.revision)
+        let inert = slot.parked || slot.rollout?.closing == true
+        // A strip Core Animation carries is drawn at rest here; only an owner whose rows
+        // move unequally still rolls its strip in SwiftUI.
+        SidebarFolderRolloutRow(geometry: slot.rollout?.native == true ? nil : slot.rollout, finished: finished) { content }
+            // Modifiers, never a branch: a parked row must keep its identity to stay warm.
+            // It goes at once: a row a fold hides without rolling was out of view, and fading
+            // on its way to its rest it was drawn over the rows of the rolling strip.
+            .animation(slot.parked ? nil : placement) { $0.opacity(slot.parked ? 0 : 1) }
+            // Not `.disabled`: flipping it re-merged every environment writer in the row,
+            // about 12 ms of each folder toggle. Keys refuse a parked row instead: it is never
+            // among its navigation's rows (`NativeSidebarNavigation.admits`).
+            .allowsHitTesting(!inert)
+            .accessibilityHidden(inert)
+            // Parked rows rest beneath the section's first row, inert under the live row there.
+            // Core Animation already carries this owner's layer from where it was drawn; a
+            // SwiftUI slide of the same offset on top doubled every reorder's travel. The
+            // offset refuses to interpolate, and is not animated at all: an animation it
+            // ignored still updated every row of the owner each frame, about 300 ms of main
+            // thread per folder toggle. An unscoped transaction would also stop the fades.
+            .animation(carried || slot.parked ? nil : placement) {
+                $0.modifier(NativeSidebarSlotOffset(y: slot.parked ? 0 : CGFloat(slot.index) * (Look.rowHeight + Look.rowGap),
+                                                    animates: !carried || slot.parked))
+            }
     }
+}
+
+/// A slot's place in its owner, which slides only when SwiftUI is the one moving it.
+private struct NativeSidebarSlotOffset: GeometryEffect {
+    var y: CGFloat
+    let animates: Bool
+    nonisolated var animatableData: CGFloat {
+        get { y }
+        set { if animates { y = newValue } }
+    }
+    nonisolated func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 0, y: y))
+    }
+}
+
+/// The section's inherited environment, shared by every cached root it owns. A change
+/// that is only environment (the command bar disabling the sidebar, a theme) reaches the
+/// rows through this, without replacing a root or rebuilding its rows.
+@MainActor @Observable final class NativeSidebarInheritedEnvironment {
+    // Copied value by value (see `NativeSidebarRowEnvironment`): a stored live
+    // EnvironmentValues already answers with the new appearance, so compare against
+    // what was actually sent.
+    var values = NativeSidebarRowEnvironment()
+
+    func matches(_ next: NativeSidebarRowEnvironment) -> Bool {
+        values.isEnabled == next.isEnabled && NativeSidebarPublicEnvironment.sameRowValues(next, values)
+    }
+}
+
+/// The one reader of the shared environment, so a change to it re-evaluates no row builder.
+private struct NativeSidebarInheritedEnvironmentReader: ViewModifier {
+    let inherited: NativeSidebarInheritedEnvironment
+    func body(content: Content) -> some View { content.nativeSidebarPublicEnvironment(inherited.values) }
 }
 
 private struct NativeSidebarBatchRoot<Content: View>: View {
     let slots: [NativeSidebarOwnedSlot]
+    /// Rows hidden by a collapse, kept warm; never placed, sized, hit or announced.
+    var parked: [NativeSidebarOwnedSlot] = []
     let total: Int
     let generation: UInt64
-    let inherited: EnvironmentValues
-    let transaction: Transaction
-    let pose: NativeSidebarDisclosurePose
-    /// Whether the section's shared frame owns placement; fixed per structural update.
-    let framed: Bool
+    let inherited: NativeSidebarInheritedEnvironment
+    /// How SwiftUI animates this owner's rows as they change slots, arrive and leave: nil
+    /// when the update is immediate. Captured per structural update.
+    let placement: Animation?
+    /// Whether Core Animation carries the owner whole, so SwiftUI only fades its rows.
+    var carried = false
     let viewport: SidebarRowsViewport
     let navigation: NativeSidebarNavigation
     weak var interactionOwner: (any NativeSidebarInteractionRetaining)?
@@ -861,8 +453,8 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
     let content: (SidebarRows.Row, Int, Int) -> Content
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(slots) { slot in
-                NativeSidebarPlacedSlot(slot: slot, pose: pose, finished: { finishedClosing(slot.id, $0) },
+            ForEach(slots + parked) { slot in
+                NativeSidebarPlacedSlot(slot: slot, carried: carried, placement: placement, finished: { finishedClosing(slot.id, $0) },
                                         content: slotContent(slot))
                     .environment(\.bufferedSidebarFocus, BufferedSidebarFocus(row: slot.id, viewport: viewport))
                     .environment(\.nativeSidebarNavigationRow, NativeSidebarNavigationRow(row: slot.id, navigation: navigation))
@@ -870,12 +462,12 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .nativeSidebarPublicEnvironment(inherited)
+        .modifier(NativeSidebarInheritedEnvironmentReader(inherited: inherited))
         // Apply the incoming structural transaction only when placement changes.
         // Replaying it on every later descendant update would impose stale motion
         // policy on hover, disclosure and control feedback inside the cached root.
-        .animation(placementAnimation, value: slots.map(\.id))
-        .animation(placementAnimation, value: slots.map(\.index))
+        .animation(placement, value: slots.map(\.id))
+        .animation(placement, value: slots.map(\.index))
     }
     private func slotContent(_ slot: NativeSidebarOwnedSlot) -> some View {
         content(slot.row, slot.index, total)
@@ -888,26 +480,82 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
             // of a row still masked beneath its header takes no hits.
             .geometryGroup()
     }
-    private var placementAnimation: Animation? {
-        if framed { return nil }
-        return NativeSidebarPlacementMotion.animation(transaction: transaction,
-            reduceMotion: inherited.accessibilityReduceMotion, reducedByPolicy: Motion.reduced)
+}
+
+/// Scroll views live-scrolling. Each scroll tick re-renders SwiftUI's scroll
+/// view, and every row host then relaid out and re-ran its hover hit test: most of each
+/// frame. A host already drawn at its size holds that until the scroll ends, as browsers
+/// leave hover where it was; a host given new rows or reattached still draws at once.
+@MainActor enum NativeSidebarLiveScroll {
+    private final class Weak { weak var scroll: NSScrollView?; init(_ scroll: NSScrollView) { self.scroll = scroll } }
+    /// Weak: a window closed mid-momentum never posts the end.
+    private static var scrolling: [Weak] = []
+    private static var observers: [NSObjectProtocol] = []
+    static func install() {
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        for (name, on) in [(NSScrollView.willStartLiveScrollNotification, true), (NSScrollView.didEndLiveScrollNotification, false)] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: nil) { note in
+                nonisolated(unsafe) let object = note.object  // posted on the main thread
+                MainActor.assumeIsolated {
+                    guard let scroll = object as? NSScrollView else { return }
+                    scrolling.removeAll { $0.scroll == nil || $0.scroll === scroll }
+                    if on { scrolling.append(Weak(scroll)) } else { release() }
+                }
+            })
+        }
+    }
+
+    private final class Held { weak var view: NSView?; init(_ view: NSView) { self.view = view } }
+    private static var held: [Held] = []
+    /// True when `view`'s relayout waits for the scroll to end.
+    // ponytail: a row whose title, selection or state changes mid-scroll shows it when the
+    // scroll ends, as does a fresh root's second layout pass; release on input if that shows.
+    static func hold(_ view: NSView, laidOut: Bool) -> Bool {
+        guard laidOut, scrolls(view) else { return false }
+        if !held.contains(where: { $0.view === view }) { held.append(Held(view)) }
+        return true
+    }
+    static func scrolls(_ view: NSView) -> Bool {
+        guard !scrolling.isEmpty, let scroll = view.enclosingScrollView, scroll.window != nil else { return false }
+        return scrolling.contains { $0.scroll === scroll }
+    }
+    /// Hover hit tests while the list moves under the pointer; never a click or drag.
+    static func skipsHitTest(_ view: NSView) -> Bool {
+        // A held button is a click or a drag, whose drop target must stay.
+        guard scrolls(view), NSEvent.pressedMouseButtons == 0 else { return false }
+        switch NSApp.currentEvent?.type {
+        case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
+             .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .pressure: return false
+        default: return true
+        }
+    }
+    /// A scroll view leaving its window mid-momentum may never post the end.
+    static func forget(_ scroll: NSScrollView) {
+        guard scrolling.contains(where: { $0.scroll === scroll }) else { return }
+        scrolling.removeAll { $0.scroll == nil || $0.scroll === scroll }
+        release()
+    }
+    /// A Space or Library swipe that claims a gesture the list had already begun swallows the
+    /// rest of it, so the list never posts its end: hover stayed off until something else did.
+    static func end(in window: NSWindow?) {
+        guard let window, scrolling.contains(where: { $0.scroll?.window === window }) else { return }
+        scrolling.removeAll { $0.scroll == nil || $0.scroll?.window === window }
+        release()
+    }
+    private static func release() {
+        let views = held.compactMap(\.view)
+        held.removeAll()
+        views.forEach { $0.needsLayout = true }
     }
 }
 
-#if DEBUG
-/// What SwiftUI itself answers for a row host, for the test that holds its shortcut to it.
-@MainActor protocol NativeSidebarRowHostFocusProbe { var hostedAcceptsFirstResponder: Bool { get } }
-extension NativeSidebarBatchHostingView: NativeSidebarRowHostFocusProbe {
-    var hostedAcceptsFirstResponder: Bool { hostedAnswer }
-}
-#endif
 /// Immutable ownership can produce interleaved roots after a reorder. Empty
 /// slots are not controls and must pass pointer/drop hits to the actual row root.
 @MainActor private final class NativeSidebarBatchHostingView<Content: View>: NSHostingView<NativeSidebarBatchRoot<Content>> {
     private final class WeakRow {
         weak var view: NativeSidebarRowLayoutView?
-        init(_ view: NativeSidebarRowLayoutView) { self.view = view }
+        package init(_ view: NativeSidebarRowLayoutView) { self.view = view }
     }
     private var rowAnchors: [String: WeakRow] = [:]
     private var rollingHeaders: [String: String] = [:]
@@ -916,9 +564,28 @@ extension NativeSidebarBatchHostingView: NativeSidebarRowHostFocusProbe {
     /// No stale-size relayout inside a buffered window commit; see `BufferedResizeLayout`.
     override var needsLayout: Bool {
         get { super.needsLayout }
-        set { if !newValue || !BufferedResizeLayout.hold(self) { super.needsLayout = newValue } }
+        set { if !newValue || !(BufferedResizeLayout.hold(self) || NativeSidebarLiveScroll.hold(self, laidOut: laidOutSize == bounds.size)) { super.needsLayout = newValue } }
     }
-    override func layout() { if !BufferedResizeLayout.hold(self) { super.layout() } }
+    private var laidOutSize: NSSize?
+    /// New rows or a reattachment must draw even mid-scroll.
+    func needsFreshLayout() { laidOutSize = nil; needsLayout = true }
+    override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); laidOutSize = nil }
+    override func layout() {
+        if BufferedResizeLayout.hold(self) || NativeSidebarLiveScroll.hold(self, laidOut: laidOutSize == bounds.size) { return }
+        super.layout()
+        laidOutSize = bounds.size
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // A carrier back in view may hold changes it missed while detached.
+        laidOutSize = nil
+        if window == nil, let scroll = enclosingScrollView { NativeSidebarLiveScroll.forget(scroll) }
+        if window != nil, NativeSidebarLiveScroll.scrolls(self) { needsLayout = true }
+        NativeSidebarLiveScroll.install()
+    }
+    func reissue(_ generation: UInt64) {
+        for row in rowAnchors.values { row.view?.reissue(generation) }
+    }
     func record(_ anchor: NativeSidebarRowLayoutView) {
         guard occupiedRows[anchor.rowID] != nil else { return }
         rowAnchors[anchor.rowID] = WeakRow(anchor)
@@ -938,17 +605,20 @@ extension NativeSidebarBatchHostingView: NativeSidebarRowHostFocusProbe {
     /// root already carries: asking SwiftUI makes it update this owner's whole graph,
     /// once per owner, for every responder change while the sidebar is covered.
     override var acceptsFirstResponder: Bool {
-        // …and under a Library still sliding over it, before that disable is applied.
-        if !rootView.inherited.isEnabled || LibrarySidebarCover.hidesSidebar(in: window) { return false }
+        // …and under an open Library or a hidden sidebar, which are not disabled.
+        if !rootView.inherited.values.isEnabled || LibrarySidebarCover.hidesSidebar(in: window) { return false }
         return super.acceptsFirstResponder
     }
-    fileprivate var hostedAnswer: Bool { super.acceptsFirstResponder }
     /// Keyboard navigation hands a row its focus directly, without asking first.
     override func becomeFirstResponder() -> Bool {
         if LibrarySidebarCover.hidesSidebar(in: window) { return false }
         return super.becomeFirstResponder()
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
+        // Under the Library the rows stay enabled (see `LibrarySidebarCover`); nothing
+        // there may be hovered or hit. Nor hovered while
+        // the list scrolls under the pointer.
+        if LibrarySidebarCover.hidesSidebar(in: window) || NativeSidebarLiveScroll.skipsHitTest(self) { return nil }
         let local = convert(point, from: superview)
         // Destinations and reveal edges are the section's; during a disclosure the
         // carrier may present this owner some way from the section's origin.
@@ -975,9 +645,9 @@ extension NativeSidebarBatchHostingView: NativeSidebarRowHostFocusProbe {
     }
 }
 
-/// Presents one owner at the section's disclosure pose without asking SwiftUI to place
-/// its rows again. The frame is what the owner may paint and the bounds origin how far
-/// it has travelled, so one frame of the curve moves an origin and resizes nothing.
+/// Places one owner in the section without asking SwiftUI to place its rows again. The
+/// frame is what the owner may paint and the bounds origin where the owner rests; Core
+/// Animation carries the owner's own layer from where it was drawn to that rest.
 @MainActor final class NativeSidebarBatchCarrier: NSView {
     override var isFlipped: Bool { true }
     override init(frame: NSRect) { super.init(frame: frame); setAccessibilityElement(false) }
@@ -998,7 +668,13 @@ extension NativeSidebarBatchHostingView: NativeSidebarRowHostFocusProbe {
         let origin = NSPoint(x: 0, y: top - offset)
         if bounds.origin != origin { setBoundsOrigin(origin) }
         if clipsToBounds != (edge != nil) { clipsToBounds = edge != nil }
-        if owner.frame.size != size || owner.frame.origin != .zero { owner.frame = NSRect(origin: .zero, size: size) }
+        // The owner's height only bounds where its rows take hits: SwiftUI places them by
+        // offset. A hosting view resized inside an animated update springs its root to the
+        // new size, laying every row out again each frame, so it only grows, in steps.
+        var hostSize = size
+        hostSize.height = owner.frame.height >= size.height ? owner.frame.height
+            : pow(2, (log2(max(size.height, 1024))).rounded(.up))
+        if owner.frame.size != hostSize || owner.frame.origin != .zero { owner.frame = NSRect(origin: .zero, size: hostSize) }
         if owner.superview !== self { addSubview(owner) }
     }
 }
@@ -1021,10 +697,10 @@ extension NativeSidebarBatchHostingView: NativeSidebarRowHostFocusProbe {
 private final class NativeBatchMouseObservation {
     private final class Token: @unchecked Sendable {
         let value: Any
-        init(_ value: Any) { self.value = value }
+        package init(_ value: Any) { self.value = value }
     }
     private var token: Token?
-    @MainActor init(changed: @escaping @MainActor (NSEvent) -> Void) {
+    @MainActor package init(changed: @escaping @MainActor (NSEvent) -> Void) {
         token = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown,
                                                            .leftMouseUp, .rightMouseUp, .otherMouseUp]) { event in
             MainActor.assumeIsolated { changed(event) }
@@ -1056,32 +732,84 @@ private final class NativeBatchMouseObservation {
     deinit { NotificationCenter.default.removeObserver(self) }
 }
 
-@MainActor final class NativeCachedSidebarBatchesView<Content: View>: NSView, NativeCachedSidebarBatchesReporting, NativeSidebarInteractionRetaining, SidebarWarmOwnerRetaining {
+@MainActor final class NativeCachedSidebarBatchesView<Content: View>: NSView, NativeSidebarInteractionRetaining, SidebarWarmOwnerRetaining {
     private typealias Root = NativeSidebarBatchRoot<Content>
     private final class Entry {
         let host: NativeSidebarBatchHostingView<Content>
         var generation: UInt64
-        /// The disclosure placement its slots read. Only mounted owners follow the curve.
-        let pose: NativeSidebarDisclosurePose
         let carrier: NativeSidebarBatchCarrier
-        /// Frames for which the pointer keeps this owner's rows placed by SwiftUI.
-        var pointerFrames = 0
-        init(host: NativeSidebarBatchHostingView<Content>, generation: UInt64, pose: NativeSidebarDisclosurePose,
+        /// Where the owner rests in the section: zero, or above its header while a folded
+        /// strip waits to be released.
+        var offset: CGFloat = 0
+        /// The reveal edge its rolling strip is clipped at, in the section.
+        var edge: CGFloat?
+        /// The motion that last moved it, so a finished motion releases only its own clip.
+        var motion: UInt64 = 0
+        /// Its in-flight Core Animation keys, removed when the owner is reset.
+        var animationKeys: [String] = []
+        /// Whether Core Animation carries it, until that motion settles. Later updates in
+        /// the meantime must not hand its rows back to a SwiftUI slide still running.
+        var carried = false
+        /// What its root captured, when a later update capturing the same may keep it.
+        var kept: Kept?
+        /// Slots its rows moved, all alike, since the root captured them. The carrier is
+        /// offset by as much instead of setting the root again.
+        var drift = 0
+        let key: UUID
+        package init(key: UUID, host: NativeSidebarBatchHostingView<Content>, generation: UInt64,
              carrier: NativeSidebarBatchCarrier) {
-            self.host = host; self.generation = generation; self.pose = pose; self.carrier = carrier
+            self.key = key; self.host = host; self.generation = generation; self.carrier = carrier
         }
     }
     private final class WeakAnchor {
         weak var value: NativeSidebarRowLayoutView?
-        init(_ value: NativeSidebarRowLayoutView) { self.value = value }
+        package init(_ value: NativeSidebarRowLayoutView) { self.value = value }
     }
-    // Bound inactive native graphs across sections; keep a diagnostic opt-out.
-    private let retainsInactiveOwners = ProcessInfo.processInfo.environment["VANE_RETAIN_INACTIVE_SPACE_ROW_OWNERS"] != "0"
+    // Bound inactive native graphs across sections.
     private struct InactiveOwners {
         let entries: [UUID: Entry]
         let ownership: [String: UUID]
         let budget: UUID
+        /// What the kept roots captured, so a return finds them current and keeps them.
+        let visit: Visit
     }
+    private struct Visit {
+        let id: UUID
+        let lease: InteractionLease?
+        let viewport: SidebarRowsViewport
+        let navigation: NativeSidebarNavigation
+        let environment: NativeSidebarInheritedEnvironment
+    }
+    /// What a root captures beyond its rows' places. Rows' builders read only their row
+    /// and `contentKey`; see `NativeSidebarContentStability`.
+    struct Kept: Equatable {
+        package struct Slot: Equatable {
+            let entry: Pins.Entry
+            let depth: Int
+            let tab: ObjectIdentifier?
+            let index: Int
+            let parked: Bool
+        }
+        let slots: [Slot]
+        let parked: [String]
+        let content: [GitHub.Row?]
+        let visit: UUID
+        /// How many slots every row moved to be `now`, when that is all that differs.
+        func shift(to now: Kept) -> Int? {
+            guard parked == now.parked, content == now.content, visit == now.visit,
+                  slots.count == now.slots.count, let first = slots.first, let next = now.slots.first else {
+                return slots.isEmpty && self == now ? 0 : nil
+            }
+            let shift = next.index - first.index
+            for (old, new) in zip(slots, now.slots) {
+                guard new.index - old.index == shift, old.entry == new.entry, old.depth == new.depth,
+                      old.tab == new.tab, old.parked == new.parked else { return nil }
+            }
+            return shift
+        }
+    }
+    /// Nil when the rows' builder reads more than its row: then every update sets the root.
+    private var contentKey: [GitHub.Row?]?
     private weak var supplyingStore: TabStore?
     private var ownerObservations: [AnyCancellable] = []
     private var visitMayBeArchived = true
@@ -1093,7 +821,7 @@ private final class NativeBatchMouseObservation {
     private final class InteractionLease: NativeSidebarInteractionRetaining {
         weak var owner: NativeCachedSidebarBatchesView?
         let visit: UUID
-        init(owner: NativeCachedSidebarBatchesView, visit: UUID) { self.owner = owner; self.visit = visit }
+        package init(owner: NativeCachedSidebarBatchesView, visit: UUID) { self.owner = owner; self.visit = visit }
         func setInteraction(_ active: Bool, row: String, token: UUID) {
             guard let owner, owner.visit == visit else { return }
             owner.setInteraction(active, row: row, token: token)
@@ -1105,23 +833,38 @@ private final class NativeBatchMouseObservation {
     private var mounted = Set<UUID>()
     private var ownership: [String: UUID] = [:]
     private var groups: [UUID: [NativeSidebarOwnedSlot]] = [:]
+    /// Per owner, the rows a collapse hid from it. Opening a folder used to rebuild every
+    /// row it showed from scratch, about 10–15 ms each on the main thread, which dropped the
+    /// first frames of the unfold. Kept apart from `groups` so nothing that sizes, places,
+    /// hits or counts an owner's rows ever sees them; see `parkHiddenRows`.
+    private var parked: [UUID: [NativeSidebarOwnedSlot]] = [:]
+    /// Rows under the section's collapsed folders, never yet shown. See `prewarmNext`.
+    private var foldedRows: [SidebarRows.Row] = []
+    private var prewarmScheduled = false
     private var rows: [SidebarRows.Row] = []
     private var authorizedRowIDs: Set<String> = []
     private var rowIndexByID: [String: Int] = [:]
     private var anchors: [String: WeakAnchor] = [:]
     private var content: ((SidebarRows.Row, Int, Int) -> Content)?
-    private var inherited = EnvironmentValues()
-    private var transaction = Transaction()
-    private var disclosureSample: NativeSidebarDisclosureSample?
-    private var disclosureLayout: NativeSidebarDisclosureLayout?
-    private var disclosureFrame: NativeSidebarDisclosureLayout.Frame?
-    /// Every row of the disclosure fully shown: the one pose SwiftUI lays an owner out
-    /// at while its carrier moves and clips it through the curve.
-    private var disclosureRest: NativeSidebarDisclosureLayout.Frame?
-    private var disclosureRestSample: NativeSidebarDisclosureSample?
-    // Diagnostic opt-out: every owner's rows placed by SwiftUI on every frame, as before carriers.
-    private let movesOwnersNatively = getenv("VANE_DIAG_SWIFTUI_DISCLOSURE_PLACEMENT") == nil
-    private var disclosureKnownRows: [String: SidebarRows.Row] = [:]
+    private var inherited = NativeSidebarRowEnvironment()
+    private var sharedEnvironment = NativeSidebarInheritedEnvironment()
+    /// The list motion of the structural update being applied, or nil when it is immediate.
+    private var motion: NativeSidebarFlip?
+    /// Every list motion this section has played; the last one owns the section's clip.
+    private var motionCount: UInt64 = 0
+    private var maskedMotion: UInt64?
+    /// The last motion whose end has been reached.
+    private var settledMotion: UInt64 = 0
+    /// How SwiftUI animates each owner's rows in the current update.
+    private var placements: [UUID: Animation] = [:]
+    /// Owners Core Animation carries whole in the current update.
+    private var carriedOwners = Set<UUID>()
+    /// Per fold in the current motion, by the header's new index: how much less the rows
+    /// below travel than the rows it hides. Its strip only rolls the rows that were in
+    /// view; what follows rises the same distance, so it stays joined to the strip.
+    private var foldExcess: [(header: Int, excess: CGFloat)] = []
+    /// When the latest running motion comes to rest, in `CACurrentMediaTime`.
+    private var motionEnd: CFTimeInterval = 0
     private var rowWindow = NativeSidebarResidentWindow()
     private var generation: UInt64 = 0
     private var geometryRevision: UInt64 = 0
@@ -1142,6 +885,9 @@ private final class NativeBatchMouseObservation {
     private let pendingNavigationToken = UUID()
     private(set) var focusedRows: Set<String> = []
     private var requestedProtection: Set<String> = []
+    /// Model rows behind an authentication folder, from the current shape. A hidden
+    /// row's own copy carries the parent it had when last shown, so it cannot tell.
+    private var lockedRowIDs: Set<String> = []
     private var interactions: [UUID: String] = [:]
     private var pressedRows: Set<String> = []
     private var menuRows: [ObjectIdentifier: Set<String>] = [:]
@@ -1157,21 +903,6 @@ private final class NativeBatchMouseObservation {
     fileprivate(set) var batchCounts = NativeCachedSidebarBatchCounts()
     // Opt-in owner-level diagnostics; no per-node instrumentation in shipping.
     var recordsProtectionTreeScans = false
-    var usesThreeBatchBudget: Bool { rowWindow.usesThreeBatchBudget }
-    var requestedMaxGraphBudget: Int { rowWindow.requestedMaxGraphBudget }
-    var visibleCoverageExceedsBudget: Bool { rowWindow.visibleCoverageExceedsBudget }
-    var residentRowRange: Range<Int> { rowWindow.range }
-    var stagingEnabled: Bool { false }
-    var attachedLogicalRows: Int { mounted.reduce(0) { $0 + (groups[$1]?.count ?? 0) } }
-    var cachedLogicalRows: Int { cache.keys.reduce(0) { $0 + (groups[$1]?.count ?? 0) } }
-    var attachedGraphCount: Int { mounted.count }
-    var nominalAttachedGraphBudget: Int { usesThreeBatchBudget ? requestedMaxGraphBudget + 2 : 0 }
-    var attachedGraphBudgetExceeded: Bool {
-        nominalAttachedGraphBudget > 0 && attachedGraphCount > nominalAttachedGraphBudget
-    }
-    var cachedGraphCount: Int { cache.count }
-    var inactiveGraphCount: Int { inactiveOwners.values.reduce(0) { $0 + $1.entries.count } }
-    var batchCacheProvenance: String { NativeCachedSidebarBatchesExperiment.provenance }
     private var pitch: CGFloat { Look.rowHeight + Look.rowGap }
     private var sectionHeight: CGFloat { max(0, CGFloat(rows.count) * pitch - Look.rowGap) }
     override var isFlipped: Bool { true }
@@ -1276,6 +1007,8 @@ private final class NativeBatchMouseObservation {
 
     func discardInactiveOwners(in scope: SidebarNativeReadinessScope) {
         if let retained = inactiveOwners.removeValue(forKey: scope) {
+            for entry in retained.entries.values { entry.carrier.removeFromSuperview() }
+            retained.visit.navigation.detach()
             SidebarWarmOwnerBudget.release(retained.budget)
             batchCounts.inactiveScopeEvictions += 1
         }
@@ -1284,17 +1017,26 @@ private final class NativeBatchMouseObservation {
 
     func revokeInactiveOwners() {
         visitMayBeArchived = false
-        for retained in inactiveOwners.values { SidebarWarmOwnerBudget.release(retained.budget) }
+        for retained in inactiveOwners.values {
+            for entry in retained.entries.values { entry.carrier.removeFromSuperview() }
+            retained.visit.navigation.detach()
+            SidebarWarmOwnerBudget.release(retained.budget)
+        }
         inactiveOwners.removeAll()
         inactiveOrder.removeAll()
         // Authentication can change beneath an already-collapsed outer folder
         // without changing the section's visible IDs. Revoke its old visuals at
         // the protection signal, before another configure can carry them forward.
-        for key in Array(groups.keys) {
-            guard let slots = groups[key], slots.contains(where: { $0.rollout?.closing == true }) else { continue }
+        // That includes every parked row: a locked folder's rows stay unbuilt.
+        let hadParked = Set(parked.keys)
+        parked.removeAll()
+        for key in Set(groups.keys).union(hadParked) {
+            let slots = groups[key] ?? []
+            guard hadParked.contains(key) || slots.contains(where: { $0.rollout?.closing == true }) else { continue }
             let remaining = slots.filter { $0.rollout?.closing != true }
             groups[key] = remaining
             if let entry = cache[key] {
+                resetMotion(entry)
                 setRoot(entry, slots: remaining, animate: false)
             }
             needsReconcile = true
@@ -1309,7 +1051,6 @@ private final class NativeBatchMouseObservation {
     }
 
     private func changeScope(_ next: SidebarNativeReadinessScope?) {
-        guard retainsInactiveOwners else { return }
         if !configuredScope {
             visitMayBeArchived = mayRetain(next)
             interactionLease = InteractionLease(owner: self, visit: visit)
@@ -1327,7 +1068,7 @@ private final class NativeBatchMouseObservation {
         SidebarNativeReadinessCoordinator.shared.unregister(readiness)
         readiness = nil
         sampledGeometryRevision = nil
-        for entry in cache.values { entry.carrier.removeFromSuperview() }
+        var retainedKeys: Set<UUID> = []
         if visitMayBeArchived, let previous = activeScope, mayRetain(previous) {
             // Retain only mounted owners, never every graph visited while scrolling.
             // Five eight-row roots per Space, three inactive Spaces per section.
@@ -1338,21 +1079,54 @@ private final class NativeBatchMouseObservation {
             if let store = supplyingStore,
                let budget = SidebarWarmOwnerBudget.retain(self, scope: previous, graphs: entries.count, store: store) {
                 inactiveOwners[previous] = InactiveOwners(entries: entries,
-                    ownership: ownership.filter { entries[$0.value] != nil }, budget: budget)
+                    ownership: ownership.filter { entries[$0.value] != nil }, budget: budget,
+                    visit: Visit(id: visit, lease: interactionLease, viewport: viewport,
+                                 navigation: navigation, environment: sharedEnvironment))
+                retainedKeys = Set(entries.keys)
                 inactiveOrder.removeAll { $0 == previous }
                 inactiveOrder.append(previous)
             }
         }
-        cache.removeAll(); mounted.removeAll(); groups.removeAll(); ownership.removeAll(); anchors.removeAll()
-        disclosureLayout = nil; disclosureFrame = nil; disclosureRest = nil; disclosureRestSample = nil
-        disclosureKnownRows.removeAll()
+        // Kept owners stay in the window, hidden: taking them out and back rebuilt every
+        // row's anchors, about 30 ms of each return to the Space. Moving them to a still
+        // parking view instead cost about as much again on each move.
+        if let window, let responder = window.firstResponder as? NSView,
+           retainedKeys.contains(where: { cache[$0].map { responder.isDescendant(of: $0.carrier) } ?? false }) {
+            window.makeFirstResponder(nil)
+        }
+        for entry in cache.values {
+            if retainedKeys.contains(entry.key) { entry.carrier.isHidden = true } else { entry.carrier.removeFromSuperview() }
+        }
+        // A visit is never left, or found, mid-motion.
+        for entry in cache.values { resetMotion(entry) }
+        releaseMask()
+        motionEnd = 0
+        NativeSidebarFlipFollowers.cancel(around: self)
+        cache.removeAll(); mounted.removeAll(); groups.removeAll(); parked.removeAll(); ownership.removeAll(); anchors.removeAll()
         interactions.removeAll(); pressedRows.removeAll(); menuRows.removeAll(); requestedProtection.removeAll()
-        visit = UUID()
-        interactionLease = InteractionLease(owner: self, visit: visit)
         focusObservation = nil
-        navigation.detach()
-        navigation = NativeSidebarNavigation()
-        viewport = SidebarRowsViewport()
+        // A kept visit's navigation keeps its rows' controls for when it is back.
+        if retainedKeys.isEmpty { navigation.detach() } else { navigation.suspend() }
+        if let back = arriving?.visit {
+            // The kept roots captured these; restoring them lets an unchanged root stay.
+            visit = back.id
+            interactionLease = back.lease
+            viewport = back.viewport
+            navigation = back.navigation
+            sharedEnvironment = back.environment
+            // `configure` then writes the box only if the rows' environment moved on since.
+            inherited = back.environment.values
+        } else {
+            // Parked roots keep the old box, frozen; a drag or theme change here must not
+            // invalidate other Spaces' rows.
+            let fresh = NativeSidebarInheritedEnvironment()
+            fresh.values = sharedEnvironment.values
+            sharedEnvironment = fresh
+            visit = UUID()
+            interactionLease = InteractionLease(owner: self, visit: visit)
+            navigation = NativeSidebarNavigation()
+            viewport = SidebarRowsViewport()
+        }
         focusedRows.removeAll()
         accessibilityRowsExpanded = false
         observeViewport()
@@ -1360,6 +1134,7 @@ private final class NativeBatchMouseObservation {
         if let next, mayRetain(next) {
             if let retained = arriving {
                 cache = retained.entries
+                for entry in cache.values { resetMotion(entry) }
                 ownership = retained.ownership
                 batchCounts.inactiveScopeHits += 1
             } else { batchCounts.inactiveScopeMisses += 1 }
@@ -1369,67 +1144,73 @@ private final class NativeBatchMouseObservation {
         }
     }
 
-    func configure(rows supplied: [SidebarRows.Row], modelIDs: Set<String>, environment: EnvironmentValues,
+    /// How a row travels in the update being applied, in rows: an existing row's change of
+    /// place, or the folder whose strip it rolls out with. Rows of one owner must share it
+    /// for Core Animation to carry the owner whole.
+    private enum Travel: Equatable {
+        case shift(Int)
+        case roll(String)
+    }
+
+    func configure(rows supplied: [SidebarRows.Row], modelIDs: Set<String>, environment: NativeSidebarRowEnvironment,
+                   lockedRows: Set<String> = [], folded: [SidebarRows.Row] = [],
                    protectedRows: Set<String> = [], readinessSection: String? = nil, transaction: Transaction = Transaction(),
-                   owner: TabStore? = nil,
+                   owner: TabStore? = nil, contentKey: [GitHub.Row?]? = nil,
                    content: @escaping (SidebarRows.Row, Int, Int) -> Content) {
         guard !disposed else { return }
+        self.contentKey = contentKey
         batchCounts.configures += 1
         let oldHeight = sectionHeight
         let sameScope = activeScope == environment.sidebarNativeReadinessScope
         let previousOrder = rows
         let previousGroups = groups
         let previousRows = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        if retainsInactiveOwners { observeOwner(owner) }
+        let previousIndex = rowIndexByID
+        observeOwner(owner)
         changeScope(environment.sidebarNativeReadinessScope)
-        if !sameScope { disclosureKnownRows.removeAll() }
-        disclosureKnownRows = disclosureKnownRows.filter { modelIDs.contains($0.key) }
-        for row in previousOrder + supplied where modelIDs.contains(row.id) { disclosureKnownRows[row.id] = row }
         rows = supplied.filter { modelIDs.contains($0.id) }
         authorizedRowIDs = Set(rows.map(\.id))
         rowIndexByID = Dictionary(rows.enumerated().map { ($0.element.id, $0.offset) },
                                   uniquingKeysWith: { first, _ in first })
         requestedProtection = protectedRows
+        lockedRowIDs = lockedRows
         self.readinessSection = readinessSection
         readinessRowIDs = rows.map(\.id)
+        // As in `refreshEnvironment`: a box write invalidates every cached root, about 7 ms
+        // per folder toggle, so only a change the rows read is written.
+        let rowsSeeSame = self.content != nil && sharedEnvironment.matches(environment)
         self.content = content
         inherited = environment
-        self.transaction = transaction
-        disclosureSample = environment.nativeSidebarDisclosureSample?.starting(from: disclosureSample,
-            transaction: transaction, sameScope: sameScope,
-            membershipUnchanged: previousOrder.map(\.id) == rows.map(\.id),
-            reducedMotion: environment.accessibilityReduceMotion || Motion.reduced)
+        if !rowsSeeSame { withTransaction(\.animation, nil) { sharedEnvironment.values = environment } }
+        let reduced = environment.accessibilityReduceMotion || Motion.reduced
+        let reorderedOnly = previousOrder.count == rows.count && Set(previousOrder.map(\.id)) == authorizedRowIDs
+            && previousOrder.map(\.id) != rows.map(\.id)
+        // The update itself is always immediate: SwiftUI lays every row out once, where it
+        // ends. The list's motion is then played by Core Animation, from where each owner
+        // was drawn to that rest. A reorder that names no animation still glides quickly.
+        motion = !sameScope || transaction.disablesAnimations || reduced || window == nil ? nil
+            : transaction.nativeSidebarFlip ?? transaction.animation.map(NativeSidebarFlip.init(approximating:))
+                ?? (reorderedOnly ? NativeSidebarFlip(approximating: Look.quick) : nil)
+        let animatesDisclosure = motion != nil
         generation &+= 1
         needsReconcile = true
         ownership = ownership.filter { modelIDs.contains($0.key) }
-        var sizes: [UUID: Int] = [:]
-        for group in ownership.values { sizes[group, default: 0] += 1 }
-        // Existing members never migrate to a new root. New members join an
-        // adjacent non-full owner, otherwise create a local owner of their own.
-        for index in rows.indices where ownership[rows[index].id] == nil {
-            let before = index > 0 ? ownership[rows[index - 1].id] : nil
-            let after = rows[(index + 1)...].first.flatMap { ownership[$0.id] }
-            let adjacent = [before, after].compactMap { $0 }.first { sizes[$0, default: 0] < SidebarRowWindow.batch }
-            let owner = adjacent ?? UUID()
-            ownership[rows[index].id] = owner
-            sizes[owner, default: 0] += 1
-        }
-        groups.removeAll(keepingCapacity: true)
-        var folderAncestors: [(depth: Int, index: Int, id: String, distance: CGFloat, start: NativeSidebarRolloutStart)] = []
         let disclosureViewport = clip.map { convert($0.bounds, from: $0) } ?? previousVisible ?? bounds
-        let animatesDisclosure = sameScope && transaction.animation != nil && !transaction.disablesAnimations
-            && !environment.accessibilityReduceMotion && !Motion.reduced
+
+        // Rows arriving under a folder that opens roll out beneath its header as one strip.
+        var rollouts: [Int: SidebarFolderRolloutGeometry] = [:]
+        var folderAncestors: [(depth: Int, index: Int, id: String, distance: CGFloat, start: NativeSidebarRolloutStart)] = []
         for (index, row) in rows.enumerated() {
             folderAncestors.removeAll { $0.depth >= row.visible.depth }
             let ancestor = folderAncestors.last { $0.distance > 0 }
-            let visible = disclosureViewport.intersects(CGRect(x: 0, y: CGFloat(index) * pitch,
-                                                               width: bounds.width, height: Look.rowHeight))
-            let rollout = animatesDisclosure && visible && previousRows[row.id] == nil
-                ? ancestor.map { SidebarFolderRolloutGeometry(distance: $0.distance,
-                    headerID: $0.id, animation: transaction.animation!,
-                    clipTop: CGFloat($0.index + 1 - index) * pitch, start: $0.start) } : nil
-            if let owner = ownership[row.id] {
-                groups[owner, default: []].append(NativeSidebarOwnedSlot(row: row, index: index, rollout: rollout))
+            // A row the strip carries through the viewport rolls with it, even one that rests
+            // below it: main drew every row of the strip wherever its slide passed.
+            if let motion, previousRows[row.id] == nil, let ancestor,
+               disclosureViewport.intersects(CGRect(x: 0, y: CGFloat(index) * pitch - ancestor.distance,
+                                                    width: bounds.width, height: Look.rowHeight + ancestor.distance)) {
+                rollouts[index] = SidebarFolderRolloutGeometry(distance: ancestor.distance,
+                    headerID: ancestor.id, animation: motion.animation,
+                    clipTop: CGFloat(ancestor.index + 1 - index) * pitch, start: ancestor.start)
             }
             if let folder = row.visible.entry.folder {
                 let opening = animatesDisclosure && !folder.collapsed
@@ -1443,20 +1224,68 @@ private final class NativeBatchMouseObservation {
                 let visibleTravel = max(pitch, disclosureViewport.maxY - CGFloat(index + 1) * pitch)
                 folderAncestors.append((row.visible.depth, index, row.id,
                     min(CGFloat(revealedCount) * pitch, visibleTravel),
-                    NativeSidebarRolloutStart(animation: transaction.animation ?? Look.quick)))
+                    NativeSidebarRolloutStart(animation: motion?.animation ?? Look.quick)))
             }
         }
-        if animatesDisclosure {
+        func travel(_ index: Int) -> Travel {
+            guard animatesDisclosure else { return .shift(0) }
+            if let rollout = rollouts[index] { return .roll(rollout.headerID) }
+            return .shift(previousIndex[rows[index].id].map { $0 - index } ?? 0)
+        }
+        // Existing members never migrate to a new root. A new member joins an adjacent
+        // non-full owner whose rows always move with it: the same parent, never past a
+        // folder (a fold moves only what follows it), and the same travel right now.
+        // Otherwise it starts a local owner of its own.
+        var sizes: [UUID: Int] = [:]
+        var travels: [UUID: Travel?] = [:]
+        for group in ownership.values { sizes[group, default: 0] += 1 }
+        for index in rows.indices {
+            guard let group = ownership[rows[index].id] else { continue }
+            let own = travel(index)
+            if let known = travels[group] { if known != own { travels[group] = .some(nil) } }
+            else { travels[group] = own }
+        }
+        func together(_ first: Int, _ second: Int) -> Bool {
+            let lead = rows[first].visible.entry
+            return lead.folder == nil && lead.parent == rows[second].visible.entry.parent
+        }
+        for index in rows.indices where ownership[rows[index].id] == nil {
+            let own = travel(index)
+            func joinable(_ group: UUID?) -> UUID? {
+                guard let group, sizes[group, default: 0] < SidebarRowWindow.batch else { return nil }
+                if let known = travels[group], known != own { return nil }
+                return group
+            }
+            let before = index > 0 && together(index - 1, index) ? joinable(ownership[rows[index - 1].id]) : nil
+            let after = index + 1 < rows.count && together(index, index + 1)
+                ? joinable(ownership[rows[index + 1].id]) : nil
+            let owner = before ?? after ?? UUID()
+            ownership[rows[index].id] = owner
+            sizes[owner, default: 0] += 1
+            if travels[owner] == nil { travels[owner] = own }
+        }
+        groups.removeAll(keepingCapacity: true)
+        for (index, row) in rows.enumerated() {
+            if let owner = ownership[row.id] {
+                groups[owner, default: []].append(NativeSidebarOwnedSlot(row: row, index: index, rollout: rollouts[index]))
+            }
+        }
+        foldExcess.removeAll()
+        if let motion {
+            // Rows a fold hides roll up beneath their header before they go.
             var closingFolders: [(depth: Int, index: Int, id: String, distance: CGFloat, start: NativeSidebarRolloutStart)] = []
             for (index, row) in previousOrder.enumerated() {
                 closingFolders.removeAll { $0.depth >= row.visible.depth }
                 if let ancestor = closingFolders.last, !authorizedRowIDs.contains(row.id), modelIDs.contains(row.id),
                    let owner = ownership[row.id], mounted.contains(owner),
-                   previousGroups[owner]?.contains(where: { $0.id == row.id && $0.rollout?.closing != true }) == true,
-                   disclosureViewport.intersects(CGRect(x: 0, y: CGFloat(index) * pitch,
-                                                       width: bounds.width, height: Look.rowHeight)) {
+                   let previous = previousGroups[owner]?.first(where: { $0.id == row.id }),
+                   previous.rollout?.closing != true,
+                   // A row still unfolding is drawn on its slide, wherever it rests.
+                   previous.rollout?.native == true
+                    || disclosureViewport.intersects(CGRect(x: 0, y: CGFloat(index) * pitch,
+                                                            width: bounds.width, height: Look.rowHeight)) {
                     let geometry = SidebarFolderRolloutGeometry(distance: ancestor.distance,
-                        headerID: ancestor.id, animation: transaction.animation!,
+                        headerID: ancestor.id, animation: motion.animation,
                         clipTop: CGFloat(ancestor.index + 1 - index) * pitch, start: ancestor.start, closing: true)
                     groups[owner, default: []].append(NativeSidebarOwnedSlot(row: row, index: index, rollout: geometry))
                 }
@@ -1468,24 +1297,30 @@ private final class NativeBatchMouseObservation {
                         $0.visible.depth <= row.visible.depth
                     } ?? previousOrder.endIndex
                     let hiddenCount = previousOrder[(index + 1)..<end].filter { !authorizedRowIDs.contains($0.id) }.count
-                    let visibleTravel = max(pitch, disclosureViewport.maxY - CGFloat(index + 1) * pitch)
-                    closingFolders.append((row.visible.depth, index, row.id,
-                        min(CGFloat(hiddenCount) * pitch, visibleTravel),
-                        NativeSidebarRolloutStart(animation: transaction.animation!)))
+                    // Whole rows: every row the strip rolls (each one in view) ends above the
+                    // reveal edge. A part of a row left below it was drawn over the row that
+                    // moved up into its place, until the strip went.
+                    let visibleRows = (max(pitch, disclosureViewport.maxY - CGFloat(index + 1) * pitch) / pitch).rounded(.up)
+                    let distance = min(CGFloat(hiddenCount), visibleRows) * pitch
+                    // Only from rest: rows still carried down by an unfold are drawn above
+                    // where they were laid out, and starting them higher would lift them over
+                    // the header. ponytail: an interrupted fold keeps the old overtaking.
+                    if motionCount == settledMotion, let header = rowIndexByID[row.id] {
+                        foldExcess.append((header, CGFloat(hiddenCount) * pitch - distance))
+                    }
+                    closingFolders.append((row.visible.depth, index, row.id, distance,
+                        NativeSidebarRolloutStart(animation: motion.animation)))
                 }
             }
         }
-        // A content/environment refresh can arrive during disclosure. Preserve
-        // the same closing request while its visible layout and authority agree;
-        // a reopen, deletion, lock, scope change or immediate transaction revokes it.
-        // Shared rows finish only through the guarded outer completion/rebase.
-        // A nonnil shared sample persists at rest, so it alone cannot keep old
-        // closing controls alive after that completion.
-        if sameScope && !transaction.disablesAnimations && !environment.accessibilityReduceMotion && !Motion.reduced,
-           (disclosureSample.map { !$0.isSettled } ?? (previousOrder.map(\.id) == rows.map(\.id))) {
+        // A content/environment refresh can arrive during a disclosure. Preserve the same
+        // closing request while its visible layout and authority agree; a reopen,
+        // deletion, lock, scope change or immediate transaction revokes it.
+        let carriesMotion = sameScope && !transaction.disablesAnimations && !reduced
+        if carriesMotion && motionCount != settledMotion {
             for (key, slots) in previousGroups where mounted.contains(key) {
                 for slot in slots {
-                    if let geometry = slot.rollout, !geometry.closing, (disclosureSample?.progress(for: slot.id) ?? 1) < 1,
+                    if let geometry = slot.rollout, !geometry.closing,
                        authorizedRowIDs.contains(slot.id),
                        let index = groups[key]?.firstIndex(where: { $0.id == slot.id }) {
                         groups[key]?[index].rollout = geometry
@@ -1500,14 +1335,27 @@ private final class NativeBatchMouseObservation {
                 }
             }
         }
+        parkHiddenRows(from: previousGroups, modelIDs: modelIDs)
+        foldedRows = folded
+        schedulePrewarm()
         for key in Array(groups.keys) { groups[key]?.sort { $0.index < $1.index } }
-        updateDisclosureLayout(previousOrder: disclosureLayout?.order ?? previousOrder.map(\.id))
-        clipsToBounds = clipsDisclosure
         let currentOwners = Set(ownership.values)
         for key in Array(cache.keys) where !currentOwners.contains(key) {
+            // As on main, an owner whose last row leaves goes at once.
             cache.removeValue(forKey: key)?.carrier.removeFromSuperview()
+            parked.removeValue(forKey: key)
             mounted.remove(key)
             batchCounts.graphEvictions += 1
+        }
+        placements.removeAll()
+        carriedOwners.removeAll()
+        let moves = motion.map { plan($0, previousGroups: previousGroups) } ?? [:]
+        if motion == nil && !carriesMotion {
+            // An immediate update lands everything where it rests, mid-motion or not.
+            for entry in cache.values { resetMotion(entry) }
+            releaseMask()
+            motionEnd = 0
+            settledMotion = motionCount
         }
         interactions = interactions.filter { authorizedRowIDs.contains($0.value) }
         pressedRows.formIntersection(authorizedRowIDs)
@@ -1523,22 +1371,226 @@ private final class NativeBatchMouseObservation {
         for (key, entry) in cache { update(entry, slots: groups[key, default: []], animate: mounted.contains(key)) }
         if oldHeight != sectionHeight { invalidateIntrinsicContentSize() }
         if rows.isEmpty { SidebarNativeReadinessCoordinator.shared.complete(readiness) }
+        // Mounts the owners this update brings into view, so they join the motion too.
         reconcileLastGeometry()
+        if let motion {
+            play(motion, moves: moves, oldHeight: oldHeight, slidesFollowers: transaction.nativeSidebarFlip != nil)
+        }
         refreshClip()
     }
 
-    func setAccessibilityRowsExpanded(_ value: Bool = true) {
-        guard !disposed, accessibilityRowsExpanded != value else { return }
-        accessibilityRowsExpanded = value
-        needsReconcile = true
-        // Explicit AX demand realizes the same owners immediately, including a
-        // first query before the ordinary population callback has sampled bounds.
-        if let clip, bounds.width > 0, clip.bounds.height > 0 {
-            reconcile(visible: convert(clip.bounds, from: clip))
-        } else {
-            reconcileLastGeometry()
-            scheduleGeometry()
+    /// How one owner travels in a list motion: carried whole from `from` points away to
+    /// rest at `offset`, clipped at `edge`; or, when `uniform` is false, moved by SwiftUI.
+    private struct Move {
+        var uniform: Bool
+        var from: CGFloat
+        var offset: CGFloat
+        var edge: CGFloat?
+    }
+
+    /// Decides one list motion for Core Animation. Every owner whose rows all travel alike
+    /// is carried whole on its own layer, from where it was drawn to where SwiftUI is about
+    /// to lay it out; a folding strip is clipped at its header's reveal edge. An owner whose
+    /// rows travel unequally, or that moves while one of its rows leaves (which must fade
+    /// where it was), moves them in SwiftUI instead. Either way SwiftUI fades the rows that
+    /// come and go, on the same curve.
+    private func plan(_ motion: NativeSidebarFlip, previousGroups: [UUID: [NativeSidebarOwnedSlot]]) -> [UUID: Move] {
+        var moves: [UUID: Move] = [:]
+        for (key, slots) in groups {
+            let entry = cache[key]
+            let previous = Dictionary((previousGroups[key] ?? []).map { ($0.id, $0.index) },
+                                      uniquingKeysWith: { first, _ in first })
+            let closing = slots.filter { $0.rollout?.closing == true }
+            let live = slots.count - closing.count
+            // A strip that only folds rests above its header, where nothing draws it.
+            let offset = live == 0 ? -(closing.map { $0.rollout?.distance ?? 0 }.max() ?? 0) : 0
+            var from: CGFloat?
+            var edge: CGFloat?
+            var uniform = closing.isEmpty || live == 0
+            for slot in slots where uniform {
+                let target = offset + CGFloat(slot.index) * pitch
+                let start: CGFloat
+                if let old = previous[slot.id] {
+                    // Below a fold, from just under its strip rather than from every row it hid:
+                    // rising from further, these rows overtook the strip and were drawn over it.
+                    let excess = slot.rollout == nil ? foldExcess.reduce(0) { $0 + ($1.header < slot.index ? $1.excess : 0) } : 0
+                    start = (entry?.offset ?? 0) + CGFloat(old) * pitch - excess
+                }
+                else if let rollout = slot.rollout, !rollout.closing { start = target - rollout.distance }
+                else { start = target }
+                let travel = start - target
+                if let from, abs(from - travel) > 0.5 { uniform = false } else if from == nil { from = travel }
+                if let rollout = slot.rollout {
+                    let reveal = CGFloat(slot.index) * pitch + rollout.clipTop
+                    if let edge, abs(edge - reveal) > 0.5 { uniform = false } else { edge = reveal }
+                }
+            }
+            if uniform, let from, abs(from) > 0.01 {
+                let kept = Set(slots.map(\.id)).union((parked[key] ?? []).map(\.id))
+                if previous.keys.contains(where: { !kept.contains($0) }) { uniform = false }
+            }
+            placements[key] = motion.animation
+            entry?.carried = uniform
+            if uniform {
+                carriedOwners.insert(key)
+                groups[key] = slots.map { var slot = $0; slot.rollout?.native = true; return slot }
+                moves[key] = Move(uniform: true, from: from ?? 0, offset: offset, edge: edge)
+            } else {
+                // SwiftUI moves this owner's rows itself; only its carried offset is undone here.
+                moves[key] = Move(uniform: false, from: entry?.offset ?? 0, offset: 0, edge: nil)
+            }
         }
+        return moves
+    }
+
+    /// Plays a planned list motion on the mounted owners' layers. The section is clipped to
+    /// its own animated extent, and whatever the sidebar draws below it slides with it.
+    private func play(_ motion: NativeSidebarFlip, moves: [UUID: Move], oldHeight: CGFloat,
+                      slidesFollowers: Bool) {
+        motionCount &+= 1
+        let id = motionCount
+        var anyRolling = false
+        for (key, move) in moves {
+            guard let entry = cache[key], let slots = groups[key] else { continue }
+            guard mounted.contains(key) else {
+                // Drawn nowhere: it rejoins at rest, never replaying this motion. It still
+                // settles with it, so its rollouts are cleared.
+                resetMotion(entry)
+                entry.motion = id
+                continue
+            }
+            anyRolling = anyRolling || move.edge != nil || (!move.uniform && slots.contains { $0.rollout != nil })
+            let moving = entry.motion != settledMotion && !entry.animationKeys.isEmpty
+            entry.offset = move.offset
+            entry.edge = move.edge ?? (move.uniform && moving ? entry.edge : nil)
+            entry.motion = id
+            place(entry, slots: slots)
+            if abs(move.from) > 0.01 { carry(entry, from: move.from, motion) }
+            // A new owner draws its rows from its first frame, unfaded, as main's did: there,
+            // every update that adds rows unsettles the section's disclosure sample, so even
+            // an existing owner's root took no insertion animation.
+        }
+        let newHeight = sectionHeight
+        if newHeight != oldHeight || anyRolling { maskExtent(from: oldHeight, motion, id: id) }
+        if slidesFollowers, newHeight != oldHeight {
+            // What follows the section rises with its last rows, not from every row a fold hid.
+            let excess = foldExcess.reduce(0) { $0 + $1.excess }
+            NativeSidebarFlipFollowers.slide(below: self, edge: oldHeight, from: oldHeight - newHeight,
+                                             travel: oldHeight - newHeight - excess, motion)
+        }
+        // Settled when every motion still running has come to rest: a short one that lands
+        // first must not release the clips a longer one still draws within.
+        let now = CACurrentMediaTime()
+        motionEnd = max(motionEnd, now + motion.duration)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (motionEnd - now)) { [weak self] in self?.settle(id) }
+    }
+
+    /// One owner's layer carried by Core Animation from `from` points away to its rest.
+    /// Additive, so a motion that interrupts another adds to it: the owner continues from
+    /// where it is drawn, at the speed it had.
+    private func carry(_ entry: Entry, from: CGFloat, _ motion: NativeSidebarFlip) {
+        entry.host.wantsLayer = true
+        guard let layer = entry.host.layer else { return }
+        let key = "vane.sidebarFlip.\(motionCount)"
+        layer.add(motion.animation(keyPath: "position.y", from: from), forKey: key)
+        entry.animationKeys.append(key)
+    }
+
+    /// Clips the section to its extent as that animates from `old` to the new height, so a
+    /// strip capped at the viewport never paints over what follows the section.
+    private func maskExtent(from old: CGFloat, _ motion: NativeSidebarFlip, id: UInt64) {
+        wantsLayer = true
+        guard let layer else { return }
+        let mask: CALayer
+        if let current = layer.mask, current.name == Self.maskName { mask = current } else {
+            mask = CALayer()
+            mask.name = Self.maskName
+            mask.backgroundColor = NSColor.black.cgColor
+            mask.anchorPoint = .zero
+            layer.mask = mask
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mask.frame = CGRect(x: 0, y: 0, width: max(bounds.width, 1), height: sectionHeight)
+        CATransaction.commit()
+        mask.add(motion.animation(keyPath: "bounds.size.height", from: old - sectionHeight),
+                 forKey: "vane.sidebarFlip.\(id)")
+        maskedMotion = id
+    }
+    private static var maskName: String { "vane.sidebarFlip.extent" }
+    private func releaseMask() {
+        if layer?.mask?.name == Self.maskName { layer?.mask = nil }
+        maskedMotion = nil
+    }
+
+    /// Drops an owner's carried motion: its rows are drawn at rest, unclipped, from now on.
+    /// An owner with no live row keeps its folded strip hidden above its header: SwiftUI
+    /// drops those rows on its next render, not this one.
+    private func resetMotion(_ entry: Entry) {
+        for key in entry.animationKeys { entry.host.layer?.removeAnimation(forKey: key) }
+        entry.animationKeys.removeAll()
+        guard entry.offset != 0 || entry.edge != nil,
+              groups[entry.key]?.contains(where: { $0.rollout?.closing != true }) == true else { return }
+        entry.offset = 0
+        entry.edge = nil
+        if let slots = groups[entry.key], mounted.contains(entry.key) { place(entry, slots: slots) }
+    }
+
+    /// The end of one list motion: folded strips go, and the reveal clips and the section's
+    /// extent clip are released, unless a later motion has taken them over.
+    private func settle(_ id: UInt64) {
+        guard !disposed else { return }
+        if id == motionCount { settledMotion = id }
+        for (key, slots) in groups {
+            guard let entry = cache[key], entry.motion == id else { continue }
+            entry.animationKeys.removeAll()
+            entry.carried = false
+            let closing = slots.filter { $0.rollout?.closing == true && $0.rollout?.native == true }
+            if !closing.isEmpty {
+                let remaining = slots.filter { $0.rollout?.closing != true || $0.rollout?.native != true }
+                groups[key] = remaining
+                park(closing, in: key)
+                setRoot(entry, slots: remaining, animate: false)
+                // Its strip stays folded and clipped beneath the header until the next
+                // motion: the root drops those rows on SwiftUI's next render, not this one.
+                continue
+            }
+            if slots.contains(where: { $0.rollout?.native == true }) {
+                groups[key] = slots.map { var slot = $0; if slot.rollout?.native == true { slot.rollout = nil }; return slot }
+            }
+            if entry.edge != nil {
+                entry.edge = nil
+                place(entry, slots: slots)
+            }
+        }
+        // An owner created after `play` never joined this motion; once the latest
+        // motion settles, its opening rollouts are stale and must not keep it mounted.
+        if id == motionCount {
+            for (key, slots) in groups where cache[key]?.motion != id && slots.contains(where: { $0.rollout?.native == true && $0.rollout?.closing != true }) {
+                groups[key] = slots.map { var slot = $0; if slot.rollout?.native == true && slot.rollout?.closing != true { slot.rollout = nil }; return slot }
+            }
+        }
+        if maskedMotion == id { releaseMask() }
+        needsReconcile = true
+        reconcileLastGeometry()
+    }
+
+    /// An update that changed only the inherited environment: hand it to every cached root
+    /// through the shared box instead of replacing them. False when it must configure.
+    func refreshEnvironment(_ environment: NativeSidebarRowEnvironment) -> Bool {
+        guard !disposed, content != nil,
+              environment.sidebarNativeReadinessScope == inherited.sidebarNativeReadinessScope,
+              environment.sidebarNativeReadinessOwnerID == inherited.sidebarNativeReadinessOwnerID,
+              environment.accessibilityReduceMotion == inherited.accessibilityReduceMotion else { return false }
+        // Most updates here change nothing the rows read: a slide landing or a sibling's
+        // state changes keys the rows never see. Handing every cached root such an
+        // update cost 20–30 ms with a few hundred tabs.
+        let unchanged = sharedEnvironment.matches(environment)
+        inherited = environment
+        if unchanged { return true }
+        // As a replaced root took it: no animation of its own.
+        withTransaction(\.animation, nil) { sharedEnvironment.values = environment }
+        return true
     }
     func nativeRowsInAuthoritativeOrder() -> [(String, NSView)] {
         // An explicit native query may have just laid out newly expanded owners.
@@ -1640,12 +1692,20 @@ private final class NativeBatchMouseObservation {
         for key in mounted where groups[key]?.contains(where: { $0.rollout?.closing == true }) == true {
             wanted.insert(key)
         }
+        // A strip still unfolding draws every row its slide carries through the viewport,
+        // wherever those rows rest; settling drops their rollouts, and with them this.
+        for (key, slots) in groups where slots.contains(where: { $0.rollout.map { $0.native && !$0.closing } == true }) {
+            wanted.insert(key)
+        }
         let wantedGroups = wanted.compactMap { key -> (key: UUID, value: [NativeSidebarOwnedSlot])? in
             guard let slots = groups[key], !slots.isEmpty else { return nil }
             return (key, slots)
         }.sorted { $0.value[0].index < $1.value[0].index }
+        // Hidden, not removed: leaving the window flipped every row of the owner to
+        // removed and back in SwiftUI, with an `onDisappear` and `onAppear` for each of its
+        // controls — about 15 ms of each folder toggle that moved rows out of view.
         for key in mounted.subtracting(wanted) {
-            cache[key]?.carrier.removeFromSuperview()
+            cache[key]?.carrier.isHidden = true
             batchCounts.graphDetaches += 1
         }
         let oldMounted = mounted
@@ -1657,125 +1717,98 @@ private final class NativeBatchMouseObservation {
                 entry = existing
                 if entry.generation != generation { update(entry, slots: slots) }
                 if !oldMounted.contains(key) {
-                    // Detached roots do not receive frame samples. Rejoin the
-                    // section's current pose instead of replaying a stale one.
-                    if disclosureSample != nil && (disclosureLayout != nil || slots.contains(where: { $0.rollout != nil })) {
+                    // A detached root missed the motion's start. It rejoins at rest
+                    // instead of replaying a stale one.
+                    resetMotion(entry)
+                    if slots.contains(where: { $0.rollout != nil && $0.rollout?.native != true }) {
                         setRoot(entry, slots: slots, animate: false)
                     }
                     batchCounts.warmGraphReattachments += 1
                 }
             } else {
-                let pose = NativeSidebarDisclosurePose()
-                let host = NativeSidebarBatchHostingView(rootView: makeRoot(slots: slots, pose: pose))
+                let host = NativeSidebarBatchHostingView(rootView: makeRoot(slots: slots, parked: parked[key] ?? []))
                 host.sizingOptions = []
-                entry = Entry(host: host, generation: generation, pose: pose, carrier: NativeSidebarBatchCarrier(frame: .zero))
+                // Rows take no safe area. A host that tracks the window's recomputes its
+                // whole root each time a disclosure or slide moves it within the window.
+                host.safeAreaRegions = []
+                entry = Entry(key: key, host: host, generation: generation, carrier: NativeSidebarBatchCarrier(frame: .zero))
                 cache[key] = entry
                 batchCounts.coldGraphCreates += 1
             }
-            // Every permanent owner uses the same document origin. Structural
-            // movement is wholly inside SwiftUI; an immediate native-parent jump
-            // must never cancel or double a child's animated absolute offset.
-            // Only a disclosure's shared pose may be presented by the carrier.
+            // Every permanent owner rests at the same document origin; only a strip
+            // folded beneath its header rests above it.
             place(entry, slots: slots)
             entry.host.occupy(slots, width: bounds.width)
             entry.host.revealEdge = { [weak self] header in
                 guard let self else { return nil }
-                if let edge = self.disclosureFrame?.revealEdge(for: header) { return edge * self.pitch }
                 guard self.authorizedRowIDs.contains(header),
                       let anchor = self.anchors[header]?.value, anchor.window === self.window else { return nil }
                 return self.convert(anchor.bounds, from: anchor).maxY + Look.rowGap
             }
-            if entry.carrier.superview !== self || needsReconcile {
+            entry.carrier.isHidden = false
+            // Re-added only when out of order: adding a subview again takes it out of the
+            // window and back, which rebuilt its rows' state as a detach does.
+            let ordered: Bool = {
+                guard entry.carrier.superview === self, let mine = subviews.firstIndex(of: entry.carrier) else { return false }
+                guard let previousHost else { return true }
+                guard let theirs = subviews.firstIndex(of: previousHost) else { return false }
+                return mine > theirs
+            }()
+            if !ordered {
                 addSubview(entry.carrier, positioned: previousHost == nil ? .below : .above, relativeTo: previousHost)
             }
             previousHost = entry.carrier
         }
-        if disclosureSample == nil {
-            var cohorts: [ObjectIdentifier: (NativeSidebarRolloutStart, Set<UUID>)] = [:]
-            for (_, slots) in wantedGroups {
-                for slot in slots {
-                    guard let rollout = slot.rollout else { continue }
-                    let key = ObjectIdentifier(rollout.start)
-                    if cohorts[key] == nil { cohorts[key] = (rollout.start, []) }
-                    cohorts[key]?.1.insert(rollout.id)
-                }
+        // Strips SwiftUI rolls itself start together, once every owner holding one is mounted.
+        var cohorts: [ObjectIdentifier: (NativeSidebarRolloutStart, Set<UUID>)] = [:]
+        for (_, slots) in wantedGroups {
+            for slot in slots {
+                guard let rollout = slot.rollout, !rollout.native else { continue }
+                let key = ObjectIdentifier(rollout.start)
+                if cohorts[key] == nil { cohorts[key] = (rollout.start, []) }
+                cohorts[key]?.1.insert(rollout.id)
             }
-            for (_, cohort) in cohorts { cohort.0.admit(cohort.1) }
         }
+        for (_, cohort) in cohorts { cohort.0.admit(cohort.1) }
         needsReconcile = false
         previousWidth = bounds.width
         checkReadiness()
         SidebarScrollTrace.recordRowWindow(range, count: rows.count, clip: clip)
     }
-    private func batchSize(for slots: [NativeSidebarOwnedSlot], rest: NativeSidebarDisclosureLayout.Frame?) -> NSSize {
+    private func batchSize(for slots: [NativeSidebarOwnedSlot]) -> NSSize {
         let closingHeight = slots.filter { $0.rollout?.closing == true }
             .map { CGFloat($0.index + 1) * pitch }.max() ?? 0
-        if let rest {
-            // The rows stay at their resting slots inside the owner; the carrier moves it.
-            let restingHeight = slots.compactMap { rest.position(for: $0.id) }.max().map { ($0 + 1) * pitch } ?? 0
-            return NSSize(width: bounds.width, height: max(sectionHeight, closingHeight, restingHeight))
-        }
-        // A nested close can put still-authorized rows below the final section
-        // height. NSHostingView rejects hits outside its own bounds even while
-        // its unclipped descendants paint inside the larger animated section.
-        // Use the same shared sample for the native owner's hit bounds too.
-        let presentedHeight = disclosureFrame == nil ? 0
-            : max(0, (disclosureSample?.visibility.rowCount ?? 0) * pitch - Look.rowGap)
-        return NSSize(width: bounds.width, height: max(sectionHeight, closingHeight, presentedHeight))
+        return NSSize(width: bounds.width, height: max(sectionHeight, closingHeight))
     }
-    /// The carrier's placement for this frame, or nil while SwiftUI must place the rows.
-    private func carrierMove(_ entry: Entry, slots: [NativeSidebarOwnedSlot]) -> NativeSidebarDisclosureLayout.Frame.CarrierMove? {
-        guard movesOwnersNatively, let frame = disclosureFrame, let rest = disclosureRest else { return nil }
-        // SwiftUI resolves hover again as rows pass beneath a still pointer. Keep that for
-        // the owner the pointer is over, and for the frame after it leaves.
-        if let pointer = window.map({ convert($0.mouseLocationOutsideOfEventStream, from: nil) }),
-           pointer.x >= 0, pointer.x <= bounds.width, slots.contains(where: { slot in
-               guard let y = frame.position(for: slot.id) else { return false }
-               let top = y * pitch
-               return pointer.y >= top + max(0, frame.clipTop(for: slot.id) ?? 0) * pitch - Look.rowGap
-                   && pointer.y <= top + Look.rowHeight + Look.rowGap
-           }) { entry.pointerFrames = 2 }
-        guard entry.pointerFrames == 0 else { return nil }
-        return frame.carrierMove(of: slots.map(\.id), from: rest, pitch: pitch, rowHeight: Look.rowHeight)
+    /// Place an owner where it rests, clipped at its strip's reveal edge while it rolls.
+    private func place(_ entry: Entry, slots: [NativeSidebarOwnedSlot]) {
+        entry.carrier.place(entry.host, size: batchSize(for: slots),
+                            offset: entry.offset + CGFloat(entry.drift) * pitch, edge: entry.edge)
     }
-    /// Present an owner at the section's current pose. Returns whether SwiftUI has rows to place.
-    @discardableResult private func place(_ entry: Entry, slots: [NativeSidebarOwnedSlot]) -> Bool {
-        if let move = carrierMove(entry, slots: slots) {
-            // SwiftUI snaps a placed row to the pixel grid and clips relative to it; match both.
-            let scale = window?.backingScaleFactor ?? 2
-            let offset = (move.offset * scale).rounded() / scale
-            entry.carrier.place(entry.host, size: batchSize(for: slots, rest: disclosureRest), offset: offset,
-                                edge: move.edge.map { offset + $0 - move.offset })
-            return pose(entry, sample: disclosureRestSample, frame: disclosureRest)
-        }
-        entry.carrier.place(entry.host, size: batchSize(for: slots, rest: nil))
-        return pose(entry, sample: disclosureSample, frame: disclosureFrame)
-    }
-    private func pose(_ entry: Entry, sample: NativeSidebarDisclosureSample?,
-                      frame: NativeSidebarDisclosureLayout.Frame?) -> Bool {
-        guard entry.pose.present(sample: sample, frame: frame) else { return false }
-        // The owner renders in this layout pass, on the same frame as the extent.
-        entry.host.needsLayout = true
-        return true
+    /// Nil for a root that plays a motion or a rollout of its own: it is always set anew.
+    private func kept(_ slots: [NativeSidebarOwnedSlot], parked: [NativeSidebarOwnedSlot]) -> Kept? {
+        guard let contentKey, !slots.contains(where: { $0.rollout != nil }) else { return nil }
+        return Kept(slots: slots.map {
+            Kept.Slot(entry: $0.row.visible.entry, depth: $0.row.visible.depth,
+                      tab: $0.row.tab.map(ObjectIdentifier.init), index: $0.index, parked: $0.parked)
+        }, parked: parked.map(\.id), content: contentKey, visit: visit)
     }
     private func setRoot(_ entry: Entry, slots: [NativeSidebarOwnedSlot], animate: Bool = true) {
+        let placement = animate ? placements[entry.key] : nil
+        let carried = animate && (carriedOwners.contains(entry.key) || entry.carried)
+        entry.kept = placement == nil && !carried ? kept(slots, parked: parked[entry.key] ?? []) : nil
+        entry.drift = 0
         place(entry, slots: slots)
-        entry.host.rootView = makeRoot(slots: slots, animate: animate, pose: entry.pose)
+        entry.host.rootView = makeRoot(slots: slots, parked: parked[entry.key] ?? [],
+                                       placement: placement, carried: carried)
+        entry.host.needsFreshLayout()
         batchCounts.rootUpdates += 1
     }
-    private func makeRoot(slots: [NativeSidebarOwnedSlot], animate: Bool = true,
-                          pose: NativeSidebarDisclosurePose) -> Root {
-        var placementTransaction = transaction
-        if !animate {
-            // Cached, detached owners absorb authoritative structural updates
-            // immediately. Reattachment during scrolling must not replay motion
-            // from an earlier model transaction.
-            placementTransaction.animation = nil
-            placementTransaction.disablesAnimations = true
-        }
-        return Root(slots: slots, total: rows.count, generation: generation,
-             inherited: inherited, transaction: placementTransaction, pose: pose,
-             framed: disclosureFrame != nil, viewport: viewport, navigation: navigation,
+    private func makeRoot(slots: [NativeSidebarOwnedSlot], parked: [NativeSidebarOwnedSlot],
+                          placement: Animation? = nil, carried: Bool = false) -> Root {
+        Root(slots: slots, parked: parked, total: rows.count, generation: generation,
+             inherited: sharedEnvironment, placement: placement, carried: carried,
+             viewport: viewport, navigation: navigation,
              interactionOwner: (interactionLease as (any NativeSidebarInteractionRetaining)?) ?? self,
              committed: { [weak self] anchor in self?.rowDidLayout(anchor) },
              finishedClosing: { [weak self] row, request in
@@ -1783,109 +1816,125 @@ private final class NativeBatchMouseObservation {
                  DispatchQueue.main.async { [weak self] in self?.finishClosing(row: row, request: request) }
              }, content: content!)
     }
-    private func updateDisclosureLayout(previousOrder: [String]) {
-        disclosureRest = nil; disclosureRestSample = nil
-        guard let sample = disclosureSample else { disclosureLayout = nil; disclosureFrame = nil; return }
-        let rolling = groups.values.flatMap { $0 }.filter { $0.rollout != nil }
-        guard !sample.isSettled || !rolling.isEmpty else {
-            disclosureLayout = nil
-            disclosureFrame = nil
-            disclosureKnownRows = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            return
-        }
-        var before: [String: [String]] = [:]
-        var tail: [String] = []
-        var successor: String?
-        // Include offscreen closing rows in extent arithmetic without mounting
-        // them. Bucket by surviving successor to keep this merge linear.
-        for row in previousOrder.reversed() {
-            if authorizedRowIDs.contains(row) { successor = row }
-            else if disclosureKnownRows[row] != nil {
-                if let successor { before[successor, default: []].append(row) }
-                else { tail.append(row) }
-            }
-        }
-        var order: [String] = []
-        for row in rows {
-            order.append(contentsOf: before[row.id, default: []].reversed())
-            order.append(row.id)
-        }
-        order.append(contentsOf: tail.reversed())
-        let parents = Dictionary(disclosureKnownRows.values.compactMap { row in
-            row.visible.entry.parent.map { (row.id, $0.uuidString) }
-        }, uniquingKeysWith: { first, _ in first })
-        // A content refresh can remove per-row rollout requests without
-        // completing the section's shared curve. Preserve both its coordinate
-        // frame and viewport cap until the authoritative sample is settled.
-        var limits = disclosureLayout?.travelLimits ?? [:]
-        for slot in rolling {
-            if let geometry = slot.rollout {
-                limits[geometry.headerID] = max(limits[geometry.headerID, default: 0], geometry.distance / pitch)
-            }
-        }
-        disclosureLayout = NativeSidebarDisclosureLayout(order: order, baseline: sample.baseline,
-            groups: [:], parents: parents, travelLimits: limits)
-        disclosureFrame = disclosureLayout?.frame(visibility: sample.visibility)
-        guard movesOwnersNatively else { return }
-        let shown = NativeSidebarDisclosureVisibility(rowCount: CGFloat(order.count),
-            changes: Dictionary(order.filter { !sample.baseline.contains($0) }.map { ($0, 1) },
-                                uniquingKeysWith: { first, _ in first }))
-        disclosureRest = disclosureLayout?.frame(visibility: shown)
-        disclosureRestSample = NativeSidebarDisclosureSample(baseline: sample.baseline, visibility: shown, isSettled: false)
-    }
-    /// Viewport-capped strips must not paint through the authoritative outer
-    /// extent. Restore ordinary focus/selection overhang after disclosure.
-    ///
-    /// An instant toggle (Reduce Motion, Battery Saver, an immediate transaction)
-    /// keeps its unsettled sample until the baseline rebases on the next main-loop
-    /// turn, but it already presents the destination with no row in motion. Clipping
-    /// it would cut the toggled folder row's focus ring for those displays.
-    private var clipsDisclosure: Bool {
-        guard disclosureFrame != nil, let sample = disclosureSample else { return false }
-        return groups.values.contains { $0.contains { $0.rollout != nil } }
-            || sample.visibility.rowCount != CGFloat(rows.count)
-            || rows.contains { sample.progress(for: $0.id) != 1 }
-    }
-    var disclosureDiagnosticString: String {
-        let slots = groups.values.flatMap { $0 }
-        return "rows=\(rows.count) settled=\(String(describing: disclosureSample?.isSettled))"
-            + " sampledCount=\(String(describing: disclosureSample?.visibility.rowCount))"
-            + " baselineCount=\(String(describing: disclosureSample?.baseline.count))"
-            + " sharedFrame=\(disclosureFrame != nil) opening=\(slots.filter { $0.rollout?.closing == false }.count)"
-            + " closing=\(slots.filter { $0.rollout?.closing == true }.count) bounds=\(bounds) clips=\(clipsToBounds)"
-            + " disabled=\(transaction.disablesAnimations) animated=\(transaction.animation != nil)"
-    }
-    fileprivate func presentDisclosure(_ sample: NativeSidebarDisclosureSample?) {
-        guard !disposed, let sample else { return }
-        batchCounts.disclosureUpdates += 1
-        disclosureSample = sample
-        disclosureFrame = disclosureLayout?.frame(visibility: sample.visibility)
-        clipsToBounds = clipsDisclosure
-        for key in mounted {
-            guard let slots = groups[key], let entry = cache[key],
-                  disclosureLayout != nil || slots.contains(where: { $0.rollout != nil }) else { continue }
-            // Slots read their placement from the owner's pose. Replacing the root
-            // instead re-evaluated its rows, environments and controls on every
-            // frame of the curve, which alone exceeded a 120 Hz frame. An owner whose
-            // rows all travel together is moved by its carrier and renders nothing.
-            if place(entry, slots: slots) { batchCounts.disclosureRowPlacements += 1 }
-            else { batchCounts.disclosureCarrierMoves += 1 }
-            if entry.pointerFrames > 0 { entry.pointerFrames -= 1 }
-        }
-        // Closing visuals are disabled from the first structural update. Release
-        // them with the guarded outer transaction completion/rebase, rather than
-        // treating a target-valued layout probe as an animation completion.
-    }
+
     private func update(_ entry: Entry, slots: [NativeSidebarOwnedSlot], animate: Bool = true) {
         guard entry.generation != generation else { return }
+        // A root that would capture what it already holds is kept: setting it again
+        // re-evaluated every row it draws, most of a Space switch's sidebar cost. So is one
+        // whose rows all moved alike, as a tab opened or closed above moves them: drawn at
+        // rest and carried whole, it differs from the one it would get only by its offset.
+        if let kept = entry.kept, placements[entry.key] == nil || carriedOwners.contains(entry.key),
+           let now = self.kept(slots, parked: parked[entry.key] ?? []), let shift = kept.shift(to: now) {
+            entry.drift = shift
+            place(entry, slots: slots)
+            entry.host.reissue(generation)
+            entry.generation = generation
+            batchCounts.keptRoots += 1
+            return
+        }
         setRoot(entry, slots: slots, animate: animate)
         entry.generation = generation
     }
+    /// Carries every hidden row forward, in its owner, once a structural update has
+    /// decided which rows are shown. Only rows still in the section's model, and only in
+    /// an owner that is still cached.
+    private func parkHiddenRows(from previousGroups: [UUID: [NativeSidebarOwnedSlot]], modelIDs: Set<String>) {
+        var candidates = parked.values.flatMap { $0 }
+        parked.removeAll()
+        for slots in previousGroups.values { candidates.append(contentsOf: slots) }
+        // The top of a folder first: it is what an unfold shows before anything else.
+        for slot in candidates.sorted(by: { $0.index < $1.index }) {
+            guard let key = ownership[slot.id], cache[key] != nil, modelIDs.contains(slot.id) else { continue }
+            park([slot], in: key)
+        }
+    }
+
+    /// A moment after the section settles, then an owner per tenth of a second.
+    private func schedulePrewarm(after delay: TimeInterval = 0.3) {
+        guard !prewarmScheduled, !foldedRows.isEmpty else { return }
+        prewarmScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            prewarmScheduled = false
+            prewarmNext()
+        }
+    }
+
+    /// Builds the rows of a collapsed folder before its first unfold, an owner at a time on
+    /// an idle turn, and parks them as a fold parks the rows it hides. Built on the unfold
+    /// itself they took about 140 ms of its first frame. Only within `parkedLimit`, and
+    /// never a row behind authentication.
+    private func prewarmNext() {
+        guard !disposed, window != nil, content != nil else { return }
+        guard motionCount == settledMotion, CACurrentMediaTime() >= motionEnd else { schedulePrewarm(); return }
+        var room = Self.parkedLimit - parked.values.reduce(0) { $0 + $1.count }
+        var slots: [NativeSidebarOwnedSlot] = []
+        var parent: UUID?
+        for row in foldedRows where room > 0 && slots.count < SidebarRowWindow.batch {
+            guard ownership[row.id] == nil, row.visible.entry.folder == nil,
+                  !lockedRowIDs.contains(row.id), let folder = row.visible.entry.parent,
+                  let header = rowIndexByID[folder.uuidString],
+                  rows[header].visible.entry.folder?.collapsed == true,
+                  !underAuthentication(row) else { continue }
+            if parent == nil { parent = folder }
+            guard folder == parent else { break }
+            slots.append(NativeSidebarOwnedSlot(row: row, index: header + 1 + slots.count, rollout: nil, parked: true))
+            room -= 1
+        }
+        guard !slots.isEmpty else { return }
+        let key = UUID()
+        for slot in slots { ownership[slot.id] = key }
+        let host = NativeSidebarBatchHostingView(rootView: makeRoot(slots: [], parked: slots))
+        host.sizingOptions = []
+        host.safeAreaRegions = []
+        let entry = Entry(key: key, host: host, generation: generation, carrier: NativeSidebarBatchCarrier(frame: .zero))
+        cache[key] = entry
+        parked[key] = slots
+        place(entry, slots: [])
+        addSubview(entry.carrier, positioned: .below, relativeTo: nil)
+        entry.carrier.layoutSubtreeIfNeeded()
+        entry.carrier.isHidden = true
+        batchCounts.coldGraphCreates += 1
+        schedulePrewarm(after: 0.1)
+    }
+
+    /// ponytail: one cap for the whole section, topmost rows first. A huge folder's tail
+    /// is rebuilt on unfold as before, but rolls in below the viewport where it costs no frame.
+    static var parkedLimit: Int { 32 }
+
+    private func park(_ slots: [NativeSidebarOwnedSlot], in owner: UUID) {
+        var kept = parked[owner] ?? []
+        let live = Set(groups[owner, default: []].map(\.id))
+        var total = parked.values.reduce(0) { $0 + $1.count }
+        for slot in slots where total < Self.parkedLimit && !authorizedRowIDs.contains(slot.id)
+            && !live.contains(slot.id) && !kept.contains(where: { $0.id == slot.id })
+            && !lockedRowIDs.contains(slot.id) && !underAuthentication(slot.row) {
+            kept.append(NativeSidebarOwnedSlot(row: slot.row, index: slot.index, rollout: nil, parked: true))
+            total += 1
+        }
+        parked[owner] = kept.isEmpty ? nil : kept
+    }
+
+    /// A row in a folder that asks for authentication is never kept built behind its lock.
+    /// Fails closed: a folder this section is not showing cannot be checked, so its rows
+    /// are not parked either.
+    private func underAuthentication(_ row: SidebarRows.Row) -> Bool {
+        var parent = row.visible.entry.parent
+        while let id = parent {
+            guard let index = rowIndexByID[id.uuidString] else { return true }
+            let folder = rows[index].visible.entry
+            if folder.folder?.requiresAuthentication == true { return true }
+            parent = folder.parent
+        }
+        return false
+    }
+
     private func finishClosing(row: String, request: UUID) {
         guard !disposed, let owner = ownership[row], let slots = groups[owner],
               slots.contains(where: { $0.id == row && $0.rollout?.id == request && $0.rollout?.closing == true }) else { return }
         let remaining = slots.filter { $0.id != row }
         groups[owner] = remaining
+        if let closed = slots.first(where: { $0.id == row }) { park([closed], in: owner) }
         if let entry = cache[owner] {
             setRoot(entry, slots: remaining, animate: false)
         }
@@ -2019,15 +2068,16 @@ private final class NativeBatchMouseObservation {
         mouseObservation?.detach()
         mouseObservation = nil
         for entry in cache.values { entry.carrier.removeFromSuperview() }
-        cache.removeAll(); mounted.removeAll(); groups.removeAll(); ownership.removeAll(); rows.removeAll(); anchors.removeAll()
+        cache.removeAll(); mounted.removeAll(); groups.removeAll(); parked.removeAll(); ownership.removeAll(); rows.removeAll(); anchors.removeAll()
         revokeInactiveOwners(); activeScope = nil
         ownerObservations.removeAll(); supplyingStore = nil
         visit = UUID(); interactionLease = nil
         interactions.removeAll(); pressedRows.removeAll(); requestedProtection.removeAll()
         readinessRowIDs.removeAll(); authorizedRowIDs.removeAll(); rowIndexByID.removeAll()
-        disclosureSample = nil; disclosureLayout = nil; disclosureFrame = nil; disclosureKnownRows.removeAll()
-        disclosureRest = nil; disclosureRestSample = nil
-        content = nil; inherited = EnvironmentValues()
+        releaseMask()
+        motionEnd = 0
+        motion = nil; placements.removeAll(); carriedOwners.removeAll()
+        content = nil; inherited = NativeSidebarRowEnvironment()
     }
 }
 
@@ -2035,42 +2085,41 @@ private struct NativeCachedSidebarBatchesBridge<Content: View>: NSViewRepresenta
     /// The revision stands for every structural input. Environment changes still
     /// reach `updateNSView` on their own.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.revision == rhs.revision && lhs.sample == rhs.sample
+        lhs.revision == rhs.revision && lhs.scope == rhs.scope && lhs.readinessOwnerID == rhs.readinessOwnerID
     }
+    /// The Space's readiness keys, handed over directly rather than through the environment:
+    /// every cached root inherits this view's environment, and a key that changes with each
+    /// Space pushed a new one into every row of every retained owner on each switch.
+    let scope: SidebarNativeReadinessScope?
+    let readinessOwnerID: UUID?
     let rows: [SidebarRows.Row]
     let modelIDs: Set<String>
     let revision: UUID
-    let sample: NativeSidebarDisclosureSample
+    var lockedRows: Set<String> = []
+    var folded: [SidebarRows.Row] = []
     var protectedRows: Set<String> = []
     var readinessSection: String? = nil
     var owner: TabStore? = nil
+    /// What the builder reads beyond its row, when that is all; see `NativeSidebarContentStability`.
+    var contentKey: [GitHub.Row?]? = nil
     let content: (SidebarRows.Row, Int, Int) -> Content
     final class Coordinator {
         var revision: UUID?
-        var sample: NativeSidebarDisclosureSample?
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> NativeCachedSidebarBatchesView<Content> { NativeCachedSidebarBatchesView(frame: .zero) }
     func updateNSView(_ view: NativeCachedSidebarBatchesView<Content>, context: Context) {
-        let sample: NativeSidebarDisclosureSample? = sample
-        // Interpolation only changes placement. Guarded settlement also changes
-        // retained membership, so it must rebuild the native groups in configure.
-        if context.coordinator.revision == revision && context.coordinator.sample != sample,
-           context.coordinator.sample?.isSettled == sample?.isSettled {
-            context.coordinator.sample = sample
-            view.presentDisclosure(sample)
-            return
-        }
-        if context.coordinator.revision == revision && context.coordinator.sample == sample {
+        var environment = NativeSidebarRowEnvironment(context.environment)
+        environment.sidebarNativeReadinessScope = scope
+        environment.sidebarNativeReadinessOwnerID = readinessOwnerID
+        if context.coordinator.revision == revision {
             view.batchCounts.environmentConfigures += 1
+            if view.refreshEnvironment(environment) { return }
         }
         context.coordinator.revision = revision
-        context.coordinator.sample = sample
-        // A structural update still reads its sample where it always has.
-        var environment = context.environment
-        environment.nativeSidebarDisclosureSample = sample
-        view.configure(rows: rows, modelIDs: modelIDs, environment: environment, protectedRows: protectedRows, readinessSection: readinessSection,
-                       transaction: context.transaction, owner: owner, content: content)
+        view.configure(rows: rows, modelIDs: modelIDs, environment: environment, lockedRows: lockedRows,
+                       folded: folded, protectedRows: protectedRows, readinessSection: readinessSection,
+                       transaction: context.transaction, owner: owner, contentKey: contentKey, content: content)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NativeCachedSidebarBatchesView<Content>, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 0,
@@ -2078,34 +2127,37 @@ private struct NativeCachedSidebarBatchesBridge<Content: View>: NSViewRepresenta
     }
     static func dismantleNSView(_ view: NativeCachedSidebarBatchesView<Content>, coordinator: Coordinator) { view.detach() }
 }
+
+/// A section's rows in native owners. The section takes its new height at once, and its
+/// native view plays the list's motion in Core Animation; see `NativeSidebarFlip`.
 struct NativeCachedSidebarBatchSectionRows<Content: View>: View {
-    @StateObject private var disclosureBaseline = NativeSidebarDisclosureBaseline()
-    @Environment(\.sidebarNativeReadinessScope) private var scope
+    @State private var revisions = NativeSidebarStructuralRevision()
+    @Environment(\.sidebarNativeReadinessOwnerID) private var readinessOwnerID
     let rows: [SidebarRows.Row]
     let modelIDs: Set<String>
+    var lockedRows: Set<String> = []
+    var folded: [SidebarRows.Row] = []
     var protectedRows: Set<String> = []
     var readinessSection: String? = nil
+    var scope: SidebarNativeReadinessScope? = nil
     var owner: TabStore? = nil
     /// Nil reconfigures on every pass, as a caller with an arbitrary row builder needs.
     var stability: NativeSidebarContentStability? = nil
     let content: (SidebarRows.Row, Int, Int) -> Content
     var body: some View {
-        let visible = Set(rows.map(\.id))
-        disclosureBaseline.capture(visible, scope: scope)
-        let baseline = disclosureBaseline.rows
-        let visibility = disclosureBaseline.visibility
-        // One revision per structural update: every interpolated frame of it reuses the same.
-        let revision = disclosureBaseline.structuralRevision(for: stability.map {
+        let revision = revisions.revision(for: stability.map {
             NativeSidebarStructuralKey(content: $0, rowCount: rows.count, protectedRows: protectedRows,
                 readinessSection: readinessSection, owner: owner.map(ObjectIdentifier.init))
         })
-        return NativeSidebarDisclosureExtent(baseline: baseline,
-            isSettled: disclosureBaseline.isSettled, visibility: visibility) { sample in
-                NativeCachedSidebarBatchesBridge(rows: rows, modelIDs: modelIDs, revision: revision, sample: sample,
-                    protectedRows: protectedRows, readinessSection: readinessSection, owner: owner, content: content)
-                    .equatable()
-            }
-            .transaction { disclosureBaseline.registerCompletion(in: &$0) }
+        return NativeCachedSidebarBatchesBridge(scope: scope, readinessOwnerID: readinessOwnerID,
+            rows: rows, modelIDs: modelIDs, revision: revision,
+            lockedRows: lockedRows, folded: folded, protectedRows: protectedRows, readinessSection: readinessSection, owner: owner,
+            contentKey: stability?.pullRequests, content: content)
+            .equatable()
+            // Only the native section caches positions and hit regions at a fixed pitch.
+            // Replace those caches on density changes, not the scroll view or browser.
+            .id(Look.streamlined)
+            .frame(height: max(0, CGFloat(rows.count) * (Look.rowHeight + Look.rowGap) - Look.rowGap))
             .vaneMotionPolicy()
     }
 }

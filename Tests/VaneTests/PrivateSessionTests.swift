@@ -10,6 +10,10 @@ import XCTest
         defer { PrivateBrowsing.endSession() }
         TidyTitles.rename(url, in: id, to: "Private name")
         DeveloperMode.set(true, for: url, profile: id)
+        ActAsChrome.set("private-session.example", on: true, profileID: id, isPrivate: true)
+        Blocker.setSiteException("private-session.example", allowed: true, profileID: id, recompile: false)
+        Blocker.setEnabled(false, for: id)
+        let store = Store.store(for: id)
         XCTAssertEqual(TidyTitles.override(for: url, in: id), "Private name")
         XCTAssertTrue(DeveloperMode.wants(url, profile: id))
         XCTAssertNil(UserDefaults.vane.object(forKey: ProfileManager.defaultsKey("tidyTitleOverrides", id)))
@@ -17,6 +21,10 @@ import XCTest
         PrivateBrowsing.endSession()
         XCTAssertNil(TidyTitles.override(for: url, in: id))
         XCTAssertFalse(DeveloperMode.wants(url, profile: id))
+        XCTAssertFalse(ActAsChrome.isOn(url, profileID: id, isPrivate: true), "a later private window must not see this visit")
+        XCTAssertTrue(Blocker.siteExceptions(for: id).isEmpty)
+        XCTAssertTrue(Blocker.enabled(for: id))
+        XCTAssertFalse(Store.store(for: id) === store, "private history and bookmarks start empty")
     }
 
     func testStandalonePrivateTabKeepsSessionUntilItTearsDown() {

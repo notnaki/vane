@@ -23,25 +23,24 @@ enum UpdateInstallation {
         try installPrepared(source: source, at: target, keepPrevious: keepPrevious,
             verify: { staged in
                 guard realDirectory(staged), bundleInfo(staged) != nil,
-                      let actual = version(staged) else { throw failure("Invalid update bundle identity or version") }
+                      let actual = version(staged) else { throw failure("Invalid update bundle identity or version", permanent: true) }
                 guard compatibleExecutable(staged) else {
-                    throw failure("Update executable does not support this architecture")
+                    throw failure("Update executable does not support this architecture", permanent: true)
                 }
                 try verifySignature(staged)
                 // The advertised tag must match the signed payload, with semver's padded
                 // numeric core and ignored build metadata rather than string equality.
                 guard !(actual < incomingVersion) && !(incomingVersion < actual) else {
-                    throw failure("Update version does not match advertised version")
+                    throw failure("Update version does not match advertised version", permanent: true)
                 }
                 return true
             }, mayReplaceTarget: { destination in
                 guard allowed(destination, within: applicationsDirectories) else { return false }
                 guard FileManager.default.fileExists(atPath: destination.path) else { return true }
-                guard realDirectory(destination), bundleInfo(destination) != nil,
-                      let installed = version(destination) else { return false }
                 // A corrupt installation is not a usable rollback candidate. Local
-                // ad-hoc Vane builds are allowed, but their contents must still be sealed.
-                guard (try? verifySignature(destination, pinned: false)) != nil else { return false }
+                // ad-hoc Vane builds are allowed, but their contents must still be sealed;
+                // such a copy is retained after a healthy launch but never rolled back to.
+                guard retainablePrevious(destination), let installed = version(destination) else { return false }
                 return installed < incomingVersion
             }, prepare: prepare)
     }
@@ -82,17 +81,28 @@ enum UpdateInstallation {
         return URL(fileURLWithPath: String(cString: template), isDirectory: true)
     }
 
+    /// The unsandboxed helper may start this bundle itself, so it must be a team-signed
+    /// Vane that confines itself: the app sandbox comes from its own signed entitlements.
     static func verifyForRelaunch(_ bundle: URL) throws {
         guard realDirectory(bundle), bundleInfo(bundle) != nil, version(bundle) != nil,
               compatibleExecutable(bundle) else { throw failure("Invalid Vane relaunch bundle") }
-        try verifySignature(bundle)
+        try verifySignature(bundle, sandboxed: true)
     }
 
     static func verifyRelaunchHelper(_ helper: URL) throws {
         try verifySignature(helper, identifier: UpdateInstaller.serviceName)
     }
 
+    /// A rollback puts this bundle back at the target and relaunches it. The journal and
+    /// the stage beside the app are plain files any same-user process can write, so the
+    /// bundle itself must clear the full relaunch bar: never an ad-hoc or foreign Vane.
     static func recoverablePrevious(_ bundle: URL) -> Bool {
+        (try? verifyForRelaunch(bundle)) != nil
+    }
+
+    /// A previous copy that a healthy launch only keeps or deletes, never runs. A local
+    /// ad-hoc Vane the installer was allowed to replace still qualifies, sealed.
+    static func retainablePrevious(_ bundle: URL) -> Bool {
         guard realDirectory(bundle), bundleInfo(bundle) != nil, version(bundle) != nil else { return false }
         return (try? verifySignature(bundle, pinned: false)) != nil
     }
@@ -140,7 +150,7 @@ enum UpdateInstallation {
         return Bundle(url: bundle)?.executableArchitectures?.contains(architecture) == true
     }
 
-    private static func verifySignature(_ bundle: URL, pinned: Bool = true,
+    private static func verifySignature(_ bundle: URL, pinned: Bool = true, sandboxed: Bool = false,
                                         identifier: String = "io.github.notnaki.vane") throws {
         // Validate the preparation copy and final transaction copy independently,
         // never relying on the source that the client can still modify.
@@ -162,8 +172,26 @@ enum UpdateInstallation {
             requirement, &detail)
         guard status == errSecSuccess else {
             let underlying = detail?.takeRetainedValue() as Error?
-            throw failure("Update signature verification failed", status: status, underlying: underlying)
+            throw failure("Update signature verification failed", status: status, underlying: underlying,
+                          permanent: pinned && identifier == "io.github.notnaki.vane")
         }
+        // Read from the code object just validated, not a second look at the path.
+        guard !sandboxed || appSandboxed(code) else { throw failure("Vane bundle is not sandboxed") }
+    }
+
+    static func appSandboxed(_ bundle: URL) -> Bool {
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &code) == errSecSuccess, let code else { return false }
+        return appSandboxed(code)
+    }
+
+    private static func appSandboxed(_ code: SecStaticCode) -> Bool {
+        var information: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSRequirementInformation),
+                                            &information) == errSecSuccess,
+              let entitlements = (information as? [String: Any])?[kSecCodeInfoEntitlementsDict as String]
+                as? [String: Any] else { return false }
+        return entitlements["com.apple.security.app-sandbox"] as? Bool == true
     }
 
     private static func prepare(_ bundle: URL) throws {
@@ -181,7 +209,8 @@ enum UpdateInstallation {
         guard assessment.terminationStatus == 0 else {
             throw failure("Gatekeeper rejected the update", status: assessment.terminationStatus,
                           underlying: NSError(domain: "Gatekeeper", code: Int(assessment.terminationStatus),
-                              userInfo: [NSLocalizedDescriptionKey: String(detail.suffix(2000))]))
+                              userInfo: [NSLocalizedDescriptionKey: String(detail.suffix(2000))]),
+                          permanent: true)
         }
         try removeQuarantine(bundle)
     }
@@ -209,8 +238,10 @@ enum UpdateInstallation {
         if let traversalError { throw traversalError }
     }
 
-    private static func failure(_ message: String, status: Int32 = 2, underlying: Error? = nil) -> NSError {
+    private static func failure(_ message: String, status: Int32 = 2, underlying: Error? = nil,
+                                permanent: Bool = false) -> NSError {
         var info: [String: Any] = [NSLocalizedDescriptionKey: message]
+        if permanent { info[UpdateInstaller.permanentFailureKey] = true }
         if let underlying { info[NSUnderlyingErrorKey] = underlying }
         else if status != 2 { info[NSUnderlyingErrorKey] = NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
         return NSError(domain: UpdateInstaller.serviceName, code: Int(status), userInfo: info)

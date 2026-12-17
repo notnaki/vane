@@ -4,21 +4,32 @@ import WebKit
 /// WebKit can record a background evaluation failure without ever invoking its
 /// completion handler. Own the continuation separately from that callback: neither
 /// cancellation nor the deadline may wait for a non-cooperating WebKit operation.
-@MainActor enum ExtensionBackgroundStartup {
-    static func load(_ context: WKWebExtensionContext,
+@MainActor package enum ExtensionBackgroundStartup {
+    package static func load(_ context: WKWebExtensionContext,
                      checkLifetime: @escaping @MainActor () throws -> Void) async throws {
-        try await wait(start: { completion in
-            context.loadBackgroundContent { error in
-                Task { @MainActor in completion(error) }
-            }
-        }, check: {
-            try checkLifetime()
-            let errors = ExtensionDiagnostics.blockingErrors(context.errors, manifest: context.webExtension.manifest)
-            guard errors.isEmpty else { throw ExtensionHost.Failure(ExtensionDiagnostics.describe(errors)) }
-        })
+        func failure(_ errors: [any Error]) -> ExtensionHost.Failure {
+            ExtensionHost.Failure("The extension's background content failed to load.\n"
+                + ExtensionDiagnostics.describe(errors + context.errors))
+        }
+        do {
+            try await wait(start: { completion in
+                context.loadBackgroundContent { error in
+                    Task { @MainActor in completion(error) }
+                }
+            }, check: {
+                try checkLifetime()
+                let errors = ExtensionDiagnostics.blockingErrors(context.errors, manifest: context.webExtension.manifest)
+                guard errors.isEmpty else { throw failure(errors) }
+            })
+        } catch {
+            let native = error as NSError
+            guard native.domain == WKWebExtensionContext.errorDomain,
+                  native.code == WKWebExtensionContext.Error.backgroundContentFailedToLoad.rawValue else { throw error }
+            throw failure([error])
+        }
     }
 
-    static func wait(timeout: Duration = .seconds(10), pollInterval: Duration = .milliseconds(50),
+    package static func wait(timeout: Duration = .seconds(10), pollInterval: Duration = .milliseconds(50),
                      start: (@escaping @MainActor @Sendable (Error?) -> Void) -> Void,
                      check: @escaping @MainActor () throws -> Void) async throws {
         let attempt = Attempt()

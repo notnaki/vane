@@ -2,7 +2,7 @@ import AppKit
 
 /// Clean only recognized tracking fields, retaining the original spelling and encoding
 /// of every other query field. Generic names such as `ref` can identify page content.
-enum CleanLink {
+package enum CleanLink {
     private static let trackingNames: Set<String> = [
         "fbclid", "gclid", "dclid", "msclkid", "gbraid", "wbraid", "twclid", "ttclid",
         "yclid", "srsltid", "igshid", "mc_cid", "mc_eid", "_ga", "_gl",
@@ -23,7 +23,7 @@ enum CleanLink {
         return components.string ?? url.absoluteString
     }
 
-    @MainActor static func copy(_ url: URL, to pasteboard: NSPasteboard = .general) {
+    @MainActor package static func copy(_ url: URL, to pasteboard: NSPasteboard = .general) {
         pasteboard.clearContents()
         pasteboard.setString(string(for: url), forType: .string)
     }

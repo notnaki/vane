@@ -25,6 +25,10 @@ import Foundation
     private var profileSubscription: AnyCancellable?
     private var listSubscriptions: [AnyCancellable] = []
     private var rowSubscriptions: [UUID: [AnyCancellable]] = [:]
+    /// What the Library's lists are built from changed: the set of downloads, or one's name,
+    /// source, status or completion. Not bytes, rate or fraction — rows observe those on the
+    /// item itself. Sent in willSet, like `objectWillChange`.
+    let structureChanges = PassthroughSubject<Void, Never>()
 
     var items: [Downloads.Item] { ownedItems.map(\.item) }
 
@@ -50,6 +54,7 @@ import Foundation
 
     private func observe(_ managers: [Downloads]) {
         objectWillChange.send()
+        structureChanges.send()
         listSubscriptions.removeAll()
         rowSubscriptions.removeAll()
         self.managers = managers
@@ -59,10 +64,16 @@ import Foundation
                 guard let self else { return }
                 // Forward row changes too: finishing a transfer changes Media membership
                 // and the footer ring without inserting or removing a download row.
-                self.rowSubscriptions[id] = items.map { item in
-                    item.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+                self.rowSubscriptions[id] = items.flatMap { item in
+                    [item.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() },
+                     Publishers.Merge4(item.$name.dropFirst().map { _ in () },
+                                       item.$source.dropFirst().map { _ in () },
+                                       item.$status.dropFirst().map { _ in () },
+                                       item.$completed.dropFirst().map { _ in () })
+                        .sink { [weak self] in self?.structureChanges.send() }]
                 }
                 self.objectWillChange.send()
+                self.structureChanges.send()
             })
         }
     }

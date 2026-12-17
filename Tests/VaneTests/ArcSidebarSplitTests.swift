@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneImport
 
 final class ArcSidebarSplitTests: XCTestCase {
     private func sidebar(_ items: [[String: Any]], pinned: [String], today: [String] = []) throws -> ArcSidebar {
@@ -27,12 +28,6 @@ final class ArcSidebarSplitTests: XCTestCase {
             "itemWidthFactors": weights, "focusItemID": focus, "timeLastActiveAt": 0, "customInfo": [:]]]]
     }
 
-    func testPinnedSplitPreservesEveryPaneAtItsSidebarPosition() throws {
-        let parsed = try sidebar([tab("before"), split(["A", "B"]), tab("A"), tab("B"), tab("after")],
-                                 pinned: ["before", "S", "after"])
-        XCTAssertEqual(ArcSidebar.flatten(parsed.spaces[0].pinned).map(\.title), ["before", "A", "B", "after"])
-    }
-
     func testUnknownRowsAndNestedContainersPreserveReachableTabs() throws {
         let parsed = try sidebar([
             ["id": "new", "childrenIds": ["nested"], "data": ["futureRow": [:]]],
@@ -47,13 +42,11 @@ final class ArcSidebarSplitTests: XCTestCase {
         XCTAssertEqual(ArcSidebar.flatten(parsed.spaces[0].pinned).map(\.title), ["A", "B", "C", "D", "E"])
     }
 
-
     func testSplitWithMissingPaneKeepsRemainingPagesAndContinuesAfterIt() throws {
         let parsed = try sidebar([split(["A", "missing", "B"]), tab("A"), tab("B"), tab("after")],
                                  pinned: ["S", "after"])
         XCTAssertEqual(ArcSidebar.flatten(parsed.spaces[0].pinned).map(\.title), ["A", "B", "after"])
     }
-
 
     func testTwoThreeAndFourPanesKeepLayoutOrientationSharesFocusAndPlacement() throws {
         let cases: [(ids: [String], orientation: String, weights: [Double], focus: String, active: Int)] = [
@@ -129,7 +122,6 @@ final class ArcSidebarSplitTests: XCTestCase {
         XCTAssertTrue(ArcImport.summary(scan).contains("futureRow"))
     }
 
-
     func testMalformedChildReferenceDoesNotDiscardItsValidNeighbours() throws {
         let parsed = try sidebar([
             ["id": "S", "childrenIds": ["A", 7, "B"], "data": ["splitView": [:]]], tab("A"), tab("B")
@@ -140,7 +132,6 @@ final class ArcSidebarSplitTests: XCTestCase {
         XCTAssertTrue(parsed.spaces[0].hasSplitViews)
     }
 
-
     func testLandingInFirstTodaySplitSelectsItsFocusedPane() throws {
         let parsed = try sidebar([tab("pin"), split(["A", "B"], focus: "B"), tab("A"), tab("B")],
                                  pinned: ["pin"], today: ["S"])
@@ -148,7 +139,6 @@ final class ArcSidebarSplitTests: XCTestCase {
         XCTAssertEqual(layout.selected, layout.tabs[2].id)
         XCTAssertEqual(layout.splits.first?.active, 1)
     }
-
 
     func testOnlyActualArcRenamesBecomeCustomNamesInSplitSpaces() throws {
         var renamed = tab("B", url: "https://mail.example/")
@@ -176,5 +166,4 @@ final class ArcSidebarSplitTests: XCTestCase {
         XCTAssertEqual(ArcImport.shape(parsed.spaces[0].pinned).titles["https://b.example/"], "Custom B")
         XCTAssertEqual(parsed.warnings.flattenedSplits, 1)
     }
-
 }

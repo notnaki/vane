@@ -14,9 +14,13 @@ struct RootView: View {
     @State private var archive = false
     @State private var themeDemo = false
     @State private var switcherDemo = false
+    /// Where the Spaces home's Space pill is, so a tap on it through the search backdrop still opens the Spaces.
+    @State private var spacePill: CGRect = .null
     @State private var menu = false
     @State private var away: Date?
     @AppStorage("onboarded") private var onboarded = false
+    /// Drives the onboarding cover. A binding computed from `onboarded` left the cover up after Skip setup or Start browsing until relaunch.
+    @State private var onboarding = !UserDefaults.standard.bool(forKey: "onboarded")
 
     private var space: SpaceRow? { library.space(browser.spaceID) }
     /// How far the keyboard reaches above the bottom safe area.
@@ -65,6 +69,8 @@ struct RootView: View {
                     }
                     .animation(.smooth(duration: 0.3), value: tab.collapsed)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    // Covered by Reader or the raised search sheet: VoiceOver mustn't wander into the page beneath.
+                    .accessibilityHidden(tab.reading != nil || raised)
                 // Loading: a short rounded pill at the top of the screen, filling as the page loads.
                 // Always there, so it can fade and grow in as a load starts and fade out as it ends
                 // (progress drops back to 0 once the page has loaded).
@@ -84,7 +90,7 @@ struct RootView: View {
             } else {
                 ZStack {
                     Wash(space: space, full: true)
-                    TabSwitcher(openArchive: { archive = true })
+                    TabSwitcher(openArchive: { archive = true }, pillFrame: $spacePill)
                         .padding(.bottom, Look.barRoom)
                         .dropDestination(for: URL.self) { urls, _ in
                             let web = urls.filter { ["http", "https"].contains($0.scheme ?? "") }
@@ -93,6 +99,7 @@ struct RootView: View {
                         }
                         .modifier(OnWash(space: space))
                 }
+                .accessibilityHidden(raised)
                 .transition(.opacity.combined(with: .scale(scale: 1.04)))
             }
             DownloadPill().padding(.bottom, Look.barRoom + 8)
@@ -108,15 +115,23 @@ struct RootView: View {
                 .modifier(OnWash(space: space))
                 // Out of the way while typing into a page; the keyboard's own bar takes its place.
                 .opacity(pageKeyboard ? 0 : 1)
+                .accessibilityHidden(raised)
             if searching {
                 // The page or Space stays in view above the sheet, dimmed; a tap there cancels.
                 Color.black.opacity(raised ? browser.selected == nil ? 0.08 : 0.3 : 0).ignoresSafeArea()
-                    .onTapGesture { browser.editing = nil }
+                    // The Space pill stays in view above the sheet: a tap on it closes the search and opens the Spaces.
+                    .onTapGesture(coordinateSpace: .global) { point in
+                        browser.editing = nil
+                        if browser.selected == nil, spacePill.contains(point) { switcherDemo = true }
+                    }
                     .allowsHitTesting(raised)
                 // The sheet runs to the foot behind the keyboard, so only its list's inset follows the
                 // keyboard; it rises when the keyboard does, on the keyboard's curve, so the two move as one.
                 SearchSheet(space: space, keyboard: keyboard)
                     .accessibilityHidden(!raised).allowsHitTesting(raised)
+                    .accessibilityAddTraits(raised ? .isModal : [])
+                    // The page and bar are hidden under the sheet, so VoiceOver's scrub is the way out.
+                    .accessibilityAction(.escape) { browser.editing = nil }
                     .visualEffect { [raised] content, proxy in content.offset(y: raised ? 0 : proxy.size.height + 60) }
             }
         }
@@ -172,10 +187,17 @@ struct RootView: View {
         .sheet(isPresented: $switcherDemo) { SpaceSwitcher() }
         .alert("Reader isn't available for this page", isPresented: $noArticle) {}
         .modifier(PageTranslationHost())
-        .fullScreenCover(isPresented: Binding(get: { !onboarded }, set: { onboarded = !$0 })) { Onboarding { onboarded = true } }
+        .fullScreenCover(isPresented: $onboarding) { Onboarding { onboarded = true; onboarding = false } }
         .preferredColorScheme(space?.appearance == "dark" ? .dark : space?.appearance == "light" ? .light : nil)
         .tint(.primary)
         // Arc Search opens on a new search: at launch, and when you come back after a while.
+        // The app switcher's snapshot of an Incognito page would outlive the tab, as Safari knows.
+        // So would the Incognito Space's grid of its tabs' pictures.
+        .overlay {
+            if phase != .active, browser.selected?.isPrivate == true || browser.spaceID == SpaceRow.incognito.id {
+                Rectangle().fill(.background).ignoresSafeArea()
+            }
+        }
         .onChange(of: phase) { _, phase in
             if phase == .background { away = .now }
             if phase == .active, let away, Date.now.timeIntervalSince(away) > 5 * 60, onboarded { search() }
@@ -314,7 +336,7 @@ struct BottomBar: View {
         Button { withAnimation(.smooth(duration: 0.3)) { tab.collapsed = false } } label: {
             HStack(spacing: 6) {
                 SiteIcon(url: tab.url, size: 12)
-                Text(tab.url.host()?.replacingOccurrences(of: "www.", with: "") ?? "").font(.caption.weight(.semibold)).lineLimit(1)
+                Text(URL.shownHost(tab.url.host() ?? "")).font(.caption.weight(.semibold)).lineLimit(1).truncationMode(.head)
             }
             .padding(.horizontal, 12).frame(height: 28)
             .glassEffect(.regular.interactive(), in: Capsule())
@@ -338,7 +360,7 @@ struct BottomBar: View {
             Spacer()
             Button { browser.editing = .newTab } label: {
                 Image(systemName: "plus").font(.system(size: 17, weight: .medium))
-                    .frame(width: 72, height: 34).glassEffect(.regular.interactive(), in: Capsule()).contentShape(Capsule())
+                    .frame(width: 72, height: 34).glassEffect(.clear.interactive(), in: Capsule()).contentShape(Capsule())
             }
             .accessibilityLabel("New Search")
             Spacer()
@@ -347,7 +369,7 @@ struct BottomBar: View {
                     Image(systemName: "chevron.up").font(.system(size: 13, weight: .semibold))
                         .rotationEffect(.degrees(menu ? 180 : 0))
                         .frame(width: 34, height: 34)
-                        .glassEffect(menu ? .regular.tint(Color(.systemBackground)).interactive() : .regular.interactive(), in: Circle())
+                        .glassEffect(menu ? .regular.tint(Color(.systemBackground)).interactive() : .clear.interactive(), in: Circle())
                         .contentShape(Circle())
                         .onTapGesture { menu.toggle() }
                         // Holding the chevron goes straight to Share, as in Arc Search.
@@ -373,7 +395,7 @@ struct BottomBar: View {
     private func round(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 13, weight: .medium))
-                .frame(width: 34, height: 34).glassEffect(.regular.interactive(), in: Circle()).contentShape(Circle())
+                .frame(width: 34, height: 34).glassEffect(.clear.interactive(), in: Circle()).contentShape(Circle())
         }
         .accessibilityLabel(label)
     }
@@ -442,9 +464,15 @@ struct PageMenu: View {
                 Button { close(); browser.editing = .current } label: {
                     HStack(spacing: 8) {
                         SiteIcon(url: tab.url, size: 16)
-                        Text(tab.url.absoluteString.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "www.", with: ""))
-                            .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        // The site first and never cut from its end (that is where the real
+                        // domain is); the path gives way before it.
+                        let parts = URL.shownParts(tab.url.absoluteString)
+                        HStack(spacing: 0) {
+                            Text(parts.site).lineLimit(1).truncationMode(.head).layoutPriority(1)
+                            Text(parts.rest).lineLimit(1).truncationMode(.tail)
+                        }
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .contentShape(Rectangle())
                 }
@@ -470,15 +498,19 @@ struct PageMenu: View {
                     let pin = library.pinned(space: space.id).first { $0.url == tab.url }
                     item(favourite == nil ? "Add to Favourites" : "Remove from Favourites", favourite == nil ? "star" : "star.fill") {
                         if let favourite { library.remove(favourite.id); browser.release(favourite.url) }
-                        else { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab) }
+                        else { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab); Self.confirm() }
                     }
                     item(pin == nil ? "Pin to \(space.name)" : "Unpin", pin == nil ? "pin" : "pin.fill") {
                         if let pin { library.remove(pin.id); browser.release(pin.url) }
-                        else { library.addPinned(tab.url, title: tab.title, space: space); browser.keep(tab) }
+                        else { library.addPinned(tab.url, title: tab.title, space: space); browser.keep(tab); Self.confirm() }
                     }
                 }
                 item(tab.reading == nil ? "Reader" : "Close Reader", tab.reading == nil ? "doc.plaintext" : "doc.plaintext.fill") {
-                    if tab.reading != nil { tab.reading = nil } else { Task { tab.reading = await tab.article(); noArticle = tab.reading == nil } }
+                    if tab.reading != nil { tab.reading = nil } else {
+                        let url = tab.url
+                        // Left for another page while the article was read: that page's Reader isn't this one.
+                        Task { let article = await tab.article(); guard tab.url == url else { return }; tab.reading = article; noArticle = article == nil }
+                    }
                 }
                 item(tab.translation == nil ? "Translate Page" : "Show Original", "translate") { PageTranslator.shared.toggle(tab) }
                 textSize
@@ -507,6 +539,8 @@ struct PageMenu: View {
     private func tile(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { tileLabel(title, symbol) }
     }
+    /// The menu closes on tap, so a kept page confirms with a success tap instead.
+    static func confirm() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
     /// Safari's aA: smaller and larger by steps, remembered for the site.
     @State private var zoom: CGFloat?
     private var textSize: some View {
@@ -570,6 +604,7 @@ struct TabSwitcher: View {
     @Environment(Library.self) private var library
     @Environment(Browser.self) private var browser
     let openArchive: () -> Void
+    @Binding var pillFrame: CGRect
     @State private var switching = false
     @State private var theming = false
     @State private var renaming = false
@@ -634,26 +669,27 @@ struct TabSwitcher: View {
                 Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 16).frame(height: 38)
-            .glassEffect(.regular.interactive(), in: Capsule())
+            .glassEffect(.clear.interactive(), in: Capsule())
             Group {
                 if let space, !space.isIncognito {
                     Menu {
                         Button("Edit Theme and Icon", systemImage: "paintpalette") { theming = true }
                         Button("Rename", systemImage: "pencil") { name = space.name; renaming = true }
                         Button("New Space", systemImage: "plus") { name = ""; creating = true }
-                        Button("Delete Space", systemImage: "trash", role: .destructive) { deleting = true }
+                        if library.spaces.count > 1 { Button("Delete Space", systemImage: "trash", role: .destructive) { deleting = true } }
                     } label: { pill } primaryAction: { switching = true }
                 } else {
                     Button { switching = true } label: { pill }
                 }
             }
             .accessibilityLabel("Space, \(space?.name ?? ""). Switch Space")
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pillFrame = $0 }
             .accessibilityActions {
                 if let space, !space.isIncognito {
                     Button("Edit Theme and Icon") { theming = true }
                     Button("Rename") { name = space.name; renaming = true }
                     Button("New Space") { name = ""; creating = true }
-                    Button("Delete Space") { deleting = true }
+                    if library.spaces.count > 1 { Button("Delete Space") { deleting = true } }
                 }
             }
             HStack(spacing: 0) {
@@ -724,7 +760,7 @@ struct TabSwitcher: View {
                                 Image(systemName: "archivebox").font(.system(size: 18, weight: .medium))
                                 Text("Archive").font(.caption2.weight(.medium))
                             }
-                            .frame(width: 64, height: 88).glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .frame(width: 64, height: 88).glassEffect(.clear.interactive(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
@@ -770,10 +806,18 @@ struct TabCard: View {
 
     var body: some View {
         let space = library.space(tab.spaceID)
+        let keeps = space.map { !$0.isIncognito } ?? false
+        let pin = keeps ? library.pinned(space: tab.spaceID).first { $0.url == tab.url } : nil
+        let favourite = keeps ? space.flatMap { s in library.favourites(profile: s.profileID).first { $0.url == tab.url } } : nil
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 SiteIcon(url: tab.url, size: 14)
                 Text(tab.title).font(.caption.weight(.semibold)).lineLimit(1)
+                // Marks a tab that is kept, so pinning from the menu shows up here.
+                if pin != nil || favourite != nil {
+                    Image(systemName: pin != nil ? "pin.fill" : "star.fill").font(.caption2).foregroundStyle(.secondary)
+                        .accessibilityLabel(pin != nil ? "Pinned" : "Favourite")
+                }
             }
             .padding(.leading, 4)
             .opacity(1 - Double(min(1, -lift / 120)))
@@ -785,7 +829,7 @@ struct TabCard: View {
                     // Not seen since launch: the site's icon and name on a soft ground, not a blank page.
                     VStack(spacing: 10) {
                         SiteIcon(url: tab.url, size: 52).shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-                        Text(tab.url.host()?.replacingOccurrences(of: "www.", with: "") ?? "").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                        Text(URL.shownHost(tab.url.host() ?? "")).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
                     }
                     .frame(width: width, height: height)
                     .background(GroundFill(strength: 0.6))
@@ -798,9 +842,17 @@ struct TabCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .onTapGesture { browser.select(tab) }
             .contextMenu {
-                if let space, !space.isIncognito {
-                    Button("Add to Favourites", systemImage: "star") { library.addFavourite(tab.url, profile: space.profileID) }
-                    Button("Pin to \(space.name)", systemImage: "pin") { library.addPinned(tab.url, title: tab.title, space: space) }
+                if let space, keeps {
+                    if let favourite {
+                        Button("Remove from Favourites", systemImage: "star.slash") { library.remove(favourite.id); browser.release(favourite.url) }
+                    } else {
+                        Button("Add to Favourites", systemImage: "star") { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab) }
+                    }
+                    if let pin {
+                        Button("Unpin", systemImage: "pin.slash") { library.remove(pin.id); browser.release(pin.url) }
+                    } else {
+                        Button("Pin to \(space.name)", systemImage: "pin") { library.addPinned(tab.url, title: tab.title, space: space); browser.keep(tab) }
+                    }
                 }
                 Button("Close Tab", systemImage: "xmark", role: .destructive) { close() }
             }
@@ -854,7 +906,7 @@ struct SearchSheet: View {
                     Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).opacity(0.5)
                     TextField("Search…", text: Binding(get: { browser.query }, set: { browser.query = $0 }), selection: $selection)
                         .focused($focused).keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .submitLabel(.go).onSubmit { browser.go(browser.destination(for: browser.query)) }
+                        .submitLabel(.go).onSubmit { browser.go(typed: browser.query) }
                     if !text.isEmpty {
                         Button { browser.query = "" } label: { Image(systemName: "xmark.circle.fill").opacity(0.4) }
                             .accessibilityLabel("Clear")
@@ -891,7 +943,7 @@ struct SearchSheet: View {
             .fullScreenCover(isPresented: $scanning) {
                 QRScanner { code in
                     scanning = false
-                    browser.go(browser.destination(for: code))
+                    browser.go(typed: code)
                 }
                 .ignoresSafeArea()
                 .overlay(alignment: .topTrailing) {
@@ -940,7 +992,7 @@ struct SearchSheet: View {
             if UIPasteboard.general.hasStrings || UIPasteboard.general.hasURLs {
                 // The system's paste button reads the clipboard without the paste prompt; it goes straight there.
                 PasteButton(payloadType: String.self) { strings in
-                    Task { @MainActor in browser.go(browser.destination(for: strings.first ?? "")) }
+                    Task { @MainActor in browser.go(typed: strings.first ?? "") }
                 }
                 .buttonBorderShape(.capsule).labelStyle(.titleAndIcon).tint(.secondary)
                 .padding(.top, 6)
@@ -996,7 +1048,7 @@ struct SearchSheet: View {
             if let destination = browser.destination(for: text) {
                 let search = destination.absoluteString.contains("?q=")
                 Row(title: search ? "Search for \u{201C}\(text)\u{201D}" : destination.absoluteString,
-                    icon: AnyView(Image(systemName: search ? "magnifyingglass" : "arrow.up.right"))) { browser.go(destination) }
+                    icon: AnyView(Image(systemName: search ? "magnifyingglass" : "arrow.up.right"))) { browser.go(typed: text) }
             }
             ForEach(browser.suggestions(for: text), id: \.self) { visit in
                 Row(title: visit.title, icon: AnyView(SiteIcon(url: visit.url, size: 18))) { browser.go(visit.url) } trailing: {
@@ -1007,7 +1059,7 @@ struct SearchSheet: View {
         .padding(.top, 4)
     }
 
-    private func host(_ url: URL) -> String { url.host()?.replacingOccurrences(of: "www.", with: "") ?? "" }
+    private func host(_ url: URL) -> String { URL.shownHost(url.host() ?? "") }
 }
 
 /// Your Mac: its open tabs (and other devices'), and the bookmarks synced from it.
@@ -1213,7 +1265,8 @@ struct ReaderView: View {
     let article: Article
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            // Lazy: an article can run to thousands of blocks. Selection is per block either way.
+            LazyVStack(alignment: .leading, spacing: 16) {
                 Text(article.site).font(.subheadline).foregroundStyle(.secondary)
                 Text(article.title).font(.system(.largeTitle, design: .serif).bold())
                 ForEach(Array(article.blocks.enumerated()), id: \.offset) { _, block in
@@ -1262,13 +1315,34 @@ struct BookmarksView: View {
 /// alerts on the topmost screen, so they show over Settings, any other sheet or onboarding,
 /// and nothing is left waiting when one is cancelled.
 @MainActor enum MacBackupImport {
-    static func start(_ url: URL, library: Library, sync: Sync) {
+    /// `confirm`: the file arrived from outside (AirDrop, Files, another app), so say what it
+    /// will do before anything is added, and through sync, to every device.
+    static func start(_ url: URL, library: Library, sync: Sync, confirm: Bool = false) {
+        if confirm {
+            let ask = UIAlertController(title: "Import “\(url.deletingPathExtension().lastPathComponent)”?",
+                message: "Its Spaces, pinned tabs and bookmarks are added to Vane\(sync.enabled ? " and your other devices" : "").",
+                preferredStyle: .alert)
+            ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { discardInboxCopy(url) } })
+            ask.addAction(UIAlertAction(title: "Import", style: .default) { _ in
+                MainActor.assumeIsolated { start(url, library: library, sync: sync) }
+            })
+            return present(ask)
+        }
         // Off the main thread: a coordinated read waits for an iCloud Drive file to download.
         Task {
-            do { run(try await Task.detached { try MacBackup.read(url) }.value, password: nil, library: library, sync: sync) } catch { show(error.localizedDescription) }
+            do { run(try await Task.detached { try MacBackup.read(url) }.value, password: nil, library: library, sync: sync, file: url) }
+            catch { discardInboxCopy(url); show(error.localizedDescription) }
         }
     }
-    private static func run(_ data: Data, password: String?, library: Library, sync: Sync) {
+    /// AirDrop hands the app a copy in Documents/Inbox, which Files shows; once imported or
+    /// declined it goes, and so does one that can't be read at all. One that read but didn't
+    /// import (sync not ready, an error) stays, so "try again" has a file to try. A file opened in place elsewhere is never touched.
+    private static func discardInboxCopy(_ url: URL) {
+        let inbox = URL.documentsDirectory.appending(path: "Inbox").resolvingSymlinksInPath().path + "/"
+        guard url.resolvingSymlinksInPath().path.hasPrefix(inbox) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+    private static func run(_ data: Data, password: String?, library: Library, sync: Sync, file: URL? = nil) {
         Task {
             do {
                 // Unlocking runs 600,000 PBKDF2 rounds; keep it off the main thread.
@@ -1279,10 +1353,11 @@ struct BookmarksView: View {
                     guard await sync.runFresh() else { return show("Nothing was imported: iCloud needs to sync first (\(sync.status)). Try again once it's up to date.") }
                 }
                 show(summary(library.importBackup(records, known: try await sync.knownKeys())))
+                if let file { discardInboxCopy(file) }
             } catch BackupError.passwordRequired {
-                ask(data, wrong: false, library: library, sync: sync)
+                ask(data, wrong: false, library: library, sync: sync, file: file)
             } catch BackupError.unlockFailed {
-                ask(data, wrong: true, library: library, sync: sync)
+                ask(data, wrong: true, library: library, sync: sync, file: file)
             } catch {
                 show(error.localizedDescription)
             }
@@ -1298,13 +1373,13 @@ struct BookmarksView: View {
         guard !parts.isEmpty else { return "Nothing new: this iPhone already has everything in this backup." }
         return "Added " + ListFormatter.localizedString(byJoining: parts) + ". What was already here is unchanged."
     }
-    private static func ask(_ data: Data, wrong: Bool, library: Library, sync: Sync) {
+    private static func ask(_ data: Data, wrong: Bool, library: Library, sync: Sync, file: URL?) {
         let alert = UIAlertController(title: "Backup Password", message: wrong ? BackupError.unlockFailed.localizedDescription
                                       : "Enter the password this backup was exported with.", preferredStyle: .alert)
         alert.addTextField { $0.isSecureTextEntry = true; $0.placeholder = "Password" }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { if let file { discardInboxCopy(file) } } })
         alert.addAction(UIAlertAction(title: "Import", style: .default) { [weak alert] _ in
-            run(data, password: alert?.textFields?.first?.text ?? "", library: library, sync: sync)
+            run(data, password: alert?.textFields?.first?.text ?? "", library: library, sync: sync, file: file)
         })
         present(alert)
     }
@@ -1426,6 +1501,10 @@ struct SettingsView: View {
                 Button("Clear", role: .destructive) {
                     browser.clearHistory()
                     if library.syncHistory { library.clearSyncedHistory() }
+                    else {
+                        // Records synced while history sync was on are still on this phone.
+                        Task { if await sync.forgetHistoryHere() { library.forgetSyncedHistoryHere() } }
+                    }
                 }
             } message: {
                 if library.syncHistory { Text("Synced history is also cleared on your other devices.") }

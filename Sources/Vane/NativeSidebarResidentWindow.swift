@@ -4,9 +4,7 @@ import CoreGraphics
 /// Capture the resident-range policy once when constructing each native owner.
 /// An explicit diagnostic opt-out retains the previous range policy.
 enum NativeSidebarResidentWindowExperiment {
-    static var enabled: Bool {
-        ProcessInfo.processInfo.environment["VANE_EXPERIMENT_THREE_RESIDENT_BATCHES"] != "0"
-    }
+    static let enabled = ProcessInfo.processInfo.environment["VANE_EXPERIMENT_THREE_RESIDENT_BATCHES"] != "0"
 }
 
 /// Canonical eight-row groups, with a small resident guard band. This changes

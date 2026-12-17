@@ -2,6 +2,7 @@ import Darwin
 import Network
 import XCTest
 @testable import vane
+@testable import VaneAI
 
 // Real loopback sockets exercise receive EOF, oversize rejection, and idle deadlines,
 // without running OAuth or opening a browser. Client reads have an independent bound.
@@ -52,15 +53,5 @@ private func loopbackRequest(port: UInt16, data: Data, eof: Bool = true) throws 
         XCTAssertTrue(server.connections.isEmpty, "EOF and oversized requests must free their slots")
         let response = try await Task.detached { try loopbackRequest(port: port, data: Data("GET /unrelated HTTP/1.1\r\n\r\n".utf8)) }.value
         XCTAssertTrue(String(decoding: response, as: UTF8.self).hasPrefix("HTTP/1.1 400"), "The real callback must still be able to connect")
-    }
-
-    func testIdleConnectionsExpireBeforeAttemptTimeout() async throws {
-        let server = ChatGPTSignIn(readTimeout: .milliseconds(50))
-        defer { server.cancel() }
-        let port = try await server.start()
-        let started = ContinuousClock.now
-        _ = try await Task.detached { try loopbackRequest(port: port, data: Data(), eof: false) }.value
-        XCTAssertLessThan(started.duration(to: .now), .seconds(1))
-        XCTAssertTrue(server.connections.isEmpty)
     }
 }

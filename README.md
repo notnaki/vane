@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="AppIcons/Previews/Normal.png" width="96" height="96" alt="Vane app icon">
+  <img src="AppIcons/Previews/Normal.png" width="128" height="128" alt="Vane app icon">
 </p>
 
 <h1 align="center">Vane</h1>
 
 <p align="center">
-  A native macOS browser. A little more room for the web.
+  <strong>A native macOS browser. A little more room for the web.</strong>
 </p>
 
 <p align="center">
@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/notnaki/vane/releases/latest"><strong>Download Vane</strong></a>
+  <a href="https://github.com/notnaki/vane/releases/latest"><strong>⬇ Download Vane</strong></a>
   &nbsp;·&nbsp;
   <a href="https://vane.so/">Website</a>
   &nbsp;·&nbsp;
@@ -23,15 +23,18 @@
 </p>
 
 <p align="center">
-  macOS 26+ &nbsp;·&nbsp; Built with Swift &amp; WebKit &nbsp;·&nbsp; MIT licensed
+  <a href="https://github.com/notnaki/vane/releases/latest"><img src="https://img.shields.io/github/v/release/notnaki/vane?label=release&color=4c6ef5" alt="Latest release"></a>
+  <a href="https://github.com/notnaki/vane/actions/workflows/checks.yml"><img src="https://github.com/notnaki/vane/actions/workflows/checks.yml/badge.svg?branch=main" alt="CI checks"></a>
+  <img src="https://img.shields.io/badge/macOS-26%2B-black?logo=apple" alt="macOS 26 or later">
+  <img src="https://img.shields.io/badge/Swift-WebKit-F05138?logo=swift&logoColor=white" alt="Built with Swift and WebKit">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
 </p>
+
+<br>
 
 <p align="center">
-  <a href="https://github.com/notnaki/vane/actions/workflows/checks.yml"><img src="https://github.com/notnaki/vane/actions/workflows/checks.yml/badge.svg?branch=main" alt="CI checks"></a>
-  <a href="https://github.com/notnaki/vane/releases/latest"><img src="https://img.shields.io/github/v/release/notnaki/vane" alt="Latest release"></a>
+  <img src="https://vane.so/media/vane-varied-spaces-v1-1536.webp" alt="Vane showing NASA Mars with sidebar tabs and Spaces" width="900">
 </p>
-
-![Vane showing NASA Mars with sidebar tabs and Spaces](https://vane.so/media/vane-varied-spaces-v1-1536.webp)
 
 <p align="center"><sub>Spaces, favourites, and the web in one native window. <a href="https://github.com/notnaki/vane/blob/website/media/README.md">About this screenshot</a>.</sub></p>
 
@@ -39,6 +42,7 @@ Vane is a browser built with Swift, SwiftUI, AppKit, and Apple's WebKit. It keep
 your tabs in a sidebar, sorts them into Spaces, and adds tools for reading,
 collecting, and reshaping the web.
 
+> [!NOTE]
 > **Vane is in active development.** These docs follow `main`, so a feature may
 > land here a little before it reaches a release. Check the
 > [limits](#limits) before making Vane your only browser.
@@ -64,19 +68,16 @@ to **Stable** waits for the next stable release rather than downgrading.
 | **Media** | Picture in Picture, a sidebar mini-player, and Pause All Media. |
 | **Making it yours** | Easels, per-site Boosts, themes, app icons, the Streamlined style, custom search engines, and rebindable shortcuts. |
 | **Your data** | Profiles, Keychain passwords with Touch ID, passkeys, imports from Arc, Zen, Chrome, Firefox, Safari, Arc replacements like Search and Zigzag, and [others](docs/DATA-AND-PRIVACY.md#import-from-another-browser) (tabs and Spaces included), backups, and optional iCloud sync. |
-| **Extensions** | Chrome Web Store and Safari extensions, content blocking with filter lists, GitHub Live Folders, and AI features with your own keys or ChatGPT plan. |
+| **Extensions** | Chrome Web Store and Safari extensions, content blocking with filter lists, Live Folders for GitHub and RSS feeds, and AI features with your own keys or ChatGPT plan. |
 
 ## Getting around
 
-| Action | Shortcut |
-| --- | --- |
-| New tab or search | <kbd>⌘</kbd> <kbd>T</kbd> |
-| Address bar | <kbd>⌘</kbd> <kbd>L</kbd> |
-| Reopen closed tab | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>T</kbd> |
-| Find on page | <kbd>⌘</kbd> <kbd>F</kbd> |
-| Library | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>L</kbd> |
-| History | <kbd>⌘</kbd> <kbd>Y</kbd> |
-| Show Toolbar | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>D</kbd> |
+| Action | Shortcut | | Action | Shortcut |
+| --- | --- | --- | --- | --- |
+| New tab or search | <kbd>⌘</kbd> <kbd>T</kbd> | | Find on page | <kbd>⌘</kbd> <kbd>F</kbd> |
+| Address bar | <kbd>⌘</kbd> <kbd>L</kbd> | | Library | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>L</kbd> |
+| Reopen closed tab | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>T</kbd> | | History | <kbd>⌘</kbd> <kbd>Y</kbd> |
+| Toggle sidebar | <kbd>⌘</kbd> <kbd>S</kbd> | | Show Toolbar | <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>D</kbd> |
 
 Swipe across the sidebar to change Spaces. Every shortcut can be changed in
 **Settings → Shortcuts**. The [browsing guide](docs/BROWSING.md) covers the rest.
@@ -88,7 +89,7 @@ Swipe across the sidebar to change Spaces. Every shortcut can be changed in
 | [Everyday browsing](docs/BROWSING.md) | Tabs, Spaces, windows, search, shortcuts, Library, downloads, and media. |
 | [Reading and customization](docs/FEATURES.md) | Reader, Easels, capture, Boosts, templates, appearance, and Battery Saver. |
 | [Profiles, data, and privacy](docs/DATA-AND-PRIVACY.md) | Passwords, imports, backups, website data, iCloud, and private browsing. |
-| [Extensions and integrations](docs/INTEGRATIONS.md) | Extensions, content blocking, site permissions, AI, and GitHub Live Folders. |
+| [Extensions and integrations](docs/INTEGRATIONS.md) | Extensions, content blocking, site permissions, AI, and Live Folders. |
 | [Development](docs/DEVELOPMENT.md) | Building, testing, and project structure. |
 
 The [documentation index](docs/README.md) lists everything, including the
@@ -97,6 +98,9 @@ what Vane stores and sends. There is also a visual
 [field guide](https://vane.so/docs.html) on the website.
 
 ## Build from source
+
+<details>
+<summary>Requirements and steps</summary>
 
 You need macOS 26 or later and Xcode 26 or later.
 
@@ -110,7 +114,9 @@ open Vane.app
 `make-app.sh` builds the app with its helpers, icons, and resources and signs it
 for local use. Local builds don't include iCloud sync or passkeys, which need
 Vane's provisioning profile. See [development](docs/DEVELOPMENT.md#setup-and-local-builds)
-for tests and the CLI.
+for tests and the CLI. The iPhone app lives in [`iOS/`](iOS/README.md).
+
+</details>
 
 ## Limits
 

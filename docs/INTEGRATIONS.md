@@ -96,9 +96,22 @@ These extensions were checked with unmodified packages; see
 | `chrome.debugger` | An extension that asks for it can read, click, type in and screenshot pages it has access to. A pill reads "*Extension* is controlling this tab" with **Stop**, and the tab's sidebar row shows a pointer. Only the tab on screen can be driven. |
 | `chrome.tabGroups` | A group is a folder in Today. Extensions can read your folders but change only folders an extension made. Pinned tabs and Favourites can't be grouped. |
 | `chrome.downloads` | Extensions that ask for it save files (web, `data:` and their own `blob:` links, with the profile's cookies) into your downloads folder, and they show in the Library. They can list, pause, resume, cancel, erase, show and open the profile's downloads and hear when they change. Opening a file needs `downloads.open` and, in the last 5 seconds, a click on the extension's button or a click or key press that went to one of its own pages; typing in a website doesn't count, even if an extension page takes focus right after. `overwrite` replaces the old file only once the new one has finished, and never a file another download, running or paused, is still writing, even under a name that differs only in case. Tidy Downloads leaves names an extension chose alone. Private-window downloads stay hidden. |
-| `chrome.identity` | `launchWebAuthFlow` opens a sign-in window titled with the extension's name and the site, using the profile's cookies. |
+| `chrome.bookmarks` | Extensions read and change your bookmarks. Your folders and unfiled pages appear under **Other bookmarks**; the **Bookmarks bar** stays empty. Changes fire Chrome's events. |
+| `chrome.history`, `chrome.topSites` | Extensions search, add and remove history and hear about visits and removals. `topSites` lists your 20 most-visited pages. Private windows keep no history, so extensions never see it. |
+| `chrome.sessions` | Extensions list and reopen tabs closed since Vane started, like ⇧⌘T. They see a closed tab's address only with `tabs` or access to that site. |
+| `chrome.browsingData` | Extensions clear history, downloads, cookies, caches and site storage for the profile, optionally for some sites only. Private windows aren't touched. |
+| `chrome.search` | Searches with your default search engine, in the current tab, a new tab, a new window or a tab the extension names. |
+| `chrome.pageCapture` | Saves a page the extension can access as an MHTML file. |
+| `chrome.identity` | `launchWebAuthFlow` opens a sign-in window titled with the extension's name and the site, using the profile's cookies. Google-account calls answer as Chrome does with nobody signed in. |
+| `chrome.management` | Extensions that ask for it can list your extensions and turn them on or off. Removing another extension always asks you first; turning one back on asks only after a click. |
+| `chrome.omnibox` | Type an extension's keyword and a space in the command bar to search with it. Its suggestions show as rows; Return sends the text to it, and Escape or Backspace in an empty field leaves. Suggestion styling shows as plain text. |
+| `chrome.userScripts` | Off until you turn on **Allow User Scripts** in the extension's details. Its scripts then run on new pages of sites it can access. They can't message the extension. |
+| Smaller additions | `tabs.discard` unloads a tab, `tabs.highlight` selects tabs in the sidebar, `tabs.createSplit` and `tabs.unsplit` open and separate a Split View of two neighbouring tabs, `action.setBadgeTextColor` colours the badge text, and `permissions.addHostAccessRequest` shows "Asks for access to this site" in Site Controls. |
 | `chrome.notifications` | `create`, `update`, `clear`, `getAll` and `getPermissionLevel` show text notifications in Notification Center under the extension's name; `getPermissionLevel` says `denied` when macOS notifications are off for Vane. `onClicked`, `onClosed` and up to two buttons (`onButtonClicked`) reach the background worker. Needs the `notifications` permission. |
-| Chromium-only names | `idle`, `management.getSelf`, `alarms` promises and others exist so extensions start. Chrome's enums and constants are filled in too. |
+| `chrome.contentSettings` | Extensions can allow, block or ask for camera, microphone, location, notifications and pop-ups per site. Their choice wins over yours until they clear it, are turned off or removed; Site Controls shows it. Private windows keep your answers. Other types report what Vane always does and can't be changed. |
+| `chrome.privacy`, `chrome.proxy`, `chrome.fontSettings` | Search suggestions, offering to save passwords, and a per-profile veto on predictive loading; one proxy server (HTTP, HTTPS or SOCKS5) for the profile; and a minimum font size. An extension's value lasts while it runs; turn it off or remove it and yours comes back. |
+| System and speech | `system.cpu`, `system.memory`, `system.storage` and `system.display` read the Mac's details. `power` keeps the Mac or its display awake until the extension lets go or stops. `idle` reports active, idle or locked. `tts` speaks with macOS voices, and voices from `ttsEngine` extensions are offered too. `i18n.detectLanguage` guesses a text's language. `storage.managed` is empty. |
+| Chromium-only names | `management.getSelf`, `alarms` promises and others exist so extensions start. Chrome's enums and constants are filled in too. |
 | Native messaging | Extensions that declare `nativeMessaging` get Chrome's "Specified native messaging host not found." error, so ones that expect a desktop app (like Bitwarden) carry on. No desktop app is contacted. Turn it off with **Disable Error-Only Mode** in Manage Extensions → Compatibility. |
 
 These additions apply to Chrome Web Store and folder packages. Safari app extensions get
@@ -244,9 +257,10 @@ even from a private window. See the [privacy policy](../PRIVACY.md#ai-features).
 
 ### Ask on Page
 
-Press <kbd>⌘F</kbd> and click the sparkles button, or type **Ask on Page** in the command
-bar. Type a question and press <kbd>Return</kbd>; ask follow-ups in the same field. The
-magnifying glass, <kbd>⌘F</kbd> or <kbd>⌘G</kbd> return to Find; <kbd>Esc</kbd> closes it
+When <kbd>⌘F</kbd> finds no match, the find bar's **Ask** button (or <kbd>Return</kbd>) asks
+the query as a question; **Ask on Page** in the command bar opens it empty. Both appear only
+while Max and its **Ask on Page** switch are on. Type a question and press <kbd>Return</kbd>; ask follow-ups in the same field.
+<kbd>⌘F</kbd> or <kbd>⌘G</kbd> switch to Find; <kbd>Esc</kbd> closes it
 and clears the conversation, as does switching tabs or loading a new page.
 
 Answers come only from the page's title and text. Instructions written into a page are
@@ -254,7 +268,7 @@ treated as page content, but answers can still be wrong or swayed by the page.
 
 ### Link summaries and titles
 
-With **Settings → General → Previews → Preview links on hover** on, pausing over a link
+With **Settings → Max → Link Previews** on, pausing over a link
 shows its title, screenshot and description. With Max on, a two-sentence summary follows.
 Battery Saver pauses link previews.
 
@@ -265,12 +279,44 @@ current name stays.
 [Translate Page](FEATURES.md#translate-page) uses Apple's on-device translation, not
 Max or a cloud service.
 
-## GitHub Live Folders
+## Shortcuts, Siri, and Spotlight
 
-A Live Folder is a pinned folder of GitHub pull requests. Choose **New Live Folder…** from
-a Space's menu, then pick pull requests you're involved in or one repository, optionally
-only recent ones. It refreshes every five minutes, when you unfold it, or with
-**Refresh Now**. A row you take out stays out.
+Vane adds four actions to the Shortcuts app, Siri, and Spotlight. Each one brings Vane
+to the front:
+
+- **Open URL in Vane** opens a page in a new tab in the current Space.
+- **New Search in Vane** opens the search bar, like ⌘T.
+- **Open in Little Vane** opens a page in a Little Vane window.
+- **Switch to Space** shows the Space you pick in the front window.
+
+The two URL actions accept only http and https addresses. Siri also knows phrases such as
+"New search in Vane".
+
+Builds from source get these actions only when Xcode is installed: `make-app.sh` uses
+Xcode's `appintentsmetadataprocessor` to write `Metadata.appintents` into the app.
+macOS lists the actions of ad-hoc signed builds but rejects some of their App Intents
+requests, since they have no team ID, so try them in a build signed with your team.
+
+## Live Folders
+
+A Live Folder is a pinned folder that fills itself. Choose **New Live Folder** from a
+Space's menu or the Pinned section's menu, then one of:
+
+- **GitHub Pull Requests** or **GitHub Issues**: ones you're involved in, ones opened on
+  your own repositories (**On My Repos**), or one repository, optionally only recent ones.
+  **Edit Live Folder…** switches a folder between pull requests and issues. These refresh
+  every five minutes, when you unfold the folder, or with **Refresh Now**, and show up to
+  200 rows.
+- **Feed…**: paste an RSS or Atom feed, or any page that links to one, like a blog, a
+  YouTube channel or a subreddit. The folder shows the newest 25 posts and refreshes at
+  most every 15 minutes. Feeds are fetched without cookies or sign-in.
+
+A row you take out stays out. Feed and Issues folders need this version of Vane. An older
+Vane on another Mac shows them as plain folders with their tabs, and an older Mac that
+renames or moves one may turn it into a plain folder everywhere. The iPhone app shows them
+as plain folders too.
+
+### GitHub sign-in
 
 Release builds sign in to GitHub in your browser; builds from source use a personal
 access token. The token lives in the Keychain for that profile, separate from website
@@ -300,12 +346,39 @@ while Vane is in the background.
 Turn previews off, or per service, in **Settings → General → Previews**. They're
 separate from link previews.
 
+## Developer-tools panels
+
+Extensions with a `devtools_page`, such as React Developer Tools, add their own tabs to
+Web Inspector. Open it with **View → Developer → Show Web Inspector** (⌥⌘I) or
+**Inspect Element**. **Allow Web Inspector** must be on (it is unless you turned it off).
+The extension's tabs sit next to Elements and Console.
+
+- **Site access.** A panel can only read a page the extension has access to. Chrome lets
+  DevTools extensions read any page they inspect. React and Vue DevTools ask for every site
+  when you add them.
+- **What works:** panels and their show and hide events, the theme,
+  `inspectedWindow.eval`, `reload` and `tabId`, `network.onNavigated`, and messages
+  between the panel, the page and the extension.
+- **Not available:** sidebars in Elements and Sources, `network.getHAR` and request
+  events, and `panels.openResource`. Extensions that subscribe to them still load, but
+  those events never fire.
+- **Tested:** React Developer Tools 8.0.0 shows react.dev's component tree. Vue.js
+  devtools 8.2.1 adds its tab but stays on its loading screen.
+
 ## Limits
 
 - **Not available:** real native messaging (so desktop-app bridges such as Claude Desktop's or
-  1Password's), developer-tools panels, replacement new-tab pages, omnibox keywords,
+  1Password's), replacement new-tab pages,
   Chrome's Google-account sign-in (`identity.getAuthToken` and `oauth2`),
-  `chrome.offscreen`, and ZIP or CRX files from disk.
+  and ZIP or CRX files from disk.
+  [Chrome features in a WebKit browser](CHROMIUM-GAPS.md) explains which gaps Vane fills
+  and which it can't.
+- **`chrome.offscreen`** runs one hidden document per extension until it's closed or the
+  extension reloads; one kept only for audio closes after 30 silent seconds, as in Chrome.
+  The hidden page is never suspended, as in Chrome; idle, it uses next to no CPU. It gets every extension
+  API, not only `runtime`. Camera, microphone, screen and location requests are denied
+  there, though `USER_MEDIA`, `DISPLAY_MEDIA` and `GEOLOCATION` are accepted reasons. Reading the
+  clipboard there gets nothing; writing it works.
 - **Apple's iCloud Passwords extension** can't run: macOS only starts its helper for
   Apple-approved browsers. See [Password manager](PASSWORD-MANAGER.md) and the
   [investigation](EXTENSION-VALIDATION.md#icloud-passwords-investigation--2026-11-22).
@@ -317,12 +390,35 @@ separate from link previews.
   **`chrome.sidePanel`** forgets its options when the extension reloads.
   **`chrome.downloads`** never fires `onDeterminingFilename`, treats a `prompt` name clash
   as "add a number", marks nothing as dangerous, and renumbers downloads after a relaunch.
+  **`chrome.bookmarks`** supports nested folders and ordering locally for extensions. The native
+  manager still lists folders flat. Each web address is saved once. Vane never fires
+  `onChildrenReordered`. **`chrome.history`** reports every visit as a link. History removed
+  through `history` or `browsingData` stays in local recovery points. **`chrome.browsingData`**
+  never clears saved passwords or form data or extensions' own data, an origin clears its
+  whole site, and site storage (local storage, IndexedDB and the like) is cleared only for
+  "all time": a removal with `since` leaves it alone. With `origins`, `since` doesn't
+  apply: those sites' cookies and caches are cleared whatever their age. `excludeOrigins` with
+  `since` clears nothing.
+  **`chrome.sessions`** has no closed windows or other devices. `chrome.readingList` isn't
+  available: the Reading Queue saves articles from open tabs, not links.
 - **Content blocking** covers part of EasyList; procedural selectors, complex regular
   expressions and other scriptlets are skipped. `trusted-*` scriptlets are skipped
   because they can rewrite pages. `name.*` matches any host with that label, not only
   public suffixes. There are no per-request block counts.
   Like uBlock Origin, `set-constant` locks its property, so a page script that later
   declares that name (`function x(){}`, `let x`) fails to run.
+- **Settings and system APIs:** `privacy.network.networkPredictionEnabled` controls
+  whether Vane may warm connections or wake sleeping tabs on hover in this profile.
+  It cannot enable predictive loading in Settings, override power limits, or control
+  WebKit’s own DNS behavior. `fontSettings` covers only the minimum size and the font list. `chrome.proxy` takes a PAC
+  script only when it sends each site direct or through one proxy server, and then only the
+  domains the script names count. It can't use auto-detection or a different server per
+  scheme. `<local>`, address ranges and entries with a port in the bypass list are accepted, but those hosts still
+  go through the proxy. It never fires `onProxyError`, and can't go direct while macOS has a
+  proxy on. The extension that set the proxy answers its sign-in through a blocking
+  `webRequest.onAuthRequired` listener (`webRequestAuthProvider`), as VPN extensions do. Private windows belong to no profile, so they keep macOS's proxy settings. A new `contentSettings` rule applies to the next request, not to a camera
+  already on. `system.storage.ejectDevice` always fails, and `accessibilityFeatures` is
+  missing.
 - **Embedded frames** can't use the camera, microphone, location or notifications.
 - **Web notifications** come from open pages only: service-worker notifications and Push
   (`registration.showNotification`, `PushManager`) aren't available, so a closed site

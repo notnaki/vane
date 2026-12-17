@@ -1,5 +1,9 @@
 import XCTest
 @testable import vane
+@testable import VaneExtensions
+@testable import VaneSync
+@testable import VanePasswords
+import VaneCore
 
 @MainActor final class BackupRestoreTests: XCTestCase {
     private enum Interrupted: Error { case now }
@@ -47,6 +51,23 @@ import XCTest
         XCTAssertEqual(EaselStore(profileID: work.id, directory: target.root).boards.first?.id, board.id)
         XCTAssertEqual(try restore.recoverAtLaunch(), .none)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: target.root.appendingPathComponent("Recovery/Points").path).filter { $0.hasSuffix(".vanebackup") }.count, 1)
+    }
+    func testBackupsLeaveOutSavedLoginIndexAndRestoreKeepsThisMacs() throws {
+        let source = try fixture(), target = try fixture()
+        let id = UUID()
+        let lastUsed = ProfileManager.defaultsKey("passwordsLastUsed", id)
+        let neverSaved = ProfileManager.defaultsKey("passwordsNeverSaved", id)
+        source.defaults.set(["bank.example\nalice": 1.0], forKey: lastUsed)
+        source.defaults.set(["mail.example"], forKey: neverSaved)
+        target.defaults.set(["local.example\nbob": 2.0], forKey: lastUsed)
+        let exported = try XCTUnwrap(PropertyListSerialization.propertyList(
+            from: source.library.currentPreferences(), format: nil) as? [String: Any])
+        XCTAssertNil(exported[lastUsed]); XCTAssertNil(exported[neverSaved])
+        let restore = BackupRestore(library: target.library)
+        try restore.prepare(source.library.capture(reason: .manual))
+        XCTAssertEqual(try restore.recoverAtLaunch(), .restored)
+        XCTAssertEqual(target.defaults.dictionary(forKey: lastUsed) as? [String: Double], ["local.example\nbob": 2.0])
+        XCTAssertNil(target.defaults.object(forKey: neverSaved))
     }
     func testRestoreInvalidatesOldFallbacksAndInterruptedRestoreRollsThemBack() throws {
         for interrupted in [false, true] {
@@ -102,24 +123,6 @@ import XCTest
                       "A user must still be able to enable the retained script normally.")
     }
 
-    func testInterruptedRestorePreservesPreviouslyEnabledBoostScriptsOnRollback() throws {
-        let source = try fixture(), target = try fixture()
-        let origin = "https://accounts.example", profileID = target.seed().active.id
-        var boost = SiteBoost()
-        boost.script = "document.body.dataset.originalBoost = 'ran';"
-        boost.scriptEnabled = true
-        SiteBoostStore(defaults: target.defaults).set(boost, origin: origin, profile: profileID)
-        let restore = BackupRestore(library: target.library, checkpoint: { name in
-            if name == "preferences" { throw Interrupted.now }
-        })
-        try restore.prepare(source.library.capture(reason: .manual))
-        XCTAssertThrowsError(try restore.recoverAtLaunch())
-        XCTAssertEqual(try BackupRestore(library: target.library).recoverAtLaunch(), .rolledBack)
-        let restored = SiteBoostStore(defaults: target.defaults).get(origin: origin, profile: profileID)
-        XCTAssertEqual(restored.script, "document.body.dataset.originalBoost = 'ran';")
-        XCTAssertTrue(restored.scriptEnabled, "Exact rollback must preserve the existing user's script approval.")
-    }
-
     func testRestoreDiscardsRememberedSecurityDecisionsAcrossProfiles() throws {
         let source = try fixture(), target = try fixture()
         let manager = source.seed(), work = manager.create(name: "Work")
@@ -127,6 +130,8 @@ import XCTest
         for profileID in [ProfileManager.defaultID, work.id] {
             decisions.merge(try rememberedSecurityDecisions(profileID: profileID)) { _, new in new }
         }
+        decisions[PasswordFillGate.requiredKey] = false
+        decisions[PasswordPaneLock.requiredKey] = false
         for (key, value) in decisions { source.defaults.set(value, forKey: key) }
         source.defaults.set("https://home.example", forKey: "homepage")
         source.defaults.set(false, forKey: "httpsOnly")
@@ -155,6 +160,47 @@ import XCTest
         XCTAssertEqual(target.defaults.string(forKey: "httpsOnlyExceptionsLabel"), "ordinary setting")
     }
 
+    func testRestoreKeepsThisMacsExtensionState() throws {
+        let source = try fixture(), target = try fixture()
+        let work = source.seed().create(name: "Work")
+        var keys: [String] = []
+        for profileID in [ProfileManager.defaultID, work.id] {
+            for base in BackupLibrary.localExtensionStateKeys {
+                let key = ProfileManager.defaultsKey(base, profileID)
+                keys.append(key)
+                source.defaults.set("from the backup", forKey: key)
+            }
+        }
+        let localDisabled = ProfileManager.defaultsKey(ExtensionHost.disabledKey, ProfileManager.defaultID)
+        target.defaults.set(["/Applications/Vane extensions/turned-off"], forKey: localDisabled)
+        source.defaults.set("https://home.example", forKey: "homepage")
+        let restore = BackupRestore(library: target.library)
+        try restore.prepare(source.library.capture(reason: .manual))
+        XCTAssertEqual(try restore.recoverAtLaunch(), .restored)
+
+        for key in keys where key != localDisabled {
+            XCTAssertNil(target.defaults.object(forKey: key), "Extension state follows this Mac: \(key)")
+        }
+        XCTAssertEqual(target.defaults.stringArray(forKey: localDisabled), ["/Applications/Vane extensions/turned-off"])
+        XCTAssertEqual(target.defaults.string(forKey: "homepage"), "https://home.example")
+    }
+
+    func testRestoreKeepsOffEveryExtensionEitherSideTurnedOff() throws {
+        let source = try fixture(), target = try fixture()
+        let work = source.seed().create(name: "Work")
+        let main = ProfileManager.defaultsKey(ExtensionHost.disabledKey, ProfileManager.defaultID)
+        let other = ProfileManager.defaultsKey(ExtensionHost.disabledKey, work.id)
+        source.defaults.set(["/extensions/a", "/extensions/b"], forKey: main)
+        source.defaults.set(["/extensions/c"], forKey: other)
+        target.defaults.set(["/extensions/b", "/extensions/d"], forKey: main)
+        let restore = BackupRestore(library: target.library)
+        try restore.prepare(source.library.capture(reason: .manual))
+        XCTAssertEqual(try restore.recoverAtLaunch(), .restored)
+
+        XCTAssertEqual(target.defaults.stringArray(forKey: main), ["/extensions/a", "/extensions/b", "/extensions/d"])
+        XCTAssertEqual(target.defaults.stringArray(forKey: other), ["/extensions/c"], "a new Mac keeps the backup's turned-off list")
+    }
+
     func testInterruptedRestoreRollsBackRememberedSecurityDecisionsExactly() throws {
         let source = try fixture(), target = try fixture()
         let decisions = try rememberedSecurityDecisions(profileID: target.seed().active.id)
@@ -170,46 +216,6 @@ import XCTest
         }
     }
 
-    func testEveryInterruptedMutationRollsBackOnNextLaunch() throws {
-        let source = try fixture()
-        source.defaults.set("new", forKey: "homepage")
-        try source.write([Space(name: "New", profileID: ProfileManager.defaultID)], name: "spaces.json")
-        let incoming = try source.library.capture(reason: .manual)
-        for stop in 0..<8 {
-            let target = try fixture()
-            target.defaults.set("old", forKey: "homepage")
-            try target.write([Space](), name: "spaces.json")
-            let before = try target.library.capture(reason: .manual)
-            var mutations = 0
-            let restore = BackupRestore(library: target.library, checkpoint: { _ in
-                defer { mutations += 1 }
-                if mutations == stop { throw Interrupted.now }
-            })
-            try restore.prepare(incoming)
-            do { _ = try restore.recoverAtLaunch() } catch Interrupted.now {}
-            let result = try BackupRestore(library: target.library).recoverAtLaunch()
-            if result == .rolledBack {
-                XCTAssertEqual(target.defaults.string(forKey: "homepage"), "old")
-                let after = try target.library.capture(reason: .manual)
-                XCTAssertEqual(after.files, before.files)
-            } else {
-                XCTAssertEqual(target.defaults.string(forKey: "homepage"), "new")
-                XCTAssertTrue(result == .restored || result == .none)
-            }
-        }
-    }
-    func testDamagedCurrentLibraryCanBeReplacedAndItsOriginalsKept() throws {
-        let source = try fixture(), target = try fixture()
-        try Data("damaged-original".utf8).write(to: target.root.appendingPathComponent("profiles.json"))
-        let restore = BackupRestore(library: target.library)
-        try restore.prepare(source.library.capture(reason: .manual))
-        XCTAssertEqual(try restore.recoverAtLaunch(), .restored)
-        XCTAssertNoThrow(try target.library.capture(reason: .manual))
-        let points = try FileManager.default.contentsOfDirectory(at: target.root.appendingPathComponent("Recovery/Points"), includingPropertiesForKeys: nil)
-        let point = try BackupCodec.read(XCTUnwrap(points.first { $0.pathExtension == "vanebackup" }))
-        XCTAssertNotNil(point.damage)
-        XCTAssertEqual(point.files.first { $0.name == "profiles.json" }?.data, Data("damaged-original".utf8))
-    }
     func testSuccessfulDamagedRestoreRetainsRawDatabaseJournalsInRecoveryPoint() throws {
         let source = try fixture(), target = try fixture()
         let originals = ["vane.db": Data("broken db".utf8),

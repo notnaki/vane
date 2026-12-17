@@ -115,6 +115,9 @@ unchanged notarized release still need verification.
 
 ### Expanded matrix
 
+The XCTest cases named in this table were removed in #913 (2026-12-06); the rows record
+what they showed when they ran, and nothing in the suite checks these flows now.
+
 | Area and flow | Result | Exact evidence | Remaining limit |
 | --- | --- | --- | --- |
 | Native multiple-file picker → complete multipart submission | Pass | Signed Vane selected `alpha.txt` and `beta.txt`; the server received both files, respectively 23 and 22 bytes. SHA-256: `c65464e9f08c01c4959174ae651c54110ffad7dfb50f9f9fd261b4eaa7c6ac80` and `3691bb552d693c673f660cfe7033fdcd10f5dea8b9fa77793e250dccaea3f23f`. `testMultipleFilesSubmitExactTextAndBinaryBytes` additionally checks complete text/binary multipart payloads and filenames. | Drag/drop, very large files, interrupted/retried transfers and real account upload services are unverified. |
@@ -135,18 +138,14 @@ unchanged notarized release still need verification.
 
 ```sh
 swift build -c debug
-swift test --filter 'FileUploadTests|UploadSubmissionTests|PrintingCompatibilityTests|ExtensionCompatibilityTests|ExtensionAccessLifecycleTests|ExtensionConsentTests|SessionRestoreCompatibilityTests|MediaControlsWebKitTests/testDecodedPlayback|MediaControlsWebKitTests/testNavigationClears|MediaControlsWebKitTests/testEmbeddedPlayer|MediaControlsWebKitTests/testSessionOnlyPlayer'
+swift test --filter 'FileUploadTests|ExtensionCompatibilityTests|ExtensionAccessLifecycleTests|ExtensionConsentTests|SessionRestoreCompatibilityTests'
 ```
 
 The focused run executed **42 tests: 41 passed, one skipped, zero failures**.
 The skipped test is deliberately an opt-in reproduction that expects a successful
 directory POST; it is not counted as verified compatibility. The debug build passed.
 
-```sh
-VANE_RUN_KNOWN_COMPAT_FAILURES=1 swift test --filter UploadSubmissionTests/testDirectoryFormSubmissionKnownWebKitFailure
-```
-
-On this macOS 27.0.1 host, the opt-in run **failed** after waiting for a POST that
+On this macOS 27.0.1 host, the opt-in run (since removed) **failed** after waiting for a POST that
 never arrived (timeout assertion and thrown timeout). To reproduce through native
 UI, serve a loopback page with `<input type="file" name="files" multiple
 webkitdirectory>` inside an ordinary `method="post" enctype="multipart/form-data"`
@@ -178,7 +177,7 @@ Each invocation's cleanup passed (10, 13 and 13 isolated WebKit stores respectiv
 ```sh
 swift build -c debug
 python3 scripts/check-browser-smoke.py
-swift test --filter 'SitePermissionTests|MediaControlsWebKitTests|PasswordPopupTests'
+swift test --filter 'SitePermissionTests'
 ```
 
 The build succeeded. The signed sandbox smoke run passed **190 real-WebKit
@@ -231,6 +230,9 @@ camera/microphone recordings or saved screen captures were used.
 
 ### Independent fixtures
 
+`SignInCompatibilityTests` and `CallCompatibilityTests`, named below, were removed in #913
+(2026-12-06); the rows record their results when they ran.
+
 The initial implementation source is `a5e699985afba63ea8f4e69baedfaa1009358f07`
 (based on `1fe9513c98f82b58d32e9617f7507b6c5b9c00b4`). Host: macOS **27.0.1 (26A434)**, arm64, Xcode **27.0
 (27A266a)**, Apple Swift **6.4 (swiftlang-6.4.0.34.1)**. XCTest uses production
@@ -246,7 +248,7 @@ signed sandbox app. No distribution or macOS 26 compatibility claim is made.
 | DRM evidence reporting | Pass after fix | Five policy regressions cover progress-only false positives, paused/seeking time jumps and frozen frames; a real-WebKit regression invalidates continuity even when a seek completes between polling ticks. `drmcheck <url>` requires advancing consecutive time and delivered-frame samples of the same video, finite time beyond one second, decoded width, active playback and no media error; it distinguishes absent/present modern media keys without claiming subscription licensing. Attached keys alone do not establish an encrypted asset or successful license exchange. A 50-second watchdog bounds missing WebKit callbacks. |
 
 ```sh
-swift test --filter 'DRMPlaybackEvidenceTests|CallCompatibilityTests|SignInCompatibilityTests|SitePermissionTests|SessionRestoreCompatibilityTests|MediaControlsWebKitTests/testDecodedPlayback|MediaControlsWebKitTests/testNavigationClears|MediaControlsWebKitTests/testDRMProbe|SiteBoostWebTests/testScriptOptIn'
+swift test --filter 'DRMPlaybackEvidenceTests|SitePermissionTests|SessionRestoreCompatibilityTests|SiteBoostWebTests/testScriptOptIn'
 ```
 
 The initial focused run passed **27 tests, zero failures**, at 09:47 TRT. The prior
@@ -561,7 +563,7 @@ relative paths/readability, complete text/binary multipart receipt and an
 embedded cross-origin submission. Run:
 
 ```sh
-swift test --filter 'FileUploadTests|UploadSubmissionTests|SitePermissionTests'
+swift test --filter 'FileUploadTests|SitePermissionTests'
 ./make-app.sh debug
 python3 scripts/fixtures/directory-upload/build-probe.py
 ```

@@ -1,5 +1,8 @@
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
+@testable import VaneExtensions
+@testable import VaneSync
 
 @MainActor final class SpaceTemplateBackupTests: XCTestCase {
     private enum Interrupted: Error { case now }

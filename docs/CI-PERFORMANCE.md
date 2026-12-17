@@ -16,32 +16,25 @@ verification. Only the post-validation cache-pruning job receives cache deletion
    and conservatively determines `app_required`. PRs compare the base with the tested
    merge revision; pushes compare the previous and current revisions. Missing history,
    empty diffs, app/mixed/unknown paths, and native workflow edits select full checks.
-   The separate routing job validates the fast path as well.
-2. **Website and routing fixtures** (Ubuntu) runs independently of scope detection.
-   It retains all website configurations and routing/aggregate-gate assertions.
-   App compilation can start when scope detection finishes instead of waiting for
-   these fixtures. Their success is mandatory in the final gate for both paths.
-3. **Source fixtures** (macOS 26) and **Shared debug build** (macOS 26) depend on scope
-   and run independently for app changes. Source fixtures exercise release policy,
-   resources, cache safety, native shard coverage, runner safety and related scripts.
-4. **Shared debug build** fingerprints Swift, Xcode and SDK, restores `.build`, restores
+2. **Shared debug build** fingerprints Swift, Xcode and SDK, restores `.build`, restores
    content-matching input timestamps, and always runs native SwiftPM debug compilation
    with `--build-tests --disable-index-store`. IDE indexing is unnecessary in CI;
    debug symbols and testability remain enabled. It bundles without invoking a second
    SwiftPM build engine. The two standalone XPC helpers compile on a cache miss and
    reuse only content/arguments/policy/toolchain-matching CI debug products. A gzip level-1 runtime archive
-   contains executable/test/resource products, provenance and the native lease holder.
+   contains executable/test/resource products and provenance.
    Artifact upload uses compression level 0 to avoid recompressing that archive.
-5. **Native regressions (1–2)** and **Packaging and integrations** start after the
+3. **Native regressions (1–2)** and **Packaging and integrations** start after the
    shared build. Consumers validate revision, toolchain and checkout path before
    extracting the runtime; none rebuild or restore compiler caches. Each native runner
    discovers the full test inventory, assigns whole classes using advisory weights,
-   runs its owned AppKit-loop preflight, then tests with `--skip-build --jobs 1`.
+   then tests with `--skip-build --jobs 1`.
    Fatal signals, primary/cleanup failure and missing completions fail the run.
    Every shard uploads its manifests and logs even on failure. Packaging separately
-   validates selfchecks, cold WebKit startup, icons, CLI import, cloud transport,
+   validates selfchecks, update-channel policy, native fixture cleanup safety,
+   cold WebKit startup, icons, CLI import, cloud transport,
    DMG lifecycle and updater rollback/transport/relaunch/installer behavior.
-6. **checks** (Ubuntu) always evaluates all required results. Intentional app-job
+4. **checks** (Ubuntu) always evaluates all required results. Intentional app-job
    skips pass only when scope selected the fast path or native reuse was verified;
    failures and unexpected skips
    fail closed. Strict current-base branch protection, including administrators,
@@ -93,7 +86,6 @@ minutes between runnable jobs. Adding more macOS jobs would not reliably help.
 | Bundle assembly/helpers | 31–45 s | Smaller than compilation; helpers intentionally still compile |
 | Runtime archive packaging | 12–20 s | Already compressed once, runtime products only |
 | Slowest native job | 329–443 s | Second critical-path stage |
-| Source fixtures | 67–124 s | Parallel with build; usually not critical |
 | Packaging/integrations | 124–174 s | Parallel with native; usually not critical |
 
 The [14m18s release run](https://github.com/notnaki/vane/actions/runs/42104662114)
@@ -244,7 +236,7 @@ and other events all retain the full suite. The verifier downloads no
 artifacts and executes no code from earlier runs. Its decision and source-run link
 appear in the Actions summary. Read-only API calls have per-command timeouts.
 
-Main continues its fresh build, source/routing fixtures, packaging and integration
+Main continues its fresh build, packaging and integration
 checks. These cover commit-dependent bundle metadata and keep main's compiler cache
 warm for following PRs. The aggregate permits a native skip only for a verified
 app-required push to main; other selected jobs still must succeed. Main-only cache

@@ -3,7 +3,7 @@ import SwiftUI
 
 /// A native, nonmodal permission bubble. The policy owner still validates the document
 /// after this returns; closing the bubble is never a saved denial.
-@MainActor final class SitePermissionPrompt: NSObject, NSPopoverDelegate {
+@MainActor package final class SitePermissionPrompt: NSObject, NSPopoverDelegate {
     let popover = NSPopover()
     let messageText: String
     let informativeText: String
@@ -15,8 +15,18 @@ import SwiftUI
     private var continuation: CheckedContinuation<NSApplication.ModalResponse, Never>?
     /// Cancelled before the bubble was up (during the wait for an auto-hidden bar).
     private var aborted = false
+    private var shownAt: ContinuousClock.Instant?
 
-    init(message: String, information: String, persistentAllowTitle: String, symbol: String) {
+    /// A page can open the bubble under a double-click it asked for, so a grant that lands
+    /// sooner than this after it appears is ignored. Chrome waits about as long.
+    package nonisolated static let armDelay: Duration = .milliseconds(500)
+    nonisolated static func accepts(_ response: NSApplication.ModalResponse, shownAt: ContinuousClock.Instant?,
+                                    now: ContinuousClock.Instant = .now) -> Bool {
+        let grants = response == .alertFirstButtonReturn || response == .alertSecondButtonReturn || response == .OK
+        return !grants || shownAt.map { now - $0 >= armDelay } == true
+    }
+
+    package init(message: String, information: String, persistentAllowTitle: String, symbol: String) {
         self.messageText = message
         self.informativeText = information
         self.persistentAllowTitle = persistentAllowTitle
@@ -26,13 +36,13 @@ import SwiftUI
         popover.delegate = self
     }
 
-    convenience init(width: CGFloat, content: @escaping (@escaping (NSApplication.ModalResponse) -> Void) -> AnyView) {
+    package convenience init(width: CGFloat, content: @escaping (@escaping (NSApplication.ModalResponse) -> Void) -> AnyView) {
         self.init(message: "", information: "", persistentAllowTitle: "", symbol: "")
         self.width = width
         self.content = content
     }
 
-    func present(in window: NSWindow, tabID: UUID) async -> NSApplication.ModalResponse {
+    package func present(in window: NSWindow, tabID: UUID) async -> NSApplication.ModalResponse {
         guard var content = window.contentView, window.isVisible else { return .abort }
         var anchor = SitePermissionAnchor.find(tabID: tabID, in: content)
         // A Little Vane's auto-hidden bar is sliding back for this; point at it once it is in.
@@ -50,10 +60,12 @@ import SwiftUI
             x: bounds.minX + min(150, bounds.width / 2),
             y: positioningView.isFlipped ? bounds.minY : bounds.maxY - 1,
             width: 1, height: 1)
-        let respond: (NSApplication.ModalResponse) -> Void = { [weak self] in self?.finish($0) }
-        let view = (self.content?(respond) ?? AnyView(PermissionPromptContent(
-            message: messageText, information: informativeText,
-            persistentAllowTitle: persistentAllowTitle, icon: symbol, respond: respond)))
+        let respond: (NSApplication.ModalResponse) -> Void = { [weak self] in
+            guard let self, Self.accepts($0, shownAt: shownAt) else { return }
+            finish($0)
+        }
+        let view = (self.content?(respond) ?? PermissionsHooks.promptContent(
+            messageText, informativeText, persistentAllowTitle, symbol, respond))
             .frame(width: min(width, max(180, content.bounds.width - 24)))
         let controller = NSHostingController(rootView: view)
         popover.contentViewController = controller
@@ -61,6 +73,7 @@ import SwiftUI
         popover.animates = !Motion.reduced
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
+            shownAt = .now
             popover.show(relativeTo: rect, of: positioningView, preferredEdge: .minY)
             // Keyboard users must be able to answer. Return and Escape both mean Not Now, so
             // keystrokes meant for the page can only deny, never grant.
@@ -72,7 +85,7 @@ import SwiftUI
         }
     }
 
-    func finish(_ response: NSApplication.ModalResponse) {
+    package func finish(_ response: NSApplication.ModalResponse) {
         guard let continuation else { aborted = true; return }
         self.continuation = nil
         popover.animates = !Motion.reduced
@@ -80,72 +93,15 @@ import SwiftUI
         continuation.resume(returning: response)
     }
 
-    func popoverDidClose(_ notification: Notification) { finish(.abort) }
+    package func popoverDidClose(_ notification: Notification) { finish(.abort) }
 }
 
-private struct PermissionPromptContent: View {
-    let message: String
-    let information: String
-    let persistentAllowTitle: String
-    let icon: String
-    let respond: (NSApplication.ModalResponse) -> Void
-
-    var body: some View {
-        VStack(spacing: 16) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(width: 32, height: 32)
-                    .background(.quaternary, in: .circle)
-                    .accessibilityHidden(true)
-                Text(message)
-                    .font(.system(size: 14, weight: .medium))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            HStack(spacing: 8) {
-                Button { respond(.abort) } label: {
-                    Text("Not Now")
-                }
-                .buttonStyle(PermissionButtonStyle())
-                .keyboardShortcut(.defaultAction)
-                .background {
-                    Button("Not Now") { respond(.abort) }
-                        .keyboardShortcut(.cancelAction)
-                        .frame(width: 0, height: 0).opacity(0)
-                        .accessibilityHidden(true)
-                }
-                Button { respond(.alertFirstButtonReturn) } label: {
-                    Text("Allow")
-                }
-                .buttonStyle(PermissionButtonStyle(emphasized: true))
-                .help("Allow Once, until this tab navigates or closes. More choices are available in the context menu.")
-                .contextMenu {
-                    Button("Allow Once") { respond(.alertFirstButtonReturn) }
-                    // Empty for a question with nothing to remember (file access).
-                    if !persistentAllowTitle.isEmpty { Button(persistentAllowTitle) { respond(.alertSecondButtonReturn) } }
-                    Divider()
-                    Button("Don’t Allow") { respond(.alertThirdButtonReturn) }
-                }
-                .accessibilityAction(named: persistentAllowTitle.isEmpty ? "Allow Once" : persistentAllowTitle) {
-                    respond(persistentAllowTitle.isEmpty ? .alertFirstButtonReturn : .alertSecondButtonReturn)
-                }
-                .accessibilityAction(named: "Don’t Allow") { respond(.alertThirdButtonReturn) }
-            }
-            .font(.system(size: 14, weight: .semibold))
-        }
-        .foregroundStyle(.primary.opacity(0.8))
-        .padding(10)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Site permission")
-        .accessibilityHint(information)
-    }
-}
-
-struct PermissionButtonStyle: ButtonStyle {
+package struct PermissionButtonStyle: ButtonStyle {
     var emphasized = false
 
-    func makeBody(configuration: Configuration) -> some View {
+    package init(emphasized: Bool = false) { self.emphasized = emphasized }
+
+    package func makeBody(configuration: Configuration) -> some View {
         Face(label: configuration.label, pressed: configuration.isPressed, emphasized: emphasized)
     }
 

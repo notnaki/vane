@@ -10,8 +10,8 @@ import SwiftUI
 /// A presentation-only snapshot. Space switching, saving, drops and authentication
 /// still revalidate against their existing synchronous stores.
 @MainActor final class LibrarySpaceCatalog: ObservableObject {
-    struct Entry: Equatable {
-        let space: Space
+    package struct Entry: Equatable {
+        package let space: Space
         let pinned: Pins?
         let today: Pins?
 
@@ -27,7 +27,7 @@ import SwiftUI
         let directory: URL
         let profiles: [UUID]
         let revision: Int
-        @MainActor init(_ manager: ProfileManager) {
+        @MainActor package init(_ manager: ProfileManager) {
             directory = manager.directory
             profiles = manager.profiles.map(\.id)
             revision = manager.spacesRevision

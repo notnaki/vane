@@ -11,28 +11,57 @@ import SwiftUI
 /// list's identity is a set of tabs, and there is no single value that says "changed" —
 /// wrapping the writes is what makes an archive from ⌘W, the menu, the × and the auto-archive
 /// sweep all move the same way without any of them knowing about the sidebar.
-@MainActor enum Motion {
+@MainActor package enum Motion {
     /// Run `body` with the list animation — or without any, when the user asked for less
     /// motion. Every write to the strip goes through here.
-    static func list<T>(_ body: () throws -> T) rethrows -> T {
+    package static func list<T>(_ body: () throws -> T) rethrows -> T {
         try animate(Look.list, body)
     }
 
-    static func animate<T>(_ animation: Animation, _ body: () throws -> T) rethrows -> T {
-        guard reduced else { return try withAnimation(animation, body) }
+    package static func animate<T>(_ animation: Animation, _ body: () throws -> T) rethrows -> T {
+        guard reduced else {
+            VaneWindow.deferKeyViewLoops(through: keyViewLoopDeferral)
+            return try withAnimation(animation, body)
+        }
         return try instant(body)
     }
 
+    /// A list change that also moves the selection, as one transaction: the list's spring
+    /// goes straight to the native sidebar sections, which play it on layers, and nothing
+    /// SwiftUI draws animates — the selection included. Separately the two writes look the
+    /// same: `nativeSidebarFlipMotion` takes the spring out of the sidebar's own content,
+    /// and the selection is written unanimated. Written as two transactions in one
+    /// turn, SwiftUI has to flush the first synchronously, a whole extra window update.
+    /// False, without running `body`, where SwiftUI still draws the list's motion itself;
+    /// use `list` and write the selection after it then.
+    static func listSelecting(_ body: () -> Void) -> Bool {
+        guard !reduced, NativeCachedSidebarBatchesExperiment.enabled,
+              let flip = NativeSidebarFlip(list: Look.list) else { return false }
+        VaneWindow.deferKeyViewLoops(through: keyViewLoopDeferral)
+        var transaction = Transaction(animation: nil)
+        transaction.nativeSidebarFlip = flip
+        withTransaction(transaction, body)
+        return true
+    }
+
     /// Acknowledgement and policy cancellation must also override an inherited spring.
-    static func instant<T>(_ body: () throws -> T) rethrows -> T {
+    package static func instant<T>(_ body: () throws -> T) rethrows -> T {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
+        instantDepth += 1
+        defer { instantDepth -= 1 }
         return try withTransaction(transaction, body)
     }
+    private static var instantDepth = 0
+    /// Inside `instant`: work that animates outside SwiftUI should not start either.
+    static var isInstant: Bool { instantDepth > 0 }
+
+    /// Long enough for a list spring (`Look.list`) to settle visually.
+    static var keyViewLoopDeferral: TimeInterval { Look.listSeconds + 0.15 }
 
     /// System-wide Reduce Motion. Read from AppKit rather than the SwiftUI environment
     /// because the writes this guards happen in the model, where there is no environment.
-    static var reduced: Bool {
+    package static var reduced: Bool {
         spaceReduced || BatterySaver.shared.isActive
     }
 
@@ -59,24 +88,24 @@ import SwiftUI
     static func space<T>(_ animation: Animation,
                          completionCriteria: AnimationCompletionCriteria = .logicallyComplete,
                          _ body: () throws -> T, completion: @escaping () -> Void = {}) rethrows -> T {
+        if !spaceReduced { VaneWindow.deferKeyViewLoops(through: keyViewLoopDeferral) }
         var transaction = Transaction(animation: spaceReduced ? nil : animation)
         transaction.disablesAnimations = spaceReduced
         transaction[SpaceTransition.self] = true
         transaction.addAnimationCompletion(criteria: completionCriteria, completion)
         return try withTransaction(transaction, body)
     }
-
-
 }
 
 extension Transaction {
     var isSpaceHandoff: Bool { self[Motion.SpaceHandoff.self] }
+    var isSpaceTransition: Bool { self[Motion.SpaceTransition.self] }
 }
 
 extension View {
     /// An outer animated transaction must not re-enable motion in a descendant.
     /// Observe both policies so an already-visible interface responds to changes.
-    func vaneMotionPolicy() -> some View { modifier(VaneMotionPolicy()) }
+    package func vaneMotionPolicy() -> some View { modifier(VaneMotionPolicy()) }
 }
 
 private struct VaneMotionPolicy: ViewModifier {
@@ -130,16 +159,3 @@ private struct RowCollapse: ViewModifier {
 }
 
 // MARK: - check
-
-extension Motion {
-    /// Layout, rename and status-bar rules proved offline.
-    nonisolated static func check() -> [(String, Bool)] {
-        var out: [(String, Bool)] = [
-            ("a collapsed row eats the list's gap as well as its own height",
-             Look.rowGap > 0 && Look.rowHeight > 0),
-        ]
-        out += Rename.check()
-        out += StatusBar.check()
-        return out
-    }
-}

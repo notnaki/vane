@@ -69,17 +69,26 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         let base: Set<ICloudCategory> = [.profiles, .spaces, .favourites, .pinnedTabs, .sidebarFolders, .bookmarks, .openTabs]
         return syncHistory ? base.union([.history]) : base
     }
-    private(set) var items: [String: ICloudItem] = [:]
+    private(set) var items: [String: ICloudItem] = [:] { didSet { historyCache = nil } }
+    /// `syncedHistory`, decoded and sorted once per change to the records rather than on every read
+    /// (search reads it on each keystroke).
+    @ObservationIgnored private var historyCache: [Visit]?
     let deviceID: String
     var deviceName = "iPhone"
     /// This device's open tabs, published as its own `openTabs` records.
     var ownTabs: () -> [RemoteTab] = { [] }
     var onEdit: () -> Void = {}
+    /// After synced changes that can remove Spaces, so tabs in one that's gone can move to one that's left.
+    var onSpacesChanged: () -> Void = {}
     private let file = Store.directory.appending(path: "library.json")
 
     init(deviceID: String) {
         self.deviceID = deviceID
         if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode([String: ICloudItem].self, from: data) { items = saved }
+        keepASpace()
+    }
+    /// There is always a Space to be in, as when the app first opens.
+    private func keepASpace() {
         if spaces.isEmpty { put(.spaces, id: Local.space.uuidString, profile: Local.profile, parent: nil, ["name": enc("Personal"), "position": enc(0)]) }
     }
 
@@ -178,10 +187,16 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     }
     /// History synced from other devices, newest first.
     var syncedHistory: [Visit] {
-        items.values.filter { $0.category == .history }.compactMap { item in
+        // Read through the observed property, so views reading this still update when records change.
+        let items = self.items
+        if let historyCache { return historyCache }
+        // This device's own visits are already in its local history.
+        let visits = items.values.filter { $0.category == .history && !$0.id.hasPrefix(deviceID + "|") }.compactMap { item -> Visit? in
             guard let raw = value(item, "url", String.self), let url = URL(string: raw), let at = value(item, "at", Double.self) else { return nil }
             return Visit(url: url, title: value(item, "title", String.self) ?? raw, at: Date(timeIntervalSince1970: at))
         }.sorted { $0.at > $1.at }
+        historyCache = visits
+        return visits
     }
 
     /// Other devices' open tabs, by device name.
@@ -190,10 +205,14 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         return Dictionary(grouping: tabs, by: \.deviceName).sorted { $0.key < $1.key }
             .map { ($0.key, $0.value.sorted { $0.position < $1.position }) }
     }
-    var hasSyncedProfiles: Bool { !all(.profiles).isEmpty }
     /// Where this phone's tabs are filed on other devices: the Space's profile, else the first synced one.
     /// The Space with this id, Incognito included.
-    func space(_ id: UUID) -> SpaceRow? { id == SpaceRow.incognito.id ? .incognito : spaces.first { $0.id == id } }
+    /// The theme editor's unsaved draft, drawn live behind its sheet; nil when no theme is being edited.
+    var themeDraft: SpaceRow?
+    func space(_ id: UUID) -> SpaceRow? {
+        if let themeDraft, themeDraft.id == id { return themeDraft }
+        return id == SpaceRow.incognito.id ? .incognito : spaces.first { $0.id == id }
+    }
 
     func publishingProfile(for space: UUID) -> UUID? {
         guard space != SpaceRow.incognito.id else { return nil }
@@ -231,14 +250,10 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         let object: [String: Any] = ["url": url.absoluteString, "title": title, "at": Date.now.timeIntervalSince1970, "kind": "page", "folderID": NSNull()]
         return object.mapValues { try! JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed, .sortedKeys]) }
     }
-    func addBookmark(_ url: URL, title: String, profile: UUID) {
-        guard bookmarked(url, profile: profile) == nil else { return }
-        put(.bookmarks, id: UUID().uuidString, profile: profile, parent: nil, page(url, title))
-    }
     /// A visit on this device, published while history sync is on.
     func addVisit(_ url: URL, title: String, profile: UUID) {
         guard syncHistory else { return }
-        let item = ICloudItem(category: .history, id: UUID().uuidString, profileID: profile, parentID: nil, fields: page(url, title))
+        let item = ICloudItem(category: .history, id: "\(deviceID)|\(UUID().uuidString)", profileID: profile, parentID: nil, fields: page(url, title))
         items[item.key] = item
         save(); onEdit()
     }
@@ -246,6 +261,13 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     func clearSyncedHistory() {
         items = items.filter { $0.value.category != .history }
         save(); onEdit()
+    }
+    /// Clearing history while history sync is off: only this phone's copies go. Call after
+    /// `Sync.forgetHistoryHere`, which keeps the journal from sending their absence as
+    /// deletions once history sync is turned back on.
+    func forgetSyncedHistoryHere() {
+        items = items.filter { $0.value.category != .history }
+        save()
     }
     @discardableResult func addSpace(_ name: String, profile: UUID) -> UUID {
         let id = UUID()
@@ -282,8 +304,9 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         items[key] = item; save(); onEdit()
     }
     /// Deleting a Space takes its pinned tabs with it, here and on every synced device.
+    /// Other devices' open tabs are theirs to publish, so they stay.
     func deleteSpace(_ space: SpaceRow) {
-        items = items.filter { $0.value.parentID != space.id.uuidString }
+        items = items.filter { $0.value.parentID != space.id.uuidString || $0.value.category == .openTabs }
         remove(ICloudIdentity.recordKey(category: .spaces, id: space.id.uuidString, profileID: space.profileID))
     }
 
@@ -317,7 +340,9 @@ struct RemoteTab: Codable, Equatable, Identifiable {
             }
             items[item.key] = merged
         }
+        keepASpace()
         save()
+        onSpacesChanged()
     }
 
     /// Adds a Mac backup's records (`MacBackup`) that this phone doesn't have, and returns
@@ -344,7 +369,9 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     /// After an Apple Account change or a removal on another device: synced copies go, local ones stay.
     func dropSynced(_ categories: Set<ICloudCategory>) {
         items = items.filter { !categories.contains($0.value.category) || $0.value.profileID == Local.profile }
+        keepASpace()
         save()
+        onSpacesChanged()
     }
 
     // ponytail: rewrites the whole file on each edit; with history sync on that is every

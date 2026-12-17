@@ -7,15 +7,15 @@ import LocalAuthentication
 ///
 /// One prompt opens a short window shared by every tab, so a sign-in with several steps
 /// asks once. Locking the screen, sleeping or switching user ends it.
-@MainActor final class PasswordFillGate {
+@MainActor package final class PasswordFillGate {
     /// Raises the prompt and returns how to take it off screen again, if it can be.
-    typealias Authenticator = @MainActor (String, @escaping @MainActor (Bool) -> Void) -> (@MainActor () -> Void)?
+    package typealias Authenticator = @MainActor (String, @escaping @MainActor (Bool) -> Void) -> (@MainActor () -> Void)?
 
-    static let shared = PasswordFillGate()
+    package static let shared = PasswordFillGate()
     static let grace: Duration = .seconds(300)
     /// App-wide rather than per profile: it describes who may sit at this Mac.
-    static let requiredKey = "requireAuthToFillPasswords"
-    static var isRequired: Bool { UserDefaults.vane.object(forKey: requiredKey) as? Bool ?? true }
+    package nonisolated static let requiredKey = "requireAuthToFillPasswords"
+    package static var isRequired: Bool { !SecurityOptOut.isOff(requiredKey) }
 
     /// The policy and login-password fallback of `Passwords.authenticate`, on a context
     /// this gate can invalidate.
@@ -100,13 +100,13 @@ import LocalAuthentication
     func revoke() { authorizedUntil = nil }
 
     /// Turning the requirement off is itself what the requirement protects, so it asks first.
-    func setRequired(_ required: Bool) {
+    package func setRequired(_ required: Bool) {
         guard !required, Self.isRequired else {
-            UserDefaults.vane.set(required, forKey: Self.requiredKey)
+            SecurityOptOut.set(Self.requiredKey, required: required)
             return
         }
         _ = authenticate("turn off authentication for filling passwords") { ok in
-            if ok { UserDefaults.vane.set(false, forKey: Self.requiredKey) }
+            if ok { SecurityOptOut.set(Self.requiredKey, required: false) }
         }
     }
 }

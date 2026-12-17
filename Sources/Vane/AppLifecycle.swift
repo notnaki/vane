@@ -11,17 +11,20 @@ extension Prefs {
 }
 /// Arc's "Quit Arc?" — the question a stray ⌘Q gets, as pure decisions: which terminate is
 /// a keystroke worth asking about, and which is a Dock Quit, a logout or a script that must
-/// never be held up. `selfcheck --pure` drives every row without a keyboard.
-enum QuitAsk {
+/// never be held up.
+package enum QuitAsk {
     /// Exactly ⌘Q, and nothing else. ⇧⌘Q is the system's log-out chord and arrives here
     /// through the quit Apple Event it sends us; a terminate that carries any other keystroke
     /// (or none) is not the user's ⌘Q either. Pure: the two fields of the event that matter.
-    nonisolated static func isQuitChord(type: NSEvent.EventType, characters: String?,
+    /// `characters` is read only for a key-down: `charactersIgnoringModifiers` throws on any
+    /// other event, and a throw inside `applicationShouldTerminate` makes AppKit exit on the
+    /// spot — no saves, and no relaunch after the update toast's Restart, which is a click.
+    package nonisolated static func isQuitChord(type: NSEvent.EventType, characters: @autoclosure () -> String?,
                                         flags: NSEvent.ModifierFlags) -> Bool {
         // Only the four modifiers a chord is made of: caps lock, the numeric-pad bit and the
         // fn bit ride along on ordinary keystrokes and say nothing about what was pressed.
         let chord: NSEvent.ModifierFlags = [.command, .shift, .control, .option]
-        return type == .keyDown && characters?.lowercased() == "q"
+        return type == .keyDown && characters()?.lowercased() == "q"
             && flags.intersection(chord) == .command
     }
 
@@ -46,39 +49,6 @@ enum QuitAsk {
     /// longer calls fresh does too — and asking again nests a second modal loop on the very
     /// window the first one owns. While the question is up the only answer is the user's.
     nonisolated static func refuses(whileAsking: Bool) -> Bool { whileAsking }
-
-    static func check() -> [(String, Bool)] {
-        [
-            ("⌘Q is the chord that asks",
-             isQuitChord(type: .keyDown, characters: "q", flags: [.command])),
-            ("a capital Q under ⇧ is not it: ⇧⌘Q is the system's log-out chord",
-             !isQuitChord(type: .keyDown, characters: "q", flags: [.command, .shift])),
-            ("⌥⌘Q is not it either",
-             !isQuitChord(type: .keyDown, characters: "q", flags: [.command, .option])),
-            ("a bare Q typed into a page is not a quit",
-             !isQuitChord(type: .keyDown, characters: "q", flags: [])),
-            ("another key held under ⌘ is not a quit",
-             !isQuitChord(type: .keyDown, characters: "w", flags: [.command])),
-            ("a terminate carrying no keystroke at all — a logout, a script, an installer — is not",
-             !isQuitChord(type: .keyDown, characters: nil, flags: [.command])),
-            ("nor one carrying the key *up*, or a click",
-             !isQuitChord(type: .keyUp, characters: "q", flags: [.command])
-                && !isQuitChord(type: .leftMouseUp, characters: "q", flags: [.command])),
-            ("caps lock and the numeric-pad bit do not stop a real ⌘Q being one",
-             isQuitChord(type: .keyDown, characters: "q",
-                         flags: [.command, .numericPad, .capsLock])),
-            ("the Dock's Quit arrives as the 'quit' Apple Event, and quits at once",
-             isQuitAppleEvent(class: 0x6165_7674, id: 0x7175_6974)),
-            ("an open-documents event is not a quit",
-             !isQuitAppleEvent(class: 0x6165_7674, id: 0x6F64_6F63)),
-            ("a keystroke from this moment is fresh", isFresh(10.0, now: 10.2)),
-            ("a ⌘Q AppKit still calls current a minute later is not", !isFresh(10, now: 70)),
-            ("a second ⌘Q — or the Dock's Quit — while the card is up is cancelled before "
-             + "anything else is asked, rather than quitting behind it or nesting a second "
-             + "card inside the first", refuses(whileAsking: true)),
-            ("with no card up a terminate is examined as usual", !refuses(whileAsking: false)),
-        ]
-    }
 }
 
 /// Arrival order matters when Finder and external links arrive during recovery.
@@ -107,14 +77,14 @@ enum QuitAsk {
 /// A small delegate for application events. Everything else
 /// `NSApplicationDelegate` can do is already done in `main.swift`, and moving it here would
 /// be a refactor rather than a fix.
-@MainActor final class AppLifecycle: NSObject, NSApplicationDelegate {
-    static let shared = AppLifecycle()
+@MainActor package final class AppLifecycle: NSObject, NSApplicationDelegate {
+    package static let shared = AppLifecycle()
 
     /// Vane › About Vane. The delegate is in the responder chain whatever window is key.
-    @objc func showAboutVane(_ sender: Any?) { AboutWindow.show() }
+    @objc func showAboutVane(_ sender: Any?) { WindowsHooks.showAbout() }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        PasswordClipboard.clearOnTerminate()
+    package func applicationWillTerminate(_ notification: Notification) {
+        PasswordsHooks.clearClipboardOnTerminate()
         Blocker.closePrivateRules()
         WebNotifications.terminating()
     }
@@ -162,7 +132,7 @@ enum QuitAsk {
     /// The offscreen link-preview renderer is excluded from the Window menu and must
     /// not count as an open user window either.
     /// False back means "handled", so AppKit does not raise a second window.
-    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    package func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !bootstrapIngress.ready {
             afterBootstrap { [self] in reopen(in: app) }
             return false
@@ -210,7 +180,7 @@ enum QuitAsk {
     /// day a delegate existed for other reasons. AppKit installs its own `odoc` handler when
     /// it starts up and calls this; the hand-rolled Apple Event handler that used to answer
     /// it is gone with this.
-    func application(_ app: NSApplication, open urls: [URL]) {
+    package func application(_ app: NSApplication, open urls: [URL]) {
         afterBootstrap { [self] in openURLs(urls) }
     }
 
@@ -221,26 +191,29 @@ enum QuitAsk {
     private var askingAboutUnsavedProfiles = false
     private var terminating = false
     private var waitingForBootstrap = false
+    /// A quit has been accepted and is still on its way — waiting out bootstrap, or saving.
+    package var quitInProgress: Bool { terminating || waitingForBootstrap }
     /// main.swift installs its asynchronous recovery/bootstrap task before NSApp.run.
     private let bootstrapIngress = BootstrapIngressGate()
-    var bootstrapTask: Task<Void, Never>? {
+    package var bootstrapTask: Task<Void, Never>? {
         didSet { if bootstrapTask != nil { bootstrapIngress.block() } }
     }
-    func completeBootstrap() {
+    package func completeBootstrap() {
         bootstrapTask = nil
         if !persistenceExitInProgress { bootstrapIngress.complete() }
     }
-    private(set) var persistenceExitInProgress = false
+    package private(set) var persistenceExitInProgress = false
     private var exitEventMonitor: Any?
     private var exitProgress: NSPanel?
+    private var exitProgressDelay: DispatchWorkItem?
 
     /// Quiesce new user intent while accepted writes and recovery handoff finish.
     /// External ingress remains FIFO queued and is released if the handoff is cancelled.
     @discardableResult
-    func beginPersistenceExit() -> Bool {
+    package func beginPersistenceExit() -> Bool {
         guard !persistenceExitInProgress else { return false }
         persistenceExitInProgress = true
-        ICloudController.quiesceIfRunning()
+        SyncHooks.quiesceICloud()
         Store.setAdmissionPaused(true)
         bootstrapIngress.block()
         exitEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [
@@ -249,31 +222,38 @@ enum QuitAsk {
             .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
             .scrollWheel, .pressure, .magnify, .rotate, .swipe
         ]) { _ in nil }
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 280, height: 88),
-                            styleMask: [.titled], backing: .buffered, defer: false)
-        panel.title = "Vane"
-        panel.isReleasedWhenClosed = false
-        let spinner = NSProgressIndicator(frame: NSRect(x: 24, y: 28, width: 24, height: 24))
-        spinner.style = .spinning; spinner.startAnimation(nil)
-        let label = NSTextField(labelWithString: "Saving changes…")
-        label.frame = NSRect(x: 64, y: 28, width: 200, height: 24)
-        panel.contentView?.addSubview(spinner); panel.contentView?.addSubview(label)
-        panel.center(); panel.orderFront(nil)
-        exitProgress = panel
+        // Most saves finish well inside this, so a quit or a restart-to-update just goes
+        // away. The panel is only for a save slow enough that swallowed input would look
+        // like a hang.
+        let show = DispatchWorkItem { [self] in MainActor.assumeIsolated {
+            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 280, height: 88),
+                                styleMask: [.titled], backing: .buffered, defer: false)
+            panel.title = "Vane"
+            panel.isReleasedWhenClosed = false
+            let spinner = NSProgressIndicator(frame: NSRect(x: 24, y: 28, width: 24, height: 24))
+            spinner.style = .spinning; spinner.startAnimation(nil)
+            let label = NSTextField(labelWithString: "Saving changes…")
+            label.frame = NSRect(x: 64, y: 28, width: 200, height: 24)
+            panel.contentView?.addSubview(spinner); panel.contentView?.addSubview(label)
+            panel.center(); panel.orderFront(nil)
+            exitProgress = panel
+        } }
+        exitProgressDelay = show
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: show)
         return true
     }
     private func allowPersistenceExitDialog() {
+        exitProgressDelay?.cancel(); exitProgressDelay = nil
         exitProgress?.orderOut(nil); exitProgress = nil
         if let monitor = exitEventMonitor { NSEvent.removeMonitor(monitor); exitEventMonitor = nil }
     }
-    func endPersistenceExit() {
+    package func endPersistenceExit() {
         allowPersistenceExitDialog()
         persistenceExitInProgress = false
         Store.setAdmissionPaused(false)
-        ICloudController.resumeIfRunning()
+        SyncHooks.resumeICloud()
         if bootstrapTask == nil { bootstrapIngress.complete() }
     }
-
 
     /// ⌘Q with `Prefs.warnBeforeQuit` on and an open user window puts up Arc's "Quit Vane?"
     /// and quits only on its answer. Only a real, fresh ⌘Q is asked about, and the chord is
@@ -284,7 +264,7 @@ enum QuitAsk {
     /// question — refusing any of those is how an app becomes the one that cancelled
     /// somebody's logout, or the Dock's Quit that "does nothing". File ▸ Quit Vane with the
     /// pointer is deliberate too, and quits at once.
-    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+    package func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         if let bootstrapTask {
             guard !waitingForBootstrap else { return .terminateCancel }
             waitingForBootstrap = true
@@ -293,6 +273,7 @@ enum QuitAsk {
                 completeBootstrap()
                 waitingForBootstrap = false
                 let decision = applicationShouldTerminate(app)
+                if decision == .terminateCancel { UpdaterHooks.quitCancelled() }
                 if decision != .terminateLater { terminationReply(app, decision == .terminateNow) }
             }
             return .terminateLater
@@ -305,14 +286,8 @@ enum QuitAsk {
         let savedOrDiscarded = ProfileManager.shared.prepareToQuit {
             askingAboutUnsavedProfiles = true
             defer { askingAboutUnsavedProfiles = false }
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Profile changes haven’t been saved"
-            alert.informativeText = "Keep Vane open to retry saving. Quitting now will lose the unsaved profile changes."
-            alert.addButton(withTitle: "Keep Vane Open")
-            alert.addButton(withTitle: "Quit Without Saving")
-            alert.buttons.last?.hasDestructiveAction = true
-            discarded = alert.runModal() == .alertSecondButtonReturn
+            discarded = QuitHooks.askDiscard("Profile changes haven’t been saved",
+                "Keep Vane open to retry saving. Quitting now will lose the unsaved profile changes.")
             return discarded
         }
         guard savedOrDiscarded else { return .terminateCancel }
@@ -336,6 +311,40 @@ enum QuitAsk {
         }
     }
 
+    /// ⌘Q while a window has a sheet up. AppKit refuses `terminate:` over a modal sheet
+    /// without asking the delegate, so the key did nothing at all. Asked here instead, ahead
+    /// of AppKit: Cancel leaves the sheet as it was; Quit closes each sheet the way its own
+    /// Cancel would, then quits as already confirmed.
+    package func quitOverSheet(_ event: NSEvent) -> Bool {
+        guard QuitAsk.isQuitChord(type: event.type, characters: event.charactersIgnoringModifiers,
+                                  flags: event.modifierFlags),
+              !QuitDialog.isUp, !terminating, !persistenceExitInProgress, NSApp.modalWindow == nil
+        else { return false }
+        let sheeted = NSApp.windows.filter { $0.isVisible && $0.attachedSheet != nil }
+        guard !sheeted.isEmpty else { return false }
+        if Prefs.warnBeforeQuit {
+            switch QuitDialog.ask(over: NSApp.keyWindow) {
+            case .cancel: return true
+            case .quitForever: Prefs.warnBeforeQuit = false
+            case .quit: break
+            }
+        }
+        for window in sheeted {
+            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+        }
+        // Next turn: a sheet leaves its parent as its completion runs, after `endSheet` returns.
+        // A run-loop block, not the main queue: terminating waits in a nested loop for the
+        // saves, which finish on the main queue, and a main-queue block holds that queue.
+        RunLoop.main.perform { [self] in
+            MainActor.assumeIsolated {
+                confirmed = true
+                NSApp.terminate(nil)
+                if !terminating { confirmed = false }
+            }
+        }
+        return true
+    }
+
     /// AppKit keeps the event loop alive while ordered workers finish. All accepted
     /// writes are included before acknowledging quit; failed persistence keeps the
     /// existing explicit keep-open / discard choice and dirty recovery marker.
@@ -344,58 +353,35 @@ enum QuitAsk {
         terminating = true
         Crash.stopAutosave()
         // Read before the Task: a delete can fail on the main actor before the Task starts.
-        let passwordDeleteFailures = PasswordPendingDeletion.shared.failures
+        let passwordDeleteFailures = PasswordsHooks.pendingDeletionFailures()
         Task { [self] in
-            var succeeded = true
-            await ICloudController.suspendIfRunning()
-            await ImportOperations.drain()
-            await PendingSessionTransactions.drain()
-            await ProfileManager.shared.waitForTransactions()
-            await Library.waitForMoves()
-            do { try await EaselStore.drainAllPendingWrites(directory: Store.directory) } catch { succeeded = false }
-            do { try await Store.flushAllPendingWrites() } catch { succeeded = false }
-            do { try await EaselStore.flushAll(directory: Store.directory) } catch { succeeded = false }
-            // An undoable delete still on its toast is accepted intent: run it now, and
-            // treat a failure like any other unsaved change rather than quitting silently.
-            if !(await PasswordPendingDeletion.shared.finishForQuit(failuresAtStart: passwordDeleteFailures)) { succeeded = false }
-            if !(await AppIcon.flushPersistence()) { succeeded = false }
-            await PerformanceLog.shared.saveNow()
-            if !(await ICloudController.finishIfRunning()) { succeeded = false }
-            await Updater.markHealthyLaunchAsync()
-            if succeeded && !discarding {
-                if !(await Crash.markCleanAsync()) { succeeded = false }
-            } else {
-                // Even explicit discard waits for accepted workers so process exit cannot
-                // interrupt a generation or bundle replacement halfway through publication.
-                if !Session.enqueueSave() { succeeded = false }
-                if !(await Session.flushPersistence()) { succeeded = false }
-            }
-            // Late navigation completions can enqueue Store work while workers are
-            // awaited. Drain again, and inspect/reply in the same MainActor turn.
-            for _ in 0..<3 where Store.hasUnflushedWrites {
-                do { try await Store.flushAllPendingWrites() } catch { succeeded = false; break }
-            }
-            if Store.hasUnflushedWrites || ImportOperations.hasPendingOperations || Passwords.hasPendingOperations { succeeded = false }
-            if !succeeded { _ = await Crash.markDirtyAsync() }
+            // Every accepted write, drained in order (VaneTools' `QuitPersistence`).
+            let succeeded = await QuitHooks.drain(discarding, passwordDeleteFailures)
             if !succeeded && !discarding {
                 allowPersistenceExitDialog()
                 askingAboutUnsavedProfiles = true
-                let alert = NSAlert()
-                alert.alertStyle = .warning
-                alert.messageText = "Changes couldn’t be saved"
-                alert.informativeText = "Keep Vane open to retry saving. Quitting now may lose unsaved changes."
-                alert.addButton(withTitle: "Keep Vane Open")
-                alert.addButton(withTitle: "Quit Without Saving")
-                alert.buttons.last?.hasDestructiveAction = true
-                let discard = alert.runModal() == .alertSecondButtonReturn
+                let discard = QuitHooks.askDiscard("Changes couldn’t be saved",
+                    "Keep Vane open to retry saving. Quitting now may lose unsaved changes.")
                 askingAboutUnsavedProfiles = false
                 if !discard {
                     terminating = false; confirmed = false
+                    UpdaterHooks.quitCancelled()
                     Crash.resumeAutosave()
                     endPersistenceExit()
                     terminationReply(app, false)
                     return
                 }
+            }
+            // Last, once nothing above can cancel the quit: a worker that reopens Vane
+            // must never outlive a quit that did not happen.
+            guard await UpdaterHooks.relaunchForQuit() else {
+                terminating = false; confirmed = false
+                // Running on, so a crash from here must still be recovered as one.
+                _ = await Crash.markDirtyAsync()
+                Crash.resumeAutosave()
+                endPersistenceExit()
+                terminationReply(app, false)
+                return
             }
             terminationReply(app, true)
         }
@@ -404,7 +390,7 @@ enum QuitAsk {
 
     /// App-specific Dock commands. macOS supplies the window list and standard
     /// Options, Show All Windows, Hide and Quit items around this menu.
-    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+    package func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
         // AppKit must not re-enable the compact-window commands just because their
         // closure target responds to fire(). Reopening the Dock menu refreshes state.

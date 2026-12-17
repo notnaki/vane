@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import XCTest
 @testable import vane
 
@@ -24,6 +25,9 @@ import XCTest
     private static let appNapOptOut = ProcessInfo.processInfo.beginActivity(
         options: [.userInitiated, .latencyCritical], reason: "Native fixtures measure real-time deadlines")
 
+    /// No test reads or writes the real keychain's Touch ID opt-out markers.
+    private static var markersSwapped = false
+
     static func prepare() {
         _ = appNapOptOut
         _ = cleanup
@@ -33,6 +37,13 @@ import XCTest
         #if DEBUG
         if Passwords.authenticator == nil { Passwords.authenticator = { _, done in done(false) } }
         #endif
+        if !markersSwapped {
+            SecurityOptOut.markers = .memory()
+            let fixed = SymmetricKey(size: .bits256)
+            LocalSecret.load = { _ in fixed }
+            PasswordSeal.setLoader { fixed }
+            markersSwapped = true
+        }
         _ = resourceBaseline
         _ = approvedPasswordFills
     }
@@ -42,17 +53,6 @@ import XCTest
     private static let approvedPasswordFills: Void = {
         PasswordFillGate.shared.authenticate = { _, done in done(true); return nil }
     }()
-
-    static func supportsPiPMotion(in frames: [NSRect]) -> Bool {
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let screens = NSScreen.screens.map(\.frame)
-        let batterySaver = BatterySaver.shared.isActive
-        let available = !reduceMotion && !batterySaver && frames.allSatisfy { frame in
-            screens.contains { $0.intersects(frame) }
-        }
-        print("PiP motion prerequisites: reduceMotion=\(reduceMotion), batterySaver=\(batterySaver), screens=\(screens), frames=\(frames), available=\(available)")
-        return available
-    }
 }
 
 private final class FixtureCleanup: NSObject, XCTestObservation {
@@ -61,5 +61,7 @@ private final class FixtureCleanup: NSObject, XCTestObservation {
     func testBundleDidFinish(_ testBundle: Bundle) {
         UserDefaults.dropScratchSuite(UserDefaults.suiteName(forDataDir: directory.path))
         try? FileManager.default.removeItem(at: directory)
+        // cfprefsd writes each emptied suite's plist back when this process exits.
+        UserDefaults.sweepScratchSuites()
     }
 }

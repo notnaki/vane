@@ -5,8 +5,8 @@ import WebKit
 /// and cancellation when the source pointer or document leaves. The hover script
 /// filters discovery links before native work begins. Metadata and optional AI
 /// summaries arrive independently; the card receives one settled page image.
-@MainActor final class Previews: ObservableObject {
-    static let shared = Previews()
+@MainActor package final class Previews: ObservableObject {
+    package static let shared = Previews()
 
     /// Everything a preview card can draw. Published as one value so a view redraws once
     /// per change instead of once per field.
@@ -14,8 +14,8 @@ import WebKit
     /// `image` is the live mini render — the whole point. `imageURL` is `og:image`, for a
     /// card that would rather show the page's own hero art than a shrunken screenshot;
     /// nothing here fetches it, that is the drawing code's call.
-    struct Preview {
-        var url: URL
+    package struct Preview {
+        package var url: URL
         var title = ""
         /// `og:description` where the page has one. Present within milliseconds of the DOM.
         var description = ""
@@ -34,7 +34,7 @@ import WebKit
         var imageURL: URL?
     }
 
-    @Published private(set) var current: Preview?
+    @Published package private(set) var current: Preview?
     /// Native points within the source WebView, not window or screen coordinates.
     @Published private(set) var linkRect = CGRect.zero
 
@@ -60,7 +60,7 @@ import WebKit
 
     /// A real desktop viewport. Smaller and the destination lays itself out as a phone,
     /// which is not what the user is about to click on.
-    static let viewport = NSSize(width: 1000, height: 700)
+    package static let viewport = NSSize(width: 1000, height: 700)
     /// Point width of the snapshot handed to the UI. 360pt at 2x is ~1.1MB of bitmap; the
     /// cache cap below is chosen against that number.
     static let snapshotWidth = 360.0
@@ -115,11 +115,18 @@ import WebKit
 
     /// The preview delegate's whole navigation decision, including the transport policy
     /// it hands WebKit, so the applied preferences are testable without a private bridge.
+    ///
+    /// A hover is not a click: only plain GET loads are followed, never a form or a POST.
+    /// Other sites may load (a `t.co` hop, a frame), but the preview's store holds only the
+    /// previewed destination's cookies, so they load signed out (`speculative`).
     static func navigationPolicy(_ url: URL?, profileID: UUID?,
-                                 preferences: WKWebpagePreferences) -> WKNavigationActionPolicy {
+                                 preferences: WKWebpagePreferences,
+                                 method: String? = "GET", type: WKNavigationType = .other) -> WKNavigationActionPolicy {
         // Internal cancellation unloads the document while keeping the reusable view.
         if url?.absoluteString == "about:blank" { return .allow }
         guard let url, let profileID else { return .cancel }
+        guard (method ?? "GET").uppercased() == "GET",
+              type != .formSubmitted, type != .formResubmitted else { return .cancel }
         // WebKit also enforces upgrades through server redirects, without silently
         // retrying plaintext if TLS fails. No preview can grant an HTTP exception.
         preferences.preferredHTTPSNavigationPolicy = httpsPolicy(url, profileID: profileID)
@@ -178,7 +185,7 @@ import WebKit
         let sameSite: String?
         let version: Int
         let ports: [Int]?
-        init(_ cookie: HTTPCookie) {
+        package init(_ cookie: HTTPCookie) {
             domain = cookie.domain; path = cookie.path; name = cookie.name; value = cookie.value
             expires = cookie.expiresDate; secure = cookie.isSecure
             httpOnly = cookie.isHTTPOnly; sessionOnly = cookie.isSessionOnly
@@ -274,7 +281,7 @@ import WebKit
 
     /// Start (or instantly re-show) a preview of `url`. Safe to call on every hover event —
     /// the same link twice in a row costs nothing.
-    func request(_ url: URL, from tab: Tab, rect: CGRect = .zero, shift: Bool = true) {
+    package func request(_ url: URL, from tab: Tab, rect: CGRect = .zero, shift: Bool = true) {
         guard Previews.enabled, !BatterySaver.shared.isActive else { cancel(); return }
         guard Previews.eligible(url, onPage: tab.currentURL, shift: shift) else { cancel(); return }
         let revision = UserDefaults.vane.integer(forKey: "aiSettingsRevision")
@@ -345,10 +352,13 @@ import WebKit
                 self.edit(id) { $0.loading = false }; return
             }
             let web = self.webView(for: tab)
+            let target = Previews.requestURL(url, profileID: tab.profileID)
             if !tab.isPrivate {
                 // Speculative responses must not mutate the profile session or trigger
                 // our source-session observer. Refresh this ephemeral cookie snapshot
                 // before each destination; real profile changes still cancel the request.
+                // The whole jar is the change detector; only the destination's own site's
+                // cookies are copied in (see `speculative`).
                 let cookies = await ProfileManager.dataStore(for: tab.profileID).httpCookieStore.allCookies()
                 guard !Task.isCancelled, self.latest == id else { return }
                 let state = Set(cookies.map(SessionCookie.init))
@@ -359,7 +369,7 @@ import WebKit
                     guard !Task.isCancelled, self.latest == id else { return }
                     await destination.deleteCookie(cookie)
                 }
-                for cookie in cookies {
+                for cookie in Previews.speculative(cookies, for: target) {
                     guard !Task.isCancelled, self.latest == id else { return }
                     await destination.setCookie(cookie)
                 }
@@ -367,7 +377,7 @@ import WebKit
             guard !Task.isCancelled, self.latest == id, Previews.enabled,
                   !BatterySaver.shared.isActive else { return }
             web.customUserAgent = ActAsChrome.userAgent(for: url, profileID: tab.profileID, isPrivate: tab.isPrivate)
-            self.navigation = web.load(URLRequest(url: Previews.requestURL(url, profileID: tab.profileID)))
+            self.navigation = web.load(URLRequest(url: target))
             if !tab.isPrivate { self.monitorSession(id) }
             self.paintTask = Task(priority: .background) { [weak self] in await self?.paint(id: id, web: web) }
             // Preparing pixels never speculatively starts inference. Keep its original
@@ -381,19 +391,19 @@ import WebKit
     }
 
     /// The pointer left. Everything stops: the load, the snapshots, the inference.
-    func cancel() {
+    package func cancel() {
         stop()
         current = nil
         unload()
     }
 
     /// A page release must not dismiss a preview requested by another tab.
-    func cancel(from tab: Tab) {
+    package func cancel(from tab: Tab) {
         guard source === tab else { return }
         cancel()
     }
 
-    func cancel(from tabID: Tab.ID) {
+    package func cancel(from tabID: Tab.ID) {
         guard source?.id == tabID else { return }
         cancel()
     }
@@ -428,7 +438,6 @@ import WebKit
         web?.stopLoading()
     }
 
-    // internal, not private: `check()` drives the publish gate directly.
     func begin() -> Int { latest += 1; return latest }
 
     /// True when this reply belongs to a request that has since been superseded or cancelled.
@@ -619,7 +628,7 @@ import WebKit
     /// Runs once both gates are open: the pointer settled, and the DOM parsed. Whichever
     /// arrives second starts it.
     private func startSummary(id: Int) {
-        guard settled, domReady, summaryTask == nil, BrowserAI.ready(for: .summaries),
+        guard settled, domReady, summaryTask == nil, AIHooks.ready(.summaries),
               summaryTries < Previews.summaryTryLimit,
               !Previews.stale(request: id, latest: latest), let web else { return }
         summaryTries += 1
@@ -631,7 +640,7 @@ import WebKit
         // Reader's extraction, not innerText: it is the one piece of code in this app that
         // already knows how to find the article and leave the navigation behind, and a
         // summary of a nav bar is worse than no summary.
-        guard let e = await Reader.extract(from: web), latest == id else {
+        guard let e = await ReaderHooks.extract(web), latest == id else {
             edit(id) { $0.summarizing = false }
             if latest == id { summaryTask = nil }      // let didFinish have the retry
             return
@@ -640,11 +649,11 @@ import WebKit
             .trimmingCharacters(in: .whitespacesAndNewlines)
         // AppleAI.truncate cuts at a sentence end where it can, so the model is never handed
         // half a clause. See `summaryBudget` for why this is cut at all.
-        let text = AppleAI.truncate(whole, limit: Previews.summaryBudget)
+        let text = AIHooks.truncate(whole, Previews.summaryBudget)
 
         // Two sentences, not three: this is a hover card, and two is ~30% less generation.
         var fold = Fold()
-        for await element in BrowserAI.summarizeStream(text, sentences: 2, isPrivate: builtFor?.isPrivate ?? true) {
+        for await element in AIHooks.summarizeStream(text, 2, builtFor?.isPrivate ?? true) {
             guard latest == id else { return }        // pointer left; publish nothing more
             let carryOn = fold.take(element)
             edit(id) { $0.summary = fold.text }
@@ -683,14 +692,6 @@ import WebKit
         }
     }
 
-    static func fold(_ elements: [String]) -> Fold {
-        var f = Fold()
-        for e in elements {
-            if !f.take(e) { break }
-        }
-        return f
-    }
-
     // MARK: - Cache
 
     /// url → preview, capped and time-limited. ponytail: a dictionary and a counter. No LRU
@@ -702,13 +703,11 @@ import WebKit
     @MainActor struct Cache {
         private struct Entry {
             var preview: Preview
-            var at: Date
+            package var at: Date
             var seq: Int
         }
         private var entries: [String: Entry] = [:]
         private var seq = 0
-
-        var count: Int { entries.count }
 
         mutating func store(_ p: Preview, key: String, now: Date = .now) {
             seq += 1
@@ -735,7 +734,7 @@ import WebKit
 
     static let messageName = "vanepreview"
     /// Isolated so the page can neither post on the channel nor see the hover tracker.
-    static let world = WKContentWorld.world(name: "VanePreviewHover")
+    static let world = WKContentWorld.vane
 
     /// Automatic previews are limited to result/content links on Arc Max's supported
     /// discovery surfaces. Shift explicitly requests other destinations. Filters run
@@ -878,7 +877,7 @@ import WebKit
     /// The preview web view's own channel: the head, filtered down to the tags a card needs,
     /// posted the moment the DOM is parsed. `outerHTML` rather than the values themselves so
     /// attribute escaping is WebKit's problem and the Swift parser below has exactly one
-    /// input format — the same one `check()` feeds it.
+    /// input format.
     fileprivate static let metaMessageName = "vanepreviewmeta"
 
     private static let metadataWorld = WKContentWorld.world(name: "VanePreviewMetadata")
@@ -904,209 +903,59 @@ import WebKit
     // a real page's real head. The web's og tags are written by hand, by templates, and by
     // plugins, so the parser assumes nothing: any quoting, any attribute order, any casing.
 
-    struct Meta: Equatable, Sendable {
-        var title = ""
-        var description = ""
-        var image = ""
+    package struct Meta: Equatable, Sendable {
+        package var title = ""
+        package var description = ""
+        package var image = ""
+
+        package init(title: String = "", description: String = "", image: String = "") {
+            self.title = title; self.description = description; self.image = image
+        }
     }
 
     nonisolated static let maxMetadataBytes = 65_536
 
-    nonisolated static func acceptsMetadata(_ html: String) -> Bool {
+    package nonisolated static func acceptsMetadata(_ html: String) -> Bool {
         html.utf8.prefix(maxMetadataBytes + 1).count <= maxMetadataBytes
     }
 
-    nonisolated static func meta(from html: String) -> Meta {
-        guard acceptsMetadata(html), !Task.isCancelled else { return Meta() }
-        let s = Array(html)
-        var docTitle = ""
-        var og = Meta(), twitter = Meta()
-        var nameDescription = ""
-        var i = 0
-        while i < s.count {
-            guard s[i] == "<" else { i += 1; continue }
-            var j = i + 1
-            if j < s.count, s[j] == "/" { j += 1 }
-            var name = ""
-            while j < s.count, s[j].isLetter || s[j].isNumber { name.append(s[j]); j += 1 }
-            let tag = name.lowercased()
-
-            if tag == "script" || tag == "style" {
-                // A page's inline scripts are full of strings that look exactly like meta
-                // tags — GitHub's head ships 5KB of them. Skip the element's contents whole,
-                // and land *past* the closing tag: landing on it would re-enter this branch
-                // and swallow the rest of the head.
-                let (_, end) = attributes(s, from: j)
-                let close = find("</" + tag, in: s, from: end)
-                (_, i) = attributes(s, from: min(close + tag.count + 2, s.count))
-                continue
-            }
-            if tag == "title" {
-                let (_, end) = attributes(s, from: j)
-                var k = end, text = ""
-                while k < s.count, s[k] != "<" { text.append(s[k]); k += 1 }
-                if docTitle.isEmpty { docTitle = clean(text) }
-                i = k
-                continue
-            }
-            if tag == "meta" {
-                let (a, end) = attributes(s, from: j)
-                let key = (a["property"] ?? a["name"] ?? "")
-                    .trimmingCharacters(in: .whitespaces).lowercased()
-                let content = clean(a["content"] ?? "")
-                if !content.isEmpty {
-                    // Exact keys only: `og:image:alt` is a description of the picture, not a
-                    // picture, and matching it by prefix is how a card ends up showing the
-                    // word "Screenshot of the app" where the art should be.
-                    switch key {
-                    case "og:title":            if og.title.isEmpty { og.title = content }
-                    case "og:description":      if og.description.isEmpty { og.description = content }
-                    case "og:image", "og:image:url", "og:image:secure_url":
-                                                if og.image.isEmpty { og.image = content }
-                    case "twitter:title":       if twitter.title.isEmpty { twitter.title = content }
-                    case "twitter:description": if twitter.description.isEmpty { twitter.description = content }
-                    case "twitter:image":       if twitter.image.isEmpty { twitter.image = content }
-                    case "description":         if nameDescription.isEmpty { nameDescription = content }
-                    default: break
-                    }
-                }
-                i = end
-                continue
-            }
-            i = max(j, i + 1)
-        }
-        // og first, always. It is the line the publisher wrote to be quoted elsewhere, which
-        // is exactly what a preview card is; `<title>` is the line they wrote for a tab and
-        // is usually carrying a site name it does not need here.
-        func first(_ options: String...) -> String { options.first { !$0.isEmpty } ?? "" }
-        return Meta(title: first(og.title, twitter.title, docTitle),
-                    description: first(og.description, twitter.description, nameDescription),
-                    image: first(og.image, twitter.image))
-    }
-
-    /// Reads `name=value` pairs from `i` up to the tag's unquoted `>`. Handles double
-    /// quotes, single quotes and no quotes, tolerates a valueless attribute, and stops at
-    /// the end of the input rather than running off it — a truncated head is a normal thing
-    /// to be handed, not an error.
-    ///
-    /// Returns the attributes with lowercased names, and the index just past the `>`.
-    nonisolated static func attributes(_ s: [Character], from i: Int) -> ([String: String], Int) {
-        var attrs: [String: String] = [:]
-        var j = i
-        while j < s.count {
-            while j < s.count, s[j].isWhitespace { j += 1 }
-            guard j < s.count else { break }
-            if s[j] == ">" { j += 1; break }
-            if s[j] == "/" { j += 1; continue }
-
-            var name = ""
-            while j < s.count, !s[j].isWhitespace, s[j] != "=", s[j] != ">" {
-                name.append(s[j]); j += 1
-            }
-            var after = j
-            while after < s.count, s[after].isWhitespace { after += 1 }
-            guard after < s.count, s[after] == "=" else {
-                if !name.isEmpty { attrs[name.lowercased()] = "" }   // a bare attribute
-                continue
-            }
-            j = after + 1
-            while j < s.count, s[j].isWhitespace { j += 1 }
-            var value = ""
-            if j < s.count, s[j] == "\"" || s[j] == "'" {
-                let quote = s[j]
-                j += 1
-                while j < s.count, s[j] != quote { value.append(s[j]); j += 1 }
-                if j < s.count { j += 1 }
-            } else {
-                while j < s.count, !s[j].isWhitespace, s[j] != ">" { value.append(s[j]); j += 1 }
-            }
-            if !name.isEmpty { attrs[name.lowercased()] = value }
-        }
-        return (attrs, j)
-    }
-
-    /// Index of `needle` (case-insensitively) at or after `from`, or the end of the input.
-    private nonisolated static func find(_ needle: String, in s: [Character], from: Int) -> Int {
-        let n = Array(needle.lowercased())
-        guard !n.isEmpty, s.count >= n.count else { return s.count }
-        var i = max(0, from)
-        // Compare as Strings, not Characters: `Character.lowercased()` can return more than
-        // one character (İ), and `Character(_: String)` traps when handed those.
-        let lowered = n.map(String.init)
-        while i + n.count <= s.count {
-            var k = 0
-            while k < n.count, s[i + k].lowercased() == lowered[k] { k += 1 }
-            if k == n.count { return i }
-            i += 1
-        }
-        return s.count
-    }
-
-    /// Attribute values arrive escaped and often wrapped across source lines. A card wants
-    /// one tidy line of prose.
-    nonisolated static func clean(_ s: String) -> String {
-        var out = ""
-        var space = false
-        for ch in unescape(s) {
-            if ch.isWhitespace { space = !out.isEmpty; continue }
-            if space { out.append(" "); space = false }
-            out.append(ch)
-        }
-        return out
-    }
-
-    /// ponytail: the five named entities that actually turn up in an og:description, plus
-    /// numeric references. Not an entity table — `&hellip;` survives as `&hellip;`, which is
-    /// a cosmetic wart on a hover card and not worth 250 lines of HTML5 named references.
-    nonisolated static func unescape(_ s: String) -> String {
-        guard s.contains("&") else { return s }
-        var out = ""
-        var i = s.startIndex
-        while i < s.endIndex {
-            // Look at at most ten characters, even when no semicolon exists. Searching
-            // the entire suffix once per ampersand makes malformed input quadratic.
-            let end = s.index(i, offsetBy: 11, limitedBy: s.endIndex) ?? s.endIndex
-            guard s[i] == "&", let semi = s[i..<end].firstIndex(of: ";") else {
-                out.append(s[i]); i = s.index(after: i); continue
-            }
-            let body = String(s[s.index(after: i)..<semi])
-            let replacement: String?
-            switch body.lowercased() {
-            case "amp": replacement = "&"
-            case "lt": replacement = "<"
-            case "gt": replacement = ">"
-            case "quot": replacement = "\""
-            case "apos": replacement = "'"
-            case "nbsp": replacement = " "
-            default:
-                if body.hasPrefix("#") {
-                    let digits = body.dropFirst()
-                    let value = digits.hasPrefix("x") || digits.hasPrefix("X")
-                        ? UInt32(digits.dropFirst(), radix: 16)
-                        : UInt32(digits)
-                    replacement = value.flatMap { Unicode.Scalar($0).map { String(Character($0)) } }
-                } else {
-                    replacement = nil
-                }
-            }
-            guard let replacement else {
-                out.append(s[i]); i = s.index(after: i); continue
-            }
-            out += replacement
-            i = s.index(after: semi)
-        }
-        return out
-    }
+    /// The parser lives in VaneMedia (`PreviewMetadata`); this runs off the main actor.
+    nonisolated static func meta(from html: String) -> Meta { MediaHooks.previewMeta(html) }
 
     // MARK: - Bridge
     //
     // WKUserContentController retains its handlers and WKWebView's delegates are the same
     // object here, so this holds Previews weakly — the same reason WeakHandler exists.
 
+    /// A hover is not a visit: the page pointing here may be any site, so SameSite=Strict
+    /// cookies stay home, as they do for Chrome's prerendering from another site. Only cookies
+    /// the destination host itself would be sent go at all (RFC 6265 domain-match, not a
+    /// guessed registrable domain, so `evil.github.io` gets no `*.github.io` cookie): a
+    /// preview is never a credentialed request to a third site the user did not point at.
+    nonisolated static func speculative(_ cookies: [HTTPCookie], for destination: URL) -> [HTTPCookie] {
+        guard let host = destination.host()?.lowercased() else { return [] }
+        return cookies.filter { cookie in
+            guard cookie.sameSitePolicy != .sameSiteStrict else { return false }
+            var domain = cookie.domain.lowercased()
+            if domain.hasPrefix(".") { domain.removeFirst() }
+            return !domain.isEmpty && (host == domain || host.hasSuffix("." + domain))
+        }
+    }
+
     @MainActor private final class Bridge: NSObject, WKNavigationDelegate, WKUIDelegate,
                                            WKScriptMessageHandler {
         weak var owner: Previews?
         init(_ owner: Previews) { self.owner = owner }
+        // Nobody asked for a page they only pointed at to use the camera, mic or location.
+        #if compiler(>=6.4)
+        @available(macOS 27.0, *)
+        func webView(_ webView: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
+                     initiatedByFrame frame: WKFrameInfo,
+                     decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
+        #endif
+        func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                     initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                     decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
 
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
             guard m.frameInfo.isMainFrame, let native = m.body as? NSString,
@@ -1123,13 +972,14 @@ import WebKit
         func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!,
                      withError e: Error) { owner?.failed(w, navigation: n) }
 
-        /// A preview follows redirects and nothing else. No mailto:, no custom scheme
+        /// A preview follows GET loads and redirects and nothing else. No mailto:, no custom scheme
         /// handing the click to another app, no popup.
         func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction,
                      preferences: WKWebpagePreferences,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
             let policy = Previews.navigationPolicy(action.request.url, profileID: owner?.source?.profileID,
-                                                   preferences: preferences)
+                                                   preferences: preferences, method: action.request.httpMethod,
+                                                   type: action.navigationType)
             decisionHandler(policy, preferences)
         }
 
@@ -1158,223 +1008,5 @@ import WebKit
                      initiatedByFrame f: WKFrameInfo) async {}
         func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage m: String,
                      initiatedByFrame f: WKFrameInfo) async -> Bool { false }
-    }
-
-    // MARK: - Checks
-
-    /// Offline assertions. No network, no window server, no model — everything here is the
-    /// pure half: the head parser, the eligibility rules, the cache, the stream contract and
-    /// the publish gate.
-    static func check() -> [(String, Bool)] {
-        let u = { (s: String) in URL(string: s)! }
-
-        // A real head. Trimmed from https://github.com/apple/swift, kept exactly as served:
-        // og:image ahead of og:title, the og:image:* siblings that a prefix match would trip
-        // over, an inline <script>, an ampersand entity, and a <title> carrying a site name.
-        let real = """
-        <meta charset="utf-8">
-        <script type="application/json" data-target="react-app.embeddedData">\
-        {"og:description":"POISONED, this is inside a script tag"}</script>
-        <title>GitHub - swiftlang/swift: The Swift Programming Language &amp; more · GitHub</title>
-        <meta name="twitter:image" content="https://opengraph.githubassets.com/a3d0/swiftlang/swift" />
-        <meta name="twitter:site" content="@github" />
-        <meta name="twitter:card" content="summary_large_image" />
-        <meta name="twitter:title" content="GitHub - swiftlang/swift: The Swift Programming Language" />
-        <meta name="twitter:description" content="Contribute to swiftlang/swift development." />
-        <meta property="og:image" content="https://opengraph.githubassets.com/a3d0/swiftlang/swift" />
-        <meta property="og:image:alt" content="The Swift Programming Language. Contribute to swiftlang/swift." />
-        <meta property="og:image:width" content="1200" />
-        <meta property="og:image:height" content="600" />
-        <meta property="og:site_name" content="GitHub" />
-        <meta property="og:type" content="object" />
-        <meta property="og:title" content="GitHub - swiftlang/swift: The Swift Programming Language" />
-        <meta property="og:description" content="The Swift Programming Language &amp; friends.
-              Contribute to swiftlang/swift development by creating an account on GitHub." />
-        """
-        let hit = meta(from: real)
-
-        // The same page with the og block deleted — the common case on a personal site.
-        let bare = """
-        <meta charset="utf-8">
-        <title>  Notes on   suspending tabs \u{2014} vane  </title>
-        <meta name="description" content="A short note about WKWebView memory.">
-        """
-        let plain = meta(from: bare)
-
-        // Nothing at all.
-        let empty = meta(from: "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">")
-
-        // Malformed, all of it seen in the wild: single quotes, content before property,
-        // upper-case attribute names, an unquoted value, a meta with no content at all, and
-        // a tag that is never closed because the response was truncated mid-head.
-        let malformed = """
-        <meta property='og:title' content='Single quoted &#39;title&#39;'>
-        <META CONTENT="Reversed and shouty" PROPERTY="OG:DESCRIPTION">
-        <meta property="og:site_name">
-        <meta property=og:image content=https://e.test/a.png>
-        <meta name="twitter:title" content="should lose to og:title"
-        """
-        let odd = meta(from: malformed)
-
-        // A page whose og:description is declared but empty must fall through, not win.
-        let hollow = meta(from: """
-        <meta property="og:description" content="">
-        <meta name="twitter:description" content="the real one">
-        """)
-
-        // Eligibility.
-        let onPage = u("https://example.com/article")
-
-        // Cache.
-        var cache = Cache()
-        let t0 = Date(timeIntervalSince1970: 1_000_000)
-        func shot(_ s: String) -> Preview {
-            // A cache entry only ever holds a preview that has an image; NSImage() is enough
-            // to stand in for one here and needs no window server.
-            Preview(url: u(s), title: s, image: NSImage())
-        }
-        cache.store(shot("https://a.test/1"), key: "https://a.test/1", now: t0)
-        let readback = cache.lookup("https://a.test/1", now: t0.addingTimeInterval(1))
-        let live = cache.lookup("https://a.test/1", now: t0.addingTimeInterval(cacheTTL - 1)) != nil
-        let expired = cache.lookup("https://a.test/1", now: t0.addingTimeInterval(cacheTTL + 1)) == nil
-        // The expired lookup dropped it, so re-store before filling up.
-        var full = Cache()
-        for n in 0...cacheCap { full.store(shot("https://a.test/\(n)"), key: "k\(n)", now: t0) }
-        let capped = full.count == cacheCap
-        let evictedOldest = full.lookup("k0", now: t0) == nil
-        let keptNewest = full.lookup("k\(cacheCap)", now: t0) != nil
-        var repeated = Cache()
-        repeated.store(shot("https://a.test/x"), key: "k", now: t0)
-        repeated.store(shot("https://a.test/x"), key: "k", now: t0)
-
-        // The publish gate. A scratch instance, so `shared` is untouched.
-        let cancelled = Previews()
-        let cancelledID = cancelled.begin()
-        cancelled.cancel()
-        cancelled.publish(shot("https://a.test/z"), for: cancelledID)
-
-        let superseded = Previews()
-        let firstID = superseded.begin()
-        let secondID = superseded.begin()
-        superseded.publish(shot("https://a.test/first"), for: firstID)
-        let afterStale = superseded.current
-        superseded.publish(shot("https://a.test/second"), for: secondID)
-
-        let cleared = Previews()
-        let clearedID = cleared.begin()
-        cleared.publish(shot("https://a.test/y"), for: clearedID)
-        let wasShowing = cleared.current != nil
-        cleared.cancel()
-
-        return [
-            // --- metadata, real fixture
-            ("og:title beats the <title> tag",
-             hit.title == "GitHub - swiftlang/swift: The Swift Programming Language"),
-            ("og:description is picked up across a wrapped attribute value",
-             hit.description == "The Swift Programming Language & friends. Contribute to "
-                + "swiftlang/swift development by creating an account on GitHub."),
-            ("og:image is the image, not og:image:alt",
-             hit.image == "https://opengraph.githubassets.com/a3d0/swiftlang/swift"),
-            ("&amp; in an attribute value is decoded",
-             hit.description.contains("Language & friends")),
-            ("a meta tag written inside an inline <script> is not parsed",
-             !hit.description.contains("POISONED")),
-
-            // --- metadata, og absent
-            ("with no og tags the <title> is the title",
-             plain.title == "Notes on suspending tabs \u{2014} vane"),
-            ("whitespace in a title is collapsed and trimmed",
-             !plain.title.contains("  ") && !plain.title.hasPrefix(" ")),
-            ("name=description stands in for og:description",
-             plain.description == "A short note about WKWebView memory."),
-            ("no image is an empty string, not a placeholder", plain.image.isEmpty),
-            ("a head with nothing in it yields empty fields, not junk", empty == Meta()),
-
-            // --- metadata, malformed
-            ("single-quoted attributes parse", odd.title == "Single quoted 'title'"),
-            ("&#39; numeric entities decode", odd.title.contains("'title'")),
-            ("content before property parses, and the key is case-insensitive",
-             odd.description == "Reversed and shouty"),
-            ("an unquoted attribute value parses", odd.image == "https://e.test/a.png"),
-            ("a meta declaring a property with no content at all is skipped, and does not "
-             + "derail the tags after it", odd.image == "https://e.test/a.png"),
-            ("a tag left unterminated by a truncated response does not eat the earlier tags",
-             !odd.title.isEmpty && !odd.description.isEmpty),
-            ("an og tag declared empty loses to the twitter one that has content",
-             hollow.description == "the real one"),
-
-            // --- eligibility
-            ("an https link is previewable", eligible(u("https://b.test/x"), onPage: onPage, shift: true)),
-            ("an http link is previewable", eligible(u("http://b.test/x"), onPage: onPage, shift: true)),
-            ("javascript: is not", eligible(u("javascript:alert(1)"), onPage: onPage, shift: true) == false),
-            ("mailto: is not", eligible(u("mailto:ada@example.com"), onPage: onPage, shift: true) == false),
-            ("file: is not", eligible(u("file:///etc/hosts"), onPage: onPage, shift: true) == false),
-            ("data: is not",
-             eligible(u("data:text/html,<b>x</b>"), onPage: onPage, shift: true) == false),
-            ("a url with no host is not", eligible(u("https:///x"), onPage: onPage, shift: true) == false),
-            ("the page you are already on is not previewable",
-             eligible(onPage, onPage: onPage, shift: true) == false),
-            ("an anchor into the page you are on is not previewable",
-             eligible(u("https://example.com/article#part2"), onPage: onPage, shift: true) == false),
-            ("a different query on the same path is previewable",
-             eligible(u("https://example.com/article?page=2"), onPage: onPage, shift: true)),
-            ("with no current page everything http is previewable",
-             eligible(u("https://b.test/x"), onPage: nil, shift: true)),
-            ("without Shift an ordinary page previews nothing",
-             eligible(u("https://b.test/x"), onPage: onPage, shift: false) == false),
-            ("without Shift a search result on Google previews",
-             eligible(u("https://b.test/x"), onPage: u("https://www.google.com/search?q=a"), shift: false)),
-            ("without Shift Google's own navigation does not",
-             eligible(u("https://b.test/x"), onPage: u("https://www.google.com/maps"), shift: false) == false),
-            ("without Shift a same-site link on a discovery site does not",
-             eligible(u("https://news.ycombinator.com/item?id=1"), onPage: u("https://news.ycombinator.com/"),
-                      shift: false) == false),
-            ("without Shift an external Hacker News story previews",
-             eligible(u("https://b.test/x"), onPage: u("https://news.ycombinator.com/"), shift: false)),
-            ("without Shift an X link to X does not",
-             eligible(u("https://twitter.com/a"), onPage: u("https://x.com/home"), shift: false) == false),
-            ("without Shift and with no current page nothing previews",
-             eligible(u("https://b.test/x"), onPage: nil, shift: false) == false),
-
-            // --- cache
-            ("the cache key drops the fragment",
-             key(for: u("https://a.test/p#one")) == key(for: u("https://a.test/p#two"))),
-            ("the cache key keeps the query",
-             key(for: u("https://a.test/p?a=1")) != key(for: u("https://a.test/p?a=2"))),
-            ("a stored preview reads straight back", readback?.title == "https://a.test/1"),
-            ("an entry just inside the TTL is a hit", live),
-            ("an entry past the TTL is a miss", expired),
-            ("the cache never grows past its cap", capped),
-            ("eviction drops the oldest entry", evictedOldest),
-            ("eviction keeps the newest entry", keptNewest),
-            ("re-storing the same key does not grow the cache", repeated.count == 1),
-
-            // --- the stream contract
-            ("stream elements are cumulative: they replace, never append",
-             fold(["The", "The Swift", "The Swift Programming Language"]).text
-                == "The Swift Programming Language"),
-            ("a final empty element discards everything already shown",
-             fold(["The Swift", "The Swift Programming Language", ""]).text.isEmpty),
-            ("a discarded answer is marked as discarded",
-             fold(["something", ""]).discarded),
-            ("a completed answer is not marked discarded",
-             fold(["something", "something whole"]).discarded == false),
-            ("an empty stream means the model was never called",
-             fold([]).ran == false && fold([]).text.isEmpty),
-            ("a stream that yielded anything is marked as having run", fold(["a"]).ran),
-            ("an empty element stops the stream being read any further",
-             { var f = Fold(); return f.take("partial") && !f.take("") }()),
-            ("a stream that is only the empty element still counts as having run",
-             fold([""]).ran && fold([""]).text.isEmpty),
-
-            // --- the publish gate
-            ("a cancelled request publishes nothing", cancelled.current == nil),
-            ("a superseded request publishes nothing", afterStale == nil),
-            ("the live request does publish", superseded.current?.title == "https://a.test/second"),
-            ("a stale id is refused without cancelling anything",
-             stale(request: 1, latest: 2) && !stale(request: 2, latest: 2)),
-            ("cancel clears what was already on screen",
-             wasShowing && cleared.current == nil),
-        ]
     }
 }

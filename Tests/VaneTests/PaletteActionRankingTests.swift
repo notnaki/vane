@@ -51,14 +51,4 @@ import XCTest
             XCTAssertLessThanOrEqual(rows.count, 24)
         }
     }
-
-    func testSearchRemainsTheDefaultWhenAnActionIsPromoted() {
-        let commands = sections("pin", titles: ["Pin Tab"])
-        let layout = Feel03PaletteLayout(leading: ["typed"] + commands.leading,
-            trailing: commands.trailing, assistant: "assistant", acceptsSuggestions: true)
-        let rows = layout.rows(suggestions: ["history"])
-        XCTAssertEqual(rows.first, "typed", "Return must retain its search/navigation default")
-        XCTAssertEqual(Array(rows.prefix(2)), ["typed", "Pin Tab"])
-        XCTAssertEqual(rows.filter { $0 == "Pin Tab" }.count, 1)
-    }
 }

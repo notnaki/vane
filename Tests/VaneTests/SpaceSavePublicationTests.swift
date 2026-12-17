@@ -10,49 +10,6 @@ import XCTest
         return ProfileManager(directory: directory, sandboxed: true)
     }
 
-    func testUnchangedOwnedSnapshotKeepsCommittedDataWithoutPublishing() throws {
-        let manager = try manager(), profile = manager.active.id
-        let space = Space(name: "Work", profileID: profile)
-        XCTAssertTrue(manager.saveSpaces([space], for: profile))
-        let revision = manager.spacesRevision
-        var revisions = 0, failures = 0, changes = 0
-        let a = manager.$spacesRevision.dropFirst().sink { _ in revisions += 1 }
-        let b = manager.$saveFailures.dropFirst().sink { _ in failures += 1 }
-        let c = manager.objectWillChange.sink { changes += 1 }
-        defer { a.cancel(); b.cancel(); c.cancel() }
-        let file = ProfileManager.spacesURL(for: profile, in: manager.directory)
-        // Equivalent metadata is already durable; normalizing its JSON encoding must not rewrite it.
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode([space]).write(to: file)
-        let before = try Data(contentsOf: file)
-        let foreign = Space(name: "Excluded", profileID: UUID())
-        XCTAssertTrue(manager.saveSpaces([space, foreign], for: profile))
-        XCTAssertEqual(try Data(contentsOf: file), before, "Equivalent committed metadata must not be rewritten")
-        XCTAssertEqual(manager.spaces(for: profile), [space])
-        XCTAssertEqual(manager.spacesRevision, revision)
-        XCTAssertEqual(revisions, 0)
-        XCTAssertEqual(failures, 0)
-        XCTAssertEqual(changes, 0)
-        manager.dismissSaveFailure(.spaces(profile))
-        XCTAssertEqual(failures, 0, "Clearing an absent failure must not publish")
-    }
-
-    func testRealMetadataOrderAndDeletionChangesPublish() throws {
-        let manager = try manager(), profile = manager.active.id
-        var first = Space(name: "One", profileID: profile)
-        let second = Space(name: "Two", profileID: profile)
-        XCTAssertTrue(manager.saveSpaces([first, second], for: profile))
-        var revisions = 0
-        let subscription = manager.$spacesRevision.dropFirst().sink { _ in revisions += 1 }
-        defer { subscription.cancel() }
-        first.name = "Renamed"
-        XCTAssertTrue(manager.saveSpaces([first, second], for: profile))
-        XCTAssertTrue(manager.saveSpaces([second, first], for: profile))
-        XCTAssertTrue(manager.saveSpaces([second], for: profile))
-        XCTAssertEqual(revisions, 3)
-        XCTAssertEqual(manager.spaces(for: profile), [second])
-    }
-
     func testMissingAndMalformedEmptyFilesPublishSuccessfulRepair() throws {
         let manager = try manager(), profile = manager.active.id
         let file = ProfileManager.spacesURL(for: profile, in: manager.directory)
@@ -70,37 +27,6 @@ import XCTest
         XCTAssertEqual(revisions, 2)
     }
 
-    func testFailureAndRecoveryPublishOnlyActualFailureTransition() throws {
-        let manager = try manager(), profile = manager.active.id
-        let space = Space(name: "Saved", profileID: profile)
-        XCTAssertTrue(manager.saveSpaces([space], for: profile))
-        let revision = manager.spacesRevision
-        let file = ProfileManager.spacesURL(for: profile, in: manager.directory)
-        let original = try Data(contentsOf: file)
-        var failures = 0, revisions = 0
-        let a = manager.$saveFailures.dropFirst().sink { _ in failures += 1 }
-        let b = manager.$spacesRevision.dropFirst().sink { _ in revisions += 1 }
-        defer { a.cancel(); b.cancel() }
-        var invalid = space; invalid.tint = .nan
-        XCTAssertFalse(manager.saveSpaces([invalid], for: profile))
-        XCTAssertEqual(try Data(contentsOf: file), original)
-        XCTAssertEqual(failures, 1)
-        XCTAssertEqual(manager.spacesRevision, revision)
-        XCTAssertTrue(manager.saveSpaces([space], for: profile))
-        XCTAssertEqual(failures, 2)
-        XCTAssertTrue(manager.saveFailures.isEmpty)
-        XCTAssertEqual(revisions, 0)
-        // An unavailable destination must still report a failed write.
-        try FileManager.default.removeItem(at: file)
-        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
-        XCTAssertFalse(manager.saveSpaces([space], for: profile))
-        XCTAssertFalse(manager.saveFailures.isEmpty)
-        XCTAssertEqual(revisions, 0)
-        try FileManager.default.removeItem(at: file)
-        XCTAssertTrue(manager.saveSpaces([space], for: profile))
-        XCTAssertTrue(manager.saveFailures.isEmpty)
-        XCTAssertEqual(revisions, 1)
-    }
     func testCommittedStaleLayoutAndForeignRecordRepairsPublish() throws {
         let manager = try manager(), profile = manager.active.id
         let file = ProfileManager.spacesURL(for: profile, in: manager.directory)

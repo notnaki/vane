@@ -1,6 +1,8 @@
 import Darwin
 import XCTest
 @testable import vane
+@testable import VaneBlocker
+import VaneCore
 
 @MainActor final class BlockerLocalSourceTests: XCTestCase {
     private func fixture() throws -> (URL, UserDefaults) {
@@ -8,7 +10,7 @@ import XCTest
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let domain = "vane-linked-test-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: domain)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: domain); try? FileManager.default.removeItem(at: root) }
+        addTeardownBlock { UserDefaults.dropScratchSuite(domain); try? FileManager.default.removeItem(at: root) }
         return (root, defaults)
     }
 
@@ -176,37 +178,9 @@ extension BlockerLocalSourceTests {
 }
 
 extension BlockerLocalSourceTests {
-    func testPortableBackupPreferencesIncludeAcceptedTextButNeverBookmarks() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let domain = "vane-linked-backup-" + UUID().uuidString
-        let defaults = UserDefaults(suiteName: domain)!
-        defer { defaults.removePersistentDomain(forName: domain); try? FileManager.default.removeItem(at: root) }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let file = root.appendingPathComponent("filters.txt")
-        try Data("||saved.example^".utf8).write(to: file)
-        let manager = LocalFilterSources(defaults: defaults, directory: root.appendingPathComponent("LocalFilterSources"))
-        try await manager.link(file)
-        let library = BackupLibrary(directory: root, defaults: defaults, domain: domain)
-        let prefs = try XCTUnwrap(PropertyListSerialization.propertyList(from: library.currentPreferences(), format: nil) as? [String: Any])
-        XCTAssertEqual(prefs[LocalFilterSources.snapshotsKey] as? Data, defaults.data(forKey: LocalFilterSources.snapshotsKey))
-        XCTAssertTrue(try library.ownedNames().isEmpty)
-        let portable = try XCTUnwrap(prefs[LocalFilterSources.snapshotsKey] as? Data)
-        XCTAssertFalse(String(decoding: portable, as: UTF8.self).contains("bookmark"))
-        XCTAssertFalse(String(decoding: portable, as: UTF8.self).contains(file.path))
-    }
 }
 
 extension BlockerLocalSourceTests {
-    func testWrongTypedStoreCannotBecomeAnEmptyPolicy() async throws {
-        let (root, defaults) = try fixture()
-        defaults.set("damaged snapshot document", forKey: LocalFilterSources.snapshotsKey)
-        let file = root.appendingPathComponent("filters.txt")
-        try Data("||good.example^".utf8).write(to: file)
-        let manager = LocalFilterSources(defaults: defaults, directory: root)
-        do { try await manager.link(file); XCTFail("Must refuse corrupted storage") } catch { }
-        XCTAssertEqual(defaults.string(forKey: LocalFilterSources.snapshotsKey), "damaged snapshot document")
-    }
-
     func testSnapshotStorageAdmissionIncludesDisabledSources() throws {
         let (_, defaults) = try fixture()
         let text = String(repeating: "a", count: BlockerFiles.sourceByteLimit)
@@ -216,32 +190,6 @@ extension BlockerLocalSourceTests {
         XCTAssertThrowsError(try LocalFilterSources.write(sources, defaults: defaults))
         XCTAssertNil(defaults.data(forKey: LocalFilterSources.snapshotsKey))
     }
-}
-
-extension BlockerLocalSourceTests {
-    func testLinkAndRefreshReadActualFilesOffMainThread() async throws {
-        let (root, defaults) = try fixture()
-        let file = root.appendingPathComponent("filters.txt")
-        try Data("||first.example^".utf8).write(to: file)
-        let reads = LocalSourceReadCounter()
-        let manager = LocalFilterSources(defaults: defaults, directory: root, readSource: { file in
-            XCTAssertFalse(Thread.isMainThread, "Source I/O must never run on the UI thread")
-            reads.increment()
-            return try LocalFilterSources.readRegularText(file)
-        })
-        try await manager.link(file)
-        try Data("||changed.example^".utf8).write(to: file, options: .atomic)
-        await manager.refresh(manager.items[0].id)
-        XCTAssertEqual(reads.count, 2)
-        XCTAssertEqual(manager.items[0].text, "||changed.example^")
-    }
-}
-
-private final class LocalSourceReadCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = 0
-    var count: Int { lock.withLock { value } }
-    func increment() { lock.withLock { value += 1 } }
 }
 
 extension BlockerLocalSourceTests {

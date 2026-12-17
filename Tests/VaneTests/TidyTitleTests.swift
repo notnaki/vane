@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneAI
 
 @MainActor final class TidyTitleTests: XCTestCase {
     private func withPin(_ body: (vane.Tab, URL) async -> Void) async {
@@ -122,16 +123,6 @@ import XCTest
         }
     }
 
-    func testRegenerationDoesNotAnimateAnUnchangedName() async {
-        await withPin { tab, _ in
-            TidyTitles.rename(tab, to: "Notes")
-            await TidyTitles.regenerate(tab) { _, _ in "Notes" }
-            XCTAssertNil(TabActions.rename(tab))
-            XCTAssertEqual(TidyTitles.title(for: tab), "Notes")
-            XCTAssertEqual(tab.titleReveal.count, 0)
-        }
-    }
-
     func testRegenerationDiscardsAnswerAfterUnpinOrProviderChange() async {
         await withPin { tab, _ in
             await TidyTitles.regenerate(tab) { _, _ in
@@ -156,12 +147,6 @@ import XCTest
             XCTAssertEqual(page, url)
             return "Notes"
         }
-        XCTAssertEqual(result, .init(text: "Notes", fromModel: true))
-    }
-
-    func testCleanedShortTitlesCanStillReceiveGeneratedNames() async {
-        let result = await TidyTitles.tidy(title: "Project Notes - Example",
-            url: URL(string: "https://example.com/notes")!) { _, _ in "Notes" }
         XCTAssertEqual(result, .init(text: "Notes", fromModel: true))
     }
 

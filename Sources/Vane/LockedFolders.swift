@@ -3,12 +3,12 @@ import LocalAuthentication
 
 /// Unlock grants are scoped to a profile and folder, live only in memory, and are shared
 /// by all windows. Locking invalidates outstanding authentication replies as well.
-@MainActor final class FolderAuthentication {
-    struct Key: Hashable { let profile: UUID; let folder: UUID }
-    typealias Reply = @MainActor (Bool) -> Void
-    typealias Authenticator = @MainActor (String, @escaping Reply) -> LAContext?
+@MainActor package final class FolderAuthentication {
+    package struct Key: Hashable { let profile: UUID; let folder: UUID }
+    package typealias Reply = @MainActor (Bool) -> Void
+    package typealias Authenticator = @MainActor (String, @escaping Reply) -> LAContext?
 
-    static let shared = FolderAuthentication(observingSession: true)
+    package static let shared = FolderAuthentication(observingSession: true)
     private var unlocked: Set<Key> = []
     private struct Pending {
         let token: UUID
@@ -21,7 +21,7 @@ import LocalAuthentication
     var inlineAvailable: @MainActor () -> Bool = {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
     }
-    var systemAuthenticator: Authenticator = FolderAuthentication.systemAuthentication
+    package var systemAuthenticator: Authenticator = FolderAuthentication.systemAuthentication
     private var observers: [NSObjectProtocol] = []
 
     init(observingSession: Bool = false,
@@ -41,7 +41,7 @@ import LocalAuthentication
         }
     }
 
-    static func systemAuthentication(_ reason: String, _ reply: @escaping Reply) -> LAContext? {
+    package static func systemAuthentication(_ reason: String, _ reply: @escaping Reply) -> LAContext? {
         let context = LAContext()
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
             reply(false)
@@ -53,11 +53,11 @@ import LocalAuthentication
         return context
     }
 
-    func grants(for profile: UUID) -> Set<UUID> {
+    package func grants(for profile: UUID) -> Set<UUID> {
         Set(unlocked.filter { $0.profile == profile }.map(\.folder))
     }
 
-    func unlock(_ folder: UUID, profile: UUID, reason: String,
+    package func unlock(_ folder: UUID, profile: UUID, reason: String,
                 using override: Authenticator? = nil, then reply: @escaping Reply) {
         let key = Key(profile: profile, folder: folder)
         if unlocked.contains(key) { reply(true); return }
@@ -74,7 +74,7 @@ import LocalAuthentication
         if pending[key]?.token == token { pending[key]?.context = context }
     }
 
-    func lock(_ folder: UUID, profile: UUID) {
+    package func lock(_ folder: UUID, profile: UUID) {
         let key = Key(profile: profile, folder: folder)
         unlocked.remove(key)
         let request = pending.removeValue(forKey: key)
@@ -107,7 +107,7 @@ import LocalAuthentication
 extension Pins {
     /// Outer protections must be satisfied before inner protections, including the row
     /// itself when it is a folder. A collapsed ordinary folder never blocks tab selection.
-    func lockedFolders(for row: String, unlocked: Set<UUID>) -> [Folder] {
+    package func lockedFolders(for row: String, unlocked: Set<UUID>) -> [Folder] {
         // Legacy disk readers address rows by URL and can act on every duplicate.
         // Any protected occurrence must therefore block that URL-addressed action.
         let path = entries.indices.filter { entries[$0].id == row }.flatMap { index in
@@ -121,8 +121,7 @@ extension Pins {
 }
 
 /// A sidebar unlock request is presented inside the page card, never in a Vane popup.
-@MainActor final class FolderUnlockRequest {
-    let id = UUID()
+@MainActor package final class FolderUnlockRequest {
     let target: UUID
     var replies: [FolderAuthentication.Reply]
     init(target: UUID, reply: @escaping FolderAuthentication.Reply) {
@@ -132,7 +131,7 @@ extension Pins {
 }
 
 extension TabStore {
-    var usesInlineFolderUnlock: Bool {
+    package var usesInlineFolderUnlock: Bool {
         Prefs.folderUnlockMethod == .touchID && folderAuthentication.inlineAvailable()
     }
 
@@ -145,7 +144,7 @@ extension TabStore {
         return lockedPageFolder
     }
 
-    func cancelFolderUnlock() {
+    package func cancelFolderUnlock() {
         guard let request = folderUnlockRequest else { return }
         folderUnlockRequest = nil
         for folder in lockedFolders(for: request.target.uuidString) {
@@ -154,7 +153,7 @@ extension TabStore {
         request.replies.forEach { $0(false) }
     }
 
-    func runFolderUnlock(using authenticate: @escaping FolderAuthentication.Authenticator,
+    package func runFolderUnlock(using authenticate: @escaping FolderAuthentication.Authenticator,
                          then done: @escaping FolderAuthentication.Reply) {
         guard let request = folderUnlockRequest else { done(false); return }
         unlockFolder(request.target, using: authenticate) { [weak self] success in
@@ -167,7 +166,7 @@ extension TabStore {
         }
     }
 
-    var unlockedFolders: Set<UUID> { folderAuthentication.grants(for: profileID) }
+    package var unlockedFolders: Set<UUID> { folderAuthentication.grants(for: profileID) }
 
     func lockedFolders(for row: String) -> [Folder] {
         for shape in [pins, todayShape] where shape.index(of: row) != nil {
@@ -186,8 +185,11 @@ extension TabStore {
         return folderAccessIndex.resolve(in: shapes, unlocked: unlockedFolders)
     }
 
+    /// Whether any row here is behind a lock right now. Cheap: the index is cached.
+    var hasLockedRows: Bool { let access = folderAccess; return !access.blockedIDs.isEmpty || !access.canRejectUnblockedRows }
+
     func isFolderLocked(_ id: UUID) -> Bool { isTabLocked(id) }
-    func isTabLocked(_ id: UUID) -> Bool {
+    package func isTabLocked(_ id: UUID) -> Bool {
         let access = folderAccess
         if access.canRejectUnblockedRows, !access.blockedIDs.contains(id) { return false }
         // Keep the existing ancestor/reason semantics for malformed duplicate folder
@@ -195,7 +197,19 @@ extension TabStore {
         return !lockedFolders(for: id.uuidString).isEmpty
     }
 
-    var accessibleTabs: [Tab] {
+    /// A tab to select next, unless it sits behind a lock: selection never hands over to a
+    /// lock screen when there is somewhere else to go.
+    func unlocked(_ id: Tab.ID?) -> Tab.ID? { id.flatMap { isTabLocked($0) ? nil : $0 } }
+
+    /// Folders a menu may name: a locked folder's own row is in the sidebar, but what is
+    /// inside it is not, so a folder under a locked one stays out of Move to Folder.
+    func menuFolders(in shape: Pins) -> [Folder] {
+        shape.entries.compactMap(\.folder).filter { folder in
+            !shape.lockedFolders(for: folder.id.uuidString, unlocked: unlockedFolders).contains { $0.id != folder.id }
+        }
+    }
+
+    package var accessibleTabs: [Tab] {
         let blocked = folderAccess.blockedIDs
         guard !blocked.isEmpty else { return tabs }
         return tabs.filter { !blocked.contains($0.id) }
@@ -208,7 +222,7 @@ extension TabStore {
     }
 
     /// Called before a locked page can wake or acquire a live presentation.
-    func unlockFolder(_ id: UUID, then done: @escaping FolderAuthentication.Reply = { _ in }) {
+    package func unlockFolder(_ id: UUID, then done: @escaping FolderAuthentication.Reply = { _ in }) {
         unlockFolder(id, using: nil, then: done)
     }
 
@@ -283,14 +297,25 @@ extension TabStore {
         }
     }
 
-    func captureLockedFolderBackdrop() {
+    package func captureLockedFolderBackdrop() {
         if lockedPageFolder != nil, lockedFolderBackdrop == nil,
            let tab = tabs.first(where: { $0.id == current }) {
             lockedFolderBackdrop = LockedFolderBackdrop.capture(tab)
         }
     }
 
-    func enforceFolderLocks() {
+    /// Every tab change syncs, and the full pass republishes the whole store four or five
+    /// times even when nothing is locked: about 200 chrome redraws and window layouts per
+    /// tab opened. With no locked row and no backdrop up, only the cheap upkeep remains.
+    func enforceFolderLocksAfterSync() {
+        guard !hasLockedRows, lockedFolderBackdrop == nil else { return enforceFolderLocks() }
+        var kept = selection
+        kept.keep(tabs.map(\.id))
+        if kept != selection { selection = kept }
+        extensions.sync()
+    }
+
+    package func enforceFolderLocks() {
         sidebarPreviewInvalidated.send()
         objectWillChange.send()
         selection.keep(accessibleTabs.map(\.id))
@@ -308,6 +333,13 @@ extension TabStore {
            blocked.contains(where: { $0.id == peek.source }) { Peek.close(animated: false) }
         if !blocked.isEmpty, let window { MinimizedWindowIcon.protect(window) }
         for tab in blocked { tab.suspendForFolderLock() }
+        if !blocked.isEmpty {
+            // A sign-in or compose page a locked tab opened goes with it: windows and tabs.
+            let roots = Set(blocked.map(\.id))
+            let popups = everyTab.filter { $0.popupRoot.map(roots.contains) == true && !roots.contains($0.id) && !$0.stays }
+            WebsitePopupWindow.close(openedBy: roots.union(popups.map(\.id)))
+            for tab in popups { closedByScript(tab.id) }
+        }
         extensions.sync()
         if lockedPageFolder == nil, let current { self.current = current }
         SharedTabs.refreshPresentation()

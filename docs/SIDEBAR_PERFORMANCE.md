@@ -71,33 +71,6 @@ top cutoff was captured during a fade while the ghost cutoff was static. All
 divider scanline. The test now disables animations for its static geometry
 comparison; production motion and the dedicated motion-policy tests are intact.
 
-## Reproduction
-
-Run on an otherwise idle, logged-in macOS desktop:
-
-```sh
-python3 scripts/profile-sidebar-presentation.py --output /tmp/sidebar-evidence
-```
-
-The runner builds the opt-in test fixture as a signed native diagnostic app.
-It retains build logs, metrics, process identity and a contamination record in
-the new output directory, removes scratch data/preferences, and waits for the
-owned process to exit. It supports Xcode's SwiftPM build backend. A stale shared
-lock causes a bounded failure; inspect its owner before removing it.
-
-For manual scrolling, tab actions, keyboard focus, drag/drop, real-pointer hover
-and Space-switch checks with a populated neighbouring stash:
-
-```sh
-python3 scripts/profile-sidebar-presentation.py --output /tmp/sidebar-interactive --interactive 300
-```
-
-Interactive mode lasts four minutes and permits reduced-motion policies. Use
-`20` for the small fixture. Reuse a previously built diagnostic with
-`--app '/path/to/Vane Sidebar Profile.app'`; this is not a production Vane app.
-Timing mode requires system Reduce Motion and Battery Saver to be off; policy
-behavior is checked separately. Ctrl-C stops only the runner's owned child.
-
 ## Results and limits
 
 The matched visible runs both exited successfully without competing workloads or

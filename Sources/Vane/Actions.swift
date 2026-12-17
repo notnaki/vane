@@ -9,8 +9,8 @@ import AppKit
 /// the key monitor. So the bar, the menu and the keystroke can never disagree about what
 /// "Reload Page" does, and rebinding a key in Settings ▸ Shortcuts changes what the row
 /// prints without this file knowing anything about keys.
-struct PaletteCommand: Identifiable {
-    let id: String
+package struct PaletteCommand: Identifiable {
+    package let id: String
     let icon: String
     let title: String
     /// The registry entry this row runs, when it is one. Kept rather than folded into `run`
@@ -46,7 +46,7 @@ struct PaletteCommand: Identifiable {
     ///
     /// ponytail: the registry is a dictionary, so a `Command` no menu item registers would
     /// be a row that does nothing. Every command named in `all(for:)` is an `item(.x)` in
-    /// Menu.swift today and `check()` enumerates them, but nothing links the two at compile
+    /// Menu.swift today, but nothing links the two at compile
     /// time. Ceiling reached the day a menu item is deleted without its row; the fix is
     /// `Command` carrying its own closure, which is a Menu.swift change, not this file's.
     init(_ command: Command, icon: String, title: String? = nil) {
@@ -72,8 +72,7 @@ extension PaletteCommand {
     ///
     /// The order here is only a tie-break: `Palette.rank` decides everything, and nothing is
     /// listed at all until a letter is typed.
-    @MainActor static func all(for store: TabStore, strip: [Space]? = nil,
-                               ownSpaces: [Space]? = nil) -> [PaletteCommand] {
+    @MainActor static func all(for store: TabStore, strip: [Space]? = nil) -> [PaletteCommand] {
         // Read once: every read scans the window's tabs, and this runs on each keystroke.
         let active = store.active
         var out: [PaletteCommand] = [
@@ -87,7 +86,7 @@ extension PaletteCommand {
         // window has to stay private, and a menu item has no window to ask. In an ordinary
         // window `store.isPrivate` is false and this is the menu item's own closure.
         out.insert(PaletteCommand(.newLittleArc, icon: "rectangle.on.rectangle") {
-            LittleArc.open(nil, isPrivate: store.isPrivate)
+            LittleArc.open(nil, isPrivate: store.isPrivate, profileID: store.profileID)
         }, at: 1)
 
         // The page in front of you. Everything here needs somewhere to act, and a window
@@ -101,9 +100,11 @@ extension PaletteCommand {
                 PaletteCommand(.reload, icon: "arrow.clockwise"),
                 PaletteCommand(.hardReload, icon: "arrow.clockwise.circle"),
                 PaletteCommand(.find, icon: "magnifyingglass", title: "Find in Page"),
-                PaletteCommand("Ask on Page", icon: "sparkles") { store.openAsk() },
                 PaletteCommand(.closeTab, icon: "archivebox"),
             ]
+            if AIHooks.askOnPage() {
+                out.append(PaletteCommand("Ask on Page", icon: "sparkles") { store.openAsk() })
+            }
             if PageCapture.available(tab) {
                 out.append(PaletteCommand(.capturePage, icon: "camera.viewfinder"))
                 out.append(PaletteCommand(.captureFullPage, icon: "rectangle.expand.vertical"))
@@ -129,6 +130,7 @@ extension PaletteCommand {
                 // document. Restore this the day Print goes through
                 // `WKWebView.printOperation(with:)`, which is Menu.swift's fix to make.
                 PaletteCommand(.savePageAs, icon: "square.and.arrow.down"),
+                PaletteCommand(.addToDock, icon: "dock.rectangle"),
                 PaletteCommand("Rename Tab", icon: "pencil") { TabActions.renameTab(tab) },
                 PaletteCommand("Duplicate Tab", icon: "plus.square.on.square") {
                     TabActions.duplicate(tab, in: store)
@@ -153,7 +155,7 @@ extension PaletteCommand {
             ]
             if EaselWindow.canCapture(in: store) {
                 out.append(PaletteCommand(.captureToEasel, icon: "camera") {
-                    EaselWindow.capture(in: store)
+                    EaselHooks.captureToEasel(store)
                 })
             }
         }
@@ -241,7 +243,8 @@ extension PaletteCommand {
             // Arc's "Move to Space ▸" is a submenu, and a search bar has no submenus — so it
             // is one row per Space, which is also the row typing the Space's name lands on.
             if let tab = active, TabAddress.restorable(tab.currentURL) {
-                for space in (ownSpaces ?? store.spaces) where space.id != store.currentSpaceID {
+                for space in (strip ?? store.strip)
+                    where space.id != store.currentSpaceID && Spaces.accepts(space, tab, from: store) {
                     out.append(PaletteCommand("Move Tab to \(space.name)",
                                               icon: space.icon ?? "square.on.square",
                                               id: "moveToSpace:" + space.id.uuidString) {
@@ -297,70 +300,23 @@ extension PaletteCommand {
 
 /// ⇧⌘C copies the url; this copies the link the way it would be pasted into a document.
 /// The tab's *shown* title, so a renamed tab pastes under the name you gave it.
+/// The page picks its title, so it can't close the link text early or add lines of its own.
+nonisolated func markdownLink(title: String, url: URL) -> String {
+    var text = ""
+    for c in title.unicodeScalars {
+        if c.properties.generalCategory == .control || CharacterSet.newlines.contains(c) { text += " "; continue }
+        if "\\[]<`".unicodeScalars.contains(c) { text += "\\" }
+        text.unicodeScalars.append(c)
+    }
+    let link = url.absoluteString
+    return "[\(text)](\(link.contains { "() ".contains($0) } ? "<\(link)>" : link))"
+}
+
 @MainActor private func copyAsMarkdown(_ tab: Tab) {
     guard let url = tab.currentURL else { return }
     let title = TidyTitles.title(for: tab)
     NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString("[\(title)](\(url.absoluteString))", forType: .string)
+    NSPasteboard.general.setString(markdownLink(title: title, url: url), forType: .string)
     axAnnounce("Markdown link copied.")
     Toasts.show("Copied Markdown link")
-}
-
-// MARK: - check
-
-extension PaletteCommand {
-    /// Every `Command` the catalogue can hand a row. Kept as a list so the checks below can
-    /// walk it without a window: `all(for:)` needs a real `TabStore`, which needs WebKit.
-    ///
-    /// This is the list Menu.swift must keep registering. It is written down rather than
-    /// derived because there is nothing to derive it from — see the ceiling on `init`.
-    static let registered: [Command] = [
-        .newEasel, .showEasels, .captureToEasel,
-        .newTab, .newLittleArc, .reopenClosedTab, .newWindow, .newPrivateWindow,
-        .copyPageURL, .reload, .hardReload, .find, .closeTab, .back, .forward,
-        .showReader, .translatePage, .pictureInPicture, .muteTab, .pauseAllMedia, .zoomIn, .zoomOut, .actualSize,
-        .sharePage, .savePageAs, .capturePage, .captureFullPage, .showWebInspector,
-        .toggleSidebar, .toggleToolbar, .toggleTabStrip, .toggleTabStripFocus, .pinTab, .favouriteTab, .addSplit, .removeSplit, .nextPane,
-        .tidyTabs, .clearTabs, .newSpace, .nextSpace, .previousSpace,
-        .showLibrary, .viewArchive, .viewHistory, .showDownloads,
-        .settings, .keyboardShortcutsHelp, .vaneHelp,
-    ]
-
-    static func check() -> [(String, Bool)] {
-        let titles = registered.map(\.title)
-        // `defaultBinding`, never `Keybindings.binding(for:)`: this runs in the `--pure`
-        // set, and reading the store would read — and its migration could *write* — the
-        // preferences of whoever is running the release gate. Somebody with New Tab
-        // rebound would fail a check about the shipped catalogue. What is asserted here is
-        // the shipped default and the rule `shortcut` applies to it: an assigned binding
-        // prints, an unassigned one prints nothing at all.
-        func shipped(_ command: Command) -> String {
-            command.defaultBinding.isAssigned ? command.defaultBinding.display : ""
-        }
-        let shortcuts = registered.map(shipped)
-        return [
-            ("the catalogue is Arc's dozens, not a handful", registered.count >= 35),
-            ("no action is listed twice", Set(registered).count == registered.count),
-            ("every action has a title", titles.allSatisfy { !$0.isEmpty }),
-            // The whole point of going through the registry: the row prints the key the
-            // menu item wears, so rebinding one moves both.
-            ("an action prints the shortcut its menu item wears", shipped(.newTab) == "⌘T"),
-            // Arc leaves that side of the row blank rather than writing out a placeholder,
-            // and plenty of these ship unbound — Favourite Tab among them.
-            ("an unbound action prints nothing, not `---`",
-             shipped(.favouriteTab).isEmpty && !shortcuts.contains("---")),
-            ("…but most of the catalogue does carry a key",
-             shortcuts.filter { !$0.isEmpty }.count > registered.count / 2),
-
-            // The catalogue is searched, so the obvious word has to find the obvious row.
-            ("typing a verb finds its action",
-             Palette.rank("reload", titles, key: { $0 }).first == "Reload Page"),
-            ("…and an abbreviation does too",
-             Palette.rank("pip", titles, key: { $0 }).first == "Picture in Picture"),
-            ("…and a word from the middle of the title",
-             Palette.rank("inspector", titles, key: { $0 }).first == "Show Web Inspector"),
-            ("one character is enough to match, the way Arc's bar is",
-             !Palette.rank("z", titles, key: { $0 }).isEmpty),
-        ]
-    }
 }

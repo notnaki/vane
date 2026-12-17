@@ -62,7 +62,7 @@ import XCTest
             .init(row: .tab(tabs[1].id.uuidString)), .init(row: .folder(folder)),
             .init(row: .tab(tabs[2].id.uuidString), parent: folder.id)])
         let state = Stash(tabs: tabs, pins: Pins(), todayShape: shape,
-            splits: [try XCTUnwrap(Split(tabs: tabs.map(\.id)))], current: tabs[0].id, fingerprint: "")
+            splits: [try XCTUnwrap(Split(tabs: tabs.map(\.id)))], current: tabs[0].id, fingerprint: nil)
         let preview = SpacePreviewList(space: Space(name: "Preview", profileID: profile), liveTabs: tabs, state: state)
         XCTAssertEqual(preview.rows.today.count, 3, "Two public rows and the locked folder; no protected pane strip")
     }

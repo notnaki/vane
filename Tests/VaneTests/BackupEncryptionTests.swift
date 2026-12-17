@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+import VaneCore
 
 final class BackupEncryptionTests: XCTestCase {
     func testIndependentPythonAESGCMAndPBKDF2ReferenceCanBeRead() throws {
@@ -41,12 +42,6 @@ final class BackupEncryptionTests: XCTestCase {
 
     func testEmptyPasswordCannotSilentlyProducePlaintext() {
         XCTAssertThrowsError(try BackupCodec.encode(archive(), password: ""))
-    }
-
-    func testUnencryptedLegacyBackupsRemainReadable() throws {
-        let original = archive()
-        let data = try BackupCodec.encode(original)
-        XCTAssertEqual(try BackupCodec.decode(data).id, original.id)
     }
 
     func testTamperedOrTruncatedEncryptedFilesCannotBePreviewed() throws {

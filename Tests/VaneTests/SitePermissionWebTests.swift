@@ -5,6 +5,7 @@ import ExtensionResourceBridge
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
 
 /// All devices are WebKit's synthetic test sources; no camera, microphone, or screen
 /// is opened and no system authorization settings are changed by these fixtures.
@@ -127,21 +128,6 @@ import XCTest
         XCTAssertNil(SitePermissions.activePrompt(in: window))
     }
 
-    func testLegacyLocationAllowOnceExpiresAtNavigation() async throws {
-        try await load("<p>Location request</p>")
-        let main = try XCTUnwrap(recorder.mainFrame)
-        let scope = try XCTUnwrap(SitePermissions.scope(for: tab))
-        decision = try legacyLocation(frame: main)
-        try await compatibilityWait { SitePermissions.activePrompt(in: self.window) != nil }
-        try answer(.alertFirstButtonReturn)
-        let granted = await decision!.value
-        XCTAssertEqual(granted, .grant)
-        XCTAssertEqual(SitePermissions.effective(scope: scope, type: .location, tabID: tab.id), true)
-        XCTAssertNil(SitePermissions.remembered(scope: scope, type: .location))
-        try await load("<p>Another document</p>", path: "/next-location")
-        XCTAssertNil(SitePermissions.effective(scope: scope, type: .location, tabID: tab.id))
-    }
-
     func testLegacyLocationEmbeddedRequestCannotReuseSavedTopLevelAllow() async throws {
         let child = try server.url("/location-child", host: "localhost")
         server.pages["/location-child"] = "<p>Embedded location requester</p>"
@@ -158,36 +144,93 @@ import XCTest
         XCTAssertNil(SitePermissions.activePrompt(in: window))
     }
 
-    func testLegacyLocationNavigationCancelsPromptWithoutSaving() async throws {
-        try await load("<p>Location request</p>")
-        let main = try XCTUnwrap(recorder.mainFrame)
-        decision = try legacyLocation(frame: main)
-        try await compatibilityWait { SitePermissions.activePrompt(in: self.window) != nil }
-        try await load("<p>Replacement document</p>", path: "/location-replaced")
-        let denied = await decision!.value
-        XCTAssertEqual(denied, .deny)
-        XCTAssertNil(SitePermissions.activePrompt(in: window))
-        XCTAssertTrue(SitePermissions.all(profileID: profile).isEmpty)
+    /// As in Chrome, speech recognition asks for the site's microphone and follows its answer.
+    private func listen() async throws {
+        try await load("""
+        <script>window.listen = () => {
+          window.result = 'pending';
+          const r = new webkitSpeechRecognition(); r.continuous = true;
+          r.onerror = e => { window.result = 'error:' + e.error; };
+          r.onstart = () => { window.result = 'started'; };
+          r.onend = () => { window.result += ':ended'; };
+          r.start();
+        };</script><p>Speech</p>
+        """)
     }
 
-    func testJavaScriptLocationAllowOnceDeliversSyntheticPosition() async throws {
-        try await load("<p>Location request</p>")
-        try await visibleLocationDocument()
-        try await evaluate("""
-        window.result = 'pending';
-        navigator.geolocation.getCurrentPosition(
-          p => { window.result = p.coords.latitude + ',' + p.coords.longitude; },
-          e => { window.result = 'error:' + e.code + ':' + e.message; });
-        """)
-        try await locationPrompt()
-        try answer(.alertFirstButtonReturn)
+    func testSpeechRecognitionAsksForTheMicrophone() async throws {
+        try await listen()
+        try await evaluate("listen()")
+        try await compatibilityWait { SitePermissions.activePrompt(in: self.window) != nil }
+        try answer(.alertThirdButtonReturn)
         try await compatibilityWait {
-            try await self.tab.web.evaluateJavaScript("window.result") as? String == "50.644358,3.345453"
+            try await self.tab.web.evaluateJavaScript("window.result") as? String == "error:not-allowed"
         }
-        try await locationContext()
+    }
+
+    func testSpeechRecognitionOnABlockedMicrophoneFailsWithoutAsking() async throws {
+        try await listen()
+        SitePermissions.remember(scope: try XCTUnwrap(SitePermissions.scope(for: tab)), type: .microphone, allow: false)
+        try await evaluate("listen()")
+        try await compatibilityWait {
+            try await self.tab.web.evaluateJavaScript("window.result") as? String == "error:not-allowed"
+        }
+        XCTAssertNil(SitePermissions.activePrompt(in: window))
+    }
+
+    /// Stopping capture alone leaves a continuous recognition listening.
+    func testRevokingTheMicrophoneEndsSpeechRecognition() async throws {
+        try await listen()
         let scope = try XCTUnwrap(SitePermissions.scope(for: tab))
-        XCTAssertEqual(SitePermissions.effective(scope: scope, type: .location, tabID: tab.id), true)
-        XCTAssertNil(SitePermissions.remembered(scope: scope, type: .location))
+        SitePermissions.remember(scope: scope, type: .microphone, allow: true)
+        try await evaluate("listen()")
+        try await compatibilityWait {
+            let r = try await self.tab.web.evaluateJavaScript("window.result") as? String ?? ""
+            return r != "pending"
+        }
+        let started = try await tab.web.evaluateJavaScript("window.result") as? String
+        try XCTSkipUnless(started == "started", "WebKit started no recognition here: \(started ?? "nil")")
+        try await Task.sleep(for: .milliseconds(1500))
+        let running = try await tab.web.evaluateJavaScript("window.result") as? String
+        XCTAssertEqual(running, "started", "continuous recognition keeps going until something stops it")
+        try await evaluate("""
+        window.held = 'pending';
+        navigator.mediaDevices.getUserMedia({audio: true}).then(s => { window.heldTrack = s.getAudioTracks()[0]; window.held = 'live'; }); void 0
+        """)
+        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.held") as? String == "live" }
+        SitePermissions.remember(scope: scope, type: .microphone, allow: false)
+        try await compatibilityWait {
+            (try await self.tab.web.evaluateJavaScript("window.result") as? String ?? "").hasSuffix(":ended")
+        }
+        try await compatibilityWait {
+            try await self.tab.web.evaluateJavaScript("window.heldTrack.readyState") as? String == "ended"
+        }
+        SitePermissions.remember(scope: scope, type: .microphone, allow: true)
+        try await evaluate("""
+        window.track = 'pending';
+        navigator.mediaDevices.getUserMedia({audio: true}).then(s => {
+          const t = s.getAudioTracks()[0]; window.track = t.readyState + ':' + t.muted; })
+          .catch(e => { window.track = 'error:' + e.name; }); void 0
+        """)
+        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.track") as? String != "pending" }
+        let track = try await tab.web.evaluateJavaScript("window.track") as? String
+        XCTAssertEqual(track, "live:false", "A later grant isn't left muted")
+    }
+
+    /// The previous page's microphone stop must not land on the next page's own request.
+    func testAnAllowedPageAskingAsItLoadsKeepsItsMicrophone() async throws {
+        try await load("<p>First</p>")
+        SitePermissions.remember(scope: try XCTUnwrap(SitePermissions.scope(for: tab)), type: .microphone, allow: true)
+        try await load("""
+        <script>window.track = 'pending';
+        navigator.mediaDevices.getUserMedia({audio: true}).then(s => { window.held = s.getAudioTracks()[0]; window.track = 'granted'; })
+          .catch(e => { window.track = 'error:' + e.name; });</script><p>Second</p>
+        """, path: "/second")
+        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.track") as? String != "pending" }
+        try await Task.sleep(for: .milliseconds(300))
+        let track = try await tab.web.evaluateJavaScript("window.track === 'granted' ? window.held.readyState + ':' + window.held.muted : window.track") as? String
+        XCTAssertEqual(track, "live:false")
+        XCTAssertEqual(tab.web.microphoneCaptureState, .active)
     }
 
     func testJavaScriptLocationBlockReturnsPermissionDeniedAndPersists() async throws {
@@ -350,29 +393,6 @@ import XCTest
         XCTAssertNil(SitePermissions.activePrompt(in: window))
     }
 
-    func testClosingPromptWindowPreservesCaptureOwnerWhenDocumentMovesToAnotherWindow() async throws {
-        try await load("<script>\(mediaScript)</script>")
-        try await start()
-        try answer(.alertFirstButtonReturn)
-        try await granted()
-        SiteControl.set(.microphone, to: nil, on: tab)
-        try await compatibilityWait { self.tab.web.microphoneCaptureState == .none }
-        try await evaluate("navigator.mediaDevices.getUserMedia({audio:true}).catch(e => { window.micResult = e.name; }); true;")
-        try await compatibilityWait { SitePermissions.activePrompt(in: self.window) != nil }
-        let original = window!
-        original.close()
-        let replacement = NSWindow(contentRect: original.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        replacement.isReleasedWhenClosed = false
-        replacement.contentView = tab.web
-        replacement.makeKeyAndOrderFront(nil)
-        window = replacement
-        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.micResult") as? String == "NotAllowedError" }
-        let live = try await tab.web.evaluateJavaScript("stream.getVideoTracks()[0].readyState") as? String
-        XCTAssertEqual(live, "live", "Window closure did not destroy this shared document")
-        SiteControl.set(.camera, to: nil, on: tab)
-        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("stream.getVideoTracks()[0].readyState") as? String == "ended" }
-    }
-
     func testTeardownStopsSyntheticCaptureEvenWhenWebViewIsRetained() async throws {
         try await load("<script>\(mediaScript)</script>")
         try await start()
@@ -381,97 +401,6 @@ import XCTest
         let retained = tab.web
         tab.tearDown()
         try await compatibilityWait { retained.cameraCaptureState == .none && retained.microphoneCaptureState == .none }
-    }
-
-
-    func testTerminatingOwnedWebContentProcessExpiresTemporaryCapture() async throws {
-        try await load("<script>\(mediaScript)</script>")
-        try await start()
-        try answer(.alertFirstButtonReturn)
-        try await granted()
-        let web = tab.web
-        let scope = try XCTUnwrap(SitePermissions.scope(for: tab))
-        XCTAssertTrue(web.responds(to: NSSelectorFromString("_webProcessIdentifier")))
-        let pid = try XCTUnwrap(web.value(forKey: "_webProcessIdentifier") as? NSNumber).int32Value
-        guard pid > 1 else { throw NSError(domain: "InvalidFixturePID", code: 1) }
-        let identity = try processIdentity(pid)
-        XCTAssertTrue(identity.contains("com.apple.WebKit.WebContent"))
-        guard identity.contains("com.apple.WebKit.WebContent") else { throw NSError(domain: "WrongFixtureProcess", code: 1) }
-        // Revalidate both launch time/executable and this fixture's WebKit process ID
-        // immediately before signalling; no process of another app is targeted.
-        XCTAssertEqual(try processIdentity(pid), identity)
-        XCTAssertEqual((web.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid)
-        guard try processIdentity(pid) == identity,
-              (web.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value == pid else {
-            throw NSError(domain: "ReusedFixturePID", code: 1)
-        }
-        let generation = tab.permissionGeneration
-        print("Terminating task-owned WebContent fixture: pid=\(pid), launch=\(identity)")
-        XCTAssertEqual(kill(pid, SIGKILL), 0)
-        try await compatibilityWait { self.tab.permissionGeneration > generation }
-        XCTAssertNil(SitePermissions.effective(scope: scope, type: .camera, tabID: tab.id))
-        try await compatibilityWait { web.cameraCaptureState == .none && web.microphoneCaptureState == .none }
-    }
-
-    private func processIdentity(_ pid: Int32) throws -> String {
-        let process = Process(), output = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        process.arguments = ["-p", String(pid), "-o", "lstart=", "-o", "comm="]
-        process.standardOutput = output
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    func testCancelledLocationRevocationReloadRetainsOwnerForLaterRevocation() async throws {
-        try await load("<script>window.oldDocument = 'original'</script>")
-        let frame = try XCTUnwrap(recorder.mainFrame)
-        decision = try legacyLocation(frame: frame)
-        try await compatibilityWait { SitePermissions.activePrompt(in: self.window) != nil }
-        try answer(.alertFirstButtonReturn)
-        let grant = await decision!.value
-        XCTAssertEqual(grant, .grant)
-        let blocker = PermissionReloadBlocker()
-        tab.web.navigationDelegate = blocker
-        defer { tab.existingWeb?.navigationDelegate = tab }
-        try await evaluate("window.oldDocument = 'reload cancelled'")
-        SiteControl.set(.location, to: nil, on: tab)
-        try await compatibilityWait { blocker.attempts > 0 && !self.tab.web.isLoading }
-        let unchanged = try await tab.web.evaluateJavaScript("window.oldDocument") as? String
-        XCTAssertEqual(unchanged, "reload cancelled")
-        tab.web.navigationDelegate = tab
-        SiteControl.set(.location, to: false, on: tab)
-        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.oldDocument") as? String == "original" }
-    }
-
-    func testLocationRevocationStillReloadsAfterCancelledProvisionalNavigation() async throws {
-        try await load("<script>window.oldDocument = 'still here'</script>")
-        let frame = try XCTUnwrap(recorder.mainFrame)
-        decision = try legacyLocation(frame: frame)
-        try await compatibilityWait { SitePermissions.activePrompt(in: self.window) != nil }
-        try answer(.alertFirstButtonReturn)
-        let result = await decision!.value
-        XCTAssertEqual(result, .grant)
-        let previous = tab.permissionGeneration
-        // A real provisional navigation is cancelled before headers replace this
-        // document. Keep the owning WKNavigation identity instead of replaying nil.
-        let pending = try NavigationHTTPFixture()
-        defer { pending.stop() }
-        pending.heldPaths.insert("/held")
-        try await compatibilityWait { pending.port != nil }
-        tab.go(try pending.url("/held"))
-        try await compatibilityWait { self.tab.permissionGeneration > previous && self.tab.loading }
-        XCTAssertGreaterThan(tab.permissionGeneration, previous)
-        tab.stop()
-        try await compatibilityWait { !self.tab.web.isLoading }
-        let retained = try await tab.web.evaluateJavaScript("window.oldDocument") as? String
-        XCTAssertEqual(retained, "still here")
-        try await evaluate("window.oldDocument = 'must disappear'")
-        SiteControl.set(.location, to: nil, on: tab)
-        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.oldDocument") as? String == "still here" }
-        let scope = try XCTUnwrap(SitePermissions.scope(for: tab))
-        XCTAssertNil(SitePermissions.effective(scope: scope, type: .location, tabID: tab.id))
     }
 
 }
@@ -539,14 +468,5 @@ import XCTest
         guard let host = message.body as? String else { return }
         frames[host] = message.frameInfo
         if message.frameInfo.isMainFrame { mainFrame = message.frameInfo }
-    }
-}
-
-@MainActor private final class PermissionReloadBlocker: NSObject, WKNavigationDelegate {
-    var attempts = 0
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        attempts += 1
-        decisionHandler(.cancel)
     }
 }

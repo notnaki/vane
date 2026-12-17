@@ -3,7 +3,7 @@ import Foundation
 /// Keep Safari feature detection aligned with the installed WebKit generation.
 /// A fixed Version/26.0 makes Google Docs use its pre-26.4 zoom workaround:
 /// WKWebView's zero outerWidth then reduces Retina canvas density to one quarter.
-enum BrowserIdentity {
+package enum BrowserIdentity {
     static let prefix = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
         + "(KHTML, like Gecko) Version/"
     static let suffix = " Safari/605.1.15"
@@ -30,7 +30,7 @@ enum BrowserIdentity {
         return "\(system.majorVersion).\(system.minorVersion)"
     }
 
-    static func resolve(_ saved: String?) -> String {
+    package static func resolve(_ saved: String?) -> String {
         guard let saved, !saved.isEmpty, saved != oldDefault else { return safari }
         return saved
     }

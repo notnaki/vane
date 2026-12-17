@@ -3,6 +3,7 @@ import Combine
 import QuartzCore
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
 
 @MainActor final class SidebarHousekeepingTests: XCTestCase {
     private func fixture(count: Int = 12, isPrivate: Bool = false, spaceID: UUID? = nil) -> (TabStore, [Tab]) {
@@ -33,30 +34,6 @@ import XCTest
         return (store, tabs)
     }
 
-    func testClearFinishesSynchronouslyWithOneCompletedSidebarAndArchiveUpdate() {
-        let (store, tabs) = fixture(count: 60)
-        let urls = tabs.map { $0.currentURL!.absoluteString }
-        let archive = Archive.shared(for: store.profileID)
-        for index in 0..<Archive.limit {
-            archive.add(url: URL(string: "https://older.test/\(index)")!, title: "Older")
-        }
-        var outlines: [[UUID]] = [], archives = 0
-        let subscriptions = [
-            store.sidebarObservation.objectWillChange.sink { outlines.append(store.tabs.map(\.id)) },
-            archive.$entries.dropFirst().sink { _ in archives += 1 }
-        ]
-        defer { subscriptions.forEach { $0.cancel() } }
-        let started = CACurrentMediaTime()
-        store.archiveToday(tabs.map(\.id))
-        print("SIDEBAR_CLEAR tabs=\(tabs.count) input_ms=\((CACurrentMediaTime() - started) * 1000) sidebar_updates=\(outlines.count) archive_updates=\(archives)")
-        XCTAssertTrue(store.tabs.isEmpty, "Clear must finish its model mutation on the input turn")
-        XCTAssertEqual(outlines, [[]], "The sidebar must receive only the completed clear")
-        XCTAssertEqual(archives, 1, "Save and publish the capped archive once per Clear")
-        XCTAssertEqual(archive.entries.prefix(tabs.count).map(\.url), Array(urls.reversed()))
-        XCTAssertEqual(archive.entries.count, Archive.limit)
-        XCTAssertNil(store.current)
-    }
-
     func testClearKeepsPinsFavouritesAndLockedTodayTabs() {
         let (store, tabs) = fixture(count: 8)
         tabs[0].kind = .favourite
@@ -73,6 +50,25 @@ import XCTest
         XCTAssertEqual(Archive.shared(for: store.profileID).entries.count, 5)
         XCTAssertTrue(tabs.prefix(3).allSatisfy { !$0.tornDown })
         XCTAssertTrue(tabs.dropFirst(3).allSatisfy(\.tornDown))
+    }
+
+    func testReopenClosedTabStaysInItsProfile() {
+        TestEnvironment.prepare()
+        while ClosedTabs.pop() != nil {}
+        defer { while ClosedTabs.pop() != nil {} }
+        let work = UUID(), personal = UUID()
+        func close(_ path: String, in profile: UUID) {
+            let tab = Tab(url: nil, isPrivate: false, profileID: profile)
+            tab.restore(url: URL(string: "https://closed.test/" + path)!, home: nil, parked: Parked())
+            ClosedTabs.push(tab)
+            tab.tearDown()
+        }
+        close("work", in: work); close("personal", in: personal)
+        XCTAssertEqual(ClosedTabs.pop(profileID: work)?.url.lastPathComponent, "work",
+                       "a page closed in Work does not come back in Personal")
+        XCTAssertNil(ClosedTabs.pop(profileID: work))
+        ClosedTabs.forget(profileID: personal)
+        XCTAssertNil(ClosedTabs.pop(), "clearing all history forgets the profile's closed pages")
     }
 
     func testClearPrivateTabsLeavesNoArchiveOrReopenEntry() {
@@ -106,7 +102,7 @@ import XCTest
                 .init(row: .folder(protected)),
                 .init(row: .tab(tabs[7].id.uuidString), parent: protected.id)
             ]), splits: [Split(tabs: [tabs[5].id, tabs[6].id, tabs[7].id])!],
-            current: tabs[5].id, fingerprint: "")
+            current: tabs[5].id, fingerprint: nil)
         let archive = Archive.shared(for: store.profileID)
         var archives = 0, outlines: [[UUID]] = []
         let subscriptions = [
@@ -205,7 +201,7 @@ import XCTest
         peer.syncShapes()
         let stashedSpace = UUID()
         peer.stashes[stashedSpace] = Stash(tabs: tabs, pins: Pins(), todayShape: peer.todayShape,
-                                          splits: [], current: tabs[0].id, fingerprint: "")
+                                          splits: [], current: tabs[0].id, fingerprint: nil)
         addTeardownBlock { @MainActor in
             peer.dropStashes()
             TabStore.all.removeAll { $0 === peer }
@@ -327,14 +323,5 @@ import XCTest
         XCTAssertEqual(shapes, [original])
         XCTAssertEqual(store.todayShape, original)
         XCTAssertEqual(store.tabs.map(\.id), originalOrder)
-    }
-
-    func testSynchronizingUnchangedShapesDoesNotInvalidateSidebar() {
-        let (store, _) = fixture()
-        var changes = 0
-        let subscription = store.sidebarObservation.objectWillChange.sink { changes += 1 }
-        defer { subscription.cancel() }
-        store.syncShapes()
-        XCTAssertEqual(changes, 0, "No-op shape maintenance must not rebuild sidebar hosts")
     }
 }

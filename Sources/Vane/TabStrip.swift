@@ -4,8 +4,8 @@ import SwiftUI
 /// Tabs across the top: a compact bar beside the traffic lights that stands in for the
 /// sidebar whenever the sidebar is hidden. ⌘S still brings the sidebar back (and the bar
 /// steps aside); ⌥⌘S turns the bar on and off for every window.
-@MainActor enum TabStrip {
-    static let prefKey = "tabStripLayout"
+@MainActor package enum TabStrip {
+    package static let prefKey = "tabStripLayout"
     /// The whole bar. The lights centre on it, so it is twice their centre line.
     static let height: CGFloat = 34
     static let chipHeight: CGFloat = 24
@@ -22,20 +22,25 @@ import SwiftUI
     /// Concentric with the window's own corner (about 17pt, measured) at `gap` inside it.
     static let pageRadius: CGFloat = 13
     /// Focus mode: the bar hides until the pointer reaches the window's top edge.
-    static let focusKey = "tabStripFocus"
+    package static let focusKey = "tabStripFocus"
     /// How far the lights rise from the sidebar's row to the bar's centre line.
     static let lightsLift: CGFloat = Look.lightsCentre - height / 2
 
-    static var enabled: Bool { UserDefaults.vane.bool(forKey: prefKey) }
-    static var focused: Bool { UserDefaults.vane.bool(forKey: focusKey) }
-    static func toggle() {
+    package static var enabled: Bool { UserDefaults.vane.bool(forKey: prefKey) }
+    /// The page's margin with the sidebar away: the bar's when it is on, else the window frame's.
+    static func hiddenGap(_ store: TabStore) -> CGFloat {
+        let frame = BrowserPageFrame.gap
+        return enabled && !store.isLittle ? min(frame, gap) : frame
+    }
+    package static var focused: Bool { UserDefaults.vane.bool(forKey: focusKey) }
+    package static func toggle() {
         UserDefaults.vane.set(!enabled, forKey: prefKey)
         rebuild()   // the menu items' ticks
     }
     /// Turning focus on also turns the bar on: hiding a bar that isn't there does nothing.
     /// With the bar already up, the front page is painted at its taller height first, the
     /// way hiding the toolbar is, so the slide moves a finished page.
-    static func toggleFocus() {
+    package static func toggleFocus() {
         let on = !focused
         let flip = {
             UserDefaults.vane.set(on, forKey: focusKey)

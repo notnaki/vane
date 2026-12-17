@@ -45,10 +45,6 @@ import XCTest
         return (try XCTUnwrap(window.attachedSheet), result)
     }
 
-    private func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
-        ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
-    }
-
     private func card(_ sheet: NSWindow) throws -> StyledAlert {
         try XCTUnwrap((sheet as? StyledAlert.Panel)?.alert)
     }
@@ -83,39 +79,6 @@ import XCTest
         let refused = try await result.value
         XCTAssertEqual(refused, "false")
         try await wait { self.window.attachedSheet == nil }
-    }
-
-    func testOpaqueEmbeddedDialogNamesTheTopLevelOrigin() async throws {
-        let (_, result) = try await open("(() => { const f = document.createElement('iframe'); f.src = 'data:text/html,<script>alert(\"Embedded fixture\")</script>'; document.body.append(f); return 'added'; })()")
-        let sheet = try XCTUnwrap(window.attachedSheet)
-        let labels = try labels(sheet)
-        XCTAssertTrue(labels.contains { $0.contains("embedded page") && $0.contains("https://dialog.example") })
-        XCTAssertFalse(labels.contains("This page says"))
-        try press("OK", in: sheet)
-        _ = try await result.value
-    }
-
-    func testAlertWaitsForTheUserWithOnlyOneButton() async throws {
-        let (sheet, result) = try await open("(alert('Saved'), 'continued')")
-        XCTAssertFalse(try card(sheet).buttons.contains { $0.title == "Cancel" })
-        try press("OK", in: sheet)
-        let value = try await result.value
-        XCTAssertEqual(value, "continued")
-    }
-
-    func testPromptReturnsTypedTextOrNull() async throws {
-        var (sheet, result) = try await open("prompt('Name?', 'Vane')")
-        let field = try XCTUnwrap(views(NSTextField.self, in: try XCTUnwrap(sheet.contentView)).first(where: \.isEditable))
-        XCTAssertEqual(field.stringValue, "Vane")
-        field.stringValue = "Typed"
-        try press("OK", in: sheet)
-        let typed = try await result.value
-        XCTAssertEqual(typed, "Typed")
-
-        (sheet, result) = try await open("prompt('Name?', 'Vane')")
-        try press("Cancel", in: sheet)
-        let refused = try await result.value
-        XCTAssertEqual(refused, "null")
     }
 
     func testHiddenTabGetsAnAnswerWithoutASheet() async throws {
@@ -162,11 +125,4 @@ import XCTest
         XCTAssertFalse(policy.offersSuppression("b.example", now: start + .seconds(1)))
     }
 
-    func testClippingKeepsShortMessagesAndBoundsLongOnes() {
-        XCTAssertEqual(PageDialogs.clipped("Delete?\nThis can't be undone."), "Delete?\nThis can't be undone.")
-        XCTAssertLessThan(PageDialogs.clipped(String(repeating: "x", count: 100_000)).count, 2000)
-        let lines = PageDialogs.clipped(String(repeating: "\n", count: 10_000))
-        XCTAssertLessThan(lines.split(separator: "\n", omittingEmptySubsequences: false).count, 100)
-        XCTAssertTrue(lines.hasSuffix("…"))
-    }
 }

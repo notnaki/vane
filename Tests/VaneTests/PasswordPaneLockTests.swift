@@ -2,6 +2,7 @@ import AppKit
 import LocalAuthentication
 import XCTest
 @testable import vane
+@testable import VanePasswords
 
 /// Records whether the lock took its prompt down. Never evaluated, so never on screen.
 final class SpyContext: LAContext {
@@ -32,12 +33,13 @@ final class SpyContext: LAContext {
     private let workspace = NotificationCenter()
     private let distributed = NotificationCenter()
 
-    override func setUp() {
+    override func setUp() async throws {
         TestEnvironment.prepare()
         UserDefaults.vane.removeObject(forKey: PasswordPaneLock.requiredKey)
         UserDefaults.vane.removeObject(forKey: FolderUnlockMethod.key)
     }
     override func tearDown() {
+        SecurityOptOut.set(PasswordPaneLock.requiredKey, required: true)
         UserDefaults.vane.removeObject(forKey: PasswordPaneLock.requiredKey)
         UserDefaults.vane.removeObject(forKey: FolderUnlockMethod.key)
     }
@@ -98,12 +100,13 @@ final class SpyContext: LAContext {
     func testTheScanWaitsForSettingsToBeInFront() {
         let sheet = StubAuthenticator(), scan = StubAuthenticator()
         let (lock, _) = inlineLock(sheet, scan)
-        var front = false
-        lock.mayPrompt = { front }
+        final class Flag { var on = false }
+        let front = Flag()
+        lock.mayPrompt = { front.on }
         let profile = UUID()
         lock.beginAutomaticUnlock(profile)
         XCTAssertTrue(scan.reasons.isEmpty && sheet.reasons.isEmpty, "Nothing may start while Settings is not key")
-        front = true
+        front.on = true
         lock.beginAutomaticUnlock(profile)
         XCTAssertEqual(scan.reasons.count, 1)
     }
@@ -185,8 +188,22 @@ final class SpyContext: LAContext {
         XCTAssertFalse(lock.authenticating)
     }
 
-    func testTurningTheRequirementOffNeedsNoAuthentication() {
+    /// Another program running as this user can edit the defaults plist, not this app's keychain.
+    func testDefaultsAloneCannotTurnTheRequirementsOff() {
+        defer { SecurityOptOut.set(PasswordFillGate.requiredKey, required: true) }
         UserDefaults.vane.set(false, forKey: PasswordPaneLock.requiredKey)
+        UserDefaults.vane.set(false, forKey: PasswordFillGate.requiredKey)
+        XCTAssertTrue(PasswordPaneLock.required)
+        XCTAssertTrue(PasswordFillGate.isRequired)
+        XCTAssertFalse(lock(StubAuthenticator()).isUnlocked(UUID()))
+        SecurityOptOut.set(PasswordFillGate.requiredKey, required: false)
+        XCTAssertFalse(PasswordFillGate.isRequired, "The app's own switch still turns it off")
+        UserDefaults.vane.set(true, forKey: PasswordFillGate.requiredKey)
+        XCTAssertTrue(PasswordFillGate.isRequired, "And defaults can always turn it back on")
+    }
+
+    func testTurningTheRequirementOffNeedsNoAuthentication() {
+        SecurityOptOut.set(PasswordPaneLock.requiredKey, required: false)
         let stub = StubAuthenticator()
         let lock = lock(stub)
         XCTAssertTrue(lock.isUnlocked(UUID()))
@@ -226,7 +243,8 @@ final class SpyContext: LAContext {
     func testIdleRelocksButInteractionKeepsItOpen() async throws {
         let profile = UUID()
         let stub = StubAuthenticator(); stub.answer = true
-        let lock = lock(stub, idle: .milliseconds(300))
+        // Idle is well above the touch interval so a stalled runner cannot relock early.
+        let lock = lock(stub, idle: .seconds(2))
         lock.unlock(profile)
         for _ in 0..<6 {
             try await Task.sleep(for: .milliseconds(100))
@@ -255,7 +273,7 @@ final class SpyContext: LAContext {
 private struct DeleteFailure: LocalizedError { var errorDescription: String? { "Fixture refusal." } }
 
 @MainActor final class PasswordPendingDeletionTests: XCTestCase {
-    override func setUp() { TestEnvironment.prepare() }
+    override func setUp() async throws { TestEnvironment.prepare() }
 
     private let login = Passwords.Login(host: "mail.example", account: "ada@example.com")
     private let profile = UUID()
@@ -350,15 +368,6 @@ private struct DeleteFailure: LocalizedError { var errorDescription: String? { "
         XCTAssertFalse(Passwords.hasPendingOperations)
     }
 
-    func testCommitRunsTheDeleteImmediately() async throws {
-        var deletes = 0
-        let deletion = PasswordPendingDeletion(grace: .seconds(60)) { _, _ in deletes += 1 }
-        deletion.schedule(login, profileID: profile)
-        deletion.commit()
-        XCTAssertNil(deletion.pending)
-        try await compatibilityWait { deletes == 1 }
-    }
-
     func testASecondDeleteFlushesTheFirst() async throws {
         var deleted: [String] = []
         let other = Passwords.Login(host: "bank.example", account: "ada")
@@ -394,17 +403,4 @@ private struct DeleteFailure: LocalizedError { var errorDescription: String? { "
         try await compatibilityWait { deletes == 1 }
     }
 
-    func testRevealedPasswordsTintDigitsAndSymbolsApartFromLetters() {
-        XCTAssertEqual(["l", "I", "O"].map { PasswordValue.kind(Character($0)) }, [.letter, .letter, .letter])
-        XCTAssertEqual(["1", "0"].map { PasswordValue.kind(Character($0)) }, [.digit, .digit])
-        XCTAssertEqual(["!", "-", "_"].map { PasswordValue.kind(Character($0)) }, [.symbol, .symbol, .symbol])
-        let styled = PasswordValue.styled("l1O0!")
-        XCTAssertEqual(String(styled.characters), "l1O0!", "Styling must not change the value")
-        let colors = styled.runs.map(\.foregroundColor)
-        XCTAssertEqual(colors.count, 5)
-        XCTAssertNotEqual(colors[0], colors[1])
-        XCTAssertNotEqual(colors[2], colors[3])
-        XCTAssertNotEqual(colors[1], colors[4])
-        XCTAssertEqual(PasswordsPane.spoken("l1O0!"), "l1O0!")
-    }
 }

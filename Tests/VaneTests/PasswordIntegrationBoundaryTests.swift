@@ -1,6 +1,7 @@
 import Security
 import XCTest
 @testable import vane
+@testable import VanePasswords
 
 @MainActor final class PasswordIntegrationBoundaryTests: XCTestCase {
     func testLegacyTokenOriginIsExcludedFromWebEnumerationAndExport() throws {
@@ -11,9 +12,9 @@ import XCTest
             [kSecAttrServer as String: "api.github.com", kSecAttrProtocol as String: kSecAttrProtocolHTTPS,
              kSecAttrAccount as String: "integration", kSecAttrSecurityDomain as String: scope,
              kSecValuePersistentRef as String: Data([1])],
-            [kSecAttrServer as String: "github.com", kSecAttrProtocol as String: kSecAttrProtocolHTTPS,
+            PasswordSeal.sealedForTest([kSecAttrServer as String: "github.com", kSecAttrProtocol as String: kSecAttrProtocolHTTPS,
              kSecAttrAccount as String: "web", kSecAttrSecurityDomain as String: scope,
-             kSecValuePersistentRef as String: Data([2])]
+             kSecValuePersistentRef as String: Data([2])], password: "fixture-web-password")
         ]
         let copy: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = { query, result in
             let q = query as NSDictionary

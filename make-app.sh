@@ -82,13 +82,20 @@ build_helper() {
 
 echo ">> building update installer..."
 INSTALLER_BIN=".build/$CONF/VaneUpdateInstaller"
-build_helper "$INSTALLER_BIN" -O Sources/Vane/BundleReplacement.swift Sources/Vane/UpdateVersion.swift Sources/Vane/UpdateInstaller.swift \
-  Sources/UpdateInstaller/UpdateInstallation.swift Sources/UpdateInstaller/InstallerService.swift Sources/UpdateInstaller/InstallerRelaunch.swift Sources/Vane/UpdateRelaunch.swift \
+build_helper "$INSTALLER_BIN" -O -package-name vane Sources/VaneUpdater/BundleReplacement.swift Sources/VaneUpdater/UpdateVersion.swift Sources/VaneUpdater/UpdateInstaller.swift \
+  Sources/UpdateInstaller/UpdateInstallation.swift Sources/UpdateInstaller/InstallerService.swift Sources/UpdateInstaller/InstallerRelaunch.swift Sources/VaneUpdater/UpdateRelaunch.swift \
   Sources/UpdateInstaller/main.swift
 
 echo ">> building icon persistence service..."
 ICON_SERVICE_BIN=".build/$CONF/VaneIconService"
-build_helper "$ICON_SERVICE_BIN" -swift-version 6 -O Sources/Vane/AppIconPersistence.swift Sources/IconService/main.swift
+build_helper "$ICON_SERVICE_BIN" -swift-version 6 -O -package-name vane Sources/Vane/AppIconPersistence.swift Sources/IconService/main.swift
+
+echo ">> building site web app host and installer..."
+WEBAPP_HOST_BIN=".build/$CONF/VaneWebApp"
+build_helper "$WEBAPP_HOST_BIN" -swift-version 6 -O Sources/VaneCore/WebApps.swift Sources/VaneWebApp/main.swift
+WEBAPP_INSTALLER_BIN=".build/$CONF/VaneWebAppInstaller"
+build_helper "$WEBAPP_INSTALLER_BIN" -O -package-name vane Sources/VaneCore/WebApps.swift Sources/Vane/AppIconPersistence.swift \
+  Sources/VaneMenu/WebAppInstalling.swift Sources/WebAppInstaller/main.swift
 
 echo ">> compiling app icon..."
 ICONOUT="$(mktemp -d)"
@@ -120,6 +127,18 @@ ICON_SERVICE="$APP/Contents/XPCServices/io.github.notnaki.vane.IconService.xpc"
 mkdir -p "$ICON_SERVICE/Contents/MacOS"
 cp installer/IconService-Info.plist "$ICON_SERVICE/Contents/Info.plist"
 cp "$ICON_SERVICE_BIN" "$ICON_SERVICE/Contents/MacOS/VaneIconService"
+# Site web apps (Add to Dock): the template the installer copies to ~/Applications, and the
+# unsandboxed installer itself. WebApp.entitlements rides in the installer, which signs each
+# copy with it. See docs/superpowers/specs/2026-12-15-site-web-apps-design.md.
+WEBAPP_HOST="$APP/Contents/Library/WebAppHost.app"
+mkdir -p "$WEBAPP_HOST/Contents/MacOS" "$WEBAPP_HOST/Contents/Resources"
+cp installer/WebAppHost-Info.plist "$WEBAPP_HOST/Contents/Info.plist"
+cp "$WEBAPP_HOST_BIN" "$WEBAPP_HOST/Contents/MacOS/VaneWebApp"
+WEBAPP_INSTALLER="$APP/Contents/XPCServices/io.github.notnaki.vane.WebAppInstaller.xpc"
+mkdir -p "$WEBAPP_INSTALLER/Contents/MacOS" "$WEBAPP_INSTALLER/Contents/Resources"
+cp installer/WebAppInstaller-Info.plist "$WEBAPP_INSTALLER/Contents/Info.plist"
+cp installer/WebApp.entitlements "$WEBAPP_INSTALLER/Contents/Resources/"
+cp "$WEBAPP_INSTALLER_BIN" "$WEBAPP_INSTALLER/Contents/MacOS/VaneWebAppInstaller"
 # The Icon Composer output. Assets.car carries the Tahoe icon the system shapes itself
 # (read via CFBundleIconName); the .icns is the compatibility plate. The .icns alone would
 # make Tahoe draw a second squircle under an already-rounded bitmap, so both ship.
@@ -130,6 +149,48 @@ cp "$ICON_SERVICE_BIN" "$ICON_SERVICE/Contents/MacOS/VaneIconService"
 # icon by assigning NSApp.applicationIconImage. See AppIcon.swift.
 if [ -f "$ICONOUT/AppIcon.icns" ]; then cp "$ICONOUT/AppIcon.icns" "$APP/Contents/Resources/"; fi
 if [ -f "$ICONOUT/Assets.car" ];   then cp "$ICONOUT/Assets.car"   "$APP/Contents/Resources/"; fi
+
+# Shortcuts, Siri and Spotlight find App Intents only through Metadata.appintents, which
+# Xcode makes and SwiftPM does not. Same two steps as Xcode: the compiler extracts the
+# intents' constant values (a typecheck of Intents.swift against the module, a few seconds),
+# then appintentsmetadataprocessor turns them into the bundle. Xcode-only tool: a release
+# without it would ship intents nobody can see, so only non-release builds may skip it.
+echo ">> extracting App Intents metadata..."
+if TOOLCHAIN_SWIFTC="$(xcrun --find swiftc 2>/dev/null)" \
+   && xcrun --find appintentsmetadataprocessor >/dev/null 2>&1 \
+   && XCODE_BUILD="$(xcodebuild -version 2>/dev/null | awk '/Build version/ {print $3}')" \
+   && [ -n "$XCODE_BUILD" ]; then
+  INTENTS="$(mktemp -d)"
+  TOOLCHAIN="$(dirname "$(dirname "$(dirname "$TOOLCHAIN_SWIFTC")")")"
+  SDK="$(xcrun --sdk macosx --show-sdk-path)"
+  TRIPLE="$(uname -m)-apple-macos26.0"   # Package.swift's platform, as is --deployment-target
+  # The C target's module, which SwiftPM would otherwise map for the compiler.
+  mkdir -p "$INTENTS/bridge"
+  printf 'module ExtensionResourceBridge {\n  umbrella header "%s"\n  export *\n}\n' \
+    "$(pwd)/Sources/ExtensionResourceBridge/include/ExtensionResourceBridge.h" > "$INTENTS/bridge/module.modulemap"
+  # Xcode's list (SWIFT_EMIT_CONST_VALUE_PROTOCOLS) for the protocols Intents.swift adopts.
+  echo '["AppIntent", "AppEntity", "EntityQuery", "AppShortcutsProvider"]' > "$INTENTS/protocols.json"
+  DEFINES=(-D SWIFT_PACKAGE); [ "$CONF" = debug ] && DEFINES+=(-D DEBUG)
+  OTHER_SOURCES=()
+  while IFS= read -r source; do OTHER_SOURCES+=("$source"); done \
+    < <(find "$(pwd)/Sources/Vane" -name '*.swift' ! -name Intents.swift | sort)
+  xcrun swiftc -frontend -typecheck -package-name vane -primary-file "$(pwd)/Sources/Vane/Intents.swift" "${OTHER_SOURCES[@]}" \
+    -module-name vane -target "$TRIPLE" -sdk "$SDK" -swift-version 6 "${DEFINES[@]}" -I "$INTENTS/bridge" -I "$(pwd)/.build/$CONF" -I "$(pwd)/.build/$CONF/Modules" \
+    -emit-const-values-path "$INTENTS/Intents.swiftconstvalues" -const-gather-protocols-file "$INTENTS/protocols.json"
+  echo "$(pwd)/Sources/Vane/Intents.swift" > "$INTENTS/sources.txt"
+  echo "$INTENTS/Intents.swiftconstvalues" > "$INTENTS/constvalues.txt"
+  xcrun appintentsmetadataprocessor --output "$APP/Contents/Resources" --toolchain-dir "$TOOLCHAIN" \
+    --module-name vane --sdk-root "$SDK" --xcode-version "$XCODE_BUILD" --platform-family macOS \
+    --deployment-target 26.0 --target-triple "$TRIPLE" --source-file-list "$INTENTS/sources.txt" \
+    --swift-const-vals-list "$INTENTS/constvalues.txt" --force
+  rm -rf "$INTENTS"
+  grep -q '"SwitchSpaceIntent"' "$APP/Contents/Resources/Metadata.appintents/extract.actionsdata" \
+    || { echo "FAIL: Metadata.appintents is missing Vane's intents"; exit 1; }
+elif [ "$CONF" = release ]; then
+  echo "FAIL: App Intents metadata needs Xcode (appintentsmetadataprocessor)"; exit 1
+else
+  echo "  WARN: no Xcode toolchain; Shortcuts will not see Vane's actions in this build"
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -205,11 +266,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   </array>
   <!-- Plain http to a hostname is refused by ATS without this, so HTTPS-only's "Load
        Insecurely" and any page with HTTPS-only off would fail with -1022. Web content only:
-       Vane's own URLSession traffic keeps ATS. -->
+       Vane's own URLSession traffic keeps ATS, except the captive-portal check
+       (CaptivePortal.probe), which has to be plain http. -->
   <key>NSAppTransportSecurity</key>
-  <dict><key>NSAllowsArbitraryLoadsInWebContent</key> <true/></dict>
+  <dict><key>NSAllowsArbitraryLoadsInWebContent</key> <true/>
+    <key>NSExceptionDomains</key> <dict><key>captive.apple.com</key> <dict><key>NSExceptionAllowsInsecureHTTPLoads</key> <true/></dict></dict></dict>
   <key>NSCameraUsageDescription</key>     <string>Websites you visit can ask to use your camera.</string>
   <key>NSMicrophoneUsageDescription</key> <string>Websites you visit can ask to use your microphone.</string>
+  <key>NSSpeechRecognitionUsageDescription</key> <string>Websites you visit can ask to use speech recognition, which uses your microphone.</string>
   <key>NSLocationUsageDescription</key> <string>Websites you visit can ask for your location.</string>
   <key>NSLocationWhenInUseUsageDescription</key> <string>Websites you visit can ask for your location.</string>
   <key>NSBluetoothAlwaysUsageDescription</key> <string>Websites you visit can ask to connect to Bluetooth devices.</string>
@@ -225,12 +289,17 @@ if [ -n "${SIGN_ID:-}" ]; then
   # signing it with the browser's entitlements would reproduce update quarantine.
   codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$INSTALLER"
   codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$ICON_SERVICE"
+  codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$WEBAPP_INSTALLER"
+  codesign --force --options runtime --timestamp --entitlements installer/WebApp.entitlements \
+    --sign "$SIGN_ID" "$WEBAPP_HOST"
   codesign --force --options runtime --timestamp --entitlements "$ENT" \
     --sign "$SIGN_ID" "$APP"
   echo "OK: signed with Developer ID ($SIGN_ID)"
 else
   codesign --force --sign - "$INSTALLER"
   codesign --force --sign - "$ICON_SERVICE"
+  codesign --force --sign - "$WEBAPP_INSTALLER"
+  codesign --force --entitlements installer/WebApp.entitlements --sign - "$WEBAPP_HOST"
   codesign --force --entitlements "$ENT" --sign - "$APP"
   echo "OK: signed (ad-hoc)"
 fi
@@ -248,11 +317,21 @@ echo "$ENTS" | grep -q "temporary-exception.files.home-relative-path.read-only" 
 if echo "$ENTS" | grep -Eq 'temporary-exception.files.(absolute-path|home-relative-path).read-write'; then
   echo "FAIL: browser has broad application-folder write access"; exit 1
 fi
+# Other browsers' data is read only through a folder the user allowed for that import
+# (ImportAccess.swift), never through a standing exception.
+if echo "$ENTS" | grep -Eq '<string>/Library/(Application Support|Safari)'; then
+  echo "FAIL: entitlements grant standing read access to another browser's data"; exit 1
+fi
 
 codesign --verify --deep --strict "$APP"
 INSTALLER_ENTS="$(codesign -d --entitlements - --xml "$INSTALLER" 2>&1)"
 if echo "$INSTALLER_ENTS" | grep -q "com.apple.security.app-sandbox"; then
   echo "FAIL: update installer must run outside the browser sandbox"; exit 1
+fi
+
+WEBAPP_INSTALLER_ENTS="$(codesign -d --entitlements - --xml "$WEBAPP_INSTALLER" 2>&1)"
+if echo "$WEBAPP_INSTALLER_ENTS" | grep -q "com.apple.security.app-sandbox"; then
+  echo "FAIL: web app installer must run outside the browser sandbox (or its apps are quarantined)"; exit 1
 fi
 
 ICON_SERVICE_ENTS="$(codesign -d --entitlements - --xml "$ICON_SERVICE" 2>&1)"

@@ -8,28 +8,29 @@ import WebKit
 ///
 /// Everything here is a pure value: no window server, no defaults, so `selfcheck --pure`
 /// can prove the formatting and the round-trips on a headless box.
-struct Keybinding: Codable, Hashable, Sendable {
+package struct Keybinding: Codable, Hashable, Sendable {
 
     /// ponytail: our own flag set rather than `NSEvent.ModifierFlags`, purely because that
     /// one is not Codable and this has to survive in UserDefaults.
-    struct Mods: OptionSet, Codable, Hashable, Sendable {
-        let rawValue: Int
-        static let control = Mods(rawValue: 1 << 0)
-        static let option  = Mods(rawValue: 1 << 1)
-        static let shift   = Mods(rawValue: 1 << 2)
-        static let command = Mods(rawValue: 1 << 3)
+    package struct Mods: OptionSet, Codable, Hashable, Sendable {
+        package let rawValue: Int
+        package init(rawValue: Int) { self.rawValue = rawValue }
+        package static let control = Mods(rawValue: 1 << 0)
+        package static let option  = Mods(rawValue: 1 << 1)
+        package static let shift   = Mods(rawValue: 1 << 2)
+        package static let command = Mods(rawValue: 1 << 3)
     }
 
     /// Always canonical: lowercased, one character (or one function-key scalar). Empty
     /// means unassigned.
     private(set) var key: String
-    private(set) var mods: Mods
+    package private(set) var mods: Mods
 
-    static let unassigned = Keybinding("", [])
+    package static let unassigned = Keybinding("", [])
 
     /// The only initialiser, so every binding — a default, a decoded one, a recorded one —
     /// goes through the same canonicalisation and can therefore be compared with `==`.
-    init(_ key: String, _ mods: Mods = []) {
+    package init(_ key: String, _ mods: Mods = []) {
         var key = key, mods = mods
         // Backtab is just shift-tab spelled as a control character (AppKit's
         // NSBackTabCharacter). Store one spelling so a recorded ⌃⇧⇥ equals the default.
@@ -53,7 +54,7 @@ struct Keybinding: Codable, Hashable, Sendable {
 
     /// From a key-down event, so a recorder view can capture one. Nil for events that
     /// carry no character at all (modifier presses, dead keys).
-    init?(event: NSEvent) {
+    package init?(event: NSEvent) {
         guard let chars = event.charactersIgnoringModifiers, !chars.isEmpty else { return nil }
         var mods: Mods = []
         let flags = event.modifierFlags
@@ -64,12 +65,12 @@ struct Keybinding: Codable, Hashable, Sendable {
         self.init(chars, mods)
     }
 
-    var isAssigned: Bool { !key.isEmpty }
+    package var isAssigned: Bool { !key.isEmpty }
 
     // MARK: Display
 
     /// Conventional macOS order: ⌃⌥⇧⌘ then the key. `---` when unassigned.
-    var display: String {
+    package var display: String {
         guard isAssigned else { return "---" }
         var out = ""
         if mods.contains(.control) { out += "⌃" }
@@ -110,11 +111,11 @@ struct Keybinding: Codable, Hashable, Sendable {
 
     /// What `NSMenuItem.keyEquivalent` wants. Shift-tab goes back to being backtab, which
     /// is the spelling AppKit matches on.
-    var menuKeyEquivalent: String {
+    package var menuKeyEquivalent: String {
         key == "\t" && mods.contains(.shift) ? "\u{19}" : key
     }
 
-    var menuModifierMask: NSEvent.ModifierFlags {
+    package var menuModifierMask: NSEvent.ModifierFlags {
         var f: NSEvent.ModifierFlags = []
         if mods.contains(.control) { f.insert(.control) }
         if mods.contains(.option)  { f.insert(.option) }
@@ -143,13 +144,14 @@ struct Keybinding: Codable, Hashable, Sendable {
 
 /// Every rebindable action, by stable id. The raw value is what lands in UserDefaults, so
 /// renaming a case renames the user's setting — don't.
-enum Command: String, CaseIterable, Codable, Sendable {
+package enum Command: String, CaseIterable, Codable, Sendable {
     // File
     case newWindow, newPrivateWindow, newTab, reopenClosedTab, closeTab, closeWindow
     case newEasel, captureToEasel, showEasels
     case newLittleArc
     case printPage, settings
     case openFile, savePageAs, sharePage, capturePage, captureFullPage
+    case addToDock
     // View
     case reload, hardReload, openLocation, find, toggleSidebar, toggleToolbar, toggleTabStrip, toggleTabStripFocus
     case nextFocusArea
@@ -201,7 +203,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
         case window = "Window", help = "Help"
     }
 
-    var title: String {
+    package var title: String {
         switch self {
         case .newEasel: "New Easel"
         case .captureToEasel: "Capture Page to Easel"
@@ -218,6 +220,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
         case .openFile: "Open File…"
         case .savePageAs: "Save Page As…"
         case .sharePage: "Share…"
+        case .addToDock: "Add to Dock…"
         case .capturePage: "Capture a Portion of This Page"
         case .captureFullPage: "Capture Full Page"
         case .reload: "Reload Page"
@@ -319,7 +322,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
         switch self {
         case .newEasel, .captureToEasel, .showEasels, .newWindow, .newPrivateWindow, .newTab, .newLittleArc, .reopenClosedTab,
              .closeTab, .closeWindow, .printPage, .settings, .openFile, .savePageAs,
-             .sharePage, .capturePage, .captureFullPage: .file
+             .sharePage, .addToDock, .capturePage, .captureFullPage: .file
         case .reload, .hardReload, .openLocation, .find, .findNext, .findPrevious, .nextFocusArea,
              .toggleSidebar, .toggleToolbar, .toggleTabStrip, .toggleTabStripFocus, .actualSize,
              .zoomIn, .zoomOut, .fullScreen, .showReader, .biggerReaderText,
@@ -346,7 +349,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
 
     /// What the app ships with. These must stay equal to the key equivalents Menu.swift
     /// and UI.swift hardcode today, or upgrading would silently move somebody's keys.
-    var defaultBinding: Keybinding {
+    package var defaultBinding: Keybinding {
         switch self {
         case .newEasel:         Keybinding("e", [.command, .option])
         case .captureToEasel:   Keybinding("e", [.command, .shift])
@@ -367,6 +370,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
         case .openFile:         Keybinding("o", .command)
         // Arc's ⌘S is the sidebar, and Save Page As is one modifier up — see §G.
         case .savePageAs:       Keybinding("s", [.command, .shift])
+        case .addToDock:        .unassigned
         // Like ⌘+, store the shifted glyph that charactersIgnoringModifiers sends.
         case .capturePage:      Keybinding("@", .command) // ⌘⇧2 on a US layout
         case .find:             Keybinding("f", .command)
@@ -453,20 +457,23 @@ enum Command: String, CaseIterable, Codable, Sendable {
 
 /// The model a Shortcuts pane binds to: read a binding, rebind it, reset it, and route a
 /// key event to whatever action the app registered.
-@MainActor enum Keybindings {
+@MainActor package enum Keybindings {
 
     /// Whether the browser or the page gets first refusal on a key.
-    enum Priority: String, Codable, Sendable { case browser, page }
+    package enum Priority: String, Codable, Sendable { case browser, page }
 
     /// Swapped out under `check()` so assertions never touch the user's real preferences.
-    static var defaults: UserDefaults = .vane
-    private static let storeKey = "keybindings.v1"
+    package static var defaults: UserDefaults = .vane
+    package static let storeKey = "keybindings.v1"
 
-    private struct Saved: Codable {
-        var bindings: [String: Keybinding] = [:]
-        var priorities: [String: Priority] = [:]
+    package struct Saved: Codable {
+        package var bindings: [String: Keybinding] = [:]
+        package var priorities: [String: Priority] = [:]
         /// Optional so a blob written before migrations existed still decodes; nil is 0.
         var migrated: Int?
+        package init(bindings: [String: Keybinding] = [:], priorities: [String: Priority] = [:], migrated: Int? = nil) {
+            self.bindings = bindings; self.priorities = priorities; self.migrated = migrated
+        }
     }
 
     // MARK: Migration
@@ -476,7 +483,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
     /// those keys — it is the default they were handed, written down by a pane that stores
     /// whatever it records — so it is dropped and the new default takes over. A binding
     /// the user actually chose is left exactly where it is, even if that now collides.
-    nonisolated static let movedDefaults: [Command: Keybinding] = [
+    package nonisolated static let movedDefaults: [Command: Keybinding] = [
         .nextTab: Keybinding("\u{19}", [.control, .shift]),
         .previousTab: Keybinding("\t", .control),
         .favouriteTab: Keybinding("d", .command),
@@ -487,12 +494,12 @@ enum Command: String, CaseIterable, Codable, Sendable {
     /// A future move is a *new* step, never an edit to an old one: bump this and add a
     /// matching `from < N` block to `migrate`, leaving the blocks already there as they are —
     /// they belong to the tables that were saved before them.
-    nonisolated static let migration = 3
+    package nonisolated static let migration = 3
 
     /// Pure, so `selfcheck --pure` can prove the rule without a defaults suite. `from` is the
     /// version the table was saved at: each step runs only for a table old enough to need it,
     /// so a table already at 2 comes back untouched.
-    nonisolated static func migrate(_ bindings: [String: Keybinding],
+    package nonisolated static func migrate(_ bindings: [String: Keybinding],
                                     moved: [Command: Keybinding],
                                     from: Int) -> [String: Keybinding] {
         var out = bindings
@@ -526,8 +533,8 @@ enum Command: String, CaseIterable, Codable, Sendable {
         return out
     }
 
-    private static var cached: Saved?
-    private static var state: Saved {
+    package static var cached: Saved?
+    package static var state: Saved {
         get {
             if let cached { return cached }
             var s = defaults.data(forKey: storeKey)
@@ -548,43 +555,18 @@ enum Command: String, CaseIterable, Codable, Sendable {
     }
 
     /// Adopt a portable table written by iCloud through the same defaults owner.
-    static func reloadICloudPreferences() { cached = nil }
+    package static func reloadICloudPreferences() { cached = nil }
 
     // MARK: Bindings
 
-    static func binding(for command: Command) -> Keybinding {
+    package static func binding(for command: Command) -> Keybinding {
         state.bindings[command.rawValue] ?? command.defaultBinding
-    }
-
-    /// Setting `.unassigned` is a real choice (unbind it), not a reset — it is stored.
-    static func set(_ binding: Keybinding, for command: Command) {
-        state.bindings[command.rawValue] = binding
-    }
-
-    static func reset(_ command: Command) {
-        state.bindings[command.rawValue] = nil
-        state.priorities[command.rawValue] = nil
-    }
-
-    static func resetAll() {
-        state = Saved()
-    }
-
-    /// Every command already holding these keys. Unassigned collides with nothing —
-    /// forty unbound commands are not forty conflicts.
-    static func conflicts(_ binding: Keybinding) -> [Command] {
-        guard binding.isAssigned else { return [] }
-        return Command.allCases.filter { Keybindings.binding(for: $0) == binding }
     }
 
     // MARK: Priority
 
-    static func priority(for command: Command) -> Priority {
+    package static func priority(for command: Command) -> Priority {
         state.priorities[command.rawValue] ?? .browser
-    }
-
-    static func setPriority(_ p: Priority, for command: Command) {
-        state.priorities[command.rawValue] = p
     }
 
     // MARK: Reserved
@@ -594,7 +576,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
     ///
     /// Pure and `nonisolated`: `migrate` is the other caller, and it runs wherever the store
     /// is first read.
-    nonisolated static func reserved(_ binding: Keybinding) -> String? {
+    package nonisolated static func reserved(_ binding: Keybinding) -> String? {
         guard binding.isAssigned else { return nil }
         let m = binding.mods
         let isFunctionKey = binding.key.unicodeScalars.first.map {
@@ -635,88 +617,13 @@ enum Command: String, CaseIterable, Codable, Sendable {
         return nil
     }
 
-    // MARK: Search
-
-    /// Matches a command by name *or* by shortcut, so "new tab", "⌘T", "cmd t" and
-    /// "command+t" all land on New Tab. Pure — no defaults, no AppKit.
-    static func search(_ query: String) -> [Command] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return Command.allCases }
-        // Shortcut matches first: typing "cmd t" is a deliberate spelling of ⌘T, and it
-        // would otherwise lose to a fuzzy name hit ("Command Palette" contains c, m, d…).
-        var hits: [Command] = []
-        if let wanted = parseShortcut(q) {
-            hits = Command.allCases.filter { c in
-                let b = binding(for: c)
-                guard b.isAssigned else { return false }
-                // A modifiers-only query ("⌥⌘") lists everything using them.
-                return wanted.isAssigned ? b == wanted : b.mods.isSuperset(of: wanted.mods)
-            }
-        }
-        // Then names, best-ranked: the palette's matcher already does this well and a
-        // second fuzzy scorer would be a second thing to keep honest.
-        hits += Palette.rank(q, Command.allCases, key: \.title).filter { !hits.contains($0) }
-        return hits
-    }
-
-    private static let modWords: [(String, Keybinding.Mods)] = [
-        ("command", .command), ("cmd", .command),
-        ("control", .control), ("ctrl", .control),
-        ("option", .option), ("opt", .option), ("alt", .option),
-        ("shift", .shift),
-    ]
-    private static let modSymbols: [Character: Keybinding.Mods] = [
-        "⌘": .command, "⌃": .control, "⌥": .option, "⇧": .shift,
-    ]
-    private static let keyWords: [String: String] = [
-        "tab": "\t", "space": " ", "esc": "\u{1b}", "escape": "\u{1b}",
-        "return": "\r", "enter": "\r", "delete": "\u{7f}", "backspace": "\u{7f}",
-        "up": "\u{F700}", "down": "\u{F701}", "left": "\u{F702}", "right": "\u{F703}",
-    ]
-
-    /// "cmd shift t" / "⇧⌘T" / "control+tab" → a binding. Nil when the text does not read
-    /// as a shortcut at all, which is the common case ("new tab") and means "name search
-    /// only".
-    private static func parseShortcut(_ query: String) -> Keybinding? {
-        var rest = Substring(query.lowercased())
-        var mods: Keybinding.Mods = []
-        func trimSeparators() {
-            while let c = rest.first, c == " " || c == "+" || c == "-", rest.count > 1 {
-                rest.removeFirst()
-            }
-        }
-        var consumed = true
-        while consumed {
-            consumed = false
-            trimSeparators()
-            if let c = rest.first, let m = modSymbols[c] {
-                mods.insert(m); rest.removeFirst(); consumed = true; continue
-            }
-            for (word, m) in modWords where rest.hasPrefix(word) {
-                // "optionally" is a word, not ⌥ + "ally": require a separator after it.
-                let after = rest.dropFirst(word.count)
-                guard after.isEmpty || after.first == " " || after.first == "+"
-                        || after.first == "-" else { continue }
-                mods.insert(m); rest = after; consumed = true; break
-            }
-        }
-        trimSeparators()
-        let tail = String(rest)
-        if tail.isEmpty { return mods.isEmpty ? nil : Keybinding("", mods) }
-        if let named = keyWords[tail] { return Keybinding(named, mods) }
-        if tail.count >= 2, tail.first == "f", let n = Int(tail.dropFirst()), (1...20).contains(n) {
-            return Keybinding(String(UnicodeScalar(0xF704 + n - 1)!), mods)
-        }
-        return tail.count == 1 ? Keybinding(tail, mods) : nil
-    }
-
     // MARK: Routing
 
     /// Populated from Menu.swift. A command with no entry simply does not fire, which is
     /// what keeps this file from importing the rest of the app.
-    static var actions: [Command: @MainActor () -> Void] = [:]
+    package static var actions: [Command: @MainActor () -> Void] = [:]
 
-    static func command(for binding: Keybinding) -> Command? {
+    package static func command(for binding: Keybinding) -> Command? {
         guard binding.isAssigned else { return nil }
         return Command.allCases.first { Keybindings.binding(for: $0) == binding }
     }
@@ -746,7 +653,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
     /// The upgrade path is to match the physical key instead — `event.keyCode` 33 and 30 are
     /// `[` and `]` on every layout — which means a second kind of binding, and a keyCode
     /// table beside the character one, for two chords nobody has yet reported missing.
-    nonisolated static let aliases: [Command: Keybinding] = [
+    package nonisolated static let aliases: [Command: Keybinding] = [
         .back: Keybinding("\u{F702}", .command),
         .forward: Keybinding("\u{F703}", .command),
         // The three every other Mac browser answers to, on top of Arc's own. ⇧⌘[ and ⇧⌘]
@@ -763,7 +670,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
     /// every text field on macOS, so they are the browser's only while nothing is being typed
     /// into; ⌘{, ⌘} and ⌘= are nobody's editing keys, and holding them back while a comment
     /// box has the focus would only mean a tab you cannot switch away from.
-    nonisolated static let caretAliases: Set<Keybinding> = [
+    package nonisolated static let caretAliases: Set<Keybinding> = [
         Keybinding("\u{F702}", .command),
         Keybinding("\u{F703}", .command),
     ]
@@ -776,7 +683,7 @@ enum Command: String, CaseIterable, Codable, Sendable {
     /// `caretAliases` are held back that way; ⌘{, ⌘} and ⌘= are nobody's editing keys.
     ///
     /// Pure, so `selfcheck --pure` can prove the guards with no page and no first responder.
-    nonisolated static func alias(_ b: Keybinding, fieldEditor: Bool,
+    package nonisolated static func alias(_ b: Keybinding, fieldEditor: Bool,
                                   pageEditable: Bool) -> Command? {
         guard let hit = aliases.first(where: { $0.value == b })?.key else { return nil }
         guard !caretAliases.contains(b) || (!fieldEditor && !pageEditable) else { return nil }
@@ -796,14 +703,75 @@ enum Command: String, CaseIterable, Codable, Sendable {
     /// same question `Standard.minimizeTarget` already asks for ⌘M.
     ///
     /// Pure, so `selfcheck --pure` proves it with no dialog on screen.
-    nonisolated static func runs(modal: Bool) -> Bool { !modal }
+    package nonisolated static func runs(modal: Bool, sheet: Bool = false) -> Bool { !modal && !sheet }
+
+    /// A sheet owns its window the way a modal session owns the app: the Edit Capture
+    /// sheet, a save panel or an alert slid down over the browser. ⌘1–9 switched tabs
+    /// behind the capture editor, because a sheet is not `NSApp.modalWindow`.
+    static var sheetIsUp: Bool {
+        guard let key = NSApp.keyWindow else { return false }
+        return key.isSheet || key.attachedSheet != nil
+    }
+
+    /// ⌘D in a focused Easel is Duplicate, the Easel's own key (`EaselEditor.handleKey`),
+    /// not Arc's Pin Tab — but only while the canvas holds the keyboard and has an item
+    /// selected (`EaselSession.duplicate`). The monitor runs the Easel's duplicate itself
+    /// rather than passing the key on, so the main menu's ⌘D item can't take it first.
+    /// Anywhere else, the sidebar included, ⌘D stays the bound command.
+    static let easelDuplicate = Keybinding("d", .command)
+    static func easelDuplicate(_ binding: Keybinding, in window: NSWindow?) -> (() -> Void)? {
+        guard binding == easelDuplicate, let window,
+              let session = TabStore.all.first(where: { $0.window === window })?.active?.easelSession,
+              let duplicate = session.duplicate else { return nil }
+        var view = window.firstResponder as? NSView
+        while let v = view {
+            if v is NSText || v is WKWebView { return nil }  // a text field or live web item
+            if let host = v as? any EaselPageHost { return host.session === session ? duplicate : nil }
+            view = v.superview
+        }
+        return nil
+    }
+
+    /// Arc's ⌘Z after a close: the tab closed a moment ago comes back, but only while ⌘Z
+    /// has nothing else to undo — no address bar or rename field, no caret in the page
+    /// (`PageFocus`), and nothing on the focused responder's undo stack. Anywhere else ⌘Z
+    /// is the field's and the page's, exactly as before. ⇧⌘T still reopens at any time.
+    ///
+    /// ponytail: a page that runs its own undo in JavaScript with no caret anywhere (a
+    /// canvas editor) loses ⌘Z for `Look.undoClose` seconds after a close. Ceiling: a JS
+    /// keydown listener reporting `defaultPrevented`, as `handle` notes below.
+    static let undoClose = Keybinding("z", .command)
+    package static func undoesClose(closedAgo: TimeInterval?, typing: Bool, canUndo: Bool) -> Bool {
+        guard let closedAgo else { return false }
+        return closedAgo >= 0 && closedAgo < Look.undoClose && !typing && !canUndo
+    }
+    private static func reopensJustClosed(in window: NSWindow?) -> Bool {
+        // The window's own sidebar store only: Little Vane and a Peek have no Reopen of their
+        // own and would hand the tab to some other window.
+        guard let store = Windows.main, let window, store.window === window else { return false }
+        let profileID = store.isPrivate ? nil : store.profileID
+        // The tab Reopen Closed Tab will actually pop: a close in Work is not undone in Personal.
+        let last = ClosedTabs.stack.last { profileID == nil || $0.profileID == profileID }
+        let responder = window.firstResponder
+        let tab = focusedTab(in: window)
+        // Zap mode keeps the page focused and spends ⌘Z on the last Zap in page script.
+        let zapping = tab.flatMap { SiteBoostEditor.sessions[$0.id]?.zapping } == true
+        guard undoesClose(closedAgo: last.map { Date.now.timeIntervalSince($0.closed) },
+                          typing: responder is NSText || tab?.editableFocused == true || zapping,
+                          canUndo: responder?.undoManager?.canUndo == true),
+              let closed = ClosedTabs.pop(profileID: profileID) else { return false }
+        closed.reopen(in: store)
+        return true
+    }
 
     /// Install with:
     ///   NSEvent.addLocalMonitorForEvents(matching: .keyDown) { Keybindings.handle($0) ? nil : $0 }
     /// True means "consumed" — the caller must swallow the event.
-    static func handle(_ event: NSEvent) -> Bool {
+    package static func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, let b = Keybinding(event: event) else { return false }
-        guard runs(modal: NSApp.modalWindow != nil) else { return false }
+        guard runs(modal: NSApp.modalWindow != nil, sheet: sheetIsUp) else { return false }
+        if let duplicate = easelDuplicate(b, in: event.window ?? NSApp.keyWindow) { duplicate(); return true }
+        if b == undoClose, reopensJustClosed(in: event.window ?? NSApp.keyWindow) { return true }
         guard let cmd = command(for: b), let action = actions[cmd] else {
             return alias(b, in: event.window ?? NSApp.keyWindow)
         }
@@ -904,18 +872,18 @@ enum Command: String, CaseIterable, Codable, Sendable {
 /// moves in the same turn as the keystroke is read one event late; a frame torn down without
 /// firing `pagehide` leaves its token behind until the next top-level navigation
 /// (which clears the set); and a page whose frames block user scripts reports nothing.
-@MainActor enum PageFocus {
+@MainActor package enum PageFocus {
     static let messageName = "vaneedit"
 
     /// Out of the page's reach — see the note above.
-    static let world = WKContentWorld.world(name: "vane-edit")
+    static let world = WKContentWorld.vane
 
     /// All frames: a comment box is as likely to be in an iframe as not. `focusout` fires
     /// *before* focus lands, so it re-reads on the next turn rather than trusting
     /// `activeElement` mid-move; the trailing call covers a field focused before the listeners
     /// existed (`autofocus`); `pagehide` takes the frame's token back out when the frame
     /// goes, and `pageshow` restores it when WebKit brings back a cached document.
-    static let script = """
+    package static let script = """
     (function () {
       if (window.__vaneEdit) return; window.__vaneEdit = true;
       var frame = "f" + Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -956,450 +924,13 @@ enum Command: String, CaseIterable, Codable, Sendable {
     /// a caret and out of it the moment it says it has not. A body that is not one of our own
     /// messages changes nothing — leaving the set as it was is the only answer that cannot
     /// invent a caret or take a real one away.
-    static func frames(_ body: Any, in set: Set<String>) -> Set<String> {
+    package static func frames(_ body: Any, in set: Set<String>) -> Set<String> {
         guard let msg = body as? [String: Any], let frame = msg["frame"] as? String,
               !frame.isEmpty else { return set }
         let editable = (msg["editable"] as? Bool) ?? (msg["editable"] as? NSNumber)?.boolValue
         guard let editable else { return set }
         var out = set
         if editable { out.insert(frame) } else { out.remove(frame) }
-        return out
-    }
-}
-
-// MARK: - check
-
-extension Keybindings {
-    /// Runs `body` against a throwaway defaults suite that is deleted afterwards, with the
-    /// cache dropped on the way in and put back on the way out: nothing inside can read — or
-    /// write — the user's real preferences. Nil only when the suite cannot be made at all,
-    /// which is the one failure a caller has to report rather than swallow.
-    ///
-    /// Not private: `Standard.check` plants a customised binding through it, which is the
-    /// only honest way to assert that a customised install still passes.
-    static func withScratchDefaults<T>(_ name: String, _ body: () -> T) -> T? {
-        let suite = "vane.check.\(name).\(ProcessInfo.processInfo.processIdentifier)"
-        guard let scratch = UserDefaults(suiteName: suite) else { return nil }
-        let real = defaults
-        let realCache = cached
-        defaults = scratch
-        cached = nil
-        defer {
-            defaults = real
-            cached = realCache
-            UserDefaults.dropScratchSuite(suite)
-        }
-        return body()
-    }
-
-    /// Everything asserted here is offline, and none of it touches the user's preferences.
-    static func check() -> [(String, Bool)] {
-        withScratchDefaults("keys", checks) ?? [("scratch defaults suite is available", false)]
-    }
-
-    private static func checks() -> [(String, Bool)] {
-        let t = Keybinding("t", [.command, .shift])
-        let all = Keybinding("x", [.control, .option, .shift, .command])
-        var out: [(String, Bool)] = [
-            ("modifiers print in ⌃⌥⇧⌘ order", all.display == "⌃⌥⇧⌘X"),
-            ("a letter prints uppercase after its modifiers", t.display == "⇧⌘T"),
-            ("⌥⌘I formats the way the Develop menu shows it",
-             Keybinding("i", [.command, .option]).display == "⌥⌘I"),
-            ("an unassigned binding displays as ---", Keybinding.unassigned.display == "---"),
-            ("tab, delete and escape print as glyphs",
-             Keybinding("\t").display == "⇥" && Keybinding("\u{7f}").display == "⌫"
-                && Keybinding("\u{1b}").display == "⎋"),
-            ("return and the arrows print as glyphs",
-             Keybinding("\r").display == "⏎" && Keybinding("\u{F700}").display == "↑"
-                && Keybinding("\u{F701}").display == "↓" && Keybinding("\u{F702}").display == "←"
-                && Keybinding("\u{F703}").display == "→"),
-            ("function keys print as F1…F12",
-             Keybinding("\u{F704}").display == "F1" && Keybinding("\u{F70E}").display == "F11"),
-            ("case does not make two different bindings",
-             Keybinding("T", .command) == Keybinding("t", .command)),
-            ("backtab is stored as shift-tab", Keybinding("\u{19}", .control).display == "⌃⇧⇥"),
-            ("…and turns back into backtab for the menu",
-             Keybinding("\u{19}", .control).menuKeyEquivalent == "\u{19}"),
-            ("a shifted punctuation glyph does not also carry ⇧",
-             Keybinding("+", [.command, .shift]).display == "⌘+"),
-            ("the menu mask matches the modifiers",
-             t.menuModifierMask == [.command, .shift] && t.menuKeyEquivalent == "t"),
-            ("an unassigned binding has no SwiftUI shortcut",
-             Keybinding.unassigned.keyboardShortcut == nil && t.keyboardShortcut != nil),
-        ]
-
-        // Codable, then the same trip through UserDefaults.
-        let encoded = try? JSONEncoder().encode(t)
-        let decoded = encoded.flatMap { try? JSONDecoder().decode(Keybinding.self, from: $0) }
-        out.append(("a binding round-trips through Codable", decoded == t))
-
-        // Defaults, spot-checked against the key equivalents Menu.swift/UI.swift hardcode.
-        out += [
-            ("New Tab defaults to ⌘T", binding(for: .newTab).display == "⌘T"),
-            ("Reopen Closed Tab defaults to ⇧⌘T", binding(for: .reopenClosedTab).display == "⇧⌘T"),
-            ("Reload Ignoring Cache defaults to ⇧⌘R", binding(for: .hardReload).display == "⇧⌘R"),
-            ("Show Web Inspector defaults to ⌥⌘I", binding(for: .showWebInspector).display == "⌥⌘I"),
-            ("Enter Full Screen defaults to ⌃⌘F", binding(for: .fullScreen).display == "⌃⌘F"),
-            ("Back defaults to ⌘[", binding(for: .back).display == "⌘["),
-            ("Fill Password defaults to ⌥⌘L", binding(for: .fillPassword).display == "⌥⌘L"),
-            ("Show Library defaults to ⇧⌘L, the way Arc binds it",
-             binding(for: .showLibrary).display == "⇧⌘L"),
-            ("Pin Tab defaults to ⌘D, the way Arc binds it",
-             binding(for: .pinTab).display == "⌘D"),
-            ("Favourite Tab ships unbound, as Arc does",
-             binding(for: .favouriteTab).display == "---"),
-            ("Show Toolbar defaults to ⇧⌘D, the way Arc binds it",
-             binding(for: .toggleToolbar).display == "⇧⌘D"
-                && conflicts(Keybinding("d", [.command, .shift])) == [.toggleToolbar]),
-            ("Bookmark This Page keeps ⌥⌘D",
-             binding(for: .bookmarkPage).display == "⌥⌘D"),
-            ("Clear Tabs defaults to ⇧⌘K", binding(for: .clearTabs).display == "⇧⌘K"),
-            ("Copy Page URL defaults to ⇧⌘C", binding(for: .copyPageURL).display == "⇧⌘C"),
-            ("⌘W archives rather than closes, the way Arc names it",
-             Command.closeTab.title == "Archive Tab" && binding(for: .closeTab).display == "⌘W"),
-            ("Next and Previous Space default to ⌥⌘→ and ⌥⌘←",
-             binding(for: .nextSpace).display == "⌥⌘→"
-                && binding(for: .previousSpace).display == "⌥⌘←"),
-            ("Go to Space N defaults to ⌃N",
-             binding(for: .goToSpace1).display == "⌃1" && binding(for: .goToSpace9).display == "⌃9"),
-            ("the Tab Switcher goes forwards on ⌃⇥, not backwards",
-             binding(for: .tabSwitcher).display == "⌃⇥"
-                && binding(for: .tabSwitcherBackwards).display == "⌃⇧⇥"),
-            ("Next and Previous Tab walk the sidebar on ⌥⌘↓ and ⌥⌘↑",
-             binding(for: .nextTab).display == "⌥⌘↓"
-                && binding(for: .previousTab).display == "⌥⌘↑"),
-            ("View History defaults to ⌘Y", binding(for: .viewHistory).display == "⌘Y"),
-            ("Downloads defaults to ⇧⌘J", binding(for: .showDownloads).display == "⇧⌘J"),
-            ("Minimize defaults to ⌘M", binding(for: .minimizeWindow).display == "⌘M"),
-            ("Vane Help ships unbound, the way Safari's Help item does — ⇧⌘/ is macOS's own",
-             binding(for: .vaneHelp).display == "---"),
-            ("Open File defaults to ⌘O", binding(for: .openFile).display == "⌘O"),
-            ("Save Page As defaults to ⇧⌘S, leaving ⌘S the sidebar's",
-             binding(for: .savePageAs).display == "⇧⌘S"
-                && binding(for: .toggleSidebar).display == "⌘S"),
-            ("Find Next and Previous default to ⌘G and ⇧⌘G",
-             binding(for: .findNext).display == "⌘G"
-                && binding(for: .findPrevious).display == "⇧⌘G"),
-            ("Select Tab 1 defaults to ⌘1", binding(for: .selectTab1).display == "⌘1"),
-            // The local monitor sees every keyDown in the app. If a bare keystroke ever
-            // resolved to a command, typing would stop working everywhere.
-            ("a bare letter matches no command", command(for: Keybinding("a", [])) == nil),
-            ("a bare digit matches no command", command(for: Keybinding("1", [])) == nil),
-            ("shift alone matches no command", command(for: Keybinding("A", [.shift])) == nil),
-            ("an unassigned binding matches no command", command(for: .unassigned) == nil),
-            ("Command Palette defaults to ⇧⌘P", binding(for: .commandPalette).display == "⇧⌘P"),
-            ("Zoom In defaults to ⌘+", binding(for: .zoomIn).display == "⌘+"),
-            ("Import Passwords ships unbound", binding(for: .importPasswords).display == "---"),
-            // Arc's split keys. ⌃⇧= and ⌃⇧- arrive as ⌃+ and ⌃_ because the shifted glyph
-            // already carries the shift — the same fold ⌘+ has always gone through.
-            ("Add Split View defaults to Arc's ⌃⇧=", binding(for: .addSplit).display == "⌃+"),
-            ("Remove Split defaults to Arc's ⌃⇧-", binding(for: .removeSplit).display == "⌃_"),
-            ("Next Pane defaults to ⌃⇧N", binding(for: .nextPane).display == "⌃⇧N"),
-        ]
-
-        // Conflicts.
-        out.append(("the shipped defaults do not collide with each other",
-                    Command.allCases.filter { binding(for: $0).isAssigned }
-                        .allSatisfy { conflicts(binding(for: $0)) == [$0] }))
-        // The same thing said about `defaultBinding` itself rather than about what the
-        // store hands back, so a duplicate cannot hide behind an override.
-        let shipped = Command.allCases.map(\.defaultBinding).filter(\.isAssigned)
-        out.append(("no two commands ship with the same default binding",
-                    Set(shipped).count == shipped.count))
-        out.append(("an unassigned binding conflicts with nothing",
-                    conflicts(.unassigned).isEmpty))
-        set(Keybinding("t", .command), for: .newWindow)
-        out.append(("a rebind onto another command's keys is reported",
-                    Set(conflicts(Keybinding("t", .command))) == [.newTab, .newWindow]))
-        out.append(("the override wins over the default",
-                    binding(for: .newWindow).display == "⌘T"))
-
-        // The scratch suite this check runs against is emptied when it returns and its file
-        // deleted when the run ends — see `UserDefaults.dropScratchSuite`. Only the path
-        // arithmetic is pure enough to assert here; that the file actually goes is proved by
-        // the count in ~/Library/Preferences not growing over a run.
-        out.append(("a scratch suite's file is the plist cfprefsd writes for it",
-                    UserDefaults.suitePlist("vane.check.keys.1", home: "/Users/ada")
-                        == "/Users/ada/Library/Preferences/vane.check.keys.1.plist"))
-
-        // Persistence: drop the cache so the read has to come back off the suite.
-        cached = nil
-        out.append(("an override survives a trip through UserDefaults",
-                    binding(for: .newWindow).display == "⌘T"))
-
-        // Migration: the ⌃⇥ swap and ⌘D moving from Favourite to Pin.
-        let stale: [String: Keybinding] = [
-            Command.previousTab.rawValue: Keybinding("\t", .control),
-            Command.favouriteTab.rawValue: Keybinding("d", .command),
-            Command.pinTab.rawValue: Keybinding("f", [.command, .control, .option]),
-            Command.newTab.rawValue: Keybinding("t", .command),
-        ]
-        let migrated = migrate(stale, moved: movedDefaults, from: 0)
-        // The other half of the migration: a binding saved before `reserved` refused it.
-        // Somebody who put Search Tabs on ⌘C back then still has it, and it still wins over
-        // Copy in every text field — the monitor runs ahead of AppKit.
-        let hijacked: [String: Keybinding] = [
-            Command.searchTabs.rawValue: Keybinding("c", .command),
-            Command.commandPalette.rawValue: .unassigned,
-            Command.newWindow.rawValue: Keybinding("n", [.command, .option, .shift]),
-        ]
-        let unhijacked = migrate(hijacked, moved: movedDefaults, from: 0)
-        out += [
-            ("a binding saved onto ⌘C is dropped, so Copy is the field's again",
-             unhijacked[Command.searchTabs.rawValue] == nil),
-            ("a deliberate unbinding is not a reserved chord, so it survives",
-             unhijacked[Command.commandPalette.rawValue] == .unassigned),
-            ("a chord nobody reserves is left alone",
-             unhijacked[Command.newWindow.rawValue] == Keybinding("n", [.command, .option, .shift])),
-            ("a saved binding that was only the old default is dropped",
-             migrated[Command.previousTab.rawValue] == nil
-                && migrated[Command.favouriteTab.rawValue] == nil),
-            ("a binding the user really chose is not touched",
-             migrated[Command.pinTab.rawValue] == Keybinding("f", [.command, .control, .option])),
-            ("a command whose default never moved is not touched",
-             migrated[Command.newTab.rawValue] == Keybinding("t", .command)),
-            ("migrating twice changes nothing more",
-             migrate(migrated, moved: movedDefaults, from: 0) == migrated),
-            ("every moved default is a binding the app no longer ships",
-             movedDefaults.allSatisfy { $0.key.defaultBinding != $0.value }),
-        ]
-        // …and each step runs only for a table old enough to need it, rather than every step
-        // every time: somebody already at 2 gets their table back exactly as they saved it.
-        let both = stale.merging(hijacked) { a, _ in a }
-        let from0 = migrate(both, moved: movedDefaults, from: 0)
-        let from1 = migrate(both, moved: movedDefaults, from: 1)
-        out += [
-            ("a table saved before any migration goes through both steps",
-             from0[Command.favouriteTab.rawValue] == nil
-                && from0[Command.searchTabs.rawValue] == nil),
-            ("a table already past the moved defaults keeps them, and only loses ⌘C",
-             from1[Command.favouriteTab.rawValue] == Keybinding("d", .command)
-                && from1[Command.searchTabs.rawValue] == nil),
-            ("a table at the current version is handed back untouched",
-             migrate(both, moved: movedDefaults, from: migration) == both),
-            ("whatever ran, the table is stamped at 3 and has nothing left to run",
-             migration == 3 && migrate(both, moved: movedDefaults, from: migration) == both),
-        ]
-        // Step 3: ⇧⌘D became Show Toolbar's default; a binding already there keeps it.
-        let shiftD = Keybinding("d", [.command, .shift])
-        let toolbar = Command.toggleToolbar.rawValue
-        let claimed = migrate([Command.newTab.rawValue: shiftD], moved: movedDefaults, from: 2)
-        let pinOld = migrate([Command.pinTab.rawValue: shiftD], moved: movedDefaults, from: 0)
-        let ownToolbar = migrate([toolbar: Keybinding("t", [.command, .option]),
-                                  Command.newTab.rawValue: shiftD], moved: movedDefaults, from: 2)
-        out += [
-            ("a saved ⇧⌘D keeps its command and Show Toolbar is left unbound",
-             claimed[Command.newTab.rawValue] == shiftD && claimed[toolbar] == .unassigned),
-            ("Pin Tab's old ⇧⌘D default is no claim, so Show Toolbar keeps ⇧⌘D",
-             pinOld[Command.pinTab.rawValue] == nil && pinOld[toolbar] == nil),
-            ("a Show Toolbar binding the user chose is not touched",
-             ownToolbar[toolbar] == Keybinding("t", [.command, .option])),
-            ("a table with ⇧⌘D free keeps Show Toolbar on it",
-             migrate([:], moved: movedDefaults, from: 2)[toolbar] == nil),
-            ("a table already at 3 is not migrated again",
-             migrate([Command.newTab.rawValue: shiftD], moved: movedDefaults, from: 3)[toolbar] == nil),
-        ]
-        // And the same thing through the store, which is where it bites: a table written
-        // before this migration existed, read back once.
-        let old = Saved(bindings: [Command.searchTabs.rawValue: Keybinding("c", .command)],
-                        priorities: [:], migrated: 1)
-        if let blob = try? JSONEncoder().encode(old) {
-            defaults.set(blob, forKey: storeKey)
-            cached = nil
-            out.append(("a table saved before the migration comes back with ⌘C gone",
-                        binding(for: .searchTabs) == Command.searchTabs.defaultBinding
-                            && command(for: Keybinding("c", .command)) == nil))
-        } else {
-            out.append(("a table saved before the migration comes back with ⌘C gone", false))
-        }
-        // The iCloud path: an adopted table stamped 2 that holds ⇧⌘D, picked up the way
-        // `reloadICloudPreferences` does it — the cache dropped, the getter migrating.
-        let synced = Saved(bindings: [Command.newTab.rawValue: shiftD], priorities: [:], migrated: 2)
-        if let blob = try? JSONEncoder().encode(synced) {
-            defaults.set(blob, forKey: storeKey)
-            reloadICloudPreferences()
-            out.append(("an adopted iCloud table holding ⇧⌘D keeps it, with Show Toolbar unbound",
-                        command(for: shiftD) == .newTab
-                            && binding(for: .toggleToolbar) == .unassigned
-                            && conflicts(shiftD) == [.newTab]))
-        } else {
-            out.append(("an adopted iCloud table holding ⇧⌘D keeps it, with Show Toolbar unbound", false))
-        }
-        reset(.newTab)
-        reset(.toggleToolbar)
-
-        // Reset.
-        reset(.newWindow)
-        out.append(("reset restores the default", binding(for: .newWindow).display == "⌘N"))
-        set(.unassigned, for: .newTab)
-        out.append(("unbinding is a real choice, not a reset",
-                    binding(for: .newTab).display == "---"))
-        resetAll()
-        out.append(("reset all restores every default",
-                    binding(for: .newTab).display == "⌘T" && binding(for: .newWindow).display == "⌘N"))
-
-        // Search.
-        out += [
-            ("an empty query lists everything", search("  ").count == Command.allCases.count),
-            ("search by name", search("new tab").first == .newTab),
-            ("search by name is fuzzy and case-insensitive", search("RLDIGN").first == .hardReload),
-            ("search by shortcut glyphs", search("⌘T").contains(.newTab)),
-            ("search by spelled-out shortcut", search("cmd t").contains(.newTab)),
-            ("search by shortcut with a plus", search("command+t").contains(.newTab)),
-            ("every spelling of a shortcut ranks the same command first",
-             search("⌘T").first == .newTab && search("cmd t").first == .newTab
-                && search("command+t").first == .newTab),
-            ("…including the option key's three names",
-             search("⌥⌘i").first == .showWebInspector
-                && search("option cmd i").first == .showWebInspector
-                && search("alt+command+i").first == .showWebInspector),
-            ("modifiers are order-insensitive in a query",
-             search("shift cmd t").contains(.reopenClosedTab)
-                && search("cmd shift t").contains(.reopenClosedTab)),
-            ("a shortcut query does not return the wrong modifiers",
-             !search("cmd t").contains(.reopenClosedTab)),
-            ("named keys can be typed", search("ctrl tab").contains(.tabSwitcher)),
-            ("a modifiers-only query lists everything using them",
-             search("⌥⌘").contains(.showWebInspector) && !search("⌥⌘").contains(.newTab)),
-            ("a plain word is not mistaken for a shortcut",
-             !search("options").contains(.newTab)),
-            ("a query matching nothing returns nothing", search("zzzz").isEmpty),
-        ]
-
-        // Reserved.
-        out += [
-            ("⌘Q is refused", reserved(Keybinding("q", .command)) != nil),
-            ("⌘⇧Q is refused", reserved(Keybinding("q", [.command, .shift])) != nil),
-            ("⌘⇥ is refused", reserved(Keybinding("\t", .command)) != nil),
-            ("⌘Space is refused", reserved(Keybinding(" ", .command)) != nil),
-            ("a bare key with no ⌘/⌃/⌥ is refused", reserved(Keybinding("t")) != nil),
-            ("a bare function key is allowed", reserved(Keybinding("\u{F704}")) == nil),
-            ("an ordinary binding is allowed", reserved(Keybinding("t", .command)) == nil),
-            ("unassigned is not reserved", reserved(.unassigned) == nil),
-            // Rebinding one of these would take the keystroke off every text field and every
-            // page in the app, because the monitor runs ahead of the menu.
-            ("⌘C, ⌘V, ⌘X, ⌘Z and ⌘A are refused: they are the page's and the field's",
-             ["c", "v", "x", "z", "a"].allSatisfy { reserved(Keybinding($0, .command)) != nil }),
-            ("…and so is ⌥⇧⌘V",
-             reserved(Keybinding("v", [.command, .option, .shift])) != nil),
-            // ⇧⌘/ reaches the app as ⌘?, the shifted glyph carrying its own shift.
-            ("⌘? is refused: ⇧⌘/ opens the Help menu's search in every Mac app",
-             reserved(Keybinding("?", [.command, .shift])) != nil
-                && reserved(Keybinding("?", .command)) != nil),
-            ("a chord Vane itself ships on is not reserved — that is a conflict to warn about, not a refusal",
-             reserved(Keybinding("t", .command)) == nil
-                && reserved(Keybinding("l", .command)) == nil),
-        ]
-
-        // A modal session owns the app: neither route into a command may fire behind one.
-        out += [
-            ("nothing of Vane's own runs while a modal session is up — the quit card, an "
-             + "alert, a save panel — so ⌘W cannot archive a tab under the scrim",
-             !runs(modal: true)),
-            ("with no session up, commands run as usual", runs(modal: false)),
-        ]
-
-        // Priority.
-        out.append(("commands default to browser priority", priority(for: .find) == .browser))
-        setPriority(.page, for: .find)
-        cached = nil
-        out.append(("page priority round-trips through UserDefaults", priority(for: .find) == .page))
-        out.append(("priority is per command", priority(for: .newTab) == .browser))
-        reset(.find)
-        out.append(("reset clears the priority too", priority(for: .find) == .browser))
-
-        // Arc's second chord for Back and Forward, and the two guards on it.
-        let left = Keybinding("\u{F702}", .command), right = Keybinding("\u{F703}", .command)
-        out += [
-            ("Back and Forward also answer to ⌘← and ⌘→",
-             aliases[.back]?.display == "⌘←" && aliases[.forward]?.display == "⌘→"),
-            ("the arrows are a second chord, not a rebind: ⌘[ and ⌘] still stand",
-             binding(for: .back).display == "⌘[" && binding(for: .forward).display == "⌘]"),
-            ("no command ships bound to the alias chords, so nothing is shadowed",
-             aliases.values.allSatisfy { command(for: $0) == nil }),
-            ("⌥⌘← is still Previous Space, not Back",
-             command(for: Keybinding("\u{F702}", [.command, .option])) == .previousSpace
-                && command(for: Keybinding("\u{F703}", [.command, .option])) == .nextSpace),
-            ("with nothing typing, ⌘← goes back and ⌘→ goes forward",
-             alias(left, fieldEditor: false, pageEditable: false) == .back
-                && alias(right, fieldEditor: false, pageEditable: false) == .forward),
-            ("a field editor in the chrome keeps ⌘← for the caret",
-             alias(left, fieldEditor: true, pageEditable: false) == nil
-                && alias(right, fieldEditor: true, pageEditable: false) == nil),
-            ("a text field on the page keeps it too — navigating out of a half-typed form is the one outcome nobody means",
-             alias(left, fieldEditor: false, pageEditable: true) == nil
-                && alias(right, fieldEditor: false, pageEditable: true) == nil),
-            ("both at once is still nothing",
-             alias(left, fieldEditor: true, pageEditable: true) == nil),
-            ("a chord that is not an alias is not one however the guards stand",
-             alias(Keybinding("t", .command), fieldEditor: false, pageEditable: false) == nil),
-            // The standard chords Arc's own keys had spent elsewhere, answered as second
-            // chords. ⇧⌘[ sends "{", ⇧⌘] sends "}" and ⌘= is ⌘+ without the shift — on a
-            // layout that sends those glyphs, which is the ceiling noted on `aliases`.
-            ("⇧⌘[ and ⇧⌘] walk the tabs on a layout that sends { and }",
-             alias(Keybinding("{", .command), fieldEditor: false, pageEditable: false) == .previousTab
-                && alias(Keybinding("}", .command), fieldEditor: false,
-                         pageEditable: false) == .nextTab),
-            ("…and keep working while a page's text box has the caret: they are not editing keys",
-             alias(Keybinding("}", .command), fieldEditor: true, pageEditable: true) == .nextTab),
-            ("⌘= zooms in as well as ⌘+",
-             alias(Keybinding("=", .command), fieldEditor: false, pageEditable: false) == .zoomIn),
-            ("the arrows are still the only chords a caret takes back",
-             caretAliases == [Keybinding("\u{F702}", .command), Keybinding("\u{F703}", .command)]),
-            ("no alias chord is one a command already ships on",
-             aliases.values.allSatisfy { command(for: $0) == nil }),
-            ("no two commands share an alias chord",
-             Set(aliases.values).count == aliases.count),
-        ]
-
-        // The page's half of the guard, as it arrives over the message handler. Per frame,
-        // because each frame only ever speaks for itself.
-        func report(_ frame: String, _ editable: Bool, _ set: Set<String>) -> Set<String> {
-            PageFocus.frames(["frame": frame, "editable": editable], in: set)
-        }
-        let top = "f-top", inner = "f-iframe"
-        out += [
-            ("a frame reporting a caret puts itself in the set",
-             report(top, true, []) == [top]),
-            ("…and reporting a blur takes itself back out",
-             report(top, false, [top]).isEmpty),
-            // The ordering that a single flag got wrong: focus moves from an iframe's field to
-            // a top-level one, and the iframe's deferred focusout lands *after* the top
-            // frame's focusin.
-            ("a frame's blur does not clear another frame's caret", {
-                var live: Set<String> = [inner]        // typing in the iframe
-                live = report(top, true, live)         // clicked into a top-level field
-                live = report(inner, false, live)      // the iframe's deferred focusout
-                return live == [top]
-            }()),
-            ("two frames with carets both have to go quiet before the tab is idle", {
-                var live = report(top, true, [])
-                live = report(inner, true, live)
-                live = report(top, false, live)
-                return live == [inner]
-            }()),
-            ("the same frame saying it twice is still one frame",
-             report(top, true, [top]) == [top]),
-            ("a body that is not one of our messages changes nothing",
-             PageFocus.frames("yes", in: [top]) == [top]
-                && PageFocus.frames(["frame": top], in: [top]) == [top]
-                && PageFocus.frames(["editable": true], in: [top]) == [top]
-                && PageFocus.frames(["frame": "", "editable": true], in: []).isEmpty),
-            ("the script identifies its frame and uses the page-cache lifecycle for focus",
-             PageFocus.script.contains("focusin") && PageFocus.script.contains("focusout")
-                && PageFocus.script.contains("isContentEditable")
-                && PageFocus.script.contains("pagehide") && PageFocus.script.contains("pageshow")
-                && !PageFocus.script.contains("\"unload\"")
-                && PageFocus.script.contains("frame: frame")),
-        ]
-
-        // Routing, minus the NSEvent (which needs an app to be meaningful).
-        out.append(("a binding resolves to its command", command(for: Keybinding("t", .command)) == .newTab))
-        out.append(("an unassigned binding resolves to nothing", command(for: .unassigned) == nil))
-        out.append(("an unbound key resolves to nothing",
-                    command(for: Keybinding("j", [.command, .control, .option])) == nil))
-
-        resetAll()
         return out
     }
 }

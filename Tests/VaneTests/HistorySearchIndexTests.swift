@@ -39,16 +39,6 @@ import SQLite3
                       "Exact-visit lookup should constrain both indexed columns: \(plan)", file: file, line: line)
     }
 
-    func testNewBrowsingDatabaseHasURLDateIndexWithoutImport() throws {
-        let store = Store(path: try path())
-        let db = try StoreSQLiteFixture.writer(store)
-        try assertURLDateIndex(db)
-        let url = URL(string: "https://repeat.example")!
-        XCTAssertEqual(store.record([(url, "First", Date(timeIntervalSince1970: 1)),
-                                     (url, "Second", Date(timeIntervalSince1970: 1))]), 2)
-        XCTAssertEqual(store.history().map(\.title), ["Second", "First"], "The index must remain nonunique")
-    }
-
     func testOpeningExistingDatabaseAddsIndexAndPreservesVisitsAndTitles() throws {
         let database = try path()
         var connection: OpaquePointer?

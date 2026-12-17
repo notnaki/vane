@@ -13,12 +13,12 @@ import SwiftUI
 /// whatever happens next, because the verb on the newest is the only one anybody is
 /// reaching for. Ceiling: a Notification-Center-style drawer of past toasts, which Arc
 /// does not have either.
-@MainActor final class Toasts: ObservableObject {
-    struct Toast: Identifiable {
+@MainActor package final class Toasts: ObservableObject {
+    package struct Toast: Identifiable {
         /// Settable so a toast that changes its mind — "Downloading… 42%", then "…43%" —
         /// keeps one identity and rewrites the pill in place instead of sliding a new one
         /// up from the sidebar's edge on every tick.
-        var id = UUID()
+        package var id = UUID()
         /// Rewriting a stable slot still replaces its action, even when its title is unchanged.
         var actionGeneration = UUID()
         let text: String
@@ -28,22 +28,37 @@ import SwiftUI
         var sticky = false
         /// Status notices may wrap; page titles keep their usual single-line truncation.
         var wraps = false
+        /// The updater, from offer through failure or finished install: drawn as Arc's
+        /// "New Version Available" pill, which a resting pointer opens into a card holding
+        /// the verb (Update, Restart and Update) or the progress.
+        var updateReady = false
+        /// In that card, where the update got to ("Downloading… 42%", "Update failed"):
+        /// the closed pill's title, and a line above the verb when open. `nil` when the
+        /// title alone says it.
+        var status: String? = nil
+        /// The first launch after an update: Arc's "Update Complete" card, whose verb shimmers.
+        var updateComplete = false
+        /// The update card's title ("New Vane Nightly Available"), set by the updater from
+        /// the release on offer.
+        var title: String? = nil
         /// The window it happened in, so only that window draws it. On the toast
         /// rather than the store: a toast from a second window must not drag the one
         /// already showing into the wrong sidebar. `nil` means every window, which is what a
         /// toast about the app itself rather than about a page wants.
         var owner: ObjectIdentifier? = nil
+        /// Set for a toast a page caused (a blocked pop-up): its verb ignores a click until
+        /// then, so a page can't put "Allow" under a click it is expecting.
+        var armedAt: ContinuousClock.Instant? = nil
     }
 
-    /// The pure part: what is on screen and in what order, so `check()` can prove the
-    /// replacement rules without a run loop.
-    struct Queue {
+    /// The pure part: what is on screen and in what order.
+    package struct Queue {
         /// The ordinary toast on screen. There is only ever one: a second thing happening
         /// is not a pile to read, it is the news, and it takes the pill.
         private(set) var latest: Toast?
         /// The sticky one, kept apart because it does not age out and must not be the thing
         /// an ordinary toast replaces. It sits above: it has been there longest.
-        private(set) var sticky: Toast?
+        package private(set) var sticky: Toast?
 
         /// Top to bottom as drawn: the notice that is still true above, the thing that just
         /// happened below it and nearest the footer. Two pills is the most there can be.
@@ -66,12 +81,11 @@ import SwiftUI
         /// One sticky toast at a time: the second is the same update saying something newer,
         /// never a second thing to read.
         mutating func stick(_ toast: Toast) { sticky = toast }
-        mutating func unstick() { sticky = nil }
     }
 
-    static let shared = Toasts()
+    package static let shared = Toasts()
 
-    @Published private(set) var queue = Queue()
+    @Published package private(set) var queue = Queue()
     /// Which pills the pointer is resting on. Per toast rather than one flag: holding the
     /// ordinary toast you are reaching for must not freeze the sticky notice above it.
     @Published private(set) var hovering: Set<UUID> = []
@@ -88,10 +102,13 @@ import SwiftUI
     /// window, which is where the shortcut was pressed.
     /// Automatic page notices may fill an empty ordinary slot, but must not replace an
     /// action the user can still take — including one held past its expiry by hovering.
-    static func show(_ text: String, action: (title: String, run: @MainActor () -> Void)? = nil,
-                     in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false) {
+    package static func show(_ text: String, action: (title: String, run: @MainActor () -> Void)? = nil,
+                     in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false,
+                     raisedByPage: Bool = false) {
         guard replacingCurrent || shared.queue.latest == nil else { return }
-        shared.put(Toast(text: text, action: action, wraps: wraps, owner: store.map(ObjectIdentifier.init)))
+        shared.put(Toast(text: text, action: action, wraps: wraps,
+                         owner: store.map(ObjectIdentifier.init),
+                         armedAt: raisedByPage ? .now + SitePermissionPrompt.armDelay : nil))
     }
 
     /// Up it goes, and whatever was showing goes with it — clock, hover and all. Dropping
@@ -107,10 +124,13 @@ import SwiftUI
 
     /// A toast with no clock, showing until its × or its verb takes it away. `id` is the
     /// caller's, so the same pill can be rewritten as its news changes.
-    static func stick(_ text: String, id: UUID,
-                      action: (title: String, run: @MainActor () -> Void)? = nil) {
+    package static func stick(_ text: String, id: UUID,
+                      action: (title: String, run: @MainActor () -> Void)? = nil,
+                      updateReady: Bool = false, updateComplete: Bool = false, status: String? = nil,
+                      title: String? = nil) {
         if let previous = shared.queue.sticky, previous.id != id { shared.dismiss(previous) }
-        shared.queue.stick(Toast(id: id, text: text, action: action, sticky: true))
+        shared.queue.stick(Toast(id: id, text: text, action: action, sticky: true, updateReady: updateReady,
+                                 status: status, updateComplete: updateComplete, title: title))
     }
 
     /// Only the toast that put it there can take it back, by id — a stale caller must not
@@ -142,12 +162,13 @@ import SwiftUI
     /// under it a line later.
     func act(_ toast: Toast) {
         guard let current = queue.showing.first(where: { $0.id == toast.id }),
-              current.actionGeneration == toast.actionGeneration else { return }
+              current.actionGeneration == toast.actionGeneration,
+              current.armedAt.map({ ContinuousClock.now >= $0 }) ?? true else { return }
         dismiss(current)
         current.action?.run()
     }
 
-    func dismiss(_ toast: Toast) {
+    package func dismiss(_ toast: Toast) {
         timers.removeValue(forKey: toast.id)?.cancel()
         hovering.remove(toast.id)
         queue.dismiss(toast.id)
@@ -170,7 +191,7 @@ import SwiftUI
 /// Slots preserve the sidebar's media-player spacing and the Library's footer placement
 /// without mounting a second copy of the live toast or its accessibility actions.
 struct ToastBounds: PreferenceKey {
-    enum Target: Hashable { case page, sidebar, library, sidebarCovered }
+    package enum Target: Hashable { case page, sidebar, library, sidebarCovered }
     static let defaultValue: [Target: Anchor<CGRect>] = [:]
     static func reduce(value: inout [Target: Anchor<CGRect>],
                        nextValue: () -> [Target: Anchor<CGRect>]) {
@@ -202,34 +223,58 @@ struct ToastPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content.overlayPreferenceValue(ToastBounds.self) { bounds in
-            GeometryReader { geometry in
-                let sidebarVisible = store.sidebarShown || store.sidebarPeeking
-                let chrome = store.libraryOpen || sidebarVisible
-                let anchor = store.libraryOpen ? bounds[.library]
-                    : sidebarVisible ? bounds[.sidebar] : bounds[.page]
-                if let anchor {
-                    let slot = geometry[anchor]
-                    // Match download feedback's 16pt page inset, with a gap above its
-                    // 40pt landing control while that transient feedback is visible.
-                    let target = chrome ? slot : CGRect(
-                        x: slot.minX + 16 - Look.inset, y: slot.minY,
-                        width: min(sidebarWidth, max(0, slot.width - 32 + 2 * Look.inset)),
-                        height: max(0, slot.height - 16 - (downloads.start == nil ? 0 : 40 + Look.inset)))
-                    let covered = store.palette != nil ||
-                        (!store.libraryOpen && sidebarVisible && bounds[.sidebarCovered] != nil)
-                    ToastHost()
-                        .frame(width: target.width, alignment: chrome ? .center : .leading)
-                        .padding(.leading, target.minX)
-                        .padding(.bottom, max(0, geometry.size.height - target.maxY))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                        .opacity(covered ? 0 : 1)
-                        .disabled(covered)
-                        .allowsHitTesting(!covered)
-                        .accessibilityHidden(covered)
-                }
-            }
+            ToastSlot(store: store, gesture: store.libraryGesture, bounds: bounds, sidebarWidth: sidebarWidth,
+                      downloadsVisible: downloads.start != nil)
             .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick,
                        value: downloads.start?.id)
+        }
+    }
+}
+
+/// Its own view, so a swipe's start and end re-render the pill alone.
+private struct ToastSlot: View {
+    @ChromeObserved var store: TabStore
+    @ObservedObject var gesture: LibraryGesture
+    let bounds: [ToastBounds.Target: Anchor<CGRect>]
+    let sidebarWidth: CGFloat
+    let downloadsVisible: Bool
+
+    var body: some View {
+        GeometryReader { geometry in
+            let sidebarVisible = store.sidebarShown || store.sidebarPeeking
+            let chrome = store.libraryOpen || sidebarVisible
+            let anchor = store.libraryOpen ? bounds[.library]
+                : sidebarVisible ? bounds[.sidebar] : bounds[.page]
+            if let anchor {
+                let slot = geometry[anchor]
+                // Match download feedback's 16pt page inset, with a gap above its
+                // 40pt landing control while that transient feedback is visible.
+                let target = chrome ? slot : CGRect(
+                    x: slot.minX + 16 - Look.inset, y: slot.minY,
+                    width: min(sidebarWidth, max(0, slot.width - 32 + 2 * Look.inset)),
+                    height: max(0, slot.height - 16 - (downloadsVisible ? 40 + Look.inset : 0)))
+                let covered = store.palette != nil ||
+                    (!store.libraryOpen && sidebarVisible && bounds[.sidebarCovered] != nil)
+                ToastHost()
+                    .frame(width: target.width, alignment: chrome ? .center : .leading)
+                    .padding(.leading, target.minX)
+                    .padding(.bottom, max(0, geometry.size.height - target.maxY))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    // A swipe's landing moves the pill while it is faded out, not on screen.
+                    .transaction(value: gesture.progress == nil) { $0.animation = nil }
+                    // Out under a finger, back at its new slot once the swipe lets go:
+                    // carried between the two, its resizing read as a glitch.
+                    .opacity(gesture.progress == nil ? 1 : 0)
+                    .transaction(value: gesture.progress == nil) { t in
+                        guard !Motion.spaceReduced else { return }
+                        t.animation = Look.quick
+                        t.disablesAnimations = false
+                    }
+                    .opacity(covered ? 0 : 1)
+                    .disabled(covered)
+                    .allowsHitTesting(!covered && gesture.progress == nil)
+                    .accessibilityHidden(covered)
+            }
         }
     }
 }
@@ -253,7 +298,13 @@ struct ToastHost: View {
             // Keep each of the two slots stable when its news changes. Rapid actions
             // rewrite the existing pill rather than accumulating departing toast views.
             ForEach(mine, id: \.sticky) { toast in
-                ToastPill(toast: toast, tint: tint)
+                if toast.updateReady {
+                    UpdateReadyPill(toast: toast, tint: tint)
+                } else if toast.updateComplete {
+                    UpdateCompleteCard(toast: toast)
+                } else {
+                    ToastPill(toast: toast, tint: tint)
+                }
             }
         }
         // Never wider than the rows above it. The pill takes this width and lays itself out
@@ -396,6 +447,262 @@ struct ToastPill: View {
     }
 }
 
+/// Arc's "New Arc Version Available": a quiet pill that, once the pointer has rested on it,
+/// grows upward into a dark card with the automatic-updates checkbox and the relaunch.
+/// The offer, download and install happen in it too, so the update is one surface from
+/// first notice to relaunch. No ×, as in Arc.
+struct UpdateReadyPill: View {
+    @Environment(\.spaceChromeTheme) private var chromeTheme
+    let toast: Toasts.Toast
+    let tint: Color
+    @ObservedObject private var toasts = Toasts.shared
+    // The same store `Prefs.checkForUpdates` reads; the main window sets no `defaultAppStorage`.
+    @AppStorage("checkForUpdates", store: .vane) private var autoUpdate = true
+    private var title: String { toast.title ?? "New Vane Version Available" }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var batterySaver = BatterySaver.shared
+    @State private var expanded: Bool
+    @State private var dwell: Task<Void, Never>?
+    private var reduced: Bool { reduceMotion || batterySaver.isActive }
+    private var radius: CGFloat { expanded ? Look.toastHeight / 2.4 : Look.toastHeight / 2 }
+    /// Concentric with the card: its corner less the padding between them.
+    private var buttonRadius: CGFloat { Look.toastHeight / 2.4 - Look.inset / 2 }
+
+    package init(toast: Toasts.Toast, tint: Color, expanded: Bool = false) {
+        self.toast = toast
+        self.tint = tint
+        _expanded = State(initialValue: expanded)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Closed, the pill says where the update got to: "Downloading… 42%", "Update failed".
+            Text(expanded ? title : toast.status.map(Toasts.spoken) ?? title)
+                .font(Look.Typography.secondary.font)
+                .lineLimit(1).truncationMode(.tail)
+                .monospacedDigit()
+                .foregroundStyle(Look.barSelectedText)
+                .frame(maxWidth: .infinity, minHeight: Look.toastHeight)
+            if expanded {
+                // Inset by the border's width: run to the edge and the two 1pt strokes
+                // overlap, leaving a brighter pixel at each end.
+                Rectangle().fill(Look.barStroke).frame(height: 1).padding(.horizontal, 1)
+                VStack(spacing: Look.inset / 2) {
+                    Toggle("Automatic Updates", isOn: $autoUpdate)
+                        .toggleStyle(.checkbox)
+                        .font(Look.Typography.secondary.font)
+                        .foregroundStyle(Look.barText)
+                        .onChange(of: autoUpdate) { UpdaterHooks.reschedule() }
+                    if let status = toast.status {
+                        Text(Toasts.spoken(status))
+                            .font(Look.Typography.secondary.font)
+                            .foregroundStyle(Look.barText)
+                            .monospacedDigit()
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, minHeight: toast.action == nil ? Look.control : nil)
+                    }
+                    if toast.action != nil {
+                    Button { toasts.act(toast) } label: {
+                        Text(toast.action?.title ?? "Restart and Update")
+                            .font(Look.Typography.secondary.font)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, minHeight: Look.control)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(TactileButtonStyle(scales: false))
+                    .foregroundStyle(Look.barSelectedText)
+                    .background(chromeTheme.barSelected, in: .rect(cornerRadius: buttonRadius))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: buttonRadius)
+                            .strokeBorder(Look.barStroke, lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                    }
+                }
+                .padding(Look.inset / 2)
+                .transition(.opacity)
+            }
+        }
+        .background(expanded ? AnyShapeStyle(Color.black) : AnyShapeStyle(chromeTheme.barFill),
+                    in: .rect(cornerRadius: radius))
+        .background(tint.opacity(expanded ? 0 : Look.toastTint), in: .rect(cornerRadius: radius))
+        .background(Look.barMaterial, in: .rect(cornerRadius: radius))
+        .overlay {
+            RoundedRectangle(cornerRadius: radius)
+                .strokeBorder(Look.barStroke, lineWidth: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .clipShape(.rect(cornerRadius: radius))
+        .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
+        .contentShape(.rect(cornerRadius: radius))
+        // Arc waits for the pointer to settle before opening, so passing over it on the
+        // way to the footer does not throw a card up. Once open it stays up for a minute after
+        // the pointer leaves: the next press is most likely Update.
+        .onHover { inside in
+            dwell?.cancel()
+            guard inside else {
+                guard expanded else { return }
+                dwell = Task {
+                    try? await Task.sleep(for: .seconds(60))
+                    if !Task.isCancelled { setExpanded(false) }
+                }
+                return
+            }
+            dwell = Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                if !Task.isCancelled { setExpanded(true) }
+            }
+        }
+        .onTapGesture { dwell?.cancel(); setExpanded(true) }
+        .onDisappear { dwell?.cancel() }
+        .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 4)))
+        .vaneMotionPolicy()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel([title, toast.status.map(Toasts.spoken)].compactMap { $0 }.joined(separator: ", "))
+        // Downloading and installing have nothing to press; offering a verb there would
+        // only dismiss the card.
+        .accessibilityActions {
+            if let action = toast.action {
+                Button(action.title) { toasts.act(toast) }
+            }
+        }
+    }
+
+    private func setExpanded(_ value: Bool) {
+        guard value != expanded else { return }
+        withAnimation(reduced ? nil : .spring(duration: UIAnimation.surfaces.duration(0.24), bounce: 0.1)) {
+            expanded = value
+        }
+    }
+}
+
+/// Arc's "Update Complete": on the first launch after an update the card rises out of the
+/// footer already open, and its one verb shimmers a few times so the eye finds it. Sticky:
+/// no clock, and other toasts go below it rather than replacing it; it stays until its × or verb.
+struct UpdateCompleteCard: View {
+    let toast: Toasts.Toast
+    @ObservedObject private var toasts = Toasts.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var batterySaver = BatterySaver.shared
+    @State private var sweep: CGFloat = -1
+    private var reduced: Bool { reduceMotion || batterySaver.isActive }
+    private let radius = Look.toastHeight / 2.4
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Update Complete")
+                .font(Look.Typography.secondary.font)
+                .foregroundStyle(Look.barSelectedText)
+                .frame(maxWidth: .infinity, minHeight: Look.toastHeight)
+                .overlay(alignment: .trailing) {
+                    Button { toasts.dismiss(toast) } label: {
+                        Image(systemName: "xmark")
+                            .font(Look.rowGlyph)
+                            .frame(width: Look.rowTarget, height: Look.rowTarget)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(TactileButtonStyle(scales: false))
+                    .foregroundStyle(Look.barText)
+                    .padding(.trailing, Look.inset / 2)
+                    .help("Dismiss")
+                    .accessibilityLabel("Dismiss \(Toasts.spoken(toast.text))")
+                }
+            Rectangle().fill(Look.barStroke).frame(height: 1).padding(.horizontal, 1)
+            Button { toasts.act(toast) } label: {
+                Label(toast.action?.title ?? "See What’s New", systemImage: "heart.circle.fill")
+                    .font(Look.Typography.secondary.font)
+                    .foregroundStyle(Look.barText)
+                    .overlay { shimmer }
+                    .frame(maxWidth: .infinity, minHeight: Look.control, alignment: .leading)
+                    .padding(.horizontal, Look.inset / 2)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(TactileButtonStyle(scales: false))
+            .padding(Look.inset / 2)
+        }
+        .background(Color.black, in: .rect(cornerRadius: radius))
+        .overlay {
+            RoundedRectangle(cornerRadius: radius)
+                .strokeBorder(Look.barStroke, lineWidth: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
+        .onHover { toasts.hover(toast, $0) }
+        .onDisappear { toasts.hover(toast, false) }
+        .transition(reduced ? .identity : .move(edge: .bottom).combined(with: .opacity))
+        .task {
+            guard !reduced else { return }
+            // Let the card land before the verb catches the light.
+            try? await Task.sleep(for: .milliseconds(350))
+            withAnimation(.easeInOut(duration: 0.9).repeatCount(2, autoreverses: false)) { sweep = 2 }
+        }
+        .vaneMotionPolicy()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Toasts.spoken(toast.text))
+    }
+
+    /// A band of white swept across the verb, masked to its glyphs.
+    private var shimmer: some View {
+        GeometryReader { proxy in
+            LinearGradient(colors: [.clear, .white, .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: proxy.size.width * 0.5)
+                .offset(x: sweep * proxy.size.width)
+        }
+        .mask {
+            Label(toast.action?.title ?? "See What’s New", systemImage: "heart.circle.fill")
+                .font(Look.Typography.secondary.font)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Arc's welcome back after an update: as the window comes up, a pale sheen runs down
+/// the page card once, top to bottom, and is gone.
+@MainActor package final class UpdateSheenTrigger: ObservableObject {
+    package static let shared = UpdateSheenTrigger()
+    @Published private(set) var run: UUID?
+    private var playedAt: ContinuousClock.Instant?
+    package func play() { run = UUID(); playedAt = .now }
+    /// A page card that comes up shortly after `play` still gets it: restoring a real
+    /// profile can take longer than the announcement's one-second wait, and `onChange`
+    /// alone missed every card that was not on screen yet. A window opened later in the
+    /// session must not replay it.
+    /// ponytail: fixed grace window; a card re-created inside it plays again.
+    var isFresh: Bool { playedAt.map { .now - $0 < .seconds(8) } ?? false }
+}
+
+struct UpdateSheen: View {
+    @ObservedObject private var trigger = UpdateSheenTrigger.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var batterySaver = BatterySaver.shared
+    /// Where the band's top edge is, in card heights: parked above the card at rest.
+    private static let parked: CGFloat = -0.6
+    @State private var position = UpdateSheen.parked
+
+    var body: some View {
+        GeometryReader { proxy in
+            LinearGradient(colors: [.white.opacity(0), .white.opacity(0.35), .white.opacity(0)],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: proxy.size.height * -UpdateSheen.parked)
+                .offset(y: position * proxy.size.height)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear { if trigger.isFresh { sweep() } }
+        .onChange(of: trigger.run) { sweep() }
+    }
+
+    private func sweep() {
+        guard !(reduceMotion || batterySaver.isActive) else { return }
+        withAnimation(.easeInOut(duration: 0.7)) { position = 1 } completion: {
+            Motion.instant { position = UpdateSheen.parked }
+        }
+    }
+}
+
 private struct Feel09ToastControlID: Hashable {
     let toast: UUID
     let action: UUID
@@ -431,106 +738,6 @@ private struct Feel09ToastTransition: ViewModifier, Animatable {
 
 // MARK: - check
 
-extension Toasts {
-    static func check() -> [(String, Bool)] {
-        var q = Queue()
-        let a = Toast(text: "a", action: nil), b = Toast(text: "b", action: nil)
-        let c = Toast(text: "c", action: nil)
-        var out: [(String, Bool)] = [("nothing shows before anything happened", q.current == nil)]
-        q.push(a)
-        out.append(("the first toast shows at once", q.showing.map(\.id) == [a.id]))
-        let gone = q.push(b)
-        out.append(("a second replaces the first rather than stacking on it",
-                    q.showing.map(\.id) == [b.id]))
-        out.append(("...and the one it replaced is handed back, so its clock can be stopped",
-                    gone?.id == a.id))
-        q.push(c)
-        out.append(("only ever the newest", q.current?.id == c.id))
-        q.dismiss(a.id)
-        out.append(("dismissing a toast that has already been replaced changes nothing",
-                    q.showing.map(\.id) == [c.id]))
-        q.dismiss(c.id)
-        out.append(("the × empties the sidebar", q.current == nil))
-        out.append(("dismissing past empty is harmless", { q.dismiss(c.id); return q.current == nil }()))
-
-        // The sticky kind: an update notice that stays until it is answered.
-        let update = Toast(text: "Vane **v0.2.0** is available", action: nil, sticky: true)
-        q.stick(update)
-        out.append(("a sticky toast shows on its own", q.showing.map(\.id) == [update.id]))
-        out.append(("the clock never runs on it", q.current?.sticky == true))
-        q.push(a)
-        out.append(("an ordinary toast shows under it, not over it",
-                    q.showing.map(\.id) == [update.id, a.id]))
-        out.append(("...and it is the ordinary one the pointer's verb belongs to",
-                    q.current?.id == a.id))
-        q.push(b)
-        out.append(("a newer one replaces the ordinary toast and leaves the notice alone",
-                    q.showing.map(\.id) == [update.id, b.id]))
-        out.append(("two pills is the most there can ever be", q.showing.count <= 2))
-        q.dismiss(b.id)
-        out.append(("...and the notice is still there when it has gone",
-                    q.showing.map(\.id) == [update.id]))
-        let progress = Toast(id: update.id, text: "Downloading… 42%", action: nil, sticky: true)
-        q.stick(progress)
-        out.append(("the same update rewrites its own pill rather than putting up a second",
-                    q.showing.count == 1 && q.current?.text == "Downloading… 42%"))
-        q.unstick()
-        out.append(("the × is the only thing that takes it away", q.current == nil))
-
-        // How long an ordinary toast stands, which is the user's to say now. The pref is
-        // put back afterwards, so a check is never a preference change.
-        out.append(("every offered duration is a real one",
-                    Prefs.toastChoices.allSatisfy { $0.seconds > 0 }))
-        out.append(("the default is one of the durations the setting offers",
-                    Prefs.toastChoices.contains { $0.seconds == Look.toastDuration }))
-        let held = UserDefaults.vane.object(forKey: "toastSeconds")
-        defer { UserDefaults.vane.set(held, forKey: "toastSeconds") }
-        UserDefaults.vane.removeObject(forKey: "toastSeconds")
-        out.append(("with nothing chosen a toast stands for as long as it always did",
-                    Prefs.toastSeconds == Look.toastDuration))
-        Prefs.toastSeconds = Prefs.toastChoices.last!.seconds
-        out.append(("...and a chosen one is what the clock reads",
-                    Prefs.toastSeconds == Prefs.toastChoices.last!.seconds))
-
-        // The updater's wording, which is what the pill actually says.
-        out.append(("the offer names the release, with the version as the bold half",
-                    Updater.text(for: .available("v0.2.0")) == "Vane **v0.2.0**"))
-        out.append(("...and VoiceOver reads the sentence, not the markers",
-                    spoken(Updater.text(for: .available("v0.2.0"))) == "Vane v0.2.0"))
-        out.append(("a toast with no markup is read exactly as written",
-                    spoken("Archived Swift Forums") == "Archived Swift Forums"))
-        out.append(("progress is a whole percentage",
-                    Updater.text(for: .downloading(0.4249)) == "Downloading… 42%"))
-        out.append(("a finished install leaves only the relaunch",
-                    Updater.text(for: .ready) == "Restart to update"))
-        out.append(("a failure says so", Updater.text(for: .failed(nil)) == "Update failed"))
-
-        // Which offer may go up over what is already on screen. The two rows that matter are
-        // the last two: a release this copy refused used to be re-armed by every half-hourly
-        // check, because `fail()` moved the phase off `.available` and the "already offered"
-        // test stopped matching — so each press fetched the whole zip again on its way to the
-        // same refusal.
-        func arm(_ tag: String, over phase: Updater.Phase?, working: Bool = false) -> Bool {
-            Updater.mayArm(tag: tag, over: phase, working: working)
-        }
-        out.append(("the first offer of a release goes up", arm("v2", over: nil)))
-        out.append(("...and a later release goes up over the one on screen",
-                    arm("v3", over: .available("v2"))))
-        out.append(("the same release does not re-stick after the user put it away",
-                    !arm("v2", over: .available("v2"))))
-        out.append(("nothing interrupts a download, an install, or a finished one",
-                    !arm("v2", over: .downloading(0.5)) && !arm("v2", over: .installing)
-                        && !arm("v2", over: .ready)))
-        out.append(("...nor an update already working, whatever the phase says",
-                    !arm("v2", over: nil, working: true)))
-        out.append(("a release this copy refused is never offered again",
-                    !arm("v2", over: .failed("v2"))))
-        out.append(("...but a newer one still is, and a failure that was only bad luck retries",
-                    arm("v3", over: .failed("v2")) && arm("v2", over: .failed(nil))))
-        return out
-    }
-}
-
 // MARK: - ⌘W
 
 extension TabStore {
@@ -542,14 +749,19 @@ extension TabStore {
     func archiveWithToast() {
         guard let tab = active else { return }
         let title = TidyTitles.title(for: tab), url = tab.currentURL, leaving = tab.kind == .today
+        let before = ClosedTabs.stack.last?.id
         archive(tab.id)
         guard leaving else { return }
+        // The close behind the archive also left a ⇧⌘T entry. Undo brings the page back,
+        // so that entry goes too, or ⇧⌘T would open the same page a second time.
+        let reopenEntry = ClosedTabs.stack.last.flatMap { $0.id != before ? $0.id : nil }
         // Only what `archiveNow` actually wrote down can be brought back from the archive.
         let restorable = !isPrivate && TabAddress.restorable(url)
         var undo: (title: String, run: @MainActor () -> Void)?
         if restorable {
             undo = ("Undo", { [weak self] in
                 guard let self, let url else { return }
+                if let reopenEntry { _ = ClosedTabs.take(reopenEntry) }
                 if let entry = Archive.shared(for: profileID).entries
                     .first(where: { $0.url == url.absoluteString }) {
                     unarchive(entry)

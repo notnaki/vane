@@ -26,10 +26,10 @@ import WebKit
 /// share this file's neighbour rather than each growing their own hand-off. Ceiling: two
 /// Peeks cannot be open at once; opening a second replaces the first, and the first is what
 /// Reopen Last Peek brings back.
-@MainActor enum Peek {
+@MainActor package enum Peek {
 
-    struct Identity: Equatable {
-        let origin: String
+    package struct Identity: Equatable {
+        package let origin: String
         let fullURL: String
         let glyph: String
         let connection: String
@@ -56,7 +56,7 @@ import WebKit
 
     /// Where the Settings › Links toggle is written. `Prefs.peekLinks` reads it; the pane's
     /// `@AppStorage` writes it. One spelling, so the two cannot drift.
-    static let prefKey = "peekLinks"
+    package static let prefKey = "peekLinks"
 
     // MARK: - Routing
 
@@ -71,20 +71,19 @@ import WebKit
         ///
         /// `focus` is whether to go there, and it is the reason ⌘ is in this table rather
         /// than merely absent from it: ⌘-click's tab is a background one and ⇧⌘'s is not,
-        /// which is `TabActions.intent`'s rule, and a `.newTab` that always focused would
+        /// which is `LinkInteraction`'s rule, and a `.newTab` that always focused would
         /// have quietly changed it if this ever ran first.
         case newTab(focus: Bool)
     }
 
-    /// The whole rule, as a pure function of the click. `nonisolated` so `selfcheck --pure`
-    /// can prove the table without a window server, and stated in the terms the *click* has
+    /// The whole rule, as a pure function of the click, stated in the terms the *click* has
     /// rather than in urls, so there is one place to read the table off.
     ///
     /// The order below is the order of the guards, and each line is why it comes first:
     ///
     /// - **⌘ beats everything.** ⌘-click has meant "a tab, in the background" in every
     ///   browser since tabs existed, and a feature five months old does not get to take it.
-    ///   `TabActions.intent` has already made that tab by the time this is asked in anger,
+    ///   `LinkInteraction` has already made that tab by the time this is asked in anger,
     ///   so the row is unreachable in practice — it is here because a table with a hole in
     ///   it is where the next change goes wrong, and because it has to carry ⌘'s *focus*
     ///   rule (⌘ behind, ⇧⌘ in front) rather than inventing a third one.
@@ -131,7 +130,7 @@ import WebKit
     /// It is a comparison of hosts, not of origins: the scheme and the port are deliberately
     /// ignored, so http→https and `:8000`→`:8001` are the same site and stay in the tab.
     /// A url with no host is nobody's site, itself included.
-    nonisolated static func sameSite(_ a: URL, _ b: URL) -> Bool {
+    package nonisolated static func sameSite(_ a: URL, _ b: URL) -> Bool {
         guard let x = registrable(a), let y = registrable(b) else { return false }
         return x == y
     }
@@ -189,7 +188,25 @@ import WebKit
 
     /// The one bit of state SwiftUI has to see. A class so `Peek` can set it from outside the
     /// view tree — which is what makes the close animation run before the window goes.
-    @MainActor final class Shown: ObservableObject { @Published var on = false }
+    /// Arc's badge: the peeked page's favicon on the corner of the tab it came out of, for
+    /// as long as the Peek is up. ponytail: one shared object, because there is one Peek.
+    @MainActor final class Mark: ObservableObject {
+        static let shared = Mark()
+        @Published private(set) var source: Tab.ID?
+        @Published private(set) var page: Tab?
+        func set(_ source: Tab.ID?, _ page: Tab?) {
+            Motion.animate(Look.peekAppear) { self.source = source; self.page = page }
+        }
+    }
+
+    @MainActor final class Shown: ObservableObject {
+        @Published var on = false
+        /// ⌘O: the card grows to fill the page area, the way Arc's does, before the window goes.
+        @Published var expanded = false
+        /// Where the click was, in the window's flipped coordinates: Arc grows the card out
+        /// of the link and shrinks it back there. Nil (keyboard, Reopen) scales from centre.
+        var origin: CGPoint?
+    }
 
     /// Bounds measured from the page card, in the full-window SwiftUI coordinate space.
     @MainActor final class ContentArea: ObservableObject {
@@ -202,9 +219,9 @@ import WebKit
         let inset = max(content.width * (1 - Look.peekFraction) / 2,
                         Look.peekButtonSize + Look.peekButtonGap + Look.inset)
         return CGRect(x: content.minX + min(inset, content.width / 2),
-                      y: content.minY + content.height * (1 - Look.peekFraction) / 2,
+                      y: content.minY + min(Look.peekVerticalInset, content.height / 2),
                       width: max(0, content.width - 2 * inset),
-                      height: content.height * Look.peekFraction)
+                      height: max(0, content.height - 2 * Look.peekVerticalInset))
     }
 
     // MARK: - Opening
@@ -240,6 +257,15 @@ import WebKit
         window.animationBehavior = .none            // the spring below is the animation
 
         let session = Session(store: store, parent: parent, source: source.id, window: window)
+        // ponytail: the pointer stands in for the link's rect — the click that routed here
+        // just happened, so it is on the link. Set before the first frame is drawn, or the
+        // spring starts from the centre. The Peek window covers `host.frame` exactly, so
+        // host-relative and flipped is the SwiftUI space. A keyboard open with the pointer
+        // elsewhere falls back to the centre scale.
+        let mouse = NSEvent.mouseLocation
+        if parked == nil, host.frame.contains(mouse) {
+            session.shown.origin = CGPoint(x: mouse.x - host.frame.minX, y: host.frame.maxY - mouse.y)
+        }
         window.contentView = NSHostingView(rootView: PeekView(shown: session.shown,
                                                            contentArea: parent.peekContent)
             .font(Look.text)
@@ -283,6 +309,7 @@ import WebKit
         ]
 
         withAnimation(Motion.reduced ? nil : Look.peekAppear) { session.shown.on = true }
+        Mark.shared.set(source.id, store.active)
         axAnnounce("Peeking \(url.host() ?? url.absoluteString). Press Escape to close, "
                    + "\u{2318}O to open it as a tab.")
     }
@@ -311,6 +338,7 @@ import WebKit
     static func close(animated: Bool = true) {
         guard let session = live else { return }
         live = nil
+        Mark.shared.set(nil, nil)
         session.watchers.forEach(NotificationCenter.default.removeObserver)
         if let tab = session.store.active, let url = tab.currentURL {
             lastClosed = Closed(url: url, page: tab.snapshot, source: session.source,
@@ -339,6 +367,7 @@ import WebKit
         if live?.window === window {
             live?.watchers.forEach(NotificationCenter.default.removeObserver)
             live = nil
+            Mark.shared.set(nil, nil)
         }
         guard let store = TabStore.all.first(where: { $0.window === window }) else { return }
         store.tabs.forEach { $0.tearDown() }
@@ -367,26 +396,42 @@ import WebKit
         if inSplit {
             guard !target.isLittle, target.tabs.contains(where: { $0.id == session.source }) else { return }
             guard target.split(containing: session.source)?.isFull != true else {
-                axAnnounce("Split view already has \(Split.maxPanes) panes.")
+                // The Peek stays up and covers the parent's card, so say it on the Peek.
+                Split.refuseFull(in: session.store)
                 return
             }
         }
-        let moved = target.newTabBeside(session.source)
         live = nil                                  // the hand-off closes it; don't re-arm reopen
+        Mark.shared.set(nil, nil)
         session.watchers.forEach(NotificationCenter.default.removeObserver)
         // The page is not gone, it is a tab — so there is nothing to bring back, and
         // nothing here to keep the parent's store alive after the tab already does.
         lastClosed = nil
-        LittleArc.hand(page, into: moved, of: target, from: session.store, saying: "Opened as a tab.")
-        if inSplit { Motion.list { target.addPane(moved.id, beside: session.source) } }
-        dismantle(session)
+        // Arc: the row grows into the sidebar while the card grows to fill the page area.
+        // The Peek's own page stays on top while the tab resumes underneath it, so the
+        // swap lands on a loaded page rather than a blank one.
+        Motion.list {
+            let moved = target.newTabBeside(session.source)
+            LittleArc.hand(page, into: moved, of: target, from: session.store, saying: "Opened as a tab.")
+            if inSplit { target.addPane(moved.id, beside: session.source) }
+        }
+        guard !inSplit, !Motion.reduced else { return dismantle(session) }
+        // The tab has the page now: the card on top is only a picture of it. Clicks go
+        // through to the tab, and the Peek's copy stops playing so nothing sounds twice.
+        session.window.ignoresMouseEvents = true
+        session.store.active?.existingWeb?.pauseAllMediaPlayback(completionHandler: nil)
+        withAnimation(Look.peekExpand) { session.shown.expanded = true }
+        Task {
+            try? await Task.sleep(for: .seconds(Look.peekExpandHold))
+            dismantle(session)
+        }
     }
 
     // MARK: - Reopen
 
     /// Whether Archive ▸ Reopen Last Peek has anything to do: one was closed a moment
     /// ago, none is up now, and the window and tab it belongs to are both still there.
-    static var canReopen: Bool { recoverable != nil }
+    package static var canReopen: Bool { recoverable != nil }
 
     /// The record, if it is still good for anything — and dropped where it is not, so a
     /// stale one never sits there holding on to a window it can no longer use.
@@ -409,7 +454,7 @@ import WebKit
     /// draft anyone was writing. Ceiling: it stays a menu item until something tracks the
     /// page's own editing focus; Settings ▸ Shortcuts can bind a key to it meanwhile.
     @discardableResult
-    static func reopen() -> Bool {
+    package static func reopen() -> Bool {
         guard let (last, parent, source) = recoverable else { return false }
         lastClosed = nil
         open(last.url, from: source, in: parent, parked: last.page)
@@ -426,7 +471,7 @@ import WebKit
     /// Nothing here fires while no Peek is up, so this costs one comparison on the app's
     /// key path and can never take a key away from anything else. Reopening is a menu item
     /// rather than a shortcut — see `reopen`.
-    static func handleKey(_ event: NSEvent) -> Bool {
+    package static func handleKey(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, let session = live, session.window.isKeyWindow
         else { return false }
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
@@ -453,6 +498,10 @@ import WebKit
 /// object is cheaper than a kept-delegates array for something there is at most one of.
 final class PeekWindow: NSWindow, NSWindowDelegate {
     override var canBecomeKey: Bool { true }
+    override func sendEvent(_ event: NSEvent) {
+        MainActor.assumeIsolated { AutoDownloads.note(event) }
+        super.sendEvent(event)
+    }
     /// ⌘W arrives here through `TabStore.closeOrArchive`, which a Peek's store answers as a
     /// Little Arc's does. AppKit's own `performClose` beeps on a window with no close button.
     override func performClose(_ sender: Any?) { MainActor.assumeIsolated { Peek.close() } }
@@ -496,12 +545,15 @@ private struct PeekView: View {
     @ObservedObject var shown: Peek.Shown
     @ObservedObject var contentArea: Peek.ContentArea
     @EnvironmentObject var store: TabStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
             let content = contentArea.bounds.isEmpty
                 ? CGRect(origin: .zero, size: geo.size) : contentArea.bounds
-            let frame = Peek.cardFrame(in: content)
+            let frame = shown.expanded ? content : Peek.cardFrame(in: content)
+            // Closed, the card sits shrunk at the link it came out of (Arc's zoom).
+            let at = shown.on || shown.origin == nil ? CGPoint(x: frame.midX, y: frame.midY) : shown.origin!
             ZStack {
                 // Dims the window behind, and is the click target that closes: everywhere
                 // outside the card is "I'm done with this". A real Button, not a tap
@@ -509,16 +561,16 @@ private struct PeekView: View {
                 // Keyboard Access, so the trait said "button" for something nothing but a
                 // mouse could press.
                 Button { Peek.close() } label: {
-                    Look.peekScrim.opacity(shown.on ? 1 : 0).contentShape(.rect)
+                    Look.peekScrim.opacity(shown.on && !shown.expanded ? 1 : 0).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close Peek")
                 .accessibilityHint("Closes the page floating over the window.")
                 card
                     .frame(width: frame.width, height: frame.height)
-                    .scaleEffect(shown.on ? 1 : Look.appearScale)
+                    .scaleEffect(shown.on ? 1 : shown.origin == nil ? Look.appearScale : Look.peekOriginScale)
                     .opacity(shown.on ? 1 : 0)
-                    .position(x: frame.midX, y: frame.midY)
+                    .position(at)
             }
         }
         .ignoresSafeArea()
@@ -532,27 +584,35 @@ private struct PeekView: View {
 
     private var card: some View {
         Group {
+            // Arc's Peek is the page and nothing else: no strip above it. Where it is
+            // stays one hover away on the Close button, and in Site Controls once ⌘O'd.
             if let tab = store.active {
-                CompactBarStack {
-                    VStack(spacing: 0) {
-                        PeekOriginBar(tab: tab)
-                        Divider()
-                    }
-                } page: {
-                    WebView(web: tab.web).id(tab.id)
-                }
+                WebView(web: tab.web).id(tab.id)
             } else {
                 Color.clear
             }
         }
         // A floating surface over the whole window, like the command bar — so it takes the
-        // command bar's corner and its shadow rather than inventing a second pair.
-        .clipShape(.rect(cornerRadius: Look.barRadius))
+        // command bar's corner and its shadow rather than inventing a second pair. Expanded,
+        // it takes the page card's corner so the hand-off to the tab is seamless.
+        .clipShape(.rect(cornerRadius: shown.expanded ? Look.pageRadius : Look.barRadius))
         .shadow(color: Look.barShadow, radius: Look.barShadowRadius, y: Look.barShadowY)
+        .overlay(alignment: .topTrailing) {
+            if let id = store.splitFullNotice {
+                NoticePill(text: "Cannot Add New Pane").shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+                    .id(id).transition(.opacity).padding(.horizontal, 14).padding(.top, 10)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: store.splitFullNotice)
         // A vertical rail beside the page, clear of both its content and its rounded edge.
         .overlay(alignment: .topTrailing) {
-            PeekBar().fixedSize()
-                .offset(x: Look.peekButtonSize + Look.peekButtonGap)
+            PeekBar(origin: store.active.map {
+                Peek.identity(url: $0.currentURL, secureContent: $0.secureContent,
+                              trusted: $0.certificateTrusted, failed: $0.displayingNavigationError)
+            })
+            .fixedSize()
+            .offset(x: Look.peekButtonSize + Look.peekButtonGap)
+            .opacity(shown.expanded ? 0 : 1)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Peek")
@@ -563,50 +623,13 @@ private struct PeekView: View {
     }
 }
 
-/// A browser-owned strip outside the page's drawing area, including after redirects.
-private struct PeekOriginBar: View {
-    @ObservedObject var tab: Tab
-    @State private var showingDetails = false
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        let identity = Peek.identity(url: tab.currentURL, secureContent: tab.secureContent,
-                                     trusted: tab.certificateTrusted, failed: tab.displayingNavigationError)
-        Button { showingDetails.toggle() } label: {
-            HStack(spacing: Look.inset) {
-                Image(systemName: identity.glyph)
-                Text(identity.origin).lineLimit(1).truncationMode(.middle).layoutPriority(1)
-                Spacer(minLength: 0)
-                Text(identity.connection).font(Look.caption).lineLimit(1)
-            }
-            .font(Look.small)
-            .foregroundStyle(Look.inkPrimary)
-            .padding(Look.inset)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .focused($focused)
-        .background(Look.barMaterial)
-        .preference(key: CompactBarEngaged.self, value: showingDetails || focused)
-        .help(identity.fullURL + "\n" + identity.connection)
-        .accessibilityLabel(identity.origin + ", " + identity.connection)
-        .popover(isPresented: $showingDetails, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: Look.inset) {
-                Text(identity.fullURL).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                SiteControlPopover(tab: tab)
-            }
-            .padding(Look.inset)
-            .frame(width: 340)
-        }
-        .onChange(of: identity.fullURL) { showingDetails = false }
-    }
-}
-
 /// Close, expand into a tab, and add to Split View, in visual and keyboard order.
 private struct PeekBar: View {
+    let origin: Peek.Identity?
     var body: some View {
         VStack(spacing: Look.peekButtonGap) {
-            PeekButton("xmark", "Close Peek (Esc)") { Peek.close() }
+            PeekButton("xmark", "Close Peek (Esc)"
+                       + (origin.map { "\n" + $0.origin + " — " + $0.connection } ?? "")) { Peek.close() }
             PeekButton("arrow.up.left.and.arrow.down.right", "Open as Tab (\u{2318}O)") { Peek.openAsTab() }
             PeekButton("rectangle.split.2x1", "Add to Split") {
                 Peek.openAsTab(inSplit: true)
@@ -653,139 +676,37 @@ private struct PeekButton: View {
     }
 }
 
-// MARK: - check
+/// The corner badge on a favourite while a Peek out of it is up: a dark rounded square with
+/// the page's favicon, springing in from small the way Arc's does.
+struct PeekBadge: View {
+    let source: Tab.ID
+    @ObservedObject private var mark = Peek.Mark.shared
 
-extension Peek {
-    /// The routing table, proved offline. These are the sentences the feature is: a place
-    /// you keep stays on its page, a page you are reading follows its links.
-    nonisolated static func check() -> [(String, Bool)] {
-        let gmail = URL(string: "https://mail.google.com/mail/u/0")!
-        let inbox = URL(string: "https://mail.google.com/mail/u/0/#inbox")!
-        let drive = URL(string: "https://drive.google.com/drive/my-drive")!
-        let news = URL(string: "https://example.com/story")!
-        let mailto = URL(string: "mailto:ada@example.com")!
-        let plain = NSEvent.ModifierFlags()
-        let shift = NSEvent.ModifierFlags.shift
-
-        let command = NSEvent.ModifierFlags.command
-
-        func go(_ kind: TabKind, _ from: URL, _ to: URL,
-                _ mods: NSEvent.ModifierFlags = plain, on: Bool = true) -> Open {
-            route(sourceKind: kind, from: from, to: to, modifiers: mods, enabled: on)
+    var body: some View {
+        ZStack {
+            if mark.source == source, let page = mark.page {
+                PeekBadgeIcon(page: page)
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
+            }
         }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
 
-        // Every row of the table, on both settings, from all three sections. `kept` stands
-        // for a favourite and a pinned tab, which are the same rule.
-        var table: [(String, Bool)] = []
-        for kept in [TabKind.favourite, .pinned] {
-            let name = kept == .favourite ? "a favourite" : "a pinned tab"
-            table += [
-                ("a same-site link navigates \(name), setting or no setting",
-                 decision(kind: kept, sameSite: true, shift: false, command: false,
-                          setting: true) == .navigate
-                    && decision(kind: kept, sameSite: true, shift: false, command: false,
-                                setting: false) == .navigate),
-                ("a link out of \(name) to another site peeks",
-                 decision(kind: kept, sameSite: false, shift: false, command: false,
-                          setting: true) == .peek),
-                ("…and with the setting off it opens as a Today tab rather than taking "
-                 + "\(name) off the site it is kept on",
-                 decision(kind: kept, sameSite: false, shift: false, command: false,
-                          setting: false) == .newTab(focus: true)),
-                ("\u{21E7}-click in \(name) forces an ordinary tab, never a Peek",
-                 decision(kind: kept, sameSite: false, shift: true, command: false,
-                          setting: true) == .newTab(focus: true)
-                    && decision(kind: kept, sameSite: true, shift: true, command: false,
-                                setting: true) == .newTab(focus: true)),
-                ("…with the setting off too: a modifier held beats a preference set once",
-                 decision(kind: kept, sameSite: false, shift: true, command: false,
-                          setting: false) == .newTab(focus: true)),
-                ("\u{2318}-click keeps its own meaning from \(name): a background tab, "
-                 + "and \u{21E7}\u{2318} one you are taken to — TabActions.intent's rule, not "
-                 + "a second one",
-                 decision(kind: kept, sameSite: false, shift: false, command: true,
-                          setting: true) == .newTab(focus: false)
-                    && decision(kind: kept, sameSite: false, shift: true, command: true,
-                                setting: true) == .newTab(focus: true)),
-            ]
-        }
-        table += [
-            ("a Today tab is a page you are reading: its links navigate, same site or not",
-             decision(kind: .today, sameSite: false, shift: false, command: false,
-                      setting: true) == .navigate
-                && decision(kind: .today, sameSite: true, shift: false, command: false,
-                            setting: true) == .navigate),
-            ("\u{21E7}-click in a Today tab is the other override: it peeks",
-             decision(kind: .today, sameSite: false, shift: true, command: false,
-                      setting: true) == .peek
-                && decision(kind: .today, sameSite: true, shift: true, command: false,
-                            setting: true) == .peek),
-            ("…and it peeks with the setting off, the way \u{21E7} works the other way round",
-             decision(kind: .today, sameSite: false, shift: true, command: false,
-                      setting: false) == .peek),
-            ("with the setting off a Today tab's links still simply navigate",
-             decision(kind: .today, sameSite: false, shift: false, command: false,
-                      setting: false) == .navigate),
-            ("\u{2318}-click in a Today tab is a background tab here as well",
-             decision(kind: .today, sameSite: false, shift: false, command: true,
-                      setting: true) == .newTab(focus: false)),
-        ]
-
-        return table + [
-            ("a link inside the same site navigates the favourite, it does not peek",
-             go(.favourite, gmail, inbox) == .navigate),
-            ("…and a subdomain of it is still the same site",
-             go(.favourite, gmail, drive) == .navigate),
-            ("a link out of a favourite to another site peeks",
-             go(.favourite, gmail, news) == .peek),
-            ("…and so does one out of a pinned tab",
-             go(.pinned, gmail, news) == .peek),
-            ("a Today tab is a page you are reading: its links navigate, same site or not",
-             go(.today, gmail, news) == .navigate && go(.today, gmail, inbox) == .navigate),
-            ("\u{21E7}-click peeks a Today tab's link and makes a tab of a favourite's",
-             go(.today, gmail, news, shift) == .peek
-                && go(.pinned, gmail, news, shift) == .newTab(focus: true)),
-            ("…including a link that would otherwise have navigated in place",
-             go(.today, gmail, inbox, shift) == .peek),
-            ("with the preference off nothing peeks by itself — the link becomes a tab",
-             go(.favourite, gmail, news, on: false) == .newTab(focus: true)
-                && go(.favourite, gmail, inbox, on: false) == .navigate),
-            ("a mailto: link is neither peeked nor made a tab — it is the system's to open",
-             go(.pinned, gmail, mailto) == .navigate
-                && go(.pinned, gmail, mailto, shift) == .navigate
-                && go(.today, gmail, mailto, shift) == .navigate),
-            ("neither does a file: url",
-             go(.pinned, gmail, URL(fileURLWithPath: "/etc/hosts")) == .navigate),
-            ("http peeks as well as https — a link off a pinned tab is a link",
-             go(.pinned, gmail, URL(string: "http://example.com/")!) == .peek),
-            ("\u{2318}-click is read off the same modifiers as everything else",
-             go(.favourite, gmail, news, command) == .newTab(focus: false)),
-            ("a port is not a site: two servers on one host stay in the tab",
-             sameSite(URL(string: "http://127.0.0.1:8000/a")!,
-                      URL(string: "http://127.0.0.1:8001/b")!)),
-            ("…and neither is the scheme: an http→https link is not a link off the site",
-             sameSite(URL(string: "http://example.com/a")!,
-                      URL(string: "https://example.com/b")!)),
-            ("…but two hosts are two sites, however local",
-             !sameSite(URL(string: "http://127.0.0.1:8000/a")!,
-                       URL(string: "http://localhost:8001/b")!)),
-            ("the registrable domain is the last two labels",
-             registrable(drive) == "google.com" && registrable(news) == "example.com"),
-            ("a bare host is its own registrable domain",
-             registrable(URL(string: "http://localhost:8000/")!) == "localhost"),
-            ("an address literal is a host, not a subdomain of its last two numbers",
-             registrable(URL(string: "http://127.0.0.1:8000/")!) == "127.0.0.1"),
-            ("…so two addresses on one subnet are still two sites",
-             !sameSite(URL(string: "http://10.0.0.1/")!, URL(string: "http://10.0.0.2/")!)),
-            ("a hostname that merely starts with digits is still trimmed",
-             registrable(URL(string: "http://1.cdn.example.com/")!) == "example.com"),
-            ("a url with no host has none", registrable(URL(string: "about:blank")!) == nil),
-            ("…and no host is never the same site as anything, itself included",
-             !sameSite(URL(string: "about:blank")!, URL(string: "about:blank")!)),
-            ("a peek fills most of the window but not all of it",
-             Look.peekFraction > 0.5 && Look.peekFraction < 1),
-            ("the offer to reopen stands for a moment, not for a session",
-             Look.peekReopen > 1 && Look.peekReopen < 60),
-        ]
+private struct PeekBadgeIcon: View {
+    @ObservedObject var page: Tab
+    var body: some View {
+        RoundedRectangle(cornerRadius: Look.peekBadgeRadius)
+            .fill(Color.black)
+            .frame(width: Look.peekBadgeSize, height: Look.peekBadgeSize)
+            .overlay {
+                if let icon = page.favicon {
+                    Image(nsImage: icon).resizable().interpolation(.high)
+                        .frame(width: Look.peekBadgeIcon, height: Look.peekBadgeIcon)
+                        .transition(.opacity)
+                }
+            }
+            .animation(Motion.reduced ? nil : Look.quick, value: page.favicon)
     }
 }

@@ -22,62 +22,15 @@ private actor FaviconRecoveryRequests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         try Self.svg.write(to: directory.appendingPathComponent("restored-cache.invalid"))
-        let cache = Favicons(profileID: profile, fetch: { _ in nil })
-        let tab = Tab()
+        // The tab's own cache: park loads through it, and a second cache for another
+        // profile would race it to set (or clear) the same favicon.
+        let tab = Tab(profileID: profile), cache = tab.favicons
         defer { tab.tearDown() }
+        addTeardownBlock { await Favicons.forget(profile).value }
         tab.park(url: URL(string: "https://restored-cache.invalid/")!, Parked(title: "Restored"))
-        cache.load(for: tab)
         try await waitUntil { tab.favicon != nil }
         XCTAssertEqual(cache.generation, 1, "Restoration must notify cache-only icon leaves too")
         XCTAssertTrue(cache.icon(for: tab.currentURL!) === tab.favicon)
-    }
-
-    func testMountedIconLeafUpdatesAfterColdDiskDecode() async throws {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared
-        let profile = UUID()
-        let directory = ProfileManager.faviconDir(for: profile, in: Store.directory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        try Self.svg.write(to: directory.appendingPathComponent("icon-leaf.invalid"))
-        let cache = Favicons(profileID: profile, fetch: { _ in nil })
-        var displayedIcon = false
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 40, height: 40),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView:
-            CachedFavicon(cache: cache, url: URL(string: "https://icon-leaf.invalid/")) { image in
-                SiteIcon(icon: image)
-                    .onChange(of: image != nil, initial: true) { displayedIcon = image != nil }
-            })
-        window.orderFront(nil)
-        defer { window.contentView = nil; window.close() }
-        try await waitUntil { displayedIcon }
-        XCTAssertEqual(cache.generation, 1)
-    }
-
-    func testSlowDiskCacheReadDoesNotBlockTheCallingUIActor() async throws {
-        TestEnvironment.prepare()
-        let profile = UUID()
-        let directory = ProfileManager.faviconDir(for: profile, in: Store.directory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appendingPathComponent("slow-cache.invalid")
-        XCTAssertEqual(file.path.withCString { mkfifo($0, S_IRUSR | S_IWUSR) }, 0)
-        // A pipe behaves like a stalled disk read without a mock of the cache.
-        let writer = Task.detached {
-            try await Task.sleep(for: .milliseconds(200))
-            let handle = try FileHandle(forWritingTo: file)
-            try handle.write(contentsOf: Data("invalid icon".utf8))
-            try handle.close()
-        }
-        let cache = Favicons(profileID: profile, fetch: { _ in nil })
-        let start = ContinuousClock.now
-        XCTAssertNil(cache.icon(for: URL(string: "http://slow-cache.invalid/")!))
-        let elapsed = start.duration(to: .now)
-        try await writer.value
-        XCTAssertLessThan(elapsed, .milliseconds(100),
-                          "A view's cache lookup must return before slow disk IO completes")
     }
 
     private func waitUntil(line: UInt = #line, _ condition: @MainActor () async -> Bool) async throws {

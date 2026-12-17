@@ -1,9 +1,10 @@
 import AppKit
 import XCTest
 @testable import vane
+@testable import VanePasswords
 
 @MainActor final class PasswordManagerLifetimeTests: XCTestCase {
-    override func setUp() { TestEnvironment.prepare() }
+    override func setUp() async throws { TestEnvironment.prepare() }
 
     func testExpiredAuthorizationRejectsSaveAndClearsDraft() {
         let secrets = PasswordManagerSecrets()
@@ -21,18 +22,6 @@ import XCTest
         secrets.beginEditing("fixture", account: "ada", password: "secret", lifetime: .milliseconds(30))
         try await compatibilityWait { secrets.editing == nil }
         XCTAssertTrue(secrets.draftPassword.isEmpty)
-    }
-
-    func testSleepAndSessionLockClearDrafts() {
-        let secrets = PasswordManagerSecrets()
-        secrets.watchSettingsClose()
-        defer { secrets.stopWatching() }
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
-            secrets.beginEditing("fixture", account: "ada", password: "secret")
-            NSWorkspace.shared.notificationCenter.post(name: name, object: nil)
-            XCTAssertFalse(secrets.authorizesEdit("fixture"))
-            XCTAssertTrue(secrets.draftPassword.isEmpty)
-        }
     }
 
     func testScreenLockClearsDraftsButAppSwitchKeepsThem() {

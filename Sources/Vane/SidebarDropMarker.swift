@@ -8,11 +8,13 @@ import SwiftUI
     @Published private(set) var frame: CGRect?
     @Published private(set) var session: UUID?
     private weak var nativeOverlay: NSView?
+    private var tappedLine: CGPoint?
 
     func offer(_ target: String?, session: UUID) {
         if self.session != session {
             self.session = session
             frame = nil
+            tappedLine = nil
         }
         if self.target != target { self.target = target }
     }
@@ -24,10 +26,6 @@ import SwiftUI
 
     func registerNativeOverlay(_ view: NSView) { nativeOverlay = view }
 
-    func unregisterNativeOverlay(_ view: NSView) {
-        if nativeOverlay === view { nativeOverlay = nil }
-    }
-
     /// Child hosting roots cannot propagate SwiftUI anchor preferences. Convert
     /// their resolved gap into the retained outer marker's native coordinate space.
     func rememberNative(_ rect: CGRect, in view: NSView, target: String, session: UUID) {
@@ -35,6 +33,14 @@ import SwiftUI
               let overlay = nativeOverlay, let window = view.window,
               overlay.window === window, rect.width.isFinite, rect.height.isFinite,
               rect.minX.isFinite, rect.minY.isFinite else { return }
+        // One tap per line position, in document space so auto-scroll is not a new slot.
+        // The bottom of one row and the top of the next draw a line's width apart.
+        let place = view.convert(rect, to: view.enclosingScrollView?.documentView ?? overlay)
+        let line = CGPoint(x: place.minX.rounded(), y: place.midY.rounded())
+        let same = tappedLine.map { abs($0.x - line.x) <= 1 && abs($0.y - line.y) <= Look.dropLine + 1 } ?? false
+        if !same { tappedLine = line }
+        let slot = same ? tappedLine ?? line : line
+        TrackpadHaptics.snap(to: [slot.x, slot.y])
         remember(view.convert(rect, to: overlay))
     }
 
@@ -63,8 +69,13 @@ struct SidebarDropLineOverlay: View {
             let rect = marker.frame ?? .zero
             let visible = marker.visible(session: dragging.session, active: dragging.active)
                 && dragging.favouriteGhostWidth == nil
-            Rectangle().fill(Color.white)
-                .frame(width: rect.width, height: Look.dropLine)
+            // Arc's marker: a hollow ring where the row starts, and the line from it.
+            HStack(spacing: 0) {
+                Circle().strokeBorder(Color.white, lineWidth: Look.dropLine)
+                    .frame(width: Look.dropRing, height: Look.dropRing)
+                Rectangle().fill(Color.white).frame(height: Look.dropLine)
+            }
+                .frame(width: max(rect.width, Look.dropRing), height: Look.dropRing)
                 .position(x: rect.midX, y: rect.midY)
                 .transaction { $0.animation = nil }
                 .opacity(visible ? 1 : 0)

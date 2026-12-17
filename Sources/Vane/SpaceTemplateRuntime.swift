@@ -2,7 +2,7 @@ import AppKit
 
 extension TabStore {
     /// Capture identities and chrome without reading interactionState or waking a page.
-    func workspaceLayout() -> SpaceLayout {
+    package func workspaceLayout() -> SpaceLayout {
         SharedTabs.flush()
         return Self.workspaceLayout(tabs: tabs, pins: pins, today: todayShape,
                                     splits: splits, selected: current, profile: profileID)
@@ -15,7 +15,7 @@ extension TabStore {
             guard let url = tab.currentURL, TabAddress.restorable(url),
                   let saved = tab.pinnedURL, TabAddress.restorable(saved) else { return nil }
             return .init(id: tab.id, url: url, kind: tab.kind, title: TidyTitles.title(for: tab),
-                         customName: tab.workspaceName ?? TidyTitles.override(for: saved, in: profile),
+                         customName: tab.workspaceName ?? TidyTitles.portableOverride(for: saved, in: profile, besides: tab),
                          home: tab.kind == .pinned ? saved : nil)
         }
         let kept = Set(pages.map { $0.id.uuidString })
@@ -41,7 +41,7 @@ extension TabStore {
         guard let layout = space.layout, layout.matches(space), (try? layout.validate()) != nil else { return false }
         let restored = layout.tabs.map { page in
             let tab = makeBlankTab(as: page.kind, id: page.id)
-            tab.workspaceName = page.customName ?? ""
+            tab.workspaceName = TidyTitles.restoredName(page.customName ?? "", at: page.savedURL, in: profileID, besides: tab)
             tab.restore(url: page.url, home: page.home,
                         parked: parked[page.savedURL.absoluteString] ?? Parked(title: page.title))
             return tab
@@ -66,18 +66,18 @@ extension TabStore {
 }
 
 /// A sheet request fixes its profile and source Space so a profile hop cannot save elsewhere.
-struct WorkspaceSheetRequest: Identifiable {
-    let id = UUID()
-    let profileID: UUID
-    let sourceID: UUID?
-    let saving: Bool
-    var creatingSpace = false
-    var sourceProfileID: UUID? = nil
-    var creationName: String? = nil
+package struct WorkspaceSheetRequest: Identifiable {
+    package let id = UUID()
+    package let profileID: UUID
+    package let sourceID: UUID?
+    package let saving: Bool
+    package var creatingSpace = false
+    package var sourceProfileID: UUID? = nil
+    package var creationName: String? = nil
 }
 
 extension TabStore {
-    func showWorkspaceTemplates(saving: Bool = false, for profileID: UUID? = nil,
+    package func showWorkspaceTemplates(saving: Bool = false, for profileID: UUID? = nil,
                                 creatingSpace: Bool = false, creationName: String? = nil) {
         guard !isPrivate, !isLittle, !saving || currentSpaceID != nil else { return }
         DispatchQueue.main.async { [weak self] in

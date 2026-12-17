@@ -1,22 +1,23 @@
+import VaneCore
 import Foundation
 
 /// Only API connection definitions/routes are portable. Account registrations and
 /// ChatGPT credentials/routes belong to this Mac and cannot enter the sync blob.
-enum ICloudAIConnections {
+package enum ICloudAIConnections {
     private static func isAPI(_ provider: AIProvider) -> Bool {
         switch provider {
         case .groq, .openAI, .openRouter, .custom: true
         default: false
         }
     }
-    static func local(_ defaults: UserDefaults) throws -> AIConnections {
+    package static func local(_ defaults: UserDefaults) throws -> AIConnections {
         guard let value = defaults.object(forKey: AIConnections.preferenceKey) else { return AIConnections.load(defaults) }
         guard let data = value as? Data, data.count <= ICloudLimits.inlineBytes else {
             throw ICloudFailure.invalid("The local AI connection metadata could not be read. Credentials were retained.")
         }
         return try JSONDecoder().decode(AIConnections.self, from: data)
     }
-    static func portable(_ state: AIConnections) throws -> AIConnections {
+    package static func portable(_ state: AIConnections) throws -> AIConnections {
         guard state.connections.count <= 256,
               Set(state.connections.map(\.id)).count == state.connections.count else { throw ICloudFailure.invalid("AI connection identities are duplicated or oversized.") }
         var result = AIConnections()
@@ -45,14 +46,14 @@ enum ICloudAIConnections {
 
     /// Cloud identities always bind provider and endpoint; local originals may
     /// still use a legacy account until an imported definition changes destination.
-    static func cloudAccounts(in state: AIConnections) throws -> [String: String] {
+    package static func cloudAccounts(in state: AIConnections) throws -> [String: String] {
         let approved = Set(try portable(state).connections.map(\.id))
         return Dictionary(uniqueKeysWithValues: state.connections.filter { approved.contains($0.id) }.map {
             ($0.endpointCredentialAccount, $0.credentialAccount)
         })
     }
 
-    static func merge(_ incoming: AIConnections, into local: AIConnections) throws -> AIConnections {
+    package static func merge(_ incoming: AIConnections, into local: AIConnections) throws -> AIConnections {
         let incoming = try portable(incoming)
         let retained = local.connections.filter { !isAPI($0.provider) }
         guard Set(retained.map(\.id)).isDisjoint(with: incoming.connections.map(\.id)) else {

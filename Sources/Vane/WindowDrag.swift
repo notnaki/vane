@@ -47,16 +47,27 @@ import SwiftUI
             return false
         }
         return patches.allObjects.contains { patch in
-            patch.hovered && patch.window === window && !patch.isHiddenOrHasHiddenAncestor
+            patch.hovered && patch.window === window
+                && !(patch.inSidebar && LibrarySidebarCover.hidesSidebar(in: window)) && !patch.isHiddenOrHasHiddenAncestor
                 && patch.bounds.intersection(patch.visibleRect).contains(patch.convert(point, from: nil))
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Set on the sidebar. Hidden, it is slid away by a render offset and faded, not
+    /// removed, so its ground keeps its native frame over the page's left edge and may
+    /// never hear a hover exit; claiming clicks there swallowed them (#988). Asked at
+    /// the click rather than published with the toggle: an environment value that
+    /// changes with it updates every view in the sidebar, about 30 ms of the slide.
+    @Entry var windowDragGroundInSidebar = false
 }
 
 /// A passive native anchor gives hover state the same lifetime as its actual window
 /// attachment. SwiftUI does not always call onDisappear when a cached host is parked.
 @MainActor final class WindowDragPatch: NSView, ObservableObject {
     var hovered = false
+    var inSidebar = false
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -66,8 +77,9 @@ import SwiftUI
 
 private struct WindowDragAnchor: NSViewRepresentable {
     let patch: WindowDragPatch
+    let inSidebar: Bool
     func makeNSView(context: Context) -> WindowDragPatch { patch }
-    func updateNSView(_ view: WindowDragPatch, context: Context) {}
+    func updateNSView(_ view: WindowDragPatch, context: Context) { view.inSidebar = inSidebar }
     static func dismantleNSView(_ view: WindowDragPatch, coordinator: ()) { view.hovered = false }
 }
 
@@ -75,11 +87,12 @@ private struct WindowDragAnchor: NSViewRepresentable {
 /// anything interactive above it takes the pointer first.
 struct WindowDragArea: View {
     @StateObject private var patch = WindowDragPatch()
+    @Environment(\.windowDragGroundInSidebar) private var inSidebar
 
     var body: some View {
         Color.clear
             .contentShape(.rect)
-            .background(WindowDragAnchor(patch: patch))
+            .background(WindowDragAnchor(patch: patch, inSidebar: inSidebar))
             .onHover { WindowDragGround.shared.hover($0, patch: patch) }
             .onDisappear { WindowDragGround.shared.hover(false, patch: patch) }
             // Decoration. "Move window" is what the window's own accessibility offers; a

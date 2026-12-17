@@ -26,13 +26,20 @@ struct SidebarChromeLayout {
     var fullScreen = false
     // The address pill has its own compact presentation, independent of header overflow.
     var compact: Bool { width < Look.sidebarWidth }
-    private var fullTargetsWidth: CGFloat { Look.inset * 2 + (fullScreen ? 0 : Look.trafficLights) + Look.control * 4 }
+    private var fullTargetsWidth: CGFloat { Look.inset * 2 + (fullScreen ? 0 : Look.trafficLights) + Look.headerControl * 4 }
     var usesOverflow: Bool { width < fullTargetsWidth }
+    /// Mac style seats Create (+) beside the sidebar toggle when the top row has room for
+    /// it, and beside the address pill when it has not. Decided on the windowed width alone,
+    /// so the top row and the address row always agree on where it is.
+    var plusInHeader: Bool {
+        Look.mac && width >= Look.inset * 2 + Look.trafficLights + Look.headerControl * 5
+            + Look.macCapsuleInset * 4 + Look.macCapsuleGap * 3 + Look.inset * 1.5
+    }
 
     /// Close gaps continuously; never shrink the glyphs or their 24pt hit areas.
     /// Header gaps are twice the navigation gaps, matching the normal 12pt / 6pt rhythm.
     var navigationSpacing: CGFloat {
-        let targets = usesOverflow ? fullTargetsWidth - Look.control : fullTargetsWidth
+        let targets = usesOverflow ? fullTargetsWidth - Look.headerControl : fullTargetsWidth
         let gapUnits: CGFloat = usesOverflow ? 6 : 8
         return min(6, max(0, (width - targets) / gapUnits))
     }
@@ -53,7 +60,7 @@ struct SidebarChromeLayout {
 /// shows the same width, so one publisher is one source of truth; putting it on the store
 /// would mean writing it into every store on every drag and would still not survive a new
 /// window opening mid-drag.
-@MainActor final class SidebarWidth: ObservableObject {
+@MainActor package final class SidebarWidth: ObservableObject {
     static let shared = SidebarWidth()
 
     /// Published, so the sidebar, the page card and the favourites grid all reflow on the
@@ -74,8 +81,7 @@ struct SidebarChromeLayout {
         proposed.isFinite && proposed < collapseThreshold
     }
 
-    /// The width the handle is allowed to hand back. Pure, so `selfcheck --pure` can prove
-    /// the clamp without a window server. NaN — which is what a drag against a collapsing
+    /// The width the handle is allowed to hand back. NaN — which is what a drag against a collapsing
     /// window can produce — resolves to the default rather than propagating.
     nonisolated static func clamp(_ w: CGFloat) -> CGFloat {
         guard w.isFinite else { return standard }
@@ -125,7 +131,7 @@ struct SidebarChromeLayout {
     /// veto that, or four tiles in 200pt are four 40pt slivers.
     /// Pure, and deliberately separate from `TabStore.favouriteColumns` so that function —
     /// which the existing checks pin — keeps meaning exactly what it did.
-    static func favouriteColumns(_ count: Int, width: CGFloat,
+    package static func favouriteColumns(_ count: Int, width: CGFloat,
                                  minTile: CGFloat = 56, gap: CGFloat = Look.inset,
                                  margin: CGFloat = Look.inset * 2) -> Int {
         let wanted = TabStore.favouriteColumns(count)
@@ -307,12 +313,18 @@ struct SidebarHandle: View {
                         // "the seam is wherever the pointer is", plus the grab offset taken
                         // on the first frame.
                         let grab = start ?? (presentedWidth - value.startLocation.x)
+                        let first = start == nil
                         if start == nil {
                             detent = SidebarResizeDetent()
                             start = grab
                             (store.window as? VaneWindow)?.beginSidebarResize(store)
                         }
                         let next = detent.width(for: value.location.x + grab)
+                        let ceiling = SidebarWidth.fitting(SidebarWidth.maximum,
+                            in: store.window?.contentView?.bounds.width ?? .infinity)
+                        TrackpadHaptics.snap(to: next >= ceiling ? "max"
+                            : next == SidebarWidth.standard ? "default"
+                            : next <= SidebarWidth.minimum ? "min" : nil, quietly: first)
                         if (store.window as? VaneWindow)?.updateSidebarResize(next) != true {
                             sidebar.setLiveWidth(next, available: store.window?.contentView?.bounds.width)
                         }
@@ -377,51 +389,5 @@ struct SidebarHandle: View {
         }
         sidebar.save()
         axAnnounce("Sidebar \(Int(sidebar.width)) points wide.")
-    }
-}
-
-extension SidebarWidth {
-    /// Offline proof of the clamp, the persistence and the column arithmetic. Nothing here
-    /// touches the user's defaults — the suite is thrown away at the end.
-    static func check() -> [(String, Bool)] {
-        var out: [(String, Bool)] = [
-            ("the default width is the one the design is drawn against", standard == Look.sidebarWidth),
-            ("a width inside the range is left alone", clamp(310) == 310),
-            ("a narrow drag stops at the minimum", clamp(40) == minimum),
-            ("a wide drag stops at the maximum", clamp(4000) == maximum),
-            ("the ends of the range are themselves allowed",
-             clamp(minimum) == minimum && clamp(maximum) == maximum),
-            ("a nonsense width resolves to the default", clamp(.nan) == standard),
-            ("Arc-sized narrow sidebars remain usable",
-             clamp(164) == 164 && clamp(180) == 180 && clamp(200) == 200),
-            ("reset uses the installed Arc default", standard == 228),
-            ("a drag past Arc's collapse threshold hides the sidebar",
-             shouldCollapse(81) && !shouldCollapse(82) && !shouldCollapse(164)),
-            ("a nonsense drag does not hide the sidebar", !shouldCollapse(.nan)),
-        ]
-
-        let suite = "vane.check.sidebar.\(ProcessInfo.processInfo.processIdentifier)"
-        if let scratch = UserDefaults(suiteName: suite) {
-            defer { UserDefaults.dropScratchSuite(suite) }
-            out.append(("an unset width reads back as the default", load(scratch) == standard))
-            scratch.set(Double(999), forKey: key)
-            out.append(("a stored width is clamped on the way back in", load(scratch) == maximum))
-            scratch.set(Double(180), forKey: key)
-            out.append(("a stored narrow width round-trips", load(scratch) == 180))
-        } else {
-            out.append(("scratch defaults suite is available", false))
-        }
-
-        out += [
-            ("one favourite is one full-width tile", favouriteColumns(1, width: 250) == 1),
-            ("a wide sidebar keeps the count-based columns",
-             favouriteColumns(7, width: 400) == TabStore.favouriteColumns(7)),
-            ("a narrow sidebar drops a column rather than shrinking the tiles",
-             favouriteColumns(7, width: 200) < TabStore.favouriteColumns(7)),
-            ("…and never drops below one", favouriteColumns(7, width: 20) == 1),
-            ("the column count never exceeds what the count itself asks for",
-             (0...12).allSatisfy { favouriteColumns($0, width: 400) <= max(TabStore.favouriteColumns($0), 1) }),
-        ]
-        return out
     }
 }

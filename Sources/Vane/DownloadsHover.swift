@@ -32,12 +32,12 @@ import SwiftUI
     }
 }
 
-enum LibraryHoverCategory: String, CaseIterable, Identifiable {
+package enum LibraryHoverCategory: String, CaseIterable, Identifiable {
     case downloads, media, easels, spaces, archived, history, off
-    static let key = "libraryHoverCategory"
-    var id: String { rawValue }
+    package static let key = "libraryHoverCategory"
+    package var id: String { rawValue }
     var section: LibrarySection? { LibrarySection(rawValue: rawValue) }
-    var title: String { section?.title ?? "Off" }
+    package var title: String { section?.title ?? "Off" }
     static func resolve(_ value: String) -> Self { Self(rawValue: value) ?? .downloads }
     func available(isPrivate: Bool) -> Bool {
         !isPrivate || self == .downloads || self == .media || self == .archived || self == .off
@@ -213,7 +213,8 @@ private struct RecentDownloadRow: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(item.name).font(Look.rowTitle)
                         .foregroundStyle(Look.inkPrimary).lineLimit(1)
-                        .truncationMode(.tail)
+                        // Middle, so a long name can't hide its real extension.
+                        .truncationMode(.middle)
                     TimelineView(.periodic(from: .now, by: 60)) { _ in
                         Text(item.status == .done
                             ? item.completed?.formatted(.relative(presentation: .numeric)) ?? item.subtitle

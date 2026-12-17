@@ -1,15 +1,16 @@
 import Foundation
+import os
 
 /// Speeds are read at the next interaction, including by native completion clocks.
 /// Keep this independent of the main actor: Look also serves headless checks.
-enum UIAnimation: String, CaseIterable, Identifiable, Sendable {
+package enum UIAnimation: String, CaseIterable, Identifiable, Sendable {
     case sidebar, tabList, tabClosing, surfaces, feedback, status
 
-    var id: String { rawValue }
-    var key: String { "uiAnimationSpeed." + rawValue }
-    static let speeds: [Double] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4]
+    package var id: String { rawValue }
+    package var key: String { "uiAnimationSpeed." + rawValue }
+    package static let speeds: [Double] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4]
 
-    var title: String {
+    package var title: String {
         switch self {
         case .sidebar: "Sidebar"
         case .tabList: "Tabs and folders"
@@ -20,7 +21,7 @@ enum UIAnimation: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var detail: String {
+    package var detail: String {
         switch self {
         case .sidebar: "Show, hide, and reveal the floating sidebar."
         case .tabList: "Move tabs, expand folders, and rearrange lists."
@@ -31,16 +32,16 @@ enum UIAnimation: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    static func normalized(_ speed: Double) -> Double {
+    package static func normalized(_ speed: Double) -> Double {
         speeds.contains(speed) ? speed : 1
     }
 
     /// Slider positions are evenly spaced; the speed multipliers are not.
-    static func step(for speed: Double) -> Double {
+    package static func step(for speed: Double) -> Double {
         Double(speeds.firstIndex(of: normalized(speed)) ?? 0)
     }
 
-    static func speed(atStep step: Double) -> Double {
+    package static func speed(atStep step: Double) -> Double {
         guard step.isFinite else { return 1 }
         let index = min(max(step.rounded(), 0), Double(speeds.count - 1))
         return speeds[Int(index)]
@@ -50,15 +51,36 @@ enum UIAnimation: String, CaseIterable, Identifiable, Sendable {
         Self.normalized(defaults.double(forKey: key))
     }
 
-    func duration(_ seconds: Double) -> Double { seconds / speed() }
+    func duration(_ seconds: Double) -> Double { seconds / Self.cachedSpeed(self) }
 
-    func reset(in defaults: UserDefaults = .vane) { defaults.removeObject(forKey: key) }
+    /// `speed()` for the app's own defaults, kept until any of them changes. Each read went
+    /// to CFPreferences, delivering every pending change first: about 2 ms of a folder
+    /// toggle, through `Look.quick` and `Look.appear` in the bodies it redraws.
+    private static let cache = OSAllocatedUnfairLock<[UIAnimation: Double]?>(initialState: nil)
+    private static func cachedSpeed(_ animation: UIAnimation) -> Double {
+        if let speed = cache.withLock({ $0?[animation] }) { return speed }
+        _ = invalidation
+        let speed = animation.speed()
+        cache.withLock { $0 = ($0 ?? [:]).merging([animation: speed]) { $1 } }
+        return speed
+    }
+    private static let invalidation: Void = {
+        _ = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
+                                                   queue: nil) { note in
+            // Not for `vaneState`, which a folder folding or a tab opening writes, and
+            // which never holds these keys.
+            guard (note.object as AnyObject?) !== UserDefaults.vaneState else { return }
+            cache.withLock { $0 = nil }
+        }
+    }()
 
-    static func resetAll(in defaults: UserDefaults = .vane) {
+    package func reset(in defaults: UserDefaults = .vane) { defaults.removeObject(forKey: key) }
+
+    package static func resetAll(in defaults: UserDefaults = .vane) {
         for animation in allCases { animation.reset(in: defaults) }
     }
 
-    static func search(_ query: String) -> [Self] {
+    package static func search(_ query: String) -> [Self] {
         let words = query.split(whereSeparator: { $0.isWhitespace })
         return allCases.filter { animation in
             let text = animation.title + " " + animation.detail
@@ -66,7 +88,7 @@ enum UIAnimation: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    static func speedLabel(_ speed: Double) -> String {
+    package static func speedLabel(_ speed: Double) -> String {
         let value = speed.formatted(.number.precision(.fractionLength(0...2))) + "×"
         return speed == 1 ? value + " (Default)" : value
     }

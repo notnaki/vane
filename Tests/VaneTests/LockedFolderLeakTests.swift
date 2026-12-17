@@ -1,6 +1,9 @@
 import AppKit
 import XCTest
 @testable import vane
+@testable import VaneSpaceTools
+@testable import VaneSync
+@testable import VaneAI
 
 @MainActor final class LockedFolderLeakTests: XCTestCase {
     private func store(profile: UUID = UUID()) -> TabStore {
@@ -180,8 +183,14 @@ import XCTest
         owner.switchTo(space: other)
         XCTAssertNil(Library.owner(of: space.id))
         XCTAssertNil(catalog.entry(for: space), "The stale snapshot is revoked on the switch")
-        try await Task.sleep(for: .milliseconds(50))
-        await catalog.prepare()?.value
+        // The switch's own refresh lands a few hops later; on a busy runner a fixed
+        // 50 ms wait could read the catalog mid-reload. Re-prepare until it settles.
+        let deadline = ContinuousClock.now + .seconds(10)
+        repeat {
+            await catalog.prepare()?.value
+            if catalog.entry(for: space) != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        } while ContinuousClock.now < deadline
         let saved = try XCTUnwrap(catalog.entry(for: space)?.pinned)
         // Saved legacy shapes key tabs by URL.
         let url = try XCTUnwrap(page.currentURL?.absoluteString)

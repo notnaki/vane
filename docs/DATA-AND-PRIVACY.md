@@ -77,14 +77,15 @@ What each browser brings with **Import History & Bookmarks…**:
 
 | Browser | Found automatically | History | Bookmarks (with folders) | Open and pinned tabs | Favourites | Cookies / sessions | Passwords |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Zen | ✓ every profile | ✓ | ✓ | ✓ each Zen Space becomes a Vane Space (name, emoji icon, theme colour) with its pinned tabs and folders, and open tabs | ✓ from Essentials | — | CSV |
+| Zen | ✓ every profile | ✓ | ✓ | ✓ each Zen Space becomes a Vane Space (name, emoji icon, theme colour) with its pinned tabs and folders, and open tabs | ✓ from Essentials | ✓ optional | CSV |
 | Chrome, Edge, Brave, Vivaldi, Opera, Chromium | ✓ every profile | ✓ | ✓ | ✓ one Space: pinned tabs Pinned, open tabs Today, tab groups as folders | — | ✓ optional | CSV |
-| Opera GX, Dia, Comet, Thorium, Helium | ✓ every profile | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
-| Firefox, Floorp, LibreWolf, Waterfox | ✓ every profile | ✓ | ✓ | ✓ one Space: pinned tabs Pinned, open tabs Today, tab groups as folders | — | — | CSV |
+| Dia, Thorium, Helium | ✓ every profile | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
+| Firefox, Floorp, LibreWolf, Waterfox | ✓ every profile | ✓ | ✓ | ✓ one Space: pinned tabs Pinned, open tabs Today, tab groups as folders | — | ✓ optional | CSV |
+| Opera GX, Comet | Only with **Choose Profile Folder…** in release builds | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
 | Arc | ✓ every profile | ✓ | ✓ | use **Import from Arc…** | use **Import from Arc…** | ✓ optional | use **Import from Arc…** |
 | Safari | ✓ | ✓ | ✓ | — | — | — | CSV from the Passwords app |
 | Orion | ✓ every profile | ✓ | ✓ | — | — | — | CSV |
-| Any other Chromium or Firefox-based browser | ✓ when it keeps a normal profile in Application Support; otherwise **Choose Profile Folder…** | ✓ | ✓ | ✓ | — | ✓ optional, when you name a supported Chromium browser | CSV |
+| Any other Chromium or Firefox-based browser | Development builds only, when it keeps a normal profile in Application Support. In release builds the sandbox keeps Vane out of folders you haven't allowed, so use **Choose Profile Folder…** | ✓ | ✓ | ✓ | — | ✓ optional, when you name a supported Chromium browser | CSV |
 
 Tabs come across with **Also bring open and pinned tabs as a Space**, on by default. The
 Space is named after the browser, plus the profile name for any profile other than the
@@ -93,6 +94,14 @@ pages come across; `chrome://` and `about:` pages are skipped. Chromium tabs are
 the profile's `Sessions` folder and Firefox-family tabs from `sessionstore.jsonlz4`, so quit
 the browser first for its latest tabs. Importing again skips a Space whose name you already
 have.
+
+**Also copy cookies / sessions** is off by default. For Zen and other Firefox-based
+browsers, Vane reads `cookies.sqlite` (plaintext, so no Keychain prompt). Cookies from
+containers, private windows, first-party isolation and partitioned storage are skipped,
+because a Vane profile has one cookie jar shared by its Spaces. Firefox keeps session
+cookies only in memory, so only persistent cookies come across. To copy sessions without
+importing the library again, turn off **History and bookmarks** and **Also bring … tabs**
+on the review card. Existing Vane cookies are always kept; the import never overwrites one.
 
 #### Arc replacements
 
@@ -103,18 +112,17 @@ keeps its sidebar in its own files, read directly from its folder in
 | Browser | Engine | Spaces, pinned tabs and folders | Open tabs | Favourites | History | Bookmarks |
 | --- | --- | --- | --- | --- | --- | --- |
 | Cra | Chromium | ✓ | ✓ | ✓ | ✓ Chromium profile | ✓ Chromium profile |
-| Magnetite | Chromium | ✓ | ✓ | ✓ | ✓ Chromium profile | ✓ each Space's bookmarks, as folders |
+| Magnetite | Chromium | ✓ | ✓ | ✓ | ✓ its own history file and Chromium profile | ✓ each Space's bookmarks, as folders |
 | Search (and Office Browser, its old name) | WebKit | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Quo | WebKit | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Zigzag | WebKit | ✓ | ✓ | ✓ | ✓ | — has none of its own |
 | Crest | Chromium + WebKit | ✓ | ✓ | ✓ | ✓ | ✓ Chromium profile |
 | Yalqen | Electron | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Compass | Chromium | ✓ | ✓ | ✓ | ✓ Chromium profile | ✓ Chromium profile |
-| ilo | Chromium | ✓ pinned tabs only | — | ✓ | ✓ Chromium profile | ✓ Chromium profile |
+| woven (formerly ilo) | Chromium | ✓ pinned tabs only | — | ✓ | ✓ Chromium profile | ✓ Chromium profile |
 | Circa | Chromium | ✓ | ✓ | ✓ | ✓ Chromium profile | ✓ Chromium profile |
 | Bay | Chromium | ✓ | ✓ | ✓ | ✓ Chromium profile | ✓ Chromium profile |
 | Airc | WebKit (Chromium optional) | ✓ | ✓ | ✓ | ✓ | — |
-| Art | Arc's own build | — | ✓ as one Space | — | ✓ Chromium profile | ✓ Chromium profile |
 
 Colours come across where the browser stores a real colour; named palette colours (Zigzag,
 Crest) don't. Split views come across as ordinary tabs and live folders are skipped. Private
@@ -126,22 +134,33 @@ added once, with its first profile, and skipped if the browser is still writing 
 Spaces keep their names, icons and colours where the browser stores them. Pinned rows land in
 each Space's Pinned section with their folders, open tabs in Today, and favourite tiles in
 Favourites. Browsers built on Chromium also bring the history and bookmarks from their
-Chromium profile. Facet and Orbit have no public source, so their formats aren't known.
+Chromium profile. Facet and Orbit have no public source, so their formats aren't known. Art
+keeps its profiles as Electron partitions, which Vane doesn't read yet.
 
 Other Chromium and Firefox forks are found by shape: a folder in Application Support with a
 Chromium `Local State` and a profile holding both `History` and a `Sessions` folder, or a
 Firefox-style `profiles.ini`. Apps that only embed a web view (VS Code, Slack, Notion) keep no
 `Sessions` folder and aren't listed.
+Release builds are sandboxed, so there the shape scan doesn't run; pick such a profile with
+**Choose Profile Folder…** instead.
 
 "CSV" means export passwords from that browser and use **Vane → Passwords → Import
 Passwords…**. Vane reads the column names Chrome, Edge, Firefox, Safari, Bitwarden and
-1Password write (`url`/`login_uri`, `username`, `password`).
+1Password write (`url`/`login_uri`, `username`, `password`). A Bitwarden login with several
+URIs is saved once for each web site among them.
 
 **Choose Profile Folder…** is in the import window and in the "nothing found" alert. Pick the
 folder that holds `History` and `Bookmarks` (Chromium) or `places.sqlite` (Firefox family).
 A Zen profile picked this way is recognised as Zen and brings its Spaces too.
 
-Vane finds each browser's data on its own and shows what it found before you confirm.
+Vane can't read another browser's data until you allow it, one browser at a time. It sees
+which browsers are installed from their apps in /Applications and ~/Applications, without
+opening their data, and lists each one it may not read yet with **Allow Access…**. That
+opens the folder picker already showing the browser's data folder (for example
+`~/Library/Application Support/Google/Chrome`); choose **Allow** to let Vane read it. Vane
+accepts only that exact folder, never a wider one, and remembers the
+choice, so later imports from that browser don't ask again. Safari's data also needs Full
+Disk Access. Vane then shows what it found before you confirm.
 If macOS blocks a location, Vane says so rather than importing nothing. Importing again
 adds no duplicate visits or bookmarks. Existing Vane passwords are always kept.
 
@@ -284,9 +303,9 @@ connections are below; the [privacy policy](../PRIVACY.md) lists them all.
 | Instant Links (<kbd>⇧Return</kbd>) | Your query to DuckDuckGo | On; never in private windows |
 | [AI features](INTEGRATIONS.md#ai-connections-and-feature-routing) with a cloud connection | Tab titles, hostnames and download names; for summaries and Ask on Page, page text and your question. Never from private windows. | AI off; Apple on-device unless you pick a cloud connection |
 | [Filter subscriptions](INTEGRATIONS.md#content-blocking-and-filter-subscriptions) | A request for each list URL you add, without cookies | Built-in list only |
-| [GitHub Live Folders](INTEGRATIONS.md#github-live-folders) | Requests to GitHub with your token | Off until you create one |
+| [Live Folders](INTEGRATIONS.md#live-folders) | GitHub folders: requests to GitHub with your token. Feed folders: a request for the feed's address, without cookies, at most every 15 minutes while a window shows the folder | Off until you create one |
 | Chrome Web Store extensions | The extension ID to Google, without cookies, at install and in a daily update check | Only for store extensions you install |
-| Link and favourite previews | Hovering loads the linked page, or the GitHub, Gmail or Calendar page, with your cookies. Favourite previews also refresh in the background. | On |
+| Link and favourite previews | Hovering loads the linked page, or the GitHub, Gmail or Calendar page, with your cookies. A link preview sends only that site's own cookies (never SameSite=Strict ones), sends no forms or POSTs, and any other site it reaches loads signed out. Favourite previews also refresh in the background. | On |
 | iCloud sync | The categories you choose | Off |
 | [Translate Page](FEATURES.md#translate-page) | Nothing: translation runs on device | Offered for pages in other languages |
 

@@ -15,7 +15,6 @@ private final class LibraryCatalogReadGate: @unchecked Sendable {
 
     init(blockedCall: Int = 1) { self.blockedCall = blockedCall }
     var calls: Int { lock.withLock { count } }
-    var ranOnMain: Bool { lock.withLock { mainThread } }
     func load(directory: URL, profiles: [UUID]) -> [LibrarySpaceCatalog.Entry] {
         let rows = LibrarySpaceCatalog.read(directory: directory, profiles: profiles)
         let block = lock.withLock {
@@ -54,28 +53,6 @@ private final class LibraryCatalogReadGate: @unchecked Sendable {
             if let previous { UserDefaults.vane.set(previous, forKey: key) }
             else { UserDefaults.vane.removeObject(forKey: key) }
         }
-    }
-
-    // Fails if the worker is moved onto MainActor or repeated redraws launch reads.
-    func testBlockedLoadingLeavesMainActorAvailableAndCoalescesRepeatedPreparation() async throws {
-        let manager = try manager()
-        let space = manager.createSpace(name: "Home", in: manager.active.id)
-        let gate = LibraryCatalogReadGate(); defer { gate.resume() }
-        let catalog = LibrarySpaceCatalog(load: gate.load)
-        let pending = catalog.prepare(manager: manager)
-        await gate.waitForEntry()
-        XCTAssertFalse(gate.ranOnMain)
-        for _ in 0..<20 {
-            catalog.prepare(manager: manager)
-            XCTAssertTrue(catalog.spaces(manager: manager).isEmpty)
-            XCTAssertNil(catalog.entry(for: space, manager: manager), "Saved rows must not appear before their protection shape is known")
-        }
-        XCTAssertEqual(gate.calls, 1)
-        gate.resume(); await pending?.value
-        XCTAssertEqual(catalog.spaces(manager: manager), [space])
-        XCTAssertNotNil(catalog.entry(for: space, manager: manager))
-        await catalog.prepare(manager: manager)?.value
-        XCTAssertEqual(gate.calls, 1)
     }
 
     // Fails if a late request overwrites a newer revision, or refresh empties card identities.

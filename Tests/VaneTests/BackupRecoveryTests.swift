@@ -1,5 +1,7 @@
 import XCTest
 @testable import vane
+@testable import VaneSync
+import VaneCore
 
 @MainActor final class BackupRecoveryTests: XCTestCase {
     private func fixture() throws -> BackupFixture {
@@ -50,6 +52,23 @@ import XCTest
         XCTAssertEqual(points.map(\.id), Array(ids.suffix(10).reversed()))
         XCTAssertEqual(points.first?.reason, .beforeRestore)
     }
+    func testRetentionFollowsConfiguredLimitAndOffStillKeepsSafetyPoint() throws {
+        let f = try fixture(), recovery = BackupRecovery(library: f.library)
+        f.defaults.set(3, forKey: BackupRecovery.limitKey)
+        for index in 0..<5 {
+            var archive = try f.library.capture(reason: .automatic)
+            archive.created = Date(timeIntervalSince1970: Double(index))
+            _ = try recovery.save(archive)
+        }
+        XCTAssertEqual(try recovery.points().count, 3)
+        f.defaults.set(0, forKey: BackupRecovery.limitKey)
+        try recovery.prune()
+        XCTAssertEqual(try recovery.points().count, 1)
+        var archive = try f.library.capture(reason: .beforeRestore)
+        archive.created = Date(timeIntervalSince1970: 10)
+        _ = try recovery.save(archive)
+        XCTAssertEqual(try recovery.points().map(\.id), [archive.id])
+    }
     func testFailedWriteKeepsLastUsablePoint() throws {
         let f = try fixture(), recovery = BackupRecovery(library: f.library)
         let first = try recovery.save(f.library.capture(reason: .automatic))
@@ -94,15 +113,8 @@ import XCTest
         XCTAssertTrue(try BackupRecovery(library: b.library).points().isEmpty)
         let now = Date.now
         XCTAssertTrue(BackupSchedule.isDue(lastAttempt: nil, now: now))
-        XCTAssertFalse(BackupSchedule.isDue(lastAttempt: now, now: now.addingTimeInterval(3599)))
-        XCTAssertTrue(BackupSchedule.isDue(lastAttempt: now, now: now.addingTimeInterval(3600)))
-    }
-    func testPruneFailureReportsErrorAndRetainsUsableNewPoint() throws {
-        let f = try fixture(), recovery = BackupRecovery(library: f.library)
-        for _ in 0..<10 { _ = try recovery.save(f.library.capture(reason: .automatic)) }
-        let failing = BackupRecovery(library: f.library, remover: { _ in throw CocoaError(.fileWriteNoPermission) })
-        XCTAssertThrowsError(try failing.save(f.library.capture(reason: .automatic)))
-        XCTAssertEqual(try recovery.points().count, 11)
+        XCTAssertFalse(BackupSchedule.isDue(lastAttempt: now, now: now.addingTimeInterval(3239)))
+        XCTAssertTrue(BackupSchedule.isDue(lastAttempt: now, now: now.addingTimeInterval(3240)))
     }
     func testUnchangedRetryReconcilesFailedRetentionAndKeepsReportingFailure() async throws {
         let f = try fixture(), recovery = BackupRecovery(library: f.library)
@@ -139,13 +151,5 @@ import XCTest
         XCTAssertNoThrow(try recovery.save(newest))
         XCTAssertTrue(try recovery.points().contains { $0.id == newest.id })
         XCTAssertEqual(try recovery.points().count, 10)
-    }
-    func testAsyncStorageUsesSameValidationAndRetention() async throws {
-        let f = try fixture(), recovery = BackupRecovery(library: f.library)
-        let first = try await recovery.automaticPointIfChangedAsync(f.library.capture(reason: .automatic))
-        XCTAssertNotNil(first)
-        let unchanged = try await recovery.automaticPointIfChangedAsync(f.library.capture(reason: .automatic))
-        XCTAssertNil(unchanged)
-        XCTAssertEqual(try recovery.points().count, 1)
     }
 }

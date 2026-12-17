@@ -23,7 +23,10 @@ import WebKit
     /// How the page last looked, for its card in the Space. Memory only.
     var snapshot: UIImage?
     /// Reader is on: the article shown in place of the page.
-    var reading: Article?
+    var reading: Article? {
+        // Reader scrolls on its own, so a bar left shrunk by the page would never come back.
+        didSet { if (reading == nil) != (oldValue == nil) { collapsed = false } }
+    }
     /// Translate Page is on: the job whose translation the page shows (`PageTranslator`).
     var translation: UUID?
     /// Pulling down past the top of the page, Chrome-style: how far (0…1, armed at 1) and which
@@ -37,6 +40,12 @@ import WebKit
     /// Incognito's text size and desktop mode: this tab only, never written to disk.
     var zoom: CGFloat?
     var desktop: Bool?
+    /// Incognito's not-secure (http) sites allowed in this tab: never written to disk.
+    var insecureHosts: Set<String> = []
+    /// What the address bar last sent here, until it commits or fails: Vane started it, so its
+    /// questions ask even after a Cancel. `guessed` when Vane put the https:// in front itself.
+    var typed: URL?
+    var guessed = false
     /// The tab was opened straight onto a file that downloaded instead: nothing is left to show.
     var onDownloadOnly: () -> Void = {}
     /// Set when a drag starts at the top of the page: travel down counts from 0 and the page's
@@ -72,6 +81,9 @@ import WebKit
         configuration.allowsInlineMediaPlayback = true
         // As in Safari: muted videos may start themselves (a site's looping demo); ones with sound wait for a tap.
         configuration.mediaTypesRequiringUserActionForPlayback = .audio
+        // iPhone only: an iPad's recommended mode is often the Mac one, where WebKit would append
+        // this phone suffix to the Mac user agent.
+        if UIDevice.current.userInterfaceIdiom == .phone { configuration.applicationNameForUserAgent = Tab.userAgentSuffix }
         if isPrivate { configuration.websiteDataStore = Browser.privateStore }
         Blocker.apply(to: configuration.userContentController)
         let web = WKWebView(frame: .zero, configuration: configuration)
@@ -93,26 +105,26 @@ import WebKit
         observations = [
             web.observe(\.title) { [weak self] web, _ in MainActor.assumeIsolated { if let t = web.title, !t.isEmpty { self?.title = t; self?.onChange() } } },
             web.observe(\.url) { [weak self] web, _ in MainActor.assumeIsolated {
-                // Going to another page leaves Reader and Translate Page; a same-document one gets its own text back.
-                guard let self, let u = web.url else { return }
-                if u != self.url {
-                    self.reading = nil
-                    if self.translation != nil {
-                        self.translation = nil
-                        web.evaluateJavaScript(PageTranslator.restoreJS, in: nil, in: PageTranslator.world) { _ in }
-                    }
-                }
-                self.url = u; self.onChange()
+                // WebKit's url names a pending load's destination while the old page is still
+                // on screen and running, so another site only shows once it commits (see
+                // PageDelegate didCommit) — otherwise a page could wear any address it stalls on.
+                guard let self, let u = web.url,
+                      !Tab.pending(u, shown: self.url, loading: web.isLoading) else { return }
+                self.show(u)
             } },
             web.observe(\.estimatedProgress) { [weak self] web, _ in MainActor.assumeIsolated {
-                self?.progress = web.estimatedProgress
+                guard let self else { return }
+                // A failed load reports its last progress after isLoading has gone false; only a load in flight shows the bar.
+                self.progress = web.isLoading ? web.estimatedProgress : 0
                 // Half loaded, the page has usually drawn its top: the status bar takes its colour now, not at the end.
-                if web.estimatedProgress >= 0.5 { self?.sampleEdges() }
+                // Once per load, not on every progress step after.
+                if web.estimatedProgress < 0.5 { self.sampledHalf = false }
+                else if !self.sampledHalf { self.sampledHalf = true; self.sampleEdges() }
             } },
             web.observe(\.canGoBack) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoBack = web.canGoBack } },
             web.observe(\.canGoForward) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoForward = web.canGoForward } },
             web.scrollView.observe(\.contentOffset) { [weak self] scroll, _ in MainActor.assumeIsolated { self?.scrolled(scroll) } },
-            web.observe(\.isLoading) { [weak self] web, _ in MainActor.assumeIsolated { if !web.isLoading { self?.progress = 0; self?.onLoaded(); self?.sampleEdges(); self?.sampleSoon(after: 1.2) } } },
+            web.observe(\.isLoading) { [weak self] web, _ in MainActor.assumeIsolated { if !web.isLoading { if let u = web.url, u != self?.url { self?.show(u) }; self?.progress = 0; self?.onLoaded(); self?.sampleEdges(); self?.sampleSoon(after: 1.2) } } },
         ]
         web.load(URLRequest(url: url))
         view = web
@@ -197,14 +209,30 @@ import WebKit
     private var retracts = 0
 
     /// Reads the edges again shortly, once whatever's moving has settled; repeated calls coalesce.
+    /// Each call only moves the deadline, so scrolling doesn't make a task per frame.
     private var sampleTask: Task<Void, Never>?
+    @ObservationIgnored private var sampleAt = ContinuousClock.now
+    @ObservationIgnored private var sampledHalf = false
     func sampleSoon(after delay: Double = 0.4) {
-        sampleTask?.cancel()
+        sampleAt = .now + .seconds(delay)
+        guard sampleTask == nil else { return }
         sampleTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return }
+            while let at = self?.sampleAt, at > .now { try? await Task.sleep(until: at, clock: .continuous) }
+            self?.sampleTask = nil
             self?.sampleEdges()
         }
+    }
+
+    /// Set when the web content process died while the tab was out of view.
+    @ObservationIgnored var recoverWhenShown = false
+    @ObservationIgnored private var lastRecovery = Date.distantPast
+    /// Brings a page back after its web content process died. A page that kills its process
+    /// again within 10 s stays as it is, so a page that always crashes can't reload forever.
+    func recover() {
+        recoverWhenShown = false
+        guard let view, Date.now.timeIntervalSince(lastRecovery) > 10 else { return }
+        lastRecovery = .now
+        if view.url != nil { view.reload() } else { view.load(URLRequest(url: url)) }
     }
 
     private func scrolled(_ scroll: UIScrollView) {
@@ -218,10 +246,43 @@ import WebKit
         if next != collapsed { withAnimation(.smooth(duration: 0.3)) { collapsed = next } }
     }
 
+    /// What follows WebKit's "(KHTML, like Gecko)" in the user agent, as in Safari:
+    /// `Version/27.0 Mobile/15E148 Safari/604.1`. WebKit's default stops at `Mobile/15E148`,
+    /// and sites that look for "Safari" to pick their phone layout then serve the desktop one.
+    nonisolated static let userAgentSuffix = userAgentSuffix(ProcessInfo.processInfo.operatingSystemVersion)
+    nonisolated static func userAgentSuffix(_ os: OperatingSystemVersion) -> String {
+        "Version/\(os.majorVersion).\(os.minorVersion) Mobile/15E148 Safari/604.1"
+    }
+    /// Safari's "Request Desktop Website" user agent: the Mac one, whose OS token Apple keeps at 10_15_7.
+    nonisolated static let desktopUserAgent = desktopUserAgent(ProcessInfo.processInfo.operatingSystemVersion)
+    nonisolated static func desktopUserAgent(_ os: OperatingSystemVersion) -> String {
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(os.majorVersion).\(os.minorVersion) Safari/605.1.15"
+    }
+
     /// The page's article as plain text blocks, or nil when there isn't one. The script runs
     /// in its own content world, so the page's scripts can't tamper with it, and only text
     /// comes back: the reader view renders it natively, never as the page's markup.
     /// Reads the colour of the page's top row of pixels.
+    /// A load still pending to another origin (scheme, host or port): not on screen yet, so
+    /// not shown yet. Host alone let an http page take its https twin's address.
+    nonisolated static func pending(_ url: URL, shown: URL, loading: Bool) -> Bool {
+        func origin(_ u: URL) -> [String?] { [u.scheme?.lowercased(), u.host()?.lowercased(), u.port.map(String.init)] }
+        return loading && origin(url) != origin(shown)
+    }
+
+    /// The page on screen changed address: committed, or moved within its own site.
+    func show(_ u: URL) {
+        // Going to another page leaves Reader and Translate Page; a same-document one gets its own text back.
+        if u != url {
+            reading = nil
+            if translation != nil {
+                translation = nil
+                view?.evaluateJavaScript(PageTranslator.restoreJS, in: nil, in: PageTranslator.world) { _ in }
+            }
+        }
+        url = u; onChange()
+    }
+
     func sampleEdges() {
         guard let view, view.bounds.height > 4 else { return }
         let config = WKSnapshotConfiguration()
@@ -256,9 +317,11 @@ import WebKit
 
     /// Keeps a picture of the page for its card; called as the tab goes out of view.
     func takeSnapshot() {
-        guard let view, view.window != nil else { return }
+        guard let view, let window = view.window else { return }
         let config = WKSnapshotConfiguration()
-        config.snapshotWidth = 360
+        // About 600 pixels wide whatever the screen's scale (the width is in points): enough for a
+        // card at most 300 points wide, a third of the memory of a full-scale one on a 3x screen.
+        config.snapshotWidth = NSNumber(value: 600 / window.screen.scale)
         view.takeSnapshot(with: config) { [weak self] image, _ in
             MainActor.assumeIsolated { if let image { self?.snapshot = image } }
         }
@@ -297,9 +360,18 @@ struct Article: Hashable, Identifiable {
     if (!best) return null;
     const blocks = [];
     for (const node of best.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre')) {
-      if (node.closest('nav,aside,footer,form,figure figcaption,#toc,.toc,.vector-toc,[role=navigation],.navbox,.reflist,.mw-editsection')) continue;
+      // Only inside the article: a page wrapper with a generic class like sidebar must not hide it all.
+      const skip = node.closest('nav,aside,footer,form,figure figcaption,#toc,.toc,.vector-toc,[role=navigation],.navbox,.reflist,.mw-editsection,.infobox,.hatnote,.sidebar,.metadata');
+      if (skip && best.contains(skip)) continue;
       if (node.tagName === 'LI' && node.querySelector('li')) continue;
-      const text = node.innerText.trim();
+      // Data tables (with headers or a caption, like an infobox) don't read as prose; layout tables do.
+      const table = node.closest('table');
+      if (table && best.contains(table) && table.querySelector('th,caption')) continue;
+      let text = node.innerText.trim();
+      // Citation markers like [12] read as noise without the reference list.
+      // innerText, not a clone's textContent, so hidden math and line breaks stay as rendered.
+      for (const sup of node.querySelectorAll('sup.reference')) text = text.replace(sup.innerText.trim(), '');
+      text = text.trim();
       if (text) blocks.push({ heading: /^H/.test(node.tagName), text });
     }
     const heading = document.querySelector('h1');
@@ -349,7 +421,16 @@ final class PopupOpener: NSObject, WKUIDelegate {
     }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
+        // A pop-up from the page itself replaces it, as before; one from an embedded frame
+        // (an ad, say) may not navigate the page it sits in, so it gets a tab of its own.
+        guard navigationAction.targetFrame == nil else { return nil }
+        // Web pages only: loading the page's own data: pop-up from here would get past
+        // WebKit's block on pages sending themselves to a top-level data: URL.
+        guard let url = navigationAction.request.url else { return nil }
+        let scheme = url.scheme?.lowercased() ?? ""
+        // blob: too from the page itself — a PDF it just made — which WebKit lets it open anyway.
+        if navigationAction.sourceFrame.isMainFrame, ["http", "https", "blob"].contains(scheme) { webView.load(navigationAction.request) }
+        else if ["http", "https"].contains(scheme) { PopupOpener.shared.openInNewTab(url) }
         return nil
     }
 }
@@ -381,7 +462,19 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     var onVisit: (Tab) -> Void = { _ in }
     /// History from other devices, when history sync is on.
     var syncedHistory: () -> [Visit] = { [] }
-    var allHistory: [Visit] { (history + syncedHistory()).sorted { $0.at > $1.at } }
+    /// Both lists are kept newest first, so they're merged rather than sorted again on every keystroke.
+    var allHistory: [Visit] {
+        let synced = syncedHistory()
+        guard !synced.isEmpty else { return history }
+        var merged: [Visit] = []
+        merged.reserveCapacity(history.count + synced.count)
+        var (i, j) = (0, 0)
+        while i < history.count, j < synced.count {
+            if history[i].at >= synced[j].at { merged.append(history[i]); i += 1 } else { merged.append(synced[j]); j += 1 }
+        }
+        merged += history[i...]; merged += synced[j...]
+        return merged
+    }
     /// One in-memory store shared by Incognito tabs (so a sign-in carries across them),
     /// replaced with a fresh one when the last Incognito tab closes.
     static var privateStore = WKWebsiteDataStore.nonPersistent()
@@ -414,12 +507,18 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
 
     /// `snapshot: false` when the search sheet's keyboard is up: the picture taken as the sheet opened stays.
     func select(_ tab: Tab?, snapshot: Bool = true) {
-        if tab?.id != selectedID { if snapshot { selected?.takeSnapshot() }; selected?.active = .now }
+        if tab?.id != selectedID {
+            if snapshot { selected?.takeSnapshot() }
+            selected?.active = .now
+            // Each tab shows with its bar out; a shrunk bar is about the page that was scrolled.
+            tab?.collapsed = false
+        }
         tab?.active = .now
         selectedID = tab?.id
         UserDefaults.standard.set(tab?.id.uuidString, forKey: "tab")
         // Keeps the last-seen times on disk, so a tab just looked at isn't archived after a relaunch.
-        save()
+        // Only the times changed, which other devices don't see: no sync for this.
+        save(sync: false)
     }
 
     /// Favourites and pinned links return to the tab they opened, like on the Mac. `shared` is
@@ -456,6 +555,16 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         if selected == nil { select(nil) }
         save()
     }
+    /// Tabs left in a Space that's gone (deleted on another device, or dropped with an Apple
+    /// Account change) move to `fallback`, as does the Space on screen, so none are unreachable.
+    func adoptTabs(keeping spaces: Set<UUID>, fallback: UUID) {
+        let live = spaces.union([SpaceRow.incognito.id])
+        var moved = false
+        for tab in tabs where !live.contains(tab.spaceID) { tab.spaceID = fallback; moved = true }
+        for index in archived.indices where !live.contains(archived[index].spaceID) { archived[index].spaceID = fallback; moved = true }
+        if moved { save(); saveArchive() }
+        if !live.contains(spaceID) { switchSpace(fallback) }
+    }
     /// On the Spaces home you stay on the home; on a page you land on that Space's last tab.
     func switchSpace(_ id: UUID) {
         let home = selectedID == nil
@@ -468,7 +577,16 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     func go(_ url: URL?) {
         guard let url else { return }
         open(url, newTab: editing == .newTab || selected == nil)
+        selected?.typed = url
+        selected?.guessed = false
         editing = nil
+    }
+    /// Typed text, read as `destination(for:)` does. A bare address Vane sent to https itself may
+    /// offer its http version if nothing answers there (PageDelegate).
+    func go(typed text: String) {
+        let url = destination(for: text)
+        go(url)
+        if let url, url == Self.guess(text) { selected?.guessed = true }
     }
 
     /// Text from the address field: a URL if it looks like one, otherwise a search.
@@ -476,8 +594,13 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         if let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host() != nil { return url }
-        if !text.contains(" "), text.contains("."), let url = URL(string: "https://" + text), url.host()?.contains(".") == true { return url }
-        return engine.url(for: text)
+        return Self.guess(text) ?? engine.url(for: text)
+    }
+    /// An address typed without a scheme: https first.
+    private static func guess(_ text: String) -> URL? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.contains(" "), text.contains("."), let url = URL(string: "https://" + text), url.host()?.contains(".") == true else { return nil }
+        return url
     }
     func suggestions(for text: String) -> [Visit] {
         guard !text.isEmpty else { return [] }
@@ -505,7 +628,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         // ponytail: newest 500 kept; plenty for a phone's archive.
         archived = Array(archived.prefix(500))
         tabs.removeAll { tab in idle.contains { $0.id == tab.id } }
-        save(); saveArchive()
+        // Both files at once: a kill between them would leave a tab open and archived.
+        save(); saveArchive(); flush()
     }
     func unarchive(_ item: Archived) {
         archived.removeAll { $0.id == item.id }; saveArchive()
@@ -514,7 +638,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     func clearArchive() { archived = []; saveArchive() }
 
     func clearHistory() {
-        history = []; saveHistory(); clearArchive()
+        history = []; saveHistory(); flush(); clearArchive()
         WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
     }
 
@@ -556,18 +680,49 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
             self.save()
         }
     }
-    private func save() {
-        try? FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(tabs.filter { !$0.isPrivate }.map(\.saved)).write(to: tabsFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        onTabsChanged()
+    /// Tab and history writes in a burst (every title and address change as a page loads) are
+    /// coalesced into one write shortly after, made off the main thread; `flush` writes now.
+    @ObservationIgnored private var tabsDirty = false
+    @ObservationIgnored private var historyDirty = false
+    @ObservationIgnored private var syncDirty = false
+    @ObservationIgnored private var writeTask: Task<Void, Never>?
+    /// One serial queue, so writes land in the order they were made.
+    private static let disk = DispatchQueue(label: "vane.browser.disk", qos: .utility)
+    private func save(sync: Bool = true) {
+        tabsDirty = true
+        if sync { syncDirty = true }
+        scheduleWrite()
+    }
+    private func scheduleWrite() {
+        guard writeTask == nil else { return }
+        writeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.5))
+            self?.flush()
+        }
+    }
+    /// Writes whatever is waiting. `wait` blocks until it's on disk (going to the background, tests).
+    func flush(wait: Bool = false) {
+        writeTask?.cancel(); writeTask = nil
+        let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+        let (tabsFile, historyFile) = (tabsFile, historyFile)
+        let tabs = tabsDirty ? self.tabs.filter { !$0.isPrivate }.map(\.saved) : nil
+        let history = historyDirty ? self.history : nil
+        tabsDirty = false; historyDirty = false
+        if tabs != nil || history != nil {
+            Self.disk.async {
+                try? FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
+                if let tabs { try? JSONEncoder().encode(tabs).write(to: tabsFile, options: options) }
+                if let history { try? JSONEncoder().encode(history).write(to: historyFile, options: options) }
+            }
+        }
+        if wait { Self.disk.sync {} }
+        if syncDirty { syncDirty = false; onTabsChanged() }
     }
     private func saveArchive() {
         try? FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
         try? JSONEncoder().encode(archived).write(to: archiveFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
-    private func saveHistory() {
-        try? JSONEncoder().encode(history).write(to: historyFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-    }
+    private func saveHistory() { historyDirty = true; scheduleWrite() }
 }
 
 enum SearchEngine: String, CaseIterable, Identifiable {
@@ -594,5 +749,6 @@ struct WebContainer: UIViewRepresentable {
         web.frame = host.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.addSubview(web)
+        if tab.recoverWhenShown { tab.recover() }
     }
 }

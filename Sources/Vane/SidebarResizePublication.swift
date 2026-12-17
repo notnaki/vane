@@ -118,9 +118,6 @@ import AppKit
         let before = SidebarWidth.fitting(previous, in: available)
         let after = SidebarWidth.fitting(next, in: available)
         submittedWidth = before == after ? nil : after
-#if DEBUG
-        if submittedWidth != nil { ResizeTimingDiagnostics.record("sidebar.width.submitted", height: after) }
-#endif
     }
 
     func presentFrame() {
@@ -128,23 +125,11 @@ import AppKit
         guard width != nil else { return }
         submittedWidth = nil
         guard let window, let root, window.contentView === root, isCurrent() else { return }
-#if DEBUG
-        ResizeTimingDiagnostics.record("sidebar.frame.layout.begin", width: window.frame.width, height: width)
-#endif
         root.needsLayout = true
         root.layoutSubtreeIfNeeded()
-#if DEBUG
-        ResizeTimingDiagnostics.record("sidebar.frame.layout.end", width: window.frame.width, height: width)
-#endif
         // Native layout can itself run callbacks that cancel or replace owners.
         guard window.contentView === root, isCurrent(), window.isVisible else { return }
-#if DEBUG
-        ResizeTimingDiagnostics.record("sidebar.frame.display.begin", width: window.frame.width, height: width)
-#endif
         window.displayIfNeeded()
-#if DEBUG
-        ResizeTimingDiagnostics.record("sidebar.frame.display.end", width: window.frame.width, height: width)
-#endif
     }
 }
 

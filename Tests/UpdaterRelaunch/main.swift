@@ -62,11 +62,20 @@ let signer = Process()
 signer.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
 signer.arguments = ["--force", "--sign", "-", "--identifier", "io.github.notnaki.vane", signed.path]
 try signer.run(); signer.waitUntilExit()
+// A rolled-back bundle is only relaunched when it is team-signed: an ad-hoc copy with
+// Vane's identifier is refused before the opener runs.
 let real = Process()
 real.executableURL = URL(fileURLWithPath: "/bin/sh")
 real.arguments = ["-c", UpdateRelaunch.script(parentPID: Int32.max, target: signed,
-    isolatedDirectory: nil, opener: URL(fileURLWithPath: "/usr/bin/true"))]
+    isolatedDirectory: nil, opener: opener)]
 try real.run(); real.waitUntilExit()
-let valid = signer.terminationStatus == 0 && real.terminationStatus == 0
-print("\(valid ? "PASS" : "FAIL"): real codesign accepts the relaunch identity requirement")
+// codesign exits 3 for a parsed requirement the code fails, 1 for a malformed one.
+let parse = Process()
+parse.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+parse.arguments = ["--verify", "-R", "=" + UpdateInstaller.requirement(identifier: "io.github.notnaki.vane"), signed.path]
+parse.standardError = FileHandle.nullDevice
+try parse.run(); parse.waitUntilExit()
+let valid = signer.terminationStatus == 0 && real.terminationStatus != 0
+    && !fm.fileExists(atPath: receipt.path) && parse.terminationStatus == 3
+print("\(valid ? "PASS" : "FAIL"): real codesign refuses an ad-hoc Vane under the team relaunch requirement")
 exit(ok && refused && callback && guarded && valid ? 0 : 1)

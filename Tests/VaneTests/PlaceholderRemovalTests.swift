@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneImport
 
 /// The empty Space a default profile is born with gives way to an Arc import: an Arc Space
 /// sharing its name is imported rather than skipped, and the placeholder goes afterwards.
@@ -24,7 +25,7 @@ import XCTest
         let rows = [ArcRow.tab(url: URL(string: "https://example.test/\(UUID())")!, title: "Page")]
         let sidebar = ArcSidebar(spaces: titles.map {
             ArcSpace(id: UUID().uuidString, title: $0, profileDirectory: "Default",
-                     themeHex: nil, pinned: [], today: rows)
+                     theme: nil, pinned: [], today: rows)
         })
         return ArcImport.Scan(
             root: FileManager.default.temporaryDirectory.appendingPathComponent("arc-placeholder-\(UUID())"),

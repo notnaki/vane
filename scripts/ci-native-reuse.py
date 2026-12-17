@@ -11,8 +11,7 @@ from urllib.parse import urlencode
 
 WORKFLOW = '.github/workflows/checks.yml'
 REQUIRED_JOBS = {
-    'Change scope and diff checks', 'CI routing fixtures',
-    'Source fixtures', 'Shared debug build', 'Packaging and integrations', 'checks',
+    'Change scope and diff checks', 'Shared debug build', 'Packaging and integrations', 'checks',
     *(f'Native regressions ({index}/2)' for index in range(1, 3)),
 }
 
@@ -131,10 +130,10 @@ def main():
         message = 'No verified identical PR tree; running the full native suite.'
     else:
         repo = os.environ['GITHUB_REPOSITORY']
-        message = (f'Reusing native shards, source fixtures and packaging from [PR run {run_id}]'
+        message = (f'Reusing native shards and packaging from [PR run {run_id}]'
                    f'(https://github.com/{repo}/actions/runs/{run_id}): identical full tree, '
                    'current target included, latest full suite passed before merge. '
-                   'Main build (cache save) and routing fixtures still run.')
+                   'Main build (cache save) still runs.')
     print(message)
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:

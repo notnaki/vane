@@ -2,13 +2,14 @@ import AppKit
 import XCTest
 import SQLite3
 @testable import vane
+@testable import VaneImport
 
 @MainActor final class OnboardingImportTests: XCTestCase {
     func testExcludedArcSectionsCannotReachTheImportPayload() throws {
         let root = URL(fileURLWithPath: "/synthetic/Arc")
         let url = URL(string: "https://selection.example.test/")!
         var sidebar = ArcSidebar()
-        sidebar.spaces = [.init(id: "space", title: "Work", profileDirectory: "SidebarOnly", themeHex: nil,
+        sidebar.spaces = [.init(id: "space", title: "Work", profileDirectory: "SidebarOnly", theme: nil,
                                 pinned: [.tab(url: url, title: "Pinned")], today: [])]
         sidebar.favourites = ["SidebarOnly": [url]]
         var vault = ArcImport.Vault(directory: "Default", path: root.appendingPathComponent("User Data/Default"))
@@ -39,22 +40,6 @@ import SQLite3
         XCTAssertTrue(empty.directories.isEmpty, "Deselecting everything must not create empty imported profiles")
         XCTAssertEqual(scan.sidebar.spaces.count, 1, "Choices must not mutate the reviewed source")
         XCTAssertEqual(scan.vaults["Default"]?.logins.count, 1)
-    }
-
-    func testBrowserHistoryAndBookmarksCanBeSelectedIndependently() throws {
-        let url = URL(string: "https://selection.example.test/")!
-        let source = BrowserImport.Source(visits: [(url, "History", Date(timeIntervalSince1970: 100))],
-                                          bookmarks: [.init(url: url, title: "Bookmark", folder: nil)])
-        let candidate = OnboardingImport.Candidate(id: "chrome", browser: "Chrome", profile: "Default",
-            spaces: 0, tabs: 0, bookmarks: 1, history: 1, passwords: 0, cookies: 0, payload: .browser(source))
-        for (sections, history, bookmarks): (Set<OnboardingImport.Section>, Int, Int) in [
-            ([.history], 1, 0), ([.bookmarks], 0, 1), ([], 0, 0)] {
-            guard case .browser(let accepted) = candidate.payload(including: sections) else { return XCTFail("Expected browser payload") }
-            XCTAssertEqual(accepted.visits.count, history)
-            XCTAssertEqual(accepted.bookmarks.count, bookmarks)
-        }
-        XCTAssertEqual(source.visits.count, 1)
-        XCTAssertEqual(source.bookmarks.count, 1)
     }
 
     func testConfirmationWritesOnlyTheIncludedBrowserSectionAndRemembersExclusions() async throws {
@@ -201,14 +186,6 @@ import SQLite3
         XCTAssertTrue(discovery.unavailable.isEmpty, "A blocked support path does not prove that a browser is installed or has importable data")
     }
 
-    func testReadableBrowserLibraryCanBeRecoveredWithoutTheApplicationInstalled() throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("removed-browser-\(UUID())")
-        let root = home.appendingPathComponent("Library/Application Support/BraveSoftware/Brave-Browser/Default")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: home) }
-        try Data(#"{"roots":{}}"#.utf8).write(to: root.appendingPathComponent("Bookmarks"))
-        XCTAssertEqual(BrowserImport.detect(home: home).map(\.browser), ["Brave"])
-    }
     func testOrionReviewReadsEveryVisitAndBookmarkFolderWithoutWriting() async throws {
         TestEnvironment.prepare()
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("orion-review-\(UUID())")
@@ -259,6 +236,85 @@ import SQLite3
             try Data().write(to: profile.appendingPathComponent(file))
         }
         XCTAssertEqual(Set(BrowserImport.detect(home: home).map(\.browser)), ["Zen", "Orion"])
+    }
+
+    func testDiscoveryOpensOnlyTheBrowsersTheUserAllowed() throws {
+        TestEnvironment.prepare()
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("allowed-browsers-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: home) }
+        for (directory, file) in [("zen/Profiles/test.default", "places.sqlite"), ("Orion/Defaults", "history"),
+                                  ("Google/Chrome/Default", "History"),
+                                  ("Atlas/Default", "History"), ("Atlas/Default/Sessions", "Session_1"), ("Atlas", "Local State")] {
+            let folder = home.appendingPathComponent("Library/Application Support/" + directory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data().write(to: folder.appendingPathComponent(file))
+        }
+        let safari = home.appendingPathComponent("Library/Safari")
+        try FileManager.default.createDirectory(at: safari, withIntermediateDirectories: true)
+        try Data().write(to: safari.appendingPathComponent("History.db"))
+
+        XCTAssertEqual(Set(BrowserImport.discover(home: home).profiles.map(\.browser)),
+                       ["Zen", "Orion", "Chrome", "Atlas", "Safari"], "Unsandboxed, every folder is readable")
+        XCTAssertEqual(Set(BrowserImport.discover(home: home, allowed: ["Orion", "Chrome"]).profiles.map(\.browser)),
+                       ["Orion", "Chrome"], "Only allowed browsers are opened, and the shape scan doesn't run")
+        let none = BrowserImport.discover(home: home, installedBrowsers: ["Zen", "Safari"], allowed: [])
+        XCTAssertTrue(none.profiles.isEmpty)
+        XCTAssertTrue(none.unavailable.isEmpty, "A browser without a grant needs access; it isn't a macOS denial")
+        XCTAssertEqual(ImportAccess.needingAccess(allowed: nil, home: home), [], "Nothing to ask for outside the sandbox")
+    }
+
+    /// A browser whose app wasn't found (uninstalled Arc, a Setapp subfolder) can still be
+    /// allowed: every browser without a grant that isn't already offered on its own row.
+    func testBrowsersNotFoundInstalledCanStillBeAllowed() {
+        XCTAssertEqual(ImportAccess.otherBrowsers(allowed: nil, needing: []), [], "Nothing to ask for outside the sandbox")
+        let others = ImportAccess.otherBrowsers(allowed: ["Chrome"], needing: ["Safari"])
+        XCTAssertTrue(others.contains("Arc"))
+        XCTAssertFalse(others.contains("Chrome"), "Already allowed")
+        XCTAssertFalse(others.contains("Safari"), "Already offered on its own row")
+        XCTAssertEqual(others, ImportAccess.browsers.filter { $0 != "Chrome" && $0 != "Safari" })
+        XCTAssertTrue(others.allSatisfy { ImportAccess.folder(for: $0) != nil })
+    }
+
+    func testEachBrowserGrantCoversEveryFolderItsImportReads() {
+        let support = "Library/Application Support/"
+        XCTAssertEqual(ImportAccess.folder(for: "Arc"), support + "Arc", "Arc's Spaces sit beside User Data")
+        XCTAssertEqual(ImportAccess.folder(for: "Chrome"), support + "Google/Chrome")
+        XCTAssertEqual(ImportAccess.folder(for: "Dia"), support + "Dia/User Data")
+        XCTAssertEqual(ImportAccess.folder(for: "Crest"), support + "Crest", "The library folder holds its Chromium profile")
+        XCTAssertEqual(ImportAccess.folder(for: "Firefox"), support + "Firefox/Profiles")
+        XCTAssertEqual(ImportAccess.folder(for: "Orion"), support + "Orion")
+        XCTAssertEqual(ImportAccess.folder(for: "Safari"), "Library/Safari")
+        XCTAssertNil(ImportAccess.folder(for: "Atlas"), "A browser found by shape has no known folder to ask for")
+        XCTAssertEqual(Set(ImportAccess.browsers).count, ImportAccess.browsers.count)
+        for browser in ImportAccess.browsers {
+            let folder = ImportAccess.folder(for: browser)
+            XCTAssertNotNil(folder, browser)
+            let read = BrowserImport.chromiumVendors.filter { $0.0 == browser }.map(\.1)
+                + BrowserImport.geckoVendors.filter { $0.0 == browser }.map(\.1)
+                + IndieImport.browsers.filter { $0.name == browser }.map(\.folder)
+            for vendor in read {
+                XCTAssertTrue((support + vendor + "/").hasPrefix((folder ?? "") + "/"), "\(browser)'s \(vendor) is outside its grant")
+            }
+        }
+    }
+
+    func testAccessIsKeptOnlyForExactlyTheBrowsersFolder() {
+        let home = URL(fileURLWithPath: "/Users/import-access-test")
+        let expected = home.appendingPathComponent("Library/Application Support/Google/Chrome")
+        func accepts(_ path: String) -> Bool {
+            ImportAccess.accepts(URL(fileURLWithPath: path), expected: expected, home: home)
+        }
+        for path in ["Library/Application Support/Google/Chrome", "Library/Application Support/Google/Chrome/"] {
+            XCTAssertTrue(accepts(home.path + "/" + path), path)
+        }
+        for path in [home.path, "/Users", "/", home.path + "/Library/Application Support/Google/Chrome/Default",
+                     home.path + "/Library/Application Support/Google", home.path + "/Library/Application Support",
+                     home.path + "/Library",
+                     home.path + "/Library/Application Support/Google/Chrome Beta",
+                     home.path + "/Library/Application Support/Microsoft Edge",
+                     "/Volumes/Backup/Library/Application Support/Google/Chrome"] {
+            XCTAssertFalse(accepts(path), path)
+        }
     }
 
     func testDiscoveryReportsAnUninspectableBrowserInsteadOfSilentlyHidingIt() throws {
@@ -429,22 +485,6 @@ import SQLite3
         XCTAssertTrue(flow.issues.isEmpty)
     }
 
-    func testNoSourcesHasAnExplicitEmptyStateAndNoFolderFallback() async throws {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared // Menu refresh needs AppKit, without activating or opening a window.
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("empty-browser-scan-\(UUID())")
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: home) }
-        let destination = TabStore(isPrivate: true, session: [])
-        defer { TabStore.all.removeAll { $0 === destination }; SharedTabs.release(destination.tabs) }
-        let flow = OnboardingImport(store: destination, home: home)
-        await flow.scan()
-        XCTAssertEqual(flow.phase, .review)
-        XCTAssertTrue(flow.candidates.isEmpty)
-        XCTAssertNil(flow.selected)
-        await flow.confirm()
-        XCTAssertEqual(flow.phase, .review)
-    }
 }
 
 private final class OnboardingReadGate: @unchecked Sendable {

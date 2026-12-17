@@ -1,6 +1,8 @@
 import Foundation
 import XCTest
 @testable import vane
+@testable import VaneSync
+import VaneCore
 
 final class ICloudAIIntegrationTests: XCTestCase {
     func testSyncedEndpointChangeCannotReuseExistingLocalCredentialAccount() throws {

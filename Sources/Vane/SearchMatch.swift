@@ -126,10 +126,15 @@ struct SearchMatch: Sendable {
     }
 
     func page(title: String, url: String, fuzzy: Bool = true) -> Int? {
-        let titleScore = score(title, fuzzy: fuzzy)
+        page(foldedTitle: Self.fold(title), foldedURL: Self.fold(url), fuzzy: fuzzy)
+    }
+
+    /// `page` over fields already passed through `fold`, for callers that fold a list once
+    /// and match it on every keystroke.
+    func page(foldedTitle: String, foldedURL: String, fuzzy: Bool = true) -> Int? {
+        let titleScore = scoreFolded(foldedTitle, fuzzy: fuzzy)
         // Nothing can outrank an exact title.
         if titleScore == 5_000_000 { return titleScore }
-        let foldedURL = Self.fold(url)
         var address = foldedURL
         // Omitted scheme/www are address-bar conveniences, not changes to stored URLs.
         if !typesScheme {

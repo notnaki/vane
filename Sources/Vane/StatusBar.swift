@@ -7,7 +7,7 @@ import WebKit
 enum StatusBar {
     static let messageName = "vanehover"
     /// Isolated, so a page cannot post a spoofed destination or see the handler.
-    @MainActor static let world = WKContentWorld.world(name: "vane-status-bar")
+    @MainActor static let world = WKContentWorld.vane
 
     /// Posts the hovered link's absolute href, or "" when the pointer leaves a link, leaves
     /// the page, or presses a button (a click is a navigation, and the bar has nothing more
@@ -81,13 +81,12 @@ enum StatusBar {
         return Hover(url: raw, target: destination)
     }
 
-    /// The legacy string shape is also accepted for a restored page's older script.
-    nonisolated static func link(from body: Any) -> String? { hover(from: body)?.url }
-
     /// What the capsule shows for a url. The `https://` every link has is dropped, the way
     /// Chrome and Arc drop it; `http://` stays, because a plain-http link is worth seeing.
-    /// A bare `/` path goes too. Anything longer than `max` keeps its head and its tail with
-    /// an ellipsis between — the host and the file are the parts that say where a link goes.
+    /// A bare `/` path goes too. Anything longer than `max` never elides the end of the host —
+    /// that is where the registrable domain is, so a long lookalike subdomain cannot push it
+    /// out of sight. As in the address pill (`FadingHost`), an overlong host loses its start;
+    /// otherwise the whole host stays and the path keeps its head and tail around an ellipsis.
     nonisolated static func display(_ raw: String, max: Int = Look.statusMaxChars) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.lowercased().hasPrefix("https://") { s = String(s.dropFirst(8)) }
@@ -95,35 +94,25 @@ enum StatusBar {
             s = String(s.dropLast())
         }
         guard s.count > max, max >= 8 else { return s }
-        let head = (max - 1) * 3 / 5
-        let tail = max - 1 - head
-        return String(s.prefix(head)) + "…" + String(s.suffix(tail))
-    }
-
-    nonisolated static func check() -> [(String, Bool)] {
-        let long = "https://example.com/" + String(repeating: "abc/", count: 40) + "file.html"
-        let shown = display(long, max: 40)
-        return [
-            ("https:// is dropped", display("https://example.com/docs") == "example.com/docs"),
-            ("http:// stays, because it is worth seeing", display("http://example.com/docs") == "http://example.com/docs"),
-            ("a bare trailing slash goes", display("https://example.com/") == "example.com"),
-            ("…for http too", display("http://example.com/") == "http://example.com"),
-            ("a path's trailing slash stays", display("https://example.com/docs/") == "example.com/docs/"),
-            ("mailto links are shown as they are", display("mailto:ada@example.com") == "mailto:ada@example.com"),
-            ("a hash link is shown as it is", display("https://example.com/page#top") == "example.com/page#top"),
-            ("stray whitespace is trimmed", display("  https://example.com/a \n") == "example.com/a"),
-            ("a long url is elided to the limit", shown.count == 40),
-            ("…keeping its head", shown.hasPrefix("example.com/abc/")),
-            ("…and its tail", shown.hasSuffix("file.html")),
-            ("…with one ellipsis between", shown.filter { $0 == "…" }.count == 1),
-            ("a url at the limit is untouched", display(String(repeating: "x", count: 40), max: 40).count == 40),
-            ("the limit itself is generous enough for a host and a file", Look.statusMaxChars >= 60),
-            ("an empty message means nothing is hovered", link(from: "") == nil),
-            ("a non-string message means nothing is hovered", link(from: 3) == nil),
-            ("a link message is passed through", link(from: "https://a.example") == "https://a.example"),
-            ("the script is idempotent across bfcache restores", script.contains("__vaneHover")),
-            ("the script speaks to its own handler", script.contains("messageHandlers.\(messageName)")),
-        ] + PillState.check() + LoadingBar.Pose.check()
+        guard URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines))?.host != nil else {
+            let head = (max - 1) * 3 / 5
+            let tail = max - 1 - head
+            return String(s.prefix(head)) + "…" + String(s.suffix(tail))
+        }
+        // `https://` is already gone; any other scheme (`http://`) is shown and kept whole.
+        let lead = s.prefix { $0.isLetter || $0.isNumber || "+-.".contains($0) }
+        let scheme = s.dropFirst(lead.count).hasPrefix("://") ? String(lead) + "://" : ""
+        let rest = s.dropFirst(scheme.count)
+        let authority = String(rest.prefix { !"/?#".contains($0) })
+        let path = rest.dropFirst(authority.count)
+        let budget = max - scheme.count - authority.count - 1
+        // Too long to show whole even with no path: keep the end of the host, drop the rest.
+        guard budget >= 2 else {
+            let shown = scheme.count + 8 <= max ? scheme : ""
+            return shown + "…" + String(authority.suffix(max - shown.count - 1))
+        }
+        let head = budget / 2
+        return scheme + authority + String(path.prefix(head)) + "…" + String(path.suffix(budget - head))
     }
 }
 
@@ -137,9 +126,10 @@ struct StatusBarView: View {
     @State private var modifiers: NSEvent.ModifierFlags = []
     @State private var modifierMonitor: Any?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(LinkInteraction.Preferences.littleKey, store: .vane) private var littleLinks = true
-    @AppStorage(LinkInteraction.Preferences.shiftKey, store: .vane) private var shiftPeek = true
-    @AppStorage(Peek.prefKey, store: .vane) private var automaticPeek = true
+    // Not `@AppStorage`: see `ScreenPref`.
+    @ScreenPref(LinkInteraction.Preferences.littleKey) private var littleLinks = true
+    @ScreenPref(LinkInteraction.Preferences.shiftKey) private var shiftPeek = true
+    @ScreenPref(Peek.prefKey) private var automaticPeek = true
 
     private var preferences: LinkInteraction.Preferences {
         .init(littleLinks: littleLinks, shiftPeek: shiftPeek, automaticPeek: automaticPeek)
@@ -151,8 +141,14 @@ struct StatusBarView: View {
                                     modifiers: modifiers, preferences: preferences)
     }
 
+    private var motion: Animation? {
+        reduceMotion || batterySaver.isActive ? nil : Look.statusFade
+    }
+
     var body: some View {
-        Group {
+        // A ZStack, not a Group: Group hands `.animation` to each child, so the pill's
+        // insertion had no animated container and just appeared.
+        ZStack(alignment: .bottomLeading) {
             if let shown {
                 let suffix = hint(for: shown)
                 let fullSplit = suffix == " in Split View" && tab.linkSplitIsFull?() == true
@@ -176,10 +172,12 @@ struct StatusBarView: View {
                 .background(chromeTheme.bubble, in: .capsule)
                 .background(Look.barMaterial, in: .capsule)
                 .overlay { Capsule().strokeBorder(Look.barStroke, lineWidth: 1) }
-                .transition(.opacity)
+                .transition(.opacity.combined(with: .scale(0.94, anchor: .bottomLeading))
+                    .combined(with: .offset(y: 3)))
             }
         }
-        .animation(reduceMotion || batterySaver.isActive ? nil : Look.statusFade, value: shown)
+        // Only the pill's arrival and departure animate; a modifier rewriting the sentence is instant.
+        .animation(motion, value: shown == nil)
         .vaneMotionPolicy()
         .onChange(of: tab.hoveredLink, initial: true) { _, link in schedule(link) }
         .onChange(of: modifiers) { _, _ in schedule(tab.hoveredLink) }
@@ -214,7 +212,7 @@ struct StatusBarView: View {
 
 /// The two small things the address pill says about the page besides its host: that it is
 /// not secure, and that it is zoomed. Pure rules, so they can be proved without a page.
-enum PillState {
+package enum PillState {
     /// Arc shows nothing for a secure page and a warning for one that is not: plain http, a
     /// certificate the user clicked through, or a secure page that loaded insecure content.
     /// A page with no scheme (nothing loaded, about:, a file) is not "insecure" — there is
@@ -234,30 +232,9 @@ enum PillState {
 
     /// The zoom chip's label, or nil at 100 % — the pill is quiet until the page is not at
     /// its natural size. Rounded to whole percent so the ladder's 0.85 reads "85%".
-    nonisolated static func zoomLabel(_ level: Double) -> String? {
+    package nonisolated static func zoomLabel(_ level: Double) -> String? {
         guard level.isFinite, abs(level - 1) >= 0.005 else { return nil }
         return "\(Int((level * 100).rounded()))%"
     }
 
-    nonisolated static func check() -> [(String, Bool)] {
-        [
-            ("https with nothing wrong is not flagged", !insecure(scheme: "https", onlySecureContent: true, trusted: true)),
-            ("plain http is flagged", insecure(scheme: "http", onlySecureContent: true, trusted: true)),
-            ("HTTP in capitals is still http", insecure(scheme: "HTTP", onlySecureContent: true, trusted: true)),
-            ("https with mixed content is flagged", insecure(scheme: "https", onlySecureContent: false, trusted: true)),
-            ("https over a clicked-through certificate is flagged", insecure(scheme: "https", onlySecureContent: true, trusted: false)),
-            ("nothing loaded is not insecure", !insecure(scheme: nil, onlySecureContent: false, trusted: false)),
-            ("a file is not insecure", !insecure(scheme: "file", onlySecureContent: false, trusted: true)),
-            ("about: is not insecure", !insecure(scheme: "about", onlySecureContent: false, trusted: true)),
-            ("http wears the broken lock", glyph(scheme: "http") == "lock.slash"),
-            ("a secure page with a problem wears the warning", glyph(scheme: "https") == "exclamationmark.triangle"),
-            ("100 % shows no chip", zoomLabel(1.0) == nil),
-            ("125 % shows 125%", zoomLabel(1.25) == "125%"),
-            ("85 % shows 85%, not 84%", zoomLabel(0.85) == "85%"),
-            ("115 % rounds to 115%", zoomLabel(1.15) == "115%"),
-            ("a hair off 100 % is still 100 %", zoomLabel(1.0001) == nil),
-            ("an old off-ladder level still reads as a whole percent", zoomLabel(1.2100000000000002) == "121%"),
-            ("nonsense shows no chip", zoomLabel(.nan) == nil && zoomLabel(.infinity) == nil),
-        ]
-    }
 }

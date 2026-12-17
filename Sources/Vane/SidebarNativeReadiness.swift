@@ -227,7 +227,7 @@ extension EnvironmentValues {
 /// batches. These input-free anchors establish actual committed row layout;
 /// allocating the enclosing NSHostingView does not make a preview claimable.
 @MainActor private final class SidebarPreviewPopulationMarker: NSView {
-    enum Kind: Equatable { case section(String, Int), row(String, Int) }
+    package enum Kind: Equatable { case section(String, Int), row(String, Int) }
     var kind: Kind = .section("", 0)
     private var committedBounds: NSRect?
     private weak var committedWindow: NSWindow?
@@ -326,34 +326,6 @@ struct SidebarPreviewPopulationAnchor: NSViewRepresentable {
 }
 
 @MainActor enum SidebarPreviewPopulation {
-    static func diagnostics(in root: NSView) -> String {
-        guard let scroll = SidebarSectionsViewport.scrollView(in: root) else { return "missing viewport" }
-        var markers: [SidebarPreviewPopulationMarker] = []
-        func visit(_ view: NSView) {
-            if let marker = view as? SidebarPreviewPopulationMarker { markers.append(marker) }
-            view.subviews.forEach(visit)
-        }
-        visit(root)
-        let pitch = Look.rowHeight + Look.rowGap
-        var result = ["hidden=\(root.isHiddenOrHasHiddenAncestor)", "clip=\(scroll.contentView.bounds)"]
-        for section in markers {
-            guard case .section(let name, let count) = section.kind else { continue }
-            let visible = section.convert(scroll.contentView.bounds, from: scroll.contentView).intersection(section.bounds)
-            let rowMarkers = markers.compactMap { marker -> (Int, SidebarPreviewPopulationMarker)? in
-                guard case .row(let rowSection, let index) = marker.kind, rowSection == name else { return nil }
-                return (index, marker)
-            }
-            let actual = Dictionary(rowMarkers, uniquingKeysWith: { first, _ in first })
-            let first = max(0, Int(floor(visible.minY.isFinite ? visible.minY / pitch : 0)))
-            let end = min(count, Int(ceil(visible.maxY.isFinite ? visible.maxY / pitch : 0)))
-            let details = (first..<max(first, end)).map { index -> String in
-                guard let row = actual[index] else { return "\(index):missing" }
-                return "\(index):committed=\(row.committed),y=\(row.convert(row.bounds,to:section).minY),size=\(row.bounds.size)"
-            }
-            result.append("section=\(name),count=\(count),committed=\(section.committed),bounds=\(section.bounds),visible=\(visible),anchors=\(actual.keys.sorted()),required=[\(details.joined(separator: ";"))]")
-        }
-        return result.joined(separator: " ")
-    }
 
     static func isReady(in root: NSView) -> Bool {
         guard let window = root.window, let scroll = SidebarSectionsViewport.scrollView(in: root),

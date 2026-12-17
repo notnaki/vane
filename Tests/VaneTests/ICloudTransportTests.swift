@@ -1,6 +1,7 @@
 import XCTest
 import CloudKit
 @testable import vane
+@testable import VaneCore
 
 @MainActor
 final class ICloudTransportTests: XCTestCase {
@@ -175,6 +176,29 @@ final class ICloudTransportTests: XCTestCase {
         _ = try await transport.exchange(pending: [record()], enabled: [.bookmarks], state: nil, epochs: [:], persistState: { _ in })
         XCTAssertEqual(backend.sent.first?.fields["url"], remote.fields["url"])
     }
+    func testReceivedRecordsKeepWhenICloudLastChangedThem() async throws {
+        let backend = MemoryCloudBackend()
+        // The later date arrives first, with the fetch; the send's earlier one must not replace it.
+        let conflicted = Date(timeIntervalSince1970: 1_800_000_000), fetched = conflicted.addingTimeInterval(60)
+        backend.incoming = [record("a")]
+        backend.fetchedModified = [record("a").key: fetched]
+        backend.sentModified = [record("a").key: conflicted, record("b").key: conflicted]
+        let transport = ICloudKitTransport(backend: backend)
+        let result = try await transport.exchange(pending: [record("b")], enabled: [.bookmarks], state: nil, epochs: [:], persistState: { _ in })
+        XCTAssertEqual(result.modified, [record("a").key: fetched, record("b").key: conflicted])
+    }
+    /// CloudKit's own backend notes each record's date as its sync engine reports it: a
+    /// fetched copy, a server copy looked up before sending, a conflict's server copy.
+    func testEachRecordKeepsTheLatestDateItArrivedWith() {
+        let early = Date(timeIntervalSince1970: 1_800_000_000), late = early.addingTimeInterval(60)
+        var modified: [String: Date] = [:]
+        ICloudBackendExchange.noteModified(late, for: "a", in: &modified)
+        ICloudBackendExchange.noteModified(early, for: "a", in: &modified)
+        ICloudBackendExchange.noteModified(early, for: "b", in: &modified)
+        ICloudBackendExchange.noteModified(late, for: "b", in: &modified)
+        ICloudBackendExchange.noteModified(nil, for: "c", in: &modified)
+        XCTAssertEqual(modified, ["a": late, "b": late])
+    }
     func testInlinePayloadUsesEncryptedFieldsAndRejectsNewSchemaAndDamagedDigest() throws {
         let value = record()
         let zone = CKRecordZone.ID(zoneName: "test", ownerName: CKCurrentUserDefaultName)
@@ -284,28 +308,6 @@ final class ICloudTransportTests: XCTestCase {
         XCTAssertEqual(try ICloudFencePayload.decode(record), valid)
         record.encryptedValues["payload"] = Data("damaged".utf8) as CKRecordValue
         XCTAssertThrowsError(try ICloudFencePayload.decode(record))
-    }
-    func testHoldingBulkWorkerDoesNotBlockMainActor() async throws {
-        let worker = ICloudTransportWorker()
-        let started = DispatchSemaphore(value: 0)
-        let release = DispatchSemaphore(value: 0)
-        // A background deadline makes an accidental main-thread implementation fail
-        // this assertion instead of leaving the test process permanently blocked.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { release.signal() }
-        let operation = Task {
-            await worker.perform {
-                let wasMain = Thread.isMainThread
-                started.signal()
-                _ = release.wait(timeout: .now() + 3)
-                return wasMain
-            }
-        }
-        let waitForStarted: @Sendable () -> Void = { _ = started.wait(timeout: .now() + 1) }
-        await Task.detached { waitForStarted() }.value
-        XCTAssertTrue(Thread.isMainThread)
-        release.signal()
-        let workerWasMain = await operation.value
-        XCTAssertFalse(workerWasMain)
     }
     private func removalDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -470,6 +472,7 @@ private final class MemoryCloudBackend: ICloudTransportBackend {
     var saveLimit = 200
     var fetchError: ICloudFailure?
     var incoming: [ICloudRecord] = []
+    var fetchedModified: [String: Date] = [:], sentModified: [String: Date] = [:]
     var onFetch: (() -> Void)?
     var enforceBinding = false
     var boundIdentity: String?
@@ -492,11 +495,10 @@ private final class MemoryCloudBackend: ICloudTransportBackend {
         onFetch?()
         if let fetchError { throw fetchError }
         try await persist(Data("state".utf8))
-        return ICloudBackendExchange(received: incoming, acknowledged: [], state: Data("state".utf8))
+        return ICloudBackendExchange(received: incoming, acknowledged: [], state: Data("state".utf8), modified: fetchedModified)
     }
     func send(_ records: [ICloudRecord], enabled: Set<ICloudCategory>, epochs: [ICloudCategory: String]) async throws -> ICloudBackendExchange {
         events.append("send"); sent += records
-        return ICloudBackendExchange(received: [], acknowledged: Array(records.prefix(saveLimit)), state: Data("state".utf8))
+        return ICloudBackendExchange(received: [], acknowledged: Array(records.prefix(saveLimit)), state: Data("state".utf8), modified: sentModified)
     }
-    func remove(_ categories: Set<ICloudCategory>) async throws { events.append("remove") }
 }

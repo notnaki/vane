@@ -12,11 +12,20 @@ struct FolderHoverList: View {
     let holding: (Bool) -> Void
     @FocusState private var typing: Bool
     @State private var pointer = false
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.spaceChromeTheme) private var theme
     @State private var query = ""
     @State private var visited: [Tab.ID: Date] = [:]
+    /// Rows a live folder owns wear the GitHub mark and its check dot, as in the sidebar.
+    @ObservedObject private var live: LiveFoldersState
 
-    static let rowHeight: CGFloat = 46
+    init(store: TabStore, folder: Folder, tabs: [Tab], close: @escaping () -> Void,
+         holding: @escaping (Bool) -> Void) {
+        self.store = store; self.folder = folder; self.tabs = tabs
+        self.close = close; self.holding = holding
+        _live = ObservedObject(wrappedValue: LiveFoldersState.shared(for: store.profileID))
+    }
+
+    static let rowHeight: CGFloat = 36
     nonisolated static func matches(_ titles: [String], _ query: String) -> [Int] {
         let q = query.trimmingCharacters(in: .whitespaces)
         return titles.indices.filter { q.isEmpty || titles[$0].localizedCaseInsensitiveContains(q) }
@@ -28,31 +37,34 @@ struct FolderHoverList: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Look.inkSecondary)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search \(folder.shownName)…", text: $query)
                     .textFieldStyle(.plain)
                     .focused($typing)
                     .onSubmit { if let first = shown.first { open(first) } }
             }
-            .font(Look.rowTitle)
-            .padding(.horizontal, 14).frame(height: 44)
-            Divider()
+            .font(.system(size: 13))
+            .padding(.horizontal, 12).frame(height: 34)
+            Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(shown) { tab in
-                        FolderHoverRow(tab: tab, date: visited[tab.id]) { open(tab) }
+                        FolderHoverRow(tab: tab, date: visited[tab.id], noun: folder.live?.noun ?? "pull request") { open(tab) }
+                            .environment(\.livePR, folder.live == nil ? nil
+                                : store.rowURL(tab.id.uuidString).flatMap { live.row(of: $0, in: folder) })
                     }
                 }
-                .padding(4)
+                .padding(ChromeMenuLayout.inset)
             }
             .scrollIndicators(.hidden)
             // ponytail: height is fixed by the unfiltered count; the panel sizes once on open.
-            .frame(height: CGFloat(min(max(tabs.count, 1), 7)) * Self.rowHeight + 8)
+            .frame(height: CGFloat(min(max(tabs.count, 1), 7)) * Self.rowHeight + ChromeMenuLayout.inset * 2)
         }
-        .frame(width: 260)
-        .background(colorScheme == .dark ? Color(white: 0.16) : Color(nsColor: .windowBackgroundColor))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.15), lineWidth: 0.5))
+        .frame(width: 230)
+        // Same Space-tinted surface as the sidebar's menus; it's always near-black, so dark ink.
+        .background(theme.bubble)
+        .environment(\.colorScheme, .dark)
         .onHover { pointer = $0; holding(pointer || typing) }
         .onChange(of: typing) { _, _ in holding(pointer || typing) }
         .onExitCommand { close() }
@@ -77,36 +89,33 @@ struct FolderHoverList: View {
 private struct FolderHoverRow: View {
     @ObservedObject var tab: Tab
     let date: Date?
+    let noun: String
     let open: () -> Void
     @State private var hovered = false
+    @Environment(\.spaceChromeTheme) private var theme
+    @Environment(\.livePR) private var pr
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 TabIcon(tab: tab)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(TidyTitles.title(for: tab)).font(Look.rowTitle)
-                        .foregroundStyle(Look.inkPrimary).lineLimit(1)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(TidyTitles.title(for: tab)).font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary).lineLimit(1)
                     if let date {
                         Text(date.formatted(.relative(presentation: .named)))
-                            .font(Look.small).foregroundStyle(Look.inkTertiary).lineLimit(1)
+                            .font(Look.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
             .frame(height: FolderHoverList.rowHeight).contentShape(.rect)
-            .background(hovered ? Color.primary.opacity(0.08) : .clear, in: .rect(cornerRadius: 8))
+            .background(hovered ? theme.bubbleHover : .clear, in: .rect(cornerRadius: 6))
         }
         .buttonStyle(.plain)
+        .accessibilityValue(pr.map { [$0.state.says(noun), $0.checks?.says].compactMap(\.self).joined(separator: ", ") } ?? "")
         .onHover { hovered = $0 }
         .animation(Motion.reduced ? nil : Look.quick, value: hovered)
-    }
-}
-
-extension FolderHoverList {
-    nonisolated static func check() -> [(String, Bool)] {
-        [("folder hover: empty query keeps every tab", matches(["A", "b"], " ") == [0, 1]),
-         ("folder hover: search ignores case", matches(["Coolors", "Sunum"], "sun") == [1])]
     }
 }

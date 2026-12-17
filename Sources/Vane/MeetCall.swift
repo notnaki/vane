@@ -4,7 +4,7 @@ import WebKit
 /// loses the other participants, the shared screen, and the call controls.
 @MainActor enum MeetCall {
     static let messageName = "vanemeetcall"
-    static let world = WKContentWorld.world(name: "vane-meet-call")
+    static let world = WKContentWorld.vane
 
     static func supports(_ url: URL?) -> Bool {
         url?.scheme?.lowercased() == "https" && url?.host?.lowercased() == "meet.google.com"

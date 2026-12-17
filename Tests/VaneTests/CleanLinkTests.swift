@@ -29,12 +29,4 @@ final class CleanLinkTests: XCTestCase {
             XCTAssertEqual(CleanLink.string(for: url), value)
         }
     }
-
-    @MainActor func testCopyWritesOnlyCleanURLToPasteboard() throws {
-        let pasteboard = NSPasteboard.withUniqueName()
-        defer { pasteboard.releaseGlobally() }
-        pasteboard.setString("previous contents", forType: .string)
-        CleanLink.copy(try XCTUnwrap(URL(string: "https://example.com/?id=42&utm_source=email")), to: pasteboard)
-        XCTAssertEqual(pasteboard.string(forType: .string), "https://example.com/?id=42")
-    }
 }

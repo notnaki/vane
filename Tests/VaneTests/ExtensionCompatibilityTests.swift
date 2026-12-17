@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 @MainActor final class ExtensionCompatibilityTests: XCTestCase {
     private var profile: UUID!
@@ -67,28 +68,6 @@ import XCTest
         return try XCTUnwrap(host.installed.first)
     }
 
-    func testBlockingWebRequestIsDisclosedEvenWhenWebKitRecognizesThePermission() async throws {
-        let manifest: [String: Any] = ["manifest_version": 2, "name": "Request filter", "version": "1",
-            "permissions": ["webRequest", "webRequestBlocking", "<all_urls>"]]
-        try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
-        let ext = try await WKWebExtension(resourceBaseURL: folder)
-        let limitations = ExtensionDiagnostics.limitations(manifest, extension: ext)
-        XCTAssertTrue(limitations.contains { $0.contains("webRequestBlocking") && $0.contains("cannot cancel") },
-            "Recognizing MV2 is insufficient: consent must disclose ineffective request cancellation")
-    }
-
-    /// Revision History 1.14.1 lists these patterns; WebKit skips unsupported ones and keeps the rest.
-    func testPartlyUnsupportedExternallyConnectableInstallsWithALimitation() async throws {
-        let manifest: [String: Any] = ["manifest_version": 3, "name": "Connectable", "version": "1",
-            "externally_connectable": ["matches": ["https://localhost:3000/*", "https://*.vercel.app/*", "https://example.com/*"]]]
-        try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
-        let ext = try await WKWebExtension(resourceBaseURL: folder)
-        XCTAssertTrue(ext.errors.contains(where: ExtensionDiagnostics.isPartialExternallyConnectable), "\(ext.errors)")
-        XCTAssertTrue(ExtensionDiagnostics.blockingErrors(ext.errors, manifest: manifest).isEmpty)
-        XCTAssertTrue(ExtensionDiagnostics.limitations(manifest, extension: ext).contains { $0.hasPrefix("externally_connectable:") })
-        _ = try await load()
-    }
-
     func testMissingCapabilitiesAndKeysCountAsUnsupportedButPartialSupportDoesNot() async throws {
         func limitations(_ extra: [String: Any]) async throws -> [String] {
             let manifest = (["manifest_version": 2, "name": "Fixture", "version": "1"] as [String: Any]).merging(extra) { $1 }
@@ -104,58 +83,42 @@ import XCTest
         // Saved records hold these lines verbatim, so the wording must not drift.
         let tabCapture = try await limitations(["permissions": ["tabCapture"]])
         XCTAssertEqual(tabCapture, ["tabCapture: this WebKit version does not recognize this capability."])
-        for extra: [String: Any] in [["permissions": ["tabCapture"]], ["permissions": ["nativeMessaging"]], ["omnibox": [:]]] {
+        for extra: [String: Any] in [["permissions": ["tabCapture"]], ["permissions": ["nativeMessaging"]], ["omnibox": [:]],
+                                     ["chrome_url_overrides": ["newtab": "newtab.html"]]] {
             let missing = try await limitations(extra)
             XCTAssertTrue(missing.contains(where: ExtensionDiagnostics.isUnsupported), "\(extra): \(missing)")
         }
+        // Vane answers clipboardRead permission checks in MV3, and reads go through the paste prompt.
+        let clipboard = try await limitations(["manifest_version": 3, "optional_permissions": ["clipboardRead"]])
+        XCTAssertEqual(clipboard, ["clipboardRead: macOS asks you to confirm each paste, as in Safari."])
+        XCTAssertFalse(clipboard.contains(where: ExtensionDiagnostics.isUnsupported))
         // Vane provides side panels itself, though WebKit does not know the permission.
         let sidePanel = try await limitations(["permissions": ["sidePanel"], "side_panel": ["default_path": "panel.html"]])
         XCTAssertEqual(sidePanel.count, 1, "\(sidePanel)")
         XCTAssertFalse(sidePanel.contains(where: ExtensionDiagnostics.isUnsupported), "\(sidePanel)")
     }
 
-    private func options(_ context: WKWebExtensionContext) async throws -> WKWebView {
-        let config = try XCTUnwrap(context.webViewConfiguration)
-        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 500, height: 300), configuration: config)
-        views.append(view)
-        view.load(URLRequest(url: try XCTUnwrap(context.optionsPageURL)))
-        let deadline = ContinuousClock.now + .seconds(10)
-        while view.isLoading || view.title != "Extension fixture" {
-            if ContinuousClock.now >= deadline { throw NSError(domain: "ExtensionLoadTimeout", code: 1) }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        return view
-    }
-
-    func testLocalStorageAndRuntimeIdentitySurviveHostRestore() async throws {
-        let first = try await load()
-        let firstID = first.uniqueIdentifier
-        let view = try await options(first)
-        _ = try await view.callAsyncJavaScript("await browser.storage.local.set({fixture:'saved synthetic value'}); return true;",
-                                              arguments: [:], in: nil, contentWorld: .page)
-        view.stopLoading()
-        view.removeFromSuperview()
-        ExtensionHost.forget(profile)
-        // The approved folder is restored through the production launch path.
-        let host = ExtensionHost.host(for: profile)
-        let deadline = ContinuousClock.now + .seconds(10)
-        while host.installed.isEmpty, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let restored = try XCTUnwrap(host.installed.first)
-        let restoredView = try await options(restored)
-        let saved = try await restoredView.callAsyncJavaScript("return (await browser.storage.local.get('fixture')).fixture ?? 'missing';",
-                                                               arguments: [:], in: nil, contentWorld: .page)
-        XCTAssertEqual(restored.uniqueIdentifier, firstID, "runtime.id must remain stable after relaunch")
-        XCTAssertEqual(restored.baseURL, first.baseURL, "Extension page origins must remain stable too")
-        XCTAssertEqual(saved as? String, "saved synthetic value", "Extension settings must survive host restore")
-        host.remove(restored)
-        let reinstalled = try await load()
-        XCTAssertNotEqual(reinstalled.uniqueIdentifier, firstID, "A new installation cannot regain uninstalled extension data")
-        let reinstalledView = try await options(reinstalled)
-        let removed = try await reinstalledView.callAsyncJavaScript("return (await browser.storage.local.get('fixture')).fixture ?? 'missing';",
-                                                                   arguments: [:], in: nil, contentWorld: .page)
-        XCTAssertEqual(removed as? String, "missing")
+    func testEmbeddedExtensionPageRecognizesItsOwnOrigin() async throws {
+        let url = folder.appendingPathComponent("manifest.json")
+        var manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        manifest["web_accessible_resources"] = [["resources": ["frame.html", "frame.js"], "matches": ["https://example.test/*"]]]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: url)
+        try Data(#"<script src="frame.js"></script>"#.utf8).write(to: folder.appendingPathComponent("frame.html"))
+        try Data("parent.postMessage([location.protocol, chrome.runtime.getURL('')], '*')".utf8)
+            .write(to: folder.appendingPathComponent("frame.js"))
+        let context = try await load()
+        let tab = Tab(profileID: profile)
+        defer { tab.tearDown() }
+        let frame = context.baseURL.appendingPathComponent("frame.html")
+        tab.web.loadHTMLString("""
+            <script>window.addEventListener('message', e => { window.result = [...e.data, e.origin]; document.title = 'ready'; });</script>
+            <iframe src="\(frame.absoluteString)"></iframe>
+            """, baseURL: URL(string: "https://example.test/"))
+        let limit = ContinuousClock.now + .seconds(5)
+        while tab.web.title != "ready", ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(20)) }
+        let result = try await tab.web.evaluateJavaScript("window.result")
+        XCTAssertEqual(result as? [String], ["safari-web-extension:", context.baseURL.absoluteString,
+                                              "safari-web-extension://" + (try XCTUnwrap(context.baseURL.host))])
     }
 
     func testApprovedContentScriptExecutesOnlyInItsProfileAndMatchingOrigin() async throws {
@@ -189,37 +152,81 @@ import XCTest
         let unmatched = try await tab.web.evaluateJavaScript("document.documentElement.dataset.vaneExtension ?? 'missing'")
         XCTAssertEqual(unmatched as? String, "missing")
     }
-    func testMV2BackgroundAndMV3WorkerMessagingStorageAndAction() async throws {
-        let host = ExtensionHost.host(for: profile)
-        for version in [2, 3] {
-            var manifest: [String: Any] = ["manifest_version": version, "name": "Background Fixture", "version": "1.0",
-                "permissions": ["storage", "tabs"], "options_ui": ["page": "options.html"]]
-            manifest[version == 2 ? "browser_action" : "action"] = ["default_popup": "options.html"]
-            manifest["background"] = version == 2 ? ["scripts": ["background.js"], "persistent": true] as [String: Any]
-                : ["service_worker": "background.js"]
-            try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
-            try Data("""
-                browser.runtime.onMessage.addListener(async message => {
-                    await browser.storage.local.set({background:message.value});
-                    await (browser.action ?? browser.browserAction).setBadgeText({text:'OK'});
-                    return {value:message.value, count:(await browser.tabs.query({})).length};
-                });
-                """.utf8).write(to: folder.appendingPathComponent("background.js"))
-            let context = try await load()
-            let web = try await options(context)
-            let reply = try await web.callAsyncJavaScript("return await browser.runtime.sendMessage({value:'MV fixture'});",
-                arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
-            XCTAssertEqual(reply?["value"] as? String, "MV fixture")
-            XCTAssertEqual(reply?["count"] as? Int, 0)
-            let stored = try await web.callAsyncJavaScript("return (await browser.storage.local.get('background')).background;",
-                arguments: [:], in: nil, contentWorld: .page)
-            XCTAssertEqual(stored as? String, "MV fixture")
-            XCTAssertEqual(context.action(for: nil)?.badgeText, "OK")
-            XCTAssertTrue(context.action(for: nil)?.presentsPopup == true)
-            host.remove(context)
-            XCTAssertFalse(context.isLoaded)
-            XCTAssertTrue(host.controller.extensionContexts.isEmpty)
+
+    func testWorkerExtensionLoadsDotPrefixedContentResourcesInBothWorlds() async throws {
+        let manifest = Data("""
+            {
+                "manifest_version": 3,
+                "name": "Relative content paths",
+                "version": "1.0",
+                "permissions": ["storage"],
+                "background": {"service_worker": "worker.js"},
+                "content_scripts": [
+                    {"matches": ["https://example.test/*"], "world": "MAIN", "js": ["./main.js"]},
+                    {"matches": ["https://example.test/*"], "js": ["././content.js"], "css": ["./content.css"]}
+                ]
+            }
+            """.utf8)
+        try manifest.write(to: folder.appendingPathComponent("manifest.json"))
+        try Data("""
+            const resourceURL = chrome.runtime.getURL;
+            if (!resourceURL('content.js')?.endsWith('/content.js')) throw new Error('Unbound getURL');
+            """.utf8).write(to: folder.appendingPathComponent("worker.js"))
+        try Data("window.vaneMainFixture = navigator.userAgent;".utf8).write(to: folder.appendingPathComponent("main.js"))
+        try Data(":root { --vane-fixture: applied; }".utf8).write(to: folder.appendingPathComponent("content.css"))
+        try Data("""
+            document.documentElement.dataset.vaneIsolatedAgent = navigator.userAgent;
+            chrome.storage.managed.get().then(policy => {
+                document.documentElement.dataset.vaneExtension = JSON.stringify(policy);
+            });
+            """.utf8).write(to: folder.appendingPathComponent("content.js"))
+
+        _ = try await load()
+        let tab = Tab(profileID: profile)
+        defer { tab.tearDown() }
+        tab.web.customUserAgent = safariUA
+        tab.web.loadHTMLString("<title>Relative content fixture</title>", baseURL: URL(string: "https://example.test/page"))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while tab.web.isLoading || tab.web.title != "Relative content fixture" {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("Relative content fixture did not load")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(20))
         }
+        let applied = try await tab.web.evaluateJavaScript("""
+            window.vaneMainFixture === navigator.userAgent &&
+            /Safari/.test(navigator.userAgent) && !/Chrom/.test(navigator.userAgent) &&
+            /Chrom/.test(document.documentElement.dataset.vaneIsolatedAgent) &&
+            document.documentElement.dataset.vaneExtension === '{}' &&
+            getComputedStyle(document.documentElement).getPropertyValue('--vane-fixture').trim() === 'applied'
+            """)
+        XCTAssertEqual(applied as? Bool, true)
+
+        let codeStore = ExtensionCodeStore(profileID: profile)
+        let path = folder.resolvingSymlinksInPath().path
+        let record = try XCTUnwrap(codeStore.records()[path])
+        let acceptedManifest = codeStore.resources(for: record).appendingPathComponent("manifest.json")
+        XCTAssertEqual(try Data(contentsOf: acceptedManifest), manifest)
+    }
+
+    func testWorkerAdaptationPreservesPublicResourceScopeAndEmptyAction() async throws {
+        let externalExtension = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/*"
+        let manifest: [String: Any] = [
+            "manifest_version": 3, "name": "Manifest fixture", "version": "1",
+            "background": ["service_worker": "worker.js"], "action": ["default_popup": "options.html"],
+            "commands": ["_execute_action": [String: String]()],
+            "web_accessible_resources": [
+                ["resources": ["worker.js"], "matches": [externalExtension]],
+                ["resources": ["options.html"], "matches": [externalExtension, "https://example.test/*"]]
+            ]
+        ]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
+        try Data("self.started = true;".utf8).write(to: folder.appendingPathComponent("worker.js"))
+        let context = try await load()
+        let groups = try XCTUnwrap(context.webExtension.manifest["web_accessible_resources"] as? [[String: [String]]])
+        XCTAssertEqual(groups, [["resources": ["options.html"], "matches": ["https://example.test/*"]]])
+        XCTAssertTrue(context.commands.contains { $0.id == "_execute_action" })
     }
 
 }

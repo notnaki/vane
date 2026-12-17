@@ -8,12 +8,12 @@ struct SidebarSectionRows<Content: View>: View {
     @State private var buffersRows = BufferedSidebarRowsExperiment.enabled
     @State private var virtualizesRetainedRows = RetainedRowVirtualizationExperiment.enabled
     @Environment(\.nativeCachedSidebarBatches) private var groupedNativeRows
+    /// A preview's own surface; the live strip leaves it unset, as it changes with every
+    /// Space and every cached row root inherits this section's environment.
     @Environment(\.sidebarNativeReadinessScope) private var nativeReadinessScope
-#if DEBUG
-    @Environment(\.sidebarSnapshotReceipt) private var snapshotReceipt
-#endif
     @ObservedObject private var dragging = Dragging.shared
-    @SidebarObserved var store: TabStore
+    /// Folding reaches it as a new `snapshot`.
+    @SidebarMembershipObserved var store: TabStore
     let snapshot: Feel02SidebarRowsCache.Snapshot
     var readinessSection: String? = nil
     var collapsed = false
@@ -32,32 +32,21 @@ struct SidebarSectionRows<Content: View>: View {
         return result
     }
 
-    var body: some View {
-#if DEBUG
-        sectionRows.background {
-            if let snapshotReceipt {
-                snapshotReceipt(ObjectIdentifier(store), readinessSection, snapshot.rows.map(\.id))
-            }
-        }
-#else
-        sectionRows
-#endif
-    }
-
-    @ViewBuilder private var sectionRows: some View {
+    @ViewBuilder var body: some View {
         let rows = collapsed ? [] : snapshot.rows
         if groupedNativeRows || NativeCachedSidebarBatchesExperiment.enabled {
             NativeCachedSidebarBatchSectionRows(rows: rows, modelIDs: snapshot.structuralRowIDs,
+                lockedRows: snapshot.lockedRowIDs, folded: collapsed ? [] : snapshot.foldedRows,
                 protectedRows: editingRows.union(Set([dragging.tab?.uuidString, dragging.folder?.uuidString].compactMap { $0 })),
-                readinessSection: readinessSection, owner: store,
+                readinessSection: readinessSection,
+                scope: nativeReadinessScope ?? SidebarNativeReadinessScope(store: store, spaceID: store.currentSpaceID),
+                owner: store,
                 stability: pullRequests.map { NativeSidebarContentStability(source: snapshot, pullRequests: $0) }) { row, index, total in
                     // Each native owner is a separate hosting root. Row menus
                     // need the real store explicitly, without transplanting the
                     // outer host's private focus or presentation environment.
                     content(row, index, total).environmentObject(store)
                 }
-                .environment(\.sidebarNativeReadinessScope, nativeReadinessScope
-                    ?? SidebarNativeReadinessScope(store: store, spaceID: store.currentSpaceID))
         } else if buffersRows && snapshot.retainedRows == nil {
             BufferedSidebarSectionRows(rows: rows,
                 editingRows: editingRows,
@@ -105,18 +94,3 @@ struct SidebarSectionRows<Content: View>: View {
         }
     }
 }
-
-#if DEBUG
-/// Optional native receipt supplied by regression fixtures. The immutable IDs
-/// belong to this section's captured snapshot, not a live model or mount count.
-/// Release builds contain neither the environment value nor an added view.
-private struct SidebarSnapshotReceiptKey: EnvironmentKey {
-    static let defaultValue: (@MainActor @Sendable (ObjectIdentifier, String?, [String]) -> AnyView)? = nil
-}
-extension EnvironmentValues {
-    var sidebarSnapshotReceipt: (@MainActor @Sendable (ObjectIdentifier, String?, [String]) -> AnyView)? {
-        get { self[SidebarSnapshotReceiptKey.self] }
-        set { self[SidebarSnapshotReceiptKey.self] = newValue }
-    }
-}
-#endif

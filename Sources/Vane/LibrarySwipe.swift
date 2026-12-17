@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 extension Look {
@@ -36,6 +37,10 @@ struct LibraryNavigationLayout<Page: View, Sidebar: View, Panel: View>: View {
     let libraryOpen: Bool
     let sidebarShown: Bool
     let floating: Bool
+    /// A docked sidebar show/hide playing on the render server. Read here, not in the
+    /// window's body: its flip as a slide lands would otherwise re-run the whole window.
+    let slideState: SidebarSlideState
+    let pageGap: CGFloat
     @WindowSidebarWidth private var sidebarWidth
     let panelWidth: CGFloat
     let palettePresented: Bool
@@ -43,16 +48,15 @@ struct LibraryNavigationLayout<Page: View, Sidebar: View, Panel: View>: View {
     let page: Page
     let sidebar: Sidebar
     let panel: Panel
-    /// The page's leading margin with the sidebar away; the tab strip's is tighter.
-    var hiddenLeading: CGFloat = Look.cardGap
 
     private var progress: CGFloat { gesture.progress ?? (libraryOpen ? 1 : 0) }
 
     var body: some View {
         PaintedLibraryNavigation(gesture: gesture, targetProgress: progress,
             libraryOpen: libraryOpen, sidebarShown: sidebarShown, floating: floating,
-            sidebarWidth: sidebarWidth, panelWidth: panelWidth, palettePresented: palettePresented,
-            monitor: monitor, page: page, sidebar: sidebar, panel: panel, hiddenLeading: hiddenLeading)
+            sidebarServerSliding: slideState.dockedSliding,
+            sidebarWidth: sidebarWidth, pageGap: pageGap, panelWidth: panelWidth, palettePresented: palettePresented,
+            monitor: monitor, page: page, sidebar: sidebar, panel: panel)
     }
 }
 
@@ -64,36 +68,52 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
     let libraryOpen: Bool
     let sidebarShown: Bool
     let floating: Bool
+    let sidebarServerSliding: Bool
     let sidebarWidth: CGFloat
+    let pageGap: CGFloat
     let panelWidth: CGFloat
     let palettePresented: Bool
     let monitor: LibrarySwipeMonitor
     let page: Page
     let sidebar: Sidebar
     let panel: Panel
-    let hiddenLeading: CGFloat
+    /// The sidebar's share of the page's leading edge, interpolated by its show/hide.
+    var sidebarLeading: CGFloat
     @Environment(\.displayScale) private var displayScale
     @StateObject private var paint: LibraryNavigationPaint
+    private var animator: LibrarySlideAnimator { monitor.slide }
+    /// The destination the last slide landed on. Differs from `targetProgress` only
+    /// while `LibrarySlideAnimator` is playing a slide toward it.
+    @State private var settled: CGFloat
 
-    var animatableData: CGFloat {
-        get { targetProgress }
-        set { targetProgress = newValue }
+    /// Animated toggles, and a swipe's landing, slide on the render server. Only a
+    /// finger still interpolates through SwiftUI.
+    private var renderServerSlide: Bool { gesture.progress == nil }
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(renderServerSlide ? 0 : targetProgress, sidebarLeading) }
+        set {
+            if !renderServerSlide { targetProgress = newValue.first }
+            sidebarLeading = newValue.second
+        }
     }
 
     init(gesture: LibraryGesture, targetProgress: CGFloat, libraryOpen: Bool, sidebarShown: Bool,
-         floating: Bool, sidebarWidth: CGFloat, panelWidth: CGFloat, palettePresented: Bool,
-         monitor: LibrarySwipeMonitor, page: Page, sidebar: Sidebar, panel: Panel,
-         hiddenLeading: CGFloat) {
-        self.hiddenLeading = hiddenLeading
+         floating: Bool, sidebarServerSliding: Bool, sidebarWidth: CGFloat, pageGap: CGFloat, panelWidth: CGFloat, palettePresented: Bool,
+         monitor: LibrarySwipeMonitor, page: Page, sidebar: Sidebar, panel: Panel) {
         self.gesture = gesture; self.targetProgress = targetProgress
         self.libraryOpen = libraryOpen; self.sidebarShown = sidebarShown; self.floating = floating
+        self.sidebarServerSliding = sidebarServerSliding
+        self.pageGap = pageGap
         self.sidebarWidth = sidebarWidth; self.panelWidth = panelWidth; self.palettePresented = palettePresented
         self.monitor = monitor; self.page = page; self.sidebar = sidebar; self.panel = panel
+        sidebarLeading = sidebarShown ? sidebarWidth : pageGap
         _paint = StateObject(wrappedValue: LibraryNavigationPaint(progress: targetProgress))
+        _settled = State(initialValue: targetProgress)
     }
 
-    private func pageLeading(at progress: CGFloat) -> CGFloat {
-        let leading = (sidebarShown ? sidebarWidth : hiddenLeading) * (1 - progress)
+    private func pageLeading(at progress: CGFloat, sidebar: CGFloat? = nil) -> CGFloat {
+        let leading = (sidebar ?? (sidebarShown ? sidebarWidth : pageGap)) * (1 - progress)
             + panelWidth * progress
         return (leading * displayScale).rounded() / displayScale
     }
@@ -111,15 +131,39 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
     }
 
     var body: some View {
-        let progress = min(1, max(0, paint.progress))
-        let leading = pageLeading(at: progress)
-        let laidOut = layoutLeading(at: progress)
+        let serverSlide = renderServerSlide
+        // On the render-server path SwiftUI holds the destination; the animator moves
+        // the layers. The page keeps its widest edge until the slide lands.
+        // Under a finger the page keeps that widest edge too, and everything follows the
+        // finger at once: laid out at each phase, the page resized on every sample and the
+        // panel waited for each repaint, so on a full profile it moved in steps while ⇧⌘L
+        // stayed smooth. A close's wider paint is prepared before its first sample moves.
+        let progress = min(1, max(0, targetProgress))
+        // The render server is moving the layers (a toggle, a swipe's landing).
+        let layerSliding = serverSlide && targetProgress != settled
+        // The page on its widest edge: on the render server, or under a finger.
+        let sliding = layerSliding || !serverSlide
+        let leading = pageLeading(at: progress, sidebar: sidebarLeading)
+        // A sidebar show/hide slides the page the same way: laid out at its widest
+        // (the hidden sidebar's edge) and moved by `offset`, so the web view resizes
+        // once as an open lands, not every frame. A close's wide paint is prepared first.
+        // Only with the Library fully closed: a Library phase in flight (⌘S or F6 closing
+        // it with the sidebar) keeps its own layout and waits for its paint.
+        // On the render server (`SidebarServerSlide`) SwiftUI lays out the destination at
+        // once, keeping the page on that widest edge and cut at the card until it lands.
+        let serverSidebarSliding = !sliding && progress == 0 && targetProgress == 0 && sidebarServerSliding
+        let sidebarSliding = serverSidebarSliding || !sliding && progress == 0 && targetProgress == 0
+            && abs(sidebarLeading - (sidebarShown ? sidebarWidth : pageGap)) > 0.01
+        let laidOut = sidebarSliding ? pageGap
+            : sliding ? min(pageLeading(at: 0), pageLeading(at: 1)) : layoutLeading(at: progress)
+        let sidebarRest = sidebarWidth + (floating ? 2 * Look.floatingSidebarGap : 0)
         ZStack(alignment: .leading) {
             HStack(spacing: 0) {
                 Color.clear.frame(width: laidOut)
                 // Resolve navigation geometry once per surface, rather than per leaf.
                 page.environment(\.libraryNavigationPaintOwner, paint.owner)
                     .environment(\.libraryPageLeadingInset, 0)
+                    .background(LayerSlideMarker { animator.register($0, as: .page) })
                     .geometryGroup()
                     // Inside the frame, so the bridge below stays on the laid-out edge.
                     .offset(x: leading - laidOut)
@@ -129,26 +173,58 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                         // installed, including split panes rounded to whole pixels.
                         // Phases that share a laid-out edge are accepted at once; only
                         // the one resize at an endpoint waits for the page's paint.
+                        // Mid sidebar slide the page stays on its widest edge, so a
+                        // Library phase then shares that edge and needs no paint.
                         LibraryPaintBridge(paint: paint, target: targetProgress,
-                            startLeading: pageLeading(at: 0), endLeading: pageLeading(at: 1),
-                            targetLeading: layoutLeading(at: targetProgress), currentLeading: laidOut,
+                            startLeading: pageLeading(at: 0, sidebar: sidebarLeading),
+                            endLeading: pageLeading(at: 1, sidebar: sidebarLeading),
+                            targetLeading: laidOut,
+                            currentLeading: laidOut, sidebarSliding: sidebarSliding,
                             animating: targetProgress != (gesture.progress ?? (libraryOpen ? 1 : 0)))
                             .frame(width: 0, height: 0)
                     }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .disabled(palettePresented)
+            // Offset from its laid-out edge, the card's trailing gap and corners hang past
+            // the window, so the page ran to the window's edge for the whole slide. Cut it
+            // where the card's trailing edge sits at rest, with the card's own corner.
+            // One structure either way: a render-server slide's layers must survive the
+            // update that starts it. Uncut, the plain rectangle covers the rounded one.
+            .mask {
+                ZStack {
+                    Rectangle().padding(.trailing, pageGap > 0 && (leading - laidOut > 0.5 || serverSidebarSliding)
+                                        ? pageGap + Look.pageRadius : 0)
+                    RoundedRectangle(cornerRadius: Look.pageRadius)
+                        .padding([.vertical, .trailing], pageGap)
+                }
+            }
+            // The edge and offset above are already interpolated; animating them
+            // again would resize the page every frame.
+            .transaction(value: sidebarShown) { $0.animation = nil }
+            // Not `.disabled`: flipping it re-renders every control under it, a 40 ms stall
+            // as search opens and closes. `BrowserHostingView` holds keys and focus instead.
             .accessibilityHidden(palettePresented)
             // Adjacent surfaces follow the same translation, clipped at the page seam.
+            // Laid out at its resting width, so its rows never reflow as it moves.
             sidebar
+                .frame(width: sidebarRest, alignment: .leading)
+                // Hidden, the sidebar is slid away by an offset and this keeps its frame over
+                // the page's left edge, outside the sidebar's own hit testing.
+                .background(LayerSlideMarker(passesClicks: { LibrarySidebarCover.hidesSidebar(in: $0) }) {
+                    animator.register($0, as: .sidebar)
+                })
                 .geometryGroup()
                 .offset(x: panelWidth * progress)
-                .frame(width: (sidebarWidth + (floating ? 2 * Look.floatingSidebarGap : 0))
-                    * (1 - progress) + panelWidth * progress, alignment: .leading)
+                .frame(width: sidebarRest * (1 - progress) + panelWidth * progress, alignment: .leading)
                 .mask {
-                    Rectangle().padding(floating ? -2 * Look.barShadowRadius * (1 - progress) : 0)
+                    // Mid slide the sidebar's model position is already the destination and
+                    // the render server moves it back; a clip here would hide it. The page
+                    // and the panel, stacked above it, cover it instead.
+                    Rectangle().padding(layerSliding ? -10_000
+                        : floating ? -2 * Look.barShadowRadius * (1 - progress) : 0)
                 }
-                .zIndex(1)
+                // The floating sidebar stays over the card, as at rest; its cut shrinks it.
+                .zIndex(layerSliding && !floating ? -1 : 1)
             // Keep the panel laid out offscreen. Mounting its search field and list
             // during the first directional sample otherwise stalls that frame.
             panel
@@ -158,21 +234,38 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                         .frame(width: 1, height: 1)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
+                .background(LayerSlideMarker { animator.register($0, as: .panel) })
                 .geometryGroup()
                 .offset(x: -panelWidth * (1 - progress))
                 // A close waits for the page's paint before the card moves. Fading the
                 // panel at the close itself left an empty strip beside the unmoved page.
-                .opacity(libraryOpen || gesture.progress != nil || progress > 0 ? 1 : 0)
+                // On the render-server path it sits offscreen instead, ready for a slide
+                // that starts before SwiftUI's update (`LibrarySlideAnimator.lead`).
+                .opacity(libraryOpen || gesture.progress != nil || progress > 0 || serverSlide ? 1 : 0)
                 // Disabled at the close itself, even while still visible: that is what takes
                 // keyboard focus out of a Library closed by a path that cleared libraryOpen first.
-                .disabled(palettePresented || (!libraryOpen && gesture.progress == nil))
+                .disabled(!libraryOpen && gesture.progress == nil)
                 .allowsHitTesting(libraryOpen && !palettePresented)
                 .accessibilityHidden(!libraryOpen || palettePresented)
                 .zIndex(1)
         }
+        // The destination is laid out at once; SwiftUI must not interpolate it as well.
+        .transaction(value: targetProgress) { if serverSlide { $0.animation = nil } }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-        .onAppear { gesture.paint = paint }
-        .onDisappear { if gesture.paint === paint { gesture.paint = nil } }
+        .background {
+            LibrarySlideDriver(animator: animator, target: targetProgress, settled: settled, enabled: serverSlide,
+                geometry: .init(panelWidth: panelWidth,
+                                pageLeading: { pageLeading(at: $0, sidebar: sidebarLeading) },
+                                floatingWidth: floating ? sidebarRest + 2 * Look.barShadowRadius : nil))
+                .frame(width: 0, height: 0)
+        }
+        .onAppear {
+            gesture.paint = paint
+            animator.settle = { settled = $0 }
+        }
+        // No clearing on disappear: a reattached layout (a Space switch's host) can appear
+        // again before its old disappearance arrives, and clearing then left every later
+        // swipe without its paint, landing with a jump. The reference is weak.
     }
 }
 
@@ -187,7 +280,6 @@ extension View {
 private struct LibrarySwipe: ViewModifier {
     @ChromeObserved var store: TabStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var batterySaver = BatterySaver.shared
 
     private func reconcileInput() {
         if store.profileVisible { store.librarySwipeMonitor.install(store) }
@@ -205,9 +297,6 @@ private struct LibrarySwipe: ViewModifier {
             }
             .onChange(of: store.profileVisible) { reconcileInput() }
             .onChange(of: reduceMotion) { if reduceMotion { monitor.finishForReducedMotion() } }
-            .onChange(of: batterySaver.isActive) {
-                if batterySaver.isActive { monitor.finishForReducedMotion() }
-            }
     }
 }
 
@@ -216,7 +305,9 @@ private struct LibrarySwipe: ViewModifier {
 /// respectively with Natural Scrolling on; the other way round with it off.
 /// Decide on fingers-up and consume momentum so one gesture cannot do both.
 /// Page content, vertical scrolling and other Spaces' gestures keep their recipient.
-@MainActor final class LibrarySwipeMonitor {
+@MainActor package final class LibrarySwipeMonitor {
+    /// The store's render-server slide, here so `Library.open`/`close` can lead it.
+    let slide = LibrarySlideAnimator()
     private var monitor: Any?
     private weak var store: TabStore?
     private var settlement = UUID() {
@@ -248,6 +339,37 @@ private struct LibrarySwipe: ViewModifier {
     private weak var lastEvent: NSEvent?
     private var lastWasConsumed = false
     private var travel = (x: CGFloat(0), horizontal: CGFloat(0), vertical: CGFloat(0))
+    /// The finger's last ~0.1 s of travel, for its speed at release.
+    private var recent: [(time: TimeInterval, x: CGFloat)] = []
+    /// A released close waiting on the page's paint (`settle`).
+    private var heldRelease: AnyCancellable?
+    /// A close swipe paints the page's wider viewport first, as ⇧⌘L does, from its first
+    /// claimed sample: widened under the finger instead, the page showed its old, narrower
+    /// paint for a few frames. The finger's phases wait for it, and so does a release.
+    private var holdingForPaint = false
+    private var afterPaint: (() -> Void)?
+    /// The swipe's own paint wait, so it never cancels another close's.
+    private weak var closePreparation: AnyObject?
+
+    /// Also after the paint is in: a swipe backed out to open must not leave the page
+    /// frozen at the wider width.
+    private func dropClosePreparation(in store: TabStore?) {
+        if let closePreparation {
+            (store?.window as? VaneWindow)?.cancelLibraryClosePreparation(only: closePreparation)
+        }
+        closePreparation = nil
+        holdingForPaint = false
+        afterPaint = nil
+    }
+    /// Another close (⇧⌘L, Escape…) or an open can take the paint wait from under the swipe.
+    private func stillHolding(in store: TabStore) -> Bool {
+        let window = store.window as? VaneWindow
+        if holdingForPaint, !(closePreparation.map { window?.libraryClosePending(by: $0) == true } ?? false) {
+            holdingForPaint = false
+            afterPaint = nil
+        }
+        return holdingForPaint
+    }
     private var finished = false
     @MainActor private struct KeyboardOwner {
         weak var responder: NSResponder?
@@ -278,7 +400,7 @@ private struct LibrarySwipe: ViewModifier {
 
     /// Route a second gesture against the released gesture's intent while the
     /// visible layout is still landing. The browser itself changes only at rest.
-    func intendsOpen(in store: TabStore) -> Bool { destination?.open ?? store.libraryOpen }
+    package func intendsOpen(in store: TabStore) -> Bool { destination?.open ?? store.libraryOpen }
 
     /// Explicit commands supersede a pending swipe, including a close issued
     /// before the opening has published its destination.
@@ -289,7 +411,7 @@ private struct LibrarySwipe: ViewModifier {
         let target: CGFloat = (open ?? store.libraryOpen) ? 1 : 0
         // A command agreeing with the released endpoint can keep the existing
         // tail and its cleanup, while retiring only the deferred activation.
-        if !Motion.reduced, presentationView?.window != nil,
+        if !Motion.spaceReduced, presentationView?.window != nil,
            store.librarySwipeProgress == target { return }
         let token = UUID()
         settlement = token
@@ -297,7 +419,7 @@ private struct LibrarySwipe: ViewModifier {
             guard let self, self.settlement == token, let store else { return }
             Motion.instant { store.librarySwipeProgress = nil }
         }
-        if Motion.reduced || presentationView?.window == nil || store.librarySwipeProgress == nil {
+        if Motion.spaceReduced || presentationView?.window == nil || store.librarySwipeProgress == nil {
             clear()
         } else {
             // Retarget from the position actually on screen, not the old
@@ -372,6 +494,7 @@ private struct LibrarySwipe: ViewModifier {
             if let store {
                 Motion.instant {
                     activateDestination(in: store)
+                    slide.rest(at: store.libraryOpen ? 1 : 0)
                     store.librarySwipeProgress = nil
                 }
             }
@@ -380,6 +503,9 @@ private struct LibrarySwipe: ViewModifier {
         claim = .idle
         action = nil
         travel = (0, 0, 0)
+        recent = []
+        heldRelease = nil
+        dropClosePreparation(in: store)
         finished = false
         lastEvent = nil
         lastWasConsumed = false
@@ -390,6 +516,7 @@ private struct LibrarySwipe: ViewModifier {
         if let store {
             Motion.instant {
                 activateDestination(in: store)
+                slide.rest(at: store.libraryOpen ? 1 : 0)
                 store.librarySwipeProgress = nil
             }
         }
@@ -398,29 +525,71 @@ private struct LibrarySwipe: ViewModifier {
     /// Finish the small navigation layout before publishing the destination to
     /// the browser. Publishing at fingers-up invalidates the controls and lists
     /// in the first animation frame, holding a quick swipe at its release point.
-    private func settle(in store: TabStore, commit: Bool) {
-        let token = UUID()
-        settlement = token
+    private func settle(in store: TabStore, commit: Bool, waited: Bool = false) {
+        heldRelease = nil
         var open = intendsOpen(in: store)
         if commit, let action {
             open = switch action { case .open: true; case .close: false }
         }
         let target: CGFloat = open ? 1 : 0
+        if stillHolding(in: store) {
+            if target == 0 {
+                // Lands once the wider paint is in (or its deadline passes).
+                afterPaint = { [weak self, weak store] in
+                    guard let self, let store else { return }
+                    self.settle(in: store, commit: commit, waited: true)
+                }
+                return
+            }
+        }
+        if target == 1 { dropClosePreparation(in: store) }
+        // A close let go before the page's wider paint, which the finger's first samples
+        // asked for, has arrived: nothing has moved yet. Land once that paint is in rather
+        // than restarting it, so the wait is only what WebKit still needs.
+        if !waited, target == 0, store.libraryOpen, !Motion.spaceReduced,
+           let paint = store.libraryGesture.paint, paint.progress == 1, paint.isPreparing {
+            let resume: @MainActor @Sendable () -> Void = { [weak self, weak store] in
+                guard let self, let store, self.heldRelease != nil else { return }
+                self.settle(in: store, commit: commit, waited: true)
+            }
+            heldRelease = paint.$progress.dropFirst().first { $0 < 1 }
+                .sink { _ in DispatchQueue.main.async(execute: resume) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: resume)
+            return
+        }
+        let token = UUID()
+        settlement = token
         let keyboard = !open && destination?.open == false
             ? destination!.keyboard : KeyboardOwner(window: store.window)
         let space = open && destination?.open == true ? destination?.space : store.currentSpaceID
         destination = Destination(open: open, space: space, keyboard: keyboard)
         let finish = { [weak self, weak store] in
             guard let self, self.settlement == token, let store else { return }
+            self.slide.rest(at: target)
             Motion.instant {
                 self.activateDestination(in: store)
                 guard self.settlement == token else { return }
                 store.librarySwipeProgress = nil
             }
         }
-        if Motion.reduced || presentationView?.window == nil
+        // The render server lands it from where the finger left it, so the destination is
+        // published at once, without SwiftUI interpolating the window's layout too.
+        let slideHome = { [weak self, weak store] () -> Bool in
+            guard let self, self.settlement == token, let store,
+                  // Where the finger laid it out (`PaintedLibraryNavigation`).
+                  let released = store.librarySwipeProgress ?? self.presentedProgress,
+                  self.slide.lead(to: target, released: released,
+                                  timing: self.landing(from: released, to: target)) else { return false }
+            finish()
+            return true
+        }
+        // After the paint wait nothing has been published under the finger: land it from
+        // its release point rather than resting the slide at the end before the close.
+        if waited, !Motion.spaceReduced, presentationView?.window != nil, slideHome() {
+        } else if Motion.spaceReduced || presentationView?.window == nil
             || store.librarySwipeProgress == nil || store.librarySwipeProgress == target {
             finish()
+        } else if slideHome() {
         } else {
             withAnimation(Look.appear, completionCriteria: .removed) {
                 store.librarySwipeProgress = target
@@ -433,6 +602,27 @@ private struct LibrarySwipe: ViewModifier {
                 } else { finish() }
             }
         }
+    }
+
+    /// A released swipe goes the rest of the way like a Space swipe (`Look.spaceSlide`):
+    /// a critically damped spring that leaves at the finger's speed and is at rest after
+    /// `Look.spaceSlideDuration`. Let go short of the other end, it returns on Space's
+    /// quicker cancel spring (`Look.spaceReturn`).
+    private func landing(from released: CGFloat, to target: CGFloat) -> LayerSlide.Timing {
+        var speed = 0.0
+        if let first = recent.first, let last = recent.last, last.time - first.time > 0.008 {
+            // Panel widths per second, toward the target.
+            speed = Double((last.x - first.x) / CGFloat(last.time - first.time) / max(1, panelWidth)
+                * (target > released ? 1 : -1))
+        }
+        // As a share of what is left, the unit a spring's initial velocity takes.
+        let velocity = max(0, speed / Double(max(0.001, abs(target - released))))
+        let returning = switch action { case .open: target == 0; case .close: target == 1; case nil: false }
+        if returning { return .physical(response: 0.16, damping: 0.9, velocity: velocity, duration: nil) }
+        let frequency = 2 * Double.pi / Look.spaceSlideResponse
+        // Critical damping stays monotonic up to this speed: a flick cannot overshoot.
+        return .physical(response: Look.spaceSlideResponse, damping: 1, velocity: min(frequency, velocity),
+                         duration: Look.spaceSlideDuration)
     }
 
     /// Both local monitors consult this shared owner. An undecided event can pass
@@ -489,6 +679,12 @@ private struct LibrarySwipe: ViewModifier {
         if event.phase.contains(.began) {
             // A new scroll is not necessarily navigation. Let an existing landing
             // continue until this gesture actually earns ownership.
+            // A released close still waiting on its paint lands first; this touch passes.
+            // So does any close still waiting on its paint: a swipe would replace it.
+            if heldRelease != nil || (store.window as? VaneWindow)?.libraryClosePending == true {
+                claim = .theirs
+                return event
+            }
             reset(clearPresentation: false)
             if startsInNavigationArea(event, window: window, store: store) {
                 let bounds = window.contentView?.bounds ?? NSRect(origin: .zero, size: window.frame.size)
@@ -529,6 +725,8 @@ private struct LibrarySwipe: ViewModifier {
         // "open Library" on the first Space's next-Space swipe with Natural Scrolling off.
         let dx = event.scrollingDeltaX
         travel.x += dx
+        recent.append((event.timestamp, travel.x))
+        recent.removeAll { event.timestamp - $0.time > 0.1 }
         travel.horizontal += abs(event.scrollingDeltaX)
         travel.vertical += abs(event.scrollingDeltaY)
         if claim == .undecided {
@@ -544,21 +742,42 @@ private struct LibrarySwipe: ViewModifier {
                 // rather than decoding every profile's Spaces on vertical/page scrolls.
                 claim = travel.x > 0 && store.strip.first?.id == space ? .mine : .theirs
             }
+            if claim == .mine { NativeSidebarLiveScroll.end(in: window) }
         }
-        if claim == .mine, valid(action, in: store), !Motion.reduced {
+        // Battery Saver keeps the swipe, as it keeps Space swipes; only Reduce Motion drops it.
+        if claim == .mine, valid(action, in: store), !Motion.spaceReduced {
             if dragOrigin == nil {
                 let endpoint: CGFloat = switch action { case .close: 1; case .open: 0 }
-                dragOrigin = store.librarySwipeProgress == nil ? endpoint
+                let sliding = slide.isSliding
+                dragOrigin = store.librarySwipeProgress == nil && !sliding ? endpoint
                     : (presentedProgress ?? store.librarySwipeProgress ?? endpoint)
                 settlement = UUID()
+                if sliding, let dragOrigin { store.libraryGesture.paint?.takeOver(at: dragOrigin) }
                 if store.libraryGesture.pageLeadingInset == nil {
-                    store.libraryGesture.pageLeadingInset = store.sidebarShown || store.libraryOpen ? 0
-                        : TabStrip.enabled && !store.isLittle ? TabStrip.gap : Look.cardGap
+                    store.libraryGesture.pageLeadingInset = store.sidebarShown || store.libraryOpen ? 0 : TabStrip.hiddenGap(store)
+                }
+                if case .close = action, !sliding, store.libraryOpen, store.libraryGesture.paint?.progress == 1,
+                   let window = store.window as? VaneWindow {
+                    closePreparation = window.prepareLibraryClose(store) { [weak self, weak store] in
+                        guard let self, let store, self.holdingForPaint else { return }
+                        self.holdingForPaint = false
+                        if let landing = self.afterPaint {
+                            self.afterPaint = nil
+                            landing()
+                        } else if let origin = self.dragOrigin {
+                            Motion.instant {
+                                store.librarySwipeProgress = min(1, max(0, origin + self.travel.x / max(1, self.panelWidth)))
+                            }
+                        }
+                    }
+                    holdingForPaint = closePreparation != nil
                 }
             }
-            Motion.instant {
-                store.librarySwipeProgress = min(1, max(0, (dragOrigin ?? 0)
-                    + travel.x / max(1, panelWidth)))
+            if !stillHolding(in: store) {
+                Motion.instant {
+                    store.librarySwipeProgress = min(1, max(0, (dragOrigin ?? 0)
+                        + travel.x / max(1, panelWidth)))
+                }
             }
         }
         return claim == .mine ? nil : event

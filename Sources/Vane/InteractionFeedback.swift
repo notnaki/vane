@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Transient feedback belongs to the window where the action happened.
-@MainActor final class InteractionFeedback: ObservableObject {
+@MainActor package final class InteractionFeedback: ObservableObject {
     @Published private(set) var copiedURL: String?
     @Published private(set) var copyStamp = UUID()
     @Published private(set) var arrivingTab: UUID?
@@ -34,7 +34,7 @@ import SwiftUI
         return try body()
     }
 
-    func copied(_ url: URL) {
+    package func copied(_ url: URL) {
         copyReset?.cancel()
         copiedURL = url.absoluteString
         copyStamp = UUID()
@@ -87,9 +87,9 @@ import SwiftUI
 }
 
 /// Small, synthesized wooden ticks and soft tones; no network or audio assets.
-@MainActor enum InteractionSounds {
-    static let preferenceKey = "interactionSounds"
-    enum Cue: CaseIterable, Hashable, Sendable { case press, copy, snap, complete }
+@MainActor package enum InteractionSounds {
+    package static let preferenceKey = "interactionSounds"
+    package enum Cue: CaseIterable, Hashable, Sendable { case press, copy, snap, complete }
     private static var sounds: [Cue: NSSound] = [:]
     private static var lastPlayed = Date.distantPast
     private static var lastCue: Cue?
@@ -103,7 +103,7 @@ import SwiftUI
         return cue != .press && cue != previous
     }
 
-    static func play(_ cue: Cue) {
+    package static func play(_ cue: Cue) {
         guard shouldPlay(cue, enabled: UserDefaults.vane.bool(forKey: preferenceKey),
                          previous: lastCue, elapsed: Date.now.timeIntervalSince(lastPlayed)) else { return }
         if sounds[cue] == nil {
@@ -153,29 +153,6 @@ import SwiftUI
     }
 }
 
-extension InteractionSounds {
-    nonisolated static func check() -> [(String, Bool)] {
-        [
-            ("interaction sounds are silent when disabled", Cue.allCases.allSatisfy {
-                shouldPlay($0, enabled: false, previous: nil, elapsed: 1)
-                    == false
-            }),
-            ("a copy confirmation is heard after a fast press",
-             shouldPlay(.copy, enabled: true, previous: .press, elapsed: 0.02)),
-            ("completion supersedes a recent press",
-             shouldPlay(.complete, enabled: true, previous: .press, elapsed: 0.02)),
-            ("duplicate snap cues from one drop are suppressed",
-             !shouldPlay(.snap, enabled: true, previous: .snap, elapsed: 0.02)),
-            ("a press does not interrupt a completion cue",
-             !shouldPlay(.press, enabled: true, previous: .complete, elapsed: 0.02)),
-            ("a later press is heard",
-             shouldPlay(.press, enabled: true, previous: .press, elapsed: 0.2)),
-            ("the first cue is heard immediately",
-             shouldPlay(.press, enabled: true, previous: nil, elapsed: 0)),
-        ]
-    }
-}
-
 /// A prompt acknowledgement that keeps the copy button and its focus owner stable.
 struct CopyLinkGlyph: View {
     let copied: Bool
@@ -200,17 +177,18 @@ struct CopyLinkGlyph: View {
 }
 
 /// Pointer feedback uses the button's own pressed state, preserving native activation.
-struct TactileButtonStyle: ButtonStyle {
+package struct TactileButtonStyle: ButtonStyle {
     var scales = true
+    package init(scales: Bool = true) { self.scales = scales }
 
-    func makeBody(configuration: Configuration) -> some View {
+    package func makeBody(configuration: Configuration) -> some View {
         TactileButtonBody(configuration: configuration, scales: scales)
     }
 }
 
 /// Small utility controls share a steady hit target, a quiet hover fill, and the
 /// same press acknowledgement as the browser chrome.
-struct CompactControlStyle: ButtonStyle {
+package struct CompactControlStyle: ButtonStyle {
     var size: CGFloat = Look.control
     var bar = false
     @Environment(\.spaceChromeTheme) private var chromeTheme
@@ -219,9 +197,14 @@ struct CompactControlStyle: ButtonStyle {
     @ObservedObject private var batterySaver = BatterySaver.shared
     @State private var hovering = false
 
+    package init(size: CGFloat = Look.control, bar: Bool = false) {
+        self.size = size
+        self.bar = bar
+    }
+
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
 
-    func makeBody(configuration: Configuration) -> some View {
+    package func makeBody(configuration: Configuration) -> some View {
         TactileButtonStyle().makeBody(configuration: configuration)
             .frame(width: size, height: size)
             .contentShape(.rect)
@@ -236,7 +219,7 @@ struct CompactControlStyle: ButtonStyle {
                     // hover fade without replacing the button or its keyboard focus.
                     .id(reduced)
             }
-            .onHover { hovering = $0 && enabled }
+            .searchGatedHover($hovering, enabled: enabled)
             .onChange(of: enabled) { _, enabled in
                 if !enabled { Motion.instant { hovering = false } }
             }
@@ -374,5 +357,50 @@ struct Feel09FeedbackHighlight: ViewModifier {
         .onChange(of: stamp) { _, stamp in
             if reduced { Motion.instant { suppressedStamp = stamp } }
         }
+    }
+}
+
+/// Force Touch taps for the moments a drag snaps into place (HIG):
+/// a drop slot, a width stop. Nothing else.
+@MainActor package enum TrackpadHaptics {
+    package static let preferenceKey = "trackpadHaptics"
+    /// A Force Touch click sends `.pressure` events between mouse-down and mouse-up; a
+    /// mouse never does, so a drag without them did not start from the trackpad.
+    /// ponytail: tap-to-click and three-finger drags send no pressure either and stay quiet.
+    private(set) static var pressFromTrackpad = false
+    private static var slot: AnyHashable?
+
+    static func note(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown: pressFromTrackpad = false; slot = nil
+        case .pressure: pressFromTrackpad = true
+        default: break
+        }
+    }
+
+    /// A trackpad drag reached `next`; taps once per new slot, never per frame. Nil leaves
+    /// every slot, so coming back to the same one taps again.
+    /// `quietly` records where a drag starts without calling that a crossing.
+    static func snap(to next: AnyHashable?, quietly: Bool = false) {
+        guard next != slot else { return }
+        slot = next
+        if next != nil, !quietly, pressFromTrackpad { perform(.alignment) }
+    }
+
+    static func perform(_ pattern: NSHapticFeedbackManager.FeedbackPattern) {
+        guard UserDefaults.vane.object(forKey: preferenceKey) as? Bool ?? true else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
+    }
+}
+
+extension View {
+    /// `.allowsHitTesting(!blocked)` without its cost. Flipping that modifier moves every
+    /// native view beneath it into a new container and back: each leaves and rejoins the
+    /// window, with a hover update and a full graph update per hosting view (40 ms for a
+    /// Space's sidebar rows). A clear cover takes the hits instead and nothing moves.
+    /// Unlike `allowsHitTesting(false)`, the covered area absorbs a click rather than
+    /// passing it to whatever lies beneath: use it where nothing interactive does.
+    func hitBlocked(_ blocked: Bool) -> some View {
+        overlay { Color.clear.contentShape(Rectangle()).allowsHitTesting(blocked) }
     }
 }

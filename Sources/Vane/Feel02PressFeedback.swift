@@ -25,7 +25,7 @@ extension NSHostingView: Feel02PressHostingContainer {}
     private var origin = CGPoint.zero
     private var pointerPosition: CGPoint?
     private var monitor: Any?
-    private var resignation: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
 
     func register(_ anchor: Feel02PressAnchorView) {
         anchors.add(anchor)
@@ -38,11 +38,17 @@ extension NSHostingView: Feel02PressHostingContainer {}
             .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .mouseMoved, .mouseExited, .scrollWheel]) {
             [weak self] event in self?.handle(event) ?? event
         }
-        resignation = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
+        observers = [NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
             object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated {
                 self?.release()
                 self?.releaseHover()
-            } }
+            } },
+            // Search opens over a still pointer by keyboard (⌘T, ⌘L): what it covers unlights.
+            NotificationCenter.default.addObserver(forName: SearchCover.opened, object: nil, queue: .main) {
+                [weak self] _ in MainActor.assumeIsolated {
+                    self?.release(afterLayout: true)
+                    self?.releaseHover(afterLayout: true)
+                } }]
     }
 
     /// Modal entry can be keyboard-only, with no pointer event to clear decoration.
@@ -66,8 +72,8 @@ extension NSHostingView: Feel02PressHostingContainer {}
         guard anchors.allObjects.isEmpty else { return }
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        if let resignation { NotificationCenter.default.removeObserver(resignation) }
-        resignation = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.removeAll()
     }
 
     private func removePlacement(_ anchor: Feel02PressAnchorView) {
@@ -134,9 +140,12 @@ extension NSHostingView: Feel02PressHostingContainer {}
         let previous = pressed
         pressed = nil
         guard afterLayout else { previous?.changed?(false); return }
+        // Hold the callback, not just the view: a dismantled anchor (a row turning
+        // non-interactive, as for an inline rename) must still clear its decoration.
+        let notify = previous?.changed
         DispatchQueue.main.async { [weak self, weak previous] in
-            guard let previous, self?.pressed !== previous else { return }
-            previous.changed?(false)
+            if let previous, self?.pressed === previous { return }
+            notify?(false)
         }
     }
 
@@ -157,9 +166,11 @@ extension NSHostingView: Feel02PressHostingContainer {}
         guard afterLayout else { previous?.hoverChanged?(false); return }
         // Representable updates and AppKit layout can revoke a target while SwiftUI
         // is rendering. Revoke input now, then clear decoration after that update.
+        // As in `release`: an anchor gone before this runs still unlights its row.
+        let notify = previous?.hoverChanged
         DispatchQueue.main.async { [weak self, weak previous] in
-            guard let previous, self?.hovered !== previous else { return }
-            previous.hoverChanged?(false)
+            if let previous, self?.hovered === previous { return }
+            notify?(false)
         }
     }
 

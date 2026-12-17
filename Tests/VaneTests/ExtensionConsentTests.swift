@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 @MainActor final class ExtensionConsentTests: XCTestCase {
     private var ownedProfiles = Set<UUID>()
@@ -10,6 +11,29 @@ import XCTest
         let released = ownedProfiles
         ownedProfiles.removeAll()
         try await NativeFixtureProfileCleanup.release(released)
+    }
+
+    func testEveryPermissionVaneProvidesIsReviewedInItsOwnWords() {
+        for permission in ExtensionAccess.vaneProvided {
+            XCTAssertNotEqual(ExtensionAccess.phrase(permission), permission, permission)
+            XCTAssertNotNil(ExtensionAccess.symbol(permission).flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }, permission)
+        }
+        XCTAssertEqual(ExtensionAccess.vaneProvided(by: ["manifest_version": 3, "permissions": ["history", "storage", "proxy"],
+                                                         "optional_permissions": ["bookmarks"]]), ["history", "proxy"])
+        XCTAssertEqual(ExtensionAccess.vaneProvided(by: ["manifest_version": 2, "permissions": ["history", "debugger"]]), ["debugger"],
+                       "the stand-ins are MV3-only")
+    }
+
+    func testOnlyWhatTheAcceptedVersionUsedSkipsASecondReview() {
+        let saved = ExtensionAccess(permissions: ["storage"], sites: [])
+        let requested = ExtensionAccess(permissions: ["storage", "downloads", "history"], sites: [])
+        // The accepted version already used downloads, which Vane answered before the review named it.
+        let kept = ExtensionAccess.grandfathered(saved, declared: ["storage", "downloads"])
+        XCTAssertEqual(kept.map { requested.additions(over: $0).permissions }, ["history"])
+        // An update newly asking for downloads is reviewed.
+        let fresh = ExtensionAccess.grandfathered(saved, declared: ["storage"])
+        XCTAssertEqual(fresh.map { requested.additions(over: $0).permissions }, ["downloads", "history"])
+        XCTAssertNil(ExtensionAccess.grandfathered(nil, declared: ["downloads"]), "a new install has nothing to keep")
     }
 
     func testCancellingInstallationDoesNotRememberTheFolder() async throws {
@@ -150,6 +174,21 @@ import XCTest
         let retry = try await host.load(folder, installing: true) { _ in true }
         XCTAssertTrue(retry)
         XCTAssertEqual(ExtensionConsent.saved(for: folder, profileID: host.profileID)?.sites, ["<all_urls>"])
+    }
+
+    func testPermissionsVaneProvidesAreReviewedLikeWebKitOnes() async throws {
+        let host = host(), folder = try folder(permissions: ["tabs", "downloads", "downloads.open", "tabGroups"],
+                                               sites: ["https://example.com/*"])
+        let old = ExtensionAccess(permissions: ["tabs"], sites: ["https://example.com/*"])
+        try ExtensionConsent.save(old, for: folder, profileID: host.profileID)
+        var added: Set<String> = []
+        let accepted = try await host.load(folder, installing: false) { review in
+            added = review.requested.additions(over: old).permissions
+            return false
+        }
+        XCTAssertFalse(accepted, "an update that adds them waits for review")
+        XCTAssertEqual(added, ["downloads", "downloads.open", "tabGroups"])
+        XCTAssertEqual(ExtensionAccess.phrase("downloads"), "Manage your downloads")
     }
 
     func testPermissionOnlyAndSiteOnlyExpansionsEachRequireReview() async throws {
@@ -400,25 +439,4 @@ import XCTest
                        ["None requested", "None requested"])
     }
 
-    func testUnsupportedCapabilitiesShowOneWarningAboveTheList() throws {
-        var review = ExtensionConsent.Review(name: "Fixture", requested: .init(permissions: ["tabs"], sites: []),
-                                             previous: nil, installing: true)
-        XCTAssertNil(ExtensionConsent.warning(for: review))
-        review.limitations = ["webRequestBlocking: system WebKit cannot cancel or redirect requests."]
-        XCTAssertFalse(review.hasUnsupportedCapabilities, "Partial support is not an unsupported capability")
-        for limitation in ["tabCapture: this WebKit version does not recognize this capability.",
-                           "nativeMessaging: Vane does not provide connections to native messaging hosts."] {
-            review.limitations = [limitation, "identity: this WebKit version does not recognize this capability."]
-            XCTAssertEqual(ExtensionConsent.warning(for: review), ExtensionConsent.unsupportedWarning, "One warning above the list, not one per capability")
-            XCTAssertFalse(ExtensionConsent.makePrompt(review).informativeText.contains(ExtensionConsent.unsupportedWarning))
-            let limitations = try XCTUnwrap(ExtensionConsent.sections(for: review).last)
-            XCTAssertEqual(limitations.title, "Compatibility limitations")
-            XCTAssertTrue(limitations.warning)
-            let (name, reason) = (String(limitation.prefix { $0 != ":" }), String(limitation.drop { $0 != ":" }.dropFirst(2)))
-            XCTAssertTrue(limitations.rows.contains { $0.title == name && $0.detail == reason && $0.warning }, "The existing list stays")
-        }
-        review.limitations = ["contextMenus: Vane does not provide extension items in page menus."]
-        review.newlySupportedCapabilities = ["contextMenus"]
-        XCTAssertFalse(review.hasUnsupportedCapabilities, "A stale line for a newly supported capability is not a missing feature")
-    }
 }

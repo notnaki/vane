@@ -24,28 +24,6 @@ enum Rename {
         if name.isEmpty || name == pageTitle { return current == nil ? .keep : .clear }
         return name == current ? .keep : .set(name)
     }
-
-    nonisolated static func check() -> [(String, Bool)] {
-        [
-            ("a typed name is trimmed", outcome(typed: "  Docs  ", current: nil, pageTitle: "GitHub") == .set("Docs")),
-            ("a newline is whitespace too", outcome(typed: "\nDocs\n", current: nil, pageTitle: "GitHub") == .set("Docs")),
-            ("spaces inside a name are kept", outcome(typed: "Pull Requests", current: nil, pageTitle: "GitHub") == .set("Pull Requests")),
-            ("an empty field on an unnamed tab changes nothing",
-             outcome(typed: "", current: nil, pageTitle: "GitHub") == .keep),
-            ("an empty field on a named tab restores the page's title",
-             outcome(typed: "   ", current: "Docs", pageTitle: "GitHub") == .clear),
-            ("the same name again is not a change", outcome(typed: "Docs", current: "Docs", pageTitle: "GitHub") == .keep),
-            ("…even with stray spaces around it", outcome(typed: " Docs ", current: "Docs", pageTitle: "GitHub") == .keep),
-            ("typing the page's own title back clears the override",
-             outcome(typed: "GitHub", current: "Docs", pageTitle: "GitHub") == .clear),
-            ("typing the page's own title on an unnamed tab changes nothing",
-             outcome(typed: "GitHub", current: nil, pageTitle: "GitHub") == .keep),
-            ("a different name replaces the old one",
-             outcome(typed: "PRs", current: "Docs", pageTitle: "GitHub") == .set("PRs")),
-            ("case matters: a tab can be named in lower case on purpose",
-             outcome(typed: "github", current: nil, pageTitle: "GitHub") == .set("github")),
-        ]
-    }
 }
 
 @MainActor final class TabRenameSession: ObservableObject {

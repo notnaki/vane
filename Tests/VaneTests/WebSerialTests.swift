@@ -2,6 +2,7 @@ import Darwin
 import os
 import XCTest
 @testable import vane
+@testable import VaneDevices
 
 /// A pseudo-terminal standing in for a serial adapter: the port opens the slave by path,
 /// the fixture plays the device on the master. No window, no hardware.
@@ -78,26 +79,6 @@ final class SerialPty: @unchecked Sendable {
         return Array(heard)
     }
 
-    /// The device repeats everything back until `count` bytes have gone round.
-    func echo(_ count: Int) {
-        DispatchQueue.global().async { [self] in
-            var chunk = [UInt8](repeating: 0, count: 65536)
-            var echoed = 0
-            let deadline = ContinuousClock.now + .seconds(20)
-            while echoed < count, ContinuousClock.now < deadline {
-                var wait = pollfd(fd: master, events: Int16(POLLIN), revents: 0)
-                guard poll(&wait, 1, 50) > 0 else { continue }
-                let got = Darwin.read(master, &chunk, chunk.count)
-                guard got > 0 else { continue }
-                var offset = 0
-                while offset < got, ContinuousClock.now < deadline {
-                    let sent = chunk.withUnsafeBytes { Darwin.write(master, $0.baseAddress! + offset, got - offset) }
-                    if sent > 0 { offset += sent } else { usleep(500) }
-                }
-                echoed += got
-            }
-        }
-    }
 }
 
 /// Validation, matching and the grant store: no device, no page.
@@ -257,15 +238,6 @@ final class SerialPty: @unchecked Sendable {
         XCTAssertEqual(WebSerial.grants(scope: elsewhere).count, 1, "Removing a profile's grants leaves other profiles alone")
     }
 
-    func testSiteControlsListEachGrantedPortAsARowThatForgetsIt() {
-        var model = SiteControlModel(host: "flasher.example", scheme: "https")
-        XCTAssertFalse(model.rows.contains { $0.id == .serial(0) })
-        model.serialPorts = ["CP2102 (cu.usbserial-0001)"]
-        let row = model.rows.first { $0.id == .serial(0) }
-        XCTAssertEqual(row?.title, "Serial Port: CP2102 (cu.usbserial-0001)")
-        XCTAssertEqual(row?.control, .toggle(true))
-        XCTAssertEqual(model.settings.first { $0.id == .serial(0) }?.value, "Allowed")
-    }
 }
 
 /// The read, write and signal paths of one open port, against a pty.

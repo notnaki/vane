@@ -4,7 +4,7 @@ import WebKit
 /// WKFrameInfo identifies a frame, which can outlive many same-origin documents.
 /// An isolated-world token distinguishes those documents without trusting page code.
 @MainActor final class SitePermissionDocument {
-    static let world = WKContentWorld.world(name: "vane-site-permissions")
+    static let world = WKContentWorld.vane
     static let script = """
     (() => {
       const fresh = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join('-');
@@ -75,11 +75,20 @@ extension Tab {
     /// the view during teardown. Location/display tracks end with WebKit's document.
     func endPermissionDocument(navigationStarted: Bool = false) {
         ExternalApps.dismiss(for: self)
-        DeviceAccess.endDocument(tabID: id, navigationStarted: navigationStarted)
-        FileSystemAccess.endDocument(tabID: id, navigationStarted: navigationStarted)
+        DevicesHooks.endDocument(id, navigationStarted)
         permissionGeneration &+= 1
         SitePermissions.endDocument(tabID: id, preservingLocation: navigationStarted)
         existingWeb?.setCameraCaptureState(.none, completionHandler: nil)
-        existingWeb?.setMicrophoneCaptureState(.none, completionHandler: nil)
+        existingWeb?.stopMicrophone()
+    }
+}
+
+extension WKWebView {
+    /// Stopping capture leaves speech recognition listening; a mute is what ends it.
+    func stopMicrophone() {
+        // Back to back: waiting for the mute's reply would let a new page's mic grant land
+        // in between and be stopped.
+        setMicrophoneCaptureState(.muted, completionHandler: nil)
+        setMicrophoneCaptureState(.none, completionHandler: nil)
     }
 }

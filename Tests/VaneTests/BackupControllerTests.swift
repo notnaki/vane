@@ -1,5 +1,7 @@
 import XCTest
 @testable import vane
+@testable import VaneSync
+import VaneCore
 
 @MainActor final class BackupControllerTests: XCTestCase {
     private final class FlushFlag { var saved = true }
@@ -18,6 +20,15 @@ import XCTest
         XCTAssertTrue(history.history().isEmpty)
         XCTAssertTrue(try recovery.points().isEmpty)
         XCTAssertFalse(controller.busy)
+    }
+
+    func testDeletingAProfileForgetsRecoveryPoints() async throws {
+        let f = try fixture()
+        let recovery = BackupRecovery(library: f.library)
+        _ = try recovery.save(f.library.capture(reason: .automatic))
+        let controller = BackupController(library: f.library, flush: { true }, restart: {})
+        await controller.forgetRecoveryPoints()
+        XCTAssertTrue(try recovery.points().isEmpty, "a restore must not bring a deleted profile back")
     }
 
     func testPartialHistoryClearKeepsRecoveryPoints() async throws {
@@ -65,6 +76,21 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
         XCTAssertNotNil(controller.error)
         XCTAssertFalse(controller.busy)
+    }
+    func testExportWithLockedFoldersNeedsAuthentication() async throws {
+        let f = try fixture(), output = f.root.appendingPathComponent("export.vanebackup")
+        let controller = BackupController(library: f.library, flush: { true }, restart: {})
+        controller.lockedFolders = { true }
+        var asked = 0
+        controller.authenticate = { _, reply in asked += 1; reply(false); return nil }
+        await controller.export(to: output)
+        XCTAssertEqual(asked, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path), "A failed unlock must not write locked folders out")
+        XCTAssertNotNil(controller.error)
+        XCTAssertFalse(controller.busy)
+        controller.authenticate = { _, reply in reply(true); return nil }
+        await controller.export(to: output)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: output.path))
     }
     func testExportUsesOwnDomainAndPublishesCompletedStatus() async throws {
         let f = try fixture(), output = f.root.appendingPathComponent("export.vanebackup")

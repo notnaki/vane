@@ -48,6 +48,7 @@ import XCTest
         XCTAssertTrue(tab.isPrivate)
         tab.onChange(); tab.onLoaded()
         XCTAssertEqual(browser.history.count, before)
+        browser.flush(wait: true)
         let saved = try JSONDecoder().decode([Tab.Saved].self, from: Data(contentsOf: Store.directory.appending(path: "tabs.json")))
         XCTAssertFalse(saved.contains { $0.id == tab.id })
         browser.close(tab)
@@ -77,6 +78,35 @@ import XCTest
         XCTAssertEqual(browser.selected?.url, idle)
         XCTAssertFalse(browser.archived.contains { $0.id == item.id })
         [kept, current].forEach(browser.close); browser.selected.map(browser.close)
+    }
+
+    /// A Space deleted on another device takes no tabs out of reach; deleting one here leaves
+    /// other devices' open tabs alone; this device's synced visits aren't listed twice.
+    func testDeletedSpaceTabsAndOwnHistory() async throws {
+        let library = Library(deviceID: "device-\(UUID())")
+        let browser = Browser()
+        library.onSpacesChanged = { browser.adoptTabs(keeping: Set(library.spaces.map(\.id)), fallback: library.spaces.first!.id) }
+        let profile = UUID(), space = UUID()
+        let macSpace = ICloudItem(category: .spaces, id: space.uuidString, profileID: profile, parentID: nil,
+                                  fields: ["name": Data(#""Work""#.utf8), "position": Data("0".utf8)])
+        let otherTab = ICloudItem(category: .openTabs, id: "other|\(profile)|\(UUID())", profileID: profile, parentID: space.uuidString, fields: [:])
+        try await library.apply([macSpace, otherTab], deleted: [], enabled: library.categories)
+        browser.switchSpace(space)
+        browser.open(URL(string: "https://example.com/work")!)
+        let tab = try XCTUnwrap(browser.selected)
+        try await library.apply([], deleted: [macSpace], enabled: library.categories)
+        XCTAssertTrue(library.spaces.contains { $0.id == tab.spaceID }, "the tab moved to a Space that's left")
+        XCTAssertEqual(browser.spaceID, tab.spaceID)
+
+        try await library.apply([macSpace], deleted: [], enabled: library.categories)
+        library.deleteSpace(try XCTUnwrap(library.spaces.first { $0.id == space }))
+        XCTAssertNotNil(library.items[otherTab.key], "another device's open tab is not ours to delete")
+
+        library.syncHistory = true
+        defer { library.syncHistory = false }
+        library.addVisit(URL(string: "https://example.com/mine")!, title: "Mine", profile: profile)
+        XCTAssertFalse(library.syncedHistory.contains { $0.url.path() == "/mine" }, "own visits are already in local history")
+        browser.close(tab)
     }
 
     /// The strip colour is the row's background, not text mixed into it.

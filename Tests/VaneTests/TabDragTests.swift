@@ -19,13 +19,12 @@ import XCTest
             TabStore.all.removeAll { $0 === store }
         }
         drag.tab = original[0]
-        drag.at = Landing.Spot(kind: .today, index: 0)
         var side: Landing.Band?
         let marker = SidebarDropMarker()
         let drop = TabDrop(store: store, target: store.tabs[2], into: .today,
                            axis: .vertical, extent: 220,
                            marker: marker, markerTarget: store.tabs[2].id.uuidString,
-                           side: Binding(get: { side }, set: { side = $0 }), row: 2, rows: 4)
+                           side: Binding(get: { side }, set: { side = $0 }))
         for y in [CGFloat(0), Look.rowHeight * 0.3, Look.rowHeight * 0.49] {
             drop.trackHover(at: CGPoint(x: 100, y: y))
             XCTAssertEqual(side, .before)
@@ -36,7 +35,7 @@ import XCTest
         }
         let padded = TabDrop(store: store, target: store.tabs[2], into: .today,
                              axis: .vertical, extent: 220, verticalInset: Look.rowGap / 2,
-                             side: Binding(get: { side }, set: { side = $0 }), row: 2, rows: 4)
+                             side: Binding(get: { side }, set: { side = $0 }))
         padded.trackHover(at: CGPoint(x: 100, y: 0))
         XCTAssertEqual(side, .before)
         padded.trackHover(at: CGPoint(x: 100, y: Look.rowHeight + Look.rowGap))
@@ -58,11 +57,10 @@ import XCTest
         XCTAssertTrue(store.splits.isEmpty)
 
         drag.tab = original[0]
-        drag.at = Landing.Spot(kind: .today, index: 2)
         let splitTarget = store.tabs[3]
         let splitDrop = TabDrop(store: store, target: splitTarget, into: .today,
                                 axis: .vertical, extent: 220,
-                                side: Binding(get: { side }, set: { side = $0 }), row: 3, rows: 4)
+                                side: Binding(get: { side }, set: { side = $0 }))
         let middle = CGPoint(x: 100, y: Look.rowHeight / 2)
         let beforeSplit = store.tabs.map(\.id)
         splitDrop.trackHover(at: middle, splitting: true)
@@ -92,7 +90,6 @@ import XCTest
         let head = TabDrop(store: store, target: nil, into: .today,
                            axis: .horizontal, extent: 0, side: binding)
         drag.tab = original[2]
-        drag.at = Landing.Spot(kind: .today, index: 2)
         head.trackHover(at: .zero)
         XCTAssertNotNil(side)
         XCTAssertEqual(store.tabs.map(\.id), original)
@@ -105,7 +102,6 @@ import XCTest
         let tail = TabDrop(store: store, target: nil, into: .pinned,
                            axis: .horizontal, extent: 0, side: binding)
         drag.tab = original[2]
-        drag.at = Landing.Spot(kind: .pinned, index: 0)
         tail.trackHover(at: .zero)
         XCTAssertNotNil(side)
         XCTAssertEqual(store.tabs.map(\.id), pinnedOrder)
@@ -128,11 +124,10 @@ import XCTest
             TabStore.all.removeAll { $0 === store }
         }
         drag.tab = original[0]
-        drag.at = Landing.Spot(kind: .today, index: 0)
         var side: Landing.Band?
         let drop = TabDrop(store: store, target: store.tabs[2], into: .today,
                            axis: .vertical, extent: 220,
-                           side: Binding(get: { side }, set: { side = $0 }), row: 1, rows: 2)
+                           side: Binding(get: { side }, set: { side = $0 }))
         let below = CGPoint(x: 100, y: Look.rowHeight - 1)
         drop.trackHover(at: below)
         XCTAssertEqual(side, .after)
@@ -144,7 +139,6 @@ import XCTest
 
         let split = store.splits[0]
         drag.tab = original[0]
-        drag.at = Landing.Spot(kind: .today, index: 1)
         let pinned = TabDrop(store: store, target: nil, into: .pinned,
                              axis: .horizontal, extent: 0,
                              side: Binding(get: { side }, set: { side = $0 }))
@@ -161,7 +155,6 @@ import XCTest
         store.pins.move(original[1].uuidString, into: folder.id)
         store.applyOrder(.pinned)
         drag.tab = original[0]
-        drag.at = Landing.Spot(kind: .pinned, index: 0)
         pinned.trackHover(at: point)
         XCTAssertNotNil(side)
         XCTAssertEqual(store.pins.folder(holding: original[1].uuidString)?.id, folder.id)
@@ -185,11 +178,10 @@ import XCTest
         }
         drag.tab = original[0]
         drag.tabs = [original[0], original[2]]
-        drag.at = Landing.Spot(kind: .today, index: 0)
         var side: Landing.Band?
         let drop = TabDrop(store: store, target: store.tabs[1], into: .today,
                            axis: .vertical, extent: 220,
-                           side: Binding(get: { side }, set: { side = $0 }), row: 1, rows: 4)
+                           side: Binding(get: { side }, set: { side = $0 }))
         let above = CGPoint(x: 100, y: 1)
         drop.trackHover(at: above)
         XCTAssertEqual(side, .before)
@@ -200,10 +192,9 @@ import XCTest
         let grouped = store.tabs.map(\.id)
         drag.tab = original[0]
         drag.tabs = [original[0], original[2]]
-        drag.at = Landing.Spot(kind: .today, index: 0)
         let selectedTarget = TabDrop(store: store, target: store.tabs[1], into: .today,
                                      axis: .vertical, extent: 220,
-                                     side: Binding(get: { side }, set: { side = $0 }), row: 1, rows: 4)
+                                     side: Binding(get: { side }, set: { side = $0 }))
         selectedTarget.trackHover(at: CGPoint(x: 100, y: Look.rowHeight / 2))
         XCTAssertEqual(side, .after)
         XCTAssertTrue(selectedTarget.performDrop(at: above))
@@ -229,11 +220,10 @@ import XCTest
             TabStore.all.removeAll { $0 === store }
         }
         drag.tab = source.id
-        drag.at = Landing.Spot(kind: .today, index: 1)
         var side: Landing.Band?
         let drop = TabDrop(store: store, target: target, into: .today,
                            axis: .vertical, extent: 220,
-                           side: Binding(get: { side }, set: { side = $0 }), row: 2, rows: 3)
+                           side: Binding(get: { side }, set: { side = $0 }))
         let above = CGPoint(x: 100, y: 1)
         drop.trackHover(at: above)
         XCTAssertEqual(side, .before)
@@ -261,9 +251,8 @@ import XCTest
         var side: Landing.Band?
         let binding = Binding<Landing.Band?>(get: { side }, set: { side = $0 })
         let drop = TabDrop(store: store, target: store.tabs[2], into: .today,
-                           axis: .vertical, extent: 220, side: binding, row: 2, rows: 3)
+                           axis: .vertical, extent: 220, side: binding)
         drag.tab = source.id
-        drag.at = Landing.Spot(kind: .today, index: 0)
         let below = CGPoint(x: 100, y: Look.rowHeight - 1)
         drop.trackHover(at: below)
         XCTAssertEqual(side, .after)
@@ -276,9 +265,8 @@ import XCTest
 
         let crossSection = TabDrop(store: store, target: store.tabs.first { $0.kind == .pinned },
                                    into: .pinned, axis: .vertical, extent: 220,
-                                   side: binding, row: 0, rows: 1)
+                                   side: binding)
         drag.tab = source.id
-        drag.at = Landing.Spot(kind: .today, index: 2)
         let above = CGPoint(x: 100, y: 1)
         crossSection.trackHover(at: above)
         XCTAssertEqual(source.kind, .today)
@@ -303,7 +291,6 @@ import XCTest
         let source = store.tabs[0]
         let drag = Dragging.shared
         drag.tab = source.id
-        drag.at = Landing.Spot(kind: .today, index: 0)
         defer {
             drag.end()
             store.tabs.forEach { $0.tearDown() }
@@ -316,17 +303,16 @@ import XCTest
         let binding = Binding<Landing.Band?>(get: { side }, set: { side = $0 })
         let destination = store.tabs[3]
         let drop = TabDrop(store: store, target: destination, into: .today,
-                           axis: .vertical, extent: 220, side: binding, row: 3, rows: 4)
+                           axis: .vertical, extent: 220, side: binding)
 
         drop.trackHover(at: CGPoint(x: 100, y: Look.rowHeight - 1))
         XCTAssertEqual(side, .after)
         XCTAssertEqual(store.tabs.map(\.id), original)
         XCTAssertEqual(store.todayShape, today)
-        XCTAssertEqual(drag.at, Landing.Spot(kind: .today, index: 0))
 
         let crossSection = TabDrop(store: store, target: store.tabs.first { $0.kind == .pinned },
                                    into: .pinned, axis: .vertical, extent: 220,
-                                   side: binding, row: 0, rows: 1)
+                                   side: binding)
         crossSection.trackHover(at: CGPoint(x: 100, y: 1))
         XCTAssertEqual(side, .before)
         XCTAssertEqual(source.kind, .today)
@@ -336,5 +322,28 @@ import XCTest
         drag.cancel()
         XCTAssertEqual(store.tabs.map(\.id), original)
         XCTAssertFalse(drag.active)
+    }
+
+    /// Arc's split without ⌥: only resting on a row's middle offers it, and the row's own
+    /// exit, arriving after the next row's entry, must not stop that row's clock.
+    func testRestingOnARowOffersASplitAfterTheDwell() {
+        let drag = Dragging.shared
+        defer { drag.leaveSplitHover(nil) }
+        let (first, second) = (UUID(), UUID())
+        var retracked = 0
+        XCTAssertFalse(drag.splitReady(over: first) { retracked += 1 })
+        XCTAssertFalse(drag.splitReady(over: second) { retracked += 1 }, "moving on restarts the clock")
+        drag.leaveSplitHover(first)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: Dragging.splitDwell + 0.15))
+        XCTAssertEqual(retracked, 1, "the resting row re-tracks once, without a pointer move")
+        XCTAssertTrue(drag.splitReady(over: second) {})
+        XCTAssertTrue(drag.splitReady(over: second, at: CGPoint(x: 80, y: 0)) {}, "an offered split follows the pointer across")
+        XCTAssertFalse(drag.splitReady(over: nil) {})
+        XCTAssertFalse(drag.splitReady(over: second) {}, "leaving the middle resets it")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: Dragging.splitDwell * 0.6))
+        XCTAssertFalse(drag.splitReady(over: second, at: CGPoint(x: 40, y: 0)) {}, "moving on restarts the rest")
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: Dragging.splitDwell * 0.6))
+        XCTAssertFalse(drag.splitReady(over: second, at: CGPoint(x: 40, y: 0)) {},
+                       "moving across a row is not resting on it")
     }
 }

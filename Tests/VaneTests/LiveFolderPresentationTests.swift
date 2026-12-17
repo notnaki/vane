@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneLiveFolders
 
 final class LiveFolderPresentationTests: XCTestCase {
     private let url = "https://github.com/notnaki/vane/pull/195"
@@ -10,6 +11,11 @@ final class LiveFolderPresentationTests: XCTestCase {
         let row = try XCTUnwrap(GitHub.presentation(prs, goodbyes: [], previous: [:], details: [:])[url])
         XCTAssertEqual(row.subtitle, "notnaki")
         XCTAssertEqual(row.state, .open)
+    }
+
+    func testOnlyPullRequestPagesBecomeRows() throws {
+        let data = Data(#"{"items":[{"html_url":"javascript:alert(1)","title":"x","number":1},{"html_url":"https://evil.example/a/b/pull/2","title":"y","number":2},{"html_url":"https://github.com/notnaki/vane/pull/195","title":"z","number":195}]}"#.utf8)
+        XCTAssertEqual(try XCTUnwrap(GitHub.decode(data)).map(\.url), [url])
     }
 
     func testMergedAndUnmergedClosedPRsAreDistinct() throws {
@@ -57,7 +63,10 @@ final class LiveFolderPresentationTests: XCTestCase {
 
     func testDetailRequestsUseOnlyTrustedPRPaths() {
         XCTAssertEqual(GitHub.detailURL(url + "/files")?.absoluteString, "https://api.github.com/repos/notnaki/vane/pulls/195")
-        for bad in ["https://evil.test/notnaki/vane/pull/195", "http://github.com/notnaki/vane/pull/195", "https://github.com@evil.test/notnaki/vane/pull/195", "https://user@github.com/notnaki/vane/pull/195", "https://github.com/notnaki/vane/pull/0", "https://github.com/notnaki/vane/issues/195"] {
+        // Issues folders: an issue page is a trusted path too.
+        XCTAssertEqual(GitHub.detailURL("https://github.com/notnaki/vane/issues/195")?.absoluteString,
+                       "https://api.github.com/repos/notnaki/vane/issues/195")
+        for bad in ["https://evil.test/notnaki/vane/pull/195", "http://github.com/notnaki/vane/pull/195", "https://github.com@evil.test/notnaki/vane/pull/195", "https://user@github.com/notnaki/vane/pull/195", "https://github.com/notnaki/vane/pull/0", "https://github.com/notnaki/vane/issues/0", "https://github.com/notnaki/vane/commits/195"] {
             XCTAssertNil(GitHub.detailURL(bad), bad)
         }
     }
@@ -83,6 +92,23 @@ final class LiveFolderPresentationTests: XCTestCase {
             XCTAssertEqual(store.pins.visible.count, 4)
             store.pins.toggle(folder: folder.id)
             XCTAssertEqual(store.pins.visible.map(\.id), [folder.id.uuidString])
+        }
+    }
+
+    func testRefreshWaitsForAFoldOrUnfoldToSettle() throws {
+        try withFixture { store, live, folder in
+            receive([1, 2], live: live, folder: folder)
+            XCTAssertEqual(store.pins.children(of: folder.id).count, 2)
+            // Mid-disclosure: a refresh that drops a row must not land yet.
+            store.folderDisclosureSettles = ProcessInfo.processInfo.systemUptime + 0.2
+            receive([1], live: live, folder: folder)
+            XCTAssertNil(live.rows[folder.id]?.values.first { $0.state != .open },
+                         "Rows and labels hold still while the folder animates")
+            let settled = expectation(description: "applied after settling")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { settled.fulfill() }
+            wait(for: [settled], timeout: 2)
+            XCTAssertEqual(live.rows[folder.id]?.values.filter { $0.state == .unavailable }.count, 1,
+                           "The same answer lands once the disclosure has settled")
         }
     }
 

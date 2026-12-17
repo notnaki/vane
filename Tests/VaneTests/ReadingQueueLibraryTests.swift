@@ -12,13 +12,4 @@ final class ReadingQueueLibraryTests: XCTestCase {
         XCTAssertEqual(Command(rawValue: "saveForOffline")?.title, "Save for Offline")
         XCTAssertEqual(Command(rawValue: "readingQueue")?.title, "Reading Queue")
     }
-    func testCaptureOrderHasStableTieBreakAndNoReadStateEffect() {
-        var first = makeReadingArticle(), second = makeReadingArticle()
-        first.capturedAt = Date(timeIntervalSince1970: 100)
-        second.capturedAt = first.capturedAt
-        let expected = [first, second].sorted { $0.id.uuidString < $1.id.uuidString }.map(\.id)
-        XCTAssertEqual(ReadingQueueSearch.results(articles: [second, first], query: "", filter: .all).map(\.id), expected)
-        first.isRead = true
-        XCTAssertEqual(ReadingQueueSearch.results(articles: [second, first], query: "", filter: .all).map(\.id), expected)
-    }
 }

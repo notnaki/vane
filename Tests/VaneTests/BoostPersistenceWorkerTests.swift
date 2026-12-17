@@ -5,7 +5,7 @@ import XCTest
     func testDebouncedEditsFlushLatestValueAndKeepProfilesIsolated() async throws {
         let suite = "boost-worker-\(UUID())", profile = UUID(), other = UUID()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { UserDefaults.dropScratchSuite(suite) }
         let store = SiteBoostStore(defaults: defaults, background: true)
         await store.prepare(profiles: [profile, other])
         var boost = SiteBoost()
@@ -29,7 +29,7 @@ import XCTest
     func testCachedRecordsInvalidateWhenPreferencesAreReplaced() async throws {
         let suite = "boost-cache-\(UUID())", profile = UUID()
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        defer { UserDefaults.dropScratchSuite(suite) }
         let store = SiteBoostStore(defaults: defaults, background: true)
         await store.prepare(profiles: [profile])
         var first = SiteBoost(); first.css = String(repeating: "p{}", count: 10_000)

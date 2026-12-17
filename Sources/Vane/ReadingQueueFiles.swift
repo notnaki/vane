@@ -2,14 +2,14 @@ import Foundation
 import Darwin
 
 /// Exact queue ownership grammar shared with backup/restore. Staging is deliberately absent.
-enum ReadingQueueFiles {
+package enum ReadingQueueFiles {
     static func root(in directory: URL) -> URL { directory.appendingPathComponent("ReadingQueue", isDirectory: true) }
     static func profileURL(_ id: UUID, in directory: URL) -> URL { root(in: directory).appendingPathComponent(id.uuidString.lowercased(), isDirectory: true) }
     static func articleURL(profileID: UUID, articleID: UUID, in directory: URL) -> URL {
         profileURL(profileID, in: directory).appendingPathComponent(articleID.uuidString.lowercased(), isDirectory: true)
     }
     static func canonicalUUID(_ value: String) -> UUID? { UUID(uuidString: value).flatMap { $0.uuidString.lowercased() == value ? $0 : nil } }
-    static func parseOwnedName(_ name: String) -> (profileID: UUID, articleID: UUID)? {
+    package static func parseOwnedName(_ name: String) -> (profileID: UUID, articleID: UUID)? {
         let p = name.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard p.count == 4 || p.count == 5, p[0] == "ReadingQueue",
               let profile = canonicalUUID(p[1]), profile != Profile.incognito.id,
@@ -17,8 +17,8 @@ enum ReadingQueueFiles {
         guard (p.count == 4 && p[3] == "article.json") || (p.count == 5 && p[3] == "images" && ReadingArticleCodec.resourceName(p[4])) else { return nil }
         return (profile, article)
     }
-    static func exists(_ url: URL) -> Bool { var info = stat(); return lstat(url.path, &info) == 0 }
-    static func check(_ url: URL, directory: Bool, mayBeMissing: Bool = false) throws {
+    package static func exists(_ url: URL) -> Bool { var info = stat(); return lstat(url.path, &info) == 0 }
+    package static func check(_ url: URL, directory: Bool, mayBeMissing: Bool = false) throws {
         var info = stat()
         if lstat(url.path, &info) != 0 {
             if mayBeMissing && errno == ENOENT { return }
@@ -28,7 +28,7 @@ enum ReadingQueueFiles {
             throw ReadingQueueFailure.storage("The reading queue contains an unsupported file or symbolic link. The original has been kept.")
         }
     }
-    static func ensureDirectory(_ url: URL) throws {
+    package static func ensureDirectory(_ url: URL) throws {
         if !exists(url) { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]) }
         try check(url, directory: true)
     }
@@ -66,7 +66,7 @@ enum ReadingQueueFiles {
         }
         return files
     }
-    static func ownedNames(in directory: URL) throws -> [String] {
+    package static func ownedNames(in directory: URL) throws -> [String] {
         try checkRoot(directory)
         let queue = root(in: directory)
         guard exists(queue) else { return [] }
@@ -112,9 +112,6 @@ enum ReadingQueueFiles {
         try ReadingArticleCodec.validate(candidate)
         return candidate
     }
-    static func bytes(_ files: [URL]) throws -> Int64 {
-        try files.reduce(0) { try $0 + Int64($1.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) }
-    }
     /// Account for damaged/unrecognized files too, without following links outside the queue.
     static func diskBytes(_ url: URL) throws -> Int64 {
         var stack = [url], bytes: Int64 = 0, count = 0
@@ -127,7 +124,7 @@ enum ReadingQueueFiles {
         }
         return bytes
     }
-    static func validateBackup(files: [String: Data], profileIDs: Set<UUID>) throws -> [UUID: Int] {
+    package static func validateBackup(files: [String: Data], profileIDs: Set<UUID>) throws -> [UUID: Int] {
         struct Key: Hashable { var profile: UUID; var article: UUID }
         var groups: [Key: [String]] = [:], counts: [UUID: Int] = [:], sources: [UUID: Set<String>] = [:]
         for name in files.keys where name.hasPrefix("ReadingQueue/") {
@@ -147,13 +144,13 @@ enum ReadingQueueFiles {
         }
         return counts
     }
-    static func prepareOwnedParents(_ name: String, in directory: URL) throws {
+    package static func prepareOwnedParents(_ name: String, in directory: URL) throws {
         guard parseOwnedName(name) != nil else { throw ReadingQueueFailure.invalid("Invalid saved article path.") }
         try check(directory, directory: true)
         var parent = directory
         for component in name.split(separator: "/").dropLast() { parent.appendPathComponent(String(component)); try ensureDirectory(parent) }
     }
-    static func removeEmptyDirectories(in directory: URL) throws {
+    package static func removeEmptyDirectories(in directory: URL) throws {
         try checkRoot(directory)
         let queue = root(in: directory)
         guard exists(queue) else { return }

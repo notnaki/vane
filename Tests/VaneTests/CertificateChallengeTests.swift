@@ -92,6 +92,56 @@ import XCTest
         XCTAssertNil(result?.1)
     }
 
+    /// A page re-requesting a 401 on a timer, or navigating there again itself, must not
+    /// bring the window's sign-in sheet straight back after Cancel; your next click may.
+    func testCancelledSignInDoesNotReturnUntilTheNextNavigation() async throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let tab = Tab(isPrivate: true, profileID: UUID())
+        tab.web.navigationDelegate = nil
+        let load = try XCTUnwrap(tab.web.loadHTMLString("login fixture", baseURL: nil))
+        tab.allowCertificateNavigation(to: URL(string: "https://example.com/app"))
+        tab.webView(tab.web, didStartProvisionalNavigation: load)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = tab.web
+        window.orderFront(nil)
+        defer { tab.tearDown(); window.close() }
+
+        func ask(answer: NSApplication.ModalResponse?) async throws -> Bool {
+            let space = URLProtectionSpace(host: "example.com", port: 443, protocol: "https", realm: "Intranet",
+                                           authenticationMethod: NSURLAuthenticationMethodHTTPBasic)
+            let request = URLAuthenticationChallenge(protectionSpace: space, proposedCredential: nil,
+                previousFailureCount: 0, failureResponse: nil, error: nil, sender: Sender())
+            var result: (URLSession.AuthChallengeDisposition, URLCredential?)?
+            let task = Task { result = await tab.webView(tab.web, respondTo: request) }
+            let deadline = Date.now.addingTimeInterval(10)
+            while result == nil && window.attachedSheet == nil && Date.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let prompted = window.attachedSheet != nil
+            if let sheet = window.attachedSheet, let answer { window.endSheet(sheet, returnCode: answer) }
+            await task.value
+            XCTAssertEqual(result?.0, .cancelAuthenticationChallenge)
+            return prompted
+        }
+        let first = try await ask(answer: .alertSecondButtonReturn)
+        XCTAssertTrue(first)
+        let again = try await ask(answer: nil)
+        XCTAssertFalse(again, "Cancelled: the same server can't ask again on this page")
+        CertificateTrust.navigationStarted(in: tab)
+        tab.allowCertificateNavigation(to: URL(string: "https://example.com/app"))
+        tab.webView(tab.web, didStartProvisionalNavigation: load)
+        let pageNavigated = try await ask(answer: nil)
+        XCTAssertFalse(pageNavigated, "A page navigating there again itself gets no sheet")
+        let saved = AutoDownloads.lastInput
+        defer { AutoDownloads.lastInput = saved }
+        AutoDownloads.lastInput = saved + 1          // the user clicks or types
+        let afterInput = try await ask(answer: .alertSecondButtonReturn)
+        XCTAssertTrue(afterInput, "Your next click or key press may ask again")
+    }
+
     func testInvalidSentryConnectionIsRejectedWithoutSheetDuringNavigation() async throws {
         try await challenge(navigation: "https://app.kognity.com/study",
                             host: "o4506983207337984.ingest.us.sentry.io", expectsPrompt: false)

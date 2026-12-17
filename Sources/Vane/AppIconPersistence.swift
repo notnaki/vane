@@ -7,7 +7,7 @@ import Security
     func setIcon(_ image: Data?, withReply reply: @escaping @Sendable (Bool) -> Void)
 }
 
-enum AppIconPersistence {
+package enum AppIconPersistence {
     static let serviceName = "io.github.notnaki.vane.IconService"
 
     /// The wire format is raw premultiplied sRGB RGBA at one fixed size, never an encoded
@@ -15,7 +15,7 @@ enum AppIconPersistence {
     static let side = 1024   // Retina 512pt, as RasterImage drew before
     static let pixelBytes = side * side * 4
 
-    static func pixels(from image: NSImage) -> Data? {
+    package static func pixels(from image: NSImage) -> Data? {
         var data = Data(count: pixelBytes)
         let drawn = data.withUnsafeMutableBytes { buffer -> Bool in
             guard let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -46,6 +46,9 @@ enum AppIconPersistence {
     /// bundle icon at launch; a Finder stamp alone can leave the first quit on that image.
     @MainActor static func stamp(_ image: NSImage?, at host: URL) -> Bool {
         guard NSWorkspace.shared.setIcon(image, forFile: host.path, options: []) else { return false }
+        // The Dock keeps the quit-state tile it read at launch until Launch Services
+        // re-reads the bundle; without this the first quit showed the previous icon.
+        LSRegisterURL(host as CFURL, true)
         refreshDockIconCache()
         return true
     }
@@ -77,7 +80,7 @@ enum AppIconPersistence {
 
     /// Designated requirements pin Developer ID builds to their signer and ad-hoc builds
     /// to their code hash, so local builds can exercise the same XPC path as releases.
-    static func signingRequirement(for bundle: URL) -> String? {
+    package static func signingRequirement(for bundle: URL) -> String? {
         var code: SecStaticCode?
         var requirement: SecRequirement?
         var string: CFString?
@@ -128,7 +131,7 @@ enum AppIconPersistence {
         init(_ connection: NSXPCConnection) { self.connection = connection }
     }
 
-    final class Reply: @unchecked Sendable {
+    package final class Reply: @unchecked Sendable {
         private let lock = NSLock()
         private let deadline: DispatchTime
         private var continuation: CheckedContinuation<Bool, Never>?

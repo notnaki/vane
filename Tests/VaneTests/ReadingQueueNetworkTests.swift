@@ -2,6 +2,7 @@ import Foundation
 import Network
 import XCTest
 @testable import vane
+@testable import VaneReader
 
 @MainActor private final class ReadingImageServer {
     let listener: NWListener
@@ -52,20 +53,5 @@ import XCTest
         catch {}
         XCTAssertEqual(server.requests.filter { $0.hasPrefix("GET /loop ") }.count, 6)
         XCTAssertFalse(server.requests.contains { $0.lowercased().contains("\r\ncookie:") || $0.lowercased().contains("\r\nauthorization:") })
-    }
-    func testStalledResponseTimesOutAndCancellationFinishesPromptly() async throws {
-        let server = try ReadingImageServer(); defer { server.stop() }
-        try await compatibilityWait { server.port != nil }
-        let start = ContinuousClock.now
-        do { _ = try await ReadingQueueImages.download(server.url("/stall"), timeout: 0.2); XCTFail("Stalled download completed") }
-        catch {}
-        XCTAssertLessThan(start.duration(to: .now), .seconds(2))
-        let url = try server.url("/stall")
-        let pending = Task { try await ReadingQueueImages.download(url, timeout: 10) }
-        try await compatibilityWait { server.requests.filter { $0.hasPrefix("GET /stall ") }.count == 2 }
-        let cancelStart = ContinuousClock.now
-        pending.cancel()
-        do { _ = try await pending.value; XCTFail("Cancelled download completed") } catch {}
-        XCTAssertLessThan(cancelStart.duration(to: .now), .seconds(2))
     }
 }

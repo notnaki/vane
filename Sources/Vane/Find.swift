@@ -16,22 +16,27 @@ import WebKit
 /// text inside an iframe, and text inside a shadow root are not counted the way WebKit
 /// finds them. Fixing that properly means reimplementing WebKit's own text iterator; the
 /// day the count is wrong often enough to matter, the fix is `_countStringMatches` SPI.
-@MainActor final class Find: ObservableObject {
+@MainActor package final class Find: ObservableObject {
+    package init() {}
 
     /// What is typed in the bar. Survives closing it, so ⌘G can pick the search back up.
     @Published var query = ""
-    @Published private(set) var focusRequest = 0
+    @Published package private(set) var focusRequest = 0
 
     func requestFocus() { focusRequest &+= 1 }
     /// The bar shows Ask on Page instead of find. Reset whenever the bar closes.
     @Published var asking = false
-    /// The question Ask mode opens with: the find query, when the bar's Ask button was used.
-    var askDraft = ""
+    /// The question Ask opens with: the find query, when the bar's Ask pill was used.
+    package var askDraft = ""
     let ask = AskOnPage()
+    /// The last query WebKit searched and found nothing for. A count of 0 can also mean "not
+    /// searched yet" (a reopened bar, a tab switch), so only this says Ask may be offered.
+    /// Keyed to the document it was searched in: a navigation leaves it behind.
+    @Published private(set) var missed: (query: String, document: UUID)?
     /// Total matches on the page, 0 when there are none (or nothing typed).
-    @Published private(set) var count = 0
+    @Published package private(set) var count = 0
     /// Which match is showing, 1-based. 0 means "none" — nothing typed, or no match.
-    @Published private(set) var index = 0
+    @Published package private(set) var index = 0
 
     /// Typing "banana" starts six searches, and each one awaits WebKit twice. They can
     /// finish in any order, so without this the count on screen is whichever search
@@ -39,20 +44,11 @@ import WebKit
     /// takes a ticket, and a run whose ticket has been superseded writes nothing.
     private var generation = 0
 
-    #if DEBUG
-    // A scoped fixture can hold a real native result before the session consumes it.
-    // The default path still calls Tab.find directly.
-    var nativeSearchBoundary: (@MainActor (Tab, String, Bool) async -> Bool)?
-    #endif
-
     // MARK: Sessions
 
     /// One session per window: two windows each searching for something different is the
     /// normal case, and a shared query would fight over the count.
-    static func session(for store: TabStore) -> Find { store.findSession }
-
-    /// The session of the window the keys are going to.
-    static var current: Find? { Windows.current.map(session(for:)) }
+    package static func session(for store: TabStore) -> Find { store.findSession }
 
     // MARK: Pure
 
@@ -148,7 +144,7 @@ import WebKit
 
     /// A fresh search: the query changed, so recount and land on the first match after the
     /// caret. Anything else is a step through what was already counted.
-    func run(_ text: String, in tab: Tab, forward: Bool = true, fresh: Bool = false) async {
+    package func run(_ text: String, in tab: Tab, forward: Bool = true, fresh: Bool = false) async {
         guard !Task.isCancelled else { return }
         generation += 1
         let ticket = generation
@@ -159,7 +155,14 @@ import WebKit
             clearHighlight(in: tab)
             return
         }
-        let web = tab.web, document = tab.readingDocumentGeneration
+        // Only a web page is searched: an Easel or a Vane page has no WKWebView, and asking
+        // `tab.web` for one would build a page nothing shows.
+        guard Self.searchable(tab), let web = tab.existingWeb else {
+            count = 0
+            index = 0
+            return
+        }
+        let document = tab.readingDocumentGeneration
         // Let a burst of typing supersede obsolete searches before entering WebKit.
         // Stepping remains immediate, with no debounce timer or retained page task.
         if fresh { await Task.yield() }
@@ -168,20 +171,16 @@ import WebKit
                 && tab.readingDocumentGeneration == document
         }
         guard current() else { return }
-        let hit: Bool
-        #if DEBUG
-        if let nativeSearchBoundary { hit = await nativeSearchBoundary(tab, text, forward) }
-        else { hit = await tab.find(text, forward: forward) }
-        #else
-        hit = await tab.find(text, forward: forward)
-        #endif
+        let hit = await tab.find(text, forward: forward)
         guard current() else { return }
         guard hit else {
             // WebKit found nothing, so whatever the counter said, there is nothing to be on.
             count = 0
             index = 0
+            missed = (text, document)
             return
         }
+        missed = nil
         let answer = await Self.measure(text, in: web)
         guard current() else { return }
         guard let measured = answer, measured.count > 0 else {
@@ -194,6 +193,11 @@ import WebKit
         }
         count = measured.count
         index = max(1, measured.index)
+    }
+
+    static func searchable(_ tab: Tab?) -> Bool {
+        guard let tab else { return false }
+        return tab.easelID == nil && tab.vanePage == nil
     }
 
     /// `[total, position]` off the page, or nil when the page cannot answer.
@@ -217,6 +221,7 @@ import WebKit
     /// clearing the selection alone leaves the active text-match marker painted.
     func clearHighlight(in tab: Tab?) {
         generation += 1
+        missed = nil
         count = 0
         index = 0
         guard let web = tab?.existingWeb else { return }
@@ -236,7 +241,7 @@ import WebKit
 
     /// ⌘G and ⇧⌘G, from the menu or the key. With the bar closed but a query remembered
     /// they bring it back rather than doing nothing, which is what every other browser does.
-    static func advance(forward: Bool) {
+    package static func advance(forward: Bool) {
         guard let store = Windows.current, let tab = store.active else { return }
         let session = session(for: store)
         // Like ⌘F, ⌘G goes back to find: stepping matches behind the Ask panel shows nothing.
@@ -254,50 +259,6 @@ import WebKit
     }
 
     // MARK: Offline check
-
-    static func check() -> [(String, Bool)] {
-        let script = measureScript("a\"b")
-        return [
-            ("nothing typed says nothing", label(index: 0, count: 0, query: "") == ""),
-            ("a match reads as n of m", label(index: 3, count: 12, query: "q") == "3 of 12"),
-            ("the first match reads as 1 of m", label(index: 1, count: 12, query: "q") == "1 of 12"),
-            ("a single match still says one of one", label(index: 1, count: 1, query: "q") == "1 of 1"),
-            ("no matches says so, in words", label(index: 0, count: 0, query: "q") == "No results"),
-            ("a match with no position yet reads as the first one",
-             label(index: 0, count: 4, query: "q") == "1 of 4"),
-            ("the spoken count names the query when nothing matched",
-             spoken(index: 0, count: 0, query: "zebra") == "No results for zebra"),
-            ("the spoken count is the same count",
-             spoken(index: 2, count: 9, query: "q") == "Match 2 of 9"),
-
-            ("next moves forward", step(index: 1, count: 3, forward: true) == 2),
-            ("previous moves back", step(index: 2, count: 3, forward: false) == 1),
-            ("next off the end wraps to the first", step(index: 3, count: 3, forward: true) == 1),
-            ("previous off the start wraps to the last",
-             step(index: 1, count: 3, forward: false) == 3),
-            ("with no matches there is nowhere to step",
-             step(index: 0, count: 0, forward: true) == 0 && step(index: 0, count: 0, forward: false) == 0),
-            ("stepping forward from nowhere lands on the first match",
-             step(index: 0, count: 5, forward: true) == 1),
-            ("stepping back from nowhere lands on the last",
-             step(index: 0, count: 5, forward: false) == 5),
-            ("one match wraps onto itself",
-             step(index: 1, count: 1, forward: true) == 1 && step(index: 1, count: 1, forward: false) == 1),
-
-            ("a plain query quotes as itself", quote("cat") == "\"cat\""),
-            ("a quote in the query is escaped", quote("a\"b") == "\"a\\\"b\""),
-            ("a backslash in the query is escaped", quote("a\\b") == "\"a\\\\b\""),
-            ("a newline in the query is escaped", quote("a\nb") == "\"a\\nb\""),
-            ("the measuring script cannot be broken out of",
-             !script.contains("(\"a\"b\")") && script.contains("\"a\\\"b\"")),
-            ("the measuring script skips markup nodes", script.contains("SCRIPT")),
-            ("the measuring script asks for the total and the position together",
-             script.contains("return [total, upTo]")),
-            ("…and reads the position off the page's own selection",
-             script.contains("window.getSelection()")
-                && script.contains("compareBoundaryPoints")),
-        ]
-    }
 }
 
 // MARK: - The bar
@@ -323,7 +284,7 @@ private struct FindBarMode: View {
     @ObservedObject var tab: Tab
     var body: some View {
         Group {
-            if session.asking { AskPanel(session: session, ask: session.ask, tab: tab).transition(.opacity) }
+            if session.asking { AIHooks.askPanel(session, session.ask, tab).transition(.opacity) }
             else { FindBarBody(session: session, tab: tab).transition(.opacity) }
         }
         .animation(Motion.reduced ? nil : Look.quick, value: session.asking)
@@ -335,6 +296,8 @@ private struct FindBarBody: View {
     @EnvironmentObject var store: TabStore
     @ObservedObject var session: Find
     @ObservedObject var tab: Tab
+    @AppStorage("appleAI", store: .vane) private var maxOn = false
+    @AppStorage("askOnPage", store: .vane) private var askOn = true
     @State private var text = ""
     /// Held back one frame, exactly like the command bar's: an NSTextField can only take
     /// first responder once it is in a window.
@@ -359,22 +322,27 @@ private struct FindBarBody: View {
             .frame(width: Look.findFieldWidth, height: Look.control)
             // "3 of 12". Fixed width so stepping through matches does not shuffle the
             // buttons beside it a pixel at a time.
-            Text(Find.label(index: session.index, count: session.count, query: text))
-                .font(Look.caption).monospacedDigit()
-                .foregroundStyle(miss ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                .frame(width: Look.findCountWidth, alignment: .trailing)
-                .accessibilityHidden(true)
-            Button { search(forward: false) } label: { Image(systemName: "chevron.up") }
-                .help("Previous Match (\(Keybindings.binding(for: .findPrevious).display))")
-                .accessibilityLabel("Previous Match")
-                .disabled(session.count == 0)
-            Button { search(forward: true) } label: { Image(systemName: "chevron.down") }
-                .help("Next Match (\(Keybindings.binding(for: .findNext).display))")
-                .accessibilityLabel("Next Match")
-                .disabled(session.count == 0)
-            // Arc's ⌘F → Ask: the query typed so far becomes the question.
-            Button { session.askDraft = text; session.asking = true } label: { Image(systemName: "sparkles") }
-                .help("Ask on Page").accessibilityLabel("Ask on Page")
+            if offersAsk {
+                // Arc's ⌘F → Ask: only once the page has no match for what was typed does
+                // the bar offer to ask about it instead. Same width as what it replaces.
+                AskPill(enabled: true) { askAboutQuery() }
+                    .frame(width: Look.findCountWidth + 2 * Look.control + 2 * Look.inset, alignment: .trailing)
+                    .transition(.opacity)
+            } else {
+                Text(Find.label(index: session.index, count: session.count, query: text))
+                    .font(Look.caption).monospacedDigit()
+                    .foregroundStyle(miss ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .frame(width: Look.findCountWidth, alignment: .trailing)
+                    .accessibilityHidden(true)
+                Button { search(forward: false) } label: { Image(systemName: "chevron.up") }
+                    .help("Previous Match (\(Keybindings.binding(for: .findPrevious).display))")
+                    .accessibilityLabel("Previous Match")
+                    .disabled(session.count == 0)
+                Button { search(forward: true) } label: { Image(systemName: "chevron.down") }
+                    .help("Next Match (\(Keybindings.binding(for: .findNext).display))")
+                    .accessibilityLabel("Next Match")
+                    .disabled(session.count == 0)
+            }
             Button { close() } label: { Image(systemName: "xmark") }
                 .help("Close Find Bar").accessibilityLabel("Close Find Bar")
         }
@@ -392,6 +360,7 @@ private struct FindBarBody: View {
             text = session.query
             ready = true
         }
+        .animation(Motion.reduced ? nil : Look.quick, value: offersAsk)
         // Live, like every other find bar: each keystroke searches from the top again.
         .onChange(of: text) { search(forward: true, fresh: true) }
         .onExitCommand { close() }
@@ -405,10 +374,24 @@ private struct FindBarBody: View {
     /// Red text is not an answer for anyone who cannot see it, but it is the fastest one
     /// for everybody else.
     private var miss: Bool { !text.isEmpty && session.count == 0 }
+    /// Ask on Page is a Max feature with its own switch; with either off, Find is only Find.
+    /// Only on a confirmed miss: WebKit found nothing for this query, or for a start of it (a
+    /// longer query cannot match where its prefix did not, so typing on keeps the pill steady).
+    private var offersAsk: Bool {
+        guard maxOn, askOn, miss, let missed = session.missed, !missed.query.isEmpty,
+              missed.document == tab.readingDocumentGeneration else { return false }
+        return text.hasPrefix(missed.query) && !text.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// The query typed so far becomes the question.
+    private func askAboutQuery() {
+        session.askDraft = text
+        session.asking = true
+    }
 
     private func key(_ k: CommandField.Key) -> Bool {
         switch k {
-        case .enter:      search(forward: true)
+        case .enter:      if offersAsk { askAboutQuery() } else { search(forward: true) }
         case .shiftEnter: search(forward: false)
         case .escape:     close()
         // Typing is what changes the query; the arrows, Tab and ⌥⌘⌫ belong to the field.
@@ -447,13 +430,13 @@ extension TabStore {
     /// Library open at all. It means the Library's *own* field only when the keyboard is
     /// already in the panel and that section has a field: on Spaces there is nothing to type
     /// into, and sending ⌘F there would be a dead key.
-    func openFind() {
+    package func openFind() {
         if librarySwipeMonitor.intendsOpen(in: self),
            (!libraryOpen || !keyboardOnPage), Library.shared.section.searchable {
             Library.focusSearch()
             return
         }
-        guard active?.easelID == nil else { return }
+        guard Find.searchable(active) else { return }
         findOpen = true
         let session = Find.session(for: self)
         session.asking = false

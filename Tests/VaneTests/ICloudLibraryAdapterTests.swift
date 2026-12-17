@@ -2,6 +2,8 @@ import AppKit
 import XCTest
 import SQLite3
 @testable import vane
+@testable import VaneSync
+import VaneCore
 
 @MainActor final class ICloudLibraryAdapterTests: XCTestCase {
     private func fixture(_ name: String = UUID().uuidString) throws -> (URL, UserDefaults, ProfileManager, ICloudLibraryAdapter) {
@@ -11,7 +13,8 @@ import SQLite3
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vane-icloud-library-\(UUID())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
-        let defaults = UserDefaults(suiteName: "vane.library.\(UUID())")!
+        let suite = "vane.library.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { UserDefaults.dropScratchSuite(suite) }
         let manager = ProfileManager(directory: dir, sandboxed: true)
         return (dir, defaults, manager, ICloudLibraryAdapter(directory: dir, defaults: defaults, deviceID: name, profiles: manager))
     }
@@ -98,6 +101,30 @@ import SQLite3
         XCTAssertEqual(local.remoteTabs.first?.deviceID, "other")
     }
 
+    func testFavouriteSharedAcrossWindowsIsOneOpenTabRecord() async throws {
+        let (dir, _, manager, adapter) = try fixture()
+        let favourite = Session.Entry(id: UUID().uuidString, url: "https://favourite.example", title: "Favourite", kind: .favourite)
+        let bytes = try XCTUnwrap(Session.encode([[favourite, .init(id: UUID().uuidString, url: "https://one.example")],
+                                                  [favourite, .init(id: UUID().uuidString, url: "https://two.example")]]))
+        try bytes.write(to: ProfileManager.sessionURL(for: manager.profiles[0].id, in: dir))
+        let tabs = try await adapter.capture([.openTabs]).filter { $0.category == .openTabs }
+        XCTAssertEqual(tabs.count, 3)
+        XCTAssertEqual(Set(tabs.map(\.key)).count, tabs.count)
+    }
+
+    func testDeletingProfileWithItsSpacesInOneBatchDoesNotFail() async throws {
+        let (_, _, manager, adapter) = try fixture()
+        let profile = manager.create(name: "Remote deleted")
+        _ = manager.createSpace(name: "Its Space", in: profile.id)
+        let enabled: Set<ICloudCategory> = [.profiles, .spaces]
+        let deleted = try await adapter.capture(enabled).filter { $0.profileID == profile.id }
+        XCTAssertTrue(deleted.contains { $0.category == .spaces })
+        try await adapter.apply([], deleted: deleted, enabled: enabled)
+        XCTAssertFalse(manager.profiles.contains { $0.id == profile.id })
+        // Its Spaces arriving again later are skipped, not written for a profile that is gone.
+        try await adapter.apply([], deleted: deleted, enabled: enabled)
+    }
+
     func testCompletedDownloadMetadataOmitsLocalCapabilities() async throws {
         let (dir, _, manager, adapter) = try fixture("other")
         var record = Downloads.Record(name: "example.zip", destination: URL(fileURLWithPath: "/secret/path/example.zip"), source: URL(string: "https://example.com/file"), total: 30, received: 30, state: "done")
@@ -133,6 +160,59 @@ import SQLite3
         let updated = try XCTUnwrap(manager.spaces(for: pid).first)
         XCTAssertEqual(updated.name, "Local name")
         XCTAssertEqual(updated.colorHex, "#FF0000")
+    }
+
+    /// A legacy Space keeps its folders in defaults, not in spaces.json, so a synced lock
+    /// leaves the Space metadata unchanged. Library cards cache rows by `spacesRevision`;
+    /// the lock must still invalidate them, or a saved card keeps showing the folder's tabs.
+    func testRemoteLockOnLegacySpaceFolderInvalidatesSavedSpaceCards() async throws {
+        let (_, defaults, manager, adapter) = try fixture()
+        let pid = manager.profiles[0].id
+        let space = manager.createSpace(name: "Legacy", in: pid)
+        XCTAssertNil(manager.spaces(for: pid).first { $0.id == space.id }?.layout)
+        let folder = Folder(name: "Open")
+        let shape = Pins(entries: [.init(row: .folder(folder), parent: nil)])
+        defaults.set(try JSONEncoder().encode(shape), forKey: TabStore.shapeKey(.pinned, space: space.id, profileID: pid))
+        var folders = try await adapter.capture([.sidebarFolders])
+        XCTAssertEqual(folders.count, 1)
+        folders[0].fields["requiresAuthentication"] = try JSONEncoder().encode(true)
+        let revision = manager.spacesRevision
+        try await adapter.apply(folders, deleted: [], enabled: [.sidebarFolders])
+        let saved = try JSONDecoder().decode(Pins.self, from: XCTUnwrap(defaults.data(forKey: TabStore.shapeKey(.pinned, space: space.id, profileID: pid))))
+        XCTAssertEqual(saved.folder(folder.id)?.requiresAuthentication, true)
+        XCTAssertGreaterThan(manager.spacesRevision, revision, "a synced folder lock must invalidate cached Space cards")
+    }
+
+    func testLegacySpaceLayoutBuildsForRepeatedAndUnrestorableURLs() async throws {
+        let cases: [(pinned: [String], today: [String])] = [
+            (["https://example.com"], ["https://example.com"]),
+            (["https://example.com", "https://example.com"], []),
+            ([], ["https://example.com", "https://example.com"]),
+            ([], ["https://example.com", "file:///tmp/page.html"]),
+            // A leading file tab must not shift the rest of the pinned list out of line.
+            (["file:///tmp/page.html", "https://a.example", "https://b.example"], []),
+        ]
+        for (pinned, today) in cases {
+            let (_, defaults, manager, adapter) = try fixture()
+            let profile = manager.create(name: "Imported")
+            var space = manager.createSpace(name: "Work", in: profile.id)
+            space.pinnedTabURLs = pinned.map { URL(string: $0)! }
+            space.tabURLs = today.map { URL(string: $0)! }
+            space.layout = nil
+            XCTAssertTrue(manager.updateSpace(space))
+            // Older builds saved each section's order by URL, one row per tab.
+            for (kind, urls) in [(TabKind.pinned, pinned), (.today, today)] {
+                let shape = Pins(entries: urls.map { Pins.Entry(row: .tab($0), parent: nil) })
+                defaults.set(try JSONEncoder().encode(shape), forKey: TabStore.shapeKey(kind, space: space.id, profileID: profile.id))
+            }
+            do { _ = try await adapter.capture([.spaces, .pinnedTabs, .sidebarFolders]) }
+            catch { XCTFail("pinned \(pinned), today \(today): \(error.localizedDescription)") }
+            let saved = try XCTUnwrap(manager.spaces(for: profile.id).first { $0.id == space.id })
+            // Saving reconciles a layout against its URL lists, so lists that kept the file
+            // tab would put it back in the layout under a fresh identity.
+            XCTAssertTrue(saved.layout?.tabs.allSatisfy { TabAddress.restorable($0.savedURL) } == true,
+                          "pinned \(pinned), today \(today): \(String(describing: saved.layout?.tabs.map(\.savedURL)))")
+        }
     }
 
     func testIncomingPinIdentitySurvivesCaptureAndDisabledParentDeletion() async throws {

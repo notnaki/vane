@@ -3,7 +3,7 @@ import WebKit
 /// Only frame handles, random document tokens and dirty flags cross the bridge.
 /// Baselines stay in the document's isolated world and disappear with its process.
 @MainActor final class DraftProtection: NSObject, WKScriptMessageHandler {
-    static let world = WKContentWorld.world(name: "vane-drafts")
+    static let world = WKContentWorld.vane
     static let messageName = "vanedraft"
     private weak var web: WKWebView?
     private var frames: [String: WKFrameInfo] = [:]
@@ -153,22 +153,26 @@ import WebKit
       const originals = new Map();
       const observed = new Set();
       const pendingRoots = new Set();
-      let pendingFrame = null;
+      let pendingTimer = null;
       let last = null;
       let alive = true;
       const ignored = new Set(['hidden','submit','button','reset','image']);
-      function kind(e) {
+      function kind(e, edited) {
         if (e.tagName === 'TEXTAREA') return 'value';
         if (e.tagName === 'INPUT' && !ignored.has(e.type)) {
           if (e.type === 'checkbox' || e.type === 'radio') return 'checked';
           return 'value';
         }
-        if (e.isContentEditable && !e.parentElement?.isContentEditable) return 'html';
+        // isContentEditable computes style. Only an attribute or designMode can start an
+        // editing host, so plain added elements never pay for it. A host made editable by
+        // -webkit-user-modify alone is admitted by its first edit (beforeinput), instead.
+        if ((edited || e.hasAttribute('contenteditable') || document.designMode === 'on') &&
+            e.isContentEditable && !e.parentElement?.isContentEditable) return 'html';
         return null;
       }
       const value = (e, k) => k === 'html' ? e.innerHTML : k === 'checked' ? e.checked : e.value;
-      function remember(e) {
-        const k = kind(e);
+      function remember(e, edited) {
+        const k = kind(e, edited);
         if (!k || originals.has(e)) return;
         // Standard controls expose their initial state even after script-driven edits.
         const initial = k === 'html' ? e.innerHTML : k === 'checked' ? e.defaultChecked : e.defaultValue;
@@ -196,26 +200,31 @@ import WebKit
       }
       function markRich(event, beforeEdit) {
         for (const e of event.composedPath()) if (e instanceof Element) {
-          remember(e);
+          remember(e, true);
           const original = originals.get(e);
-          if (original?.kind === 'html' && !original.edited) {
-            // Editor frameworks hydrate saved content asynchronously. Freeze the
-            // markup at the first editing intent, before the browser changes it.
-            if (beforeEdit) original.initial = e.innerHTML;
-            original.edited = true;
-          }
+          if (!original || original.edited) continue;
+          // Editor frameworks hydrate saved content asynchronously. Freeze the
+          // markup at the first editing intent, before the browser changes it.
+          if (original.kind === 'html' && beforeEdit) original.initial = e.innerHTML;
+          original.edited = true;
         }
       }
       function before(event) {
         if (!alive) return;
         flushDiscovery(); markRich(event, true);
       }
-      function dirty() {
+      // Edits report a held state: an edited editor counts as dirty without re-serialising
+      // it every frame. Only check(), at navigation or close, compares its markup.
+      function dirty(full) {
         let result = false;
         for (const [e, original] of originals) {
-          if (original.kind === 'html' && !original.edited) {
-            if (!e.isConnected) originals.delete(e);
-            continue;
+          // A removed control keeps its whole detached tree alive. Keep it only for an
+          // edit that reached it as an event: a page's own writes into a control it
+          // then removed (SPA navigations swap whole bodies) are not the user's work.
+          if (!e.isConnected && !original.edited) { originals.delete(e); continue; }
+          if (original.kind === 'html') {
+            if (!original.edited) continue;
+            if (!full) { result = true; continue; }
           }
           if (value(e, original.kind) !== original.initial) result = true;
           else if (!e.isConnected) originals.delete(e);
@@ -235,14 +244,14 @@ import WebKit
         for (const record of records) {
           if (record.type === 'attributes') remember(record.target);
           // Keep only added subtrees; an existing parent can contain thousands of
-          // unrelated nodes. Retain detached additions too: script-edited controls
-          // removed before delivery still represent unsubmitted work.
+          // unrelated nodes. Detached additions are discovered too, and dirty()
+          // then keeps only those an edit event reached.
           for (const node of record.addedNodes) if (node.nodeType === Node.ELEMENT_NODE) pendingRoots.add(node);
         }
       }
       function flushDiscovery() {
-        if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);
-        pendingFrame = null;
+        if (pendingTimer !== null) clearTimeout(pendingTimer);
+        pendingTimer = null;
         collect(observer.takeRecords());
         for (const root of pendingRoots) {
           let covered = false;
@@ -272,8 +281,10 @@ import WebKit
       }
       const observer = new MutationObserver(records => {
         collect(records);
-        if (!alive || pendingFrame !== null) return;
-        pendingFrame = requestAnimationFrame(() => { pendingFrame = null; send(); });
+        if (!alive || pendingTimer !== null) return;
+        // A timer, not a frame: hidden pages get no frames, and pendingRoots would hold
+        // every added subtree (removed ones too) until the tab is shown again.
+        pendingTimer = setTimeout(() => { pendingTimer = null; send(); }, 50);
       });
       // Reset is explicit abandonment. A submit event alone does not establish
       // remote save success; completed navigation gets a fresh document/baseline.
@@ -290,8 +301,8 @@ import WebKit
       addEventListener('pagehide', () => {
         alive = false;
         observer.disconnect();
-        if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);
-        pendingFrame = null; pendingRoots.clear();
+        if (pendingTimer !== null) clearTimeout(pendingTimer);
+        pendingTimer = null; pendingRoots.clear();
         for (const root of observed) unlisten(root);
         observed.clear();
         webkit.messageHandlers.vanedraft.postMessage({token, gone:true});
@@ -305,8 +316,8 @@ import WebKit
         for (const [e, original] of originals) {
           if (original.kind === 'html' && !original.edited) original.initial = e.innerHTML;
         }
-        return {token, dirty:dirty(), children:window.length};
-      }};
+        return {token, dirty:dirty(true), children:window.length};
+      }, held:() => pendingRoots.size + originals.size};
       scan(document);
       send();
     })();

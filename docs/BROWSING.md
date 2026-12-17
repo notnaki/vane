@@ -23,13 +23,18 @@ screen, the sidebar button moves to the top-left corner.
 
 Move the pointer over the sidebar to reveal the address pill's pinned extensions,
 **Copy Link**, and **Site Controls**, and Today's **Clear** button. Hover a tab to see its
-close button.
+close button. Rest the pointer on it to preview how its page last looked; asleep tabs show
+their last picture and aren't woken. Turn this off in **Settings → General → Previews**.
 
 Double-click a tab, favourite, or split pane to rename it. <kbd>Return</kbd> saves,
 <kbd>Esc</kbd> cancels, and an empty name restores the page title.
 
 A pinned tab keeps its name as you browse inside it. Once it leaves its saved page, the
-row shows `/` before the title; choose **Back to Pinned URL** to go back.
+row shows `/` before the title; choose **Back to Pinned URL** to go back. A favourite
+that has left its saved page shows a small corner badge that does the same once the pointer
+rests on it; turn it off in
+**Settings → Appearance → Back to Pinned URL button on favourites**, and use the tile's
+right-click menu instead.
 
 ## The toolbar
 
@@ -99,7 +104,8 @@ windows it is kept in memory until Vane quits, shared by all private windows. Wh
 that site sees a Chrome user agent and Chrome's `navigator` details. Other sites keep the
 normal identity. Turning it on reloads the page. Streaming video (Netflix, Disney+) may
 stop working with it on. If you picked a user agent in **Develop → User Agent**, that
-choice applies everywhere and this switch is unavailable.
+choice applies everywhere and this switch is unavailable. See
+[Chrome features](CHROMIUM-GAPS.md#act-as-chrome) for what it does and doesn't do.
 
 It matches the exact host (`www.example.com` and `example.com` are separate). If a site
 sends other browsers to an "unsupported browser" page on another host, go back to the
@@ -157,7 +163,8 @@ name, profile, and appearance. Right-click the Space to edit its theme or choose
 **Switch Spaces** by swiping horizontally over the sidebar, clicking a footer button, or
 pressing <kbd>⌃1</kbd>–<kbd>⌃9</kbd> or <kbd>⌥⌘←</kbd>/<kbd>⌥⌘→</kbd>. Pull past the last
 Space until the ring fills to start a new one. To show dots instead of icons in the
-footer, turn off **Settings → General → Space icons in the footer**.
+footer, turn off **Settings → Appearance → Space icons in the footer**. To draw them larger
+or smaller, use **Space icon size** just below it.
 
 Click the Space card at the top of the sidebar to collapse its pinned tabs; double-click
 its name to rename it.
@@ -183,7 +190,7 @@ Right-click the Dock icon for **New Window**, **New Incognito Window**, **Show L
 Windows**, and **Close Little Vane Windows**.
 
 Window titles follow the active page (`Page title — Vane`), which helps password managers
-and window tools. Turn this off in **Settings → Advanced → Windows and Tabs → Show page
+and window tools. Turn this off in **Settings → General → Windows and Tabs → Show page
 titles in window titles**. Private windows always use generic titles.
 
 Windows on the same Space share its tabs but keep their own selection. If two windows show
@@ -225,7 +232,7 @@ as you type.
   filter. <kbd>⌘Y</kbd> opens History, filtered by profile and by Today, Yesterday,
   Last 7 days, or Last 30 days.
 
-Set the number of results, bar position, and animation in **Settings → Advanced → Command
+Set the number of results, bar position, and animation in **Settings → Appearance → Command
 Bar**. Search engines open from **Settings → Profiles → Search Settings…**.
 
 ## Settings pages in a tab
@@ -250,7 +257,9 @@ In Downloads, Archived Tabs, and Reading Queue, **Filter** narrows the list by p
 Its **⋯** menu has more filters and actions such as **Clear Downloads**.
 
 **Reopen Closed Tab** (<kbd>⇧⌘T</kbd>) brings back any of the last 32 closed tabs until
-you quit, with their Back/Forward history.
+you quit, with their Back/Forward history. For 10 seconds after a close, <kbd>⌘Z</kbd> does
+the same, as long as nothing else has something to undo (a text field, a rename, or a
+caret in the page).
 
 Downloads can be paused, resumed, or retried where the server allows. See
 [download reliability](DOWNLOAD-RELIABILITY.md).
@@ -268,7 +277,7 @@ upward for finer scrubbing. Minimise it to keep listening from a small player in
 sidebar.
 
 Leaving a tab with a playing video pops it out automatically. Muted videos, such as
-decorative background loops, are skipped. Turn this off in **Settings → Advanced → Media
+decorative background loops, are skipped. Turn this off in **Settings → General → Media
 and Notifications → Automatically enter Picture in Picture**.
 
 **Pause All Media** (**View** menu or command bar) pauses everything playing in every

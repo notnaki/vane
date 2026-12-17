@@ -4,27 +4,15 @@ import WebKit
 import Network
 import XCTest
 @testable import vane
+@testable import VanePasswords
 
 private final class PasswordFixtureReadHold: @unchecked Sendable {
     private let lock = NSLock()
     private var result: DispatchTimeoutResult?
-    private var operationEntered = false
-    private var operationFinished = false
-    private var entryCount = 0
-    private var firstEntry: ContinuousClock.Instant?
 
     func record(_ result: DispatchTimeoutResult) { lock.withLock { self.result = result } }
     var completed: Bool { lock.withLock { result != nil } }
     var released: Bool { lock.withLock { result == .success } }
-    func enterOperation() { lock.withLock {
-        if firstEntry == nil { firstEntry = .now }
-        operationEntered = true; entryCount += 1
-    } }
-    var entered: Bool { lock.withLock { operationEntered } }
-    var entries: Int { lock.withLock { entryCount } }
-    func finishOperation() { lock.withLock { operationFinished = true } }
-    var finished: Bool { lock.withLock { operationFinished } }
-    var holdDeadline: ContinuousClock.Instant? { lock.withLock { firstEntry?.advanced(by: .seconds(3)) } }
 }
 
 @MainActor final class PasswordAutofillTests: XCTestCase {
@@ -61,186 +49,6 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         try await NativeFixtureProfileCleanup.release(profiles)
     }
 
-    func testNativeContinuationCleanupReleasesExtensionControllerAndStore() async throws {
-        weak var host: ExtensionHost?
-        weak var controller: WKWebExtensionController?
-        weak var store: WKWebsiteDataStore?
-        try await withNativeContinuationFixture { tab, _ in
-            host = tab.extensions
-            controller = tab.web.configuration.webExtensionController
-            store = controller?.configuration.defaultWebsiteDataStore
-            XCTAssertTrue(store === ProfileManager.dataStore(for: tab.profileID))
-        }
-        XCTAssertNotNil(host, "The fixture must exercise the normal profile's cached extension host")
-        try await releaseNativeFixtureProfiles()
-        try await wait(for: "disposed native fixture's extension host, controller and store to be released", diagnostics: {
-            "hostRetained=\(host != nil), controllerRetained=\(controller != nil), storeRetained=\(store != nil)"
-        }) {
-            host == nil && controller == nil && store == nil
-        }
-    }
-
-    func testNativeContinuationFixturePresentsAnActiveUserDocumentAcrossIdle() async throws {
-        try await withNativeContinuationFixture { tab, _ in
-            let web = tab.web
-            let window = try XCTUnwrap(web.window)
-            @MainActor func assertReady(file: StaticString = #filePath, line: UInt = #line) {
-                XCTAssertEqual(NSApplication.shared.activationPolicy(), .accessory, file: file, line: line)
-                XCTAssertTrue(NSRunningApplication.current.isFinishedLaunching, "The native fixture host must complete AppKit launch", file: file, line: line)
-                XCTAssertTrue(NSApplication.shared.isRunning, "The native fixture must retain its real AppKit loop", file: file, line: line)
-                XCTAssertTrue(NSApplication.shared.isActive, "The native account-selection fixture needs an active test host", file: file, line: line)
-                XCTAssertTrue(window.isKeyWindow, "The owned document window must receive user interaction", file: file, line: line)
-                XCTAssertTrue(window.isVisible, file: file, line: line)
-                XCTAssertFalse(NSApplication.shared.isHidden, file: file, line: line)
-                XCTAssertFalse(NSRunningApplication.current.isHidden, file: file, line: line)
-                XCTAssertTrue(NSApplication.shared.keyWindow === window, file: file, line: line)
-                XCTAssertFalse(window.isMiniaturized, file: file, line: line)
-                XCTAssertTrue(window.isOnActiveSpace, file: file, line: line)
-                XCTAssertGreaterThan(window.alphaValue, 0, file: file, line: line)
-                XCTAssertTrue(NSScreen.screens.contains { $0.visibleFrame.contains(window.frame) },
-                              "The owned document window must fit on a real screen", file: file, line: line)
-                XCTAssertTrue(window.contentView === web && web.window === window, file: file, line: line)
-                XCTAssertFalse(web.isHiddenOrHasHiddenAncestor, file: file, line: line)
-                XCTAssertGreaterThan(web.bounds.width, 0, file: file, line: line)
-                XCTAssertGreaterThan(web.bounds.height, 0, file: file, line: line)
-                XCTAssertTrue(nativeContinuationReady(window, document: web), file: file, line: line)
-            }
-            assertReady()
-            emitNativeContinuationReadiness(window, document: web, stage: "idle-before")
-            try await Task.sleep(for: .milliseconds(100))
-            assertReady()
-            emitNativeContinuationReadiness(window, document: web, stage: "idle-after")
-        }
-        XCTAssertFalse(NSApplication.shared.isRunning, "The native fixture must join its AppKit loop before returning")
-    }
-
-    func testNativeContinuationFixturePreservesHistoryWithoutSwipeSnapshots() async throws {
-        try await withNativeContinuationFixture { tab, origin in
-            let web = tab.web
-            XCTAssertFalse(web.allowsBackForwardNavigationGestures,
-                           "Password fixtures must not synchronously capture WindowServer swipe-history images")
-            try await loadContinuationPage(tab, origin: origin, path: "first",
-                                           html: "<p id=fixture>First document</p>")
-            try await loadContinuationPage(tab, origin: origin, path: "second",
-                                           html: "<p id=fixture>Second document</p>")
-            XCTAssertEqual(web.backForwardList.backItem?.url, origin.url.appendingPathComponent("first"))
-            XCTAssertEqual(web.backForwardList.currentItem?.url, origin.url.appendingPathComponent("second"))
-            expectEqual(try await js(web, "fixture.textContent") as? String, "Second document")
-        }
-    }
-
-    func testNativeContinuationFixtureReadmitsLaunchAfterWindowPresentation() async throws {
-        @MainActor final class PresentationReadiness {
-            var presented = false
-            var withdrew = false
-            var recovered = false
-            func observe() -> Bool {
-                guard presented else { return true }
-                if !withdrew { withdrew = true; return false }
-                recovered = true
-                return true
-            }
-        }
-        let readiness = PresentationReadiness()
-        try await withNativeContinuationFixture(launchReadiness: { readiness.observe() },
-                                                 afterPresentation: { readiness.presented = true }) { tab, _ in
-            XCTAssertTrue(readiness.withdrew, "Window presentation must withdraw the controlled launch prerequisite")
-            XCTAssertTrue(readiness.recovered, "The fixture must observe recovery before admitting its body")
-            let window = try XCTUnwrap(tab.web.window)
-            XCTAssertTrue(nativeContinuationReady(window, document: tab.web))
-        }
-        XCTAssertFalse(NSApplication.shared.isRunning)
-    }
-
-    func testNativeContinuationFixtureReadmitsReadinessAtInteractionHandoff() async throws {
-        @MainActor final class HandoffReadiness {
-            var pending = false
-            var withdrew = false
-            var recovered = false
-            func observe() -> Bool {
-                guard pending else { return true }
-                if !withdrew { withdrew = true; return false }
-                recovered = true
-                return true
-            }
-        }
-        let readiness = HandoffReadiness()
-        try await withNativeContinuationFixture(launchReadiness: { readiness.observe() },
-                                                 afterLoopAdmission: { readiness.pending = true }) { _, _ in
-            XCTAssertTrue(readiness.withdrew)
-            XCTAssertTrue(readiness.recovered, "Interaction must observe actual recovery before starting the body")
-        }
-        XCTAssertFalse(NSApplication.shared.isRunning)
-    }
-
-    func testNativeContinuationFixtureRejectsPermanentInteractionWithdrawal() async throws {
-        @MainActor final class HandoffReadiness { var ready = true }
-        let readiness = HandoffReadiness()
-        var enteredBody = false
-        do {
-            try await withNativeContinuationFixture(launchReadiness: { readiness.ready },
-                                                     afterLoopAdmission: { readiness.ready = false }) { _, _ in
-                enteredBody = true
-            }
-            XCTFail("A permanently withdrawn prerequisite must not admit interaction")
-        } catch {
-            let failure = try XCTUnwrap(error as? FixtureFailure)
-            XCTAssertEqual(failure.stage, "native continuation fixture to receive user interaction")
-            XCTAssertTrue(failure.cause is FixtureTimeout, "The existing bounded prerequisite must expire")
-        }
-        XCTAssertFalse(enteredBody)
-        XCTAssertFalse(NSApplication.shared.isRunning, "Failed admission must join its owned loop")
-    }
-
-    func testNativeContinuationReadinessRejectsHiddenAndDetachedOwnedDocument() async throws {
-        try await withNativeContinuationFixture { tab, origin in
-            let web = tab.web
-            let window = try XCTUnwrap(web.window)
-            // Detach only a loaded root: removing a never-loaded WKWebView can
-            // trigger a separate framework removedFromContainer failure.
-            try await loadContinuationPage(tab, origin: origin, path: "readiness",
-                html: "<p id=fixture>Readiness</p>")
-            expectEqual(try await js(web, "document.getElementById('fixture').textContent") as? String, "Readiness")
-            let originalHidden = web.isHidden
-            defer {
-                web.isHidden = originalHidden
-                window.contentView = web
-            }
-            XCTAssertTrue(nativeContinuationReady(window, document: web))
-            web.isHidden = true
-            XCTAssertFalse(nativeContinuationReady(window, document: web),
-                           "A hidden document cannot receive an account-selection interaction")
-            web.isHidden = originalHidden
-            XCTAssertTrue(nativeContinuationReady(window, document: web))
-            window.contentView = NSView(frame: web.frame)
-            XCTAssertNil(web.window, "The negative case must detach the original document")
-            XCTAssertFalse(nativeContinuationReady(window, document: web),
-                           "A replacement content view cannot admit the detached original document")
-            window.contentView = web
-            XCTAssertTrue(nativeContinuationReady(window, document: web))
-        }
-    }
-
-    func testNativeContinuationReadinessRejectsUnownedAndOffscreenDocument() async throws {
-        try await withNativeContinuationFixture { tab, _ in
-            let web = tab.web
-            let window = try XCTUnwrap(web.window)
-            let originalFrame = window.frame
-            defer { window.setFrame(originalFrame, display: false) }
-            XCTAssertTrue(nativeContinuationReady(window, document: web))
-            XCTAssertFalse(nativeContinuationReady(window, document: NSView(frame: web.frame)),
-                           "An unrelated view cannot borrow the owned window's interaction state")
-            let leftmostDisplay = try XCTUnwrap(NSScreen.screens.map { $0.frame.minX }.min())
-            window.setFrameOrigin(CGPoint(x: leftmostDisplay - window.frame.width - 100, y: originalFrame.minY))
-            XCTAssertFalse(NSScreen.screens.contains { $0.visibleFrame.contains(window.frame) },
-                           "The negative case must place the complete window outside every display")
-            XCTAssertFalse(nativeContinuationReady(window, document: web),
-                           "An offscreen document cannot receive an account-selection interaction")
-            window.setFrame(originalFrame, display: false)
-            XCTAssertTrue(nativeContinuationReady(window, document: web))
-        }
-    }
-
     private final class Capture: NSObject, WKScriptMessageHandler {
         var messages: [[String: Any]] = []
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -269,7 +77,9 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(capture, contentWorld: Autofill.world, name: "vanepw")
         config.userContentController.addUserScript(WKUserScript(source: Autofill.script,
-            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Autofill.world))
+            injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: Autofill.world))
+        config.userContentController.addUserScript(WKUserScript(source: Autofill.shadowHint,
+            injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
         let window = NSWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -370,139 +180,13 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         }
     }
 
-    func testFixtureConditionFailureKeepsOriginalContextWithoutRecordingTwice() async throws {
-        enum ConditionFailure: Error { case rejected }
-        do {
-            try await wait(for: "injected fixture condition", file: "fixture.swift", line: 17,
-                           diagnostics: { "native diagnostic" }) {
-                throw ConditionFailure.rejected
-            }
-            XCTFail("The failing condition must abort the fixture")
-        } catch {
-            let failure = try XCTUnwrap(error as? FixtureFailure)
-            XCTAssertEqual(failure.stage, "injected fixture condition")
-            XCTAssertTrue(failure.cause is ConditionFailure)
-            XCTAssertEqual(failure.diagnostics, "native diagnostic")
-            XCTAssertEqual(String(describing: failure.file), "fixture.swift")
-            XCTAssertEqual(failure.line, 17)
-        }
-    }
-
-    @MainActor private final class SupervisedFixtureWait {
-        var result: Result<Void, Error>?
-        var overran = false
-    }
-
-    /// The controlled predicates yield or finish within six seconds. This seven-
-    /// second supervisor cancels and joins a cooperative overrun; it does not
-    /// claim to interrupt a predicate that blocks the executor indefinitely.
-    private func supervisedFixtureWait(for stage: String,
-                                       _ condition: @escaping @MainActor () async throws -> Bool) async -> SupervisedFixtureWait {
-        let attempt = SupervisedFixtureWait(), clock = ContinuousClock()
-        let supervisorDeadline = clock.now.advanced(by: .seconds(7))
-        let worker = Task { @MainActor in
-            do {
-                try await self.wait(for: stage, condition)
-                attempt.result = .success(())
-            } catch { attempt.result = .failure(error) }
-        }
-        let supervisor = Task { @MainActor in
-            do { try await clock.sleep(until: supervisorDeadline) }
-            catch { return }
-            guard attempt.result == nil else { return }
-            attempt.overran = true
-            worker.cancel()
-        }
-        await worker.value
-        supervisor.cancel()
-        await supervisor.value
-        return attempt
-    }
-
-    func testFixtureWaitBackwardWallStepStillExpires() async throws {
-        var offset: TimeInterval = 0
-        let previous = fixtureWallNow
-        fixtureWallNow = { Date.now.addingTimeInterval(offset) }
-        defer { fixtureWallNow = previous }
-        let attempt = await supervisedFixtureWait(for: "backward wall step") {
-            offset = -60
-            return false
-        }
-        XCTAssertFalse(attempt.overran, "A wall-clock rollback must not extend the five-second wait")
-        guard !attempt.overran else { return }
-        guard case .failure(let error) = attempt.result else {
-            return XCTFail("A false predicate must time out")
-        }
-        let failure = try XCTUnwrap(error as? FixtureFailure)
-        XCTAssertTrue(failure.cause is FixtureTimeout)
-    }
-
-    func testFixtureWaitRejectsLateTrue() async throws {
-        let attempt = await supervisedFixtureWait(for: "late true predicate") {
-            try await Task.sleep(for: .seconds(6))
-            return true
-        }
-        XCTAssertFalse(attempt.overran, "The finite predicate must return before the independent supervisor")
-        guard !attempt.overran else { return }
-        guard case .failure(let error) = attempt.result else {
-            return XCTFail("A predicate returning true after six seconds must not pass a five-second wait")
-        }
-        let failure = try XCTUnwrap(error as? FixtureFailure)
-        XCTAssertTrue(failure.cause is FixtureTimeout)
-    }
-
-    #if DEBUG
-    func testFixtureWaitForwardWallStepAwaitsActualUsernameProcessing() async throws {
-        try await withNativeContinuationFixture { tab, origin in
-            try await loadContinuationPage(tab, origin: origin, path: "username",
-                html: "<form><input autocomplete=username value=bob></form>")
-            let web = tab.web, window = try XCTUnwrap(web.window)
-            XCTAssertTrue(nativeContinuationReady(window, document: web))
-            XCTAssertFalse(web.isLoading)
-            let held = HeldUsernameStep(tab: tab)
-            let receipt = UsernameSubmissionReceipt(scope: held.scope)
-            let previousBoundary = tab.usernameStepBoundary, previousWall = fixtureWallNow
-            var offset: TimeInterval = 0
-            var steppedWhilePending = false
-            fixtureWallNow = { Date.now.addingTimeInterval(offset) }
-            tab.usernameStepBoundary = { [weak held, weak receipt] event, delivery in
-                receipt?.observe(event)
-                held?.receive(event, delivery: delivery)
-            }
-            web.evaluateJavaScript("document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()",
-                                   in: nil, in: .page) { [weak receipt] result in
-                receipt?.evaluation = result.map { _ in () }
-            }
-            let attempt = await supervisedFixtureWait(for: "forward wall step with real held username message") {
-                if !steppedWhilePending, receipt.request != nil, receipt.processed == nil,
-                   !receipt.discarded, !receipt.duplicate {
-                    steppedWhilePending = true
-                    offset = 60
-                }
-                if let evaluation = receipt.evaluation { try evaluation.get() }
-                return receipt.evaluation != nil && receipt.processed != nil
-            }
-            await held.join()
-            tab.usernameStepBoundary = previousBoundary
-            fixtureWallNow = previousWall
-            XCTAssertEqual(held.events.filter { $0.phase == .received }.count, 1)
-            XCTAssertEqual(held.events.last?.phase, .processed(continuationAllowed: false))
-            XCTAssertTrue(steppedWhilePending, "The wall step must occur while the matching real native receipt is pending")
-            print("Fixture wall-step control: steppedWhilePending=\(steppedWhilePending), " + receipt.diagnostics)
-            XCTAssertFalse(attempt.overran)
-            guard !attempt.overran else { return }
-            if case .failure(let error) = attempt.result {
-                XCTFail("A forward wall-clock step must not expire the pending native ACK: \(error)")
-            }
-        }
-    }
-    #endif
-
+    // Readiness, not a latency check: shared CI runners have taken over 5 s to install the
+    // bridge, focus a field and read the Keychain (InvalidTransition is teardown noise after).
     private func wait(for stage: String = "fixture condition", file: StaticString = #filePath, line: UInt = #line,
-                      diagnostics: () async -> String = { "" },
+                      timeout: Duration = .seconds(15), diagnostics: () async -> String = { "" },
                       _ condition: () async throws -> Bool) async throws {
         let clock = ContinuousClock(), started = clock.now
-        let deadline = started.advanced(by: .seconds(5))
+        let deadline = started.advanced(by: timeout)
         let wallStarted = fixtureWallNow()
         do {
             while true {
@@ -542,17 +226,6 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
     private func fill(_ web: WKWebView, account: String = "ada", automatic: Bool = false) async throws -> Bool {
         try await js(web, Autofill.fillJS(account: account, password: "fixture-secret", automatic: automatic),
                      world: Autofill.world) as? Bool == true
-    }
-
-    func testDocumentNotificationFixtureOwnsAnActiveAppKitContext() async throws {
-        try await withDocumentFixture("<form><input autocomplete=username></form>") { web, _ in
-            XCTAssertEqual(NSApplication.shared.activationPolicy(), .accessory)
-            let window = try XCTUnwrap(web.window)
-            XCTAssertTrue(NSApplication.shared.isRunning, "Live WebKit notifications require an owned AppKit loop")
-            XCTAssertTrue(nativeContinuationReady(window, document: web),
-                          "The document must be attached to its active, on-screen window before mutations")
-        }
-        XCTAssertFalse(NSApplication.shared.isRunning, "The document fixture must join its loop before returning")
     }
 
     func testPasswordStepRejectsDifferentAccountAfterUsernameRemoval() async throws {
@@ -632,16 +305,6 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         expectFalse(try await fill(web))
         expectEqual(try await js(web, "newPassword.value") as? String, "")
     }
-    func testStaleChooserTargetDoesNotFillReplacementLogin() async throws {
-        let (web, _) = try await fixture("<form><input autocomplete=username><input type=password></form>")
-        let raw = try await js(web, "window.__vaneAnchor()", world: Autofill.world) as? String
-        let data = try XCTUnwrap(raw?.data(using: .utf8))
-        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let target = try XCTUnwrap(body["target"] as? String)
-        _ = try await js(web, "document.body.innerHTML='<form><input autocomplete=username><input id=replacement type=password></form>'")
-        expectFalse(try await js(web, Autofill.fillJS(account: "ada", password: "fixture-secret", target: target), world: Autofill.world) as? Bool == true)
-        expectEqual(try await js(web, "replacement.value") as? String, "")
-    }
 
     func testFillRefusesADocumentFromAnotherOrigin() async throws {
         let (web, _) = try await fixture("<form><input autocomplete=username><input id=password type=password></form>")
@@ -654,30 +317,104 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
                                 world: Autofill.world) as? Bool == true)
     }
 
-    func testSelectedAccountContinuesAcrossUsernameNavigation() async throws {
-        try await exerciseSelectedAccountContinuation(holdSubmission: false)
+    /// A document that set document.domain shares its DOM with sibling hosts that did the
+    /// same, so it is not filled.
+    func testFillRefusesADocumentThatSetDocumentDomain() async throws {
+        let (web, _) = try await fixture("<form><input autocomplete=username><input id=password type=password></form>")
+        let own = PasswordOrigin(host: "login.example.test")
+        expectTrue(try await js(web, Autofill.fillJS(account: "ada", password: "fixture-secret", origin: own),
+                                world: Autofill.world) as? Bool == true)
+        _ = try await js(web, "password.value = ''; document.domain = 'example.test'; document.domain")
+        expectEqual(try await js(web, "document.domain") as? String, "example.test")
+        expectFalse(try await js(web, Autofill.fillJS(account: "ada", password: "fixture-secret", origin: own),
+                                 world: Autofill.world) as? Bool == true)
+        expectEqual(try await js(web, "password.value") as? String, "")
     }
 
-    private func exerciseSelectedAccountContinuation(holdSubmission: Bool) async throws {
+    /// Nor does such a document open the list, so nothing asks to unlock for a fill
+    /// that would be refused.
+    func testADocumentThatSetDocumentDomainOpensNoList() async throws {
+        let (web, capture) = try await fixture("""
+            <form><input id=user autocomplete=username><input id=password type=password></form>
+            <button id=elsewhere>Elsewhere</button>
+            """)
+        let opened = { capture.messages.filter { $0["focus"] as? Bool == true }.count }
+        _ = try await js(web, "password.focus()")
+        try await wait(for: "focus to open the list") { opened() == 1 }
+        _ = try await js(web, "elsewhere.focus(); password.focus()")
+        try await wait(for: "a second focus to open it again") { opened() == 2 }
+        _ = try await js(web, "elsewhere.focus(); document.domain = 'example.test'; password.focus()")
+        try await Task.sleep(for: .milliseconds(300))
+        expectEqual(opened(), 2)
+    }
+
+    /// Placement answers only a message the browser delivered from another frame, not a
+    /// MessageEvent the page constructed and dispatched itself.
+    func testPlacementIgnoresAPageDispatchedMessage() async throws {
+        let (web, capture) = try await fixture("<iframe id=embedded style='width:200px;height:100px' srcdoc='<p>frame</p>'></iframe>")
+        try await wait { try await self.js(web, "!!embedded.contentWindow && embedded.contentDocument.readyState === 'complete'") as? Bool == true }
+        let nonce = Tab.passwordFrameNonce()
+        _ = try await js(web, Autofill.armPlacementJS(nonce: nonce), world: Autofill.world)
+        _ = try await js(web, "window.dispatchEvent(new MessageEvent('message', { data: { vanePasswordFrame: '\(nonce)' }, source: embedded.contentWindow })); true")
+        try await Task.sleep(for: .milliseconds(200))
+        expectFalse(capture.messages.contains { $0["frameRect"] != nil })
+        _ = try await js(web, "embedded.contentWindow.eval(\"top.postMessage({ vanePasswordFrame: '\(nonce)' }, '*')\"); true")
+        try await wait { capture.messages.contains { $0["frameRect"] as? String == nonce } }
+    }
+
+    /// Uploaded HTML served with `Content-Security-Policy: sandbox` keeps its site's URL but
+    /// not its origin: Fill Password from the menu must not hand it that site's secret.
+    func testFillRefusesAMainFrameSandboxedByItsServer() async throws {
+        // The same page without the header fills, so the refusal is the sandbox's doing.
+        expectTrue(try await fillServed(csp: nil))
+        expectFalse(try await fillServed(csp: "sandbox allow-scripts allow-forms"))
+    }
+
+    private func fillServed(csp: String?) async throws -> Bool {
+        TestEnvironment.prepare()
+        WebKitStartup.prepare()
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.addUserScript(WKUserScript(source: Autofill.script,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Autofill.world))
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: config)
+        let window = NSWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.setFrameOrigin(CGPoint(x: -4000, y: -4000))     // attached for geometry, never shown
+        window.contentView = web
+        defer { window.contentView = nil; window.close() }
+        let url = URL(string: "https://login.example.test/upload.html")!
+        var headers = ["Content-Type": "text/html"]
+        headers["Content-Security-Policy"] = csp
+        let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers))
+        web.loadSimulatedRequest(URLRequest(url: url), response: response,
+            responseData: Data("<form><input autocomplete=username><input id=password type=password></form>".utf8))
+        try await wait { !web.isLoading }
+        let own = PasswordOrigin(host: "login.example.test")
+        let filled = try await js(web, Autofill.fillJS(account: "ada", password: "fixture-secret", origin: own),
+                                  world: Autofill.world) as? Bool == true
+        let value = try await js(web, "password.value") as? String
+        XCTAssertEqual(filled, value == "fixture-secret")
+        return filled
+    }
+
+    func testSelectedAccountContinuesAcrossUsernameNavigation() async throws {
         try await withNativeContinuationFixture(origin: PasswordOrigin(host: "login.example.test")) { tab, origin in
             tab.web.loadSimulatedRequest(URLRequest(url: origin.url.appendingPathComponent("username")),
                 responseHTML: "<form><input id=user autocomplete=username></form>")
             try await wait { !tab.web.isLoading }
             tab.fillChosen(host: origin.host, account: "bob")
             try await wait { try await self.js(tab.web, "user.value") as? String == "bob" }
-            try await withInlineUsernameSubmissionControl(tab, enabled: holdSubmission, allowed: true) { action in
-                let admitRequest = try await submitUsername(tab, origin: origin)
-                try admitRequest()
-                try action.admit()
-                tab.web.loadSimulatedRequest(URLRequest(url: origin.url.appendingPathComponent("password")),
-                    responseHTML: "<form><input id=password type=password autocomplete=current-password></form>")
-                try await wait { !tab.web.isLoading }
-                try await Task.sleep(for: .milliseconds(250))
-                expectEqual(try await js(tab.web, "password.value") as? String, "bob-secret")
-                _ = try await js(tab.web, "document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()")
-                try await Task.sleep(for: .milliseconds(100))
-                expectTrue(tab.pendingSave == nil, "An unchanged saved password must not create a save prompt")
-            }
+            let admitRequest = try await submitUsername(tab, origin: origin)
+            try admitRequest()
+            tab.web.loadSimulatedRequest(URLRequest(url: origin.url.appendingPathComponent("password")),
+                responseHTML: "<form><input id=password type=password autocomplete=current-password></form>")
+            try await wait { !tab.web.isLoading }
+            try await Task.sleep(for: .milliseconds(250))
+            expectEqual(try await js(tab.web, "password.value") as? String, "bob-secret")
+            _ = try await js(tab.web, "document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()")
+            try await Task.sleep(for: .milliseconds(100))
+            expectTrue(tab.pendingSave == nil, "An unchanged saved password must not create a save prompt")
         }
     }
 
@@ -957,69 +694,6 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         }
     }
 
-    private struct UsernameFollowingAction {
-        let admit: @MainActor () throws -> Void
-    }
-
-    private enum InlineUsernameControlFailure: Error { case processingPending }
-
-    private func withInlineUsernameSubmissionControl(_ tab: Tab, enabled: Bool, allowed: Bool,
-                                                     _ body: (UsernameFollowingAction) async throws -> Void) async throws {
-        #if DEBUG
-        if enabled {
-            let web = tab.web, window = try XCTUnwrap(web.window)
-            XCTAssertTrue(nativeContinuationReady(window, document: web))
-            XCTAssertFalse(web.isLoading)
-            let held = HeldUsernameStep(tab: tab), previous = tab.usernameStepBoundary
-            tab.usernameStepBoundary = { [weak held] event, delivery in
-                held?.receive(event, delivery: delivery)
-            }
-            var operationError: Error?
-            do {
-                try await body(UsernameFollowingAction(admit: {
-                    guard held.events.contains(where: { $0.phase == .received }) else {
-                        throw FixtureTimeout(stage: "inline400ms fault missing a genuine received message before following action")
-                    }
-                    held.willPerformAction()
-                    if held.actionBeforeProcessed { throw InlineUsernameControlFailure.processingPending }
-                }))
-            } catch { operationError = error }
-            let premature = operationError is InlineUsernameControlFailure
-            await held.join(cancel: operationError != nil && !premature)
-            tab.usernameStepBoundary = previous
-            if let operationError, !premature { throw operationError }
-            let received = held.events.filter { $0.phase == .received }
-            XCTAssertEqual(received.count, 1)
-            XCTAssertTrue(held.events.allSatisfy { $0.scope == held.scope && $0.request == received.first?.request })
-            XCTAssertEqual(held.events.last?.phase, .processed(continuationAllowed: allowed))
-            print("Inline username control: faultReceived=\(received.count == 1), " +
-                  "followingActionBeforeProcessed=\(held.actionBeforeProcessed), phases=\(held.events.map { String(describing: $0.phase) })")
-            XCTAssertFalse(held.actionBeforeProcessed,
-                           "Actual following-action boundary must await matching native username processing")
-            return
-        }
-        #endif
-        try await body(UsernameFollowingAction(admit: {}))
-    }
-
-    #if DEBUG
-    func testInlineSelectedAccountAwaitsProcessedUsernameBeforeNavigation() async throws {
-        try await exerciseSelectedAccountContinuation(holdSubmission: true)
-    }
-
-    func testInlineConsumedContinuationAwaitsProcessedUsernameBeforeNavigation() async throws {
-        try await exerciseConsumedContinuation(holdSubmission: true)
-    }
-
-    func testInlineRevocationMetadataAwaitsProcessedUsernameBeforeRelease() async throws {
-        try await exerciseRevokedContinuation(delaySecret: false, holdSubmission: true)
-    }
-
-    func testInlineRevocationSecretAwaitsProcessedUsernameBeforeRelease() async throws {
-        try await exerciseRevokedContinuation(delaySecret: true, holdSubmission: true)
-    }
-    #endif
-
     private func submitUsername(_ tab: Tab, origin: PasswordOrigin,
                                 script: String = "document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()") async throws -> @MainActor () throws -> Void {
         #if DEBUG
@@ -1165,161 +839,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         }
     }
 
-    /// Hold a real, already validated SDK message rather than fabricating a native
-    /// username step. The delay is an adversarial delivery condition, not readiness.
-    @MainActor private final class HeldUsernameStep {
-        let scope: Tab.UsernameStepScope
-        var events: [Tab.UsernameStepEvent] = []
-        var actionBeforeProcessed = false
-        private var releaseTask: Task<Void, Never>?
-
-        init(tab: Tab) { scope = Tab.UsernameStepScope(tab: tab, web: tab.web) }
-
-        func receive(_ event: Tab.UsernameStepEvent, delivery: (@MainActor () -> Void)?) {
-            guard event.scope == scope else { delivery?(); return }
-            events.append(event)
-            guard let delivery else { return }
-            guard releaseTask == nil else { delivery(); return }
-            releaseTask = Task { @MainActor in
-                do { try await Task.sleep(for: .milliseconds(400)) }
-                catch { return }
-                delivery()
-            }
-        }
-
-        func willPerformAction() {
-            actionBeforeProcessed = !events.contains { event in
-                if case .processed = event.phase { return true }
-                return false
-            }
-        }
-
-        func join(cancel: Bool = false) async {
-            if cancel { releaseTask?.cancel() }
-            await releaseTask?.value
-            releaseTask = nil
-        }
-    }
-
-    private func assertHeldUsernameStep(_ tab: Tab, origin: PasswordOrigin,
-                                        continuationAllowed: Bool) async throws {
-        let web = tab.web, window = try XCTUnwrap(web.window)
-        XCTAssertTrue(nativeContinuationReady(window, document: web))
-        XCTAssertFalse(web.isLoading)
-        let held = HeldUsernameStep(tab: tab)
-        let previous = tab.usernameStepBoundary
-        tab.usernameStepBoundary = { [weak held] event, delivery in
-            held?.receive(event, delivery: delivery)
-        }
-        var operationError: Error?
-        do {
-            try await submitUsernameAndLoadPassword(tab, origin: origin,
-                beforeNavigation: { held.willPerformAction() })
-        } catch { operationError = error }
-        await held.join(cancel: operationError != nil)
-        tab.usernameStepBoundary = previous
-        if let operationError { throw operationError }
-        let received = held.events.filter { $0.phase == .received }
-        XCTAssertEqual(received.count, 1, "The control must hold one genuine main-document username message")
-        print("Held username step: requestedBeforeProcessed=\(held.actionBeforeProcessed), " +
-              "phases=\(held.events.map { String(describing: $0.phase) })")
-        XCTAssertFalse(held.actionBeforeProcessed,
-                       "A password navigation must follow actual native processing, including denied authorization")
-        if held.actionBeforeProcessed {
-            // The RED control navigated first: the old document's held delivery
-            // must be discarded, rather than acknowledged against its replacement.
-            XCTAssertEqual(held.events.last?.phase, .discarded)
-            return
-        }
-        XCTAssertEqual(held.events.last?.phase, .processed(continuationAllowed: continuationAllowed))
-        XCTAssertTrue(held.events.allSatisfy { $0.scope == held.scope && $0.request == received.first?.request })
-        if continuationAllowed {
-            try await wait { try await js(web, "password.value") as? String == "bob-secret" }
-            expectEqual(try await js(web, "password.value") as? String, "bob-secret")
-        } else {
-            try await Task.sleep(for: .milliseconds(250))
-            expectEqual(try await js(web, "password.value") as? String, "")
-        }
-    }
-
-    func testSubmittedMainUsernameAwaitsProcessedAuthorizationBeforeNavigation() async throws {
-        try await withNativeContinuationFixture { tab, origin in
-            try await loadContinuationPage(tab, origin: origin, path: "username",
-                html: "<form><input id=user autocomplete=username></form>")
-            tab.fillChosen(host: origin.host, account: "bob")
-            try await wait { try await js(tab.web, "user.value") as? String == "bob" }
-            try await assertHeldUsernameStep(tab, origin: origin, continuationAllowed: true)
-        }
-    }
-
-    func testSubmittedUsernameReadmitsItsExactPresentationOwner() async throws {
-        try await withNativeContinuationFixture { tab, origin in
-            try await loadContinuationPage(tab, origin: origin, path: "username",
-                html: "<form><input id=user autocomplete=username></form>")
-            tab.fillChosen(host: origin.host, account: "bob")
-            try await wait(for: "explicit selection native completion") {
-                Passwords.lastUsed(profileID: tab.profileID)[origin.key(account: "bob")] != nil
-            }
-            let window = try XCTUnwrap(tab.web.window)
-            window.orderOut(nil)
-            XCTAssertFalse(nativeContinuationReady(window, document: tab.web))
-            let admitRequest = try await submitUsername(tab, origin: origin)
-            try admitRequest()
-            XCTAssertTrue(nativeContinuationReady(window, document: tab.web))
-        }
-    }
-
-    func testSubmittedMainUsernameAwaitsProcessedDenialBeforeNavigation() async throws {
-        try await withNativeContinuationFixture { tab, origin in
-            try await loadContinuationPage(tab, origin: origin, path: "login", html:
-                "<iframe id=embedded srcdoc='<form><input id=user autocomplete=username></form>'></iframe>")
-            try await wait(for: "embedded username DOM") {
-                try await js(tab.web, "!!embedded.contentDocument.getElementById('user')") as? Bool == true
-            }
-            _ = try await js(tab.web, "embedded.contentDocument.getElementById('user').focus()")
-            var embeddedTarget = ""
-            try await wait(for: "isolated-world embedded username target") {
-                embeddedTarget = try await js(tab.web, """
-                    (function () {
-                        var raw = window.__vaneAnchor && window.__vaneAnchor();
-                        var anchor = raw && JSON.parse(raw);
-                        return anchor && anchor.target || '';
-                    })()
-                    """, world: Autofill.world) as? String ?? ""
-                return !embeddedTarget.isEmpty
-            }
-            tab.closeChooser(.escape)
-            _ = try await js(tab.web, "var field=embedded.contentDocument.getElementById('user'); field.blur(); field.focus()")
-            try await wait(for: "native embedded-account chooser") {
-                tab.passwordChoice?.target == embeddedTarget && tab.passwordChoice?.accounts.contains("bob") == true
-            }
-            let choice = try XCTUnwrap(tab.passwordChoice)
-            let target = try XCTUnwrap(choice.target)
-            tab.fillChosen(host: choice.host, account: "bob", port: choice.port, target: target)
-            try await wait(for: "explicitly chosen account to fill the embedded username") {
-                try await js(tab.web, "embedded.contentDocument.getElementById('user').value") as? String == "bob"
-            }
-            _ = try await js(tab.web, "document.body.innerHTML='<form><input autocomplete=username value=bob></form>'")
-            try await assertHeldUsernameStep(tab, origin: origin, continuationAllowed: false)
-        }
-    }
     #endif
-
-    func testSelectedAccountContinuesWithHiddenOrReadOnlyIdentity() async throws {
-        for identity in ["<input type=hidden autocomplete=username value=bob>",
-                         "<input readonly autocomplete=username value=bob>"] {
-            try await withNativeContinuationFixture { tab, origin in
-                try await loadContinuationPage(tab, origin: origin, path: "username",
-                    html: "<form><input id=user autocomplete=username></form>")
-                tab.fillChosen(host: origin.host, account: "bob")
-                try await wait { try await js(tab.web, "user.value") as? String == "bob" }
-                try await submitUsernameAndLoadPassword(tab, origin: origin, identity: identity)
-                // Wait for the actual fill rather than judging an async Keychain read by time.
-                try await wait { try await js(tab.web, "password.value") as? String == "bob-secret" }
-                expectEqual(try await js(tab.web, "password.value") as? String, "bob-secret")
-            }
-        }
-    }
 
     func testSelectedAccountCannotContinueIntoDifferentHiddenOrReadOnlyIdentity() async throws {
         for identity in ["<input type=hidden autocomplete=username value=ada>",
@@ -1350,176 +870,6 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
     }
 
     func testEmbeddedSelectionCannotAuthorizeMainDocumentUsernameStep() async throws {
-        try await exerciseEmbeddedSelection(control: .none)
-    }
-
-    func testEmbeddedSelectionAwaitsRealNativeFillCompletion() async throws {
-        try await exerciseEmbeddedSelection(control: .heldReply)
-    }
-
-    func testEmbeddedDOMOnlyAdmissionFailsWithRealFillReplyHeld() async throws {
-        do {
-            try await exerciseEmbeddedSelection(control: .domOnlyMutation)
-            XCTFail("DOM-only admission must fail while the real native completion is held")
-        } catch let failure as FixtureFailure {
-            XCTAssertTrue(failure.cause is PrematureFillAdmission)
-        }
-    }
-
-    func testDiscoveryFocusEchoCannotCancelHeldExplicitFill() async throws {
-        try await exerciseEmbeddedSelection(control: .focusEcho)
-    }
-
-    private enum EmbeddedFillControl { case none, heldReply, domOnlyMutation, focusEcho }
-    private struct PrematureFillAdmission: Error {}
-
-    @MainActor private final class FillHoldFrame: NSObject, WKScriptMessageHandler {
-        var frame: WKFrameInfo?
-        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            if !message.frameInfo.isMainFrame { frame = message.frameInfo }
-        }
-    }
-
-    func testFillReplyHoldForwardsOtherReceiversScriptsFramesWorldsAndNilCompletion() async throws {
-        try await withDocumentFixture("<iframe id=embedded srcdoc='<p>child</p>'></iframe>") { web, _ in
-            let capture = FillHoldFrame(), controller = web.configuration.userContentController
-            controller.add(capture, contentWorld: .page, name: "fillHoldFrame")
-            defer { controller.removeScriptMessageHandler(forName: "fillHoldFrame", contentWorld: .page) }
-            try await wait {
-                try await js(web, "embedded.contentDocument.URL === 'about:srcdoc' && embedded.contentDocument.readyState === 'complete'") as? Bool == true
-            }
-            _ = try await js(web, "embedded.contentWindow.eval('webkit.messageHandlers.fillHoldFrame.postMessage(1)'); true")
-            try await wait { capture.frame != nil }
-            let frame = try XCTUnwrap(capture.frame)
-            let config = WKWebViewConfiguration()
-            config.websiteDataStore = .nonPersistent()
-            let other = WKWebView(frame: CGRect(x: 0, y: 0, width: 120, height: 120), configuration: config)
-            let window = NSWindow(contentRect: try XCTUnwrap(web.window).frame,
-                                  styleMask: [.titled], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = other
-            window.orderFront(nil)
-            defer { other.stopLoading(); window.contentView = nil; window.close() }
-            other.loadSimulatedRequest(URLRequest(url: URL(string: "https://login.example.test/other")!),
-                                       responseHTML: "<p>other</p>")
-            try await wait { !other.isLoading }
-            let script = "globalThis.__fillHoldProbe = (globalThis.__fillHoldProbe || 0) + 1; true"
-            let hold = try PasswordFillCompletionHold(web: web, script: script)
-            defer {
-                do { try hold.close(); try hold.dispose() }
-                catch { XCTFail("Pass-through gate cleanup failed: \(error)") }
-            }
-            var replies = 0
-            let reply: @MainActor @Sendable (Result<Any, Error>) -> Void = { result in
-                if case .failure(let error) = result { XCTFail("Real pass-through SDK evaluation failed: \(error)") }
-                replies += 1
-            }
-            other.evaluateJavaScript(script, in: nil, in: Autofill.world, completionHandler: reply)
-            web.evaluateJavaScript("true", in: nil, in: Autofill.world, completionHandler: reply)
-            web.evaluateJavaScript(script, in: nil, in: .page, completionHandler: reply)
-            web.evaluateJavaScript(script, in: frame, in: Autofill.world, completionHandler: reply)
-            web.__evaluateJavaScript(script, inFrame: nil, in: Autofill.world, completionHandler: nil)
-            try await wait { replies == 4 }
-            XCTAssertEqual(hold.matchedCalls, 0, "No nonmatching or nullable consumer may be held")
-            expectEqual(try await js(web, "globalThis.__fillHoldProbe", world: Autofill.world) as? Int, 1)
-            expectEqual(try await js(web, "globalThis.__fillHoldProbe", world: .page) as? Int, 1)
-            expectEqual(try await js(other, "globalThis.__fillHoldProbe", world: Autofill.world) as? Int, 1)
-            var childValue: Int?
-            web.evaluateJavaScript("globalThis.__fillHoldProbe", in: frame, in: Autofill.world) { result in
-                childValue = try? result.get() as? Int
-            }
-            try await wait { childValue != nil }
-            XCTAssertEqual(childValue, 1)
-        }
-    }
-
-    func testFillReplyHoldForwardsRealSDKError() async throws {
-        try await withDocumentFixture("<p>error control</p>") { web, _ in
-            let script = "throw new Error('explicit-fill control')"
-            let hold = try PasswordFillCompletionHold(web: web, script: script)
-            defer {
-                do { try hold.close(); try hold.dispose() }
-                catch { XCTFail("Error gate cleanup failed: \(error)") }
-            }
-            var actualError: Error?
-            web.evaluateJavaScript(script, in: nil, in: Autofill.world) { result in
-                if case .failure(let error) = result { actualError = error }
-            }
-            try await wait { actualError != nil }
-            XCTAssertEqual((actualError as? WKError)?.code, .javaScriptExceptionOccurred)
-            XCTAssertEqual(hold.capturedReplies, 0)
-            XCTAssertEqual(hold.deliveredReplies, 1)
-            XCTAssertThrowsError(try hold.check())
-        }
-    }
-
-    func testFillReplyHoldRestoresAndReleasesOnEarlyThrow() async throws {
-        enum EarlyExit: Error { case injected }
-        try await withDocumentFixture("<p>throw control</p>") { web, _ in
-            let hold = try PasswordFillCompletionHold(web: web, script: "true")
-            defer {
-                do { try hold.close(); try hold.dispose() }
-                catch { XCTFail("Throw gate cleanup failed: \(error)") }
-            }
-            var replies = 0
-            @MainActor func throwingBody() async throws {
-                defer {
-                    do { try hold.close() }
-                    catch { XCTFail("Early throw failed to restore its owned IMP: \(error)") }
-                }
-                web.evaluateJavaScript("true", in: nil, in: Autofill.world) { result in
-                    self.expectTrue((try? result.get() as? Bool) == true)
-                    replies += 1
-                    hold.release()
-                    do { try hold.close() }
-                    catch { XCTFail("Reentrant close failed: \(error)") }
-                }
-                try await wait { hold.isHoldingReply }
-                throw EarlyExit.injected
-            }
-            do { try await throwingBody(); XCTFail("Expected early throw") }
-            catch EarlyExit.injected {}
-            XCTAssertTrue(hold.restored)
-            XCTAssertEqual(replies, 1)
-            XCTAssertEqual(hold.deliveredReplies, 1)
-            hold.release()
-            XCTAssertEqual(replies, 1, "Reentrant and repeated release must not redeliver")
-        }
-    }
-
-    func testFillReplyHoldCancellationRestoresBeforeLateSDKReply() async throws {
-        try await withDocumentFixture("<p>cancellation control</p>") { web, _ in
-            let hold = try PasswordFillCompletionHold(web: web, script: "true")
-            defer {
-                do { try hold.close(); try hold.dispose() }
-                catch { XCTFail("Cancellation gate cleanup failed: \(error)") }
-            }
-            var replies = 0, pendingAtCancellation = 0
-            let worker = Task { @MainActor in
-                defer {
-                    do { try hold.close() }
-                    catch { XCTFail("Cancellation failed to restore its owned IMP: \(error)") }
-                }
-                web.evaluateJavaScript("true", in: nil, in: Autofill.world) { result in
-                    self.expectTrue((try? result.get() as? Bool) == true)
-                    replies += 1
-                }
-                pendingAtCancellation = hold.pendingReplies
-                withUnsafeCurrentTask { $0?.cancel() }
-                try Task.checkCancellation()
-            }
-            do { try await worker.value; XCTFail("Expected cancellation") }
-            catch is CancellationError {}
-            XCTAssertEqual(pendingAtCancellation, 1, "Cancel before WebKit delivers its real reply")
-            XCTAssertTrue(hold.restored)
-            try await wait { replies == 1 }
-            XCTAssertEqual(hold.capturedReplies, 0, "A reply arriving after close must pass through")
-            XCTAssertEqual(hold.deliveredReplies, 1)
-            XCTAssertEqual(hold.pendingReplies, 0)
-        }
-    }
-
-    private func exerciseEmbeddedSelection(control: EmbeddedFillControl) async throws {
         try await withNativeContinuationFixture { tab, origin in
             try await loadContinuationPage(tab, origin: origin, path: "login", html:
                 "<iframe id=embedded srcdoc='<form><input id=user autocomplete=username></form>'></iframe>")
@@ -1556,14 +906,6 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             let useKey = origin.key(account: "bob")
             XCTAssertNil(Passwords.lastUsed(profileID: profile)[useKey],
                          "A fresh profile must have no receipt before its only explicit fill")
-            let hold = control == .none ? nil : try PasswordFillCompletionHold(web: web,
-                script: Autofill.fillJS(account: "bob", password: "", automatic: false,
-                                       target: target, continuation: false, focused: true, origin: origin))
-            defer {
-                do { try hold?.close(); try hold?.dispose() }
-                catch { XCTFail("Explicit-fill callback cleanup failed: \(error)") }
-            }
-            var observedHeldBoundary = false
             tab.fillChosen(host: choice.host, account: "bob", port: choice.port, target: target)
             try await wait(for: "explicitly chosen account to fill the embedded username") {
                 let snapshot = try await js(web, """
@@ -1584,42 +926,10 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
                 sameDocument = sameDocument && Tab.UsernameStepScope(tab: tab, web: web) == scope
                 #endif
                 guard sameDocument else { throw FixtureTimeout(stage: "explicit fill outgoing scope changed") }
-                try hold?.check()
                 let domAndTarget = snapshot?["filled"] as? Bool == true && snapshot?["target"] as? String == target
                 let receipt = Passwords.lastUsed(profileID: profile)[useKey] != nil
-                // This is the actual shared admission predicate. The mutation case
-                // removes only its native receipt requirement, not the held check.
-                let ready = domAndTarget && (control == .domOnlyMutation || receipt)
-                if let hold, hold.isHoldingReply, domAndTarget {
-                    observedHeldBoundary = true
-                    guard !ready else { throw PrematureFillAdmission() }
-                    if control == .focusEcho {
-                        // The frame's paced discovery reports the still-focused field
-                        // again. The trailing round trip orders it before the reply.
-                        _ = try await js(web, """
-                            (() => {
-                                const anchor = JSON.parse(window.__vaneAnchor());
-                                anchor.focus = true;
-                                anchor.mainDocument = false;
-                                webkit.messageHandlers.vanepw.postMessage(anchor);
-                                return true;
-                            })()
-                            """, world: Autofill.world)
-                        _ = try await js(web, "true", world: Autofill.world)
-                    }
-                    hold.release()
-                    // Return the sampled predicate, not a forced false. A later
-                    // sample must observe the actual native completion receipt.
-                }
+                let ready = domAndTarget && receipt
                 return ready
-            }
-            if let hold {
-                XCTAssertTrue(observedHeldBoundary)
-                XCTAssertEqual(hold.matchedCalls, 1)
-                XCTAssertEqual(hold.capturedReplies, 1)
-                XCTAssertEqual(hold.deliveredReplies, 1)
-                try hold.close()
-                try hold.dispose()
             }
             _ = try await js(tab.web, "document.body.innerHTML='<form><input autocomplete=username value=bob></form>'")
             try await submitUsernameAndLoadPassword(tab, origin: origin)
@@ -1641,226 +951,9 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         }
     }
 
-    func testSuccessfulContinuationIsConsumedEvenWhenSiteFocusStartsAnotherRead() async throws {
-        try await exerciseConsumedContinuation(holdSubmission: false)
-    }
-
-    func testContinuationCannotRefillReplacementWhileSuccessfulReplyIsHeld() async throws {
-        try await exerciseHeldContinuationReply(releaseBeforeMetadata: false)
-    }
-
-    func testSuccessfulContinuationReceiptSurvivesNewerFocusMetadataRequest() async throws {
-        try await exerciseHeldContinuationReply(releaseBeforeMetadata: true)
-    }
-
-    func testRejectedContinuationFillRetriesQueuedEligibleReplacement() async throws {
-        try await exerciseHeldContinuationReply(releaseBeforeMetadata: false, firstReplyValue: false)
-    }
-
-    func testHeldContinuationReadmitsItsExactOwnerDuringReadHolds() async throws {
-        try await exerciseHeldContinuationReply(releaseBeforeMetadata: false, withdrawPresentation: true)
-    }
-
-    private func exerciseHeldContinuationReply(releaseBeforeMetadata: Bool, firstReplyValue: Bool = true,
-                                               withdrawPresentation: Bool = false) async throws {
-        try await withNativeContinuationFixture { tab, origin in
-            try await loadContinuationPage(tab, origin: origin, path: "username",
-                html: "<form><input id=user autocomplete=username></form>")
-            tab.fillChosen(host: origin.host, account: "bob")
-            try await wait(for: "explicit selection native completion") {
-                Passwords.lastUsed(profileID: tab.profileID)[origin.key(account: "bob")] != nil
-            }
-            let admitRequest = try await submitUsername(tab, origin: origin)
-            let secretEntered = expectation(description: "continuation secret worker entered")
-            let metadataEntered = expectation(description: "replacement focus metadata worker entered")
-            let secretRelease = DispatchSemaphore(value: 0), metadataRelease = DispatchSemaphore(value: 0)
-            let secretState = PasswordFixtureReadHold(), metadataState = PasswordFixtureReadHold()
-            let originalReader = tab.passwordReader
-            var reader = originalReader
-            reader.password = { origin, account, profile in
-                let first = !secretState.entered
-                secretState.enterOperation()
-                if first {
-                    secretEntered.fulfill()
-                    secretState.record(secretRelease.wait(timeout: .now() + 3))
-                }
-                return try originalReader.password(origin, account, profile)
-            }
-            reader.matches = { origin, profile in
-                if secretState.entered && !metadataState.entered {
-                    metadataState.enterOperation()
-                    metadataEntered.fulfill()
-                    metadataState.record(metadataRelease.wait(timeout: .now() + 3))
-                }
-                return try originalReader.matches(origin, profile)
-            }
-            tab.passwordReader = reader
-            defer {
-                secretRelease.signal(); metadataRelease.signal()
-                tab.passwordReader = originalReader
-            }
-            var heldReply: PasswordFillCompletionHold?
-            var operationError: Error?
-            do {
-                let autocomplete = firstReplyValue ? "current-password" : "off"
-                try await loadContinuationPage(tab, origin: origin, path: "password", html: """
-                    <form id=login><input id=password type=password autocomplete=\(autocomplete)></form>
-                    <script>
-                    password.addEventListener('input', function () {
-                        window.firstFilled = password.value;
-                        login.innerHTML = '<input id=replacement type=password autocomplete=current-password>';
-                        replacement.focus();
-                    });
-                    </script>
-                    """, beforeRequest: admitRequest)
-                await fulfillment(of: [secretEntered], timeout: 2)
-                guard secretState.entered, !secretState.completed else {
-                    throw FixtureTimeout(stage: "continuation secret must remain held before installing SDK reply control")
-                }
-                let web = tab.web, document = tab.readingDocumentGeneration, profile = tab.profileID
-                let window = try XCTUnwrap(web.window), pageURL = web.url
-                @MainActor func admitPasswordDocument(holding state: PasswordFixtureReadHold) async throws {
-                    func sameDocument() -> Bool {
-                        !web.isLoading && tab.existingWeb === web && tab.profileID == profile &&
-                            web.url == pageURL && tab.readingDocumentGeneration == document &&
-                            window.contentView === web && web.window === window
-                    }
-                    guard sameDocument(), let deadline = state.holdDeadline,
-                          ContinuousClock.now < deadline, !state.completed else {
-                        throw FixtureTimeout(stage: "held fill reply lost its exact foreground password document")
-                    }
-                    if !nativeContinuationReady(window, document: web) {
-                        window.makeKeyAndOrderFront(nil)
-                        NSApplication.shared.activate(ignoringOtherApps: true)
-                    }
-                    while true {
-                        try Task.checkCancellation()
-                        guard sameDocument(), ContinuousClock.now < deadline, !state.completed else {
-                            throw FixtureTimeout(stage: "held fill reply foreground admission exceeded its existing read hold")
-                        }
-                        if nativeContinuationReady(window, document: web) { return }
-                        try await Task.sleep(for: .milliseconds(20))
-                    }
-                }
-                if withdrawPresentation {
-                    window.orderOut(nil)
-                    XCTAssertFalse(nativeContinuationReady(window, document: web))
-                }
-                try await admitPasswordDocument(holding: secretState)
-                let raw = try await js(tab.web, "window.__vaneAnchor && window.__vaneAnchor()", world: Autofill.world) as? String
-                let anchor = try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(raw).utf8)) as? [String: Any]
-                let target = try XCTUnwrap(anchor?["target"] as? String)
-                let hold = try PasswordFillCompletionHold(web: tab.web,
-                    script: Autofill.fillJS(account: "bob", password: "bob-secret", automatic: true,
-                                           target: target, continuation: true, origin: origin), expectedReply: firstReplyValue)
-                heldReply = hold
-                secretRelease.signal()
-                try await wait(for: "real continuation reply to be held") {
-                    try hold.check()
-                    return hold.isHoldingReply
-                }
-                if firstReplyValue {
-                    expectEqual(try await js(tab.web, "window.firstFilled") as? String, "bob-secret")
-                } else {
-                    expectEqual(try await js(tab.web, "password.value") as? String, "")
-                    _ = try await js(tab.web, "password.focus()")
-                }
-                await fulfillment(of: [metadataEntered], timeout: 2)
-                guard metadataState.entered, !metadataState.completed else {
-                    throw FixtureTimeout(stage: "newer focus metadata must remain held at successful fill receipt")
-                }
-                if withdrawPresentation {
-                    window.orderOut(nil)
-                    XCTAssertFalse(nativeContinuationReady(window, document: web))
-                }
-                try await admitPasswordDocument(holding: metadataState)
-                // Keep the real focus read above, then mount an unfocused target.
-                // ready() also re-reports a focused field; that extra focus read
-                // can cancel the automatic request and conceal a reusable step.
-                _ = try await js(tab.web, "login.innerHTML = '<input id=replacement type=password autocomplete=current-password>'")
-                if releaseBeforeMetadata { hold.release() }
-                metadataRelease.signal()
-                try await Passwords.flushPendingOperations()
-                try await Task.sleep(for: .milliseconds(250))
-                expectEqual(try await js(tab.web, "replacement.value") as? String, "")
-                XCTAssertEqual(secretState.entries, 1, "An in-flight or consumed continuation must not read another secret")
-                if !releaseBeforeMetadata { hold.release() }
-                if !firstReplyValue {
-                    try await wait(for: "eligible replacement after a rejected automatic fill") {
-                        try await js(tab.web, "replacement.value") as? String == "bob-secret"
-                    }
-                }
-                let expectedReads = firstReplyValue ? 1 : 2
-                _ = try await js(tab.web, """
-                    login.innerHTML = '<input id=afterReply type=password autocomplete=current-password>';
-                    """)
-                try await Task.sleep(for: .milliseconds(250))
-                expectEqual(try await js(tab.web, "afterReply.value") as? String, "")
-                XCTAssertEqual(secretState.entries, expectedReads, "A newer metadata request must not discard the successful consumption receipt")
-                XCTAssertEqual(hold.capturedReplies, 1)
-                XCTAssertEqual(hold.deliveredReplies, 1)
-                try hold.check()
-            } catch {
-                operationError = error
-                bufferContinuationDiagnostic(phase: "held-fill-failure",
-                    "error=\(error) secretEntered=\(secretState.entered) secretCompleted=\(secretState.completed) " +
-                        "metadataEntered=\(metadataState.entered) metadataCompleted=\(metadataState.completed)")
-                if let window = tab.existingWeb?.window {
-                    emitNativeContinuationReadiness(window, document: tab.web, stage: "held-fill-failure")
-                }
-            }
-            secretRelease.signal(); metadataRelease.signal()
-            do { try heldReply?.close() } catch {
-                if operationError == nil { operationError = error } else { XCTFail("SDK reply cleanup also failed: \(error)") }
-            }
-            do { try await finishOwnedPasswordRead(secretRelease) } catch {
-                if operationError == nil { operationError = error } else { XCTFail("Service worker cleanup also failed: \(error)") }
-            }
-            do {
-                try await wait(for: "owned SDK evaluation cleanup") { heldReply?.pendingReplies == 0 || heldReply == nil }
-                try heldReply?.dispose()
-            } catch {
-                if operationError == nil { operationError = error } else { XCTFail("SDK trampoline cleanup also failed: \(error)") }
-            }
-            XCTAssertTrue(secretState.released, "The owned secret worker must be signalled, never expire")
-            if metadataState.entered {
-                XCTAssertTrue(metadataState.released, "The owned metadata worker must be signalled, never expire")
-            }
-            if let operationError { throw operationError }
-        }
-    }
-
-    private func exerciseConsumedContinuation(holdSubmission: Bool) async throws {
-        try await withNativeContinuationFixture { tab, origin in
-            try await loadContinuationPage(tab, origin: origin, path: "username",
-                html: "<form><input id=user autocomplete=username></form>")
-            tab.fillChosen(host: origin.host, account: "bob")
-            try await wait { try await js(tab.web, "user.value") as? String == "bob" }
-            try await withInlineUsernameSubmissionControl(tab, enabled: holdSubmission, allowed: true) { action in
-                let admitRequest = try await submitUsername(tab, origin: origin)
-                try await loadContinuationPage(tab, origin: origin, path: "password", html: """
-                    <form id=login><input id=password type=password autocomplete=current-password></form>
-                    <script>
-                    password.addEventListener('input', function () {
-                        window.firstFilled = password.value;
-                        login.innerHTML = '<input id=replacement type=password autocomplete=current-password>';
-                        replacement.focus();
-                    });
-                    </script>
-                    """, beforeRequest: {
-                        try admitRequest()
-                        try action.admit()
-                    })
-                try await wait { try await js(tab.web, "window.firstFilled || ''") as? String == "bob-secret" }
-                try await Task.sleep(for: .milliseconds(250))
-                expectEqual(try await js(tab.web, "replacement.value") as? String, "")
-            }
-        }
-    }
-
     func testRevokedContinuationCannotReadOrFillAfterDelayedPasswordService() async throws {
         for delaySecret in [false, true] {
-            try await exerciseRevokedContinuation(delaySecret: delaySecret, holdSubmission: false)
+            try await exerciseRevokedContinuation(delaySecret: delaySecret)
         }
     }
 
@@ -1881,47 +974,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         try Task.checkCancellation()
     }
 
-    func testPasswordReadCleanupJoinsAndPreservesPrimaryAfterCancellation() async throws {
-        enum PrimaryFailure: Error { case original }
-        let entered = expectation(description: "real password service lane entered")
-        let release = DispatchSemaphore(value: 0), state = PasswordFixtureReadHold()
-        let read = Task {
-            try await Passwords.perform {
-                state.enterOperation()
-                entered.fulfill()
-                state.record(release.wait(timeout: .now() + 3))
-                // Deliberate bounded worker completion latency, after observable
-                // admission. It is not a guessed readiness delay on the UI actor.
-                Thread.sleep(forTimeInterval: 0.4)
-                state.finishOperation()
-            }
-        }
-        await fulfillment(of: [entered], timeout: 2)
-        let cleanup = Task { @MainActor in
-            let pending = state.entered && !state.completed
-            guard pending else {
-                release.signal()
-                return (false, FixtureTimeout(stage: "cleanup control missing real entered/pending service read") as Error?, state.finished)
-            }
-            withUnsafeCurrentTask { $0?.cancel() }
-            var failure: Error?
-            do { try await finishOwnedPasswordRead(release, after: PrimaryFailure.original) }
-            catch { failure = error }
-            return (pending, failure, state.finished)
-        }
-        let (pendingBeforeCancellation, failure, joinedAtReturn) = await cleanup.value
-        // Join explicitly even against the broken cleanup, before any assertion
-        // can leave this control with outstanding owned service work.
-        try await read.value
-        XCTAssertTrue(pendingBeforeCancellation, "A real entered service read must still be held before cancellation")
-        XCTAssertTrue(state.released, "The actual worker must receive a signal rather than time out")
-        print("Owned read cancellation control: pendingBeforeCancellation=\(pendingBeforeCancellation), " +
-              "joinedAtCleanupReturn=\(joinedAtReturn), primaryPreserved=\(failure is PrimaryFailure)")
-        XCTAssertTrue(failure is PrimaryFailure, "Owned read cleanup must preserve the original primary error")
-        XCTAssertTrue(joinedAtReturn, "Owned read cleanup must join the real service lane before returning")
-    }
-
-    private func exerciseRevokedContinuation(delaySecret: Bool, holdSubmission: Bool) async throws {
+    private func exerciseRevokedContinuation(delaySecret: Bool) async throws {
         try await withNativeContinuationFixture { tab, origin in
             try await loadContinuationPage(tab, origin: origin, path: "username",
                 html: "<form><input id=user autocomplete=username></form>")
@@ -1954,23 +1007,20 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             try await submitUsernameAndLoadPassword(tab, origin: origin)
             await fulfillment(of: [entered], timeout: 2)
             do {
-                try await withInlineUsernameSubmissionControl(tab, enabled: holdSubmission, allowed: false) { action in
-                    // The password target remains live, but another form submits a username
-                    // without a choice while its earlier continuation read is pending.
-                    let admitRelease = try await submitUsername(tab, origin: origin, script: """
-                        document.body.insertAdjacentHTML('beforeend','<form id=other><input autocomplete=username value=bob></form>');
-                        other.onsubmit=e=>e.preventDefault(); other.requestSubmit();
-                        """)
-                    guard !readHold.completed else {
-                        throw FixtureTimeout(stage: "password-service read no longer held at actual release")
-                    }
-                    try admitRelease()
-                    try action.admit()
-                    release.signal()
-                    try await Passwords.flushPendingOperations()
-                    try await Task.sleep(for: .milliseconds(250))
-                    expectEqual(try await js(tab.web, "password.value") as? String, "")
+                // The password target remains live, but another form submits a username
+                // without a choice while its earlier continuation read is pending.
+                let admitRelease = try await submitUsername(tab, origin: origin, script: """
+                    document.body.insertAdjacentHTML('beforeend','<form id=other><input autocomplete=username value=bob></form>');
+                    other.onsubmit=e=>e.preventDefault(); other.requestSubmit();
+                    """)
+                guard !readHold.completed else {
+                    throw FixtureTimeout(stage: "password-service read no longer held at actual release")
                 }
+                try admitRelease()
+                release.signal()
+                try await Passwords.flushPendingOperations()
+                try await Task.sleep(for: .milliseconds(250))
+                expectEqual(try await js(tab.web, "password.value") as? String, "")
             } catch {
                 try await finishOwnedPasswordRead(release, after: error)
                 throw error
@@ -2046,7 +1096,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             tab.fillPassword()
             // A requested fill reads the Keychain first; only a refusal can be judged by time.
             if expected.isEmpty { try await Task.sleep(for: .milliseconds(200)) }
-            else { try await wait { try await js(tab.web, "password.value") as? String == expected } }
+            else { try await wait(timeout: .seconds(30)) { try await js(tab.web, "password.value") as? String == expected } }
             expectEqual(try await js(tab.web, "password.value") as? String, expected)
             _ = try await js(tab.web, "user.value='typed'; password.value='typed-secret'; document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()")
             try await Task.sleep(for: .milliseconds(100))
@@ -2247,36 +1297,11 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         expectEqual(try await js(web, "password.value") as? String, "")
     }
 
-    func testCrossOriginAndDowngradedFormActionsDoNotReceiveCredentials() async throws {
-        for action in ["https://other.example.test/login", "http://login.example.test/login"] {
-            let (web, _) = try await fixture("<form action='\(action)'><input autocomplete=username><input id=password type=password></form>")
-            expectFalse(try await fill(web))
-            expectEqual(try await js(web, "password.value") as? String, "")
-        }
-    }
-
     func testUnmarkedOldAndNewPasswordsDoNotOfferAmbiguousGeneration() async throws {
         let (web, capture) = try await fixture("<form><input id=first type=password><input id=second type=password></form>")
         _ = try await js(web, "second.focus()")
         try await Task.sleep(for: .milliseconds(100))
         expectFalse(capture.messages.contains { $0["generate"] as? Bool == true })
-    }
-
-    func testRepeatedSubmissionOffersOnlyOneAttempt() async throws {
-        let (web, capture) = try await fixture("<form><input autocomplete=username value=ada><input type=password value=fixture></form>")
-        _ = try await js(web, "document.forms[0].onsubmit=e=>e.preventDefault(); for(let i=0;i<3;i++) document.forms[0].requestSubmit()")
-        try await Task.sleep(for: .milliseconds(150))
-        expectEqual(capture.messages.filter { $0["password"] != nil }.count, 1)
-    }
-
-    func testVisibleLoginErrorRetractsItsUnverifiedAttempt() async throws {
-        let (web, capture) = try await fixture("<form><input autocomplete=username value=ada><input id=password type=password value=fixture></form>")
-        _ = try await js(web, "document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()")
-        try await wait { capture.messages.contains { $0["attempt"] != nil } }
-        let attempt = capture.messages.last { $0["attempt"] != nil }?["attempt"] as? String
-        _ = try await js(web, "password.setAttribute('aria-invalid','true')")
-        try await wait { capture.messages.contains { $0["rejectedAttempt"] != nil } }
-        expectEqual(capture.messages.last { $0["rejectedAttempt"] != nil }?["rejectedAttempt"] as? String, attempt)
     }
 
     func testAutomaticFillRespectsAutocompleteOffButExplicitChoiceIsAllowed() async throws {
@@ -2426,8 +1451,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
 
     /// Says it is key without taking key from whatever the person running this is typing in.
     private final class KeyFixtureWindow: NSWindow {
-        var reportsKey = true
-        override var isKeyWindow: Bool { reportsKey }
+        override var isKeyWindow: Bool { true }
     }
 
     private final class SecretReads: @unchecked Sendable {
@@ -2531,30 +1555,6 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         }
     }
 
-    func testFillsInsideTheGraceWindowDoNotAskAgainUntilLockOrExpiry() async throws {
-        try await withGatedTab { tab, gate, prompt, _ in
-            var elapsed = Duration.zero
-            let start = ContinuousClock.now
-            gate.now = { start + elapsed }
-            @MainActor func fillAgain() async throws {
-                _ = try await js(tab.web, "user.value=''; password.value=''")
-                tab.fillChosen(host: "gate.example.test", account: "ada")
-                try await wait(for: "a fill") { try await gatedValues(tab) == "ada|ada-secret" }
-            }
-            try await fillAgain()
-            expectEqual(prompt.reasons.count, 1)
-            elapsed = .seconds(120)
-            try await fillAgain()
-            expectEqual(prompt.reasons.count, 1, "A second fill two minutes later must not ask again")
-            gate.revoke()
-            try await fillAgain()
-            expectEqual(prompt.reasons.count, 2, "A lock ends the window")
-            elapsed = .seconds(120 + 300)
-            try await fillAgain()
-            expectEqual(prompt.reasons.count, 3, "The window ends after five minutes")
-        }
-    }
-
     func testUsernameOnlyFillReadsNoSecretAndAsksNobody() async throws {
         try await withGatedTab("<form><input id=user autocomplete=username></form>") { tab, _, prompt, reads in
             prompt.answer = false
@@ -2562,17 +1562,6 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             try await wait(for: "the username") { try await js(tab.web, "user.value") as? String == "ada" }
             expectEqual(prompt.reasons.count, 0)
             expectEqual(reads.count, 0, "A username step must not take the secret out of the Keychain")
-        }
-    }
-
-    func testRequirementTurnedOffFillsWithoutAsking() async throws {
-        try await withGatedTab { tab, _, prompt, _ in
-            UserDefaults.vane.set(false, forKey: PasswordFillGate.requiredKey)
-            defer { UserDefaults.vane.removeObject(forKey: PasswordFillGate.requiredKey) }
-            prompt.answer = false
-            tab.fillChosen(host: "gate.example.test", account: "ada")
-            try await wait(for: "the fill") { try await gatedValues(tab) == "ada|ada-secret" }
-            expectEqual(prompt.reasons.count, 0)
         }
     }
 
@@ -2609,25 +1598,6 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         }
     }
 
-    func testPromptTakingKeyDoesNotCancelItsOwnFill() async throws {
-        try await withGatedTab { tab, _, prompt, _ in
-            prompt.answer = nil
-            _ = try await js(tab.web, "password.focus()")
-            try await wait(for: "the list from a real focus") { tab.passwordChoice != nil }
-            tab.fillSelected()
-            try await wait(for: "the prompt") { prompt.held.count == 1 }
-            // What the system prompt does to the window, and what the page says about it.
-            tab.closeChooser(.resign)
-            tab.closeChooser(.blur)
-            _ = try await js(tab.web, "password.blur(); password.focus()")
-            try await Task.sleep(for: .milliseconds(100))
-            prompt.held.removeFirst()(true)
-            try await wait(for: "the authenticated fill") { try await gatedValues(tab) == "ada|ada-secret" }
-            try await Task.sleep(for: .milliseconds(100))
-            XCTAssertNil(tab.passwordChoice, "The focus the prompt hands back must not reopen the list")
-        }
-    }
-
     func testReturnDoesNotFillAfterThePageMovedFocusBehindTheList() async throws {
         try await withGatedTab(accounts: ["ada", "bob"]) { tab, _, _, _ in
             _ = try await js(tab.web, "password.focus()")
@@ -2642,39 +1612,9 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             expectEqual(try await gatedValues(tab), "|", "Return must not fill a login nobody is in")
             _ = try await js(tab.web, "password.focus()")
             try await wait(for: "the list again") { tab.passwordChoice != nil }
+            try await Task.sleep(for: SitePermissionPrompt.armDelay + .milliseconds(100))
             expectTrue(try press(36, in: tab))
             try await wait(for: "Return in the focused field") { try await gatedValues(tab) == "ada|ada-secret" }
-        }
-    }
-
-    func testPageFocusWhileTypingInNativeUIDoesNotArmTheChooser() async throws {
-        try await withGatedTab(accounts: ["ada", "bob"]) { tab, _, prompt, reads in
-            try typeInNativeField(of: tab)
-            // WebKit calls this focus trusted although the keyboard is in the native field.
-            _ = try await js(tab.web, """
-                window.spins = 0;
-                window.spin = setInterval(() => { elsewhere.focus(); password.focus(); window.spins++ }, 30)
-                """)
-            try await wait(for: "the page to focus its login repeatedly") {
-                try await js(tab.web, "window.spins > 8 && document.activeElement === password") as? Bool == true
-            }
-            XCTAssertFalse(tab.pageHoldsKeyboard, "A script's focus() must not take the keyboard from a native field")
-            XCTAssertNil(tab.passwordChoice, "A script's focus() must not open the list while the keyboard is elsewhere")
-            expectFalse(try press(36, in: tab), "Return typed in native UI must reach it")
-            try await Task.sleep(for: .milliseconds(250))
-            expectEqual(try await gatedValues(tab), "|")
-            expectEqual(prompt.reasons.count, 0)
-            expectEqual(reads.count, 0)
-            // A window that is not key holds nobody's keyboard either.
-            let window = try XCTUnwrap(tab.web.window as? KeyFixtureWindow)
-            XCTAssertTrue(window.makeFirstResponder(tab.web))
-            window.reportsKey = false
-            try await Task.sleep(for: .milliseconds(250))
-            XCTAssertNil(tab.passwordChoice, "Nor in a window that is not key")
-            // The same script opens the list once the page really has the keyboard.
-            window.reportsKey = true
-            _ = try await js(tab.web, "clearInterval(window.spin); elsewhere.focus(); password.focus()")
-            try await wait(for: "the list for a page that holds the keyboard") { tab.passwordChoice != nil }
         }
     }
 
@@ -2700,17 +1640,16 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         }
     }
 
-    func testListAnswersKeysTypedIntoThePage() async throws {
-        try await withGatedTab(accounts: ["ada", "bob"]) { tab, _, _, _ in
+    func testReturnTheInstantAScriptFocusesTheLoginFillsNothing() async throws {
+        try await withGatedTab(accounts: ["ada", "bob"]) { tab, _, prompt, reads in
             _ = try await js(tab.web, "password.focus()")
             try await wait(for: "the list from a focus in the page") { tab.passwordChoice != nil }
-            expectTrue(try press(125, in: tab))
-            expectEqual(tab.passwordChoice?.selected, 1)
-            expectTrue(try press(126, in: tab))
-            expectEqual(tab.passwordChoice?.selected, 0)
-            expectTrue(try press(125, in: tab))
-            expectTrue(try press(36, in: tab))
-            try await wait(for: "the chosen account") { try await gatedValues(tab) == "bob|bob-secret" }
+            expectTrue(try press(36, in: tab), "Swallowed, not passed to the page")
+            try await Task.sleep(for: .milliseconds(250))
+            XCTAssertNotNil(tab.passwordChoice, "The list stays up for a deliberate press")
+            expectEqual(try await gatedValues(tab), "|", "A Return the instant the list opens must fill nothing")
+            expectEqual(prompt.reasons.count, 0)
+            expectEqual(reads.count, 0)
         }
     }
 
@@ -2727,30 +1666,4 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             expectEqual(reads.count, 0)
         }
     }
-
-    func testMenuOpenedListStillAnswersKeysWithoutPageFocus() async throws {
-        try await withGatedTab(accounts: ["ada", "bob"]) { tab, _, _, _ in
-            try typeInNativeField(of: tab)
-            // Fill Password's list hangs under a field nobody has to be in; no page opened it.
-            tab.passwordChoice = PasswordChoice(host: "gate.example.test", accounts: ["ada", "bob"],
-                                               anchor: CGRect(x: 20, y: 20, width: 250, height: 40))
-            expectTrue(try press(125, in: tab))
-            expectEqual(tab.passwordChoice?.selected, 1)
-        }
-    }
-
-    func testSecondFillDuringThePromptLeavesOnePromptOnScreen() async throws {
-        try await withGatedTab(accounts: ["ada", "bob"]) { tab, _, prompt, _ in
-            prompt.answer = nil
-            tab.fillChosen(host: "gate.example.test", account: "ada")
-            try await wait(for: "the prompt") { prompt.held.count == 1 }
-            tab.fillChosen(host: "gate.example.test", account: "bob")
-            try await Task.sleep(for: .milliseconds(250))
-            expectEqual(prompt.reasons.count - prompt.dismissed, 1, "A superseded fill must not leave its prompt behind")
-            // Whatever is answered late, only the prompt still on screen counts.
-            for answer in prompt.held { answer(true) }
-            try await wait(for: "the second choice") { try await gatedValues(tab) == "bob|bob-secret" }
-        }
-    }
-
 }

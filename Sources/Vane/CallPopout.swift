@@ -24,7 +24,6 @@ import WebKit
     }
     private static var minimizing: [UUID: WindowRef] = [:]
 
-    static func window(for tab: Tab) -> NSPanel? { sessions[tab.id]?.panel }
     static func holds(_ web: WKWebView) -> Bool { sessions.values.contains { $0.web === web } }
 
     private static func visibleInBrowser(_ tab: Tab, excluding excluded: NSWindow? = nil) -> Bool {
@@ -123,6 +122,10 @@ import WebKit
 @MainActor final class CallPopoutWindow: NSPanel {
     private let page = NSView()
     private let closeCallView: () -> Void
+    override func sendEvent(_ event: NSEvent) {
+        AutoDownloads.note(event)
+        super.sendEvent(event)
+    }
 
     init(frame: NSRect, back: @escaping () -> Void, dismiss: @escaping () -> Void) {
         closeCallView = dismiss

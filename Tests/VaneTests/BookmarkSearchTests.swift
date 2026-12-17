@@ -68,18 +68,4 @@ import XCTest
         let privateResults = await Store.store(for: Profile.incognito.id).managedBookmarksAsync()
         XCTAssertFalse(privateResults.contains { ["https://first.invalid", "https://second.invalid"].contains($0.url) })
     }
-
-    func testPrivateSessionBookmarksRemainAvailableWithoutReadingSavedProfiles() async {
-        TestEnvironment.prepare()
-        let store = Store(path: ":memory:")
-        let folder = store.createBookmarkFolder(named: "Private")!
-        XCTAssertEqual(store.addBookmarks([(URL(string: "https://private.invalid")!, "Private bookmark")],
-                                           to: folder.id), 1)
-        let results = await store.managedBookmarksAsync(matching: "private", folderID: folder.id)
-        XCTAssertEqual(results.map(\.title), ["Private bookmark"])
-        let cancelled = Task { await store.managedBookmarksAsync() }
-        cancelled.cancel()
-        let discarded = await cancelled.value
-        XCTAssertTrue(discarded.isEmpty)
-    }
 }

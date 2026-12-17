@@ -18,12 +18,12 @@ import SwiftUI
 /// load) is exactly what this window wants, and Little Arc's own row is laid out to put
 /// its pill on that same line. A window is identified as a Little Arc by its store, not by
 /// its class.
-@MainActor enum LittleArc {
+@MainActor package enum LittleArc {
 
     // MARK: - Routing
 
     /// Where a url from another app goes.
-    enum Route: Equatable, Sendable {
+    package enum Route: Equatable, Sendable {
         case little
         /// A tab in the window that is already open.
         case tab
@@ -32,13 +32,12 @@ import SwiftUI
     }
 
     /// The whole decision, as a pure function of the preference and whether there is an
-    /// ordinary window to add a tab to. `nonisolated` so `selfcheck --pure` can prove the
-    /// table without a window server.
+    /// ordinary window to add a tab to.
     ///
     /// Little Arc does not care whether a window is open: it is a window of its own, and
     /// Arc opens one either way. "Current Space" does — with nothing open there is no
     /// current Space, and the link becomes the window's first tab.
-    nonisolated static func route(preferLittle: Bool, hasWindow: Bool) -> Route {
+    package nonisolated static func route(preferLittle: Bool, hasWindow: Bool) -> Route {
         if preferLittle { return .little }
         return hasWindow ? .tab : .newWindow
     }
@@ -65,7 +64,7 @@ import SwiftUI
     /// one thing that window exists not to do. Peek passes it for the same reason, and a
     /// link from another app has no window to inherit from, so it takes the default.
     @discardableResult
-    static func open(_ url: URL?, isPrivate: Bool = false, profileID: UUID? = nil) -> TabStore {
+    package static func open(_ url: URL?, isPrivate: Bool = false, profileID: UUID? = nil) -> TabStore {
         let id = profileID ?? ProfileManager.shared.active.id
         return present(floatingStore(url, profileID: id, isPrivate: isPrivate))
     }
@@ -159,7 +158,7 @@ import SwiftUI
     /// All Little Arc Windows has no business miniaturising something that is a child of the
     /// window it floats over.
     static var stores: [TabStore] { TabStore.all.filter { $0.isLittle && !Peek.owns($0) } }
-    static var windows: [NSWindow] { stores.compactMap(\.window) }
+    package static var windows: [NSWindow] { stores.compactMap(\.window) }
 
     static func store(of window: NSWindow?) -> TabStore? {
         guard let window else { return nil }
@@ -168,14 +167,14 @@ import SwiftUI
 
     /// True while every Little Arc is up and on screen — which is what makes the menu item
     /// say "Hide" rather than "Show". False with none open, so the item reads "Show".
-    static var allShowing: Bool {
+    package static var allShowing: Bool {
         let all = windows
         return !all.isEmpty && all.allSatisfy { $0.isVisible && !$0.isMiniaturized }
     }
 
     /// Window ▸ Show / Hide All Little Arc Windows. Arc's item is a toggle, and so is this:
     /// they come to the front together, or they all get out of the way together.
-    static func toggleAll() {
+    package static func toggleAll() {
         let all = windows
         guard !all.isEmpty else { return }
         if allShowing {
@@ -220,18 +219,10 @@ import SwiftUI
         isPrivate ? "Open in Window" : openInTitle(space: name)
     }
 
-    /// Whether a floating window's page may be handed to a given browser window. The two
-    /// kinds never mix: a page lifted out of a Private Window must not land somewhere that
-    /// writes it into history and keeps its cookies, and an ordinary page must not land in
-    /// a window that will throw it away when it closes. Pure.
-    nonisolated static func canHand(pageIsPrivate: Bool, windowIsPrivate: Bool) -> Bool {
-        pageIsPrivate == windowIsPrivate
-    }
-
     /// What the hand-off announces. A private window has no Space to name and is not "the
     /// browser window" either — it is the one window whose whole point is which window it
     /// is. Pure.
-    nonisolated static func moved(to name: String?, isPrivate: Bool) -> String {
+    package nonisolated static func moved(to name: String?, isPrivate: Bool) -> String {
         if isPrivate { return "Moved to the Private Window." }
         return "Moved to " + (name ?? "the browser window") + "."
     }
@@ -263,7 +254,7 @@ import SwiftUI
     /// `target`, against the profile's real Spaces — and against the right *kind* of
     /// window: a private Little Vane is answered against the private windows, which have no
     /// Spaces, so it comes back nil and never reads a Space list at all.
-    static func targetSpace(for store: TabStore) -> Space? {
+    package static func targetSpace(for store: TabStore) -> Space? {
         guard !store.isPrivate else { return nil }
         let spaces = ProfileManager.shared.ensureSpaces(for: store.profile)
         let id = target(spaces: spaces.map(\.id),
@@ -286,59 +277,18 @@ import SwiftUI
     /// ⌘O and a click on the button's label: the Space the button is naming, or — for a
     /// private one — the Private Window it names instead.
     static func openInCurrentSpace(_ store: TabStore) {
-        move(store, to: targetSpace(for: store))
+        LinksHooks.moveLittle(store, targetSpace(for: store))
     }
 
-    /// Hand the page over to an ordinary window and close the Little Arc. The tab arrives on
-    /// the same page with the same back/forward list and scroll offset — `park` + `resume`
-    /// is the same pair a Space switch goes through — rather than as a fresh load of the
-    /// url, which would lose wherever the user had clicked to.
-    ///
-    /// ponytail: the page is re-created in the target window rather than the live `Tab`
-    /// being moved between stores. Moving it would keep the WebContent process, but every
-    /// callback on that tab is bound to the store it was made in, so it is a rebind and a
-    /// hand-off either way. Ceiling: the page reloads from its interaction state, so an
-    /// unsubmitted form goes with it but a video restarts.
-    static func move(_ store: TabStore, to space: Space?) {
-        // Nothing to hand over yet — ⌘O pressed before the first navigation committed. The
-        // window stays, because closing it here would throw the link away.
-        guard let page = page(of: store) else { return }
-        // With no browser window the url goes into the one being opened for it, so it comes
-        // up on the page instead of behind the new-tab bar; an existing window gets a tab.
-        //
-        // The window has to be the same kind as this one — see `canHand`. A private page
-        // goes to a Private Window of the same profile and, if none is up, to a fresh one;
-        // it never falls through to an ordinary window, which would write the page into
-        // history and keep its cookies.
-        let isPrivate = store.isPrivate
-        let profile: Profile
-        if let space, !isPrivate {
-            let manager = ProfileManager.shared
-            guard let owner = manager.profiles.first(where: { $0.id == space.profileID }),
-                  manager.spaces(for: owner.id).contains(where: { $0.id == space.id }) else { return }
-            profile = owner
-        } else {
-            profile = store.profile
-        }
-        // The selected Space owns the destination's profile and website data, even when
-        // the floating page came from another profile.
-        let existing = Windows.current(in: profile.id, isPrivate: isPrivate)
-        let target = existing ?? Windows.open(isPrivate: isPrivate, urls: [page.url],
-                                              profile: profile, space: space)
-        // A Private Window holds no Space, and `switchTo` refuses on one — so it is not
-        // asked, rather than asked and quietly ignored.
-        if let space, !isPrivate, target.currentSpaceID != space.id { target.switchTo(space: space) }
-        let moved = existing == nil
-            ? (target.tabs.first { $0.currentURL == page.url } ?? target.newBlankTab())
-            : target.newBlankTab()
-        hand(page, into: moved, of: target, from: store,
-             saying: LittleArc.moved(to: space?.name, isPrivate: isPrivate))
-        store.window?.performClose(nil)
+    /// ⌥⌘O and the button's chevron: the Spaces this page can be dropped into. The menu and
+    /// the hand-off live in VaneLinks (`LittleArcPromotion.swift`).
+    static func pickSpace(_ store: TabStore) {
+        LinksHooks.pickSpace(store)
     }
 
     /// What a floating window is showing, as the pair `Tab.park` wants. Nil before the first
     /// navigation committed. Peek asks the same question of its own store.
-    static func page(of store: TabStore) -> (url: URL, snapshot: Parked)? {
+    package static func page(of store: TabStore) -> (url: URL, snapshot: Parked)? {
         guard let tab = store.active, let url = tab.currentURL else { return nil }
         return (url, tab.snapshot)
     }
@@ -346,7 +296,7 @@ import SwiftUI
     /// Put `page` into a tab of an ordinary window and go there. The two halves of the
     /// hand-off that neither caller varies — Peek's ⌘O differs only in *where* the tab is
     /// placed, which is why that is the caller's job and this is not.
-    static func hand(_ page: (url: URL, snapshot: Parked), into moved: Tab,
+    package static func hand(_ page: (url: URL, snapshot: Parked), into moved: Tab,
                      of target: TabStore, from store: TabStore, saying: String) {
         let snapshot = store.profileID == moved.profileID ? page.snapshot : page.snapshot.withoutInteractionState
         moved.park(url: page.url, snapshot)
@@ -356,74 +306,7 @@ import SwiftUI
         axAnnounce(saying)
     }
 
-    /// ⌥⌘O and the button: the Spaces this page can be dropped into, the current one ticked.
-    /// ponytail: an NSMenu popped up by hand rather than a SwiftUI `Menu`, so the button and
-    /// the shortcut open exactly the same list — SwiftUI has no way to open a `Menu` from a
-    /// key press.
-    static func pickSpace(_ store: TabStore) {
-        // A private Little Vane has no Spaces to pick between, and its button draws no
-        // chevron. ⌥⌘O still reaches here, and the one thing there is to do is the thing
-        // ⌘O does — better than a menu with nothing in it, or a key that does nothing.
-        guard !store.isPrivate else { return openInCurrentSpace(store) }
-        guard let window = store.window else { return }
-        // Under the bar's trailing end, which is where the button is. In screen coordinates
-        // (`in: nil`) rather than the content view's: an NSHostingView is flipped and the
-        // same arithmetic would have put the menu at the other end of the window.
-        let frame = window.frame
-        let at = NSPoint(x: frame.maxX - Look.inset - menuWidth,
-                         y: frame.maxY - Look.littleTopInset - Look.pillHeight)
-        store.barHeld += 1
-        defer { store.barHeld -= 1 }
-        spaceMenu(store).popUp(positioning: nil, at: at, in: nil)
-    }
-
-    /// How far left of the window's trailing edge the menu is hung, so it drops under the
-    /// button rather than off the side of the screen. ponytail: a number, not the button's
-    /// measured frame — reading that back out of SwiftUI is an anchor preference and a
-    /// coordinate space for one popover position. AppKit clamps it to the screen anyway.
-    private static let menuWidth: CGFloat = 180
-
-    static func spaceMenu(_ store: TabStore) -> NSMenu {
-        // Titled, because an untitled NSMenu is one VoiceOver announces as "menu": this is
-        // the same sentence the button carries.
-        let menu = NSMenu(title: "Open in")
-        // Spaces only. There is no "Open in Window" row any more: a browser window is always
-        // in a Space, so "put this in a window" and "put this in a Space" are the same
-        // question, and the answer this window is offering is which Space. Include other
-        // profiles too, in the same order as the sidebar's Space strip.
-        let showing = targetSpace(for: store)?.id
-        let spaces = ProfileManager.shared.allSpaces
-        // Every row hands the page to an ordinary window, which is what this menu is for;
-        // a private store never gets here (`pickSpace` answers it before this is built).
-        for space in spaces {
-            let row = entry(space.name) { move(store, to: space) }
-            // The Space's own glyph, as the sidebar and the Spaces menu draw it. The
-            // description is what a screen reader reads, so the row is not "image, Work".
-            row.image = Spaces.iconImage(space.icon ?? "cloud", description: space.name)
-            row.state = space.id == showing ? .on : .off
-            menu.addItem(row)
-        }
-        return menu
-    }
-
-    /// NSMenuItem needs an ObjC target and does not retain it. Menu.swift's version of this
-    /// is private to that file, and one item type is not worth exporting.
-    private static func entry(_ title: String, _ run: @escaping () -> Void) -> NSMenuItem {
-        let act = MenuAction(run)
-        let item = NSMenuItem(title: title, action: #selector(MenuAction.fire), keyEquivalent: "")
-        item.target = act
-        item.representedObject = act // NSMenuItem.target is weak; the menu owns its action.
-        return item
-    }
-
     private static var keptDelegates: [Delegate] = []
-
-    /// The closure behind one of those items.
-    @MainActor private final class MenuAction: NSObject {
-        let run: () -> Void
-        init(_ run: @escaping () -> Void) { self.run = run }
-        @objc func fire() { run() }
-    }
 
     // MARK: - Keys
 
@@ -434,7 +317,7 @@ import SwiftUI
     /// Returns true when the key was ours. Wired in main.swift, ahead of `Keybindings`.
     /// The modifier test comes first: this runs on every key the app sees, and all but a
     /// handful carry no ⌘ at all.
-    static func handleKey(_ event: NSEvent) -> Bool {
+    package static func handleKey(_ event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard event.type == .keyDown, mods.contains(.command),
               event.charactersIgnoringModifiers?.lowercased() == "o",
@@ -454,7 +337,7 @@ import SwiftUI
     /// saved — a Little Arc is not in the session.
     private final class Delegate: NSObject, NSWindowDelegate {
         let store: TabStore
-        init(_ store: TabStore) { self.store = store }
+        package init(_ store: TabStore) { self.store = store }
 
         @MainActor private func recentre() { (store.window as? VaneWindow)?.centreTrafficLights() }
         func windowDidResize(_ n: Notification) { recentre() }
@@ -476,104 +359,22 @@ import SwiftUI
             }
         }
     }
-
-    // MARK: - check
-
-    /// The routing table and the bar's geometry, proved offline.
-    nonisolated static func check() -> [(String, Bool)] {
-        [
-            ("a link opens a Little Arc when that is the preference, window or no window",
-             route(preferLittle: true, hasWindow: true) == .little
-                && route(preferLittle: true, hasWindow: false) == .little),
-            ("\u{201C}Current Space\u{201D} with a window open adds a tab to it",
-             route(preferLittle: false, hasWindow: true) == .tab),
-            ("\u{201C}Current Space\u{201D} with nothing open makes the window it needs",
-             route(preferLittle: false, hasWindow: false) == .newWindow),
-            ("the preference is the only thing that can choose Little Arc",
-             route(preferLittle: false, hasWindow: true) != .little
-                && route(preferLittle: false, hasWindow: false) != .little),
-            ("Little Arc never falls back to a tab",
-             route(preferLittle: true, hasWindow: true) != .tab),
-            ("the window is Arc's size", Look.littleWidth == 1000 && Look.littleHeight == 700),
-            ("its bar puts the pill's centre on the traffic lights' line",
-             Look.littleTopInset + Look.pillHeight / 2 == Look.lightsCentre),
-            ("the pill is the sidebar's pill, at the sidebar's height",
-             Look.streamlined || Look.pillHeight == Look.rowHeight),
-        ] + openIn()
-    }
-
-    /// "Open in ⟨Space⟩": the label, and the rule that decides which Space it names.
-    nonisolated static func openIn() -> [(String, Bool)] {
-        let (work, personal, gone) = (UUID(), UUID(), UUID())
-        let both = [work, personal]
-        return [
-            ("the button names the Space the page would land in",
-             openInTitle(space: "Work") == "Open in Work"),
-            ("a Space named with spaces around it is still named cleanly",
-             openInTitle(space: "  Work  ") == "Open in Work"),
-            ("no Space to name leaves no dangling preposition",
-             openInTitle(space: nil) == "Open in"),
-            ("\u{2026}and neither does a Space whose name is blank",
-             openInTitle(space: "   ") == "Open in"),
-            ("the browser window's Space is the one offered",
-             target(spaces: both, showing: personal, last: work) == personal),
-            ("with no window open, the Space the profile was last left in",
-             target(spaces: both, showing: nil, last: personal) == personal),
-            ("with neither, the profile's first Space",
-             target(spaces: both, showing: nil, last: nil) == work),
-            ("a Space deleted while the Little Vane stood open is not offered",
-             target(spaces: both, showing: gone, last: personal) == personal),
-            ("\u{2026}and neither is a stale last-used one",
-             target(spaces: both, showing: nil, last: gone) == work),
-            ("a profile with no Spaces at all names none",
-             target(spaces: [], showing: work, last: personal) == nil),
-            ("the menu keeps the profile's own order, whichever Space is current",
-             target(spaces: both, showing: personal, last: nil) == personal
-                && both == [work, personal]),
-
-            // A private Little Vane. Arc's incognito holds no Space, so the whole of
-            // "which Space?" is the wrong question — and answering it anyway named one the
-            // page never reached.
-            ("a private Little Vane names no Space, whatever the profile holds",
-             target(spaces: both, showing: personal, last: work, isPrivate: true) == nil),
-            ("…and an ordinary one is unaffected by the same call",
-             target(spaces: both, showing: personal, last: work, isPrivate: false) == personal),
-            ("…so its button names the window instead",
-             openInTitle(space: nil, isPrivate: true) == "Open in Window"),
-            ("…and says so even if a Space name is handed to it anyway",
-             openInTitle(space: "Work", isPrivate: true) == "Open in Window"),
-            ("an ordinary one still names its Space",
-             openInTitle(space: "Work", isPrivate: false) == "Open in Work"),
-            ("a private page may be handed to a Private Window",
-             canHand(pageIsPrivate: true, windowIsPrivate: true)),
-            ("…and never to an ordinary one, which would write it into history",
-             !canHand(pageIsPrivate: true, windowIsPrivate: false)),
-            ("an ordinary page may be handed to an ordinary window",
-             canHand(pageIsPrivate: false, windowIsPrivate: false)),
-            ("…and never to a Private Window, which would throw it away",
-             !canHand(pageIsPrivate: false, windowIsPrivate: true)),
-            ("the hand-off names the Space it went to",
-             moved(to: "Work", isPrivate: false) == "Moved to Work."),
-            ("…the window when there is no Space to name",
-             moved(to: nil, isPrivate: false) == "Moved to the browser window."),
-            ("…and the Private Window by name, never a Space",
-             moved(to: "Work", isPrivate: true) == "Moved to the Private Window."),
-        ]
-    }
 }
 
 extension TabStore {
     /// ⌘W and File ▸ Archive Tab. Arc archives the tab into the sidebar; a Little Arc has no
     /// sidebar to archive into and no second tab to fall back on, so the window goes instead.
     /// One definition, so the menu item and the key equivalent cannot disagree about it.
-    func closeOrArchive() {
+    package func closeOrArchive() {
         // ⌘W with rows ticked archives all of them — the selection is what "the tab" means
         // while it stands. See Selection.swift.
         if !selection.isEmpty { archiveSelection(); return }
         // Nothing showing — every tab archived or closed — and ⌘W again: the window is the
         // only thing left to close, so it closes, as Arc's does. A Little Vane closes on
         // the first ⌘W because its one tab is the window.
-        if isLittle || active == nil { window?.performClose(nil) } else { archiveWithToast() }
+        // A locked folder's lock screen is a tab, not an empty window: ⌘W must not close the
+        // window, and archiving it without unlocking would bypass the lock, so it does nothing.
+        if isLittle || (active == nil && lockedPageFolder == nil) { window?.performClose(nil) } else { archiveWithToast() }
     }
 }
 
@@ -593,20 +394,20 @@ struct LittleArcView: View {
 
     var body: some View {
         ZStack {
-            WindowGlass()
             SpaceGround()
             CompactBarStack(shownChanged: showLights) {
                 LittleArcBar()
                     .padding(.bottom, Look.littleTopInset)
                     // Over the page it needs a ground of its own; above it, the window's shows.
-                    .background { if autoHide { ZStack { WindowGlass(); SpaceGround() } } }
+                    .background { if autoHide { SpaceGround() } }
             } page: {
-                WebCard(topGap: 0, edgeToEdge: true)
+                WebCard(store: store, gap: 0)
             }
             // Last, so ⌘L's bar composites over the bar as well as the page.
             if let mode = store.palette {
                 PaletteView(mode: mode) { store.palette = nil }
-                    .transition(.opacity)
+                    // It fades itself in (`PaletteAppear`); this is the close's fade.
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
         }
         // `.fullSizeContentView` still leaves SwiftUI a titlebar-sized safe area, which
@@ -637,7 +438,7 @@ struct LittleArcBar: View {
     var body: some View {
         HStack(spacing: Look.inset) {
             Spacer().frame(width: 62)          // traffic lights
-            AddressPill(tab: store.active, showsProfile: true)
+            AddressPill(store: store, tab: store.active, showsProfile: true)
             OpenInButton()
                 .layoutPriority(1)
         }
@@ -659,8 +460,8 @@ struct LittleArcBar: View {
 /// is exactly the old layout: the bar above, the page under it. On, the page takes the bar's
 /// room and the bar slides down over it — never pushing it — from the window's top edge.
 /// Website dialogs (`WebsitePopupWindow`) keep their origin strip regardless.
-enum CompactBar {
-    static let prefKey = "compactAutoHideToolbar"
+package enum CompactBar {
+    package static let prefKey = "compactAutoHideToolbar"
     /// The strip along the top edge that brings a hidden bar back.
     static let edge: CGFloat = 6
     /// How long a shortcut keeps the bar up, and how long the pointer may stray before it goes.
@@ -762,13 +563,13 @@ private struct EdgeHover: NSViewRepresentable {
 
     final class Strip: NSView {
         var changed: (Bool) -> Void
-        init(changed: @escaping (Bool) -> Void) {
+        package init(changed: @escaping (Bool) -> Void) {
             self.changed = changed
             super.init(frame: .zero)
             addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
                                            owner: self))
         }
-        required init?(coder: NSCoder) { nil }
+        package required init?(coder: NSCoder) { nil }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func mouseEntered(with event: NSEvent) { changed(true) }
         override func mouseExited(with event: NSEvent) { changed(false) }

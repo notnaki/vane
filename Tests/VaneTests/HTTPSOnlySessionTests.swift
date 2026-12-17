@@ -33,6 +33,29 @@ import XCTest
         [(normal, Profile.incognito.id), (Profile.incognito.id, normal), (normal, other)]
     }
 
+    func testExceptionsAreSealedAndExpireAfterAWeek() {
+        let clock = CertificateTrust.now
+        var time = Date.now
+        CertificateTrust.now = { time }
+        defer { CertificateTrust.now = clock }
+        HTTPSOnly.allow(host: "probe.example", profileID: normal)
+        XCTAssertTrue(HTTPSOnly.isExcepted(host: "probe.example", profileID: normal))
+        XCTAssertFalse(HTTPSOnly.isExcepted(host: "probe.example", profileID: other), "Sealed to its profile")
+        HTTPSOnly.defaults.set(["planted.example": "9999999999|forged"], forKey: HTTPSOnly.key(normal))
+        XCTAssertFalse(HTTPSOnly.isExcepted(host: "planted.example", profileID: normal), "Not written by Vane")
+        HTTPSOnly.defaults.set(["legacy.example"], forKey: HTTPSOnly.key(other))
+        XCTAssertFalse(HTTPSOnly.isExcepted(host: "legacy.example", profileID: other), "An old plain list is not read")
+        HTTPSOnly.allow(host: "probe.example", profileID: normal)
+        time += CertificateTrust.lifetime + 1
+        XCTAssertFalse(HTTPSOnly.isExcepted(host: "probe.example", profileID: normal), "Expired after a week")
+    }
+
+    func testOnlyTheTabFollowingAPortalCheckSkipsTheUpgrade() {
+        XCTAssertEqual(HTTPSOnly.decide(url: http, isMainFrame: true, profileID: normal, portal: true, now: now), .allow)
+        XCTAssertEqual(HTTPSOnly.decide(url: http, isMainFrame: true, profileID: normal, now: now), .upgrade(https),
+                       "every other tab keeps HTTPS-Only while a portal is suspected")
+    }
+
     func testUpgradeAttemptsStayWithinTheirBrowsingSession() {
         for (source, destination) in isolationPairs {
             HTTPSOnly.forgetLoopState()

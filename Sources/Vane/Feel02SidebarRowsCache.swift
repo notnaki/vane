@@ -7,7 +7,9 @@ import Foundation
 @MainActor final class Feel02SidebarRowsCache {
     final class Snapshot {
         let rows: [SidebarRows.Row]
-        let todayCount: Int
+        /// Not part of `sameRows`: a section keeps its snapshot, and so its native
+        /// owners, when only another section's count moved.
+        var todayCount: Int
         /// Small outlines retain their unlocked, collapsed children so scrolling and
         /// disclosure reuse native controls. Large outlines keep viewport-only mounting.
         let retainedRows: [SidebarRows.Row]?
@@ -16,6 +18,12 @@ import Foundation
         /// Membership outlives disclosure, while `rows` remains visibility- and
         /// authentication-filtered. Cached owners must forget actual deletions.
         let structuralRowIDs: Set<String>
+        /// Rows inside a folder that asks for authentication, locked or not, read from the
+        /// current shape. Cached owners never keep these built while they are hidden.
+        var lockedRowIDs: Set<String> = []
+        /// Accessible rows under collapsed folders, which a section builds ahead of their
+        /// first unfold. Not part of `sameRows`: `structuralRowIDs` covers their membership.
+        var foldedRows: [SidebarRows.Row] = []
 
         init(rows: [SidebarRows.Row], todayCount: Int, retainedRows: [SidebarRows.Row]?,
              eagerlyMountsVisibleRows: Bool = false, structuralRowIDs: Set<String>? = nil) {
@@ -24,6 +32,22 @@ import Foundation
             self.retainedRows = retainedRows
             self.eagerlyMountsVisibleRows = eagerlyMountsVisibleRows
             self.structuralRowIDs = structuralRowIDs ?? Set(rows.map(\.id))
+        }
+
+        func sameRows(as other: Snapshot) -> Bool {
+            func same(_ a: [SidebarRows.Row], _ b: [SidebarRows.Row]) -> Bool {
+                a.count == b.count && zip(a, b).allSatisfy {
+                    $0.tab === $1.tab && $0.visible.depth == $1.visible.depth && $0.visible.entry == $1.visible.entry
+                }
+            }
+            let retained: Bool
+            switch (retainedRows, other.retainedRows) {
+            case (nil, nil): retained = true
+            case let (a?, b?): retained = same(a, b)
+            default: retained = false
+            }
+            return retained && same(rows, other.rows) && eagerlyMountsVisibleRows == other.eagerlyMountsVisibleRows
+                && structuralRowIDs == other.structuralRowIDs && lockedRowIDs == other.lockedRowIDs
         }
     }
 
@@ -56,6 +80,20 @@ import Foundation
         return store.tabs.count + folders <= 40
     }
 
+    /// Fails closed: a row whose parent chain cannot be followed counts as locked.
+    nonisolated static func lockedRowIDs(in shape: Pins) -> Set<String> {
+        let byID = Dictionary(shape.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return Set(shape.entries.filter { entry in
+            var parent = entry.parent, depth = 0
+            while let id = parent {
+                guard let folder = byID[id.uuidString], depth < shape.entries.count else { return true }
+                if folder.folder?.requiresAuthentication == true { return true }
+                parent = folder.parent; depth += 1
+            }
+            return false
+        }.map(\.id))
+    }
+
     func resolve(in store: TabStore, shape: Pins) -> Snapshot {
         let unlocked = store.unlockedFolders
         let next = Key(owner: ObjectIdentifier(store), tabs: store.tabs.map(ObjectIdentifier.init),
@@ -66,8 +104,8 @@ import Foundation
         let accessible = store.accessibleTabs
         let rows = SidebarRows(tabs: accessible, splits: store.splits,
             shape: shape, unlocked: unlocked).rows
-        var retainedRows: [SidebarRows.Row]?
-        if Self.retainsRows(in: store), shape.entries.count <= 40 {
+        var expandedRows: [SidebarRows.Row] = []
+        if shape.entries.contains(where: { $0.folder?.collapsed == true }) {
             var expanded = shape
             for index in expanded.entries.indices {
                 if var folder = expanded.entries[index].folder {
@@ -79,19 +117,30 @@ import Foundation
                 uniquingKeysWith: { first, _ in first })
             // Expanding changes disclosure only. Authentication and split-lead filtering
             // still run before constructing retained surfaces, including nested locks.
-            retainedRows = SidebarRows(tabs: accessible, splits: store.splits,
+            expandedRows = SidebarRows(tabs: accessible, splits: store.splits,
                 shape: expanded, unlocked: unlocked).rows.map { row in
                     SidebarRows.Row(visible: Pins.Visible(entry: originals[row.id] ?? row.visible.entry,
                         depth: row.visible.depth), tab: row.tab)
                 }
         }
+        let retainedRows = Self.retainsRows(in: store) && shape.entries.count <= 40
+            ? (expandedRows.isEmpty ? rows : expandedRows) : nil
         let folders = store.pins.entries.filter { $0.folder != nil }.count
             + store.todayShape.entries.filter { $0.folder != nil }.count
         let result = Snapshot(rows: rows, todayCount: accessible.filter { $0.kind == .today }.count,
             retainedRows: retainedRows,
             eagerlyMountsVisibleRows: Self.usesBoundedEagerRows(tabCount: store.tabs.count, folderCount: folders),
             structuralRowIDs: Set(shape.entries.map(\.id)))
+        result.lockedRowIDs = Self.lockedRowIDs(in: shape)
+        let shown = Set(rows.map(\.id))
+        result.foldedRows = expandedRows.filter { !shown.contains($0.id) }
         key = next
+        // The key names every tab, so a Today tab opening re-resolves Pinned too. Its rows
+        // are the same: keep the snapshot, which keeps every Pinned owner from rebuilding.
+        if let snapshot, snapshot.sameRows(as: result) {
+            snapshot.todayCount = result.todayCount
+            return snapshot
+        }
         snapshot = result
         return result
     }

@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import XCTest
 @testable import vane
+@testable import VanePasswords
 
 private final class ReviewedCredentialFixture: @unchecked Sendable {
     private let lock = NSLock()

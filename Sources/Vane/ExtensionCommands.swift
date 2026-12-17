@@ -4,24 +4,8 @@ import WebKit
 /// Keyboard commands are user gestures. Route them only from their originating browser
 /// window, after Vane shortcuts. Editors retain text-insertion chords while modified
 /// extension commands remain available for workflows such as password autofill.
-@MainActor enum ExtensionCommands {
-    struct Descriptor: Identifiable {
-        let id: String
-        let title: String
-        let shortcut: String
-        let conflict: String?
-    }
-
-    static func descriptors(for context: WKWebExtensionContext) -> [Descriptor] {
-        context.commands.map { command in
-            let binding = binding(for: command)
-            return Descriptor(id: command.id, title: command.title.isEmpty ? command.id : command.title,
-                              shortcut: binding.isAssigned ? binding.display : "Not assigned",
-                              conflict: conflict(for: command))
-        }
-    }
-
-    static func handle(_ event: NSEvent) -> Bool {
+@MainActor package enum ExtensionCommands {
+    package static func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, !event.isARepeat,
               NSApp.modalWindow == nil, let window = event.window, window.isKeyWindow,
               window.attachedSheet == nil,
@@ -63,16 +47,7 @@ import WebKit
         return false
     }
 
-    private static func binding(for command: WKWebExtension.Command) -> Keybinding {
-        var mods: Keybinding.Mods = []
-        if command.modifierFlags.contains(.command) { mods.insert(.command) }
-        if command.modifierFlags.contains(.control) { mods.insert(.control) }
-        if command.modifierFlags.contains(.option) { mods.insert(.option) }
-        if command.modifierFlags.contains(.shift) { mods.insert(.shift) }
-        return Keybinding(command.activationKey ?? "", mods)
-    }
-
-    private static func browserConflict(for binding: Keybinding) -> String? {
+    package static func browserConflict(for binding: Keybinding) -> String? {
         guard binding.isAssigned else { return nil }
         if let command = Keybindings.command(for: binding)
             ?? Keybindings.aliases.first(where: { $0.value == binding })?.key {
@@ -103,18 +78,5 @@ import WebKit
         if flags.contains(.option) { result.insert(.option) }
         if flags.contains(.shift) { result.insert(.shift) }
         return result
-    }
-
-    private static func conflict(for command: WKWebExtension.Command) -> String? {
-        let key = binding(for: command)
-        guard key.isAssigned else { return nil }
-        if let conflict = browserConflict(for: key) { return conflict }
-        guard let context = command.webExtensionContext,
-              let controller = context.webExtensionController else { return nil }
-        let others = controller.extensionContexts.filter { $0 !== context && $0.isLoaded }
-        if let other = others.first(where: { $0.commands.contains { binding(for: $0) == key } }) {
-            return "Also used by \(other.webExtension.displayName ?? "another extension"). Only one extension receives this shortcut."
-        }
-        return nil
     }
 }

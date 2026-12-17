@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneUpdater
 
 final class UpdaterFailureTests: XCTestCase {
     func testTruncatedAndInvalidArchivesAreTransientAndLeaveDestinationUntouched() throws {

@@ -2,12 +2,12 @@ import AppKit
 
 /// One decision for the navigation delegate and the modifier hint. Page scripts can
 /// override a click themselves; this describes the browser's handling of an ordinary link.
-enum LinkInteraction {
+package enum LinkInteraction {
     nonisolated static func allows(_ destination: URL, from source: URL?) -> Bool {
         !destination.isFileURL || source?.isFileURL == true
     }
-    enum Target: String, Equatable, Sendable { case main, newWindow, subframe }
-    enum Action: Equatable, Sendable {
+    package enum Target: String, Equatable, Sendable { case main, newWindow, subframe }
+    package enum Action: Equatable, Sendable {
         case navigate, tab(focus: Bool), split, little, peek
         /// WebKit must construct this page with its opener-linked configuration.
         case popup(floating: Bool)
@@ -25,7 +25,7 @@ enum LinkInteraction {
     }
 
     struct Context {
-        var kind: TabKind
+        package var kind: TabKind
         var source: URL
         var target: Target = .main
         var canPeek = true
@@ -33,13 +33,13 @@ enum LinkInteraction {
         var floating = false
     }
 
-    struct Preferences {
+    package struct Preferences {
         var littleLinks = true
         var shiftPeek = true
         var automaticPeek = true
 
-        static let littleKey = "optionCommandClickLittleVane"
-        static let shiftKey = "shiftClickPeek"
+        package static let littleKey = "optionCommandClickLittleVane"
+        package static let shiftKey = "shiftClickPeek"
 
         @MainActor static var current: Self {
             .init(littleLinks: UserDefaults.vane.object(forKey: littleKey) as? Bool ?? true,
@@ -82,6 +82,21 @@ enum LinkInteraction {
         case .navigate: return fallback
         case .peek: return .peek
         case .newTab(let focus): return context.target == .newWindow ? fallback : .tab(focus: focus)
+        }
+    }
+
+    /// A script's click opens no tabs, splits, Peeks or Little Vane windows (by modifier or
+    /// by routing rule) without the user behind it, and takes no focus. Where the click
+    /// would have opened a Peek or tab beside the page — a pinned tab's other-site link —
+    /// it loads in the tab instead, as the page could do itself by setting its location;
+    /// a link that turns out to be a download stays a download. A `target=_blank` link
+    /// goes WebKit's own pop-up path, which asks the site's Pop-ups answer.
+    nonisolated static func scripted(_ action: Action, canPeek: Bool, target: Target = .main) -> Action {
+        switch action {
+        case .tab where !canPeek: .navigate
+        case .tab, .peek: target == .newWindow ? .popup(floating: false) : .navigate
+        case .split, .little: .navigate
+        default: action
         }
     }
 

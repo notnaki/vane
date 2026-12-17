@@ -1,0 +1,134 @@
+import Foundation
+import vane
+
+// `vane selfcheck`'s feed folder checks: parsing, discovery and the cap, with no network.
+extension Feeds {
+    package static func check() -> [(String, Bool)] {
+        var out: [(String, Bool)] = []
+        func assert(_ name: String, _ ok: Bool) { out.append((name, ok)) }
+        func xml(_ s: String) -> Data { Data(s.utf8) }
+
+        let rss = parse(xml("""
+        <?xml version="1.0"?><rss version="2.0"><channel><title>Ex Blog</title><link>https://ex.com/</link>
+        <item><title>One</title><link>https://ex.com/1</link><pubDate>Mon, 14 Dec 2026 10:00:00 GMT</pubDate></item>
+        <item><title>A &amp; B</title><link>https://ex.com/2</link></item>
+        </channel></rss>
+        """))
+        assert("an RSS feed parses to its entries",
+               rss?.title == "Ex Blog" && rss?.entries.map(\.url) == ["https://ex.com/1", "https://ex.com/2"])
+        assert("…with entities decoded in titles", rss?.entries.last?.title == "A & B")
+        assert("…and a date read", rss?.entries.first?.date != nil)
+
+        let atom = parse(xml("""
+        <feed xmlns="http://www.w3.org/2005/Atom"><title>Atom Ex</title>
+        <link rel="self" href="https://ex.com/feed.atom"/><link href="https://ex.com/"/>
+        <entry><title type="html"><![CDATA[C & D]]></title>
+        <link rel="replies" href="https://ex.com/a#comments"/>
+        <link rel="alternate" href="https://ex.com/a"/>
+        <link rel="self" href="https://ex.com/a.atom"/>
+        <updated>2026-12-14T10:00:00Z</updated></entry></feed>
+        """))
+        assert("an Atom entry is its alternate link, not self or replies",
+               atom?.entries.map(\.url) == ["https://ex.com/a"])
+        assert("…with CDATA titles read as text", atom?.entries.first?.title == "C & D")
+        assert("…and the feed's site is its rel-less link", atom?.site == "https://ex.com/")
+
+        let rdf = parse(xml("""
+        <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/">
+        <channel><title>RDF Ex</title><link>https://ex.com/</link></channel>
+        <item><title>R</title><link>https://ex.com/r</link></item></rdf:RDF>
+        """))
+        assert("an RSS 1.0 (RDF) feed parses", rdf?.entries.map(\.url) == ["https://ex.com/r"])
+
+        let podcast = parse(xml("""
+        <rss version="2.0"><channel><title>Pod</title><link>https://pod.com/</link>
+        <item><title>E1</title><link>https://pod.com/</link><enclosure url="https://cdn.pod.com/e1.mp3" type="audio/mpeg"/></item>
+        <item><title>E2</title><link>https://pod.com/</link><enclosure url="https://cdn.pod.com/e2.mp3" type="audio/mpeg"/></item>
+        </channel></rss>
+        """))
+        assert("podcast episodes sharing the show page become their own files",
+               podcast?.entries.map(\.url) == ["https://cdn.pod.com/e1.mp3", "https://cdn.pod.com/e2.mp3"])
+
+        let hostile = parse(xml("""
+        <rss version="2.0"><channel><title>H</title>
+        <item><title>x</title><link>javascript:alert(1)</link></item>
+        <item><title>y</title><link>file:///etc/passwd</link></item>
+        <item><title>z</title><link>https://ok.com/z</link></item>
+        </channel></rss>
+        """))
+        assert("only web links become rows", hostile?.entries.map(\.url) == ["https://ok.com/z"])
+        let guid = parse(xml("""
+        <rss version="2.0"><channel><title>G</title>
+        <item><title>g</title><guid isPermaLink="true">https://ex.com/g</guid></item>
+        <item><title>h</title><guid isPermaLink="false">tag:ex.com,1</guid></item>
+        </channel></rss>
+        """))
+        assert("a permalink guid stands in for a missing link, an opaque one does not",
+               guid?.entries.map(\.url) == ["https://ex.com/g"])
+
+        assert("a page that is not a feed parses to nothing", parse(xml("<html><body>hi</body></html>")) == nil)
+        assert("…and neither do arbitrary bytes", parse(Data([0xff, 0x00, 0x13])) == nil)
+
+        let base = URL(string: "https://ex.com/blog/")!
+        assert("a page's feed link is found and resolved against the page",
+               discover(xml(#"<html><head><link rel="alternate" type="application/atom+xml" title="Feed" href="/feed.xml"></head></html>"#),
+                        base: base)?.absoluteString == "https://ex.com/feed.xml")
+        assert("…in either attribute order",
+               discover(xml(#"<link href="rss" type="application/rss+xml" rel="alternate">"#),
+                        base: base)?.absoluteString == "https://ex.com/blog/rss")
+        assert("a page without one has none",
+               discover(xml(#"<link rel="stylesheet" href="/s.css">"#), base: base) == nil)
+        assert("a feed link to a non-web scheme is refused",
+               discover(xml(#"<link rel="alternate" type="application/rss+xml" href="javascript:x">"#), base: base) == nil)
+
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let many = Parsed(title: "M", site: nil, entries: (0..<30).map {
+            Entry(url: "https://ex.com/\($0)", title: "\($0)", date: now.addingTimeInterval(Double($0) * 60))
+        })
+        let top = newest(many)
+        assert("a feed folder holds the newest twenty-five, newest first",
+               top.count == 25 && top.first?.url == "https://ex.com/29" && top.last?.url == "https://ex.com/5")
+        let undated = Parsed(title: "U", site: nil, entries: [Entry(url: "https://ex.com/b", title: "b", date: nil),
+                                                              Entry(url: "https://ex.com/a", title: "a", date: now)])
+        assert("…and keeps the feed's own order when not every entry has a date",
+               newest(undated).map(\.url) == ["https://ex.com/b", "https://ex.com/a"])
+        assert("a duplicated entry is one row",
+               newest(Parsed(title: "D", site: nil, entries: [Entry(url: "https://ex.com/x", title: "1", date: nil),
+                                                              Entry(url: "https://ex.com/x", title: "2", date: nil)])).count == 1)
+        // Review fixes.
+        let unicode = parse(xml(#"<rss version="2.0"><channel><title>U</title><item><title>u</title><link>https://ex.com/ü-post</link></item></channel></rss>"#))
+        assert("an entry url is normalised the way a tab will store it",
+               unicode?.entries.first?.url == URL(string: "https://ex.com/ü-post")?.absoluteString
+                   && unicode?.entries.first?.url == "https://ex.com/%C3%BC-post")
+        let messy = parse(xml(#"<rss version="2.0"><channel><title>M</title><item><title><![CDATA[Q&amp;A &#8217;s <em>x</em>]]></title><link>https://ex.com/m</link></item><item><title>Tom &amp;amp; Jerry</title><link>https://ex.com/t</link></item></channel></rss>"#))
+        assert("titles come out as plain text, whatever the feed escaped",
+               messy?.entries.map(\.title) == ["Q&A \u{2019}s x", "Tom & Jerry"])
+        assert("an http feed is fetched over https (App Transport Security blocks http)",
+               secure(URL(string: "http://ex.com/feed?a=1")!).absoluteString == "https://ex.com/feed?a=1"
+                   && secure(URL(string: "https://ex.com/f")!).absoluteString == "https://ex.com/f")
+        assert("a new feed folder's problem says nothing about a folder that does not exist yet",
+               [GitHub.Trouble.badQuery, .offline, .refused(404)].allSatisfy { !problem(creating: $0).contains("kept") }
+                   && problem(creating: .badQuery) == "No feed found at that address.")
+
+        // The reconcile, matching feed rows by exact url: a site-wide link must never claim
+        // pages under it (a page dragged in by hand, say).
+        assert("with exact matching a page under an entry is not that entry",
+               GitHub.plan(have: ["https://ex.com/a/b"], want: ["https://ex.com/a"], closing: [],
+                           exact: true).add == ["https://ex.com/a"])
+        assert("…a row under an owned url is not the folder's",
+               GitHub.mine(["https://ex.com/x"], owned: ["https://ex.com/"], exact: true).isEmpty)
+        assert("…while prefix matching, for GitHub, still claims it",
+               GitHub.mine(["https://ex.com/x"], owned: ["https://ex.com"]) == ["https://ex.com/x"])
+        assert("an entry taken out stays out",
+               GitHub.dismissed(previous: [], owned: ["https://ex.com/1"], have: [],
+                                want: ["https://ex.com/1"], exact: true) == ["https://ex.com/1"])
+        let row = GitHub.Row(author: "The Verge", state: .open, date: Date().addingTimeInterval(-7200), feed: true)
+        assert("a feed row says its site and how long ago",
+               row.subtitle.hasPrefix("The Verge · ") && row.subtitle.count > "The Verge · ".count)
+        assert("a feed row's goodbye adds no badge",
+               GitHub.Row(author: "Ex", state: .unavailable, feed: true).subtitle == "Ex")
+        assert("a closed issue reads as an issue",
+               GitHub.State.closed.says("issue") == "Closed issue")
+        return out
+    }
+}

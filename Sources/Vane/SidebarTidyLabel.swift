@@ -3,9 +3,9 @@ import SwiftUI
 /// Shared by the live sidebar and the incoming Space preview.
 struct SidebarTidyLabel: View {
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 3) {
             TidyBroom().fill()
-                .frame(width: 11, height: Look.tidyRow)
+                .frame(width: 8, height: 11)
                 .accessibilityHidden(true)
             Text("Tidy")
         }

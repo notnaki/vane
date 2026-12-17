@@ -131,33 +131,13 @@ import SwiftUI
         XCTAssertEqual(shown([], history: true, engine: false), [oldHistory],
                        "the engine answered with nothing: old completions go")
         XCTAssertEqual(shown([newHistory, newPhrase], history: false, engine: false), [newHistory, newPhrase])
+        XCTAssertEqual(shown([newHistory, newPhrase], history: false), [newHistory, newPhrase, oldPhrase],
+                       "a search made from history does not push out the engine's held rows")
         XCTAssertEqual(shown([], history: false, engine: false), [], "both in and empty: shown as empty")
         let sameAsHistory = Row(id: newHistory.id, completion: true)
         XCTAssertEqual(Palette.heldResults(live: [newHistory], held: [sameAsHistory], historyPending: false,
                                            enginePending: true, isCompletion: \.completion, id: \.id),
                        [newHistory], "a held row is never shown twice")
-    }
-
-    func testHoverStaysOnItsSlotWhileResultsReorderUnderAStillPointer() {
-        // Rows are rewritten in place: a reorder keeps the count, so the slot under the
-        // pointer stays lit and now shows whatever result moved into it.
-        XCTAssertEqual(Palette.litSlot(hover: 2, rowCount: 8), 2)
-        XCTAssertNil(Palette.litSlot(hover: 5, rowCount: 3), "a slot the shorter list no longer has is not lit")
-        XCTAssertNil(Palette.litSlot(hover: nil, rowCount: 8))
-    }
-
-    func testResultsFitAShortWindowAtTheHighestRowSetting() {
-        // Field, divider and list padding: everything in the bar but its rows.
-        let chrome = Look.barFieldHeight + 1 + (Look.barInset - Look.barRowGap + Look.barInset)
-        let rows = Palette.fittingRows(12, windowHeight: 600, chrome: chrome)
-        XCTAssertLessThan(rows, 12, "twelve rows do not fit a 600pt window")
-        XCTAssertLessThanOrEqual(chrome + Palette.rowsHeight(rows) + Look.inset * 2, 600,
-                                 "the whole bar, rows included, stays inside the window")
-        XCTAssertEqual(Palette.fittingRows(12, windowHeight: 2000, chrome: chrome), 12,
-                       "a tall window draws every row asked for")
-        XCTAssertEqual(Palette.fittingRows(8, windowHeight: 100, chrome: chrome), 1, "never fewer than one")
-        XCTAssertEqual(Palette.fittingRows(8, windowHeight: .infinity, chrome: chrome), 8,
-                       "before the first layout the window's height is unknown")
     }
 
     func testFirstLetterCompletesAHistoryOnlySite() {

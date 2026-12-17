@@ -1,13 +1,14 @@
 import AppKit
 import XCTest
 @testable import vane
+@testable import VaneUpdater
 
 @MainActor final class UpdaterChannelTests: XCTestCase {
     private func defaults() throws -> UserDefaults {
         let name = "vane-update-channel-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defaults.set(false, forKey: "checkForUpdates")
-        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        addTeardownBlock { UserDefaults.dropScratchSuite(name) }
         return defaults
     }
 

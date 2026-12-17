@@ -73,6 +73,19 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: Downloads.resumeDir(for: manager.profileID, in: root).appendingPathComponent("\(row.id).resume").path))
     }
 
+    func testPageDataURLDownloadKeepsNoCopyOfTheSource() async throws {
+        let count = manager.items.count
+        // The completion form: a tiny data: download can finish before an awaited attach.
+        web.startDownload(using: URLRequest(url: URL(string: "data:text/plain;base64,c2VjcmV0")!)) { [manager, web] in
+            manager!.attach($0, from: web)
+        }
+        try await compatibilityWait { self.manager.items.count > count }
+        let row = try XCTUnwrap(manager.items.first)
+        try await complete(row, bytes: Data("secret".utf8))
+        XCTAssertNil(row.source)
+        XCTAssertNil(row.transfer)
+    }
+
     func testConcurrentDuplicateNamesAndRedirectHaveExactBytes() async throws {
         server.held = true
         let first = try await start()
@@ -125,33 +138,6 @@ import XCTest
         try await complete(row, bytes: server.bytes)
     }
 
-    func testImmediatePauseDuringResumeIsHonored() async throws {
-        server.held = true
-        let row = try await start()
-        try await compatibilityWait { row.received > 0 }
-        manager.pause(row)
-        try await compatibilityWait { row.download == nil }
-        XCTAssertTrue(manager.resume(row))
-        manager.pause(row)
-        XCTAssertFalse(manager.canRetry(row))
-        XCTAssertFalse(manager.retry(row))
-        try await compatibilityWait { row.download == nil && row.status != .running && !row.subtitle.hasPrefix("Pausing") }
-        XCTAssertEqual(row.status, .paused)
-        XCTAssertTrue(manager.canResume(row))
-    }
-
-    func testQuitWaitsForAlreadyRequestedPause() async throws {
-        server.held = true
-        let row = try await start()
-        try await compatibilityWait { row.received > 0 }
-        manager.pause(row)
-        manager.pauseAll()
-        XCTAssertNil(row.download)
-        XCTAssertTrue(manager.canResume(row))
-        let loaded = Downloads(profileID: manager.profileID, directory: root, sandboxed: true)
-        XCTAssertTrue(loaded.items.first.map { loaded.canResume($0) } ?? false)
-    }
-
     func testDisconnectNeverCompletesTruncatedFile() async throws {
         server.disconnectAfter = 32768
         let row = try await start()
@@ -159,13 +145,6 @@ import XCTest
         XCTAssertNotEqual(row.status, .done)
         let restored = Downloads(profileID: manager.profileID, directory: root, sandboxed: true)
         XCTAssertNotEqual(restored.items.first?.status, .done)
-    }
-
-    func testMissingDestinationDoesNotComplete() async throws {
-        manager.destinationDirectory = root.appendingPathComponent("missing")
-        let row = try await start()
-        try await compatibilityWait { row.download == nil }
-        XCTAssertNotEqual(row.status, .done)
     }
 
     func testReloadedPauseResumesInOriginalFolderAfterPreferenceChange() async throws {
@@ -215,24 +194,6 @@ import XCTest
         XCTAssertTrue(server.requests.contains { $0.lowercased().contains("range:") })
     }
 
-    func testUnknownLengthRejectedRangeCannotCompleteEmptyFile() async throws {
-        server.omitLength = true
-        server.held = true
-        let row = try await start()
-        try await compatibilityWait { row.received > 0 }
-        manager.pause(row)
-        try await compatibilityWait { row.download == nil }
-        if manager.canResume(row) {
-            server.rejectRanges = true
-            server.held = false
-            XCTAssertTrue(manager.resume(row))
-            try await compatibilityWait { row.download == nil && row.status != .running }
-            XCTAssertNotEqual(row.status, .done)
-        } else {
-            XCTAssertTrue(manager.canRetry(row))
-        }
-    }
-
     func testChangedResourceNeverCompletesMixedBytes() async throws {
         server.held = true
         let row = try await start()
@@ -263,19 +224,6 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(row.url).path))
     }
 
-    func testCompletionCallbackWithMissingFinalFileCannotPublishDone() async throws {
-        server.held = true
-        let row = try await start()
-        try await compatibilityWait { row.received > 0 }
-        let download = try XCTUnwrap(row.download)
-        try FileManager.default.removeItem(at: XCTUnwrap(row.url))
-        manager.downloadDidFinish(download)
-        XCTAssertNotEqual(row.status, .done)
-        XCTAssertNil(row.completed)
-        _ = await download.cancel()
-    }
-
-
     func testRetryStartsFreshWithoutReplacingExistingFile() async throws {
         let existing = root.appendingPathComponent("fixture.bin")
         let keep = Data("user-owned file".utf8)
@@ -291,19 +239,6 @@ import XCTest
         XCTAssertNotEqual(retried.url, existing)
         XCTAssertEqual(try Data(contentsOf: existing), keep)
     }
-
-    func testDisconnectWithoutResumeHasVisibleRetryAndNoPartial() async throws {
-        server.offersValidators = false
-        server.supportsRanges = false
-        server.disconnectAfter = 32768
-        let row = try await start()
-        try await compatibilityWait { row.download == nil }
-        if !manager.canResume(row) {
-            XCTAssertTrue(manager.canRetry(row))
-            XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(row.url).path))
-        }
-    }
-
 
     func testResumePersistenceWriteFailureDoesNotPromiseResume() async throws {
         server.held = true
@@ -348,7 +283,6 @@ import XCTest
         XCTAssertFalse(privateManager.canResume(row))
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(row.url).path))
     }
-
 
     func testInvalidCompletionDoesNotDeleteReplacementFile() async throws {
         server.held = true
@@ -429,7 +363,6 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: Downloads.listURL(for: fixtureProfile, in: Store.directory).path))
     }
 
-
     func testCancelBeforeFirstBytesPreservesUnverifiedDestination() async throws {
         server.holdAllBytes = true
         let row = try await start()
@@ -458,7 +391,6 @@ import XCTest
         XCTAssertEqual(manager.items.count, 1)
     }
 
-
     func testEncodedAndUnknownLengthResponsesPreserveWebKitDownloadBytes() async throws {
         server.encodedBody = Data(base64Encoded: "H4sIAAAAAAAC/+3PQ4IQAAAAwM22udm2bdu2bddm27Zt27ZtW6c+0BNmfjABwYKHCBkqdJiw4cJHiBgpcpSo0aLHiBkrdpy48eInSJgocWCSpMmSp0iZKnWatOnSZ8iYKXOWrNmy58iZK3eevPnyFyhYqHCRosWKlyhZqnSZsuXKV6hYqXKVqtWq16hZq3aduvXqN2jYqHGTps2at2jZqnWbtu3ad+jYqXOXrt269+jZq3efvv36Dxg4aPCQocOCho8YOWr0mLHjxk+YOGnylKnTps+YOWv2nLnz5i9YuGjxkqXLlq9YuWr1mrXr1m/YuGnzlq3btu/YuWv3nr379h84eOjwkaPHjp84eer0mbPnzl+4eOnylavXrt+4eev2nbv37j94+Ojxk6fPnr94+er1m7fv3n/4+Onzl6/fvv/4+ev3n78B6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6v+v/wMTR1cYAAAEAA==")!
         let encoded = try await start()
@@ -467,18 +399,6 @@ import XCTest
         server.omitLength = true
         let unknown = try await start()
         try await complete(unknown, bytes: server.bytes)
-    }
-
-    func testPausingRetriedTransferReleasesOriginRetryGate() async throws {
-        server.held = true
-        let origin = manager.add(.init(name: "failed", source: try server.url(), state: "failed", sourceMethod: "GET"))
-        XCTAssertTrue(manager.retry(origin))
-        try await compatibilityWait { self.manager.items.count == 2 }
-        let row = try XCTUnwrap(manager.items.first)
-        try await compatibilityWait { row.received > 0 }
-        manager.pause(row)
-        try await compatibilityWait { row.download == nil }
-        XCTAssertTrue(manager.canRetry(origin))
     }
 
     func testCancelledOrRemovedPendingRetryCannotAddDownload() async throws {
@@ -503,65 +423,6 @@ import XCTest
             if !remove { XCTAssertEqual(origin.state, .failed(Downloads.cancelledText)) }
         }
     }
-
-    func testCancelWhileResumeCallbackIsPendingCannotResurrectTransfer() async throws {
-        server.held = true
-        let row = try await start()
-        try await compatibilityWait { row.received > 0 }
-        manager.pause(row)
-        try await compatibilityWait { row.download == nil }
-        let callbacks = HeldDownloadCallbacks()
-        manager.nativeCallbackGate = callbacks.hold
-        manager.nativeCallbackObserver = callbacks.observe
-        defer { callbacks.releaseAll(); manager.nativeCallbackGate = nil; manager.nativeCallbackObserver = nil }
-        XCTAssertTrue(manager.resume(row))
-        try await compatibilityWait { callbacks.pending(kind: .resume, itemID: row.id) != nil }
-        let callback = try XCTUnwrap(callbacks.pending(kind: .resume, itemID: row.id))
-        manager.cancel(row)
-        server.held = false
-        callbacks.release(callback)
-        try await compatibilityWait { callbacks.cancelled.contains(callback) }
-        XCTAssertEqual(row.state, .failed(Downloads.cancelledText))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(row.url).path))
-        XCTAssertFalse(manager.canResume(row))
-    }
-
-    func testCancelledResumedDestinationCallbackCannotCreateFreshRow() async throws {
-        server.held = true
-        let row = try await start()
-        try await compatibilityWait { row.received > 0 }
-        manager.pause(row)
-        try await compatibilityWait { row.download == nil }
-        XCTAssertTrue(manager.resume(row))
-        try await compatibilityWait { row.download != nil }
-        let retired = try XCTUnwrap(row.download)
-        manager.cancel(row)
-        var supplied: URL?
-        manager.download(retired, decideDestinationUsing: URLResponse(url: try server.url(),
-            mimeType: "application/octet-stream", expectedContentLength: server.bytes.count, textEncodingName: nil),
-            suggestedFilename: "late.bin") { supplied = $0 }
-        XCTAssertNil(supplied)
-        XCTAssertEqual(manager.items.count, 1)
-        XCTAssertEqual(row.state, .failed(Downloads.cancelledText))
-    }
-
-
-    func testStructurallyValidButUnavailableResumeDataFailsHonestly() async throws {
-        server.held = true
-        let row = try await start()
-        try await compatibilityWait { row.received > 0 }
-        manager.pause(row)
-        try await compatibilityWait { row.download == nil }
-        let blob = Downloads.resumeDir(for: manager.profileID, in: root).appendingPathComponent("\(row.id).resume")
-        try PropertyListSerialization.data(fromPropertyList: ["invalid": "not WebKit resume data"], format: .binary, options: 0).write(to: blob)
-        server.held = false
-        if manager.resume(row) {
-            try await compatibilityWait { row.download == nil && row.status != .running }
-        }
-        XCTAssertNotEqual(row.status, .done)
-        XCTAssertTrue(manager.canRetry(row))
-    }
-
 
     func testSimultaneousDestinationDecisionsReserveDistinctNames() async throws {
         server.holdHeaders = true

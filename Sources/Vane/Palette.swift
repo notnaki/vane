@@ -9,15 +9,15 @@ import SwiftUI
 /// Everything in this enum is a pure function of its arguments — no window server, no
 /// database, no network — so `vane selfcheck --pure` can assert the ranking on a headless
 /// box. The view below is the only part that touches the app.
-enum Palette {
+package enum Palette {
     /// Literal relevance tiers followed by the best fuzzy subsequence alignment.
-    static func score(_ query: String, _ target: String) -> Int? {
+    package static func score(_ query: String, _ target: String) -> Int? {
         SearchMatch(query).score(target)
     }
 
     /// Filter to what matches, best first. Stable — equal scores keep their input order,
     /// which is what makes the list predictable between keystrokes (and testable).
-    static func rank<T>(_ query: String, _ items: [T], key: (T) -> String) -> [T] {
+    package static func rank<T>(_ query: String, _ items: [T], key: (T) -> String) -> [T] {
         let match = SearchMatch(query)
         var hits: [(score: Int, order: Int, item: T)] = []
         for (i, item) in items.enumerated() {
@@ -42,6 +42,25 @@ enum Palette {
         return hits.map(\.item)
     }
 
+    /// `rankPages(...).prefix(limit)` over fields already passed through `SearchMatch.fold`,
+    /// keeping only the best `limit` instead of sorting every hit. Same order, ties included.
+    static func topPages<T>(_ query: String, _ items: [T], limit: Int,
+                            foldedTitle: (T) -> String, foldedURL: (T) -> String) -> [T] {
+        guard limit > 0 else { return [] }
+        let match = SearchMatch(query)
+        var best: [(score: Int, item: T)] = []
+        best.reserveCapacity(limit + 1)
+        for item in items {
+            guard let score = match.page(foldedTitle: foldedTitle(item), foldedURL: foldedURL(item)),
+                  best.count < limit || score > best[best.count - 1].score else { continue }
+            // After every equal score: earlier input stays ahead, as the stable sort keeps it.
+            let at = best.firstIndex { $0.score < score } ?? best.count
+            best.insert((score, item), at: at)
+            if best.count > limit { best.removeLast() }
+        }
+        return best.map(\.item)
+    }
+
     static func tabSourceAllowed(profileID: UUID, isPrivate: Bool, ownWindow: Bool,
                                  sourceProfileID: UUID, sourcePrivate: Bool, sourceLittle: Bool) -> Bool {
         ownWindow || (!isPrivate && !sourcePrivate && !sourceLittle && profileID == sourceProfileID)
@@ -52,7 +71,7 @@ enum Palette {
     /// switch to a tab whose title merely contains those letters somewhere. Strong means the
     /// query is how the title, the host, or a word of the title begins (a word only once the
     /// query is three characters, so a single letter does not claim every tab).
-    static func strong(_ query: String, title: String, url: String) -> Bool {
+    package static func strong(_ query: String, title: String, url: String) -> Bool {
         strongMatcher(query)(title, url)
     }
 
@@ -97,8 +116,15 @@ enum Palette {
         // A half that has answered — even with nothing — replaces its held rows.
         let keptHistory = historyPending && history.isEmpty ? held.filter { !isCompletion($0) } : history
         let ids = Set(keptHistory.map(id))
-        return keptHistory + (enginePending && completions.isEmpty
-            ? held.filter { isCompletion($0) && !ids.contains(id($0)) } : completions)
+        // Searches made from history arrive with it, so while the engine is out they join
+        // its held rows rather than replace them.
+        let fresh = Set(completions.map(id))
+        let keptCompletions = enginePending
+            ? completions + held.filter { isCompletion($0) && !ids.contains(id($0)) && !fresh.contains(id($0)) }
+            : completions
+        // The order `SearchSuggestions.merge` sets: a few history rows, the searches, the rest.
+        let lead = SearchSuggestions.localShare
+        return Array(keptHistory.prefix(lead)) + keptCompletions + Array(keptHistory.dropFirst(lead))
     }
 
     static func rowsHeight(_ count: Int) -> CGFloat {
@@ -115,13 +141,6 @@ enum Palette {
         let rows = ((room + Look.barRowGap) / (Look.barRowHeight + Look.barRowGap)).rounded(.down)
         guard rows.isFinite else { return max(1, wanted) }
         return max(1, min(wanted, Int(max(0, rows))))
-    }
-
-    /// The slot drawn as hovered. Results are rewritten in place under a still pointer, so
-    /// hover belongs to the slot, not to whichever result stood in it; a slot the list no
-    /// longer has is not lit.
-    static func litSlot(hover: Int?, rowCount: Int) -> Int? {
-        hover.flatMap { $0 < rowCount ? $0 : nil }
     }
 
     /// Whether an edit may complete inline: typing forward, or typing over the address ⌘L
@@ -192,7 +211,7 @@ enum Palette {
     /// answers to a query, and there is no query yet; a bar that opens on a wall of verbs
     /// is a bar you have to read before you can type. Everything comes back with the first
     /// character, where `arrange` below takes over.
-    static func empty<T>(tabs: [T], report: T, cap: Int = Look.barEmptyTabs) -> [T] {
+    package static func empty<T>(tabs: [T], report: T, cap: Int = Look.barEmptyTabs) -> [T] {
         Array(tabs.prefix(cap)) + [report]
     }
 
@@ -205,7 +224,7 @@ enum Palette {
     /// `rest` is the places that are neither open tabs nor completions: an archived tab to
     /// restore, a Space to switch to. They sit above the commands because they are somewhere
     /// to go, and below the tabs because a tab you already have open is the better answer.
-    static func arrange<T>(tabs: [T], typed: T, suggestions: [T], ai: T?, rest: [T] = [],
+    package static func arrange<T>(tabs: [T], typed: T, suggestions: [T], ai: T?, rest: [T] = [],
                            commands: [T], leadingTabs: Int = 3) -> [T] {
         var out = Array(tabs.prefix(leadingTabs))
         let lead = out.count
@@ -233,7 +252,7 @@ enum Palette {
     }
 
     /// How much of the actions catalogue this keystroke asks for.
-    enum ActionScope: Equatable {
+    package enum ActionScope: Equatable {
         /// No actions at all — an empty bar is its tabs, and the tab search is tabs only.
         case none
         /// Everything the query matches.
@@ -249,7 +268,7 @@ enum Palette {
     /// (or, in ⌘L's bar, under a url you are about to replace) is something to read before
     /// you can type. `filtered` is ⇥ — Arc's actions filter — which is a request for the
     /// catalogue itself, so an empty query there means "all of them", not "none".
-    static func actions(query: String, mode: PaletteMode, filtered: Bool = false) -> ActionScope {
+    package static func actions(query: String, mode: PaletteMode, filtered: Bool = false) -> ActionScope {
         if filtered { return .matching }
         if mode == .tabs { return .none }
         return query.trimmingCharacters(in: .whitespaces).isEmpty ? .none : .matching
@@ -258,180 +277,32 @@ enum Palette {
     /// ⌘T, ⌘L and ⌘⇧P over a bar that is already up close it (Arc v0.107): the same key that
     /// opened it is the fastest way out, and reopening a bar that never went away is what
     /// makes a browser feel stuck.
-    static func toggled(current: PaletteMode?, pressed: PaletteMode) -> PaletteMode? {
+    package static func toggled(current: PaletteMode?, pressed: PaletteMode) -> PaletteMode? {
         current == nil ? pressed : nil
     }
 
     /// Where Return loads, as Arc decides it. ⌘T's bar always makes a tab; ⌘L's replaces
     /// the page it was opened on; ⌘Return makes a tab whichever opened it. With nothing open
     /// there is nothing to replace, so a tab is made either way.
-    static func opensInNewTab(mode: PaletteMode, commandHeld: Bool, hasActiveTab: Bool) -> Bool {
+    package static func opensInNewTab(mode: PaletteMode, commandHeld: Bool, hasActiveTab: Bool) -> Bool {
         commandHeld || mode == .newTab || !hasActiveTab
     }
 
-    /// Selection after a result refresh. Query changes reset; later results retain selection.
-    static func selectedIndex(previous: Int, selectedID: String?, rowIDs: [String], reset: Bool) -> Int {
+    /// Selection after a result refresh. Query changes reset; later results retain the
+    /// selected row wherever it moved. A row that is gone resets to the top rather than
+    /// leaving Return on whichever different result now sits at the same index — unless the
+    /// user forgot that row (⌥⌘⌫), where, like Chrome, the selection stays in its slot.
+    package static func selectedIndex(selectedID: String?, rowIDs: [String], reset: Bool,
+                              forgottenAt: Int? = nil) -> Int {
         if reset { return 0 }
         if let selectedID, let kept = rowIDs.firstIndex(of: selectedID) { return kept }
-        return min(previous, max(0, rowIDs.count - 1))
+        return forgottenAt.map { min($0, max(0, rowIDs.count - 1)) } ?? 0
     }
 
     /// ⌘T at rest (#683): the tab in front leads the list, but Return on it does nothing, so
     /// the row under it — the last tab looked at, ⌃⇥'s answer — starts selected.
-    static func restingIndex(rowIDs: [String], currentID: String?, previousIsTab: Bool) -> Int {
+    package static func restingIndex(rowIDs: [String], currentID: String?, previousIsTab: Bool) -> Int {
         rowIDs.first == currentID && currentID != nil && previousIsTab ? 1 : 0
-    }
-
-    static func check() -> [(String, Bool)] {
-        // Force-unwrapped inside the assertions on purpose: a nil here is the failure the
-        // line above it already checks for, so it can only fire if the checks disagree.
-        let words = ["GitHub", "Gitlab", "git", "Hacker News"]
-        let none: [String] = []
-        let watched = MainActor.assumeIsolated { ChangeWatch.check() }
-        // The bar at rest. The order is `TabSwitcher.recent`'s — ⌃⇥'s own — so the list ⌘T
-        // opens on and the switcher's row can never disagree about which tab is "the last
-        // one". Six tabs, named, with a clock each; the third is the one in front.
-        let ids = (0..<6).map { _ in UUID() }
-        let named = ["one", "two", "three", "four", "five", "six"]
-        let clocks = [5.0, 9, 1, 7, 3, 8]
-        let stamped = zip(ids, clocks).map { ($0, Date(timeIntervalSince1970: $1)) }
-        let recent = TabSwitcher.recent(stamped, current: ids[2], limit: .max)
-            .compactMap { id in ids.firstIndex(of: id) }.map { named[$0] }
-        let atRest = empty(tabs: recent, report: "report")
-        return [
-            ("with nothing typed the bar is this window's tabs, the one in front first",
-             atRest.first == "three"),
-            ("…then the rest of them by when they were last looked at",
-             Array(atRest.dropLast()) == ["three", "two", "six", "four", "one"]),
-            ("…capped, so the bar opens as a glance rather than as the whole strip",
-             atRest.count == Look.barEmptyTabs + 1 && !atRest.contains("five")),
-            ("…and one row to report a problem, always last", atRest.last == "report"),
-            ("⌘T at rest selects the previous tab, not the one in front",
-             restingIndex(rowIDs: ["cur", "prev", "r"], currentID: "cur", previousIsTab: true) == 1),
-            ("…but not the report row when the front tab is the only one",
-             restingIndex(rowIDs: ["cur", "r"], currentID: "cur", previousIsTab: false) == 0),
-            ("…and nothing moves when no tab is in front",
-             restingIndex(rowIDs: ["prev", "r"], currentID: nil, previousIsTab: true) == 0),
-            ("a shorter list is not padded", empty(tabs: ["t1"], report: "r") == ["t1", "r"]),
-            ("…and a window with no tabs is that one row alone",
-             empty(tabs: none, report: "r") == ["r"]),
-            ("the cap is a cap, whatever it is set to",
-             empty(tabs: ["t1", "t2", "t3"], report: "r", cap: 2) == ["t1", "t2", "r"]),
-            // Where Return loads (§4 of the Arc spec): ⌘T makes a tab, ⌘L replaces the page.
-            ("⌘T's bar always opens in a new tab",
-             opensInNewTab(mode: .newTab, commandHeld: false, hasActiveTab: true)),
-            ("⌘L's bar replaces the page it was opened on",
-             !opensInNewTab(mode: .address, commandHeld: false, hasActiveTab: true)),
-            ("⌘Return opens in a new tab whichever way the bar was opened",
-             opensInNewTab(mode: .address, commandHeld: true, hasActiveTab: true)
-                && opensInNewTab(mode: .all, commandHeld: true, hasActiveTab: true)),
-            ("with nothing open there is nothing to replace, so a tab is made",
-             opensInNewTab(mode: .address, commandHeld: false, hasActiveTab: false)),
-            ("⌘⇧P's bar replaces the page too — it is the same bar",
-             !opensInNewTab(mode: .all, commandHeld: false, hasActiveTab: true)),
-            ("a title that begins with the query is a strong tab",
-             strong("git", title: "GitHub", url: "https://github.com")),
-            ("a host that begins with the query is a strong tab",
-             strong("you", title: "Never Gonna Give You Up", url: "https://www.youtube.com/watch")),
-            ("letters found somewhere in the title are not",
-             !strong("gpt", title: "Giant Purple Turtles", url: "https://example.com")),
-            ("a word of the title counts once the query has three letters",
-             strong("tur", title: "Giant Purple Turtles", url: "https://example.com")
-                && !strong("tu", title: "Giant Purple Turtles", url: "https://example.com")),
-            ("nothing typed makes nothing strong", !strong("", title: "GitHub", url: "https://github.com")),
-            ("no strong tab means the search leads and the tabs follow the completions",
-             arrange(tabs: ["t1", "t2"], typed: "q", suggestions: ["s1"], ai: nil, commands: none,
-                     leadingTabs: 0) == ["q", "s1", "t1", "t2"]),
-            ("a matching tab comes before what was typed",
-             arrange(tabs: ["t1"], typed: "q", suggestions: ["s1"], ai: nil, commands: none) == ["t1", "q", "s1"]),
-            ("at most three tabs lead; the rest follow the completions",
-             arrange(tabs: ["t1", "t2", "t3", "t4"], typed: "q", suggestions: ["s1"], ai: nil, commands: none)
-                == ["t1", "t2", "t3", "q", "s1", "t4"]),
-            ("the assistant sits two rows under what was typed",
-             arrange(tabs: ["t1"], typed: "q", suggestions: ["s1", "s2"], ai: "ai", commands: none)
-                == ["t1", "q", "s1", "ai", "s2"]),
-            ("…or right after it when there is nothing to complete to",
-             arrange(tabs: none, typed: "q", suggestions: none, ai: "ai", commands: none) == ["q", "ai"]),
-            ("commands are the tail",
-             arrange(tabs: ["t1"], typed: "q", suggestions: none, ai: nil, commands: ["c"]) == ["t1", "q", "c"]),
-            ("an archived tab or a Space follows the open tabs",
-             arrange(tabs: ["t1"], typed: "q", suggestions: none, ai: nil, rest: ["archived"],
-                     commands: none) == ["t1", "q", "archived"]),
-            ("…and still comes before the commands",
-             arrange(tabs: none, typed: "q", suggestions: none, ai: nil, rest: ["space"],
-                     commands: ["c"]) == ["q", "space", "c"]),
-            ("…and after every matching tab, not just the leading three",
-             arrange(tabs: ["t1", "t2", "t3", "t4"], typed: "q", suggestions: none, ai: nil,
-                     rest: ["archived"], commands: ["c"])
-                == ["t1", "t2", "t3", "q", "t4", "archived", "c"]),
-            ("…and under the completions and the assistant, which answer what was typed",
-             arrange(tabs: none, typed: "q", suggestions: ["s1"], ai: "ai", rest: ["space"],
-                     commands: none) == ["q", "s1", "ai", "space"]),
-
-            // Actions are always in reach (Arc) from the first character, not held back
-            // until three — and never under an empty field, where the bar is its tabs.
-            ("nothing typed offers no actions: ⌘⇧P's bar at rest is tabs, not verbs",
-             actions(query: "", mode: .all) == .none),
-            ("one character searches the whole catalogue",
-             actions(query: "r", mode: .all) == .matching),
-            ("…in ⌘L's bar too", actions(query: "r", mode: .address) == .matching),
-            ("…and in ⌘T's", actions(query: "r", mode: .newTab) == .matching),
-            ("…and ⌘L's bar stays out of the way while it is still showing an address",
-             actions(query: "", mode: .address) == .none),
-            ("whitespace is not a query", actions(query: "   ", mode: .all) == .none),
-            ("the tab search is tabs and nothing else",
-             actions(query: "reload", mode: .tabs) == .none),
-            // ⇥ is Arc's actions filter, and asks for the catalogue rather than the top of
-            // it — whatever opened the bar, and whatever is in the field. (The field is
-            // emptied on the way in: see the `.tab` case. ⌘L's bar is never empty, and its
-            // prefilled url ranked against the catalogue matches no action at all.)
-            ("⇥ hands the bar to the catalogue whichever key opened it",
-             actions(query: "", mode: .address, filtered: true) == .matching
-                && actions(query: "", mode: .all, filtered: true) == .matching
-                && actions(query: "", mode: .newTab, filtered: true) == .matching),
-            ("…and keeps filtering to them once something is typed at the scope",
-             actions(query: "re", mode: .address, filtered: true) == .matching),
-            ("…even in the tab search", actions(query: "", mode: .tabs, filtered: true) == .matching),
-
-            ("⌘T over a closed bar opens it", toggled(current: nil, pressed: .newTab) == .newTab),
-            ("⌘T over an open bar closes it",
-             toggled(current: .newTab, pressed: .newTab) == nil),
-            ("⌘L over a bar ⌘T opened closes it too — it is the same bar",
-             toggled(current: .newTab, pressed: .address) == nil),
-        ] + watched + [
-            ("query characters match in order", score("gh", "GitHub") != nil),
-            ("the same characters out of order do not match", score("hg", "GitHub") == nil),
-            ("matched characters may be scattered", score("gtb", "GitHub") != nil),
-            ("a query longer than the target never matches", score("github!", "GitHub") == nil),
-            ("no match returns nothing, not a zero score", score("zzz", "GitHub") == nil),
-            ("a partly-matching query still returns nothing", score("gitx", "GitHub") == nil),
-
-            ("matching is case-insensitive", score("GH", "github") == score("gh", "GitHub")),
-            ("case does not change the ranking",
-             score("git", "Git") == score("GIT", "git")),
-
-            ("a prefix match beats the same match mid-word",
-             score("doc", "docs.rs")! > score("doc", "mydocs.rs")!),
-            ("a word-start match beats the same match mid-word",
-             score("doc", "my-docs")! > score("doc", "mydocs")!),
-            ("contiguous characters beat scattered ones",
-             score("abc", "abcxx")! > score("abc", "axbxc")!),
-            ("on a tie the shorter target wins",
-             score("ab", "ab")! > score("ab", "abab")!),
-
-            ("an empty query matches everything", score("", "anything") == 0),
-            ("an empty query scores every target the same",
-             score("", "a") == score("", "a much longer target")),
-            ("an empty query keeps the input order",
-             rank("", words, key: { $0 }) == words),
-
-            ("rank drops the targets that do not match",
-             rank("git", words, key: { $0 }) == ["git", "GitHub", "Gitlab"]),
-            ("rank on no match returns an empty list",
-             rank("zzz", words, key: { $0 }).isEmpty),
-            ("rank puts the best match first",
-             rank("hn", words, key: { $0 }).first == "Hacker News"),
-        ] + PaletteCommand.check()
     }
 }
 
@@ -444,40 +315,17 @@ enum Palette {
 /// fine, because SwiftUI runs `onChange` on its next pass, after the write has landed.
 /// ponytail: one revision counter, not per-field subscriptions. A tab's progress fires this
 /// too, and the refresh it triggers is a rank over a few dozen titles — nothing to save.
-@MainActor final class ChangeWatch: ObservableObject {
-    @Published private(set) var revision = 0
+@MainActor package final class ChangeWatch: ObservableObject {
+    @Published package private(set) var revision = 0
     private var subscriptions: [AnyCancellable] = []
+    package init() {}
 
     /// Replace what is being watched. Anything watched before is dropped.
-    func watch<O: ObservableObject>(_ objects: [O])
+    package func watch<O: ObservableObject>(_ objects: [O])
     where O.ObjectWillChangePublisher == ObservableObjectPublisher {
         subscriptions = objects.map { o in
             o.objectWillChange.sink { [weak self] _ in self?.revision += 1 }
         }
-    }
-
-    /// A stand-in for a Tab, which needs WebKit: the same shape as far as the watch can see.
-    private final class Probe: ObservableObject { @Published var value = 0 }
-
-    static func check() -> [(String, Bool)] {
-        let watch = ChangeWatch()
-        let a = Probe(), b = Probe()
-        watch.watch([a])
-        a.value = 1
-        let bumped = watch.revision == 1
-        b.value = 1
-        let unwatchedIgnored = watch.revision == 1
-        watch.watch([b])
-        a.value = 2
-        let dropped = watch.revision == 1
-        b.value = 2
-        let rewatched = watch.revision == 2
-        return [
-            ("a change on a watched tab bumps the revision", bumped),
-            ("a tab that is not watched does not", unwatchedIgnored),
-            ("watching a new set drops the old one", dropped),
-            ("…and follows the new one", rewatched),
-        ]
     }
 }
 
@@ -488,7 +336,7 @@ enum Palette {
 /// The mode is only a starting filter: `.tabs` lists open tabs and nothing else, which is
 /// the "search tabs" gesture Arc and Safari both have. A separate overlay for that would be
 /// the same hundred lines with one line deleted.
-enum PaletteMode {
+package enum PaletteMode {
     case all, tabs, address, newTab
 
     @MainActor func usesSidebarAddress(in store: TabStore) -> Bool {
@@ -506,27 +354,67 @@ enum PaletteMode {
     var prompt: String { "Search or Enter URL…" }
 }
 
-
-/// A native scrim anchor exposes its actual compositor opacity, including the
-/// enclosing search fade, for presentation diagnostics.
+/// The search scrim, drawn by a native layer under the enclosing search fade.
 private struct PaletteScrimSurface: NSViewRepresentable {
     let opacity: Double
-    let gesture: SpaceGesture
+    let appear: PaletteAppear
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         view.wantsLayer = true
         view.setAccessibilityElement(false)
-        gesture.paletteScrimView = view
+        appear.ground = view
         return view
     }
 
     func updateNSView(_ view: NSView, context: Context) {
-        gesture.paletteScrimView = view
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         view.layer?.backgroundColor = NSColor.black.withAlphaComponent(opacity).cgColor
         CATransaction.commit()
+    }
+}
+
+/// The bar's fade and scale as it opens, played on the render server. Interpolated by
+/// SwiftUI, every frame re-rendered and hit-tested the whole search surface, about 8 ms,
+/// and the bar opened at 60 Hz. SwiftUI commits the bar hidden, then shown at once; these
+/// animations, added in that same commit, carry it from hidden to shown.
+@MainActor final class PaletteAppear {
+    /// Markers in the bar's own surface and beside it, to find the bar's layer.
+    weak var bar: NSView?
+    weak var ground: NSView?
+
+    /// False when the layers are not there to animate; the caller animates in SwiftUI.
+    func play(duration: TimeInterval, scale: CGFloat) -> Bool {
+        guard let bar, let ground, let layers = LayerSlide.movingLayers(for: [bar, ground]) else { return false }
+        let begin = CACurrentMediaTime()
+        func add(_ animation: CABasicAnimation, to layer: CALayer) {
+            animation.duration = duration
+            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animation.beginTime = begin
+            animation.fillMode = .both
+            animation.pinToDisplayRate(of: nil)
+            LayerSlide.add(animation, to: layer)
+        }
+        let layer = layers[0]
+        // About the bar's centre, as `scaleEffect` does, wherever SwiftUI put the anchor.
+        let size = layer.bounds.size
+        let dx = layer.bounds.midX - (layer.bounds.minX + layer.anchorPoint.x * size.width)
+        let dy = layer.bounds.midY - (layer.bounds.minY + layer.anchorPoint.y * size.height)
+        let grow = CABasicAnimation(keyPath: "transform")
+        grow.fromValue = CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(dx, dy, 0),
+                                                                   scale, scale, 1), -dx, -dy, 0)
+        grow.toValue = CATransform3DIdentity
+        grow.isAdditive = true
+        add(grow, to: layer)
+        // SwiftUI faded the whole surface, scrim included, and the bar again inside it.
+        for faded in [layer, layer.superlayer].compactMap({ $0 }) {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            add(fade, to: faded)
+        }
+        return true
     }
 }
 
@@ -538,8 +426,8 @@ private struct PaletteScrimSurface: NSViewRepresentable {
 ///
 /// `detail` is matched against and spoken, but never drawn: Arc's rows are a title and a
 /// verb. `subtitle` draws a tab's actual origin and window, or a history item's host.
-struct PaletteRow: Identifiable {
-    let id: String
+package struct PaletteRow: Identifiable {
+    package let id: String
     let icon: String
     var image: NSImage? = nil
     let title: String
@@ -552,6 +440,9 @@ struct PaletteRow: Identifiable {
     /// that is not a place — Report a Problem — this way: a chip where a favicon would be,
     /// so it reads as a button in a list of pages.
     var chip: Bool = false
+    /// A brand colour: the selected row fills with it and `image` is drawn as a contrasting
+    /// template on it. Only the "Ask ChatGPT/Claude" row has one.
+    var tint: Color? = nil
     /// The keystroke that does this without opening the bar at all, drawn down the right of
     /// an action row the way Arc's are. Empty for everything else.
     var shortcut: String = ""
@@ -561,6 +452,9 @@ struct PaletteRow: Identifiable {
     /// A url rather than a closure: forgetting is one call on one store, and the view is
     /// already the thing that has to redraw afterwards.
     var forget: String? = nil
+    /// A page this row opens that the user has been to before: its connection is warmed
+    /// while the row is selected. See `Predictive`. Nil for searches and typed text.
+    var preconnect: URL? = nil
     /// What VoiceOver calls this row, since the icon says it to everyone else.
     let kind: String
     /// `target` makes — or finds — the tab this row should load into, and is only called by
@@ -568,6 +462,17 @@ struct PaletteRow: Identifiable {
     /// same row a fresh tab: a row's closure is built when the list is, which is before the
     /// user has pressed anything.
     let run: @MainActor (_ target: () -> Tab) -> Void
+
+    /// The memberwise initializer, spelled out so VaneWindows' welcome preview can build rows.
+    package init(id: String, icon: String, image: NSImage? = nil, title: String, detail: String = "",
+                 matchURL: String = "", subtitle: String = "", trailing: String = "", chip: Bool = false,
+                 shortcut: String = "", forget: String? = nil, preconnect: URL? = nil, kind: String,
+                 run: @escaping @MainActor (_ target: () -> Tab) -> Void) {
+        self.id = id; self.icon = icon; self.image = image; self.title = title; self.detail = detail
+        self.matchURL = matchURL; self.subtitle = subtitle; self.trailing = trailing; self.chip = chip
+        self.shortcut = shortcut; self.forget = forget; self.preconnect = preconnect; self.kind = kind
+        self.run = run
+    }
 }
 
 /// The command bar's text field.
@@ -581,8 +486,8 @@ struct PaletteRow: Identifiable {
 ///
 /// Internal, not private: the find bar needs the same three things (selected on open, Return
 /// and Shift-Return seen first, focus that stays put), only smaller.
-struct CommandField: NSViewRepresentable {
-    enum Key {
+package struct CommandField: NSViewRepresentable {
+    package enum Key {
         case up, down, enter, shiftEnter, commandEnter, tab, escape, forget, backspace
         /// A delete removed only the highlighted inline completion; what was typed is unchanged.
         case dismissCompletion
@@ -610,6 +515,26 @@ struct CommandField: NSViewRepresentable {
     var closedKeyLoop = false
     /// Return true to swallow the key; false lets the field editor have it.
     let onKey: (Key) -> Bool
+
+    /// The memberwise initializer, spelled out so the Ask on Page panel (VaneAI) and the welcome preview (VaneWindows) can use it.
+    package init(text: Binding<String>, prompt: String, selectAll: Bool, label: String, hint: String,
+                 font: NSFont = Look.Typography.input.native, textColor: NSColor? = nil,
+                 focusRequest: Int = 0, canFocus: @escaping () -> Bool = { true },
+                 completion: String? = nil, closedKeyLoop: Bool = false,
+                 onKey: @escaping (Key) -> Bool) {
+        _text = text
+        self.prompt = prompt
+        self.selectAll = selectAll
+        self.label = label
+        self.hint = hint
+        self.font = font
+        self.textColor = textColor
+        self.focusRequest = focusRequest
+        self.canFocus = canFocus
+        self.completion = completion
+        self.closedKeyLoop = closedKeyLoop
+        self.onKey = onKey
+    }
 
     /// ⌥⌘⌫ never reaches `doCommandBySelector`: the field editor has no action bound to that
     /// combination, so AppKit drops it before the delegate is asked. Anything carrying ⌘ is
@@ -661,7 +586,7 @@ struct CommandField: NSViewRepresentable {
         }
     }
 
-    func makeNSView(context: Context) -> NSTextField {
+    package func makeNSView(context: Context) -> NSTextField {
         let f = BarField(string: text)
         f.closedKeyLoop = closedKeyLoop
         context.coordinator.watchSelection(of: f)
@@ -682,7 +607,7 @@ struct CommandField: NSViewRepresentable {
         return f
     }
 
-    func updateNSView(_ f: NSTextField, context: Context) {
+    package func updateNSView(_ f: NSTextField, context: Context) {
         // The coordinator holds a copy of this struct, so refresh it or the callbacks below
         // keep calling into the state the view had when it was first made.
         context.coordinator.parent = self
@@ -713,15 +638,15 @@ struct CommandField: NSViewRepresentable {
         context.coordinator.take(f, selectAll: selectAll)
     }
 
-    static func dismantleNSView(_ nsView: NSTextField, coordinator: Coordinator) {
+    package static func dismantleNSView(_ nsView: NSTextField, coordinator: Coordinator) {
         coordinator.invalidate()
         nsView.delegate = nil
         (nsView as? BarField)?.onMount = nil
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    package func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
+    @MainActor package final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: CommandField
         var focusRequest: Int?
         /// The field holds `parent.text` plus a selected completion tail.
@@ -796,7 +721,7 @@ struct CommandField: NSViewRepresentable {
             pendingField = nil
         }
 
-        func controlTextDidChange(_ note: Notification) {
+        package func controlTextDidChange(_ note: Notification) {
             guard let f = note.object as? NSTextField else { return }
             let hadCompletion = showsCompletion
             showsCompletion = false
@@ -809,7 +734,7 @@ struct CommandField: NSViewRepresentable {
             parent.text = f.stringValue
         }
 
-        func control(_ control: NSControl, textView: NSTextView,
+        package func control(_ control: NSControl, textView: NSTextView,
                      doCommandBy selector: Selector) -> Bool {
             // Shift-Return arrives as an ordinary insertNewline:, so the modifier has to be
             // read off the event that caused it.
@@ -847,9 +772,20 @@ struct CommandField: NSViewRepresentable {
     }
 }
 
+/// The command bar's ink, which follows the browser's appearance. Mac style takes the
+/// system's label colours and the accent instead, as Safari's suggestions draw theirs.
+private enum CommandInk {
+    static let selected = Look.mac ? Color.accentColor : Color.primary.opacity(0.11)
+    /// Text on `selected`: white on the accent, as a selected menu item's is.
+    static let selectedText = Look.mac ? Color.white : Color.primary
+    static let hovered = Look.mac ? MacSurface.hovered : Color.primary.opacity(0.06)
+    static let text = Look.mac ? BarInk.text : Color.primary.opacity(0.86)
+    static let secondary = Look.mac ? BarInk.trailing : Color.primary.opacity(0.64)
+}
+
 /// A result slot owns its pointer state. Hovering must not invalidate the field,
 /// tab snapshots, or neighboring results while the user scrolls through search.
-@MainActor struct PaletteResultRow: View {
+@MainActor package struct PaletteResultRow: View {
     let row: PaletteRow
     let index: Int
     let rowCount: Int
@@ -859,16 +795,37 @@ struct CommandField: NSViewRepresentable {
     let animations: Bool
     let activate: () -> Void
     let forget: () -> Void
-    @Environment(\.spaceChromeTheme) private var chromeTheme
     // Slots keep their identity while queries replace the result occupying them.
     @State private var hovering = false
     @State private var nativeHover = PaletteNativeHoverExperiment.enabled
 
-    var body: some View {
+    package init(row: PaletteRow, index: Int, rowCount: Int, selected: Bool, selectionColor: Color,
+                 favicons: Favicons, animations: Bool, activate: @escaping () -> Void,
+                 forget: @escaping () -> Void) {
+        self.row = row; self.index = index; self.rowCount = rowCount; self.selected = selected
+        self.selectionColor = selectionColor; self.favicons = favicons; self.animations = animations
+        self.activate = activate; self.forget = forget
+    }
+
+    // A solid selection fill does not follow the browser's color scheme.
+    private static func selectionInk(_ tint: Color) -> Color {
+        guard let rgb = NSColor(tint).usingColorSpace(.displayP3) else { return .white }
+        let color = ThemeColor(red: rgb.redComponent, green: rgb.greenComponent, blue: rgb.blueComponent)
+        // Black and white have equal contrast at relative luminance ~0.179.
+        return color.luminance > 0.179 ? .black : .white
+    }
+
+    package var body: some View {
         let on = selected
         let lit = hovering
+        let selectedInk = on ? Self.selectionInk(selectionColor) : Color.primary
+        let secondary = on ? selectedInk.opacity(0.85) : CommandInk.secondary
         HStack(spacing: Look.barRowSpacing) {
-            if let image = row.image {
+            if let image = row.image, row.tint != nil {
+                Image(nsImage: image).renderingMode(.template).resizable().scaledToFit()
+                    .foregroundStyle(on ? selectedInk : secondary)
+                    .frame(width: Look.rowIcon, height: Look.rowIcon)
+            } else if let image = row.image {
                 SiteIcon(icon: image, size: Look.rowIcon, rounded: !row.detail.hasPrefix("file:"))
             } else if ["Archived tab", "History", "Bookmark"].contains(row.kind) {
                 CachedFavicon(cache: favicons, url: URL(string: row.detail)) { image in
@@ -877,31 +834,29 @@ struct CommandField: NSViewRepresentable {
                     } else {
                         SpaceIcon(row.icon)
                             .font(Look.symbol)
-                            .foregroundStyle(Look.barGlyph)
+                            .foregroundStyle(secondary)
                             .frame(width: Look.rowIcon, height: Look.rowIcon)
                     }
                 }
             } else if row.chip {
                 SpaceIcon(row.icon)
                     .font(Look.chipGlyph)
-                    .foregroundStyle(Look.barGlyph)
+                    .foregroundStyle(secondary)
                     .frame(width: Look.chip, height: Look.chip)
-                    .background(Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
+                    .background(CommandInk.hovered, in: .rect(cornerRadius: Look.chipRadius))
                     // The chip is wider than the icon column, and centred on it, so the
                     // titles down the bar stay on one line whether or not a row wears one.
                     .frame(width: Look.rowIcon)
             } else {
                 SpaceIcon(row.icon)
                     .font(Look.symbol)
-                    .foregroundStyle(Look.barGlyph)
+                    .foregroundStyle(secondary)
                     .frame(width: Look.rowIcon, height: Look.rowIcon)
             }
-            // Arc's title is a light grey until the row is the one Return will press,
-            // when it goes to full white — the fill alone is not the whole selection here.
             Text(row.title).font(Look.rowText).lineLimit(1)
-                .foregroundStyle(on ? Look.barSelectedText : Look.barText)
+                .foregroundStyle(on ? selectedInk : CommandInk.text)
             if !row.subtitle.isEmpty {
-                Text(row.subtitle).font(Look.text).foregroundStyle(Look.barTrailing).lineLimit(1)
+                Text(row.subtitle).font(Look.text).foregroundStyle(secondary).lineLimit(1)
                     .truncationMode(.head).layoutPriority(1)
             }
             Spacer(minLength: Look.inset)
@@ -913,11 +868,14 @@ struct CommandField: NSViewRepresentable {
                 Button(action: forget) {
                     Image(systemName: "xmark")
                         .font(Look.chipGlyph)
-                        .foregroundStyle(Look.barGlyph)
+                        .foregroundStyle(secondary)
                         .frame(width: Look.chip, height: Look.chip)
-                        .background(Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
+                        .background(CommandInk.hovered, in: .rect(cornerRadius: Look.chipRadius))
                 }
                 .buttonStyle(.plain)
+                // Mouse-only, like every button in the bar: the field keeps the keyboard.
+                // With Keyboard Navigation on, a focusable button here takes ⌘T's focus (#907).
+                .focusable(false)
                 .opacity(lit || on ? 1 : 0)
                 .allowsHitTesting(lit || on)
                 .animation(animations ? Look.quick : nil, value: lit || on)
@@ -928,24 +886,25 @@ struct CommandField: NSViewRepresentable {
             // selected row's are the bright pair, because that is the one Return presses.
             if !row.shortcut.isEmpty {
                 Text(row.shortcut).font(Look.rowText)
-                    .foregroundStyle(on ? Look.barSelectedText : Look.barTrailing)
+                    .foregroundStyle(on ? selectedInk : secondary)
                     .lineLimit(1).layoutPriority(1)
             }
             if !row.trailing.isEmpty {
                 Text(row.trailing).font(Look.rowText)
-                    .foregroundStyle(on ? Look.barSelectedText : Look.barTrailing)
+                    .foregroundStyle(on ? selectedInk : secondary)
                     .lineLimit(1).layoutPriority(1)
+                // Arc's selected chip turns solid white, its arrow in the row's brand or Space colour.
                 Image(systemName: "arrow.right")
                     .font(Look.chipGlyph)
-                    .foregroundStyle(on ? Look.barSelectedText : Look.barGlyph)
+                    .foregroundStyle(on ? selectionColor : secondary)
                     .frame(width: Look.chip, height: Look.chip)
-                    .background(Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
+                    .background(on ? Look.barSelectedText : CommandInk.hovered, in: .rect(cornerRadius: Look.chipRadius))
             }
         }
         .padding(.horizontal, Look.barRowInset)
         .frame(height: Look.barRowHeight)
         .background(on ? selectionColor
-                    : (lit ? chromeTheme.barHovered : .clear),
+                    : (lit ? CommandInk.hovered : .clear),
                     in: .rect(cornerRadius: Look.pillRadius))
         .animation(animations ? Look.quick : nil, value: on)
         .animation(animations ? Look.quick : nil, value: lit)
@@ -1082,7 +1041,24 @@ private struct PaletteSuggestionWatch: View, Equatable {
 @MainActor struct PaletteView: View {
     private let profileManager = ProfileManager.shared
     @StateObject private var spaceCatalog = PaletteSpaceCatalog()
-    @Environment(\.spaceChromeTheme) private var chromeTheme
+    @Environment(\.spaceChromeTheme) private var spaceTheme
+    /// Mac style swaps in the system variant (accent selection); otherwise the Space's own.
+    private var chromeTheme: SpaceChromeTheme { spaceTheme.floating }
+    @Environment(\.colorScheme) private var scheme
+
+    private var commandFill: Color {
+        // Mac style: the system material shows through, as Safari's suggestions do.
+        if Look.mac { return MacSurface.fill }
+        let dark = scheme == .dark
+        let custom = ThemeColor(hex: BrowserThemes.shared[dark].command)
+        guard let tint = custom ?? chromeTheme.sidebar else { return Color(nsColor: Look.pageGround) }
+        let hsl = tint.hsl
+        // Preserve the difference between black, gray and white while keeping text legible.
+        let range = custom == nil ? 0.08 : 0.20
+        let lightness = (dark ? 0.04 : 0.98 - range) + hsl.l * range
+        return ThemeColor.hsl(h: hsl.h, s: hsl.s * 0.65, l: lightness).color
+    }
+
     @EnvironmentObject var store: TabStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var sidebar = SidebarWidth.shared
@@ -1096,7 +1072,15 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// The selected address is a starting value, not a query until the user edits it.
     @State private var seededAddress: String?
     @State private var initialized = false
+    /// The tab and Space the bar opened on: Return loads there, not into whatever a page
+    /// selected under it (a pop-up closing itself, or opening a tab).
+    @State private var openedOn: (tab: Tab.ID?, space: UUID?) = (nil, nil)
     @State private var index = 0
+    /// The row ⌥⌘⌫ just forgot and its slot: when it leaves the list (now, or when the
+    /// store's new results arrive) the selection stays in that slot instead of going to the top.
+    @State private var forgotten: (id: String, index: Int)?
+    /// The row ⌘T at rest picked: if it closes while still selected, pick again.
+    @State private var restingID: String?
     /// In-memory rows refresh immediately; database suggestions arrive separately.
     @State private var rows: [PaletteRow] = []
     @State private var layout = Feel03PaletteLayout<PaletteRow>()
@@ -1105,8 +1089,12 @@ private struct PaletteSuggestionWatch: View, Equatable {
     @State private var actionsOnly = false
     @State private var tabSpaceID: UUID?
     @State private var activeBang: Bang?
+    /// An extension's omnibox keyword the bar has turned to (`chrome.omnibox`).
+    @State private var keyword: ExtensionOmnibox.Keyword?
     /// False for the first frame, so the bar can scale and fade in from `appearScale`.
     @State private var shown = false
+    /// The open's fade and scale, on the render server.
+    @State private var appear = PaletteAppear()
     @State private var acceptingInput = true
     @State private var fieldFocusRequest = 0
     @State private var scrollRequest = 0
@@ -1123,6 +1111,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// Every open tab, in every window: a title or favicon arriving redraws the row for it.
     /// Observed by `PaletteTabWatch`, not here, so a tab's progress never re-runs this body.
     @State private var tabs = ChangeWatch()
+    @State private var placeCache = PlaceCache()
     @State private var tabChanges = 0
     @State private var suggestionChanges = 0
     // `.vane`, the store Search Settings writes through, so a `VANE_DATA_DIR` instance
@@ -1149,8 +1138,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
         motionDisabled ? nil : a
     }
 
+    private var omnibox: ExtensionOmnibox { ExtensionHost.host(for: store.profileID).omnibox }
+
     private var bangCandidate: Bangs.Activation? {
-        guard mode != .tabs, !actionsOnly, activeBang == nil else { return nil }
+        guard mode != .tabs, !actionsOnly, activeBang == nil, keyword == nil else { return nil }
         return Bangs.activation(typed)
     }
 
@@ -1178,16 +1169,25 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 // and VoiceOver should never land on a full-screen unlabelled rectangle.
                 Color.clear
                     .background {
-                        PaletteScrimSurface(opacity: sidebarAddress ? 0 : Look.scrimOpacity,
-                                            gesture: store.spaceGesture)
+                        PaletteScrimSurface(opacity: sidebarAddress ? 0 : Look.scrimOpacity, appear: appear)
                             .allowsHitTesting(false)
+                            .geometryGroup()
+                            .opacity(shown ? 1 : 0)
                     }
                     .contentShape(.rect)
-                    .onTapGesture { close() }
+                    // A click on a footer Space icon closes the bar and switches Space, as it
+                    // would with the bar closed, rather than only closing the bar.
+                    .onTapGesture(coordinateSpace: .global) { point in
+                        let target = store.spaceFooterTarget(at: point)
+                        close()
+                        if let target { store.spaceGesture.monitor.select(target, in: store) }
+                    }
                     .accessibilityHidden(true)
 
                 bar(listHeight: sizing.listHeight)
                     .frame(width: sizing.width)
+                    .background(LayerSlideMarker { appear.bar = $0 })
+                    .geometryGroup()
                     .scaleEffect(shown ? 1 : Look.appearScale)
                     .opacity(shown ? 1 : 0)
                     // Editing the current address opens over the sidebar pill. Other
@@ -1201,19 +1201,29 @@ private struct PaletteSuggestionWatch: View, Equatable {
                         $0.animation = motion(Look.list)
                     }
             }
+            // A layer of the palette's own for `PaletteAppear` to fade, whatever hosts it.
+            .geometryGroup()
         }
         .background {
             PaletteTabWatch(tabs: tabs, changes: $tabChanges).equatable()
             PaletteSuggestionWatch(state: store.suggestionState, changes: $suggestionChanges).equatable()
         }
         .vaneMotionPolicy()
+        .environment(\.searchSurface, true)
         .onDisappear {
             acceptingInput = false
             spaceCatalog.cancel()
-            if store.palette == nil { store.clearSuggestions() }
+            guard store.palette == nil else { return }
+            store.clearSuggestions()
+            // Row actions capture this view, which holds these same @State boxes: a cycle that
+            // kept every closed bar's state, and its subscription to each open tab, alive.
+            rows = []
+            heldSuggestions = []
+            layout = Feel03PaletteLayout()
+            tabs.watch([Tab]())
         }
         .onExitCommand { close() }
-        .onReceive(store.$palette) { presented in
+        .onReceive(store.palettePublisher) { presented in
             guard let presented else {
                 acceptingInput = false
                 spaceCatalog.cancel()
@@ -1228,13 +1238,33 @@ private struct PaletteSuggestionWatch: View, Equatable {
         .onAppear {
             if !initialized { beginSession(mode) }
             tabs.watch(allTabs)
-            withAnimation(motion(Look.appear)) { shown = true }
+            guard let animation = motion(Look.appear) else { shown = true; return }
+            // After the first commit, which drew the bar hidden: its layers exist now.
+            DispatchQueue.main.async {
+                // Closed in the meantime: its close fades it.
+                guard store.palette != nil else { return }
+                if appear.play(duration: Look.appearDuration, scale: Look.appearScale) {
+                    shown = true
+                } else {
+                    withAnimation(animation) { shown = true }
+                }
+            }
         }
         .onChange(of: query) { old, _ in
             acceptedCompletion = Palette.carriedCompletion(acceptedCompletion, completion: completion,
                                                            query: query)
             completionAllowed = Palette.typesForward(from: old, to: query, seeded: seededAddress)
             if query != seededAddress { seededAddress = nil }
+            // The extension answers what follows its keyword; nothing else is asked.
+            if keyword != nil {
+                omnibox.change(typed)
+                refresh()
+                return
+            }
+            if mode != .tabs, !actionsOnly, activeBang == nil, let found = omnibox.match(query, isPrivate: store.isPrivate) {
+                enterKeyword(found.keyword, text: found.text)
+                return
+            }
             if mode != .tabs, !actionsOnly, activeBang == nil,
                let activation = Bangs.activation(query, explicitOnly: true) {
                 enterBang(activation)
@@ -1254,6 +1284,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             heldSuggestions = []
             actionsOnly = false
             activeBang = nil
+            if keyword != nil { omnibox.cancel(); keyword = nil }
             tabSpaceID = nil
             store.clearSuggestions()
             if mode != .tabs { store.suggest(typed) }
@@ -1263,6 +1294,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
         // grow under the user without moving what they had already arrowed onto. The same
         // goes for a tab that renames itself or gets its favicon while the bar is up.
         .onChange(of: suggestionChanges) { refresh(reset: false, rebuildLocal: false) }
+        // The extension's suggestions, and its default suggestion's words.
+        // `@Published` sends before it stores: refresh on the next turn, once the new list is there.
+        .onReceive(omnibox.$suggestions.dropFirst().receive(on: RunLoop.main)) { _ in if keyword != nil { refresh(reset: false) } }
+        .onReceive(omnibox.$revision.dropFirst().receive(on: RunLoop.main)) { _ in if keyword != nil { refresh(reset: false) } }
         // Tab content or the set of tabs changed (see `PaletteTabWatch`).
         .onChange(of: tabChanges) { refresh(reset: false) }
         .onChange(of: tabSpaceID) { refresh() }
@@ -1324,10 +1359,28 @@ private struct PaletteSuggestionWatch: View, Equatable {
                     } else {
                         Image(systemName: actionsOnly ? "command" : "magnifyingglass")
                             .font(Look.fieldIcon)
-                            .foregroundStyle(Look.barPlaceholder)
+                            .foregroundStyle(CommandInk.secondary)
                     }
                 }
                 .frame(width: Look.rowIcon, height: Look.rowIcon)
+                if let keyword {
+                    Button { leaveKeyword() } label: {
+                        HStack(spacing: Look.barRowGap * 2) {
+                            if let icon = keyword.icon {
+                                Image(nsImage: icon).resizable().interpolation(.high).frame(width: Look.rowIcon, height: Look.rowIcon)
+                            }
+                            Text(keyword.name).font(Look.rowText)
+                        }
+                        .foregroundStyle(CommandInk.selectedText)
+                        .padding(.horizontal, Look.barRowInset)
+                        .padding(.vertical, Look.barRowGap)
+                        .background(CommandInk.selected, in: .capsule)
+                    }
+                    .buttonStyle(.plain).focusable(false)
+                    .fixedSize()
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .accessibilityLabel("Searching \(keyword.name). Click to leave it")
+                }
                 if let activeBang {
                     Button { leaveBang() } label: {
                         Text(activeBang.name).font(Look.rowText)
@@ -1336,16 +1389,16 @@ private struct PaletteSuggestionWatch: View, Equatable {
                             .padding(.vertical, Look.barRowGap)
                             .background(bangColor, in: .capsule)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).focusable(false)
                     .fixedSize()
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
                     .accessibilityLabel("Searching \(activeBang.name). Click to leave site search")
                 }
                 Group {
                     CommandField(text: fieldText, prompt: actionsOnly ? "Run a command…"
-                                 : (activeBang == nil ? mode.prompt : "Search…"),
+                                 : (activeBang == nil && keyword == nil ? mode.prompt : "Search…"),
                                  selectAll: mode == .address,
-                                 label: activeBang.map { "Search \($0.name)" }
+                                 label: (activeBang?.name ?? keyword?.name).map { "Search \($0)" }
                                      ?? (actionsOnly ? "Actions" : mode.title),
                                  hint: "Type to filter. Up and down arrows choose a result, "
                                      + "Return opens it, Tab activates a site shortcut or searches actions, "
@@ -1365,11 +1418,11 @@ private struct PaletteSuggestionWatch: View, Equatable {
                             Text("Tab")
                                 .padding(.horizontal, Look.barRowGap * 2)
                                 .padding(.vertical, Look.barRowGap)
-                                .background(Look.chipFill, in: .rect(cornerRadius: Look.chipRadius))
+                                .background(CommandInk.hovered, in: .rect(cornerRadius: Look.chipRadius))
                         }
-                        .font(Look.rowText).foregroundStyle(Look.barTrailing)
+                        .font(Look.rowText).foregroundStyle(CommandInk.secondary)
                     }
-                    .buttonStyle(.plain).fixedSize()
+                    .buttonStyle(.plain).focusable(false).fixedSize()
                     .accessibilityLabel("Search \(candidate.engine.name), press Tab to activate")
                 }
                 // The scope chip: with ⇥ on, the field says what it is searching, so a bar
@@ -1378,22 +1431,22 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 // sideways the moment ⇥ was pressed, and the caret is where the eye is.
                 if actionsOnly {
                     Text("Actions").font(Look.rowText)
-                        .foregroundStyle(Look.barSelectedText)
+                        .foregroundStyle(CommandInk.selectedText)
                         .padding(.horizontal, Look.barRowGap * 2)
                         .padding(.vertical, Look.barRowGap / 2)
-                        .background(chromeTheme.barSelected, in: .rect(cornerRadius: Look.chipRadius))
+                        .background(CommandInk.selected, in: .rect(cornerRadius: Look.chipRadius))
                         .fixedSize()
                         .accessibilityLabel("Searching actions")
                         .transition(.opacity)
-                } else if activeBang == nil, bangCandidate == nil {
+                } else if activeBang == nil, keyword == nil, bangCandidate == nil {
                     Button {
                         _ = key(.tab)
                         fieldFocusRequest += 1
                     } label: {
                         Text("⇥ Actions").font(Look.rowText)
-                            .foregroundStyle(Look.barTrailing)
+                            .foregroundStyle(CommandInk.secondary)
                     }
-                    .buttonStyle(.plain).fixedSize()
+                    .buttonStyle(.plain).focusable(false).fixedSize()
                     .accessibilityLabel("Search actions, press Tab to activate")
                     .transition(.opacity)
                 }
@@ -1402,6 +1455,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             .padding(.horizontal, Look.barInset + Look.barRowInset)
             .frame(height: fieldHeight)
             .animation(motion(Look.quick), value: activeBang)
+            .animation(motion(Look.quick), value: keyword)
             .animation(motion(Look.quick), value: actionsOnly)
 
             if mode == .tabs, !store.isPrivate, !store.isLittle, !actionsOnly {
@@ -1424,12 +1478,12 @@ private struct PaletteSuggestionWatch: View, Equatable {
             }
         }
         // Arc's bar is one flat surface, not glass: a blur of whatever is behind it,
-        // darkened almost to opaque, and a single hairline. No specular edge, no
+        // tinted to match the window, and a single hairline. No specular edge, no
         // refraction — the shadow is what lifts it off the page.
         .background {
             RoundedRectangle(cornerRadius: Look.barRadius)
-                .fill(chromeTheme.barFill)
-                .transaction(value: chromeTheme) {
+                .fill(commandFill)
+                .transaction(value: commandFill) {
                     // Search sits above the native handoff, so its colour must not
                     // inherit that covered content's animation suppression.
                     $0.disablesAnimations = motionDisabled
@@ -1437,11 +1491,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 }
         }
         .background(Look.barMaterial, in: .rect(cornerRadius: Look.barRadius))
-        .hairline(radius: Look.barRadius, Look.barStroke)
-        .shadow(color: Look.barShadow, radius: Look.barShadowRadius, y: Look.barShadowY)
-        // The bar is dark over anything, including a white page, so the semantic colours
-        // inside it have to resolve dark too — otherwise light mode paints black on black.
-        .environment(\.colorScheme, .dark)
+        .hairline(radius: Look.barRadius, Look.mac ? BarInk.stroke : Color.primary.opacity(0.18))
+        .shadow(color: BarInk.shadow, radius: Look.barShadowRadius, y: Look.barShadowY)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(mode.title)
         // The bar owns the window while it is up, so everything behind it is noise.
@@ -1471,6 +1522,12 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 guard rows.indices.contains(index) else { return }
                 proxy.scrollTo(index)
             }
+            .task(id: rows.indices.contains(index) ? rows[index].preconnect : nil) {
+                guard let url = rows.indices.contains(index) ? rows[index].preconnect : nil else { return }
+                try? await Task.sleep(for: Predictive.linger)
+                // Any loaded page of this window shares its profile's network session.
+                if !Task.isCancelled { Predictive.preconnect(url, from: store.active ?? store.tabs.first { $0.existingWeb != nil }) }
+            }
             .onChange(of: height) {
                 guard index > 0, rows.indices.contains(index) else { return }
                 proxy.scrollTo(index)
@@ -1480,7 +1537,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
 
     private func line(_ i: Int, _ row: PaletteRow) -> some View {
         PaletteResultRow(row: row, index: i, rowCount: rows.count, selected: i == index,
-            selectionColor: activeBang == nil ? chromeTheme.barSelected : bangColor,
+            selectionColor: activeBang == nil ? (row.tint ?? chromeTheme.barHighlight) : bangColor,
             favicons: store.favicons, animations: motion(Look.quick) != nil,
             activate: { index = i; activate() }, forget: { index = i; forget() })
     }
@@ -1500,9 +1557,11 @@ private struct PaletteSuggestionWatch: View, Equatable {
             completionAllowed = false
             refresh(reset: false)
         case .backspace:
+            if keyword != nil, query.isEmpty { leaveKeyword(); break }
             guard activeBang != nil, query.isEmpty else { return false }
             leaveBang()
         case .escape:
+            if keyword != nil { leaveKeyword(); break }
             if activeBang != nil { leaveBang(); break }
             // One Escape takes the actions filter off, the next closes the bar — the same
             // way Escape leaves a scope before it leaves the search everywhere else.
@@ -1512,6 +1571,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             refresh()
         case .shiftEnter:
             // Instant Links: skip the results page and open what it would have led to.
+            if keyword != nil { activate(); break }
             guard mode == .address || mode == .newTab, !typed.isEmpty else { return false }
             let tab = target()
             close()
@@ -1522,7 +1582,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             }
         case .tab:
             if let candidate = bangCandidate { enterBang(candidate); break }
-            if activeBang != nil { break }
+            if activeBang != nil || keyword != nil { break }
             // Arc's ⇥ narrows the bar to its actions. It used to hand the query to the
             // assistant instead, which was Vane's own invention and cost the bar the one
             // gesture Arc users reach for — the assistant keeps its own row, two under what
@@ -1555,6 +1615,29 @@ private struct PaletteSuggestionWatch: View, Equatable {
         axAnnounce("Searching \(activation.engine.name). Escape leaves site search.")
     }
 
+    private func enterKeyword(_ found: ExtensionOmnibox.Keyword, text: String) {
+        omnibox.start(found)
+        heldSuggestions = []
+        store.clearSuggestions()
+        // Setting the query sends the extension its first input, through `onChange(of: query)`.
+        withAnimation(motion(Look.quick)) {
+            keyword = found
+            seededAddress = nil
+            query = text
+        }
+        refresh()
+        axAnnounce("Searching \(found.name). Escape leaves it.")
+    }
+
+    private func leaveKeyword() {
+        let name = keyword?.name ?? "Extension"
+        omnibox.cancel()
+        withAnimation(motion(Look.quick)) { keyword = nil }
+        store.suggest(typed)
+        refresh()
+        axAnnounce("\(name) search off.")
+    }
+
     private func leaveBang() {
         withAnimation(motion(Look.quick)) { activeBang = nil }
         heldSuggestions = []
@@ -1569,12 +1652,22 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// the keystroke goes back to the field editor instead of vanishing.
     @discardableResult
     private func forget() -> Bool {
+        if keyword != nil {
+            // A suggestion the extension marked deletable: it hears which one.
+            guard rows.indices.contains(index), rows[index].forget != nil,
+                  let suggestion = omnibox.suggestions.first(where: { Self.omniboxRowID($0) == rows[index].id })
+            else { return false }
+            forgotten = (rows[index].id, index)
+            omnibox.delete(suggestion)
+            return true
+        }
         guard rows.indices.contains(index), let url = rows[index].forget else { return false }
         guard store.history.forget(url: url) else {
             HistoryWindow.showWriteFailure(store.history)
             return true
         }
         axAnnounce("Removed from history.")
+        forgotten = (rows[index].id, index)
         // The suggestion list is the store's, and it is what has just changed underneath.
         store.suggest(typed, scopedTo: activeBang)
         refresh(reset: false)
@@ -1589,8 +1682,13 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// else the tab it was opened on. Made only now, so a dismissed bar never leaves an
     /// empty tab behind.
     private func target(inNewTab: Bool = false) -> Tab {
-        Palette.opensInNewTab(mode: mode, commandHeld: inNewTab, hasActiveTab: store.active != nil)
-            ? store.newBlankTab() : (store.active ?? store.newBlankTab())
+        if Palette.opensInNewTab(mode: mode, commandHeld: inNewTab, hasActiveTab: store.active != nil) { return store.newBlankTab() }
+        // A Space switch is the user's; within the Space, the tab it opened on or, if a page
+        // closed that one, a fresh tab rather than whichever was selected next.
+        if openedOn.space == store.currentSpaceID, let id = openedOn.tab {
+            return store.tabs.first { $0.id == id && !store.isTabLocked(id) } ?? store.newBlankTab()
+        }
+        return store.active ?? store.newBlankTab()
     }
 
     private func move(_ delta: Int) {
@@ -1603,6 +1701,14 @@ private struct PaletteSuggestionWatch: View, Equatable {
     private func activate(inNewTab: Bool = false) {
         guard rows.indices.contains(index) else { return }
         let row = rows[index]
+        if keyword != nil {
+            // The extension opens what it likes, where the bar would have: this tab or a new one.
+            let text = row.id.hasPrefix("omnibox.") ? row.matchURL : typed
+            omnibox.enter(text, newTab: Palette.opensInNewTab(mode: mode, commandHeld: inNewTab, hasActiveTab: store.active != nil))
+            keyword = nil
+            close()
+            return
+        }
         // Dismiss first: a command may close this very window.
         let previousPage = store.activePageResponder
         close()
@@ -1629,8 +1735,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
         prepareCatalog()
         actionsOnly = false
         activeBang = nil
+        if keyword != nil { omnibox.cancel(); keyword = nil }
         tabSpaceID = nil
         seededAddress = presented == .address ? store.active?.address : nil
+        openedOn = (store.active?.id, store.currentSpaceID)
         query = seededAddress ?? ""
         initialized = true
         store.clearSuggestions()
@@ -1638,6 +1746,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
     }
 
     private func close() {
+        if keyword != nil { omnibox.cancel(); keyword = nil }
         acceptingInput = false
         spaceCatalog.cancel()
         store.clearSuggestions()
@@ -1647,7 +1756,9 @@ private struct PaletteSuggestionWatch: View, Equatable {
     // MARK: The list
 
     private func refresh(reset: Bool = true, rebuildLocal: Bool = true) {
-        let completed = inlineCompletion()
+        // Listed once per refresh: completion and ranking both read it.
+        let sources = tabSources()
+        let completed = inlineCompletion(tabs: sources)
         // The typed row is local: a completion arriving with history has to rebuild it.
         let rebuildLocal = rebuildLocal || completed != completion
         completion = completed
@@ -1657,13 +1768,15 @@ private struct PaletteSuggestionWatch: View, Equatable {
             var fresh = Feel03PaletteLayout<PaletteRow>()
             // Ranked as tabs; only the rows that can be shown are built.
             func matchingTabs() -> [TabSource] {
-                Palette.rankPages(query, tabSources(), title: \.tab.title, url: \.tab.address)
+                Palette.rankPages(query, sources, title: \.tab.title, url: \.tab.address)
             }
             if actionsOnly {
                 // ⇥: the catalogue and nothing else, so the bar reads as one list of verbs.
                 fresh.leading = commandRows()
             } else if mode == .tabs {
                 fresh.leading = matchingTabs().prefix(24).map(tabRow)
+            } else if keyword != nil {
+                fresh.leading = keywordRows()
             } else if activeBang != nil {
                 fresh.leading = typedRow().map { [$0] } ?? []
                 fresh.acceptsSuggestions = !fresh.leading.isEmpty
@@ -1678,8 +1791,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 // they are always *there*, from the first character on. Archived tabs and Spaces
                 // are places, so they are searched the moment there is something to search with.
                 // Ranked as places; rows are built only for those the 24-row tail can show.
-                let places = Palette.rankPages(typed, placeSources(), title: \.title, url: \.url)
-                    .prefix(24).map(placeRow)
+                let places = rankedPlaces().map(placeRow)
                 // Only a strong match leads, and only one: a search is what two typed letters
                 // mean far more often than "Switch to Tab", so the tabs that merely fuzz-match
                 // wait until after what the engine completes the words to.
@@ -1689,7 +1801,9 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 let strongFlags = tabs.map { isStrong($0.tab.title, $0.tab.address) }
                 let strong = zip(tabs, strongFlags).filter(\.1).map(\.0)
                 let weak = zip(tabs, strongFlags).filter { !$0.1 }.map(\.0)
-                let lead = min(strong.count, 1)
+                // Not in a Little Vane (#996): its bar is a search for *this* window, and a
+                // leading tab from the main window would make Return leave instead of searching.
+                let lead = store.isLittle ? 0 : min(strong.count, 1)
                 // Nothing past the lead and the 24-row tail is ever shown.
                 let ordered = (strong + weak).prefix(lead + 24).map(tabRow)
                 let commands = Palette.commandSections(typed, commands: commandRows(), title: \.title)
@@ -1726,14 +1840,21 @@ private struct PaletteSuggestionWatch: View, Equatable {
             fallback: !reset && selectedRow?.kind == "Search suggestion"
                 ? selectedRow : nil, id: \.id)
         rows = visible
-        index = Palette.selectedIndex(previous: index, selectedID: selectedID,
-                                      rowIDs: rows.map(\.id), reset: reset)
-        if reset, mode == .newTab, layout.leading.last?.id == "report" {
+        let rowIDs = rows.map(\.id)
+        let vanished = selectedID.map { !rowIDs.contains($0) } ?? false
+        let forgottenAt = reset ? nil : forgotten.flatMap { $0.id == selectedID ? $0.index : nil }
+        index = Palette.selectedIndex(selectedID: selectedID, rowIDs: rowIDs, reset: reset,
+                                      forgottenAt: forgottenAt)
+        // Kept only while the forgotten row is still listed, awaiting the store's new results.
+        if forgottenAt == nil || vanished { forgotten = nil }
+        if mode == .newTab, layout.leading.last?.id == "report",
+           reset || (vanished && selectedID == restingID) {
             index = Palette.restingIndex(
-                rowIDs: rows.map(\.id),
+                rowIDs: rowIDs,
                 currentID: store.current.map { Feel03TabContent.rowID($0, owner: store) },
                 previousIsTab: rows.count > 1 && rows[1].kind == "Open tab")
-        }
+            restingID = rows.indices.contains(index) ? rows[index].id : nil
+        } else if reset { restingID = nil }
         guard reset else { return }
         scrollRequest += 1
         axAnnounce(rows.isEmpty ? "No results" : "\(rows.count) result\(rows.count == 1 ? "" : "s")")
@@ -1743,12 +1864,12 @@ private struct PaletteSuggestionWatch: View, Equatable {
         completionAllowed && mode != .tabs && !actionsOnly && activeBang == nil && query == typed
     }
 
-    private func inlineCompletion() -> Palette.HostCompletion? {
+    private func inlineCompletion(tabs: [TabSource]) -> Palette.HostCompletion? {
         guard completesInline else { return nil }
         let urls = Palette.completionSources(
             typed: typed, history: store.suggestions.filter { !$0.completion }.map(\.url),
             held: store.suggestionsPending ? heldSuggestions.map(\.detail) : [],
-            firstLetter: firstLetterVisits, tabs: tabSources().map(\.tab.address))
+            firstLetter: firstLetterVisits, tabs: tabs.map(\.tab.address))
         return Palette.completeHost(typed, urls: urls)
     }
 
@@ -1766,6 +1887,27 @@ private struct PaletteSuggestionWatch: View, Equatable {
             firstLetterVisits = (letter, pages.map(\.url))
             refresh(reset: false, rebuildLocal: false)
         }
+    }
+
+    /// The extension's rows: its default suggestion for what is typed, then its own.
+    private func keywordRows() -> [PaletteRow] {
+        guard let keyword else { return [] }
+        let first = PaletteRow(id: "typed", icon: "puzzlepiece.extension", image: keyword.icon,
+                               title: omnibox.defaultDescription(keyword, text: typed) ?? (typed.isEmpty ? keyword.name : typed),
+                               trailing: keyword.name, kind: "Send to \(keyword.name)") { _ in }
+        var seen = Set<String>()
+        return [first] + omnibox.suggestions.filter { seen.insert(Self.omniboxRowID($0)).inserted }.map { suggestion in
+            PaletteRow(id: Self.omniboxRowID(suggestion), icon: "puzzlepiece.extension", image: keyword.icon,
+                       title: suggestion.description, matchURL: suggestion.content,
+                       subtitle: suggestion.content == suggestion.description ? "" : suggestion.content,
+                       forget: suggestion.deletable ? suggestion.content : nil, kind: "\(keyword.name) suggestion") { _ in }
+        }
+    }
+
+    /// An extension suggestion's row is named by what it is, not where it sat: newer
+    /// suggestions can arrive between the list being drawn and Return or ⌥⌘⌫.
+    private static func omniboxRowID(_ suggestion: ExtensionOmnibox.Suggestion) -> String {
+        "omnibox.\(suggestion.content)\u{0}\(suggestion.description)"
     }
 
     /// Row one: what Return does with exactly what is in the field. Which of the three it is
@@ -1805,7 +1947,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         if let site = completion ?? Palette.carriedCompletion(acceptedCompletion, completion: nil,
                                                               query: typed) {
             return PaletteRow(id: "typed", icon: "globe", title: completion == nil ? typed : site.text,
-                              trailing: "Open", kind: "Open") { target in
+                              trailing: "Open", preconnect: site.url, kind: "Open") { target in
                 target().go(site.url)
             }
         }
@@ -1838,7 +1980,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
         // Held is always what is on screen: typing faster than the engine answers must
         // still carry the newest history forward, not the list from before it arrived.
         heldSuggestions = shown
-        return shown
+        // The first row already opens the inline completion; its history twin would repeat it.
+        // Dropped only here: the held rows keep it, so the completion survives the next keystroke.
+        guard let completed = completion.map({ SearchSuggestions.key($0.url.absoluteString) }) else { return shown }
+        return shown.filter { $0.kind == "Search suggestion" || SearchSuggestions.key($0.detail) != completed }
     }
 
     /// History, bookmarks and engine completions, in the order `TabStore.suggest` merged
@@ -1859,6 +2004,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 // A completion belongs to the engine and a bookmark was put there on
                 // purpose; only a page you happened to visit is the bar's to forget.
                 forget: s.completion || s.bookmarked ? nil : s.url,
+                preconnect: s.completion ? nil : URL(string: s.url),
                 kind: s.completion ? "Search suggestion" : (s.bookmarked ? "Bookmark" : "History")
             ) { target in
                 guard let u = URL(string: s.url) else { return }
@@ -1927,7 +2073,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         return PaletteRow(id: "report", icon: "bubble.left", title: "Report a Problem",
                           detail: "Describe an issue · optionally include recent logs",
                           chip: true, kind: "Feedback") { [weak store] _ in
-            IssueReportWindow.show(in: store)
+            WindowsHooks.showIssueReport(store)
         }
     }
 
@@ -1953,11 +2099,40 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// strip is. Arc switches Space from the bar, and typing the name of the Space you want
     /// is faster than counting ⌃1…⌃9. A private window has no archive and no strip; a
     /// Little Arc has no Space to leave.
-    private func placeSources() -> [PlaceSource] {
+    private func rankedPlaces() -> [PlaceSource] {
         guard !store.isPrivate else { return [] }
-        let archived = Archive.shared(for: store.profileID).entries.map(PlaceSource.archived)
-        guard !store.isLittle else { return archived }
-        return archived + catalogStrip.filter { $0.id != store.currentSpaceID }.map(PlaceSource.space)
+        let archived = Archive.shared(for: store.profileID).entries
+        let spaces = store.isLittle ? [] : catalogStrip.filter { $0.id != store.currentSpaceID }
+        return placeCache.places(typed, archived: archived, spaces: spaces)
+    }
+
+    /// The best 24 places for a query, kept while only tabs or suggestions change, and the
+    /// archive's fields folded once per archive change rather than on every keystroke. A
+    /// reference so filling it never re-renders the bar.
+    @MainActor private final class PlaceCache {
+        private var archived: [Archive.Entry] = []
+        private var folded: [(title: String, url: String)] = []
+        private var key: (typed: String, spaces: [Space])?
+        private var ranked: [PlaceSource] = []
+
+        func places(_ typed: String, archived: [Archive.Entry], spaces: [Space]) -> [PlaceSource] {
+            // Array equality is an identity check first, so an unchanged archive costs nothing.
+            let archiveChanged = archived != self.archived
+            if !archiveChanged, let key, key.typed == typed, key.spaces == spaces { return ranked }
+            if archiveChanged {
+                self.archived = archived
+                folded = archived.map { entry in
+                    (SearchMatch.fold(PlaceSource.archived(entry).title), SearchMatch.fold(entry.url))
+                }
+            }
+            let items = folded.indices.map { ($0, PlaceSource.archived(archived[$0])) }
+                + spaces.map { (-1, PlaceSource.space($0)) }
+            ranked = Palette.topPages(typed, items, limit: 24,
+                foldedTitle: { $0.0 >= 0 ? self.folded[$0.0].title : SearchMatch.fold($0.1.title) },
+                foldedURL: { $0.0 >= 0 ? self.folded[$0.0].url : SearchMatch.fold($0.1.url) }).map(\.1)
+            key = (typed, spaces)
+            return ranked
+        }
     }
 
     /// Return on an archived tab puts it back where it was, which is what the Library's
@@ -1988,8 +2163,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         else { return [] }
         // Ranked on the title alone: matching the shortcut too would put every ⌘-something
         // under a query like "d", and the Shortcuts pane is where keys are searched.
-        return Palette.rank(typed, PaletteCommand.all(for: store, strip: catalogStrip,
-            ownSpaces: catalogSpaces), key: \.title).map { c in
+        return Palette.rank(typed, PaletteCommand.all(for: store, strip: catalogStrip), key: \.title).map { c in
             PaletteRow(id: "cmd:" + c.id, icon: c.icon, title: c.title,
                        detail: c.shortcut, shortcut: c.shortcut, kind: "Action") { _ in
                 c.run()
@@ -2014,12 +2188,15 @@ private struct PaletteSuggestionWatch: View, Equatable {
     }
 
     private func aiRow() -> PaletteRow? {
-        guard mode != .tabs, !typed.isEmpty else { return nil }
+        guard mode != .tabs, !typed.isEmpty, AIChat.isEnabled else { return nil }
         let (assistant, question) = AIChat.match(query) ?? (AIChat.preferred, query)
         guard let url = AIChat.url(for: question, using: assistant) else { return nil }
-        return PaletteRow(id: "ai", icon: "sparkles", title: question,
-                          trailing: "Ask \(assistant.name)", kind: "AI Chat") { _ in
+        let brand = AIChat.brand(assistant)
+        var row = PaletteRow(id: "ai", icon: "sparkles", image: brand?.logo, title: question,
+                             trailing: "Ask \(assistant.name)", kind: "AI Chat") { _ in
             (Windows.current ?? Windows.open()).newTab(url)
         }
+        row.tint = brand?.tint
+        return row
     }
 }

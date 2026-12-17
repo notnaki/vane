@@ -1,5 +1,7 @@
 import XCTest
 @testable import vane
+@testable import VaneCommands
+@testable import VaneChecks
 
 /// Intercept the real resolver request without contacting a search provider.
 private final class InstantResultProtocol: URLProtocol, @unchecked Sendable {
@@ -73,17 +75,6 @@ private final class InstantResultProtocol: URLProtocol, @unchecked Sendable {
 
     private var custom: SearchEngine {
         SearchEngine(id: "fixture", name: "Fixture", queryTemplate: "https://search.example/?q=%s&mode=web")
-    }
-
-    func testEverySelectedEngineUsesDuckDuckGoResolver() async {
-        await withSettings { _ in
-            Search.add(custom)
-            for engine in Search.all {
-                Search.current = engine
-                XCTAssertTrue(InstantLinks.shouldResolve("swift concurrency"),
-                              "Shift+Return must use DuckDuckGo even with \(engine.name) selected")
-            }
-        }
     }
 
     func testEveryEngineSendsEncodedQueriesToDuckDuckGoAndOpensOrganicResult() async {

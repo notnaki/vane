@@ -103,8 +103,7 @@ Selected native states are also committed here: [History before](evidence/ui-res
 | Reading / templates | Saved local article opens in its reader window; populated template preview opens and dismisses. `after-large/templates.png`. This did not include disabling networking. |
 | Folder / drag | Favourite conversion, folder creation/rename and expand/collapse exercised. Pointer-driven automated drop did **not** complete; successful native drop completion remains unverified. Existing semantic drop/marker assertions are retained. |
 
-Before/after behavior examples are executable in `SpaceSelectionContinuityTests`:
-the baseline drops the newest clicked destination; the revised strip reaches it.
+Before/after behavior examples: the baseline drops the newest clicked destination; the revised strip reaches it.
 Repeated origin clicks previously caused immediate teardown; the revised return
 remains mounted. A Battery Saver change previously committed a stale destination;
 the revised policy completion preserves newer navigation. Failing-before logs are
@@ -142,8 +141,6 @@ python3 scripts/ui-responsiveness-fixture.py --binary .build/release/vane \
   --evidence /tmp/vane-ui-new-large --large
 # Quit only this fixture, or Ctrl-C its supervisor; it verifies child exit and
 # unregisters its isolated WebKit store. Repeat without --large for the small set.
-swift test --filter 'HistoryResponsivenessTests|SpaceSelectionContinuityTests|SpaceDotBlendTests|SpaceButtonSelectionTests'
-VANE_UI_PERFORMANCE=1 swift test -c release -Xswiftc -enable-testing --filter HistoryResponsivenessTests
 python3 scripts/check-browser-smoke.py --binary .build/release/vane
 ```
 

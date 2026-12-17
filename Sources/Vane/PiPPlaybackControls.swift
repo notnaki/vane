@@ -134,7 +134,10 @@ import AppKit
         if window?.isKeyWindow != true { keyboardInteraction = false }
         let hovered = window?.frame.contains(pointer) == true
         let focusedControl = window?.isKeyWindow == true && window?.firstResponder is NSControl
-        setControlsVisible(hovered || focusedControl || keyboardInteraction || seek.isScrubbing)
+        // A hidden view leaves the accessibility tree, and VoiceOver's cursor never moves the
+        // pointer, so under VoiceOver the controls stay up rather than wait for a hover.
+        setControlsVisible(hovered || focusedControl || keyboardInteraction || seek.isScrubbing
+                           || NSWorkspace.shared.isVoiceOverEnabled)
     }
 
     private func setControlsVisible(_ visible: Bool) {

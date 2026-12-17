@@ -7,9 +7,9 @@ import SwiftUI
 /// ⌃ switches to it and Escape leaves everything as it was. A quick tap — down and up before
 /// the row has had time to draw — is the classic "back to the tab I was just on".
 ///
-/// The state is a plain value so `check()` can drive it without a window; `TabSwitching`
+/// The state is a plain value; `TabSwitching`
 /// holds one while ⌃ is down and does the AppKit part.
-struct TabSwitcher: Equatable {
+package struct TabSwitcher: Equatable {
     /// Most recently used first: `ids[0]` is the tab that was showing when ⌃⇥ was pressed.
     private(set) var ids: [UUID]
     /// The highlighted slot.
@@ -43,7 +43,7 @@ struct TabSwitcher: Equatable {
     /// first, capped. The showing tab is placed by hand rather than sorted into place because
     /// selecting a tab stamps both it *and* the one it replaced `.now`, and the replaced one is
     /// stamped a hair later — by the clock alone the previous tab would come first.
-    nonisolated static func recent(_ tabs: [(id: UUID, lastActive: Date)], current: UUID?,
+    package nonisolated static func recent(_ tabs: [(id: UUID, lastActive: Date)], current: UUID?,
                                    limit: Int = 5) -> [UUID] {
         guard limit > 0 else { return [] }
         let first = [current].compactMap { $0 }
@@ -73,8 +73,8 @@ struct TabSwitcher: Equatable {
 /// first ⌃⇥ until ⌃ comes up, and owns the two event monitors that make that work: a
 /// `.flagsChanged` one to see ⌃ let go, and a `.keyDown` one for Escape and ⌃W. ⌃⇥ itself
 /// keeps arriving through the ordinary keybinding route (`Menu.swift` → `step`).
-@MainActor final class TabSwitching: ObservableObject {
-    static let shared = TabSwitching()
+@MainActor package final class TabSwitching: ObservableObject {
+    package static let shared = TabSwitching()
 
     @Published private(set) var state: TabSwitcher?
     /// The row is drawn only once ⌃ has been held past `Look.switcherDelay`. A tap that is
@@ -87,7 +87,7 @@ struct TabSwitcher: Equatable {
     private var reveal: Task<Void, Never>?
 
     /// ⌃⇥ (+1) and ⌃⇧⇥ (−1): open on the first press, move on every one after.
-    func step(_ delta: Int) {
+    package func step(_ delta: Int) {
         if state != nil { state?.advance(by: delta); return }
         // The switcher walks a window's strip, and a Little Arc has one page and no strip.
         guard let s = Windows.main else { return }
@@ -213,7 +213,7 @@ private struct SwitcherCard: View {
         }
         .padding(.horizontal, Look.inset)
         .frame(width: Look.switcherCard, height: Look.switcherCardHeight)
-        .background(highlighted ? chromeTheme.barSelected : .clear, in: .rect(cornerRadius: Look.pillRadius))
+        .background(highlighted ? chromeTheme.barHighlight : .clear, in: .rect(cornerRadius: Look.pillRadius))
         .animation(Motion.reduced ? nil : Look.quick, value: highlighted)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(TidyTitles.title(for: tab))
@@ -222,45 +222,3 @@ private struct SwitcherCard: View {
 }
 
 // MARK: - check
-
-extension TabSwitcher {
-    nonisolated static func check() -> [(String, Bool)] {
-        let a = UUID(), b = UUID(), c = UUID(), d = UUID(), e = UUID(), f = UUID()
-        let t = { (t: Double) in Date(timeIntervalSince1970: t) }
-        let tabs = [(a, t(5)), (b, t(9)), (c, t(1)), (d, t(7)), (e, t(3)), (f, t(8))]
-        let mru = recent(tabs, current: c)
-        var out: [(String, Bool)] = [
-            ("the showing tab comes first even when its clock says otherwise", mru.first == c),
-            ("the rest follow by last use, newest first", Array(mru.dropFirst()) == [b, f, d, a]),
-            ("five cards, never more", mru.count == 5 && !mru.contains(e)),
-            ("no showing tab: plain MRU", recent(tabs, current: nil).first == b),
-            ("a lone tab is not a choice", TabSwitcher(recent: [a], current: a, delta: 1) == nil),
-            ("… nor backwards", TabSwitcher(recent: [a], current: a, delta: -1) == nil),
-            ("with nothing showing, a lone tab is the one card",
-             TabSwitcher(recent: [a], current: nil, delta: -1)?.highlighted == a),
-            ("no tabs at all is not a choice", TabSwitcher(recent: [], current: nil, delta: 1) == nil),
-        ]
-        guard var s = TabSwitcher(recent: [a, b, c], current: a, delta: 1) else {
-            return out + [("a session opens on the previous tab", false)]
-        }
-        out.append(("a session opens on the previous tab: the two-tab toggle", s.highlighted == b))
-        s.advance(by: 1)
-        out.append(("⇥ moves along", s.highlighted == c))
-        s.advance(by: 1)
-        out.append(("⇥ wraps back round to the current tab", s.highlighted == a))
-        s.advance(by: -1)
-        out.append(("⇧⇥ goes back, wrapping the other way", s.highlighted == c))
-        s.advance(by: -7)
-        out.append(("any stride wraps", s.highlighted == b))
-        out.append(("⌃⇧⇥ first press lands on the oldest",
-                    TabSwitcher(recent: [a, b, c], current: a, delta: -1)?.highlighted == c))
-        // ⌃W: [a, b, c] with b highlighted → [a, c], c under the highlight.
-        s = TabSwitcher(recent: [a, b, c], current: a, delta: 1)!
-        out.append(("closing the highlighted tab keeps the slot, so the next card slides under",
-                    s.removeHighlighted() && s.highlighted == c && s.ids == [a, c]))
-        out.append(("closing the last card steps the highlight back",
-                    s.removeHighlighted() && s.highlighted == a))
-        out.append(("closing the only card ends the session", !s.removeHighlighted()))
-        return out
-    }
-}

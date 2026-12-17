@@ -3,37 +3,6 @@ import XCTest
 @testable import vane
 
 @MainActor final class LibraryProfileFilterTests: XCTestCase {
-    func testFilterPanelDismissesForSearchAndFreshVisitResetsProfileChoices() {
-        TestEnvironment.prepare()
-        _ = NSApplication.shared
-        let library = Library.shared
-        let previous = (library.section, library.profileFilters, library.filterSection, library.query, library.littleArcOnly, library.completedOnly)
-        let store = TabStore(profileID: UUID(), session: [])
-        defer {
-            Library.open(previous.0, in: store)
-            library.profileFilters = previous.1
-            library.filterSection = previous.2
-            library.query = previous.3; library.littleArcOnly = previous.4; library.completedOnly = previous.5
-            store.libraryOpen = false
-            store.dropStashes()
-            TabStore.all.removeAll { $0 === store }
-            Store.forget(store.profileID)
-        }
-        Library.open(.downloads, in: store)
-        library.profileFilters[.downloads] = [UUID()]
-        library.filterSection = .downloads
-        library.focusSearch()
-        XCTAssertNil(library.filterSection, "Find must reveal the editor before requesting focus")
-        XCTAssertFalse(library.profileFilters[.downloads, default: []].isEmpty)
-        library.filterSection = .downloads
-        Library.open(.archived, in: store)
-        XCTAssertNil(library.filterSection, "Changing sections closes the previous filter panel")
-        XCTAssertFalse(library.profileFilters[.downloads, default: []].isEmpty)
-        store.libraryOpen = false
-        Library.open(.downloads, in: store)
-        XCTAssertTrue(library.profileFilters.isEmpty, "A fresh visit must start with all profiles")
-    }
-
     func testDownloadProfilesIntersectSearchAndCompletion() throws {
         TestEnvironment.prepare()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

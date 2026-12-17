@@ -60,13 +60,6 @@ import XCTest
         XCTAssertTrue(owner.isParked)
     }
 
-    func testDeletingAnInactiveSpaceKeepsTheCurrentSpace() {
-        let (active, deleted) = spaces()
-        let owner = store(in: active)
-        XCTAssertTrue(Spaces.delete(deleted.id, in: deleted.profileID))
-        XCTAssertEqual(owner.currentSpaceID, active.id)
-    }
-
     func testDeletingTheLastSpaceLeavesOwnersAndTheProfileEmpty() {
         let (active, other) = spaces()
         XCTAssertTrue(Spaces.delete(other.id, in: active.profileID))

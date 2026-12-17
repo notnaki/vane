@@ -2,6 +2,7 @@ import Foundation
 import JavaScriptCore
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 
 @MainActor final class ExtensionWorkerBootstrapTests: XCTestCase {
     private func evaluate(_ source: String) throws -> JSContext {

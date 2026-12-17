@@ -3,13 +3,18 @@ import SwiftUI
 
 /// In-window chrome menus share a solid surface, independent of the macOS menu theme.
 /// The menu bar and WebKit's page menus still belong to their respective responders.
-@MainActor struct ChromeMenuItem {
+@MainActor package struct ChromeMenuItem {
     let title: String
     let symbol: String
     var shortcut: String = ""
     var checked = false
     var startsGroup = false
     let action: () -> Void
+    package init(title: String, symbol: String, shortcut: String = "", checked: Bool = false,
+                 startsGroup: Bool = false, action: @escaping () -> Void) {
+        self.title = title; self.symbol = symbol; self.shortcut = shortcut
+        self.checked = checked; self.startsGroup = startsGroup; self.action = action
+    }
 }
 
 enum ChromeMenuLayout {
@@ -81,8 +86,8 @@ struct ChromeMenuTypeahead {
 }
 
 /// One transient panel at a time. Every exit removes monitors and releases its actions.
-@MainActor final class ChromeMenu {
-    static let shared = ChromeMenu()
+@MainActor package final class ChromeMenu {
+    package static let shared = ChromeMenu()
     private var panel: NSPanel?
     private weak var owner: NSWindow?
     private weak var source: ChromeMenuAnchor?
@@ -175,7 +180,7 @@ struct ChromeMenuTypeahead {
             })
     }
 
-    func dismiss() {
+    package func dismiss() {
         guard let panel else { return }
         self.panel = nil
         source?.isPresented = false
@@ -252,6 +257,8 @@ private struct ChromeMenuSurface: View {
     @State private var motionSuppressed = false
 
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
+    /// Mac style draws the menu in system material and colours; see `SpaceChromeTheme.floating`.
+    private var surfaceTheme: SpaceChromeTheme { theme.floating }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -259,7 +266,7 @@ private struct ChromeMenuSurface: View {
             surface
             if pointerX != nil && pointerBelow { pointer }
         }
-        .environment(\.colorScheme, .dark)
+        .barColorScheme()
         .animation(reduced ? nil : Look.quick, value: theme)
         .modifier(ChromeMenuReveal(progress: appeared ? 1 : 0,
             anchor: revealAnchor,
@@ -275,7 +282,8 @@ private struct ChromeMenuSurface: View {
 
     private var pointer: some View {
         ChromeMenuPointer(x: pointerX ?? 0, below: pointerBelow)
-            .fill(theme.bubble)
+            .fill(surfaceTheme.bubble)
+            .background { if Look.mac { ChromeMenuPointer(x: pointerX ?? 0, below: pointerBelow).fill(Look.barMaterial) } }
             .frame(height: ChromeMenuLayout.pointerHeight)
             .accessibilityHidden(true)
     }
@@ -286,7 +294,7 @@ private struct ChromeMenuSurface: View {
                 VStack(spacing: 0) {
                     ForEach(items.indices, id: \.self) { index in
                         if items[index].startsGroup {
-                            Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
+                            Rectangle().fill(Look.mac ? Color(nsColor: .separatorColor) : .white.opacity(0.12)).frame(height: 1)
                                 .padding(.horizontal, 10).padding(.vertical, 4)
                                 .accessibilityHidden(true)
                         }
@@ -295,7 +303,7 @@ private struct ChromeMenuSurface: View {
                 }
                 .background(alignment: .top) {
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(theme.bubbleHover)
+                        .fill(surfaceTheme.bubbleHover)
                         .frame(height: ChromeMenuLayout.rowHeight)
                         .offset(y: ChromeMenuLayout.highlightOffset(index: selection.highlightIndex,
                             groupStarts: items.indices.filter { items[$0].startsGroup }))
@@ -314,8 +322,20 @@ private struct ChromeMenuSurface: View {
             }
         }
         .padding(ChromeMenuLayout.inset)
-        .background(theme.bubble, in: .rect(cornerRadius: 10))
+        .background(surfaceTheme.bubble, in: .rect(cornerRadius: 10))
+        .background { if Look.mac { Rectangle().fill(Look.barMaterial) } }
         .clipShape(.rect(cornerRadius: 10))
+    }
+
+    /// Arc's menu is white on its dark bubble; Mac style's is label colour, white on the accent.
+    private func rowInk(_ index: Int) -> Color {
+        guard Look.mac else { return .white.opacity(0.95) }
+        return selection.index == index ? .white : Color(nsColor: .labelColor)
+    }
+
+    private func shortcutInk(_ index: Int) -> Color {
+        guard Look.mac else { return .white.opacity(0.42) }
+        return selection.index == index ? .white.opacity(0.75) : Color(nsColor: .secondaryLabelColor)
     }
 
     private func row(_ index: Int) -> some View {
@@ -335,10 +355,10 @@ private struct ChromeMenuSurface: View {
                 }
                 if !item.shortcut.isEmpty {
                     Text(item.shortcut).font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.42)).accessibilityHidden(true)
+                        .foregroundStyle(shortcutInk(index)).accessibilityHidden(true)
                 }
             }
-            .foregroundStyle(.white.opacity(0.95))
+            .foregroundStyle(rowInk(index))
             .padding(.horizontal, 10)
             .frame(height: ChromeMenuLayout.rowHeight)
             .contentShape(.rect)
@@ -391,16 +411,23 @@ private struct ChromeMenuPointer: Shape {
 }
 
 /// A noninteractive anchor lets the SwiftUI button retain its normal accessibility.
-@MainActor final class ChromeMenuAnchor: ObservableObject {
+@MainActor package final class ChromeMenuAnchor: ObservableObject {
+    package init() {}
     fileprivate var theme = SpaceChromeTheme() {
         didSet {
             if theme != oldValue { ChromeMenu.shared.refreshTheme(for: self) }
         }
     }
     fileprivate weak var view: NSView?
-    @Published fileprivate(set) var isPresented = false
+    @Published package fileprivate(set) var isPresented = false
 
-    func show(_ items: [ChromeMenuItem], above: Bool = false, title: String,
+    /// For an AppKit control that is its own anchor (`NativeTopRow`).
+    func attach(_ view: NSView, theme: SpaceChromeTheme) {
+        self.view = view
+        self.theme = theme
+    }
+
+    package func show(_ items: [ChromeMenuItem], above: Bool = false, title: String,
               showsPointer: Bool = false) {
         if isPresented {
             ChromeMenu.shared.dismiss()
@@ -413,13 +440,14 @@ private struct ChromeMenuPointer: Shape {
     }
 }
 
-struct ChromeMenuAnchorView: NSViewRepresentable {
+package struct ChromeMenuAnchorView: NSViewRepresentable {
     let anchor: ChromeMenuAnchor
+    package init(anchor: ChromeMenuAnchor) { self.anchor = anchor }
     @Environment(\.spaceChromeTheme) private var theme
-    func makeNSView(context: Context) -> NSView {
+    package func makeNSView(context: Context) -> NSView {
         let view = NSView()
         anchor.view = view
         return view
     }
-    func updateNSView(_ view: NSView, context: Context) { anchor.view = view; anchor.theme = theme }
+    package func updateNSView(_ view: NSView, context: Context) { anchor.view = view; anchor.theme = theme }
 }

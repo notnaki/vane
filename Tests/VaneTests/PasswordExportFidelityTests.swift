@@ -1,6 +1,8 @@
 import XCTest
 import Security
 @testable import vane
+@testable import VanePasswords
+@testable import VaneTools
 
 @MainActor final class PasswordExportFidelityTests: XCTestCase {
     func testEnumerationFailureDoesNotBecomeAnEmptyExport() {
@@ -12,9 +14,9 @@ import Security
         TestEnvironment.prepare()
         let id = UUID(), scope = Passwords.namespace(profileID: id, dataDir: Store.overrideDirectory)!
         let items: [[String: Any]] = (1...2).map { n in
-            [kSecAttrServer as String: "fixture.invalid", kSecAttrProtocol as String: kSecAttrProtocolHTTPS,
+            PasswordSeal.sealedForTest([kSecAttrServer as String: "fixture.invalid", kSecAttrProtocol as String: kSecAttrProtocolHTTPS,
              kSecAttrAccount as String: "account-\(n)", kSecAttrSecurityDomain as String: scope,
-             kSecValuePersistentRef as String: Data([UInt8(n)])]
+             kSecValuePersistentRef as String: Data([UInt8(n)])], password: "synthetic-password")
         }
         XCTAssertThrowsError(try Passwords.exportEntries(profileID: id) { query, result in
             let q = query as NSDictionary
@@ -35,9 +37,9 @@ import Security
         TestEnvironment.prepare()
         let id = UUID(), scope = Passwords.namespace(profileID: id, dataDir: Store.overrideDirectory)!
         let items: [[String: Any]] = [
-            [kSecAttrServer as String: "fixture.invalid", kSecAttrProtocol as String: kSecAttrProtocolHTTP,
+            PasswordSeal.sealedForTest([kSecAttrServer as String: "fixture.invalid", kSecAttrProtocol as String: kSecAttrProtocolHTTP,
              kSecAttrPort as String: 8080, kSecAttrAccount as String: " 雪 ",
-             kSecAttrSecurityDomain as String: scope, kSecValuePersistentRef as String: Data([1])],
+             kSecAttrSecurityDomain as String: scope, kSecValuePersistentRef as String: Data([1])], password: ""),
             [kSecAttrServer as String: "other.invalid", kSecAttrProtocol as String: kSecAttrProtocolHTTPS,
              kSecAttrSecurityDomain as String: "other-profile", kSecValuePersistentRef as String: Data([2])]]
         let entries = try Passwords.exportEntries(profileID: id) { query, result in
