@@ -49,10 +49,8 @@ import WebKit
     /// in from the right and the page moves less, if at all.
     var snapshot = CGRect.zero
 
-    /// Interface style › Mac (#1048) seats the arrow on Liquid Glass, like its other chrome.
-    // ponytail: reads the stored style rather than `Look.mac`, which arrives with #1048;
-    // swap to `Look.mac` once that lands. Read once, like every interface style.
-    static let glass = UserDefaults.vane.string(forKey: Look.interfaceStyleKey) == "mac"
+    /// Interface style › Mac seats the arrow on Liquid Glass, like its other chrome.
+    static var glass: Bool { Look.mac }
 
     /// Put the arrow over `web` and point WebKit's swipe at it. Once per web view.
     @discardableResult static func attach(to web: WKWebView) -> SwipeArrow? {

@@ -320,7 +320,8 @@ private struct AddressKeyboardAction: ViewModifier {
                 store.mountedAddressEndpoint?.scheduleRequestedFocus()
             }
             .overlay {
-                RoundedRectangle(cornerRadius: Look.pillRadius)
+                // Mac style's pill is a capsule.
+                RoundedRectangle(cornerRadius: Look.mac ? Look.pillHeight / 2 : Look.pillRadius)
                     .strokeBorder(Color.accentColor, lineWidth: 2)
                     .opacity(focused && visibility.visible ? 1 : 0)
                     .padding(1).allowsHitTesting(false).accessibilityHidden(true)

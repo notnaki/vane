@@ -46,7 +46,7 @@ struct FolderHoverList: View {
             }
             .font(.system(size: 13))
             .padding(.horizontal, 12).frame(height: 34)
-            Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
+            Rectangle().fill(Look.mac ? Color(nsColor: .separatorColor) : .white.opacity(0.12)).frame(height: 1)
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(shown) { tab in
@@ -62,9 +62,11 @@ struct FolderHoverList: View {
             .frame(height: CGFloat(min(max(tabs.count, 1), 7)) * Self.rowHeight + ChromeMenuLayout.inset * 2)
         }
         .frame(width: 230)
-        // Same Space-tinted surface as the sidebar's menus; it's always near-black, so dark ink.
-        .background(theme.bubble)
-        .environment(\.colorScheme, .dark)
+        // Same surface as the sidebar's menus: Space-tinted near-black with dark ink in Arc
+        // style, Liquid Glass following Light and Dark Mode in Mac style.
+        // The panel clips to 14 pt corners (`FavouritePreviewPanel`); the glass follows them.
+        .floatingSurface(.rect(cornerRadius: 14)) { $0.background(theme.bubble) }
+        .barColorScheme()
         .onHover { pointer = $0; holding(pointer || typing) }
         .onChange(of: typing) { _, _ in holding(pointer || typing) }
         .onExitCommand { close() }
@@ -111,7 +113,7 @@ private struct FolderHoverRow: View {
             }
             .padding(.horizontal, 8)
             .frame(height: FolderHoverList.rowHeight).contentShape(.rect)
-            .background(hovered ? theme.bubbleHover : .clear, in: .rect(cornerRadius: 6))
+            .background(hovered ? (Look.mac ? MacSurface.hovered : theme.bubbleHover) : .clear, in: .rect(cornerRadius: 6))
         }
         .buttonStyle(.plain)
         .accessibilityValue(pr.map { [$0.state.says(noun), $0.checks?.says].compactMap(\.self).joined(separator: ", ") } ?? "")

@@ -212,7 +212,10 @@ package struct CompactControlStyle: ButtonStyle {
             .background {
                 RoundedRectangle(cornerRadius: Look.chipRadius)
                     .fill(enabled && (configuration.isPressed || hovering)
-                          ? (bar ? chromeTheme.barSelected : chromeTheme.controlFill) : .clear)
+                          // Mac style's bars are light or dark with the system: a label-ink
+                          // hover, not the accent its selected rows take.
+                          ? (bar ? (Look.mac ? MacSurface.hovered : chromeTheme.barSelected)
+                             : chromeTheme.controlFill) : .clear)
                     .animation(reduced || configuration.isPressed || !enabled ? nil : Look.quick,
                                value: hovering)
                     // Rebuild only the paint when policy changes, settling an in-flight

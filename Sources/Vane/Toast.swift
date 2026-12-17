@@ -366,14 +366,17 @@ struct ToastPill: View {
         .frame(minHeight: Look.toastHeight)
         // A corner, not a capsule: a capsule on a two-line pill is a lozenge. At one line
         // this radius *is* the capsule, so the short toast is unchanged.
-        .background(chromeTheme.barFill, in: .rect(cornerRadius: Look.toastHeight / 2))
-        .background(tint.opacity(Look.toastTint), in: .rect(cornerRadius: Look.toastHeight / 2))
-        .background(Look.barMaterial, in: .rect(cornerRadius: Look.toastHeight / 2))
-        .overlay {
-            RoundedRectangle(cornerRadius: Look.toastHeight / 2)
-                .strokeBorder(Look.barStroke, lineWidth: 1)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+        // Mac style: Liquid Glass and the system's ink, following Light and Dark Mode.
+        .floatingSurface(.rect(cornerRadius: Look.toastHeight / 2)) {
+            $0.background(chromeTheme.barFill, in: .rect(cornerRadius: Look.toastHeight / 2))
+                .background(tint.opacity(Look.toastTint), in: .rect(cornerRadius: Look.toastHeight / 2))
+                .background(Look.barMaterial, in: .rect(cornerRadius: Look.toastHeight / 2))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Look.toastHeight / 2)
+                        .strokeBorder(Look.barStroke, lineWidth: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
         }
         .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
         .onHover { hovered = $0; toasts.hover(toast, $0) }
@@ -401,7 +404,7 @@ struct ToastPill: View {
             .lineLimit(toast.sticky || toast.wraps ? 2 : 1)
             .truncationMode(.tail)
             .fixedSize(horizontal: false, vertical: true)
-            .foregroundStyle(Look.barSelectedText)
+            .foregroundStyle(Look.mac ? BarInk.text : Look.barSelectedText)
     }
 
     @ViewBuilder private func controls(_ toast: Toasts.Toast, fixed: Bool) -> some View {
@@ -413,10 +416,10 @@ struct ToastPill: View {
                 .font(Look.Typography.shortcut.font)
                 .lineLimit(2)
                 .fixedSize(horizontal: fixed, vertical: true)
-                .foregroundStyle(Look.barText)
+                .foregroundStyle(BarInk.text)
                 .padding(.horizontal, Look.inset / 2)
                 .frame(minHeight: Look.control)
-                .background(chromeTheme.barSelected, in: .capsule)
+                .background(Look.mac ? BarInk.chipFill : chromeTheme.barSelected, in: .capsule)
         }
         // Every toast, not only the sticky one: the pointer resting on a pill already stops
         // its clock, so by the time you are anywhere near the × it has stopped moving away.
@@ -428,7 +431,7 @@ struct ToastPill: View {
         }
         .buttonStyle(TactileButtonStyle(scales: false))
         .id(toast.id)
-        .foregroundStyle(Look.barText)
+        .foregroundStyle(BarInk.text)
         .help("Dismiss")
         .accessibilityLabel("Dismiss \(Toasts.spoken(toast.text))")
     }

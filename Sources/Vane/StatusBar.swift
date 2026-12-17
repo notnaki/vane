@@ -155,23 +155,26 @@ struct StatusBarView: View {
                 HStack(spacing: 0) {
                     if suffix != nil {
                         Text(fullSplit ? "Cannot open " : "Open ")
-                            .foregroundStyle(Look.barText).fixedSize()
+                            .foregroundStyle(BarInk.text).fixedSize()
                     }
                     Text(suffix == nil ? StatusBar.display(shown.url) : shown.url)
                         .fontWeight(suffix == nil ? .regular : .semibold)
-                        .foregroundStyle(suffix == nil ? Look.barText : .white)
+                        .foregroundStyle(suffix == nil || Look.mac ? BarInk.text : .white)
                         .lineLimit(1).truncationMode(.middle)
                     if let suffix {
                         Text(suffix + (fullSplit ? " (4 panes maximum)" : ""))
-                            .foregroundStyle(Look.barText).fixedSize()
+                            .foregroundStyle(BarInk.text).fixedSize()
                     }
                 }
                 .font(Look.small)
                 .padding(.horizontal, Look.rowInset)
                 .frame(height: Look.statusHeight)
-                .background(chromeTheme.bubble, in: .capsule)
-                .background(Look.barMaterial, in: .capsule)
-                .overlay { Capsule().strokeBorder(Look.barStroke, lineWidth: 1) }
+                // Mac style: Liquid Glass and the system's ink.
+                .floatingSurface(.capsule) {
+                    $0.background(chromeTheme.bubble, in: .capsule)
+                        .background(Look.barMaterial, in: .capsule)
+                        .overlay { Capsule().strokeBorder(Look.barStroke, lineWidth: 1) }
+                }
                 .transition(.opacity.combined(with: .scale(0.94, anchor: .bottomLeading))
                     .combined(with: .offset(y: 3)))
             }
