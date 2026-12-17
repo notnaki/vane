@@ -17,6 +17,7 @@ import WebKit
     package static var isWebKitRepair: (_ url: URL, _ base: URL) -> Bool = { _, _ in false }
     /// The bridge's reply to a stand-in's request, or nil when `url` is not one.
     package static var answer: @MainActor (ExtensionHost, URL?, ExtTab?, WKWebExtensionContext) async -> String? = { _, _, _, _ in nil }
+    /// Every frame of a website: `chrome` for `externally_connectable` sites, and the relay for framed extension pages.
     package static var webPageScript: (_ extensions: [(id: String, manifest: [String: Any])]) -> String? = { _ in nil }
     package static var minimumFontSize: (_ profileID: UUID) -> Int = { _ in 0 }
     package static var proxySignIn: @MainActor (URLAuthenticationChallenge, _ profileID: UUID, _ url: URL?) async

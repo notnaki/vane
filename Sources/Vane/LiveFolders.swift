@@ -356,10 +356,10 @@ package enum GitHub {
     /// — is wrong exactly once, on the pull request you dragged in by hand, and being wrong
     /// there means closing a tab nobody asked to close.
     ///
-    /// One row per url. Two rows on the same page — a second copy of a pull request dragged
-    /// in — would otherwise both answer to it, and a plan would name it twice: ordered twice
-    /// and closed twice. The first is the folder's; the extra copy is left alone, which is
-    /// what "never close what you did not open" means when the two are indistinguishable.
+    /// One row per url. Two rows on the same page would otherwise both answer to it, and a
+    /// plan would name it twice: ordered twice and closed twice. The first is the folder's;
+    /// `applyLive` closes the extra copy, since a folder showing one pull request twice is
+    /// a bug the user cannot otherwise get rid of — refreshing never touched it.
     ///
     /// A row is named by the pull request it was pinned at, not the page it is on
     /// (`rowURL`, over `Tab.pinnedURL`): click a link inside a pull request and the row is
@@ -632,10 +632,16 @@ extension TabStore {
         }
         guard plan.changesRows || liveRows(in: folder, owning: plan) != plan.order else { return [] }
         var byURL: [String: Tab.ID] = [:]
+        // Second copies of a row the folder owns. A sync merge or a restore that kept two
+        // identities for one pull request, or an older build that added a twin beside a row
+        // dragged in by hand, leaves two rows on one url, and nothing else ever takes the
+        // extra out: the plan names each url once. Refresh is what tidies them.
+        var extras: [Tab.ID] = []
+        let named = Set(plan.order)
         for id in pins.children(of: folder) {
-            guard let url = rowURL(id), byURL[url] == nil,
+            guard let url = rowURL(id),
                   let tab = tabs.first(where: { $0.id.uuidString == id }) else { continue }
-            byURL[url] = tab.id
+            if byURL[url] == nil { byURL[url] = tab.id } else if named.contains(url) { extras.append(tab.id) }
         }
         // The rows the user is looking at are left exactly where they are. Their pull
         // requests have gone, but taking a page out from under someone is not what "the
@@ -661,10 +667,17 @@ extension TabStore {
                     close(id)
                     byURL[url] = nil
                 }
+                // Same treatment for the extra copies, bar the one you are looking at.
+                for id in extras where !onScreen.contains(id) {
+                    move(id, to: .today)
+                    close(id)
+                }
             }
         }
         // Parked, and unfocused, and inside the Pinned run: see `newBlankTab(focus:as:)`.
-        for url in plan.add.compactMap(URL.init(string:)) {
+        // A row already sitting on that exact url — one dragged in by hand before the folder
+        // found it — becomes the folder's row instead of getting a twin.
+        for url in plan.add.compactMap(URL.init(string:)) where byURL[url.absoluteString] == nil {
             let tab = newBlankTab(focus: false, as: .pinned)
             tab.park(url: url, Parked(title: plan.titles[url.absoluteString] ?? ""))
             byURL[url.absoluteString] = tab.id

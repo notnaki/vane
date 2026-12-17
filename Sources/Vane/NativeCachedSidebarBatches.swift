@@ -1199,7 +1199,9 @@ private final class NativeBatchMouseObservation {
 
         // Rows arriving under a folder that opens roll out beneath its header as one strip.
         var rollouts: [Int: SidebarFolderRolloutGeometry] = [:]
-        var folderAncestors: [(depth: Int, index: Int, id: String, distance: CGFloat, start: NativeSidebarRolloutStart)] = []
+        // `edge`: the first index below the folder's rows that were already showing — its
+        // header, or a collapsed live folder's arrivals. The strip rolls out from under it.
+        var folderAncestors: [(depth: Int, index: Int, id: String, distance: CGFloat, start: NativeSidebarRolloutStart, edge: Int)] = []
         for (index, row) in rows.enumerated() {
             folderAncestors.removeAll { $0.depth >= row.visible.depth }
             let ancestor = folderAncestors.last { $0.distance > 0 }
@@ -1210,7 +1212,11 @@ private final class NativeBatchMouseObservation {
                                                     width: bounds.width, height: Look.rowHeight + ancestor.distance)) {
                 rollouts[index] = SidebarFolderRolloutGeometry(distance: ancestor.distance,
                     headerID: ancestor.id, animation: motion.animation,
-                    clipTop: CGFloat(ancestor.index + 1 - index) * pitch, start: ancestor.start)
+                    clipTop: CGFloat(ancestor.edge - index) * pitch, start: ancestor.start)
+            }
+            // Clipped at the header alone, the strip rolled down over the arrivals.
+            if previousRows[row.id] != nil {
+                for i in folderAncestors.indices { folderAncestors[i].edge = index + 1 }
             }
             if let folder = row.visible.entry.folder {
                 let opening = animatesDisclosure && !folder.collapsed
@@ -1224,7 +1230,7 @@ private final class NativeBatchMouseObservation {
                 let visibleTravel = max(pitch, disclosureViewport.maxY - CGFloat(index + 1) * pitch)
                 folderAncestors.append((row.visible.depth, index, row.id,
                     min(CGFloat(revealedCount) * pitch, visibleTravel),
-                    NativeSidebarRolloutStart(animation: motion?.animation ?? Look.quick)))
+                    NativeSidebarRolloutStart(animation: motion?.animation ?? Look.quick), index + 1))
             }
         }
         func travel(_ index: Int) -> Travel {
@@ -2155,8 +2161,9 @@ struct NativeCachedSidebarBatchSectionRows<Content: View>: View {
             contentKey: stability?.pullRequests, content: content)
             .equatable()
             // Only the native section caches positions and hit regions at a fixed pitch.
-            // Replace those caches on density changes, not the scroll view or browser.
-            .id(Look.streamlined)
+            // Replace those caches on density changes, not the scroll view or browser. The
+            // pitch differs in every interface style, Mac included.
+            .id(Look.rowHeight)
             .frame(height: max(0, CGFloat(rows.count) * (Look.rowHeight + Look.rowGap) - Look.rowGap))
             .vaneMotionPolicy()
     }

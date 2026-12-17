@@ -45,7 +45,7 @@ struct AppearancePane: View {
                         Text("Mac").tag("mac")
                     }.labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
                         .onChange(of: interfaceStyle) { Look.interfaceStyle.update(interfaceStyle) }
-                        .help("Streamlined uses smaller sidebar text and tighter spacing in the sidebar and command bar. Mac adds Liquid Glass buttons, Finder's folder icon, system colours, and a roomier top row; switching to or from Mac applies the next time Vane opens.")
+                        .help("Streamlined uses smaller sidebar text and tighter spacing in the sidebar and command bar. Mac adds Liquid Glass buttons, Finder's folder icon, system colours, and a roomier top row.")
                 }
                 SettingsRow("Glass menus and command bar", icon: "square.on.square", tint: .cyan) { Toggle("Glass menus", isOn: $glass).labelsHidden() }
                 SettingsRow("Icon-only command bar actions", icon: "arrow.right.square", tint: .gray) { Toggle("Icon-only actions", isOn: $arrows).labelsHidden() }

@@ -9,8 +9,8 @@ import XCTest
         TestEnvironment.prepare()
         _ = NSApplication.shared
         let loop = try await NativeFixtureApplicationLoop.acquire(activationPolicy: .accessory)
-        // Look.mac is read once per process: settle it before writing "mac", or every
-        // test after this one in the shard would run in the Mac style.
+        // Look.mac reads defaults once per process and then follows the picker only: settle
+        // it before writing "mac", or every test after this one would run in the Mac style.
         _ = Look.mac
         let oldStyle = UserDefaults.vane.object(forKey: Look.interfaceStyleKey)
         defer { UserDefaults.vane.set(oldStyle, forKey: Look.interfaceStyleKey) }
@@ -58,6 +58,32 @@ import XCTest
         XCTAssertLessThanOrEqual(Look.inset * 2 + Look.trafficLights + Look.macHeaderControl * 4,
                                  Look.sidebarWidth)
         XCTAssertFalse(SidebarChromeLayout(width: Look.sidebarWidth).usesOverflow)
+    }
+
+    /// Picking Mac, or leaving it, applies at once: no relaunch. Mac carries Streamlined's
+    /// density and its roomier top row and footer, and re-seats the traffic lights.
+    func testMacStyleSwitchesLive() {
+        let style = Look.interfaceStyle
+        let before = Look.mac ? "mac" : Look.streamlined ? "streamlined" : "default"
+        defer { style.update(before) }
+        var rebuilds = 0
+        let observer = NotificationCenter.default.addObserver(forName: Look.macStyleChanged, object: nil,
+                                                              queue: nil) { _ in rebuilds += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        style.update("default")
+        rebuilds = 0
+        style.update("mac")
+        XCTAssertTrue(Look.mac)
+        XCTAssertTrue(Look.streamlined)
+        XCTAssertEqual(Look.topRow, 36)
+        XCTAssertEqual(Look.lightsCentre, Look.topInset + 18)
+        style.update("streamlined")
+        XCTAssertFalse(Look.mac)
+        XCTAssertTrue(Look.streamlined)
+        XCTAssertEqual(Look.topRow, 28)
+        style.update("default")
+        XCTAssertFalse(Look.streamlined)
+        XCTAssertEqual(rebuilds, 2, "Only moves into and out of Mac re-seat the traffic lights")
     }
 
     /// The offscreen host can render controls without populating its AX tree.

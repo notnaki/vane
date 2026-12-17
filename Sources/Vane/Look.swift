@@ -11,34 +11,59 @@ package enum Look {
     static let developerYellow = Color(red: 1.0, green: 0.82, blue: 0.0)
     package static let sidebarWidth: CGFloat = 228
     /// Interface style: Default, Streamlined — a denser sidebar and command bar — or Mac, set as one
-    /// style rather than separate presets. Default and Streamlined switch live; Mac is read once
-    /// at launch (its glass chrome and row caches are built on its numbers), so moving to or
-    /// from Mac applies the next time Vane opens.
+    /// style rather than separate presets. All three switch live: SwiftUI follows `InterfaceStyle`,
+    /// and browser windows re-seat their traffic lights when Mac comes or goes.
     package static let interfaceStyleKey = "interfaceStyle"
     /// Interface style › Mac: Safari-like chrome — Liquid Glass buttons in a roomier top row,
     /// Finder's folder icon, a hairline beside a frameless page — on Streamlined's density.
     /// See `MacStyle.swift`.
-    package static let mac = UserDefaults.vane.string(forKey: interfaceStyleKey) == "mac"
+    package static var mac: Bool { interfaceStyle.mac }
 
     /// SwiftUI tracks the same choice that native layout and hit testing read.
     /// Geometry helpers also run off the main actor; keep their reads synchronous.
     @Observable package final class InterfaceStyle: Sendable {
-        private let compact = Atomic(Look.mac || UserDefaults.vane.string(forKey: Look.interfaceStyleKey) == "streamlined")
+        /// 0 Default, 1 Streamlined, 2 Mac.
+        private let style = Atomic(InterfaceStyle.code(UserDefaults.vane.string(forKey: Look.interfaceStyleKey)))
 
+        private static func code(_ style: String?) -> UInt8 {
+            switch style { case "mac": 2; case "streamlined": 1; default: 0 }
+        }
+
+        /// Mac shares Streamlined's density.
         var streamlined: Bool {
             access(keyPath: \.streamlined)
-            return compact.load(ordering: .relaxed)
+            return style.load(ordering: .relaxed) != 0
+        }
+
+        var mac: Bool {
+            access(keyPath: \.mac)
+            return style.load(ordering: .relaxed) == 2
         }
 
         @MainActor package func update(_ style: String) {
-            // Mac is fixed for this launch: a window opened in Mac keeps its density, and
-            // picking Mac waits for the next launch rather than half-applying it now.
-            guard !Look.mac, style != "mac" else { return }
-            let next = style == "streamlined"
-            guard next != streamlined else { return }
-            withMutation(keyPath: \.streamlined) { compact.store(next, ordering: .relaxed) }
+            let next = Self.code(style), old = self.style.load(ordering: .relaxed)
+            guard next != old else { return }
+            let density = (next != 0) != (old != 0), mac = (next == 2) != (old == 2)
+            // Notify only the readers whose value changes; store inside so they see it.
+            switch (density, mac) {
+            case (true, true):
+                withMutation(keyPath: \.streamlined) {
+                    withMutation(keyPath: \.mac) { self.style.store(next, ordering: .relaxed) }
+                }
+            case (true, false): withMutation(keyPath: \.streamlined) { self.style.store(next, ordering: .relaxed) }
+            case (false, true): withMutation(keyPath: \.mac) { self.style.store(next, ordering: .relaxed) }
+            case (false, false): self.style.store(next, ordering: .relaxed)
+            }
+            guard mac else { return }
+            NotificationCenter.default.post(name: Look.macStyleChanged, object: nil)
+            // The lights sit on the top row's centre line, in browser and Little Vane windows.
+            for window in NSApp?.windows ?? [] { (window as? VaneWindow)?.centreTrafficLights() }
         }
     }
+
+    /// Posted on the main actor after Mac style comes or goes, for chrome AppKit places by
+    /// hand: the Library's lifted lights and hidden Space-swipe previews.
+    package static let macStyleChanged = Notification.Name("VaneMacStyleChanged")
 
     package static let interfaceStyle = InterfaceStyle()
     static var streamlined: Bool { interfaceStyle.streamlined }
@@ -92,7 +117,7 @@ package enum Look {
     package static let cardGap: CGFloat = 10
     /// Inside a row: from its fill to the favicon, and from the favicon to the title.
     /// Mac style gives the favicon more room from the row's edge, as Safari's sidebar does.
-    package static let rowInset: CGFloat = mac ? 14 : 10
+    package static var rowInset: CGFloat { mac ? 14 : 10 }
     package static var rowSpacing: CGFloat { mac ? 10 : streamlined ? 9 : 11 }
     /// A wandered pin's Return tile draws around the ordinary favicon slot.
     static var returnTileSize: CGFloat { rowHeight }
@@ -254,13 +279,13 @@ package enum Look {
     /// The sidebar's two fixed strips: traffic lights and navigation above, library and
     /// spaces below. Arc's top strip is 45 tall with the lights and glyphs centred at 22.5;
     /// its footer glyphs sit 24 above the window's bottom edge.
-    static let topRow: CGFloat = mac ? 36 : 28
+    static var topRow: CGFloat { mac ? 36 : 28 }
     /// Above the top row, so its centre line is `lightsCentre` below the window's edge — the
     /// line the traffic lights are brought down to in `VaneWindow`. The lights move to the
     /// row, not the row to the lights.
     static let topInset: CGFloat = 9
     /// The traffic lights' centre line, and so the top row's.
-    static let lightsCentre: CGFloat = topInset + topRow / 2
+    static var lightsCentre: CGFloat { topInset + topRow / 2 }
     /// A light's disc: AppKit's own, which fills its 14pt button edge to edge. Ours is laid
     /// exactly over it — a point smaller and the grey underneath shows as a halo.
     package static let lightDisc: CGFloat = 14
@@ -284,9 +309,9 @@ package enum Look {
     /// Above Little Arc's bar. Its row is the address pill's own height rather than the
     /// sidebar's `topRow`, so the padding that puts that row's centre on the traffic
     /// lights' line is a different number — the same line, arrived at from a taller row.
-    package static let littleTopInset: CGFloat = lightsCentre - pillHeight / 2
+    package static var littleTopInset: CGFloat { lightsCentre - pillHeight / 2 }
     /// Mac style's is a full-width glass dock, a little taller than Arc's strip.
-    package static let footer: CGFloat = mac ? 34 : 28
+    package static var footer: CGFloat { mac ? 34 : 28 }
     /// Matching end controls keep the Space strip centered in the sidebar.
     package static let footerControl: CGFloat = 32
     /// Under the footer.
@@ -431,7 +456,7 @@ package enum Look {
     /// 37×29px, arrow.left 30×24, plus 28×28).
     package static let icon = Font.system(size: 16, weight: .medium)
     /// The top row's glyphs: Mac style draws them lighter, as Safari's toolbar does.
-    static let headerIcon = mac ? Font.system(size: 15, weight: .regular) : icon
+    static var headerIcon: Font { mac ? Font.system(size: 15, weight: .regular) : icon }
     /// The address pill's two glyphs, a step smaller than the top row's (link 29×29px).
     static let pillGlyph = Font.system(size: 14, weight: .medium)
     /// A split's row: one row-height container with a pill per pane in it. The inset is what
@@ -555,7 +580,7 @@ package enum Look {
     package static let controlFill = ink(0.08)
     package static let control: CGFloat = 24
     /// The top row's buttons: Mac style seats them on 32pt glass, as roomy as Safari's.
-    static let headerControl: CGFloat = mac ? macHeaderControl : control
+    static var headerControl: CGFloat { mac ? macHeaderControl : control }
     static let macHeaderControl: CGFloat = 32
     /// Inside Mac style's glass capsules: from the capsule's end to its first target, and
     /// between targets, so a hover circle never meets the capsule's edge.
