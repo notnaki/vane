@@ -1955,6 +1955,7 @@ private struct SpaceSwipe: ViewModifier {
                     self.forget()
                     return nil
                 } else if !event.momentumPhase.isEmpty, Self.claimedTails.contains(window) {
+                    self.forget()
                     return nil
                 }
             }
