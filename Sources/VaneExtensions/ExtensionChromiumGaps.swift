@@ -138,6 +138,7 @@ import vane
     nonisolated static let script = #"""
         ;(() => {
           \#(ExtensionIdentityAPI.withLastError)
+          \#(hideFrameRelay)
           \#(managedStorage)
           // A Safari app extension gets Safari's APIs: only the WebKit repairs below apply.
           const safari = globalThis[Symbol.for('vane.safari.extension')] === true;
@@ -923,50 +924,42 @@ import vane
               // script (`frameScript`) sends them here instead; the worker makes them with
               // the sender's own tab. The extension's listeners never see these messages.
               const relayKey = '\#(frameRelayKey)';
-              const onMessage = runtime.onMessage, onConnect = runtime.onConnect;
-              if (onMessage && onConnect && !onMessage[relayKey] && Object.isExtensible(onMessage) && Object.isExtensible(onConnect)) {
-                owners.push(onMessage, onConnect);
-                Object.defineProperty(onMessage, relayKey, {value: true});
+              const isWorker = typeof ServiceWorkerGlobalScope !== 'undefined' && globalThis instanceof ServiceWorkerGlobalScope;
+              let relayListeners;
+              if (isWorker) {
                 const origin = new URL(runtime.getURL('')).origin;
                 const framed = sender => Number.isInteger(sender?.tab?.id) && typeof sender.url === 'string' && sender.url.startsWith(origin);
                 const relayed = message => message !== null && typeof message === 'object' && Object.hasOwn(message, relayKey);
-                const isWorker = typeof ServiceWorkerGlobalScope !== 'undefined' && globalThis instanceof ServiceWorkerGlobalScope;
-                if (isWorker) {
-                  onMessage.addListener((message, sender, sendResponse) => {
-                    if (!relayed(message) || !framed(sender)) return;
-                    const work = message[relayKey] === 'tab' ? Promise.resolve(sender.tab)
-                      : message[relayKey] === 'send' ? api.tabs.sendMessage(message.tabId, message.message, message.options ?? {})
-                      : Promise.reject(new Error('Unknown request'));
-                    work.then(value => sendResponse({value}), error => sendResponse({error: String(error?.message ?? error)}));
-                    return true;
-                  });
-                  onConnect.addListener(port => {
-                    if (!port.name?.startsWith(relayKey) || !framed(port.sender)) return;
-                    let target;
-                    try {
-                      const {tabId, name, frameId} = JSON.parse(port.name.slice(relayKey.length));
-                      target = api.tabs.connect(tabId, {...(name !== undefined ? {name} : {}), ...(Number.isInteger(frameId) ? {frameId} : {})});
-                    } catch { port.disconnect(); return; }
-                    target.onMessage.addListener(message => port.postMessage(message));
-                    port.onMessage.addListener(message => target.postMessage(message));
-                    target.onDisconnect.addListener(() => port.disconnect());
-                    port.onDisconnect.addListener(() => target.disconnect());
-                  });
-                }
-                for (const [event, skip] of [[onMessage, message => relayed(message)], [onConnect, port => port?.name?.startsWith(relayKey)]]) {
-                  const wrapped = new WeakMap();
-                  for (const key of ['addListener', 'removeListener', 'hasListener']) {
-                    if (typeof event[key] !== 'function') continue;
-                    const call = event[key].bind(event);
-                    Object.defineProperty(event, key, {configurable: true, value: (listener, ...args) => {
-                      if (typeof listener !== 'function') return call(listener, ...args);
-                      if (key === 'addListener' && !wrapped.has(listener))
-                        wrapped.set(listener, function (first, ...rest) { if (!skip(first)) return listener.call(this, first, ...rest); });
-                      return call(wrapped.get(listener) ?? listener, ...args);
-                    }});
-                  }
-                }
+                // A frame reaches only its own tab, in any of that tab's frames.
+                const ownTab = (sender, tabId) => {
+                  if (!framed(sender)) throw new Error('Only a framed extension page can use the frame relay');
+                  if (tabId !== sender.tab.id) throw new Error('A framed extension page can only reach its own tab');
+                };
+                relayListeners = [(message, sender, sendResponse) => {
+                  if (!relayed(message)) return;
+                  Promise.resolve().then(() => {
+                    switch (message[relayKey]) {
+                      case 'tab': ownTab(sender, sender?.tab?.id); return sender.tab;
+                      case 'send': ownTab(sender, message.tabId); return api.tabs.sendMessage(message.tabId, message.message, message.options ?? {});
+                      default: throw new Error('Unknown request');
+                    }
+                  }).then(value => sendResponse({value}), error => sendResponse({error: String(error?.message ?? error)}));
+                  return true;
+                }, port => {
+                  if (typeof port?.name !== 'string' || !port.name.startsWith(relayKey)) return;
+                  let target;
+                  try {
+                    const {tabId, name, frameId} = JSON.parse(port.name.slice(relayKey.length));
+                    ownTab(port.sender, tabId);
+                    target = api.tabs.connect(tabId, {...(name !== undefined ? {name} : {}), ...(Number.isInteger(frameId) ? {frameId} : {})});
+                  } catch { port.disconnect(); return; }
+                  target.onMessage.addListener(message => port.postMessage(message));
+                  port.onMessage.addListener(message => target.postMessage(message));
+                  target.onDisconnect.addListener(() => port.disconnect());
+                  port.onDisconnect.addListener(() => target.disconnect());
+                }];
               }
+              hideFrameRelay(runtime, owners, relayListeners);
               // The rest of Chrome's shape, last so the answers above win: enums, constants and
               // events (which never fire) of each namespace the extension already has, WebKit's
               // or a stand-in. Code that reads them at its top level no longer stops there.
@@ -994,25 +987,84 @@ import vane
     /// Marks the frame relay's messages and port names; see `frameScript`.
     nonisolated static let frameRelayKey = "__vaneFrameRelay:"
 
+    /// JS `hideFrameRelay(runtime, keep, own)`: the extension's `runtime.onMessage` and
+    /// `onConnect` listeners skip the frame relay's messages and ports, in every context that
+    /// runs it (`script`, `frameScript`). `own` are the worker's relay listeners, added
+    /// unwrapped and left out of `hasListeners`. Once per event; `keep` holds the wrappers.
+    nonisolated static let hideFrameRelay = #"""
+        const hideFrameRelay = (runtime, keep, own) => {
+          const relayKey = '\#(frameRelayKey)';
+          const onMessage = runtime?.onMessage, onConnect = runtime?.onConnect;
+          if (!onMessage || !onConnect || onMessage[relayKey] || !Object.isExtensible(onMessage) || !Object.isExtensible(onConnect)) return;
+          keep.push(runtime, onMessage, onConnect);
+          Object.defineProperty(onMessage, relayKey, {value: true});
+          const events = [[onMessage, message => message !== null && typeof message === 'object' && Object.hasOwn(message, relayKey), own?.[0]],
+            [onConnect, port => typeof port?.name === 'string' && port.name.startsWith(relayKey), own?.[1]]];
+          for (const [event, skip, relay] of events) {
+            if (relay) event.addListener(relay);
+            const wrapped = new WeakMap(), added = new Set();
+            for (const key of ['addListener', 'removeListener', 'hasListener']) {
+              if (typeof event[key] !== 'function') continue;
+              const call = event[key].bind(event);
+              Object.defineProperty(event, key, {configurable: true, value: (listener, ...args) => {
+                if (typeof listener !== 'function') return call(listener, ...args);
+                if (key === 'addListener' && !wrapped.has(listener))
+                  wrapped.set(listener, function (first, ...rest) { if (!skip(first)) return listener.call(this, first, ...rest); });
+                if (key === 'addListener') added.add(listener);
+                if (key === 'removeListener') added.delete(listener);
+                return call(wrapped.get(listener) ?? listener, ...args);
+              }});
+            }
+            if (relay && typeof event.hasListeners === 'function')
+              Object.defineProperty(event, 'hasListeners', {configurable: true, value: () => added.size > 0});
+          }
+        };
+        """#
+
     /// An extension page framed in a website (an overlay or picker) runs in the site's web
     /// process. WebKit takes a `tabs` call from there for a forged one and kills the
     /// process, and the site with it. Chrome extensions ask such a frame's tab with
     /// `tabs.getCurrent` and reach the page's content script with `tabs.connect`, so the
     /// frame sends those to the extension's worker (`script`), which makes them for its tab.
+    /// Every extension frame, framed or not, also hides the relay from its own listeners.
     // ponytail: getCurrent, connect and sendMessage only; other privileged calls from such
     // a frame still end its page.
     nonisolated static let frameScript = #"""
         ;(() => {
-          if (!/-extension:$/.test(location.protocol) || window.top === window) return;
+          if (!/-extension:$/.test(location.protocol)) return;
+          \#(hideFrameRelay)
+          const keep = [];
+          // WebKit weakly caches nested API wrappers; keep these and their replacements.
+          Object.defineProperty(globalThis, Symbol('Vane frame relay'), {value: keep});
+          for (const api of new Set([globalThis.chrome, globalThis.browser]))
+            try { hideFrameRelay(api?.runtime, keep); } catch (error) { console.error(error); }
+          if (window.top === window) return;
           const ancestors = location.ancestorOrigins;
           if (!ancestors?.length || ancestors[ancestors.length - 1] === location.origin) return;
           const key = '\#(frameRelayKey)';
-          const keep = [];
+          // `withLastError` without its `tabs.create` fallback, a call that would end this page.
+          const withLastError = (error, callback) => {
+            const message = String(error?.message ?? error ?? 'Unknown error'), lastError = Object.freeze({message});
+            let checked = false;
+            const restore = [];
+            for (const runtime of new Set([globalThis.chrome?.runtime, globalThis.browser?.runtime])) {
+              if (!runtime) continue;
+              try {
+                const previous = Object.getOwnPropertyDescriptor(runtime, 'lastError');
+                Object.defineProperty(runtime, 'lastError', {configurable: true, get: () => { checked = true; return lastError; }});
+                restore.push([runtime, previous]);
+              } catch {}
+            }
+            try { callback(); } finally {
+              for (const [runtime, previous] of restore)
+                try { if (previous) Object.defineProperty(runtime, 'lastError', previous); else delete runtime.lastError; } catch {}
+              if (!checked) console.error('Unchecked runtime.lastError: ' + message);
+            }
+          };
           for (const api of new Set([globalThis.chrome, globalThis.browser])) {
             try {
               const runtime = api?.runtime, tabs = api?.tabs;
               if (typeof runtime?.sendMessage !== 'function' || !tabs || !Object.isExtensible(tabs)) continue;
-              // WebKit weakly caches nested API wrappers; keep this one and its replacements.
               keep.push(tabs);
               const ask = request => runtime.sendMessage({[key]: request.op, ...request}).then(reply => {
                 if (reply && 'error' in reply) throw new Error(reply.error);
@@ -1020,7 +1072,7 @@ import vane
               });
               const answer = (promise, callback) => {
                 if (typeof callback !== 'function') return promise;
-                promise.then(value => callback(value), error => { console.error(error); callback(); });
+                promise.then(value => callback(value), error => withLastError(error, callback));
               };
               Object.defineProperty(tabs, 'getCurrent', {configurable: true, value: callback =>
                 answer(ask({op: 'tab'}).then(tab => tab ?? undefined), callback)});
@@ -1030,7 +1082,8 @@ import vane
               }});
               Object.defineProperty(tabs, 'connect', {configurable: true, value: (tabId, info = {}) => {
                 const port = runtime.connect({name: key + JSON.stringify({tabId, name: info.name, frameId: info.frameId})});
-                // The extension's code sees a port with the name it asked for.
+                // The extension's code sees a port with the name it asked for. Not frozen:
+                // extensions keep their own state on their ports.
                 const wrapper = {name: info.name ?? '', sender: undefined,
                   postMessage: message => port.postMessage(message), disconnect: () => port.disconnect()};
                 const relay = (source, pass) => {
@@ -1049,11 +1102,10 @@ import vane
                 };
                 wrapper.onMessage = relay(port.onMessage, message => [message, wrapper]);
                 wrapper.onDisconnect = relay(port.onDisconnect, () => [wrapper]);
-                return Object.freeze(wrapper);
+                return wrapper;
               }});
             } catch (error) { console.error(error); }
           }
-          Object.defineProperty(globalThis, Symbol('Vane frame relay'), {value: keep});
         })();
         """#
 
@@ -1153,6 +1205,9 @@ import vane
     static func configure(_ configuration: WKWebViewConfiguration) {
         configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart,
             forMainFrameOnly: true, in: .page))
+        // An extension page's own frames hide the frame relay from their listeners too.
+        configuration.userContentController.addUserScript(WKUserScript(source: frameScript, injectionTime: .atDocumentStart,
+            forMainFrameOnly: false, in: .page))
     }
 }
 

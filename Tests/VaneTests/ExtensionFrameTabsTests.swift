@@ -25,8 +25,13 @@ import XCTest
              "web_accessible_resources": [{"resources": ["frame.html", "frame.js"], "matches": ["https://example.test/*"]}]}
             """.utf8).write(to: folder.appendingPathComponent("manifest.json"))
         // The extension's own listener must never see the relay's messages: its wrong answer would win.
+        // It names the other tab, which the frame must not reach.
         try Data("""
-            chrome.runtime.onMessage.addListener((message, sender, reply) => { reply({value: 'wrong'}); });
+            chrome.runtime.onMessage.addListener((message, sender, reply) => {
+              if (message !== 'other') return reply({value: 'wrong'});
+              chrome.tabs.query({url: 'https://example.test/other'}).then(([tab]) => reply(tab?.id));
+              return true;
+            });
             chrome.runtime.onConnect.addListener(port => port.disconnect());
             """.utf8).write(to: folder.appendingPathComponent("worker.js"))
         try Data("""
@@ -44,7 +49,17 @@ import XCTest
                 port.onMessage.addListener((message, from) => resolve([message, from === port, from.name].join()));
                 port.postMessage('ping');
               });
-              parent.postMessage([String(Number.isInteger(tab.id) && tab.id === called?.id), sent, echoed], '*');
+              // Another tab is out of reach: its content script would answer if the relay let it.
+              const other = await chrome.runtime.sendMessage('other');
+              const elsewhere = await chrome.tabs.sendMessage(other, 'hi', {frameId: 0}).then(reply => 'sent:' + reply, () => 'refused');
+              const otherPort = chrome.tabs.connect(other, {name: 'view', frameId: 0});
+              const closed = await new Promise(resolve => {
+                otherPort.onMessage.addListener(message => resolve('echoed:' + message));
+                otherPort.onDisconnect.addListener(() => resolve('closed'));
+                try { otherPort.postMessage('ping'); } catch {}
+              });
+              parent.postMessage([String(Number.isInteger(tab.id) && tab.id === called?.id), sent, echoed,
+                String(Number.isInteger(other) && other !== tab.id), elsewhere, closed], '*');
             })().catch(error => parent.postMessage(['error', String(error)], '*'));
             """.utf8).write(to: folder.appendingPathComponent("frame.js"))
     }
@@ -87,19 +102,26 @@ import XCTest
         store.window = window
         windows.append(window)
         stores.append(store)
+        let other = store.newBlankTab()
         let tab = store.newBlankTab()
         host.sync()
+        other.web.loadHTMLString("<title>other</title>", baseURL: URL(string: "https://example.test/other"))
+        try await wait("other tab") { other.web.title == "other" }
         let frame = context.baseURL.appendingPathComponent("frame.html")
         tab.web.loadHTMLString("""
             <script>window.addEventListener('message', e => { window.result = e.data; document.title = 'ready'; });</script>
             <iframe src="\(frame.absoluteString)"></iframe>
             """, baseURL: URL(string: "https://example.test/"))
-        let deadline = ContinuousClock.now + .seconds(10)
-        while tab.web.title != "ready" {
-            guard ContinuousClock.now < deadline else { throw ExtensionHost.Failure("Timed out: framed extension page") }
+        try await wait("framed extension page") { tab.web.title == "ready" }
+        let result = try await tab.web.evaluateJavaScript("window.result")
+        XCTAssertEqual(result as? [String], ["true", "hello", "ping:view,true,view", "true", "refused", "closed"])
+    }
+
+    private func wait(_ what: String, until done: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !done() {
+            guard ContinuousClock.now < deadline else { throw ExtensionHost.Failure("Timed out: \(what)") }
             try await Task.sleep(for: .milliseconds(20))
         }
-        let result = try await tab.web.evaluateJavaScript("window.result")
-        XCTAssertEqual(result as? [String], ["true", "hello", "ping:view,true,view"])
     }
 }
