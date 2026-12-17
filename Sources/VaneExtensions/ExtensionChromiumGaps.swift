@@ -1065,9 +1065,15 @@ import vane
             try {
               const runtime = api?.runtime, tabs = api?.tabs;
               if (typeof runtime?.sendMessage !== 'function' || !tabs || !Object.isExtensible(tabs)) continue;
+              // Only an MV3 service worker answers the relay (`script`); elsewhere leave WebKit's.
+              // ponytail: a Safari app extension's worker skips the relay too, so a getCurrent or
+              // sendMessage from its framed page fails with "Receiving end does not exist".
+              const manifest = runtime.getManifest?.();
+              if (manifest?.manifest_version !== 3 || !manifest.background?.service_worker) continue;
               keep.push(tabs);
               const ask = request => runtime.sendMessage({[key]: request.op, ...request}).then(reply => {
-                if (reply && 'error' in reply) throw new Error(reply.error);
+                if (reply === null || typeof reply !== 'object') throw new Error('Could not establish connection. Receiving end does not exist.');
+                if ('error' in reply) throw new Error(reply.error);
                 return reply?.value;
               });
               const answer = (promise, callback) => {
