@@ -625,7 +625,8 @@ struct NativePillContent: View {
             .vaneMotionPolicy()
             .overlay {
                 // `addressKeyboardAction`'s ring, shown only for the keyboard.
-                RoundedRectangle(cornerRadius: Look.pillRadius)
+                // Mac style's pill is a capsule.
+                RoundedRectangle(cornerRadius: Look.mac ? Look.pillHeight / 2 : Look.pillRadius)
                     .strokeBorder(Color.accentColor, lineWidth: 2)
                     .opacity(inputs.ringShown ? 1 : 0)
                     .padding(1).allowsHitTesting(false).accessibilityHidden(true)

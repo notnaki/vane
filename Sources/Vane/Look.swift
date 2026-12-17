@@ -465,7 +465,9 @@ package enum Look {
     /// gap between them, or the two curves fight.
     static let paneInset: CGFloat = 4
     static let paneGap: CGFloat = 6
-    static var panePillRadius: CGFloat { pillRadius - paneInset }
+    static var panePillRadius: CGFloat { rowRadius - paneInset }
+    /// A sidebar row's highlight: Mac style's capsule, Arc's rounded rectangle.
+    static var rowRadius: CGFloat { mac ? rowHeight / 2 : pillRadius }
 
     /// The space's icon at the head of the list (cloud 32×22px).
     package static let spaceIcon = Font.system(size: 14)

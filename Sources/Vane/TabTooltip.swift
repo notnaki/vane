@@ -530,20 +530,21 @@ package struct TabPreviewCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(TidyTitles.title(for: tab))
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.94))
+                    .foregroundStyle(Look.mac ? BarInk.text : .white.opacity(0.94))
                     .lineLimit(1)
                 if let domain {
                     Text(domain).font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(theme.bubbleHint).lineLimit(1)
+                        .foregroundStyle(Look.mac ? BarInk.trailing : theme.bubbleHint).lineLimit(1)
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
         }
         .frame(width: Self.width, alignment: .leading)
-        .background(theme.bubble)
+        // Mac style: Liquid Glass and the system's ink, following Light and Dark Mode.
+        .floatingSurface(.rect(cornerRadius: 12)) { $0.background(theme.bubble) }
         .clipShape(.rect(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.14), lineWidth: 1) }
-        .environment(\.colorScheme, .dark)
+        .overlay { if !Look.mac { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.14), lineWidth: 1) } }
+        .barColorScheme()
         .accessibilityHidden(true)
     }
 }

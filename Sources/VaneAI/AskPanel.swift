@@ -109,12 +109,17 @@ struct AskPanel: View {
         .fixedSize()
         .animation(Motion.reduced ? nil : Look.quick, value: phases)
         .animation(Motion.reduced ? nil : Look.quick, value: blocker)
-        .buttonStyle(CompactControlStyle(bar: true)).font(Look.caption).foregroundStyle(Look.barText)
-        .background(chromeTheme.barFill, in: .rect(cornerRadius: Look.cardRadius))
-        .background(Look.barMaterial, in: .rect(cornerRadius: Look.cardRadius))
-        .hairline(radius: Look.cardRadius)
+        // Mac style: Liquid Glass and label ink, like the find bar (vane's `BarInk` is
+        // internal to it), following Light and Dark Mode.
+        .buttonStyle(CompactControlStyle(bar: true)).font(Look.caption)
+        .foregroundStyle(Look.mac ? Color(nsColor: .labelColor) : Look.barText)
+        .floatingSurface(.rect(cornerRadius: Look.cardRadius)) {
+            $0.background(chromeTheme.barFill, in: .rect(cornerRadius: Look.cardRadius))
+                .background(Look.barMaterial, in: .rect(cornerRadius: Look.cardRadius))
+                .hairline(radius: Look.cardRadius)
+        }
         .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
-        .environment(\.colorScheme, .dark)
+        .transformEnvironment(\.colorScheme) { if !Look.mac { $0 = .dark } }
         .onAppear {
             blocker = AskOnPage.blocker(isPrivate: tab.isPrivate)
             // Arrived from the find bar's Ask pill: the query is the question.
@@ -189,7 +194,7 @@ struct AskPanel: View {
 private struct AskSkeleton: View {
     @State private var dim = false
     var body: some View {
-        RoundedRectangle(cornerRadius: 3).fill(.white.opacity(0.14))
+        RoundedRectangle(cornerRadius: 3).fill(Look.mac ? Color(nsColor: .labelColor).opacity(0.1) : .white.opacity(0.14))
             .frame(width: 104, height: 8)
             .opacity(dim ? 0.45 : 1)
             .padding(.vertical, 4)

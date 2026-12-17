@@ -86,6 +86,16 @@ struct MacSidebarSeparator: View {
 
 // MARK: - Floating surfaces
 
+extension View {
+    /// Mac style: a floating surface is the system's Liquid Glass, which brings its own rim,
+    /// blur and tint, as Spotlight and the menus are. `arc` is Arc's own ground, untouched.
+    @ViewBuilder package func floatingSurface<S: Shape, Arc: View>(
+        _ shape: S, @ViewBuilder arc: (Self) -> Arc
+    ) -> some View {
+        if Look.mac { glassEffect(.regular, in: shape) } else { arc(self) }
+    }
+}
+
 /// Mac style's command bar and chrome menus: the system's popover material and label
 /// colours, which follow Light and Dark Mode, with the accent colour for the selected row,
 /// as Safari's address suggestions and AppKit's menus draw theirs.
@@ -173,9 +183,9 @@ struct MacDockGlass: View {
 
 // MARK: - Address field
 
-/// The quiet ground the address pill and the favourite tiles share in Mac style: a pale
-/// wash of the sidebar with a faint hairline. Not Liquid Glass — its bright rims, repeated
-/// on every one of these, drew the eye from the buttons and the tabs.
+/// The quiet ground of the favourite tiles in Mac style: a pale wash of the sidebar with a
+/// faint hairline. Not Liquid Glass — its bright rims, repeated on every tile, drew the eye
+/// from the buttons and the tabs.
 private struct MacQuietFill<S: InsettableShape>: View {
     let shape: S
     var selected = false
@@ -200,13 +210,16 @@ private struct MacQuietFill<S: InsettableShape>: View {
     }
 }
 
-/// The sidebar's address pill in Mac style: Safari's capsule, a shade lighter under the
-/// pointer.
+/// The sidebar's address pill in Mac style: a capsule of Liquid Glass, as Safari's field is,
+/// a shade lighter under the pointer.
 struct MacAddressFill: View {
     let hovering: Bool
 
     var body: some View {
-        MacQuietFill(shape: Capsule(), hovering: hovering)
+        Capsule().fill(Color(nsColor: .labelColor).opacity(hovering ? 0.05 : 0))
+            .glassEffect(.regular, in: .capsule)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -261,7 +274,7 @@ private struct MacCreateBesideRow<Pill: View>: View {
 
 // MARK: - Favourites
 
-/// A favourite tile in Mac style: the address pill's quiet ground, and the open one a step
+/// A favourite tile in Mac style: a quiet ground, and the open one a step
 /// lighter, like the selected Space in the dock, rather than Arc's dark fill and
 /// favicon-coloured outline.
 struct MacFavoriteTile: View {

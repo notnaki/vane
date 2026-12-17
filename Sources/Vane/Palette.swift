@@ -825,7 +825,11 @@ private enum CommandInk {
     package var body: some View {
         let on = selected
         let lit = hovering
-        let selectedInk = on ? Self.selectionInk(selectionColor) : Color.primary
+        let arrowOnly = iconsOnly && row.usesArrowOnly
+        // Mac style: white on the system accent, as a selected menu item's is. A brand's or
+        // a bang's own colour still picks the ink that reads on it.
+        let selectedInk = !on ? Color.primary
+            : Look.mac && selectionColor == .accentColor ? .white : Self.selectionInk(selectionColor)
         let secondary = on ? selectedInk.opacity(0.85) : CommandInk.secondary
         HStack(spacing: Look.barRowSpacing) {
             if let image = row.image, row.tint != nil {
@@ -860,8 +864,11 @@ private enum CommandInk {
                     .foregroundStyle(secondary)
                     .frame(width: Look.rowIcon, height: Look.rowIcon)
             }
+            // The title shares the squeeze with the address: in a narrow bar (a split pane's)
+            // the address alone held its room and cut the title to one clipped letter.
             Text(row.title).font(Look.rowText).lineLimit(1)
                 .foregroundStyle(on ? selectedInk : CommandInk.text)
+                .layoutPriority(1)
             if !row.subtitle.isEmpty {
                 Text(row.subtitle).font(Look.text).foregroundStyle(secondary).lineLimit(1)
                     .truncationMode(.head).layoutPriority(1)
@@ -895,17 +902,20 @@ private enum CommandInk {
                     .lineLimit(1).layoutPriority(1)
             }
             if !row.trailing.isEmpty {
-                if !(iconsOnly && row.usesArrowOnly) {
+                if !arrowOnly {
                     Text(row.trailing).font(Look.rowText)
                         .foregroundStyle(on ? selectedInk : secondary)
                         .lineLimit(1).layoutPriority(1)
                 }
-                // Arc's selected chip turns solid white, its arrow in the row's brand or Space colour.
-                Image(systemName: "arrow.right")
-                    .font(Look.chipGlyph)
-                    .foregroundStyle(on ? selectionColor : secondary)
-                    .frame(width: Look.chip, height: Look.chip)
-                    .background(on ? Look.barSelectedText : CommandInk.hovered, in: .rect(cornerRadius: Look.chipRadius))
+                // Mac uses verbs by default, or an unboxed arrow when explicitly opted in.
+                if !Look.mac || arrowOnly {
+                    Image(systemName: "arrow.right")
+                        .font(Look.chipGlyph)
+                        .foregroundStyle(Look.mac ? secondary : (on ? selectionColor : secondary))
+                        .frame(width: Look.chip, height: Look.chip)
+                        .background(Look.mac ? Color.clear : (on ? Look.barSelectedText : CommandInk.hovered),
+                                    in: .rect(cornerRadius: Look.chipRadius))
+                }
             }
         }
         .padding(.horizontal, Look.barRowInset)
@@ -923,7 +933,7 @@ private enum CommandInk {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.title)
         .accessibilityValue("\(row.kind), \(row.detail), \(index + 1) of \(rowCount)")
-        .accessibilityHint(Text(verbatim: iconsOnly && row.usesArrowOnly ? row.trailing : ""))
+        .accessibilityHint(Text(verbatim: arrowOnly ? row.trailing : ""))
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { activate() }
     }
@@ -1536,24 +1546,27 @@ private struct PaletteSuggestionWatch: View, Equatable {
         // Arc's bar is one flat surface, not glass: a blur of whatever is behind it,
         // tinted to match the window, and a single hairline. No specular edge, no
         // refraction — the shadow is what lifts it off the page.
-        .background {
-            RoundedRectangle(cornerRadius: Look.barRadius)
-                .fill(glassMenus ? Color.clear : commandFill)
-                .transaction(value: commandFill) {
-                    // Search sits above the native handoff, so its colour must not
-                    // inherit that covered content's animation suppression.
-                    $0.disablesAnimations = motionDisabled
-                    $0.animation = motion(Look.spaceSlide)
-                }
-        }
-        .background {
-            if glassMenus {
-                Color.clear.glassEffect(.regular.tint(commandFill.opacity(0.12)), in: .rect(cornerRadius: Look.barRadius))
-            } else {
-                RoundedRectangle(cornerRadius: Look.barRadius).fill(Look.barMaterial)
+        .floatingSurface(.rect(cornerRadius: Look.barRadius)) {
+            $0.background {
+                RoundedRectangle(cornerRadius: Look.barRadius)
+                    .fill(glassMenus ? Color.clear : commandFill)
+                    .transaction(value: commandFill) {
+                        // Search sits above the native handoff, so its colour must not
+                        // inherit that covered content's animation suppression.
+                        $0.disablesAnimations = motionDisabled
+                        $0.animation = motion(Look.spaceSlide)
+                    }
             }
+            .background {
+                if glassMenus {
+                    Color.clear.glassEffect(.regular.tint(commandFill.opacity(0.12)),
+                                            in: .rect(cornerRadius: Look.barRadius))
+                } else {
+                    RoundedRectangle(cornerRadius: Look.barRadius).fill(Look.barMaterial)
+                }
+            }
+            .hairline(radius: Look.barRadius, Color.primary.opacity(0.18))
         }
-        .hairline(radius: Look.barRadius, Look.mac ? BarInk.stroke : Color.primary.opacity(0.18))
         .shadow(color: BarInk.shadow, radius: Look.barShadowRadius, y: Look.barShadowY)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(mode.title)

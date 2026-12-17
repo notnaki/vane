@@ -3770,7 +3770,11 @@ struct PaneStrip: View {
         }
         .padding(Look.paneInset)
         .frame(height: morph?.height ?? Look.rowHeight)
-        .background(fill.opacity(fade), in: .rect(cornerRadius: Look.pillRadius))
+        .background(fill.opacity(fade), in: .rect(cornerRadius: Look.rowRadius))
+        .background {
+            // Mac style: the selected row is a Liquid Glass capsule, as `SidebarRow`'s is.
+            if Look.mac, selected || ticked { MacRowGlass(radius: Look.rowRadius).opacity(fade) }
+        }
         .background {
             if let morph {
                 FavoriteTileBackground(selected: selected, hovering: true,
@@ -3778,7 +3782,7 @@ struct PaneStrip: View {
                     .opacity(morph.progress)
             }
         }
-        .hairline(radius: Look.pillRadius, ticked && selected
+        .hairline(radius: Look.rowRadius, ticked && selected
                   ? chromeTheme.selectedEdge.opacity(fade) : .clear)
         // Hover fades; selection does not. The row's highlight lands with the page, and
         // pills that eased in after it read as the row lagging the switch.
@@ -3829,7 +3833,8 @@ struct PaneStrip: View {
 
     /// The container wears the row's own states, exactly as `SidebarRow` does.
     private var fill: Color {
-        selected || ticked ? chromeTheme.selected : (held || hovering ? chromeTheme.hovered : .clear)
+        if Look.mac, selected || ticked { return .clear }
+        return selected || ticked ? chromeTheme.selected : (held || hovering ? chromeTheme.hovered : .clear)
     }
 }
 
@@ -4335,12 +4340,12 @@ private struct SpaceRow: View {
         .padding(.trailing, space == nil ? Look.rowInset : Look.rowInset / 2)
         .frame(height: Look.rowHeight)
         .background {
-            RoundedRectangle(cornerRadius: Look.pillRadius)
+            RoundedRectangle(cornerRadius: Look.rowRadius)
                 .fill(highlighted ? chromeTheme.hovered : .clear)
                 .animation(reduced ? nil : Look.quick, value: highlighted)
                 .id(reduced)
         }
-        .contentShape(.rect(cornerRadius: Look.pillRadius))
+        .contentShape(.rect(cornerRadius: Look.rowRadius))
         .onHover { hovered = $0 }
         .padding(.bottom, store.pinnedSectionCollapsed || store.pins.visible.isEmpty
                  ? 0 : Look.sectionGap / 2 - Look.rowGap)
@@ -5114,9 +5119,9 @@ private struct FolderRow: View {
         // A drop *into* the folder fills the whole row; a drop beside it draws a line at the
         // edge it will land on. Behind `SidebarRow`, whose own fill is clear at rest.
         .background(receiving ? chromeTheme.selected : .clear,
-                    in: .rect(cornerRadius: Look.pillRadius))
+                    in: .rect(cornerRadius: Look.rowRadius))
         .overlay {
-            RoundedRectangle(cornerRadius: Look.pillRadius)
+            RoundedRectangle(cornerRadius: Look.rowRadius)
                 .strokeBorder(.tint.opacity(receiving ? 0.6 : 0), lineWidth: 1.5)
                 .allowsHitTesting(false)
         }
@@ -5570,7 +5575,8 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
     package var body: some View {
         if interactiveSurface {
             surface
-                .modifier(Feel02PressFeedback(enabled: keyboardEnabled && !held, hoverChanged: { next in
+                .modifier(Feel02PressFeedback(enabled: keyboardEnabled && !held, cornerRadius: highlightRadius,
+                                              hoverChanged: { next in
                     if hovering != next { hovering = next; hoverChanged(next) }
                 }))
                 .contentShape(.rect)
@@ -5586,7 +5592,7 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
                 .onDisappear { hovering = false }
                 .onChange(of: isEnabled) { _, enabled in if !enabled { hovering = false } }
                 .onTapGesture { InteractionSounds.play(.press); action() }
-                .vaneKeyboardAction(enabled: keyboardEnabled && !held, action: action)
+                .vaneKeyboardAction(enabled: keyboardEnabled && !held, radius: highlightRadius, action: action)
                 .environment(\.rowHovering, isEnabled && (held || hovering))
         } else {
             // Frozen swipe surfaces share the pixels, without installing focus,
@@ -6060,9 +6066,9 @@ private struct StripRow: View {
                 .overlay(alignment: half == .trailing ? .trailing : .leading) {
                     Rectangle().fill(chromeTheme.dropHalf).frame(width: width / 2)
                 }
-                .clipShape(.rect(cornerRadius: Look.pillRadius))
+                .clipShape(.rect(cornerRadius: Look.rowRadius))
                 .overlay {
-                    RoundedRectangle(cornerRadius: Look.pillRadius)
+                    RoundedRectangle(cornerRadius: Look.rowRadius)
                         .strokeBorder(.tint, lineWidth: Look.dropLine)
                 }
                 .opacity(side == .onto ? 1 : 0)

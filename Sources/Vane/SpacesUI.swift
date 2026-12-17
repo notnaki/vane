@@ -250,6 +250,9 @@ struct NewSpaceButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var menuAnchor = ChromeMenuAnchor()
     @ObservedObject private var batterySaver = BatterySaver.shared
+    @Environment(\.spaceChromeTheme) private var chromeTheme
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
 
     /// The footer sets its own font; the top row's glyphs share theirs.
     @ViewBuilder private var glyph: some View {
@@ -283,6 +286,12 @@ struct NewSpaceButton: View {
                 .frame(width: Look.footerControl, height: Look.footerControl).contentShape(.rect)
         }
             .buttonStyle(TactileButtonStyle())
+            // In the top row's capsule it has no glass of its own, so it lights a circle
+            // under the pointer, as the sidebar toggle beside it does.
+            .background(placement == .toolbar && enabled && hovering ? chromeTheme.hovered : .clear,
+                        in: ChromeGlassHoverShape(round: true))
+            .searchGatedHover($hovering, enabled: placement == .toolbar)
+            .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: enabled && hovering)
             .chromeGlass(placement == .toolbar ? .none : .circle)
             .vaneMotionPolicy()
             .background(ChromeMenuAnchorView(anchor: menuAnchor))
