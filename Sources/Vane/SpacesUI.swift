@@ -1625,6 +1625,10 @@ private struct SpaceSwipe: ViewModifier {
     /// A committed finger gesture belongs to its window even if a profile hop replaces
     /// the monitor. Consume its finger and momentum tail until the next beginning.
     private static let committedSwipes = NSHashTable<NSWindow>.weakObjects()
+    /// Any claimed gesture's momentum tail, committed or sprung back home: `Swipe.feed`
+    /// moves nothing on momentum. Handed to the tab list, its vertical drift dragged the
+    /// hidden list past its edge, and it showed rubber-banded once the swipe was over.
+    private static let claimedTails = NSHashTable<NSWindow>.weakObjects()
     private var monitor: Any?
     /// Weak, and kept, so `abort` has something to put back when the gesture is taken away
     /// rather than finished.
@@ -1946,8 +1950,11 @@ private struct SpaceSwipe: ViewModifier {
             if event.hasPreciseScrollingDeltas, let window = event.window, window === store.window {
                 if event.phase.contains(.began) {
                     Self.committedSwipes.remove(window)
+                    Self.claimedTails.remove(window)
                 } else if Self.committedSwipes.contains(window) {
                     self.forget()
+                    return nil
+                } else if !event.momentumPhase.isEmpty, Self.claimedTails.contains(window) {
                     return nil
                 }
             }
@@ -2477,6 +2484,7 @@ private struct SpaceSwipe: ViewModifier {
         // that drift is enough to lose the toss.
         claim = travelled.h > travelled.v * 1.5 ? .mine : .theirs
         guard claim == .mine else { return false }
+        Self.claimedTails.add(window)
         NativeSidebarLiveScroll.end(in: window)
         // A momentum tail is claimed only to be consumed: no fingers are down to carry a
         // caught slide on. Catching the return of a short flick with it stopped that
