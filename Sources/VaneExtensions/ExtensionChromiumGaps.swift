@@ -414,10 +414,13 @@ import vane
               \#(ExtensionUserScriptsAPI.script)
               // Outside a tab WebKit answers getCurrent with null; Chrome with undefined, which
               // extensions test for (`getCurrent() === undefined` means a side panel or popup).
+              // In an action popup WebKit answers with the page's tab, as Safari does; a Chrome
+              // build that closes "its" tab when done would close the page instead.
               if (typeof api.tabs?.getCurrent === 'function') {
                 const getCurrent = api.tabs.getCurrent.bind(api.tabs);
+                const popup = () => { try { return api.extension?.getViews?.({type: 'popup'})?.includes(globalThis) === true; } catch { return false; } };
                 Object.defineProperty(api.tabs, 'getCurrent', {configurable: true, value: callback =>
-                  answer(typeof ServiceWorkerGlobalScope !== 'undefined' && globalThis instanceof ServiceWorkerGlobalScope
+                  answer((typeof ServiceWorkerGlobalScope !== 'undefined' && globalThis instanceof ServiceWorkerGlobalScope) || popup()
                     ? Promise.resolve(undefined) : Promise.resolve(getCurrent()).then(tab => tab ?? undefined), callback)});
               }
               // WebKit's alarms.create returns nothing; Chrome's returns a promise, which
