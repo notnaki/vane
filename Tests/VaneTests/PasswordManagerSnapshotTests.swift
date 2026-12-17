@@ -103,6 +103,33 @@ import XCTest
         XCTAssertNotEqual(png(locked), png(open))
     }
 
+    /// A revealed password reads as plain text in the row, and copy feedback is the pane's
+    /// bottom pill (as it appears after Copy), not loose text in the corner.
+    func testRevealedPasswordAndCopiedPill() throws {
+        for dark in [false, true] {
+            let secrets = PasswordManagerSecrets()
+            let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            let view = pane(lock: unlockedLock(), secrets: secrets, openHost: "mail.example")
+                .overlay(alignment: .bottom) { PasswordUndoToast(text: "Password copied").padding(.bottom, Look.inset + 24) }
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .background(Color(nsColor: .windowBackgroundColor))
+            let (window, hosting) = host(view)
+            defer { window.close() }
+            window.appearance = appearance
+            hosting.appearance = appearance
+            secrets.revealed[fixture[0].id] = "l1I0O-example!"
+            settle(hosting)
+            hosting.displayIfNeeded()
+            let bitmap = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+            if let folder = ProcessInfo.processInfo.environment["VANE_PASSWORD_SNAPSHOTS"] {
+                try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+                try bitmap.representation(using: .png, properties: [:])?.write(
+                    to: URL(fileURLWithPath: folder).appendingPathComponent("revealed-copied-\(dark ? "dark" : "light").png"))
+            }
+        }
+    }
+
     // MARK: Pane wiring
 
     private final class Selection: ObservableObject {

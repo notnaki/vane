@@ -49,8 +49,11 @@ import VaneSettingsKit
     @State private var selectedHost: String?
     @State private var draftSite = ""
     @State private var addProblem: String?
-    @State private var feedback: String?
     @State private var showsAbout = false
+    /// "Password copied" and the like, shown briefly in the pane's bottom pill.
+    @State private var feedback: String?
+    /// New on every message, so copying twice restarts the 2 s clock.
+    @State private var feedbackID = UUID()
     /// A refused write must be visible, so a failed save never looks like success.
     @State private var problem: String?
     @State private var mutationInFlight = false
@@ -121,9 +124,6 @@ import VaneSettingsKit
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Refresh passwords") { deletion.failure = nil; reload() }
             }
-            if unlocked, let feedback {
-                Text(feedback).font(Look.caption).foregroundStyle(Look.inkSecondary)
-            }
         }
         .padding(.top, Look.inset * 2)
         .overlay(alignment: .bottom) {
@@ -135,7 +135,18 @@ import VaneSettingsKit
                 .id(pending.id)
                 .padding(.bottom, Look.inset)
                 .transition(reduced ? .identity : .move(edge: .bottom).combined(with: .opacity))
+            } else if unlocked, let feedback {
+                PasswordUndoToast(text: feedback)
+                    .id(feedback)
+                    .padding(.bottom, Look.inset)
+                    .transition(reduced ? .identity : .move(edge: .bottom).combined(with: .opacity))
             }
+        }
+        .animation(reduced ? nil : Look.feedback, value: feedback)
+        .task(id: feedbackID) {
+            guard feedback != nil else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { feedback = nil }
         }
         .sheet(isPresented: $secrets.adding, onDismiss: { forgetSecrets() }) { addSheet }
         .onAppear {
@@ -503,6 +514,8 @@ import VaneSettingsKit
         if host == nil && focusSearch { searchFocused = true }
     }
 
+    private func say(_ text: String) { feedback = text; feedbackID = UUID() }
+
     private func forgetSecrets() { mutationTask?.cancel(); secrets.forget() }
 
     /// Hiding needs no permission; showing does — and what comes back is held for a minute
@@ -531,7 +544,7 @@ import VaneSettingsKit
 
     private func copy(_ text: String, secret: Bool) {
         guard !text.isEmpty else { return }
-        feedback = secret ? "Password copied" : "Username copied"
+        say(secret ? "Password copied" : "Username copied")
         let board = NSPasteboard.general
         guard secret else {
             board.clearContents()
@@ -623,7 +636,7 @@ import VaneSettingsKit
             guard profileID == scope, secrets.secretContext == context else { return }
             selectedHost = origin.host
             forgetSecrets()
-            feedback = "Password updated"
+            say("Password updated")
             selected = origin.key(account: account)
             reload()
         }
@@ -653,7 +666,8 @@ struct PasswordUndoToast: View {
     let text: String
     /// True while the toast has VoiceOver or keyboard focus, so it does not expire under them.
     var hold: (Bool) -> Void = { _ in }
-    let undo: () -> Void
+    /// Nil for a plain notice such as "Password copied": no button, no ⌘Z.
+    var undo: (() -> Void)? = nil
     @FocusState private var keyFocused: Bool
     @AccessibilityFocusState private var spoken: Part?
     @State private var monitor: Any?
@@ -671,19 +685,21 @@ struct PasswordUndoToast: View {
                 .foregroundStyle(Look.barSelectedText)
                 .lineLimit(1).truncationMode(.middle)
                 .accessibilityFocused($spoken, equals: .text)
-            Button("Undo", action: undo)
-                .buttonStyle(TactileButtonStyle(scales: false))
-                .font(Look.Typography.shortcut.font)
-                .foregroundStyle(Look.barText)
-                .padding(.horizontal, Look.inset)
-                .frame(minHeight: Look.control)
-                .background(chromeTheme.barSelected, in: .capsule)
-                .focused($keyFocused)
-                .accessibilityFocused($spoken, equals: .button)
-                .accessibilityHint("Or press Command-Z.")
+            if let undo {
+                Button("Undo", action: undo)
+                    .buttonStyle(TactileButtonStyle(scales: false))
+                    .font(Look.Typography.shortcut.font)
+                    .foregroundStyle(Look.barText)
+                    .padding(.horizontal, Look.inset)
+                    .frame(minHeight: Look.control)
+                    .background(chromeTheme.barSelected, in: .capsule)
+                    .focused($keyFocused)
+                    .accessibilityFocused($spoken, equals: .button)
+                    .accessibilityHint("Or press Command-Z.")
+            }
         }
         .padding(.leading, Look.pillInset)
-        .padding(.trailing, Look.inset / 2)
+        .padding(.trailing, undo == nil ? Look.pillInset : Look.inset / 2)
         .padding(.vertical, Look.inset / 2)
         .frame(minHeight: Look.toastHeight)
         // ponytail: .circular — the default continuous capsule draws edge ticks in offscreen snapshots.
@@ -695,6 +711,7 @@ struct PasswordUndoToast: View {
         .accessibilityLabel(text)
         .onChange(of: keyFocused || spoken != nil) { _, held in hold(held) }
         .onAppear {
+            guard let undo else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 guard Self.takesUndo(event) else { return event }
                 undo()
