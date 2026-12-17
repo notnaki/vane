@@ -907,12 +907,11 @@ extension Release {
         case .upToDate:
             // "Nothing to offer" is not always "you are current": see `Release.behind`.
             if let tag, Release.behind(tag: tag, running: Self.currentVersion) {
-                Toasts.show("Can't install Vane \(tag)", kind: .error, detail: "This copy can't install updates.",
+                Toasts.show("Vane \(tag) is out", kind: .error, detail: "This copy can't install it.",
                             action: ("Open Releases",
                                      { NSWorkspace.shared.open(Self.releasesPage) }))
             } else {
-                Toasts.show("Vane is up to date", icon: .symbol("checkmark.circle"),
-                            spoken: "Vane \(Self.currentVersion) is up to date")
+                Toasts.show("Vane \(Self.currentVersion) is up to date", icon: .symbol("checkmark.circle"))
             }
             return
         case .nothing:

@@ -277,10 +277,12 @@ private struct ToastSlot: View {
     /// render server (`LibrarySlideAnimator`) while SwiftUI lays out the destination at
     /// once, so a pill drawn mid-slide jumps to the footer the panel has not reached yet.
     @State private var settledOpen: Bool?
+    /// A slide is still playing, even one toggled back to where it started.
+    @State private var settling = false
 
     var body: some View {
         // Out at the click, back at its new slot once the slide lands, like a swipe.
-        let sliding = settledOpen.map { $0 != store.libraryOpen } ?? false
+        let sliding = settling || (settledOpen.map { $0 != store.libraryOpen } ?? false)
         GeometryReader { geometry in
             let sidebarVisible = store.sidebarShown || store.sidebarPeeking
             let chrome = store.libraryOpen || sidebarVisible
@@ -306,7 +308,9 @@ private struct ToastSlot: View {
                     .transaction(value: sliding) { $0.animation = nil }
                     .opacity(sliding ? 0 : 1)
                     .transaction(value: sliding) { t in
-                        guard !sliding, !Motion.spaceReduced else { return }
+                        // Out at once, even inside a swipe's own fade back in.
+                        if sliding { t.animation = nil; t.disablesAnimations = true; return }
+                        guard !Motion.spaceReduced else { return }
                         t.animation = Look.quick
                         t.disablesAnimations = false
                     }
@@ -326,10 +330,14 @@ private struct ToastSlot: View {
         }
         .task(id: store.libraryOpen) {
             let open = store.libraryOpen
-            if settledOpen != nil, !Motion.spaceReduced, !Motion.isInstant {
-                // A newer open/close cancels this one and starts its own wait.
-                do { try await Task.sleep(for: .seconds(Look.appearDuration)) } catch { return }
+            if settledOpen != nil, !Motion.spaceReduced {
+                // A newer open/close cancels this one and starts its own wait, leaving
+                // `settling` up. Long enough for a click's slide and a swipe's landing.
+                settling = true
+                let wait = max(Look.appearDuration, Look.spaceSlideDuration)
+                do { try await Task.sleep(for: .seconds(wait)) } catch { return }
             }
+            settling = false
             settledOpen = open
         }
     }

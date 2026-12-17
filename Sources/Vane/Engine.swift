@@ -4596,7 +4596,7 @@ package struct Stash {
                     SiteChanges.shared.bump()
                 })
             }
-            Toasts.show("Pop-up blocked", icon: .symbol("nosign"), spoken: "Blocked a pop-up from \(site)", action: action, in: self, replacingCurrent: false, raisedByPage: true)
+            Toasts.show("Pop-up blocked", icon: .symbol("nosign"), detail: site, spoken: "Blocked a pop-up from \(site)", action: action, in: self, replacingCurrent: false, raisedByPage: true)
         }
         // `window.close()`. Deferred a turn: WebKit is inside this web view's own delegate
         // call, and closing the tab drops the view — freeing it under the frame that is
