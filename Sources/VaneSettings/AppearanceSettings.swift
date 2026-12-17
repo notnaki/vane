@@ -53,6 +53,15 @@ struct AppearancePane: View {
                     WebFontSettings()
                 }
             }
+            HStack {
+                Spacer()
+                Button("Reset Mode, Colors and Border") {
+                    selection.editingPalette = nil
+                    themes.reset()
+                    BrowserAppearance.system.apply()
+                }
+                .help("Go back to System mode, the default colors and the default window border. Saved Space themes stay intact.")
+            }
             SettingsSection("Sidebar") {
                 SettingsCard {
                     SettingsRow("Space icons in the footer", icon: "square.grid.2x2.fill", tint: .purple) {
@@ -86,15 +95,6 @@ struct AppearancePane: View {
             }
             SettingsCard {
                 AppIconSettings()
-            }
-            HStack {
-                Spacer()
-                Button("Reset Browser Theme") {
-                    selection.editingPalette = nil
-                    themes.reset()
-                    BrowserAppearance.system.apply()
-                }
-                .help("Restore System mode, Space colors and default window border. Saved Space themes stay intact.")
             }
         }
         .padding(.top, Look.inset * 2)
