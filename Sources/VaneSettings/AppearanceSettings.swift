@@ -10,6 +10,8 @@ struct AppearancePane: View {
     @AppStorage(SidebarToolPreferences.arrowsKey, store: .vane) private var arrows = false
     @AppStorage(SidebarToolPreferences.glassKey, store: .vane) private var glass: Bool?
     @AppStorage(MainToolbar.enhancementsKey, store: .vane) private var toolbarEnhancements = false
+    @AppStorage(MainToolbar.inlineAddressKey, store: .vane) private var inlineAddress = false
+    @AppStorage(PaletteMode.frequentlyVisitedKey, store: .vane) private var frequentlyVisited = false
     private let themes = BrowserThemes.shared
     @AppStorage(Look.interfaceStyleKey, store: .vane) private var interfaceStyle = "default"
     @AppStorage(SpaceFooterPreferences.showIconsKey, store: .vane) private var showSpaceIcons = true
@@ -100,7 +102,15 @@ struct AppearancePane: View {
                 SettingsCard {
                     SettingsRow("Toolbar enhancements", icon: "macwindow", tint: .blue) {
                         Toggle("Toolbar enhancements", isOn: $toolbarEnhancements).labelsHidden()
-                            .help("Add inline address editing, the Space switcher, pinned extensions, and page actions when View → Show Toolbar is on.")
+                            .help("Add the Space switcher, pinned extensions, and page actions when View → Show Toolbar is on.")
+                    }
+                    SettingsRow("Edit address in the toolbar", icon: "pencil", tint: .blue) {
+                        Toggle("Edit address in the toolbar", isOn: $inlineAddress).labelsHidden()
+                            .help("Edit in place when View → Show Toolbar is on, even with enhancements off.")
+                    }
+                    SettingsRow("Show Frequently Visited", icon: "clock", tint: .blue) {
+                        Toggle("Show Frequently Visited", isOn: $frequentlyVisited).labelsHidden()
+                            .help("Show Favorites and Frequently Visited before typing in the address editor, wherever it opens.")
                     }
                 }
             }

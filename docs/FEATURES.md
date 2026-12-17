@@ -124,10 +124,11 @@ Touch ID or your password to save or use, and stay locked in the new Space.
 ## Appearance
 
 **Toolbar.** **View ▸ Show Toolbar** (<kbd>⇧⌘D</kbd>) shows the standard toolbar.
-Turn on **Settings → Appearance → Toolbar → Toolbar enhancements** to switch Spaces, pin
-extensions, use the expanded page actions, and edit the address in place with Favorites
-and Frequently Visited. The Space switcher stays in the toolbar when the sidebar is docked.
-Enhancements are off by default.
+In **Settings → Appearance → Toolbar**, turn on **Toolbar enhancements** for the Space
+switcher, pinned extensions, and expanded page actions. The Space switcher stays in the
+toolbar when the sidebar is docked. **Edit address in the toolbar** controls where the
+address editor opens. **Show Frequently Visited** adds Favorites and Frequently Visited
+to the empty address editor, whether or not it opens inline. All three are off by default.
 
 **Sidebar.** In **Settings → Appearance → Sidebar**, turn on **Show page tools in the
 sidebar** to add a row to the docked sidebar when the toolbar and Split View are off.

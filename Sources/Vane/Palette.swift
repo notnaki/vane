@@ -337,10 +337,15 @@ package enum Palette {
 /// the "search tabs" gesture Arc and Safari both have. A separate overlay for that would be
 /// the same hundred lines with one line deleted.
 package enum PaletteMode {
+    package static let frequentlyVisitedKey = "addressShowsFrequentlyVisited"
     case all, tabs, address, newTab
 
+    func offersFrequentlyVisited(optedIn: Bool, isPrivate: Bool, isLittle: Bool) -> Bool {
+        optedIn && !isPrivate && !isLittle && (self == .address || self == .newTab)
+    }
+
     @MainActor func usesSidebarAddress(in store: TabStore) -> Bool {
-        self == .address && !MainToolbar.expanded && store.sidebarShown && !store.libraryOpen && !store.isLittle
+        self == .address && !MainToolbar.inlineAddress && store.sidebarShown && !store.libraryOpen && !store.isLittle
     }
 
     /// What VoiceOver calls the bar. Never drawn — the prompt below is what is drawn.
@@ -1161,7 +1166,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         mode.usesSidebarAddress(in: store)
     }
     private var toolbarAddress: Bool {
-        mode == .address && MainToolbar.expanded && !store.isLittle && !store.libraryOpen
+        mode == .address && MainToolbar.inlineAddress && !store.isLittle && !store.libraryOpen
     }
     private var fieldHeight: CGFloat {
         if toolbarAddress { return MainToolbar.height }
@@ -1171,8 +1176,12 @@ private struct PaletteSuggestionWatch: View, Equatable {
     @State private var gridHeight: CGFloat = 150
     @State private var visitsRevision = 0
     @State private var frequentSites: [Suggestion] = []
+    @ScreenPref(PaletteMode.frequentlyVisitedKey) private var frequentlyVisited = false
+    private var offersFrequentlyVisited: Bool {
+        mode.offersFrequentlyVisited(optedIn: frequentlyVisited, isPrivate: store.isPrivate, isLittle: store.isLittle)
+    }
     private var showingSites: Bool {
-        toolbarAddress && typed.isEmpty && !actionsOnly && keyword == nil && activeBang == nil
+        offersFrequentlyVisited && typed.isEmpty && !actionsOnly && keyword == nil && activeBang == nil
     }
 
     /// Nil under Reduce Motion, Battery Saver or the Search Settings switch, which SwiftUI
@@ -1271,16 +1280,16 @@ private struct PaletteSuggestionWatch: View, Equatable {
             tabs.watch([Tab]())
         }
         .onReceive(NotificationCenter.default.publisher(for: Store.visitsRemoved)) { note in
-            guard toolbarAddress, !store.isPrivate, note.object as? Store === store.history else { return }
+            guard offersFrequentlyVisited, note.object as? Store === store.history else { return }
             visitsRevision += 1
             frequentSites = []
             if showingSites { refresh(reset: false) }
         }
-        .task(id: toolbarAddress && !store.isPrivate ? visitsRevision : nil) {
-            guard toolbarAddress, !store.isPrivate else { return }
+        .task(id: offersFrequentlyVisited ? visitsRevision : nil) {
+            guard offersFrequentlyVisited else { return }
             let revision = visitsRevision
             let sites = await store.history.frequentSites(limit: 24)
-            guard !Task.isCancelled, acceptingInput, revision == visitsRevision else { return }
+            guard !Task.isCancelled, acceptingInput, offersFrequentlyVisited, revision == visitsRevision else { return }
             frequentSites = sites
             if showingSites { refresh(reset: false) }
         }
@@ -1341,7 +1350,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
         }
         // Search Tabs can replace the mode of an already-open bar. SwiftUI keeps
         // its state in that case, so rows/scopes must refresh without another onAppear.
-        .onChange(of: toolbarAddress) { refresh() }
+        .onChange(of: offersFrequentlyVisited) { _, offers in
+            if !offers { frequentSites = [] }
+            refresh()
+        }
         .onChange(of: mode) {
             // Held rows answered another scope; they must not stand in for this one.
             heldSuggestions = []

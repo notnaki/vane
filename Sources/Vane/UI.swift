@@ -1910,6 +1910,11 @@ private struct NavigationTarget: ViewModifier {
 @MainActor package enum MainToolbar {
     static let prefKey = "mainWindowShowsToolbar"
     package static let enhancementsKey = "mainToolbarEnhancements"
+    package static let inlineAddressKey = "mainToolbarInlineAddress"
+    static var inlineAddress: Bool {
+        shown && (ScreenPrefs.shared.value(for: inlineAddressKey, in: .vane) as? Bool ?? false)
+    }
+
     static var expanded: Bool {
         usesEnhancements(toolbarShown: shown,
                          optedIn: ScreenPrefs.shared.value(for: enhancementsKey, in: .vane) as? Bool ?? false)
@@ -2390,7 +2395,7 @@ private struct PillBody: View {
             overflowMenu
                 .frame(width: Look.headerControl, height: Look.headerControl)
                 .chromeGlass(.circle)
-                .onGeometryChange(for: CGRect?.self) { [active = tab === store.active] proxy in
+                .onGeometryChange(for: CGRect?.self) { [active = MainToolbar.inlineAddress && tab === store.active] proxy in
                     active ? proxy.frame(in: .global) : nil
                 } action: { frame in
                     if let frame { store.toolbarAddress.frame = frame }
@@ -2412,7 +2417,7 @@ private struct PillBody: View {
 
     private var pill: some View {
         return field
-        .onGeometryChange(for: CGRect?.self) { [active = plain && !stockToolbar && tab === store.active] proxy in
+        .onGeometryChange(for: CGRect?.self) { [active = plain && MainToolbar.inlineAddress && tab === store.active] proxy in
             active ? proxy.frame(in: .global) : nil
         } action: { frame in
             if let frame { store.toolbarAddress.frame = frame }
@@ -2663,7 +2668,7 @@ private struct PillBody: View {
     private func open() {
         // A split pane's own toolbar points the bar at that pane first.
         if let tab, tab !== store.active { store.focusPane(tab.id) }
-        store.palette = tab == nil && !(plain && MainToolbar.expanded) ? .newTab : .address
+        store.palette = tab == nil && !(plain && MainToolbar.inlineAddress) ? .newTab : .address
     }
 
     private func copyLink() {

@@ -18,6 +18,18 @@ final class PaletteTopPagesTests: XCTestCase {
         XCTAssertGreaterThan(sizing.top, 4)
     }
 
+    func testFrequentlyVisitedDependsOnItsOwnOptInAndAddressMode() {
+        for mode in [PaletteMode.address, .newTab] {
+            XCTAssertTrue(mode.offersFrequentlyVisited(optedIn: true, isPrivate: false, isLittle: false))
+            XCTAssertFalse(mode.offersFrequentlyVisited(optedIn: false, isPrivate: false, isLittle: false))
+            XCTAssertFalse(mode.offersFrequentlyVisited(optedIn: true, isPrivate: true, isLittle: false))
+            XCTAssertFalse(mode.offersFrequentlyVisited(optedIn: true, isPrivate: false, isLittle: true))
+        }
+        for mode in [PaletteMode.all, .tabs] {
+            XCTAssertFalse(mode.offersFrequentlyVisited(optedIn: true, isPrivate: false, isLittle: false))
+        }
+    }
+
     func testTopPagesIsTheFullRankingsPrefix() {
         let words = ["Swift", "swift forums", "Café", "cafe racer", "GitHub", "git", "Docs", "my docs — docs",
                      "Ärger", "arg", "", "News", "s", "sw"]
