@@ -87,12 +87,12 @@ struct MacSidebarSeparator: View {
 // MARK: - Floating surfaces
 
 extension View {
-    /// Mac style: a floating surface is the system's Liquid Glass, which brings its own rim,
-    /// blur and tint, as Spotlight and the menus are. `arc` is Arc's own ground, untouched.
+    /// Mac's Liquid Glass supplies its own rim and blur. Surfaces with a glass preference
+    /// pass it explicitly and draw their non-glass material in the fallback.
     @ViewBuilder package func floatingSurface<S: Shape, Arc: View>(
-        _ shape: S, @ViewBuilder arc: (Self) -> Arc
+        _ shape: S, macGlass: Bool = true, @ViewBuilder arc: (Self) -> Arc
     ) -> some View {
-        if Look.mac { glassEffect(.regular, in: shape) } else { arc(self) }
+        if Look.mac && macGlass { glassEffect(.regular, in: shape) } else { arc(self) }
     }
 }
 

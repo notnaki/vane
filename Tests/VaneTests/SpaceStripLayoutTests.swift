@@ -64,6 +64,28 @@ final class SpaceStripLayoutTests: XCTestCase {
         XCTAssertEqual(row.addressSlot(width: 260, lead: 155, trail: 130).width, 0)
     }
 
+    @MainActor func testMacFloatingSurfaceHonorsOptionalGlass() {
+        TestEnvironment.prepare()
+        let previous = Look.mac ? "mac" : (Look.streamlined ? "streamlined" : "default")
+        defer { Look.interfaceStyle.update(previous) }
+        var materialFallbacks = 0
+        func fallback(_ content: Color) -> Color {
+            materialFallbacks += 1
+            return content
+        }
+
+        Look.interfaceStyle.update("mac")
+        _ = Color.clear.floatingSurface(Rectangle(), macGlass: false, arc: fallback)
+        XCTAssertEqual(materialFallbacks, 1)
+        _ = Color.clear.floatingSurface(Rectangle(), macGlass: true, arc: fallback)
+        _ = Color.clear.floatingSurface(Rectangle(), arc: fallback)
+        XCTAssertEqual(materialFallbacks, 1, "Mac glass must not stack the material fallback")
+
+        Look.interfaceStyle.update("default")
+        _ = Color.clear.floatingSurface(Rectangle(), macGlass: true, arc: fallback)
+        XCTAssertEqual(materialFallbacks, 2, "Other styles still provide their own surface")
+    }
+
     func testToolbarMakesRoomForWindowControls() {
         for lights in [true, false] {
             let inset: CGFloat = lights ? 120 : 0

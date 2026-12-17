@@ -1546,7 +1546,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         // Arc's bar is one flat surface, not glass: a blur of whatever is behind it,
         // tinted to match the window, and a single hairline. No specular edge, no
         // refraction — the shadow is what lifts it off the page.
-        .floatingSurface(.rect(cornerRadius: Look.barRadius)) {
+        .floatingSurface(.rect(cornerRadius: Look.barRadius), macGlass: glassMenus) {
             $0.background {
                 RoundedRectangle(cornerRadius: Look.barRadius)
                     .fill(glassMenus ? Color.clear : commandFill)
@@ -1565,7 +1565,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                     RoundedRectangle(cornerRadius: Look.barRadius).fill(Look.barMaterial)
                 }
             }
-            .hairline(radius: Look.barRadius, Color.primary.opacity(0.18))
+            .hairline(radius: Look.barRadius, Look.mac ? BarInk.stroke : Color.primary.opacity(0.18))
         }
         .shadow(color: BarInk.shadow, radius: Look.barShadowRadius, y: Look.barShadowY)
         .accessibilityElement(children: .contain)
