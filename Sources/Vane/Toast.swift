@@ -526,7 +526,9 @@ struct ToastPill: View {
                 .font(Look.Typography.shortcut.font)
                 .lineLimit(2)
                 .fixedSize(horizontal: fixed, vertical: true)
-                .foregroundStyle(Color.accentColor)
+                // Lifted toward white on Arc's always-dark pill, where the accent's own
+                // shade reads dim; Mac style's glass follows the appearance, as the accent does.
+                .foregroundStyle(Look.mac ? Color.accentColor : Color.accentColor.mix(with: .white, by: 0.35))
                 .padding(.horizontal, Look.inset / 2)
                 .frame(minHeight: Look.control)
                 .contentShape(.rect)
