@@ -4,7 +4,7 @@ import SwiftUI
 // The sidebar's buttons sit on Liquid Glass in the round and capsule groups Safari uses,
 // in a roomier top row; folders take Finder's symbol in the sidebar's ink; and a
 // frameless page meets the sidebar at a hairline. Switches live, like Streamlined,
-// whose density it shares; browser windows rebuild their native chrome on the change.
+// whose density it shares; browser windows re-seat their traffic lights on the change.
 //
 // Kept in this file so the shared views only gain a modifier or a branch each.
 

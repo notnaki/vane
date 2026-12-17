@@ -12,7 +12,7 @@ package enum Look {
     package static let sidebarWidth: CGFloat = 228
     /// Interface style: Default, Streamlined — a denser sidebar and command bar — or Mac, set as one
     /// style rather than separate presets. All three switch live: SwiftUI follows `InterfaceStyle`,
-    /// and each browser window rebuilds its native chrome when Mac comes or goes.
+    /// and browser windows re-seat their traffic lights when Mac comes or goes.
     package static let interfaceStyleKey = "interfaceStyle"
     /// Interface style › Mac: Safari-like chrome — Liquid Glass buttons in a roomier top row,
     /// Finder's folder icon, a hairline beside a frameless page — on Streamlined's density.
@@ -43,16 +43,26 @@ package enum Look {
         @MainActor package func update(_ style: String) {
             let next = Self.code(style), old = self.style.load(ordering: .relaxed)
             guard next != old else { return }
-            // Store inside the mutations so a reader woken by either sees the new style.
-            withMutation(keyPath: \.streamlined) {
-                withMutation(keyPath: \.mac) { self.style.store(next, ordering: .relaxed) }
+            let density = (next != 0) != (old != 0), mac = (next == 2) != (old == 2)
+            // Notify only the readers whose value changes; store inside so they see it.
+            switch (density, mac) {
+            case (true, true):
+                withMutation(keyPath: \.streamlined) {
+                    withMutation(keyPath: \.mac) { self.style.store(next, ordering: .relaxed) }
+                }
+            case (true, false): withMutation(keyPath: \.streamlined) { self.style.store(next, ordering: .relaxed) }
+            case (false, true): withMutation(keyPath: \.mac) { self.style.store(next, ordering: .relaxed) }
+            case (false, false): self.style.store(next, ordering: .relaxed)
             }
-            if (next == 2) != (old == 2) { NotificationCenter.default.post(name: Look.macStyleChanged, object: nil) }
+            guard mac else { return }
+            NotificationCenter.default.post(name: Look.macStyleChanged, object: nil)
+            // The lights sit on the top row's centre line, in browser and Little Vane windows.
+            for window in NSApp?.windows ?? [] { (window as? VaneWindow)?.centreTrafficLights() }
         }
     }
 
-    /// Posted on the main actor after Mac style comes or goes, for native chrome that baked
-    /// its numbers in: browser windows rebuild their content and re-seat the traffic lights.
+    /// Posted on the main actor after Mac style comes or goes, for chrome AppKit places by
+    /// hand: the Library's lifted lights and hidden Space-swipe previews.
     package static let macStyleChanged = Notification.Name("VaneMacStyleChanged")
 
     package static let interfaceStyle = InterfaceStyle()

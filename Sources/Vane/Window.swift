@@ -1641,26 +1641,17 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
         subscription = shown.$store.sink { [weak self] store in self?.show(store) }
         styleObserver = NotificationCenter.default.addObserver(forName: Look.macStyleChanged, object: nil,
                                                                queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.rebuildForStyle() }
+            MainActor.assumeIsolated { self?.refreshForStyle() }
         }
     }
 
     deinit { styleObserver.map(NotificationCenter.default.removeObserver) }
 
-    /// Mac style bakes its numbers into native chrome (the top row, the footer dock, the
-    /// sidebar's cached row batches), so a switch drops every profile's tree and builds the
-    /// shown one again. Tabs and their pages live in the store, not here, and remount.
-    private func rebuildForStyle() {
-        guard let current, let store = TabStore.all.first(where: { ObjectIdentifier($0) == current }) else { return }
-        cancelSpaceSlide()
-        if let holder = window?.firstResponder as? NSView, holder.isDescendant(of: self) {
-            window?.makeFirstResponder(nil)
-        }
-        hosts.values.forEach { $0.views.forEach { $0.removeFromSuperview() } }
-        hosts = [:]
-        self.current = nil
-        show(store)
-        (window as? VaneWindow)?.centreTrafficLights()
+    /// SwiftUI follows Mac style on its own and the native footer reconfigures from SwiftUI;
+    /// hidden Space-swipe previews were drawn in the old style, so drop them. The window's
+    /// tree, pages and focus stay as they are. `InterfaceStyle.update` re-seats the lights.
+    private func refreshForStyle() {
+        for store in TabStore.all where store.window === window { store.spaceGesture.monitor.relieveMemoryPressure() }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

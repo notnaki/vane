@@ -148,6 +148,11 @@ final class TrafficLightPlacementView: NSView {
             .map { NotificationCenter.default.addObserver(forName: $0, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.place() }
             } }
+        // Mac style moves the top row; a Library lift is measured from it.
+        fullScreenObservers.append(NotificationCenter.default.addObserver(
+            forName: Look.macStyleChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.place() }
+        })
         place()
     }
 

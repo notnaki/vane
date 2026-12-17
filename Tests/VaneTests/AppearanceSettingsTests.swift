@@ -61,7 +61,7 @@ import XCTest
     }
 
     /// Picking Mac, or leaving it, applies at once: no relaunch. Mac carries Streamlined's
-    /// density, its roomier top row and footer, and tells native chrome to rebuild.
+    /// density and its roomier top row and footer, and re-seats the traffic lights.
     func testMacStyleSwitchesLive() {
         let style = Look.interfaceStyle
         let before = Look.mac ? "mac" : Look.streamlined ? "streamlined" : "default"
@@ -83,7 +83,7 @@ import XCTest
         XCTAssertEqual(Look.topRow, 28)
         style.update("default")
         XCTAssertFalse(Look.streamlined)
-        XCTAssertEqual(rebuilds, 2, "Only moves into and out of Mac rebuild native chrome")
+        XCTAssertEqual(rebuilds, 2, "Only moves into and out of Mac re-seat the traffic lights")
     }
 
     /// The offscreen host can render controls without populating its AX tree.
