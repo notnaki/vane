@@ -141,6 +141,26 @@ import XCTest
         }
     }
 
+    func testPopupPlacementComesFromTheLaunchingButton() throws {
+        let owner = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 100),
+                             styleMask: [.borderless], backing: .buffered, defer: false)
+        owner.isReleasedWhenClosed = false
+        defer { owner.close() }
+        for mode in [SidebarToolPreferences.Placement.standard, .beside, .below] {
+            let holder = ActionAnchor()
+            let host = NSHostingView(rootView: Color.clear.frame(width: 28, height: 28)
+                .actionAnchor(holder)
+                .environment(\.extensionPlacement, mode)
+                .environment(\.extensionSidebarWidth, 228))
+            owner.contentView = host
+            host.layoutSubtreeIfNeeded()
+            let view = try XCTUnwrap(holder.view)
+            let anchor = try XCTUnwrap(ExtensionHost.PopupAnchor(view, owner: owner))
+            XCTAssertEqual(anchor.placement, mode)
+            XCTAssertEqual(anchor.sidebar?.width, mode == .beside ? 228 : nil)
+        }
+    }
+
     func testPendingActionAnchorSurvivesDismissalAndBadgeUpdateUntilUnload() async throws {
         let (host, context) = try await install()
         let key = ExtensionHost.ActionKey(context, nil)
@@ -154,6 +174,7 @@ import XCTest
         host.anchors[key] = ExtensionHost.PopupAnchor(button, owner: owner)
         button.removeFromSuperview()
         host.forget(context, tab: .some(nil))
+        XCTAssertEqual(host.anchors[key]?.placement, SidebarToolPreferences.Placement.standard)
         XCTAssertEqual(host.anchors[key]?.rect, expected)
         XCTAssertTrue(host.anchors[key]?.owner === owner)
         host.forget(context, tab: nil)

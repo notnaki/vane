@@ -24,7 +24,8 @@ import WebKit
     package var openExternal: ((URL) -> Void)?
     package var focusChanged: (() -> Void)?
 
-    let usesActionAnchor: Bool
+    let placement: SidebarToolPreferences.Placement
+    var usesActionAnchor: Bool { placement != .standard }
     private var actionAnchor: CGRect?
     private var sidebar: CGRect?
     private weak var actionButton: NSView?
@@ -44,8 +45,8 @@ import WebKit
         self.didClose = didClose
         let size = Self.popupSize(web.intrinsicContentSize)
         let bounds = CGRect(origin: .zero, size: size)
-        let anchored = action != nil && (MainToolbar.shown || UserDefaults.vane.bool(forKey: SidebarToolPreferences.toolsKey))
-        usesActionAnchor = anchored
+        placement = action == nil ? .standard : (anchor?.placement ?? .standard)
+        let anchored = placement != .standard
         if anchored, anchor?.sidebar != nil {
             // Keep the extension name and close control, but use compact native panel chrome.
             window = NSPanel(contentRect: bounds, styleMask: [.titled, .closable, .resizable, .utilityWindow],

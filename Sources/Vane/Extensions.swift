@@ -711,19 +711,21 @@ import VaneCore
             if (try? openSidePanel(context, tab: tab, in: store)) != nil { return }
         }
         let key = ActionKey(context, tab)
-        if let existing = actionWindows[key], !existing.isClosed {
-            if let view, let anchor = PopupAnchor(view, owner: tab.flatMap { store(holding: $0) }?.window),
-               let parent = anchor.owner { existing.position(below: anchor, parent: parent) }
+        let parent = tab.flatMap { store(holding: $0) }
+        let anchor = view.flatMap { PopupAnchor($0, owner: parent?.window) }
+        if let existing = actionWindows[key], !existing.isClosed,
+           existing.placement == (anchor?.placement ?? .standard) {
+            if let anchor, let owner = anchor.owner { existing.position(below: anchor, parent: owner) }
             context.performAction(for: shim(tab))
             existing.show()
             return
         }
+        // A change of placement also changes panel chrome and dismissal monitors.
         for presentation in Array(actionWindows.values) { presentation.close() }
-        let parent = tab.flatMap { store(holding: $0) }
         let shim = tab.flatMap { tab in parent.map { adapter(for: tab, in: $0) } }
         let action = context.action(for: shim)
         let web = action.flatMap { $0.isEnabled ? popupWebView(for: $0) : nil }
-        anchors[key] = web == nil ? nil : view.flatMap { PopupAnchor($0, owner: parent?.window) }
+        anchors[key] = web == nil ? nil : anchor
         context.performAction(for: shim)
     }
 
@@ -773,11 +775,14 @@ import VaneCore
         package weak var button: NSView?
         package let rect: CGRect
         let sidebar: CGRect?
+        let placement: SidebarToolPreferences.Placement
         init?(_ view: NSView, owner: NSWindow?) {
             guard let source = view.window, !view.bounds.isEmpty else { return nil }
             self.owner = owner ?? source
             self.button = view
-            sidebar = (view as? AnchorView)?.sidebarWidth.map {
+            let button = view as? AnchorView
+            placement = button?.placement ?? .standard
+            sidebar = (placement == .beside ? button?.sidebarWidth : nil).map {
                 CGRect(x: source.frame.minX, y: source.frame.minY, width: $0, height: source.frame.height)
             }
             rect = source.convertToScreen(view.convert(view.bounds, to: nil))
@@ -1466,10 +1471,12 @@ package struct ActionIcon: View {
 }
 
 extension EnvironmentValues {
+    @Entry var extensionPlacement = SidebarToolPreferences.Placement.standard
     @Entry var extensionSidebarWidth: CGFloat? = nil
 }
 
 private struct ActionAnchorView: NSViewRepresentable {
+    @Environment(\.extensionPlacement) private var placement
     @Environment(\.extensionSidebarWidth) private var sidebarWidth
     let holder: ActionAnchor
     func makeNSView(context: Context) -> NSView {
@@ -1478,6 +1485,7 @@ private struct ActionAnchorView: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: NSView, context: Context) {
+        (view as? AnchorView)?.placement = placement
         (view as? AnchorView)?.sidebarWidth = sidebarWidth
     }
 }
@@ -1488,6 +1496,7 @@ private struct ActionAnchorView: NSViewRepresentable {
 /// wrapped around the button fire instead. Measured: with this returning `self`, clicking a
 /// pinned glyph opened the pill's search bar rather than the extension.
 private final class AnchorView: NSView {
+    var placement = SidebarToolPreferences.Placement.standard
     var sidebarWidth: CGFloat?
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

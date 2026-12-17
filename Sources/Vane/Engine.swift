@@ -3621,7 +3621,20 @@ package struct Stash {
     /// same value rather than a section field on every row, so a tab in a folder here stays
     /// an ordinary Today tab: it keeps auto-archiving, ⌘W archives it, and Clear takes it.
     /// See `TabStore.shape(of:)`, which is what tells the shared rows which one they are on.
-    @Published package var todayShape = Pins() { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
+    @Published package var todayShape = Pins() {
+        didSet {
+            foldedBranches = nil
+            SharedTabs.schedule(from: self)
+            outlineChanged()
+        }
+    }
+    private var foldedBranches: Bool?
+    private var hasFoldedBranches: Bool {
+        if let foldedBranches { return foldedBranches }
+        let present = todayShape.entries.contains { $0.folded == true }
+        foldedBranches = present
+        return present
+    }
     /// What every mounted row's accessibility value looks up on each sidebar update, a tab
     /// switch included: built once per change to the tabs or a shape, not once per row.
     struct RowLookup {
@@ -3720,7 +3733,7 @@ package struct Stash {
             if let id = current, isTabLocked(id) {
                 return
             }
-            if let current, current != oldValue, todayShape.entries.contains(where: { $0.folded == true }) {
+            if let current, current != oldValue, hasFoldedBranches {
                 revealBranch(current)
             }
             if lockedFolderBackdrop != nil, lockedPageFolder == nil { lockedFolderBackdrop = nil }
@@ -3769,29 +3782,6 @@ package struct Stash {
             if sharingReady { SharedTabs.refreshPresentation(changingSelectionIn: self, previous: oldValue) }
         }
     }
-    package var pageFocused: Bool { windowChrome.sidebarBeforeFocus != nil }
-
-    /// Keep a deliberately hidden sidebar hidden when leaving focus. Showing
-    /// the sidebar explicitly is always an escape route, even without a toolbar.
-    func togglePageFocus() {
-        if let prior = windowChrome.sidebarBeforeFocus {
-            windowChrome.sidebarBeforeFocus = nil
-            sidebarShown = prior
-        } else if sidebarShown || libraryOpen || librarySwipeMonitor.intendsOpen(in: self) {
-            toggleSidebar(enteringFocus: true)
-        } else {
-            windowChrome.sidebarBeforeFocus = false
-            sidebarPeeking = false
-        }
-    }
-
-    func inheritSidebar(from departing: TabStore) {
-        sidebarShown = departing.sidebarShown
-        sidebarPeeking = departing.sidebarPeeking
-        windowChrome.sidebarBeforeFocus = departing.windowChrome.sidebarBeforeFocus
-        departing.windowChrome.sidebarBeforeFocus = nil
-    }
-
     /// Per window: hiding the sidebar in one window must not hide it in the next.
     /// In `windowChrome`, like `libraryOpen`: a toggle re-evaluates only the views that
     /// read it, where publishing it redrew every view observing the store in the update
@@ -3800,7 +3790,6 @@ package struct Stash {
         get { windowChrome.sidebarShown }
         set {
             guard newValue != windowChrome.sidebarShown else { return }
-            if newValue { windowChrome.sidebarBeforeFocus = nil }
             windowChrome.sidebarShown = newValue
             // Docked to and from hidden only: ⌘S while peeking turns the floating
             // panel into the docked one, which SwiftUI still interpolates.
@@ -3849,20 +3838,16 @@ package struct Stash {
     }
     /// Library occupies the sidebar: hiding it also ends that visit, so the next
     /// toggle opens ordinary tabs rather than restoring the Library panel.
-    package func toggleSidebar() { toggleSidebar(enteringFocus: false) }
-
-    private func toggleSidebar(enteringFocus: Bool) {
+    package func toggleSidebar() {
         if (window as? VaneWindow)?.cancelSidebarResize() == true { return }
         // See `BrowserHostingView.acceptsFirstResponder`.
         (window as? VaneWindow)?.noteChromeMotion(through: 0.35)
         if libraryOpen || librarySwipeMonitor.intendsOpen(in: self) {
-            if enteringFocus { windowChrome.sidebarBeforeFocus = sidebarShown }
             sidebarShown = false
             sidebarPeeking = false
             Library.close(self)
         } else {
-            if sidebarShown, (window as? VaneWindow)?.prepareSidebarClose(self, enteringFocus: enteringFocus) == true { return }
-            if enteringFocus { windowChrome.sidebarBeforeFocus = sidebarShown }
+            if sidebarShown, (window as? VaneWindow)?.prepareSidebarClose(self) == true { return }
             sidebarShown.toggle()
         }
     }
@@ -6083,7 +6068,6 @@ package struct Stash {
 @MainActor @Observable final class WindowChrome {
     var libraryOpen = false
     var sidebarShown = true
-    var sidebarBeforeFocus: Bool?
     var sidebarPeeking = false
     var sidebarFloatingChrome = false
     var palette: PaletteMode?

@@ -226,7 +226,7 @@ package final class VaneWindow: NSWindow {
     /// (`PaintedLibraryNavigation`); a close then needs no wider paint.
     var sidebarPageSliding = false
 
-    func prepareSidebarClose(_ store: TabStore, enteringFocus: Bool = false) -> Bool {
+    func prepareSidebarClose(_ store: TabStore) -> Bool {
         guard !sidebarPageSliding, isVisible, !isPreparingPageResize, !inLiveResize, let root = contentView,
               store.sidebarShown, !store.libraryOpen else { return false }
         let expansion = SidebarWidth.inWindow(store) - BrowserPageFrame.gap
@@ -237,10 +237,7 @@ package final class VaneWindow: NSWindow {
             isCurrent: { [weak self, weak store] in
                 guard let self, let store else { return false }
                 return store.window === self && store.profileVisible && store.sidebarShown && !store.libraryOpen
-            }, commit: { [weak store] in
-                if enteringFocus { store?.windowChrome.sidebarBeforeFocus = true }
-                store?.sidebarShown = false
-            })
+            }, commit: { [weak store] in store?.sidebarShown = false })
         sidebarResizePreparation = preparation
         preparation.start()
         return true
@@ -1249,7 +1246,8 @@ final class TrafficLightRest: NSView {
             ?? TabStore(profileID: profile.id, space: space)
         // Visibility belongs to the window, across every Space and profile. Apply it
         // before mounting the arriving host, including when reusing a parked profile.
-        arriving.inheritSidebar(from: store)
+        arriving.sidebarShown = store.sidebarShown
+        arriving.sidebarPeeking = store.sidebarPeeking
         arriving.sidebarPresentationRevision &+= 1
         if let slide = (window.contentView as? BrowserWindowHost)?.spaceSlide,
            slide.isActive, slide.isSource(store) {

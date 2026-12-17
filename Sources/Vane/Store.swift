@@ -922,6 +922,7 @@ package final class StoreConnection {
         let rows = visits.filter { $0.url.scheme == "http" || $0.url.scheme == "https" }
         guard !rows.isEmpty else { return 0 }
         guard exec("BEGIN IMMEDIATE") else { historyFailure(); return nil }
+        guard prepareVisitBatch(rows.count) else { historyFailure(rollingBack: true); return nil }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, "INSERT INTO visits (url, title, at) VALUES (?, ?, ?)",
                                  -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -972,7 +973,39 @@ package final class StoreConnection {
     /// or the suggestion comes straight back. Bookmarks are untouched — deleting a
     /// suggestion is not the same as unbookmarking, and the bar does not offer it on one.
     @discardableResult func forget(url: String) -> Bool {
-        historyWritten { run("DELETE FROM visits WHERE url = ?", [url]) }
+        deleteMatchingVisits("url = ?", [url])
+    }
+
+    // Bulk changes can touch thousands of ranking keys. Discard the derived
+    // index inside the caller's transaction and let the next toolbar read seed
+    // it once. Rollback restores both the history and its triggers.
+    private static let rankBatchThreshold = 8192
+
+    package func prepareVisitBatch(_ count: Int) -> Bool {
+        count < Self.rankBatchThreshold || discardVisitRank()
+    }
+
+    private func discardVisitRank() -> Bool {
+        exec("""
+            DROP TRIGGER IF EXISTS visit_rank_add;
+            DROP TRIGGER IF EXISTS visit_rank_remove;
+            DROP TRIGGER IF EXISTS visit_rank_move;
+            DROP TABLE IF EXISTS visit_rank;
+            """)
+    }
+
+    private func deleteMatchingVisits(_ predicate: String, _ binds: [Any]) -> Bool {
+        historyWritten {
+            var ranked = false
+            guard run("SELECT 1 FROM sqlite_schema WHERE name='visit_rank' AND type='table'", [],
+                      { _ in ranked = true }) else { return false }
+            if ranked {
+                var bulk = false
+                guard run("SELECT 1 FROM visits WHERE \(predicate) LIMIT 1 OFFSET \(Self.rankBatchThreshold - 1)",
+                          binds, { _ in bulk = true }), !bulk || discardVisitRank() else { return false }
+            }
+            return run("DELETE FROM visits WHERE \(predicate)", binds)
+        }
     }
 
     /// `since: nil` is "all time", which is a DELETE with no WHERE rather than a very old
@@ -981,13 +1014,7 @@ package final class StoreConnection {
         guard let since else {
             // All-time erasure can discard the derived ranking as a unit. Keep
             // DELETE last for sqlite3_changes and roll back schema and rows together.
-            guard historyWritten({ exec("""
-                DROP TRIGGER IF EXISTS visit_rank_add;
-                DROP TRIGGER IF EXISTS visit_rank_remove;
-                DROP TRIGGER IF EXISTS visit_rank_move;
-                DROP TABLE IF EXISTS visit_rank;
-                DELETE FROM visits;
-                """) }) else { return false }
+            guard historyWritten({ discardVisitRank() && exec("DELETE FROM visits") }) else { return false }
             // DELETE scrubs current pages; old WAL frames still hold earlier copies.
             // The C API reports SQLITE_BUSY when a reader prevents truncation, unlike
             // sqlite3_exec on the checkpoint PRAGMA, which can succeed with a busy row.
@@ -999,19 +1026,22 @@ package final class StoreConnection {
             }
             return true
         }
-        return historyWritten { run("DELETE FROM visits WHERE at >= ?", [since.timeIntervalSince1970]) }
+        return deleteMatchingVisits("at >= ?", [since.timeIntervalSince1970])
     }
 
     @discardableResult func deleteVisits(_ range: [Any]) -> Bool {
-        historyWritten { run("DELETE FROM visits WHERE at >= ? AND at < ?", range) }
+        deleteMatchingVisits("at >= ? AND at < ?", range)
     }
 
     /// The pages a delete matching `condition` (over `visits v`) leaves with no visit at all.
     func urlsLeaving(_ condition: String, _ binds: [Any]) -> [String] {
         var out: [String] = []
         run("""
-            SELECT DISTINCT v.url FROM visits v WHERE \(condition)
-            AND NOT EXISTS (SELECT 1 FROM visits o WHERE o.url = v.url AND o.id NOT IN (SELECT v.id FROM visits v WHERE \(condition)))
+            SELECT candidates.url
+            FROM (SELECT DISTINCT v.url FROM visits v WHERE \(condition)) AS candidates
+            WHERE NOT EXISTS (
+                SELECT 1 FROM visits v WHERE v.url = candidates.url AND NOT (\(condition))
+            )
             """, binds) { out.append(self.text($0, 0)) }
         return out
     }

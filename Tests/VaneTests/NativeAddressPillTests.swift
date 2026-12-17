@@ -84,35 +84,12 @@ import XCTest
         }
     }
 
-    func testPageFocusRestoresSidebarAndManualShowExits() {
-        let store = fixture()
-        store.sidebarShown = true
-        store.togglePageFocus()
-        XCTAssertTrue(store.pageFocused)
-        XCTAssertFalse(store.sidebarShown)
-        store.togglePageFocus()
-        XCTAssertTrue(store.sidebarShown)
-        store.sidebarShown = false
-        store.togglePageFocus()
-        store.togglePageFocus()
-        XCTAssertFalse(store.sidebarShown)
-        XCTAssertFalse(store.pageFocused)
-        store.togglePageFocus()
-        store.toggleSidebar()
-        XCTAssertTrue(store.sidebarShown)
-        XCTAssertFalse(store.pageFocused)
-    }
-
-    func testFocusTravelsWithTheWindowNotTheParkedProfile() {
-        let departing = fixture(), arriving = fixture()
-        departing.sidebarShown = true
-        departing.togglePageFocus()
-        arriving.inheritSidebar(from: departing)
-        XCTAssertFalse(departing.pageFocused)
-        XCTAssertTrue(arriving.pageFocused)
-        XCTAssertFalse(arriving.sidebarShown)
-        arriving.togglePageFocus()
-        XCTAssertTrue(arriving.sidebarShown)
+    func testSplitPaneRequiresToolbarOptIn() {
+        XCTAssertFalse(MainToolbarBar.enhanced(pane: true, toolbarShown: false))
+        XCTAssertTrue(MainToolbarBar.enhanced(pane: true, toolbarShown: true))
+        let slot = MainToolbarRow(spacing: 8, stock: true).addressSlot(width: 350, lead: 120, trail: 30)
+        XCTAssertEqual(slot.midX, 175)
+        XCTAssertEqual(slot.width, 94)
     }
 
     func testPageMenuTargetsOnlyVisiblePaneAndCapturedPage() throws {

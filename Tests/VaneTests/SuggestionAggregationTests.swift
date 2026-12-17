@@ -84,6 +84,43 @@ import SQLite3
         XCTAssertEqual(sqlite3_column_int(statement, 1), 2)
     }
 
+    func testDeletionNotifiesOnlyWhenLastMatchingVisitLeaves() throws {
+        let connection = StoreConnection(path: ":memory:")
+        let a = try XCTUnwrap(URL(string: "https://a.example/"))
+        let b = try XCTUnwrap(URL(string: "https://b.example/"))
+        XCTAssertEqual(connection.record([(a, "A", Date(timeIntervalSince1970: 1)),
+                                          (a, "A", Date(timeIntervalSince1970: 3)),
+                                          (b, "B", Date(timeIntervalSince1970: 2))]), 3)
+        XCTAssertEqual(connection.urlsLeaving("v.at >= ?1 AND v.at < ?2", [1.0, 3.0]), [b.absoluteString])
+        XCTAssertEqual(connection.urlsLeaving("v.at >= ?1", [2.0]), [b.absoluteString])
+        XCTAssertTrue(connection.urlsLeaving("v.id = ?1", [Int64(1)]).isEmpty)
+    }
+
+    func testBulkChangesRebuildFullRankingOnDemand() async throws {
+        let (store, db) = try fixture()
+        func indexed() -> Bool {
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            let sql = "SELECT 1 FROM sqlite_schema WHERE name='visit_rank' AND type='table'"
+            XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &statement, nil), SQLITE_OK)
+            return sqlite3_step(statement) == SQLITE_ROW
+        }
+        let a = try XCTUnwrap(URL(string: "https://first.example/"))
+        let b = try XCTUnwrap(URL(string: "https://later.example/"))
+        XCTAssertTrue(store.record(a, title: "First"))
+        _ = await store.frequentSites(limit: 1)
+        XCTAssertTrue(indexed())
+        let visits = (0..<10000).map { (b, "Later", Date(timeIntervalSince1970: Double($0))) }
+        XCTAssertEqual(store.record(visits), 10000)
+        XCTAssertFalse(indexed())
+        let ranked = await store.frequentSites(limit: 2)
+        XCTAssertEqual(ranked.map(\.url), [b.absoluteString, a.absoluteString])
+        XCTAssertTrue(store.deleteVisits(from: Date(timeIntervalSince1970: 0), to: Date(timeIntervalSince1970: 10000)))
+        XCTAssertFalse(indexed())
+        let remaining = await store.frequentSites(limit: 2)
+        XCTAssertEqual(remaining.map(\.url), [a.absoluteString])
+    }
+
     func testTitleUsesBestScoreThenNewestMatchingTimestampThenVisitIdentity() throws {
         let (store, _) = try fixture()
         let page = URL(string: "https://renamed.example")!
