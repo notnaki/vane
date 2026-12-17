@@ -123,6 +123,13 @@ Touch ID or your password to save or use, and stay locked in the new Space.
 
 ## Appearance
 
+**Toolbar.** Choose **View ▸ Show Toolbar** (<kbd>⇧⌘D</kbd>) to switch Spaces, pin
+extensions, and use page actions with the sidebar closed. Click the address to edit it
+or pick a site from **Favorites** or **Frequently Visited**.
+
+**Sidebar.** In **Settings → Appearance → Sidebar**, turn on **Show page tools in the
+sidebar** to add a row to the docked sidebar when the toolbar and Split View are off.
+
 **Themes.** Right-click a Space to edit its colours, gradient, grain, and light/dark
 appearance.
 
