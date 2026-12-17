@@ -282,9 +282,9 @@ private struct ChromeMenuSurface: View {
 
     private var pointer: some View {
         ChromeMenuPointer(x: pointerX ?? 0, below: pointerBelow)
-            .fill(surfaceTheme.bubble)
-            .background { if Look.mac { ChromeMenuPointer(x: pointerX ?? 0, below: pointerBelow).fill(Look.barMaterial) } }
+            .fill(Look.mac ? .clear : surfaceTheme.bubble)
             .frame(height: ChromeMenuLayout.pointerHeight)
+            .floatingSurface(ChromeMenuPointer(x: pointerX ?? 0, below: pointerBelow)) { $0 }
             .accessibilityHidden(true)
     }
 
@@ -322,8 +322,7 @@ private struct ChromeMenuSurface: View {
             }
         }
         .padding(ChromeMenuLayout.inset)
-        .background(surfaceTheme.bubble, in: .rect(cornerRadius: 10))
-        .background { if Look.mac { Rectangle().fill(Look.barMaterial) } }
+        .floatingSurface(.rect(cornerRadius: 10)) { $0.background(surfaceTheme.bubble, in: .rect(cornerRadius: 10)) }
         .clipShape(.rect(cornerRadius: 10))
     }
 

@@ -109,14 +109,15 @@ struct AskPanel: View {
         .fixedSize()
         .animation(Motion.reduced ? nil : Look.quick, value: phases)
         .animation(Motion.reduced ? nil : Look.quick, value: blocker)
-        // Mac style: the find bar's system material and label ink (vane's `MacSurface` and
-        // `BarInk`, which are internal to it), following Light and Dark Mode.
+        // Mac style: Liquid Glass and label ink, like the find bar (vane's `BarInk` is
+        // internal to it), following Light and Dark Mode.
         .buttonStyle(CompactControlStyle(bar: true)).font(Look.caption)
         .foregroundStyle(Look.mac ? Color(nsColor: .labelColor) : Look.barText)
-        .background(Look.mac ? Color(nsColor: .windowBackgroundColor).opacity(0.55) : chromeTheme.barFill,
-                    in: .rect(cornerRadius: Look.cardRadius))
-        .background(Look.barMaterial, in: .rect(cornerRadius: Look.cardRadius))
-        .hairline(radius: Look.cardRadius)
+        .floatingSurface(.rect(cornerRadius: Look.cardRadius)) {
+            $0.background(chromeTheme.barFill, in: .rect(cornerRadius: Look.cardRadius))
+                .background(Look.barMaterial, in: .rect(cornerRadius: Look.cardRadius))
+                .hairline(radius: Look.cardRadius)
+        }
         .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
         .transformEnvironment(\.colorScheme) { if !Look.mac { $0 = .dark } }
         .onAppear {

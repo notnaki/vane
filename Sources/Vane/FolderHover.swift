@@ -63,9 +63,8 @@ struct FolderHoverList: View {
         }
         .frame(width: 230)
         // Same surface as the sidebar's menus: Space-tinted near-black with dark ink in Arc
-        // style, the system material following Light and Dark Mode in Mac style.
-        .background(theme.floating.bubble)
-        .background { if Look.mac { Rectangle().fill(Look.barMaterial) } }
+        // style, Liquid Glass following Light and Dark Mode in Mac style.
+        .floatingSurface(.rect) { $0.background(theme.bubble) }
         .barColorScheme()
         .onHover { pointer = $0; holding(pointer || typing) }
         .onChange(of: typing) { _, _ in holding(pointer || typing) }

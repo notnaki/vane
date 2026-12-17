@@ -169,10 +169,12 @@ struct StatusBarView: View {
                 .font(Look.small)
                 .padding(.horizontal, Look.rowInset)
                 .frame(height: Look.statusHeight)
-                // Mac style: the command bar's system material and ink.
-                .background(chromeTheme.floating.bubble, in: .capsule)
-                .background(Look.barMaterial, in: .capsule)
-                .overlay { Capsule().strokeBorder(BarInk.stroke, lineWidth: 1) }
+                // Mac style: Liquid Glass and the system's ink.
+                .floatingSurface(.capsule) {
+                    $0.background(chromeTheme.bubble, in: .capsule)
+                        .background(Look.barMaterial, in: .capsule)
+                        .overlay { Capsule().strokeBorder(Look.barStroke, lineWidth: 1) }
+                }
                 .transition(.opacity.combined(with: .scale(0.94, anchor: .bottomLeading))
                     .combined(with: .offset(y: 3)))
             }

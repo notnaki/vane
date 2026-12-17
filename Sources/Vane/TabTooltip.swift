@@ -530,11 +530,12 @@ package struct TabPreviewCard: View {
             .padding(.horizontal, 10).padding(.vertical, 8)
         }
         .frame(width: Self.width, alignment: .leading)
-        // Mac style: the command bar's system material and ink, following Light and Dark Mode.
-        .background(theme.floating.bubble)
-        .background { if Look.mac { Rectangle().fill(Look.barMaterial) } }
-        .clipShape(.rect(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Look.mac ? BarInk.stroke : .white.opacity(0.14), lineWidth: 1) }
+        // Mac style: Liquid Glass and the system's ink, following Light and Dark Mode.
+        .floatingSurface(.rect(cornerRadius: 12)) {
+            $0.background(theme.bubble)
+                .clipShape(.rect(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.14), lineWidth: 1) }
+        }
         .barColorScheme()
         .accessibilityHidden(true)
     }

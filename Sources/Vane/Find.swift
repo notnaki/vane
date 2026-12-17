@@ -348,9 +348,11 @@ private struct FindBarBody: View {
         }
         .buttonStyle(CompactControlStyle(bar: true)).font(Look.caption).foregroundStyle(BarInk.text)
         .padding(.horizontal, Look.rowTrailingInset).padding(.vertical, Look.rowPadding)
-        .background(chromeTheme.floating.barFill, in: .rect(cornerRadius: Look.cardRadius))
-        .background(Look.barMaterial, in: .rect(cornerRadius: Look.cardRadius))
-        .hairline(radius: Look.cardRadius)
+        .floatingSurface(.rect(cornerRadius: Look.cardRadius)) {
+            $0.background(chromeTheme.barFill, in: .rect(cornerRadius: Look.cardRadius))
+                .background(Look.barMaterial, in: .rect(cornerRadius: Look.cardRadius))
+                .hairline(radius: Look.cardRadius)
+        }
         .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
         // Dark in Arc style, like the command bar; Mac style follows the appearance.
         .barColorScheme()

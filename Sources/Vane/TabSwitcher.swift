@@ -184,9 +184,11 @@ struct TabSwitcherOverlay: View {
                 }
             }
             .padding(Look.inset)
-            .background(chromeTheme.floating.barFill, in: .rect(cornerRadius: Look.barRadius))
-            .background(Look.barMaterial, in: .rect(cornerRadius: Look.barRadius))
-            .hairline(radius: Look.barRadius, BarInk.stroke)
+            .floatingSurface(.rect(cornerRadius: Look.barRadius)) {
+                $0.background(chromeTheme.barFill, in: .rect(cornerRadius: Look.barRadius))
+                    .background(Look.barMaterial, in: .rect(cornerRadius: Look.barRadius))
+                    .hairline(radius: Look.barRadius, Look.barStroke)
+            }
             .shadow(color: BarInk.shadow, radius: Look.barShadowRadius, y: Look.barShadowY)
             .transition(.opacity.combined(with: .scale(scale: Look.appearScale)))
             .vaneMotionPolicy()

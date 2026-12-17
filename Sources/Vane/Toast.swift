@@ -366,15 +366,17 @@ struct ToastPill: View {
         .frame(minHeight: Look.toastHeight)
         // A corner, not a capsule: a capsule on a two-line pill is a lozenge. At one line
         // this radius *is* the capsule, so the short toast is unchanged.
-        // Mac style: the command bar's system material and ink, following Light and Dark Mode.
-        .background(chromeTheme.floating.barFill, in: .rect(cornerRadius: Look.toastHeight / 2))
-        .background(tint.opacity(Look.toastTint), in: .rect(cornerRadius: Look.toastHeight / 2))
-        .background(Look.barMaterial, in: .rect(cornerRadius: Look.toastHeight / 2))
-        .overlay {
-            RoundedRectangle(cornerRadius: Look.toastHeight / 2)
-                .strokeBorder(BarInk.stroke, lineWidth: 1)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+        // Mac style: Liquid Glass and the system's ink, following Light and Dark Mode.
+        .floatingSurface(.rect(cornerRadius: Look.toastHeight / 2)) {
+            $0.background(chromeTheme.barFill, in: .rect(cornerRadius: Look.toastHeight / 2))
+                .background(tint.opacity(Look.toastTint), in: .rect(cornerRadius: Look.toastHeight / 2))
+                .background(Look.barMaterial, in: .rect(cornerRadius: Look.toastHeight / 2))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Look.toastHeight / 2)
+                        .strokeBorder(Look.barStroke, lineWidth: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
         }
         .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
         .onHover { hovered = $0; toasts.hover(toast, $0) }
