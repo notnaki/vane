@@ -87,6 +87,7 @@ private struct SidebarPageTools: View {
                     axAnnounce("Link copied.")
                     Toasts.show("Copied URL", in: store)
                 }
+                .background(Look.mac ? Color.clear : Look.controlFill, in: .capsule)
             }
             Spacer(minLength: 0)
             ToolbarExtensions(store: store, tab: tab)

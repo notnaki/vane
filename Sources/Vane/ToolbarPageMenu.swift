@@ -41,7 +41,6 @@ struct ToolbarLinkPill: View {
             .accessibilityLabel("Share")
             .accessibilityAction(named: "Copy Link", copyLink)
         }
-        .background(Look.mac ? Color.clear : Look.controlFill, in: .capsule)
         .chromeGlass(.capsule)
     }
 }
