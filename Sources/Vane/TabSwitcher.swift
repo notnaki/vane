@@ -184,10 +184,10 @@ struct TabSwitcherOverlay: View {
                 }
             }
             .padding(Look.inset)
-            .background(chromeTheme.barFill, in: .rect(cornerRadius: Look.barRadius))
+            .background(chromeTheme.floating.barFill, in: .rect(cornerRadius: Look.barRadius))
             .background(Look.barMaterial, in: .rect(cornerRadius: Look.barRadius))
-            .hairline(radius: Look.barRadius, Look.barStroke)
-            .shadow(color: Look.barShadow, radius: Look.barShadowRadius, y: Look.barShadowY)
+            .hairline(radius: Look.barRadius, BarInk.stroke)
+            .shadow(color: BarInk.shadow, radius: Look.barShadowRadius, y: Look.barShadowY)
             .transition(.opacity.combined(with: .scale(scale: Look.appearScale)))
             .vaneMotionPolicy()
             .accessibilityElement(children: .contain)
@@ -209,11 +209,11 @@ private struct SwitcherCard: View {
                 .font(Look.small)
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
-                .foregroundStyle(highlighted ? Look.barSelectedText : Look.barText)
+                .foregroundStyle(highlighted ? BarInk.selectedText : BarInk.text)
         }
         .padding(.horizontal, Look.inset)
         .frame(width: Look.switcherCard, height: Look.switcherCardHeight)
-        .background(highlighted ? chromeTheme.barHighlight : .clear, in: .rect(cornerRadius: Look.pillRadius))
+        .background(highlighted ? chromeTheme.floating.barHighlight : .clear, in: .rect(cornerRadius: Look.pillRadius))
         .animation(Motion.reduced ? nil : Look.quick, value: highlighted)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(TidyTitles.title(for: tab))

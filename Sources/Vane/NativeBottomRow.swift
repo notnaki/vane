@@ -1006,7 +1006,15 @@ extension View {
             return CGRect(x: x, y: pixel((size.height - side) / 2),
                           width: pixel(minX + side) - slot.minX - x, height: side)
         }
-        let button = centred(layout.buttonSize)
+        // Mac style's dock: the hover and press take the current Space's bubble shape, not
+        // the flat strip's rounded square, which ran into the capsule's top and bottom.
+        let docked = strip?.docked == true
+        ground.circular = docked
+        pressGround.circular = docked
+        focusRing.circular = docked
+        let button = docked
+            ? CGRect(origin: .zero, size: size).insetBy(dx: MacSpaceBubbleView.inset, dy: MacSpaceBubbleView.inset)
+            : centred(layout.buttonSize)
         for view in [ground, pressGround, pressAnchor] as [NSView] where view.frame != button { view.frame = button }
         let icon = centred(layout.iconSize)
         if marker.frame != icon {
@@ -1488,7 +1496,7 @@ extension View {
 /// accent's, faded by its view's opacity.
 @MainActor final class NativeFooterShapeView: NSView {
     var radius: CGFloat = 0 { didSet { needsDisplay = true } }
-    var circular = false { didSet { needsDisplay = true } }
+    var circular = false { didSet { if circular != oldValue { needsDisplay = true } } }
     /// A border this wide instead of a fill.
     var borderWidth: CGFloat = 0 { didSet { needsDisplay = true } }
     var alpha = 1.0 { didSet { if alpha != oldValue { needsDisplay = true } } }
@@ -1504,7 +1512,8 @@ extension View {
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
         guard let layer else { return }
-        layer.cornerRadius = circular ? bounds.width / 2 : radius
+        // A circle, or a capsule when wider than tall.
+        layer.cornerRadius = circular ? min(bounds.width, bounds.height) / 2 : radius
         layer.cornerCurve = circular ? .circular : .continuous
         var color: CGColor?
         NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
