@@ -53,6 +53,9 @@ enum LiveFavicon {
         // A page that swaps its icon while it loads (GitHub's colour-scheme icon) would
         // show that icon until didFinish's `Favicons.load` puts the row's own back: a
         // visible blink. Before load is `Favicons.load`'s job; this one follows after.
+        // ponytail: the script has already advanced `last`, so a badge set mid-load waits
+        // for the page's next icon change; replay the dropped href after didFinish if a
+        // site's badge ever needs to show from the first load.
         guard !tab.loading else { return }
         latest[tab.id] = href
         let key = "\(tab.id.uuidString)|\(href)" as NSString
