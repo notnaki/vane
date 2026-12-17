@@ -133,40 +133,12 @@ struct AppearancePane: View {
 private struct SidebarToolsSettings: View {
     @AppStorage(SidebarToolPreferences.countKey, store: .vane) private var counts = false
     @AppStorage(SidebarToolPreferences.sleepingKey, store: .vane) private var sleeping = false
-    private typealias Pins = SidebarToolPreferences.Pins
-    @AppStorage(SidebarToolPreferences.toolsKey, store: .vane) private var enabled = false
-    @AppStorage(SidebarToolPreferences.pinsKey, store: .vane) private var pins = Pins.automatic
-    @AppStorage(SidebarToolPreferences.popupKey, store: .vane) private var placement = SidebarToolPreferences.Placement.standard
 
     var body: some View {
         SettingsCard {
-            SettingsRow("Show page tools in the sidebar", icon: "sidebar.left", tint: .blue) {
-                Toggle("Show page tools in the sidebar", isOn: $enabled).labelsHidden()
-            }
-            if enabled {
-                SettingsRow("Pinned extensions", icon: "puzzlepiece.extension", tint: .blue) {
-                    Picker("Pinned extensions", selection: $pins) {
-                        Text("Automatic").tag(Pins.automatic)
-                        Text("Separate row").tag(Pins.separate)
-                        Text("Menu only").tag(Pins.menu)
-                    }
-                    .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-                    .help("Automatic places pins beside the tools when they fit. Menu only keeps your pins saved.")
-                }
-                SettingsRow("Extension popups", icon: "macwindow", tint: .blue) {
-                    Picker("Extension popups", selection: $placement) {
-                        Text("Default").tag(SidebarToolPreferences.Placement.standard)
-                        Text("Beside sidebar").tag(SidebarToolPreferences.Placement.beside)
-                        Text("Below button").tag(SidebarToolPreferences.Placement.below)
-                    }
-                    .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
-                }
-            }
             SettingsRow("Show tab count next to Space name", icon: "number", tint: .purple) { Toggle("Show tab count", isOn: $counts).labelsHidden() }
             SettingsRow("Show moon on sleeping tabs", icon: "moon.fill", tint: .indigo) { Toggle("Show moon", isOn: $sleeping).labelsHidden() }
         }
-        Text("Page tools appear in the docked sidebar when the toolbar is hidden (⇧⌘D) and Split View is off.")
-            .font(.caption).foregroundStyle(.secondary)
     }
 }
 

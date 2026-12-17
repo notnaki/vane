@@ -1401,8 +1401,6 @@ private struct Sidebar: View {
     /// Only View › Show Toolbar takes the pill. A split's strips take back and forward, but
     /// Arc keeps the sidebar's address pill for the pane you are in.
     private var pillAway: Bool { showsToolbar && !store.isLittle }
-    @ScreenPref(SidebarToolPreferences.toolsKey) private var pageTools = false
-    private var showsPageActions: Bool { pageTools && !toolbar && !store.isLittle && store.sidebarShown && !store.creatingSpace }
     @StateObject private var dropMarker = SidebarDropMarker()
     @StateObject private var downloadsHover = DownloadsHover()
     @State private var feedbackScope = FeedbackOcclusionScope()
@@ -1452,8 +1450,7 @@ private struct Sidebar: View {
             // View › Show Toolbar takes the pill and buttons up to its own row, as Arc does.
             if !pillAway {
                 // AppKit's, so a tab or Space change does not re-evaluate it (see `NativeAddressPill`).
-                NativeAddressPill(store: store, pointer: pointer, dragPreview: dragPreview,
-                                  showsPins: !showsPageActions)
+                NativeAddressPill(store: store, pointer: pointer, dragPreview: dragPreview)
                     // Arc's "drag a tab to the top of the sidebar" to make it a favourite: the
                     // pill is the top of the sidebar, and it is what the empty grid was dropped on.
                     .onDrop(of: [.plainText, .url],
@@ -1461,10 +1458,6 @@ private struct Sidebar: View {
                                               axis: .horizontal, extent: 0, marker: dropMarker, side: .constant(nil),
                                               favouritePreview: dragPreview))
                     .modifier(MacCreateBeside(store: store, headerHasRoom: !toolbar))
-                    .transition(.opacity)
-            }
-            if showsPageActions {
-                SidebarPageActions(store: store)
                     .transition(.opacity)
             }
             ZStack {

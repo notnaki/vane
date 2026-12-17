@@ -130,8 +130,8 @@ toolbar when the sidebar is docked. **Edit address in the toolbar** controls whe
 address editor opens. **Show Frequently Visited** adds Favorites and Frequently Visited
 to the empty address editor, whether or not it opens inline. All three are off by default.
 
-**Sidebar.** In **Settings → Appearance → Sidebar**, turn on **Show page tools in the
-sidebar** to add a row to the docked sidebar when the toolbar and Split View are off.
+**Sidebar.** In **Settings → Appearance → Sidebar**, choose whether to show the tab
+count next to the Space name or a moon on sleeping tabs.
 
 **Themes.** Right-click a Space to edit its colours, gradient, grain, and light/dark
 appearance.

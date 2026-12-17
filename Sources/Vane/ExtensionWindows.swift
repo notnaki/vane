@@ -24,10 +24,9 @@ import WebKit
     package var openExternal: ((URL) -> Void)?
     package var focusChanged: (() -> Void)?
 
-    let placement: SidebarToolPreferences.Placement
+    let placement: ExtensionPopupPlacement
     var usesActionAnchor: Bool { placement != .standard }
     private var actionAnchor: CGRect?
-    private var sidebar: CGRect?
     private weak var actionButton: NSView?
     private var dismissalMonitor: Any?
 
@@ -47,14 +46,8 @@ import WebKit
         let bounds = CGRect(origin: .zero, size: size)
         placement = action == nil ? .standard : (anchor?.placement ?? .standard)
         let anchored = placement != .standard
-        if anchored, anchor?.sidebar != nil {
-            // Keep the extension name and close control, but use compact native panel chrome.
-            window = NSPanel(contentRect: bounds, styleMask: [.titled, .closable, .resizable, .utilityWindow],
-                             backing: .buffered, defer: false)
-        } else {
-            window = NSWindow(contentRect: bounds, styleMask: [.titled, .closable, .resizable],
-                              backing: .buffered, defer: false)
-        }
+        window = NSWindow(contentRect: bounds, styleMask: [.titled, .closable, .resizable],
+                          backing: .buffered, defer: false)
         super.init()
         if anchored { window.animationBehavior = .none }
         window.isReleasedWhenClosed = false
@@ -152,17 +145,9 @@ import WebKit
 
     /// AppKit screen coordinates grow upwards. Keep the top edge stable as
     /// WebKit learns the popup size, including on screens left of the primary.
-    static func actionFrame(size: CGSize, below anchor: CGRect, visible: CGRect?, sidebar: CGRect? = nil) -> CGRect {
+    static func actionFrame(size: CGSize, below anchor: CGRect, visible: CGRect?) -> CGRect {
         let width = min(size.width, visible?.width ?? size.width)
         let height = min(size.height, visible?.height ?? size.height)
-        if let sidebar {
-            let right = sidebar.maxX + Look.inset
-            let left = sidebar.minX - Look.inset - width
-            let flip = visible.map { right + width > $0.maxX && left >= $0.minX } ?? false
-            let frame = CGRect(x: flip ? left : right, y: anchor.maxY - height,
-                               width: width, height: height)
-            return contained(frame, in: visible)
-        }
         let frame = CGRect(x: anchor.midX - width / 2, y: anchor.minY - 6 - height,
                            width: width, height: height)
         return contained(frame, in: visible)
@@ -177,11 +162,10 @@ import WebKit
         guard usesActionAnchor, parent === parentStore?.window else { return }
         // A keyboard action may have no live toolbar button.
         actionButton = anchor?.button
-        sidebar = anchor?.sidebar
         let target = anchor?.rect ?? CGRect(x: parent.frame.maxX - 40, y: parent.frame.maxY - 48, width: 0, height: 0)
         actionAnchor = target
         window.setFrame(Self.actionFrame(size: window.frame.size, below: target,
-                                         visible: visibleFrame(at: target), sidebar: sidebar), display: false)
+                                         visible: visibleFrame(at: target)), display: false)
     }
 
     private static func popupSize(_ size: CGSize) -> CGSize {
@@ -262,7 +246,7 @@ import WebKit
         var frame = window.frameRect(forContentRect: CGRect(origin: .zero, size: size))
         frame.origin = CGPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
         if let actionAnchor {
-            frame = Self.actionFrame(size: frame.size, below: actionAnchor, visible: visibleFrame(at: actionAnchor), sidebar: sidebar)
+            frame = Self.actionFrame(size: frame.size, below: actionAnchor, visible: visibleFrame(at: actionAnchor))
         } else {
             frame = Self.contained(frame, in: window.screen?.visibleFrame)
         }

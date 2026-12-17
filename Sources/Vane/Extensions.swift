@@ -774,17 +774,12 @@ import VaneCore
         package weak var owner: NSWindow?
         package weak var button: NSView?
         package let rect: CGRect
-        let sidebar: CGRect?
-        let placement: SidebarToolPreferences.Placement
+        let placement: ExtensionPopupPlacement
         init?(_ view: NSView, owner: NSWindow?) {
             guard let source = view.window, !view.bounds.isEmpty else { return nil }
             self.owner = owner ?? source
             self.button = view
-            let button = view as? AnchorView
-            placement = button?.placement ?? .standard
-            sidebar = (placement == .beside ? button?.sidebarWidth : nil).map {
-                CGRect(x: source.frame.minX, y: source.frame.minY, width: $0, height: source.frame.height)
-            }
+            placement = (view as? AnchorView)?.placement ?? .standard
             rect = source.convertToScreen(view.convert(view.bounds, to: nil))
         }
     }
@@ -1470,14 +1465,14 @@ package struct ActionIcon: View {
     fileprivate func adopt(_ view: NSView) { self.view = view }
 }
 
+enum ExtensionPopupPlacement { case standard, below }
+
 extension EnvironmentValues {
-    @Entry var extensionPlacement = SidebarToolPreferences.Placement.standard
-    @Entry var extensionSidebarWidth: CGFloat? = nil
+    @Entry var extensionPlacement = ExtensionPopupPlacement.standard
 }
 
 private struct ActionAnchorView: NSViewRepresentable {
     @Environment(\.extensionPlacement) private var placement
-    @Environment(\.extensionSidebarWidth) private var sidebarWidth
     let holder: ActionAnchor
     func makeNSView(context: Context) -> NSView {
         let view = AnchorView()
@@ -1486,7 +1481,6 @@ private struct ActionAnchorView: NSViewRepresentable {
     }
     func updateNSView(_ view: NSView, context: Context) {
         (view as? AnchorView)?.placement = placement
-        (view as? AnchorView)?.sidebarWidth = sidebarWidth
     }
 }
 
@@ -1496,8 +1490,7 @@ private struct ActionAnchorView: NSViewRepresentable {
 /// wrapped around the button fire instead. Measured: with this returning `self`, clicking a
 /// pinned glyph opened the pill's search bar rather than the extension.
 private final class AnchorView: NSView {
-    var placement = SidebarToolPreferences.Placement.standard
-    var sidebarWidth: CGFloat?
+    var placement = ExtensionPopupPlacement.standard
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 

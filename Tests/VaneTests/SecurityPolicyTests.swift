@@ -230,22 +230,6 @@ import XCTest
         XCTAssertTrue(sidebar.favourites.isEmpty)
     }
 
-    func testSidebarPopupClearsTabsAndFitsDisplay() {
-        let screen = CGRect(x: -1440, y: 30, width: 1440, height: 870)
-        let button = CGRect(x: -1270, y: 800, width: 32, height: 32)
-        for size in [CGSize(width: 480, height: 632), CGSize(width: 320, height: 280)] {
-            let frame = ExtensionWindowPresentation.actionFrame(size: size, below: button,
-                visible: screen, sidebar: CGRect(x: -1440, y: 30, width: 228, height: 870))
-            XCTAssertGreaterThan(frame.minX, -1212)
-            XCTAssertEqual(frame.maxY, button.maxY)
-            let sidebar = CGRect(x: -288, y: 30, width: 228, height: 870)
-            let flipped = ExtensionWindowPresentation.actionFrame(size: size,
-                below: button.offsetBy(dx: 1152, dy: 0), visible: screen, sidebar: sidebar)
-            XCTAssertTrue(screen.contains(flipped))
-            XCTAssertLessThan(flipped.maxX, sidebar.minX)
-        }
-    }
-
     func testActionPopupOpensBelowButtonAndStaysOnItsDisplay() {
         let screen = CGRect(x: -1440, y: 30, width: 1440, height: 870)
         let button = CGRect(x: -710, y: 820, width: 28, height: 28)
