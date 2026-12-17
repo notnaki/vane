@@ -921,7 +921,7 @@ private struct EaselLibraryContent: View {
                     return try Data(contentsOf: url)
                 }.value
                 store.openEasel(try await creationRepository.importBoardAsync(bytes).id)
-            } catch { Toasts.show(error.localizedDescription) }
+            } catch { Toasts.show("Couldn’t import board", kind: .error, detail: error.localizedDescription) }
         }
     }
 }

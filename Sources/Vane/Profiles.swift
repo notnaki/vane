@@ -628,7 +628,7 @@ package struct Space: Identifiable, Codable, Equatable {
         // window must not enqueue new content for a profile already absent on disk.
         EaselStore.forget(id, directory: directory)
         do { try ReadingQueueStore.forget(profileID: id, directory: directory) }
-        catch { Toasts.show("Could not remove offline articles: \(error.localizedDescription)") }
+        catch { Toasts.show("Couldn’t remove offline articles", kind: .error, detail: error.localizedDescription) }
         await Suspension.SpaceState.retire(profileID: id, in: directory)
         Tab.discardPreparedFirstPage(for: id)
         FavouritePreviews.shared.forget(profileID: id)

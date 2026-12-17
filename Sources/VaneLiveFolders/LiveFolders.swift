@@ -1053,7 +1053,7 @@ package enum GitHubOAuth {
     /// Say it in a window of *this* profile. `Windows.current` is whatever is in front, which
     /// on a second profile's window is the wrong sidebar to slide a toast up in.
     package func say(_ text: String) {
-        Toasts.show(text, in: stores().first { $0.window?.isKeyWindow == true } ?? stores().last)
+        Toasts.show(text, icon: .symbol("bolt.horizontal"), in: stores().first { $0.window?.isKeyWindow == true } ?? stores().last)
     }
 
     private func refresh(_ folder: UUID, query: LiveSource, token: String?, force: Bool = false) {

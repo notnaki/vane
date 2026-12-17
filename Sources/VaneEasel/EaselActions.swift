@@ -88,7 +88,7 @@ extension EaselWindow {
             tab.easelSession?.requestedImage = item.id
             return true
         } catch {
-            Toasts.show(error.localizedDescription)
+            Toasts.show("Couldn’t add to Easel", kind: .error, detail: error.localizedDescription)
             return false
         }
     }
@@ -111,8 +111,8 @@ extension EaselWindow {
                 guard let store else { return }
                 defer { capturing.remove(store.windowID) }
                 // A navigation while WebKit was capturing must not label another page's pixels.
-                guard web.url == source else { Toasts.show("The page changed during capture. Try again."); return }
-                guard let image else { Toasts.show(error?.localizedDescription ?? "The page could not be captured."); return }
+                guard web.url == source else { Toasts.show("Page changed during capture", kind: .error, detail: "Try again."); return }
+                guard let image else { Toasts.show("Couldn’t capture the page", kind: .error, detail: error?.localizedDescription); return }
                 await addCapture(image, title: title, source: source.absoluteString, to: targetID, in: store)
             }
         }

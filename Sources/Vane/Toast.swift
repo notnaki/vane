@@ -26,8 +26,6 @@ import SwiftUI
         /// A sticky toast is up because something is still true, not because something just
         /// happened: no clock, and an × of its own. The updater is the only thing with one.
         var sticky = false
-        /// Status notices may wrap; page titles keep their usual single-line truncation.
-        var wraps = false
         /// The updater, from offer through failure or finished install: drawn as Arc's
         /// "New Version Available" pill, which a resting pointer opens into a card holding
         /// the verb (Update, Restart and Update) or the progress.
@@ -49,6 +47,38 @@ import SwiftUI
         /// Set for a toast a page caused (a blocked pop-up): its verb ignores a click until
         /// then, so a page can't put "Allow" under a click it is expecting.
         var armedAt: ContinuousClock.Instant? = nil
+        /// The mark before the text; `nil` takes the kind's own (none for `.normal`).
+        var icon: Icon? = nil
+        var kind: Kind = .normal
+        /// A dimmer second line under a semibold title, wrapping to two lines; such a toast
+        /// stays up longer, because there is more of it to read.
+        var detail: String? = nil
+        /// What VoiceOver reads in place of the title, for a toast whose short text drops a
+        /// name the pill does not show ("Tab archived" is "Archived Swift Forums").
+        var spoken: String? = nil
+    }
+
+    /// The mark at a toast's leading edge.
+    package enum Icon {
+        case symbol(String)
+        /// A page's own icon, captured when the toast went up: an archived tab is gone by
+        /// the time the pill draws.
+        case favicon(NSImage)
+        /// Still going: the toast that a result will replace.
+        case spinner
+    }
+
+    /// What the toast is saying. Sets the icon's ink, and the icon when none is given.
+    package enum Kind {
+        case normal, error, info
+
+        var defaultIcon: Icon? {
+            switch self {
+            case .normal: nil
+            case .error: .symbol("exclamationmark.triangle")
+            case .info: .symbol("info.circle")
+            }
+        }
     }
 
     /// The pure part: what is on screen and in what order.
@@ -102,13 +132,16 @@ import SwiftUI
     /// window, which is where the shortcut was pressed.
     /// Automatic page notices may fill an empty ordinary slot, but must not replace an
     /// action the user can still take — including one held past its expiry by hovering.
-    package static func show(_ text: String, action: (title: String, run: @MainActor () -> Void)? = nil,
-                     in store: TabStore? = Windows.current, replacingCurrent: Bool = true, wraps: Bool = false,
+    /// `spoken` replaces the title for VoiceOver when the text leaves out a name.
+    package static func show(_ text: String, icon: Icon? = nil, kind: Kind = .normal, detail: String? = nil,
+                     spoken: String? = nil, action: (title: String, run: @MainActor () -> Void)? = nil,
+                     in store: TabStore? = Windows.current, replacingCurrent: Bool = true,
                      raisedByPage: Bool = false) {
         guard replacingCurrent || shared.queue.latest == nil else { return }
-        shared.put(Toast(text: text, action: action, wraps: wraps,
+        shared.put(Toast(text: text, action: action,
                          owner: store.map(ObjectIdentifier.init),
-                         armedAt: raisedByPage ? .now + SitePermissionPrompt.armDelay : nil))
+                         armedAt: raisedByPage ? .now + SitePermissionPrompt.armDelay : nil,
+                         icon: icon, kind: kind, detail: detail, spoken: spoken))
     }
 
     /// Up it goes, and whatever was showing goes with it — clock, hover and all. Dropping
@@ -180,8 +213,10 @@ import SwiftUI
         guard !toast.sticky, queue.latest?.id == toast.id,
               !hovering.contains(toast.id) else { return }
         timers[toast.id]?.cancel()
+        // A second line is more to read: half as long again.
+        let seconds = Prefs.toastSeconds * (toast.detail == nil ? 1 : 1.5)
         timers[toast.id] = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(Prefs.toastSeconds)) } catch { return }
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
             guard let self, !Task.isCancelled, !hovering.contains(toast.id) else { return }
             dismiss(toast)
         }
@@ -238,8 +273,16 @@ private struct ToastSlot: View {
     let bounds: [ToastBounds.Target: Anchor<CGRect>]
     let sidebarWidth: CGFloat
     let downloadsVisible: Bool
+    /// Where the Library was when its open/close slide last landed. The slide plays on the
+    /// render server (`LibrarySlideAnimator`) while SwiftUI lays out the destination at
+    /// once, so a pill drawn mid-slide jumps to the footer the panel has not reached yet.
+    @State private var settledOpen: Bool?
+    /// A slide is still playing, even one toggled back to where it started.
+    @State private var settling = false
 
     var body: some View {
+        // Out at the click, back at its new slot once the slide lands, like a swipe.
+        let sliding = settling || (settledOpen.map { $0 != store.libraryOpen } ?? false)
         GeometryReader { geometry in
             let sidebarVisible = store.sidebarShown || store.sidebarPeeking
             let chrome = store.libraryOpen || sidebarVisible
@@ -262,6 +305,15 @@ private struct ToastSlot: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     // A swipe's landing moves the pill while it is faded out, not on screen.
                     .transaction(value: gesture.progress == nil) { $0.animation = nil }
+                    .transaction(value: sliding) { $0.animation = nil }
+                    .opacity(sliding ? 0 : 1)
+                    .transaction(value: sliding) { t in
+                        // Out at once, even inside a swipe's own fade back in.
+                        if sliding { t.animation = nil; t.disablesAnimations = true; return }
+                        guard !Motion.spaceReduced else { return }
+                        t.animation = Look.quick
+                        t.disablesAnimations = false
+                    }
                     // Out under a finger, back at its new slot once the swipe lets go:
                     // carried between the two, its resizing read as a glitch.
                     .opacity(gesture.progress == nil ? 1 : 0)
@@ -272,9 +324,21 @@ private struct ToastSlot: View {
                     }
                     .opacity(covered ? 0 : 1)
                     .disabled(covered)
-                    .allowsHitTesting(!covered && gesture.progress == nil)
+                    .allowsHitTesting(!covered && !sliding && gesture.progress == nil)
                     .accessibilityHidden(covered)
             }
+        }
+        .task(id: store.libraryOpen) {
+            let open = store.libraryOpen
+            if settledOpen != nil, !Motion.spaceReduced {
+                // A newer open/close cancels this one and starts its own wait, leaving
+                // `settling` up. Long enough for a click's slide and a swipe's landing.
+                settling = true
+                let wait = max(Look.appearDuration, Look.spaceSlideDuration)
+                do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+            }
+            settling = false
+            settledOpen = open
         }
     }
 }
@@ -342,37 +406,39 @@ struct ToastPill: View {
     @State private var hovered = false
 
     /// Short toasts hug their content. Longer messages give up width to the controls,
-    /// keeping the action and dismiss target beside the message at every sidebar width.
+    /// keeping the action beside the message at every sidebar width.
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: Look.inset / 2) {
+            HStack(spacing: Look.inset) {
+                icon(toast)
                 text(toast)
                 controls(toast, fixed: true)
             }
             .fixedSize(horizontal: true, vertical: false)
 
-            HStack(spacing: Look.inset / 2) {
+            HStack(spacing: Look.inset) {
+                icon(toast)
                 text(toast)
                 controls(toast, fixed: false)
                     .layoutPriority(1)
             }
         }
         .padding(.leading, Look.pillInset)
-        // Every toast ends in an ×, and an × is a `rowTarget` square with its glyph small in
-        // the middle of it: half an inset here is what leaves the glyph looking inset rather
-        // than crowded against the pill's edge.
-        .padding(.trailing, Look.inset / 2)
+        // A verb or an × is a padded target with its ink inset in it: half an inset here
+        // leaves that ink looking inset rather than crowded against the pill's edge. Text
+        // alone ends the pill as far in as it starts.
+        .padding(.trailing, toast.action != nil || toast.sticky ? Look.inset / 2 : Look.pillInset)
         .padding(.vertical, Look.inset / 2)
         .frame(minHeight: Look.toastHeight)
         // A corner, not a capsule: a capsule on a two-line pill is a lozenge. At one line
         // this radius *is* the capsule, so the short toast is unchanged.
         // Mac style: Liquid Glass and the system's ink, following Light and Dark Mode.
-        .floatingSurface(.rect(cornerRadius: Look.toastHeight / 2)) {
-            $0.background(chromeTheme.barFill, in: .rect(cornerRadius: Look.toastHeight / 2))
-                .background(tint.opacity(Look.toastTint), in: .rect(cornerRadius: Look.toastHeight / 2))
-                .background(Look.barMaterial, in: .rect(cornerRadius: Look.toastHeight / 2))
+        .floatingSurface(Self.surface) {
+            $0.background(chromeTheme.barFill, in: Self.surface)
+                .background(tint.opacity(Look.toastTint), in: Self.surface)
+                .background(Look.barMaterial, in: Self.surface)
                 .overlay {
-                    RoundedRectangle(cornerRadius: Look.toastHeight / 2)
+                    Self.surface
                         .strokeBorder(Look.barStroke, lineWidth: 1)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -392,23 +458,71 @@ struct ToastPill: View {
                       identity: Feel09ToastTransition(progress: 1, id: toast.id)))
         .vaneMotionPolicy()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(Toasts.spoken(toast.text))
+        .accessibilityLabel(accessibilityText)
+    }
+
+    /// The title — or what it stands for, when it leaves a name out — then the detail.
+    private var accessibilityText: String {
+        [toast.spoken ?? Toasts.spoken(toast.text), toast.detail].compactMap { $0 }.joined(separator: ". ")
+    }
+
+    /// Circular, not continuous: at exactly half a one-line pill's height, continuous
+    /// corners leave a flat sliver at each end that draws as a short vertical line.
+    private static let surface = RoundedRectangle(cornerRadius: Look.toastHeight / 2, style: .circular)
+
+    private var ink: Color { Look.mac ? BarInk.text : Look.barSelectedText }
+    /// A step down from `ink`, on Arc's always-dark pill as on Mac style's glass.
+    private var dimInk: Color { Look.mac ? BarInk.trailing : Look.barText.opacity(0.75) }
+
+    @ViewBuilder private func icon(_ toast: Toasts.Toast) -> some View {
+        switch toast.icon ?? toast.kind.defaultIcon {
+        case .symbol(let name)?:
+            Image(systemName: name)
+                .font(Look.rowGlyph)
+                .foregroundStyle(toast.kind == .error ? Look.warning : toast.kind == .info ? dimInk : ink)
+                .frame(width: Look.rowIcon, height: Look.rowIcon)
+                .accessibilityHidden(true)
+        case .favicon(let image)?:
+            SiteIcon(icon: image, size: Look.rowIcon)
+                .accessibilityHidden(true)
+        case .spinner?:
+            ProgressView()
+                .controlSize(.small)
+                .scaleEffect(0.8)
+                .frame(width: Look.rowIcon, height: Look.rowIcon)
+                .barColorScheme()
+                .accessibilityHidden(true)
+        case nil:
+            EmptyView()
+        }
     }
 
     private func text(_ toast: Toasts.Toast) -> some View {
-        // No `.font` modifier — a font on the view replaces the one a bold run carries, and
-        // the version would stop being the bold half of "Vane v0.2.0";
-        // `styled` sets both weights itself. Page titles truncate on one line; persistent
-        // update notices can use two lines to keep their status readable.
-        Text(styled(toast.text, emphasis: toast.sticky))
-            .lineLimit(toast.sticky || toast.wraps ? 2 : 1)
-            .truncationMode(.tail)
-            .fixedSize(horizontal: false, vertical: true)
-            .foregroundStyle(Look.mac ? BarInk.text : Look.barSelectedText)
+        // No `.font` modifier on the title — a font on the view replaces the one a bold run
+        // carries, and the version would stop being the bold half of "Vane v0.2.0";
+        // `styled` sets both weights itself. Titles truncate on one line; persistent
+        // update notices can use two lines to keep their status readable, and a detail
+        // takes two lines of its own below.
+        VStack(alignment: .leading, spacing: 1) {
+            Text(styled(toast.text, emphasis: toast.sticky, strong: toast.detail != nil))
+                .lineLimit(toast.sticky ? 2 : 1)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(ink)
+            if let detail = toast.detail {
+                Text(detail)
+                    .font(Look.Typography.caption.font)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(dimInk)
+            }
+        }
     }
 
     @ViewBuilder private func controls(_ toast: Toasts.Toast, fixed: Bool) -> some View {
         if let action = toast.action {
+            // Plain tinted text, no chip: the accent alone says it can be pressed.
             Button(action.title) { toasts.act(toast) }
                 .buttonStyle(TactileButtonStyle(scales: false))
                 // Keep the surface stable, but cancel a press begun on a different action.
@@ -416,33 +530,38 @@ struct ToastPill: View {
                 .font(Look.Typography.shortcut.font)
                 .lineLimit(2)
                 .fixedSize(horizontal: fixed, vertical: true)
-                .foregroundStyle(BarInk.text)
+                // Lifted toward white on Arc's always-dark pill, where the accent's own
+                // shade reads dim; Mac style's glass follows the appearance, as the accent does.
+                .foregroundStyle(Look.mac ? Color.accentColor : Color.accentColor.mix(with: .white, by: 0.35))
                 .padding(.horizontal, Look.inset / 2)
                 .frame(minHeight: Look.control)
-                .background(Look.mac ? BarInk.chipFill : chromeTheme.barSelected, in: .capsule)
-        }
-        // Every toast, not only the sticky one: the pointer resting on a pill already stops
-        // its clock, so by the time you are anywhere near the × it has stopped moving away.
-        Button { toasts.dismiss(toast) } label: {
-            Image(systemName: "xmark")
-                .font(Look.rowGlyph)
-                .frame(width: Look.rowTarget, height: Look.rowTarget)
                 .contentShape(.rect)
         }
-        .buttonStyle(TactileButtonStyle(scales: false))
-        .id(toast.id)
-        .foregroundStyle(BarInk.text)
-        .help("Dismiss")
-        .accessibilityLabel("Dismiss \(Toasts.spoken(toast.text))")
+        // Only a sticky toast has an ×: it has no clock, so it needs a way out. An ordinary
+        // one goes on its own, and the pointer resting on it already stops that clock.
+        if toast.sticky {
+            Button { toasts.dismiss(toast) } label: {
+                Image(systemName: "xmark")
+                    .font(Look.rowGlyph)
+                    .frame(width: Look.rowTarget, height: Look.rowTarget)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(TactileButtonStyle(scales: false))
+            .id(toast.id)
+            .foregroundStyle(BarInk.text)
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss \(Toasts.spoken(toast.text))")
+        }
     }
 
     /// A toast's text, ready to draw. `emphasis` parses the one piece of markup a toast is
     /// allowed — `**bold**`, the version number on the updater's pill. Off for every other
     /// toast, because a page title is not markup and "5 * 3 * 2" is not an italic.
-    private func styled(_ text: String, emphasis: Bool) -> AttributedString {
+    /// `strong` sets the whole title semibold, over a detail line.
+    private func styled(_ text: String, emphasis: Bool, strong: Bool = false) -> AttributedString {
         var out = emphasis ? ((try? AttributedString(markdown: text)) ?? AttributedString(text))
                            : AttributedString(text)
-        out.font = Look.Typography.secondary.font
+        out.font = strong ? Look.Typography.secondary.font.weight(.semibold) : Look.Typography.secondary.font
         for run in out.runs where run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true {
             out[run.range].font = Look.Typography.secondary.font.bold()
         }
@@ -744,7 +863,7 @@ private struct Feel09ToastTransition: ViewModifier, Animatable {
 // MARK: - ⌘W
 
 extension TabStore {
-    /// ⌘W with its toast: "Archived <title>", and Undo brings the page back out of the
+    /// ⌘W with its toast: "Tab archived" beside the page's icon, and Undo brings the page back out of the
     /// archive. A favourite or a pinned tab is only parked by ⌘W — nothing has left the
     /// sidebar, so there is nothing to say and nothing to undo.
     /// ponytail: Undo reopens the page as a new Today tab at the end of the list, not in the
@@ -752,6 +871,8 @@ extension TabStore {
     func archiveWithToast() {
         guard let tab = active else { return }
         let title = TidyTitles.title(for: tab), url = tab.currentURL, leaving = tab.kind == .today
+        // Taken now: the tab, and its icon with it, is gone once archived.
+        let icon = tab.favicon.map(Toasts.Icon.favicon) ?? .symbol("archivebox")
         let before = ClosedTabs.stack.last?.id
         archive(tab.id)
         guard leaving else { return }
@@ -773,6 +894,6 @@ extension TabStore {
                 }
             })
         }
-        Toasts.show("Archived \(title)", action: undo, in: self)
+        Toasts.show("Tab archived", icon: icon, spoken: "Archived \(title)", action: undo, in: self)
     }
 }

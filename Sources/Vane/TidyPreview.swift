@@ -28,12 +28,12 @@ import SwiftUI
     /// Complete a grouping request using its frozen tab and Space snapshot.
     package func finish(in store: TabStore) {
         guard isCurrent(in: store) else {
-            Toasts.show("Tabs changed. Run Tidy again to review a fresh proposal.", in: store)
+            Toasts.show("Tabs changed", kind: .info, detail: "Run Tidy again for a fresh proposal.", in: store)
             return
         }
         let reviewed = TidyTabs.reviewed(groups, in: store)
         guard !reviewed.isEmpty else {
-            Toasts.show("Nothing to tidy", in: store)
+            Toasts.show("Nothing to tidy", kind: .info, in: store)
             return
         }
         var proposal = self
@@ -42,7 +42,7 @@ import SwiftUI
         if TidyTabs.previewEnabled {
             Motion.list { store.tidyPreview = proposal }
         } else if applyTidyGroups(proposal.groups, to: store) == 0 {
-            Toasts.show("Nothing to tidy", in: store)
+            Toasts.show("Nothing to tidy", kind: .info, in: store)
         }
     }
 }
@@ -53,7 +53,7 @@ package func applyTidyGroups(_ groups: [TidyTabs.Group], to store: TabStore) -> 
     let count = TidyTabs.apply(groups, to: store)
     guard count > 0 else { return 0 }
     rebuild()
-    Toasts.show("Tidied into \(count) folders", action: ("Undo", { [weak store] in
+    Toasts.show("Tidied into \(count) folders", icon: .symbol("folder"), action: ("Undo", { [weak store] in
         guard let store else { return }
         TidyTabs.undo(store)
         rebuild()

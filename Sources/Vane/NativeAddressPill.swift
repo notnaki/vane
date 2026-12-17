@@ -401,7 +401,7 @@ struct NativePillEnvironment: Equatable {
         CleanLink.copy(u)
         store.feedback.copied(u)
         axAnnounce("Link copied.")
-        Toasts.show("Copied URL", in: store)
+        Toasts.show("Copied URL", icon: .symbol("link"), in: store)
     }
 
     /// A peeking sidebar stays out while its Site Controls popover is open.

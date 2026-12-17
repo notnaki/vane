@@ -808,7 +808,9 @@ extension TabStore {
         }
         savePins()
         guard saying else { return true }
-        Toasts.show((want == .pinned ? "Pinned " : "Unpinned ") + name,
+        Toasts.show(want == .pinned ? "Folder pinned" : "Folder unpinned",
+                    icon: .symbol(want == .pinned ? "pin" : "pin.slash"),
+                    spoken: (want == .pinned ? "Pinned " : "Unpinned ") + name,
                     action: ("Undo", { [weak self] in
                         guard let self, let back else { return }
                         self.move(folder: id, from: dest, to: source,
@@ -961,7 +963,7 @@ extension TabStore {
             unlockFolder(id) { [weak self] success in
                 guard let self else { return }
                 guard success, let currentShape = holder(of: id) else {
-                    Toasts.show("Folder remains locked.", in: self); return
+                    Toasts.show("Folder still locked", icon: .symbol("lock"), kind: .error, in: self); return
                 }
                 postponeFolderPreparation()
                 Motion.list { self[keyPath: currentShape].edit(folder: id) { $0.collapsed = false } }

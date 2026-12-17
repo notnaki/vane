@@ -109,11 +109,11 @@ import ExtensionResourceBridge
     static func capture(_ tab: Tab) {
         Task {
             guard let image = try? await tab.web.takeSnapshot(configuration: nil) else {
-                Toasts.show("Nothing to capture yet"); return
+                Toasts.show("Nothing to capture yet", kind: .info); return
             }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.writeObjects([image])
-            Toasts.show("Page copied as an image")
+            Toasts.show("Copied as image", icon: .symbol("photo"))
         }
     }
 }
@@ -210,7 +210,7 @@ private struct DeveloperBar: View {
             tool("link", "Copy URL") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(tab.currentURL?.absoluteString ?? "", forType: .string)
-                Toasts.show("URL copied")
+                Toasts.show("Copied URL", icon: .symbol("link"))
             }
             divider
             tool("camera", "Capture Page") { DeveloperMode.capture(tab) }

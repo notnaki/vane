@@ -316,5 +316,5 @@ nonisolated func markdownLink(title: String, url: URL) -> String {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(markdownLink(title: title, url: url), forType: .string)
     axAnnounce("Markdown link copied.")
-    Toasts.show("Copied Markdown link")
+    Toasts.show("Copied Markdown link", icon: .symbol("link"))
 }

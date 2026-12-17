@@ -112,7 +112,7 @@ import UniformTypeIdentifiers
         switch action {
         case .copy:
             NSPasteboard.general.clearContents()
-            if NSPasteboard.general.setData(png, forType: .png) { close(); Toasts.show("Copied capture") }
+            if NSPasteboard.general.setData(png, forType: .png) { close(); Toasts.show("Copied as image", icon: .symbol("photo")) }
             else { state.error = "Couldn’t copy this capture. Try saving it instead." }
         case .save:
             let panel = NSSavePanel()
@@ -152,7 +152,7 @@ import UniformTypeIdentifiers
                     guard self.live else { return }
                     self.state.busy = false
                     self.state.saved = true
-                    Toasts.show("Saved capture to Library → Media")
+                    Toasts.show("Saved to Media", icon: .symbol("photo"))
                 } catch {
                     self.state.busy = false
                     self.state.error = error.localizedDescription

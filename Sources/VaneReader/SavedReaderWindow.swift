@@ -58,7 +58,7 @@ import vane
                 sessions[key] = session
                 session.onClose = { sessions[key] = nil }
                 session.window.makeKeyAndOrderFront(nil)
-            } catch { Toasts.show(error.localizedDescription, in: origin) }
+            } catch { Toasts.show("Couldn’t open article", kind: .error, detail: error.localizedDescription, in: origin) }
         }
     }
     static func forget(profileID: UUID) {

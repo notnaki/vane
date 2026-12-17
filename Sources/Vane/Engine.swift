@@ -1978,7 +1978,7 @@ package struct TitleReveal: Equatable, Sendable {
                       self.readingDocumentGeneration == document, self.passwordOriginCurrent(origin, frame: frame),
                       self.passwordReadRequest == request else { return }
                 self.passwordSaveProblem = error.localizedDescription
-                if announcing { Toasts.show(error.localizedDescription); axAnnounce(error.localizedDescription) }
+                if announcing { Toasts.show("Couldn’t read saved passwords", kind: .error, detail: error.localizedDescription); axAnnounce(error.localizedDescription) }
             }
         }
     }
@@ -2118,7 +2118,7 @@ package struct TitleReveal: Equatable, Sendable {
                       self.readingDocumentGeneration == document, self.passwordOriginCurrent(login.origin, frame: frame),
                       self.passwordReadRequest == request else { return }
                 self.passwordSaveProblem = error.localizedDescription
-                if !automatic { Toasts.show(error.localizedDescription); axAnnounce(error.localizedDescription) }
+                if !automatic { Toasts.show("Couldn’t fill password", kind: .error, detail: error.localizedDescription); axAnnounce(error.localizedDescription) }
             }
         }
     }
@@ -4596,7 +4596,7 @@ package struct Stash {
                     SiteChanges.shared.bump()
                 })
             }
-            Toasts.show("Blocked a pop-up from \(site)", action: action, in: self, replacingCurrent: false, raisedByPage: true)
+            Toasts.show("Pop-up blocked", icon: .symbol("nosign"), spoken: "Blocked a pop-up from \(site)", action: action, in: self, replacingCurrent: false, raisedByPage: true)
         }
         // `window.close()`. Deferred a turn: WebKit is inside this web view's own delegate
         // call, and closing the tab drops the view — freeing it under the frame that is
@@ -4987,7 +4987,7 @@ package struct Stash {
         // disk. An undo undoes the thing it is offered for and nothing else.
         let spot = pins.spot(of: id.uuidString), order = tabs.map(\.id)
         togglePinned(id)
-        Toasts.show("Unpinned", action: ("Undo", { [weak self] in
+        Toasts.show("Unpinned", icon: .symbol("pin.slash"), action: ("Undo", { [weak self] in
             self?.repin(id, spot: spot, order: order)
         }), in: self)
     }
@@ -5436,7 +5436,7 @@ package struct Stash {
         rememberSpace()
         // After the switch, and not always in `self`: a hop parks this store and the toast
         // belongs in the sidebar the user is now looking at.
-        Toasts.show("New Space created", in: Windows.current ?? self)
+        Toasts.show("Space created", icon: .symbol("plus.square"), in: Windows.current ?? self)
     }
 
     /// Same thing a `spaceRevision` bump does, for the code outside `update(space:)` that
@@ -5904,7 +5904,7 @@ package struct Stash {
             if let selected = loose.current, tabs.contains(where: { $0.id == selected }) { current = selected }
             normaliseSections()
             syncShapes()
-            if !saveCurrentSpace() { Toasts.show("Could not save Space", in: self) }
+            if !saveCurrentSpace() { Toasts.show("Couldn’t save Space", kind: .error, in: self) }
         }
         // Only when the landing found nothing at all. A Space of pinned rows and no Today
         // tabs lands on a row, and the command bar over the page it just opened would be a
@@ -6041,7 +6041,7 @@ package struct Stash {
         palette = nil                      // the editor is the thing to look at, not the bar
         rememberSpace()
         editingSpace = space.id            // opens the inline name/icon/colour editor
-        Toasts.show("New Space created", in: self)
+        Toasts.show("Space created", icon: .symbol("plus.square"), in: self)
         return spaces.first { $0.id == space.id } ?? space
     }
 }
