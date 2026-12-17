@@ -409,14 +409,14 @@ struct ToastPill: View {
     /// keeping the action beside the message at every sidebar width.
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: Look.inset / 2) {
+            HStack(spacing: Look.inset) {
                 icon(toast)
                 text(toast)
                 controls(toast, fixed: true)
             }
             .fixedSize(horizontal: true, vertical: false)
 
-            HStack(spacing: Look.inset / 2) {
+            HStack(spacing: Look.inset) {
                 icon(toast)
                 text(toast)
                 controls(toast, fixed: false)
@@ -433,12 +433,12 @@ struct ToastPill: View {
         // A corner, not a capsule: a capsule on a two-line pill is a lozenge. At one line
         // this radius *is* the capsule, so the short toast is unchanged.
         // Mac style: Liquid Glass and the system's ink, following Light and Dark Mode.
-        .floatingSurface(.rect(cornerRadius: Look.toastHeight / 2)) {
-            $0.background(chromeTheme.barFill, in: .rect(cornerRadius: Look.toastHeight / 2))
-                .background(tint.opacity(Look.toastTint), in: .rect(cornerRadius: Look.toastHeight / 2))
-                .background(Look.barMaterial, in: .rect(cornerRadius: Look.toastHeight / 2))
+        .floatingSurface(Self.surface) {
+            $0.background(chromeTheme.barFill, in: Self.surface)
+                .background(tint.opacity(Look.toastTint), in: Self.surface)
+                .background(Look.barMaterial, in: Self.surface)
                 .overlay {
-                    RoundedRectangle(cornerRadius: Look.toastHeight / 2)
+                    Self.surface
                         .strokeBorder(Look.barStroke, lineWidth: 1)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -465,6 +465,10 @@ struct ToastPill: View {
     private var accessibilityText: String {
         [toast.spoken ?? Toasts.spoken(toast.text), toast.detail].compactMap { $0 }.joined(separator: ". ")
     }
+
+    /// Circular, not continuous: at exactly half a one-line pill's height, continuous
+    /// corners leave a flat sliver at each end that draws as a short vertical line.
+    private static let surface = RoundedRectangle(cornerRadius: Look.toastHeight / 2, style: .circular)
 
     private var ink: Color { Look.mac ? BarInk.text : Look.barSelectedText }
     /// A step down from `ink`, on Arc's always-dark pill as on Mac style's glass.
