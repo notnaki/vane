@@ -67,6 +67,7 @@ struct ToolbarSpaceMenu: View {
         let space = store.currentSpace
         let name = store.isPrivate ? "Private" : space?.name ?? "Spaces"
         let count = visible ? SpaceTabCount(store.tabs.lazy.map(\.kind)).label : ""
+        let title = "\(name) · \(count)"
         let label = HStack(spacing: 7) {
             SpaceIcon(store.isPrivate ? "lock.fill" : space?.icon ?? "cloud", filledCloud: true)
             if size == .counted {
@@ -99,7 +100,7 @@ struct ToolbarSpaceMenu: View {
         .allowsHitTesting(visible)
         .accessibilityHidden(!visible)
         .onChange(of: visible) { if !visible && menu.isPresented { ChromeMenu.shared.dismiss() } }
-        .accessibilityLabel(name + ", " + count)
-        .help(store.isPrivate ? name + " · " + count : name + " · " + count + " — Switch Space")
+        .accessibilityLabel("\(name), \(count)")
+        .help(store.isPrivate ? title : "\(title) — Switch Space")
     }
 }
