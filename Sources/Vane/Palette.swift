@@ -775,12 +775,12 @@ package struct CommandField: NSViewRepresentable {
 /// The command bar's ink, which follows the browser's appearance. Mac style takes the
 /// system's label colours and the accent instead, as Safari's suggestions draw theirs.
 private enum CommandInk {
-    static let selected = Look.mac ? Color.accentColor : Color.primary.opacity(0.11)
+    static var selected: Color { Look.mac ? Color.accentColor : Color.primary.opacity(0.11) }
     /// Text on `selected`: white on the accent, as a selected menu item's is.
-    static let selectedText = Look.mac ? Color.white : Color.primary
-    static let hovered = Look.mac ? MacSurface.hovered : Color.primary.opacity(0.06)
-    static let text = Look.mac ? BarInk.text : Color.primary.opacity(0.86)
-    static let secondary = Look.mac ? BarInk.trailing : Color.primary.opacity(0.64)
+    static var selectedText: Color { Look.mac ? Color.white : Color.primary }
+    static var hovered: Color { Look.mac ? MacSurface.hovered : Color.primary.opacity(0.06) }
+    static var text: Color { Look.mac ? BarInk.text : Color.primary.opacity(0.86) }
+    static var secondary: Color { Look.mac ? BarInk.trailing : Color.primary.opacity(0.64) }
 }
 
 /// A result slot owns its pointer state. Hovering must not invalidate the field,

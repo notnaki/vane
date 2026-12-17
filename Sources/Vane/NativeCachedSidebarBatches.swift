@@ -2155,8 +2155,9 @@ struct NativeCachedSidebarBatchSectionRows<Content: View>: View {
             contentKey: stability?.pullRequests, content: content)
             .equatable()
             // Only the native section caches positions and hit regions at a fixed pitch.
-            // Replace those caches on density changes, not the scroll view or browser.
-            .id(Look.streamlined)
+            // Replace those caches on density changes, not the scroll view or browser. The
+            // pitch differs in every interface style, Mac included.
+            .id(Look.rowHeight)
             .frame(height: max(0, CGFloat(rows.count) * (Look.rowHeight + Look.rowGap) - Look.rowGap))
             .vaneMotionPolicy()
     }

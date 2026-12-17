@@ -1564,6 +1564,7 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
     private let paletteLayer = BrowserPaletteLayer()
     private var current: ObjectIdentifier?
     private var subscription: AnyCancellable?
+    nonisolated(unsafe) private var styleObserver: (any NSObjectProtocol)?
     private(set) var spaceSlide: ProfileSpaceSlide?
     private var queuedSpaceSelection: (slide: ProfileSpaceSlide, target: Space)?
     private var queueRevision = UUID()
@@ -1638,6 +1639,19 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
         paletteLayer.autoresizingMask = [.width, .height]
         addSubview(paletteLayer)
         subscription = shown.$store.sink { [weak self] store in self?.show(store) }
+        styleObserver = NotificationCenter.default.addObserver(forName: Look.macStyleChanged, object: nil,
+                                                               queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshForStyle() }
+        }
+    }
+
+    deinit { styleObserver.map(NotificationCenter.default.removeObserver) }
+
+    /// SwiftUI follows Mac style on its own and the native footer reconfigures from SwiftUI;
+    /// hidden Space-swipe previews were drawn in the old style, so drop them. The window's
+    /// tree, pages and focus stay as they are. `InterfaceStyle.update` re-seats the lights.
+    private func refreshForStyle() {
+        for store in TabStore.all where store.window === window { store.spaceGesture.monitor.relieveMemoryPressure() }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
