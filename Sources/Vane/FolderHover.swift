@@ -64,7 +64,8 @@ struct FolderHoverList: View {
         .frame(width: 230)
         // Same surface as the sidebar's menus: Space-tinted near-black with dark ink in Arc
         // style, Liquid Glass following Light and Dark Mode in Mac style.
-        .floatingSurface(.rect) { $0.background(theme.bubble) }
+        // The panel clips to 14 pt corners (`FavouritePreviewPanel`); the glass follows them.
+        .floatingSurface(.rect(cornerRadius: 14)) { $0.background(theme.bubble) }
         .barColorScheme()
         .onHover { pointer = $0; holding(pointer || typing) }
         .onChange(of: typing) { _, _ in holding(pointer || typing) }

@@ -261,10 +261,13 @@ private struct ChromeMenuSurface: View {
     private var surfaceTheme: SpaceChromeTheme { theme.floating }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if pointerX != nil && !pointerBelow { pointer }
-            surface
-            if pointerX != nil && pointerBelow { pointer }
+        // Mac style: the pointer's glass and the menu's merge into one piece.
+        GlassEffectContainer(spacing: 0) {
+            VStack(spacing: 0) {
+                if pointerX != nil && !pointerBelow { pointer }
+                surface
+                if pointerX != nil && pointerBelow { pointer }
+            }
         }
         .barColorScheme()
         .animation(reduced ? nil : Look.quick, value: theme)

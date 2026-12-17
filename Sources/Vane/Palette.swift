@@ -818,8 +818,10 @@ private enum CommandInk {
     package var body: some View {
         let on = selected
         let lit = hovering
-        // Mac style: white on the accent, as a selected menu item's is.
-        let selectedInk = on ? (Look.mac ? .white : Self.selectionInk(selectionColor)) : Color.primary
+        // Mac style: white on the system accent, as a selected menu item's is. A brand's or
+        // a bang's own colour still picks the ink that reads on it.
+        let selectedInk = !on ? Color.primary
+            : Look.mac && selectionColor == .accentColor ? .white : Self.selectionInk(selectionColor)
         let secondary = on ? selectedInk.opacity(0.85) : CommandInk.secondary
         HStack(spacing: Look.barRowSpacing) {
             if let image = row.image, row.tint != nil {
