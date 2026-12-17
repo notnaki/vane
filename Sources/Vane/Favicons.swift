@@ -525,7 +525,12 @@ import WebKit
             let touch = rel.lowercased().split(whereSeparator: \.isWhitespace).contains {
                 $0 == "apple-touch-icon" || $0 == "apple-touch-icon-precomposed"
             } || (rel.lowercased() == "preload" && url.path.lowercased().contains("apple-touch-icon"))
-            return touch ? 2 : 1
+            if touch { return 2 }
+            // A site's own SVG icon is as sharp as touch artwork and is its tab mark, as Arc
+            // and Chrome show it: GitHub's touch icon is a white tile, its tab icon the bare
+            // octocat (swapped for a light one in dark mode).
+            let svg = type.lowercased() == "image/svg+xml" || url.pathExtension.lowercased() == "svg"
+            return svg ? 3 : 1
         }
 
         var pixels: Int {
