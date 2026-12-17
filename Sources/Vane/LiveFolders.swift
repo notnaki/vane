@@ -633,8 +633,9 @@ extension TabStore {
         guard plan.changesRows || liveRows(in: folder, owning: plan) != plan.order else { return [] }
         var byURL: [String: Tab.ID] = [:]
         // Second copies of a row the folder owns. A sync merge or a restore that kept two
-        // identities for one pull request leaves two rows on one url, and nothing else ever
-        // takes the extra out: the plan names each url once. Refresh is what tidies them.
+        // identities for one pull request, or an older build that added a twin beside a row
+        // dragged in by hand, leaves two rows on one url, and nothing else ever takes the
+        // extra out: the plan names each url once. Refresh is what tidies them.
         var extras: [Tab.ID] = []
         let named = Set(plan.order)
         for id in pins.children(of: folder) {
@@ -674,7 +675,9 @@ extension TabStore {
             }
         }
         // Parked, and unfocused, and inside the Pinned run: see `newBlankTab(focus:as:)`.
-        for url in plan.add.compactMap(URL.init(string:)) {
+        // A row already sitting on that exact url — one dragged in by hand before the folder
+        // found it — becomes the folder's row instead of getting a twin.
+        for url in plan.add.compactMap(URL.init(string:)) where byURL[url.absoluteString] == nil {
             let tab = newBlankTab(focus: false, as: .pinned)
             tab.park(url: url, Parked(title: plan.titles[url.absoluteString] ?? ""))
             byURL[url.absoluteString] = tab.id
