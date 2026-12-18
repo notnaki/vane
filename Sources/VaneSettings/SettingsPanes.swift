@@ -1093,12 +1093,15 @@ struct AdvancedPane: View {
                             .onChange(of: inspector) { Settings.apply(); rebuild() }
                     }
                     SettingsRow("Extensions", icon: "puzzlepiece.extension.fill", tint: .blue) {
-                        Button("Manage Extensions…") {
-                            VanePages.open(.extensions, profileID: ProfileManager.shared.active.id)
-                        }
-                        Button("Install from Chrome Web Store…") { ExtensionHost.shared.chooseStoreInstall(); rebuild() }
-                        Button("Install Extension…") {
-                            ExtensionHost.shared.chooseAndInstall(); rebuild()
+                        // Stacked: three buttons in a row left the title a letter wide.
+                        VStack(alignment: .trailing, spacing: Look.inset / 2) {
+                            Button("Manage Extensions…") {
+                                VanePages.open(.extensions, profileID: ProfileManager.shared.active.id)
+                            }
+                            Button("Install from Chrome Web Store…") { ExtensionHost.shared.chooseStoreInstall(); rebuild() }
+                            Button("Install Extension…") {
+                                ExtensionHost.shared.chooseAndInstall(); rebuild()
+                            }
                         }
                     }
                     Footnote(Inspector.available

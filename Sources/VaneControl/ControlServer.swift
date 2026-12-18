@@ -56,8 +56,7 @@ import vane
     package static func stop() {
         if isolated { stopped = true } else { UserDefaults.vane.set(false, forKey: ControlHooks.allowKey) }
         apply()
-        AgentControlActivity.shared.end()
-        Toasts.show("Agent control stopped", icon: .symbol("hand.raised"), in: ControlMethods.front())
+        AgentControlActivity.shared.end(stopped: ControlMethods.front())
     }
 
     static func handle(_ line: Data) async -> Data {
@@ -73,7 +72,7 @@ import vane
             return ControlReply.line(id: request.id, error: ControlError("unknown_method",
                 "no method \(request.method); `vane methods` lists them"))
         }
-        showPill(method.touch(request))
+        showPill(method.touch(request), for: request)
         do {
             let result = try await method.run(request)
             return ControlReply.line(id: request.id, result: result)
@@ -88,9 +87,11 @@ import vane
 
     /// The pill over the page (`AgentControlPill`) for every request that touches a page or
     /// a tab: "controlling" for one that acts, a quieter "reading" for one that only looks.
-    private static func showPill(_ touch: ControlMethods.Touch) {
+    /// In the window that owns the tab the request names, else the front one.
+    private static func showPill(_ touch: ControlMethods.Touch, for request: ControlRequest) {
         guard touch != .nothing else { return }
-        AgentControlActivity.shared.touch(acting: touch == .acts, in: ControlMethods.front())
+        let store = request.string("tab").flatMap { try? ControlMethods.tab($0).1 } ?? ControlMethods.front()
+        AgentControlActivity.shared.touch(acting: touch == .acts, in: store)
     }
 }
 
