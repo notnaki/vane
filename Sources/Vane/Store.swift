@@ -142,6 +142,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         old.lifetime.cancel()
         old.pending.removeAll()
         for cancellation in old.activeImports.values { cancellation.cancel() }
+        old.rankBuild?.cancel()
         guard waiting else { old.connection.close(); removeFiles(profileID); return }
         // Synchronous compatibility never blocks the event loop on an active worker.
         retirements[profileID] = Task {
@@ -217,6 +218,9 @@ package struct BookmarkImportResult: Equatable, Sendable {
     private nonisolated let lifetime = StoreImportCancellation()
     package nonisolated var isRetired: Bool { lifetime.isCancelled }
     private var activeImports: [UUID: StoreImportCancellation] = [:]
+    /// The Frequently Visited build in flight. A removal cancels it so the removal, queued
+    /// behind it, lands at once instead of after a seconds-long scan of a large history.
+    private var rankBuild: StoreImportCancellation?
     private var pending: [StorePendingWrite] = []
     private var replaying = false
     private var replayWaiters: [CheckedContinuation<Void, Never>] = []
@@ -467,6 +471,8 @@ package struct BookmarkImportResult: Equatable, Sendable {
     }
     /// `urls` nil: everything went.
     private func removing(_ urls: [String]?, _ done: Bool) -> Bool {
+        // Readers would show removed visits until the build ends and the queue replays.
+        rankBuild?.cancel()
         if done, urls?.isEmpty != true {
             NotificationCenter.default.post(name: Self.visitsRemoved, object: self, userInfo: urls.map { ["urls": $0] } ?? ["all": true])
         }
@@ -734,6 +740,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
               !UserDefaults.vane.bool(forKey: PaletteMode.frequentlyVisitedKey) else { return }
         // A cold build may still be in flight, so do not check for the table yet.
         if workerWrites == 0, !connection.hasVisitRank { return }
+        rankBuild?.cancel()
         await updateVisitRank(build: false)
     }
 
@@ -742,7 +749,10 @@ package struct BookmarkImportResult: Equatable, Sendable {
         // ordered replay used by imports saves mutations arriving during setup.
         workerWrites += 1
         defer { finishWorkerWrite() }
-        await writer.updateVisitRank(build: build)
+        let cancellation = StoreImportCancellation()
+        if build { rankBuild = cancellation }
+        await writer.updateVisitRank(build: build, cancellation: cancellation)
+        if rankBuild === cancellation { rankBuild = nil }
         if !pending.isEmpty { _ = await flushPendingWrites() }
     }
 
@@ -1029,10 +1039,14 @@ package final class StoreConnection {
         return ranked
     }
 
-    func prepareVisitRank() -> Bool {
+    func prepareVisitRank(cancellation: StoreImportCancellation = StoreImportCancellation()) -> Bool {
         guard !hasVisitRank else { return true }
-        guard !Task.isCancelled, exec("BEGIN IMMEDIATE") else { return false }
-        sqlite3_progress_handler(db, 1000, { _ in Task.isCancelled ? 1 : 0 }, nil)
+        guard !Task.isCancelled, !cancellation.isCancelled, exec("BEGIN IMMEDIATE") else { return false }
+        let context = Unmanaged.passUnretained(cancellation)
+        sqlite3_progress_handler(db, 1000, { context in
+            guard !Task.isCancelled, let context else { return 1 }
+            return Unmanaged<StoreImportCancellation>.fromOpaque(context).takeUnretainedValue().isCancelled ? 1 : 0
+        }, context.toOpaque())
         let add = """
             INSERT INTO visit_rank(url,hits,latest)
             SELECT NEW.url,1,NEW.at WHERE NEW.url LIKE 'https://%' OR NEW.url LIKE 'http://%'
@@ -1064,7 +1078,7 @@ package final class StoreConnection {
             """
         let success = exec(setup)
         sqlite3_progress_handler(db, 0, nil, nil)
-        if success, !Task.isCancelled, exec("COMMIT") { return true }
+        if success, !Task.isCancelled, !cancellation.isCancelled, exec("COMMIT") { return true }
         exec("ROLLBACK")
         return false
     }
@@ -1444,10 +1458,10 @@ private actor StoreBulkWriter {
         return ImportResult(value: result, error: db.lastHistoryError)
     }
 
-    func updateVisitRank(build: Bool) {
+    func updateVisitRank(build: Bool, cancellation: StoreImportCancellation) {
         let connection = StoreConnection(path: path, initialize: false)
         if build {
-            _ = connection.prepareVisitRank()
+            _ = connection.prepareVisitRank(cancellation: cancellation)
         } else if connection.hasVisitRank {
             if connection.exec("BEGIN IMMEDIATE") {
                 if connection.discardVisitRank(), connection.exec("COMMIT") { return }
@@ -1629,6 +1643,7 @@ extension Store {
         let admission = ICloudApplyContext.admission
         let baseline = ICloudApplyContext.baseline
         try ICloudApplyContext.check()
+        if deleting { rankBuild?.cancel() }
         await waitForWorkerWrites()
         try ICloudApplyContext.check()
         guard await flushPendingWrites(), !discarding, !Self.admissionPaused else { throw CocoaError(.fileWriteUnknown) }

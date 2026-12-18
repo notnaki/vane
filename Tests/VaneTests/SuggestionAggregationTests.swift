@@ -141,6 +141,13 @@ import SQLite3
         XCTAssertEqual(sites.map(\.url), [added.absoluteString])
         XCTAssertEqual(store.history().map(\.url), [added.absoluteString])
         XCTAssertFalse(store.hasPendingWrites)
+        // The forget cancelled the cold build rather than waiting for it; the next open builds.
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM sqlite_schema WHERE name='visit_rank'",
+                                          -1, &statement, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+        XCTAssertEqual(sqlite3_column_int(statement, 0), 0)
     }
 
     func testDisablingFrequentlyVisitedDropsDerivedRankingAndKeepsVisits() async throws {
