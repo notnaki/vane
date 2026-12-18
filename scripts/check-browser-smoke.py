@@ -147,6 +147,7 @@ def main():
     parser.add_argument("--lifecycle", action="store_true", help="100 tab/window cycles, 25 suspend/resume cycles, 200 parked rows, settling and idle CPU")
     parser.add_argument("--public-media", action="store_true", help="opt-in sustained Shaka public-demo playback (network required, no accounts)")
     parser.add_argument("--crash-recovery", action="store_true", help="synthetic active/background WebKit process kills and POST recovery")
+    parser.add_argument("--control", action="store_true", help="the agent CLI end to end (controlcheck): the real Helpers/vane client over the control socket")
     options = parser.parse_args()
     if options.lifecycle and options.public_media:
         parser.error("--lifecycle and --public-media are separate passes")
@@ -185,6 +186,14 @@ def main():
             "LSMinimumSystemVersion": "26.0",
         }
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+        if options.control:
+            client = binary.parent / "vane-cli"
+            if not client.is_file():
+                parser.error("--control needs the vane-cli product beside the binary (swift build)")
+            helpers = app / "Contents/Helpers"
+            helpers.mkdir(parents=True)
+            shutil.copy2(client, helpers / "vane")
+            subprocess.run(["codesign", "--force", "--sign", "-", str(helpers / "vane")], check=True)
         subprocess.run([
             "codesign", "--force", "--sign", "-", "--entitlements",
             str(root / "Vane.entitlements"), str(app),
@@ -203,7 +212,8 @@ def main():
         print(message + " Requires a graphical session.", flush=True)
         try:
             try:
-                command = [str(executable), "browsercheck"] + (["--lifecycle"] if options.lifecycle else [])
+                command = [str(executable), "controlcheck" if options.control else "browsercheck"] \
+                    + (["--lifecycle"] if options.lifecycle else [])
                 if options.public_media:
                     command.append("--public-media")
                 if options.crash_recovery:

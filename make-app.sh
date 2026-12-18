@@ -97,6 +97,10 @@ WEBAPP_INSTALLER_BIN=".build/$CONF/VaneWebAppInstaller"
 build_helper "$WEBAPP_INSTALLER_BIN" -O -package-name vane Sources/VaneCore/WebApps.swift Sources/Vane/AppIconPersistence.swift \
   Sources/VaneMenu/WebAppInstalling.swift Sources/WebAppInstaller/main.swift
 
+echo ">> building vane command-line client..."
+CLI_BIN=".build/$CONF/vane-cli"
+build_helper "$CLI_BIN" -swift-version 6 -O -module-name VaneCLI Sources/VaneCLI/CLI.swift Sources/VaneCLI/Skill.swift Sources/VaneCLI/main.swift
+
 echo ">> compiling app icon..."
 ICONOUT="$(mktemp -d)"
 # Committed renders keep builds working on hosts without the Icon Composer compiler.
@@ -118,6 +122,10 @@ if [ -n "$ICLOUD_BUILD_INPUTS" ]; then
   cp "$VANE_ICLOUD_PROFILE" "$APP/Contents/embedded.provisionprofile"
 fi
 cp "$BIN" "$APP/Contents/MacOS/Vane"
+# The agent CLI (docs/CLI.md). Unsandboxed, like any tool run from a terminal.
+CLI="$APP/Contents/Helpers/vane"
+mkdir -p "$APP/Contents/Helpers"
+cp "$CLI_BIN" "$CLI"
 cp -R ".build/$CONF/Vane_vane.bundle" "$APP/Contents/Resources/"
 INSTALLER="$APP/Contents/XPCServices/io.github.notnaki.vane.UpdateInstaller.xpc"
 mkdir -p "$INSTALLER/Contents/MacOS"
@@ -290,6 +298,7 @@ if [ -n "${SIGN_ID:-}" ]; then
   codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$INSTALLER"
   codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$ICON_SERVICE"
   codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$WEBAPP_INSTALLER"
+  codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$CLI"
   codesign --force --options runtime --timestamp --entitlements installer/WebApp.entitlements \
     --sign "$SIGN_ID" "$WEBAPP_HOST"
   codesign --force --options runtime --timestamp --entitlements "$ENT" \
@@ -299,6 +308,7 @@ else
   codesign --force --sign - "$INSTALLER"
   codesign --force --sign - "$ICON_SERVICE"
   codesign --force --sign - "$WEBAPP_INSTALLER"
+  codesign --force --sign - "$CLI"
   codesign --force --entitlements installer/WebApp.entitlements --sign - "$WEBAPP_HOST"
   codesign --force --entitlements "$ENT" --sign - "$APP"
   echo "OK: signed (ad-hoc)"

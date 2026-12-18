@@ -1,0 +1,649 @@
+import AppKit
+import WebKit
+import vane
+import VaneEasel
+import VaneExtensions
+import VaneTools
+
+/// `vane browse …`: one tab's page, driven the way a person would.
+///
+/// Reading and finding run in a private content world, `vane-control`, which the page can
+/// neither see nor tamper with. Clicks, hovers and keys are AppKit events handed straight to
+/// the tab's web view, as the extension debugger does: WebKit treats them as the user's, so
+/// the page sees trusted events, and nothing is posted to the system, so the pointer never
+/// moves and no window needs to be key. `select` and `scroll` set the page directly, which
+/// is what a person's choice in a native popup or a wheel ends up doing anyway.
+@MainActor enum PageDriver {
+    static let world = WKContentWorld.world(name: "vane-control")
+    // ponytail: one small table per tab ever snapshotted, kept until quit.
+    private static var refs: [UUID: ControlRefs] = [:]
+    private static var eventNumber = 0
+
+    typealias Method = ControlMethods.Method
+
+    static let methods: [Method] = [
+        // Navigation
+        Method(name: "browse.open", summary: "url", mutates: true) { r in
+            let (tab, _) = try target(r)
+            tab.navigate(to: try ControlMethods.webURL(r.require("url")))
+            return ControlMethods.label(tab: tab)
+        },
+        Method(name: "browse.back", summary: "", mutates: true) { r in _ = try web(r).goBack(); return nil },
+        Method(name: "browse.forward", summary: "", mutates: true) { r in _ = try web(r).goForward(); return nil },
+        Method(name: "browse.reload", summary: "", mutates: true) { r in _ = try web(r).reload(); return nil },
+        Method(name: "browse.url", summary: "", mutates: false) { r in try web(r).url?.absoluteString ?? "" },
+        Method(name: "browse.title", summary: "", mutates: false) { r in try web(r).title ?? "" },
+        Method(name: "browse.wait", summary: "load | url GLOB | text T | selector S | fn JS, [timeout s]", mutates: false) { r in
+            try await wait(r)
+        },
+        // Reading
+        Method(name: "browse.snapshot", summary: "[interactive] [selector] [depth]", mutates: false) { r in
+            try await snapshot(r)
+        },
+        Method(name: "browse.text", summary: "[selector]", mutates: false) { r in
+            let (web, tab) = try page(r)
+            if let selector = r.string("selector") {
+                return try await js(web, "return V.find(sel).innerText", ["sel": try resolve(selector, tab)])
+            }
+            return try await js(web, "return document.body ? document.body.innerText : ''")
+        },
+        Method(name: "browse.get", summary: "what (attr|value|html|box), selector, [name]", mutates: false) { r in
+            let (web, tab) = try page(r)
+            return try await js(web, """
+                const el = V.find(sel);
+                switch (what) {
+                  case 'attr': return el.getAttribute(name);
+                  case 'value': return 'value' in el ? el.value : null;
+                  case 'html': return el.outerHTML;
+                  case 'box': { const b = el.getBoundingClientRect(); return {x: b.x, y: b.y, width: b.width, height: b.height}; }
+                }
+                throw new Error('get takes attr, value, html or box');
+                """, ["sel": try resolve(r.require("selector"), tab), "what": try r.require("what"), "name": r.string("name") ?? ""])
+        },
+        Method(name: "browse.find", summary: "by (role|text|label), value, [name]", mutates: false) { r in
+            let (web, tab) = try page(r)
+            let by = try r.require("by"), value = try r.require("value")
+            let selector: [String: Any] = switch by {
+            case "role": ["kind": "role", "value": value, "name": r.string("name") ?? ""]
+            case "text": ["kind": "text", "value": value]
+            case "label": ["kind": "label", "value": value]
+            default: throw ControlError.bad("find by role, text or label")
+            }
+            let found = try await js(web, "return V.list(V.findAll(sel))", ["sel": selector])
+            return try lines(found, tab: tab)
+        },
+        Method(name: "browse.screenshot", summary: "[full] [selector] → base64 png", mutates: false) { r in
+            try await screenshot(r)
+        },
+        Method(name: "browse.pdf", summary: "→ base64 pdf", mutates: false) { r in
+            let web = try web(r)
+            let data: Data = try await withCheckedThrowingContinuation { c in
+                web.createPDF(configuration: WKPDFConfiguration()) { c.resume(with: $0) }
+            }
+            return ["pdf": data.base64EncodedString()]
+        },
+        // Actions
+        Method(name: "browse.click", summary: "selector, [double] [right]", mutates: true) { r in
+            let (web, tab) = try page(r)
+            let point = try await center(of: r.require("selector"), web, tab)
+            try await delivered(r.bool("right") ? "contextmenu" : "click", web) {
+                try click(web, at: point, count: r.bool("double") ? 2 : 1, right: r.bool("right"))
+            }
+            return nil
+        },
+        Method(name: "browse.hover", summary: "selector", mutates: true) { r in
+            let (web, tab) = try page(r)
+            let point = try await center(of: r.require("selector"), web, tab)
+            try await delivered("mousemove", web) { try mouse(.mouseMoved, web, at: point, count: 0) }
+            return nil
+        },
+        Method(name: "browse.fill", summary: "selector, text (replaces the value)", mutates: true) { r in
+            let (web, tab) = try page(r)
+            let text = r.string("text") ?? ""
+            _ = try await js(web, """
+                const el = V.find(sel); el.focus();
+                if (el.select) el.select();
+                else { const range = document.createRange(); range.selectNodeContents(el);
+                       const s = getSelection(); s.removeAllRanges(); s.addRange(range); }
+                if (!text) { document.execCommand('delete'); if ('value' in el && el.value) { el.value = '';
+                  el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); } }
+                """, ["sel": try resolve(r.require("selector"), tab), "text": text])
+            await mounted(web)
+            if !text.isEmpty { try await delivered("input", web) { try insert(text, web) } }
+            return nil
+        },
+        Method(name: "browse.type", summary: "selector, text (types at the end)", mutates: true) { r in
+            let (web, tab) = try page(r)
+            _ = try await js(web, """
+                const el = V.find(sel); el.focus();
+                if (el.setSelectionRange && typeof el.value === 'string') { try { el.setSelectionRange(el.value.length, el.value.length); } catch {} }
+                """, ["sel": try resolve(r.require("selector"), tab)])
+            await mounted(web)
+            let text = try r.require("text")
+            try await delivered("input", web) { try insert(text, web) }
+            return nil
+        },
+        Method(name: "browse.press", summary: "key, e.g. Enter, Control+a, Meta+Shift+K", mutates: true) { r in
+            let web = try web(r)
+            await mounted(web)
+            let key = try r.require("key")
+            try await delivered("keyup", web) { try press(key, web) }
+            return nil
+        },
+        Method(name: "browse.select", summary: "selector, values", mutates: true) { r in
+            let (web, tab) = try page(r)
+            let values = r.params["values"] as? [String] ?? r.string("value").map { [$0] } ?? []
+            return try await js(web, """
+                const el = V.find(sel);
+                if (el.tagName !== 'SELECT') throw new Error('not a <select>');
+                const picked = [];
+                for (const o of el.options) {
+                  o.selected = values.includes(o.value) || values.includes(o.label.trim());
+                  if (o.selected) picked.push(o.value);
+                }
+                if (!picked.length) throw new Error('no option matches ' + values.join(', '));
+                el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true}));
+                return picked;
+                """, ["sel": try resolve(r.require("selector"), tab), "values": values])
+        },
+        Method(name: "browse.check", summary: "selector, [off]", mutates: true) { r in
+            let (web, tab) = try page(r)
+            let selector = try resolve(r.require("selector"), tab)
+            let want = !r.bool("off")
+            let checked = try await js(web, "return !!V.find(sel).checked", ["sel": selector]) as? Bool
+            if checked != want {
+                let point = try await center(selector, web)
+                try await delivered("click", web) { try click(web, at: point, count: 1, right: false) }
+            }
+            return nil
+        },
+        Method(name: "browse.scroll", summary: "[selector] [dx] [dy]", mutates: true) { r in
+            let (web, tab) = try page(r)
+            let selector = try r.string("selector").map { try resolve($0, tab) }
+            return try await js(web, """
+                const el = sel ? V.find(sel) : null;
+                if (el && !dx && !dy) el.scrollIntoView({block: 'center', behavior: 'instant'});
+                else (el || window).scrollBy({left: dx, top: dy, behavior: 'instant'});
+                return {x: scrollX, y: scrollY};
+                """, ["sel": selector ?? NSNull(), "dx": r.number("dx") ?? 0, "dy": r.number("dy") ?? 0])
+        },
+        Method(name: "browse.upload", summary: "selector, files [{name, base64}]", mutates: true) { r in
+            let (web, tab) = try page(r)
+            guard let files = r.params["files"] as? [[String: String]], !files.isEmpty else {
+                throw ControlError.bad("upload needs files")
+            }
+            return try await js(web, """
+                const el = V.find(sel);
+                if (el.type !== 'file') throw new Error('not a file input');
+                const dt = new DataTransfer();
+                for (const f of files) {
+                  const bytes = Uint8Array.from(atob(f.base64), c => c.charCodeAt(0));
+                  dt.items.add(new File([bytes], f.name));
+                }
+                el.files = dt.files;
+                el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true}));
+                return el.files.length;
+                """, ["sel": try resolve(r.require("selector"), tab), "files": files])
+        },
+        Method(name: "browse.dialog", summary: "accept | dismiss, [text]", mutates: true) { r in
+            let (tab, _) = try target(r)
+            let accept = try r.require("action") == "accept"
+            // A click that opens one returns before the sheet is up.
+            for _ in 0..<20 {
+                if PageDialogSheets.answer(tabID: tab.id, accept: accept, text: r.string("text")) { return nil }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            throw ControlError.refused("no page dialog is showing in this tab")
+        },
+        Method(name: "browse.eval", summary: "js, [pageWorld]", mutates: true) { r in
+            try await evaluate(r.require("js"), in: try web(r), world: r.bool("pageWorld") ? .page : world)
+        },
+    ]
+
+    // MARK: The tab
+
+    /// The tab named by `tab`, else the front window's active tab. Never one of Vane's own
+    /// pages (Settings, passwords, extensions…) or an Easel.
+    private static func target(_ r: ControlRequest) throws -> (Tab, TabStore) {
+        let found: (Tab, TabStore)
+        if let name = r.string("tab") { found = try ControlMethods.tab(name) }
+        else {
+            guard let store = ControlMethods.stores().first(where: { $0 === (Windows.current ?? Windows.main) }),
+                  let tab = store.active else { throw ControlError("no_tab", "no active tab; pass --tab") }
+            found = (tab, store)
+        }
+        guard found.0.vanePage == nil, found.0.easelID == nil else {
+            throw ControlError.refused("Vane's own pages can't be driven")
+        }
+        return found
+    }
+
+    private static func web(_ r: ControlRequest) throws -> WKWebView { try page(r).0 }
+
+    private static func page(_ r: ControlRequest) throws -> (WKWebView, Tab) {
+        let (tab, _) = try target(r)
+        guard let web = tab.existingWeb else {
+            throw ControlError.refused("\(ControlMethods.label(tab: tab)) is asleep; `vane activate` it first")
+        }
+        return (web, tab)
+    }
+
+    // MARK: Script
+
+    /// Defined once per document in the private world. `find` resolves a selector the
+    /// way `ControlSelector` parsed it; `key` numbers elements for refs, per document.
+    private static let library = """
+        const V = window.__vaneControl ??= (() => {
+          const doc = Math.random().toString(36).slice(2) + performance.now().toString(36), keys = new WeakMap(), els = new Map();
+          let next = 1;
+          const key = el => { let k = keys.get(el); if (!k) { k = next++; keys.set(el, k); els.set(k, new WeakRef(el)); } return k; };
+          const clean = s => (s || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+          const types = {checkbox: 'checkbox', radio: 'radio', button: 'button', submit: 'button', reset: 'button',
+                         image: 'button', range: 'slider', search: 'searchbox', number: 'spinbutton', hidden: null, file: 'button'};
+          const tags = {BUTTON: 'button', SELECT: 'combobox', TEXTAREA: 'textbox', IMG: 'img', NAV: 'navigation',
+                        MAIN: 'main', FORM: 'form', UL: 'list', OL: 'list', LI: 'listitem', TABLE: 'table',
+                        DIALOG: 'dialog', SUMMARY: 'button', OPTION: 'option', HEADER: 'banner', FOOTER: 'contentinfo'};
+          const interactive = new Set(['link', 'button', 'textbox', 'searchbox', 'checkbox', 'radio', 'combobox',
+                                       'slider', 'switch', 'tab', 'menuitem', 'option', 'listbox', 'spinbutton']);
+          const leaves = new Set([...interactive, 'heading', 'img']);
+          const role = el => {
+            const explicit = el.getAttribute('role');
+            if (explicit) return explicit.split(' ')[0];
+            if (el.tagName === 'A') return el.hasAttribute('href') ? 'link' : null;
+            if (el.tagName === 'INPUT') { const t = (el.type || 'text').toLowerCase(); return t in types ? types[t] : 'textbox'; }
+            if (/^H[1-6]$/.test(el.tagName)) return 'heading';
+            if (el.isContentEditable && el.hasAttribute('contenteditable')) return 'textbox';
+            return tags[el.tagName] || null;
+          };
+          const name = el => {
+            const label = el.getAttribute('aria-label');
+            if (label) return clean(label);
+            const by = el.getAttribute('aria-labelledby');
+            if (by) return clean(by.split(' ').map(id => document.getElementById(id)?.textContent || '').join(' '));
+            if (el.labels?.length) return clean(el.labels[0].innerText);
+            if (el.tagName === 'IMG') return clean(el.alt);
+            if (el.tagName === 'INPUT' && ['submit', 'button', 'reset'].includes(el.type)) return clean(el.value);
+            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return clean(el.placeholder || el.title);
+            return clean(el.innerText || el.textContent || el.title);
+          };
+          const shown = el => !el.checkVisibility || el.checkVisibility({visibilityProperty: true});
+          const describe = (el, depth) => {
+            const r = role(el), out = {depth, role: r || 'text', name: name(el)};
+            if (r && interactive.has(r)) out.key = key(el);
+            if (r === 'heading') out.level = Number(el.tagName[1]) || Number(el.getAttribute('aria-level')) || 0;
+            if ('value' in el && ['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider'].includes(r)) out.value = clean(String(el.value));
+            if ('checked' in el && (r === 'checkbox' || r === 'radio')) out.checked = el.checked;
+            if (el.disabled) out.disabled = true;
+            if (r === 'link') out.url = el.href;
+            return out;
+          };
+          const snapshot = (root, onlyInteractive, maxDepth) => {
+            const nodes = [];
+            const walk = (el, depth) => {
+              if (!(el instanceof Element) || el.getAttribute('aria-hidden') === 'true' || !shown(el)) return;
+              if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(el.tagName)) return;
+              const r = role(el);
+              let listed = false;
+              if (r && (!onlyInteractive || interactive.has(r))) { nodes.push(describe(el, depth)); listed = true; }
+              else if (!onlyInteractive && !r) {
+                const own = clean([...el.childNodes].filter(n => n.nodeType === 3).map(n => n.data).join(' '));
+                if (own) { nodes.push({depth, role: 'text', name: own}); listed = true; }
+              }
+              if (r && leaves.has(r)) return;
+              if (maxDepth && depth >= maxDepth) return;
+              for (const child of [...el.children, ...(el.shadowRoot?.children || [])]) walk(child, depth + (listed ? 1 : 0));
+            };
+            walk(root, 0);
+            return {doc, nodes};
+          };
+          const fail = message => { throw new Error(message); };
+          const all = sel => {
+            switch (sel.kind) {
+              case 'css': return [...document.querySelectorAll(sel.value)];
+              case 'xpath': {
+                const found = document.evaluate(sel.value, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+                return Array.from({length: found.snapshotLength}, (_, i) => found.snapshotItem(i)).filter(n => n instanceof Element);
+              }
+              case 'text': {
+                const want = sel.value.toLowerCase(), out = [];
+                const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+                while (walker.nextNode()) {
+                  const parent = walker.currentNode.parentElement;
+                  if (parent && walker.currentNode.data.toLowerCase().includes(want) && shown(parent)) {
+                    const el = parent.closest('a,button,label,summary,[role],input,select,textarea') || parent;
+                    if (!out.includes(el)) out.push(el);
+                  }
+                }
+                return out;
+              }
+              case 'role': {
+                const want = (sel.name || '').toLowerCase();
+                const found = [...document.querySelectorAll('*')].filter(el => role(el) === sel.value && shown(el)
+                  && (!want || name(el).toLowerCase().includes(want)));
+                return want ? found.sort((a, b) => (name(b).toLowerCase() === want) - (name(a).toLowerCase() === want)) : found;
+              }
+              case 'label': {
+                const want = sel.value.toLowerCase();
+                return [...document.querySelectorAll('input,select,textarea,[contenteditable],[aria-label],[aria-labelledby]')]
+                  .filter(el => shown(el) && name(el).toLowerCase().includes(want));
+              }
+              case 'ref': {
+                if (sel.doc !== doc) fail('stale: the page has changed since that snapshot; run `vane browse snapshot` again');
+                const el = els.get(sel.key)?.deref();
+                if (!el || !el.isConnected) fail('stale: that element is gone; run `vane browse snapshot` again');
+                return [el];
+              }
+            }
+            fail('unknown selector');
+          };
+          const find = sel => all(sel)[0] || fail('no element matches ' + (sel.kind === 'ref' ? 'that ref' : sel.kind + '=' + sel.value));
+          const list = els => ({doc, nodes: els.slice(0, 50).map(el => describe(el, 0))});
+          const center = sel => {
+            const el = find(sel);
+            el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+            const b = el.getBoundingClientRect();
+            if (!b.width && !b.height) fail('that element has no size on screen');
+            return {x: b.left + b.width / 2, y: b.top + b.height / 2, box: [b.left, b.top, b.width, b.height]};
+          };
+          // How many of each event the page has seen, so native input can be waited for.
+          const counts = {};
+          const count = type => {
+            if (!(type in counts)) { counts[type] = 0; addEventListener(type, () => counts[type]++, true); }
+            return counts[type];
+          };
+          return {snapshot, find, findAll: all, list, center, count, doc};
+        })();
+        """
+
+    /// Runs `body` as an async function in the private world with `V` in scope and
+    /// `arguments` as named variables. The value comes back through JSON, so only data does.
+    static func js(_ web: WKWebView, _ body: String, _ arguments: [String: Any] = [:],
+                   timeout: Double = 20) async throws -> Any? {
+        try await call(web, library + "\nreturn __out(await (async () => {\n" + body + "\n})());", arguments, world,
+                       timeout: timeout)
+    }
+
+    private final class Once: @unchecked Sendable { var done = false }
+
+    /// A page showing alert(), confirm() or prompt() runs no script until it is answered,
+    /// so a call gives up after `timeout` rather than holding the agent's command forever.
+    private static func call(_ web: WKWebView, _ source: String, _ arguments: [String: Any],
+                             _ world: WKContentWorld, timeout: Double = 20) async throws -> Any? {
+        let wrapped = """
+            const __out = v => { try { return JSON.stringify(v === undefined ? null : v); } catch (e) { return JSON.stringify(String(v)); } };
+            \(source)
+            """
+        let once = Once()
+        let text: String = try await withCheckedThrowingContinuation { continuation in
+            web.callAsyncJavaScript(wrapped, arguments: arguments, in: nil, in: world) { result in
+                guard !once.done else { return }
+                once.done = true
+                switch result {
+                case .success(let value): continuation.resume(returning: value as? String ?? "null")
+                case .failure(let error): continuation.resume(throwing: pageError(error))
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+                guard !once.done else { return }
+                once.done = true
+                continuation.resume(throwing: ControlError("busy", "the page didn't answer; if it is showing a dialog, "
+                    + "use `vane browse dialog accept|dismiss`"))
+            }
+        }
+        return try JSONSerialization.jsonObject(with: Data(text.utf8), options: .fragmentsAllowed)
+    }
+
+    private static func pageError(_ error: Error) -> ControlError {
+        let message = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
+        if let range = message.range(of: "stale: ") { return ControlError("stale_ref", String(message[range.upperBound...])) }
+        return ControlError("page_error", message.replacingOccurrences(of: "Error: ", with: ""))
+    }
+
+    /// `vane browse eval`: an expression's value, or a function body's `return`. Compiled by
+    /// WebKit as a function body, so no `eval()` and no page CSP is involved.
+    static func evaluate(_ source: String, in web: WKWebView, world: WKContentWorld) async throws -> Any? {
+        do {
+            return try await call(web, "return __out(await (async () => (\n\(source)\n))());", [:], world)
+        } catch let error as ControlError where error.message.contains("SyntaxError") {
+            return try await call(web, "return __out(await (async () => {\n\(source)\n})());", [:], world)
+        }
+    }
+
+    // MARK: Selectors and refs
+
+    /// A selector as the page script takes it. A ref is looked up here and carries the
+    /// document it was given out in, so the page can refuse one from an older document.
+    static func resolve(_ raw: String, _ tab: Tab) throws -> [String: Any] {
+        switch try ControlSelector.parse(raw) {
+        case .ref(let n):
+            let (document, key) = try (refs[tab.id] ?? ControlRefs()).resolve(n)
+            return ["kind": "ref", "doc": document, "key": key]
+        case .css(let s): return ["kind": "css", "value": s]
+        case .text(let s): return ["kind": "text", "value": s]
+        case .xpath(let s): return ["kind": "xpath", "value": s]
+        case .role(let role, let name): return ["kind": "role", "value": role, "name": name ?? ""]
+        }
+    }
+
+    private static func snapshot(_ r: ControlRequest) async throws -> Any? {
+        let (web, tab) = try page(r)
+        let root = try r.string("selector").map { try resolve($0, tab) }
+        let result = try await js(web, "return V.snapshot(root ? V.find(root) : (document.body || document.documentElement), onlyInteractive, depth)",
+                                  ["root": root ?? NSNull(), "onlyInteractive": r.bool("interactive"),
+                                   "depth": Int(r.number("depth") ?? 0)])
+        let text = try lines(result, tab: tab)
+        return "\(web.title ?? "") — \(web.url?.absoluteString ?? "")\n" + (text.isEmpty ? "(nothing to show)" : text)
+    }
+
+    /// `- link "Next" [ref=e3]`, indented by depth: the tree agents read and point at.
+    private static func lines(_ result: Any?, tab: Tab) throws -> String {
+        guard let result = result as? [String: Any], let document = result["doc"] as? String,
+              let nodes = result["nodes"] as? [[String: Any]] else { throw ControlError("page_error", "unreadable snapshot") }
+        var table = refs[tab.id] ?? ControlRefs()
+        let keyed = nodes.compactMap { $0["key"] as? Int }
+        let numbers = Dictionary(zip(keyed, table.assign(document: document, keys: keyed)), uniquingKeysWith: { a, _ in a })
+        refs[tab.id] = table
+        return nodes.map { node in
+            var line = String(repeating: "  ", count: node["depth"] as? Int ?? 0) + "- " + (node["role"] as? String ?? "text")
+            if let name = node["name"] as? String, !name.isEmpty { line += " \"\(name)\"" }
+            if let level = node["level"] as? Int, level > 0 { line += " [level=\(level)]" }
+            if let checked = node["checked"] as? Bool { line += checked ? " [checked]" : " [unchecked]" }
+            if node["disabled"] as? Bool == true { line += " [disabled]" }
+            if let value = node["value"] as? String, !value.isEmpty { line += " value=\"\(value)\"" }
+            if let key = node["key"] as? Int, let ref = numbers[key] { line += " [ref=e\(ref)]" }
+            if let url = node["url"] as? String, !url.isEmpty { line += " → \(url)" }
+            return line
+        }.joined(separator: "\n")
+    }
+
+    // MARK: Waiting
+
+    private static func wait(_ r: ControlRequest) async throws -> Any? {
+        let (web, tab) = try page(r)
+        // Below the connection's idle timeout, so the reply always has somewhere to go.
+        let deadline = Date.now.addingTimeInterval(min(max(r.number("timeout") ?? 10, 0.1), 55))
+        let check: () async throws -> Bool
+        if let glob = r.string("url") {
+            check = { fnmatch(glob, web.url?.absoluteString ?? "", 0) == 0 }
+        } else if let text = r.string("text") {
+            check = { try await js(web, "return (document.body?.innerText || '').includes(text)", ["text": text]) as? Bool == true }
+        } else if let selector = r.string("selector") {
+            let sel = try resolve(selector, tab)
+            check = { try await js(web, "return V.findAll(sel).length > 0", ["sel": sel]) as? Bool == true }
+        } else if let source = r.string("fn") {
+            check = { truthy(try await evaluate(source, in: web, world: world)) }
+        } else {
+            check = {
+                guard !web.isLoading else { return false }
+                return try await js(web, "return document.readyState") as? String == "complete"
+            }
+        }
+        while true {
+            // A page mid-navigation throws; that is not yet, not a failure.
+            if (try? await check()) == true { return nil }
+            guard Date.now < deadline else { throw ControlError("timeout", "wait timed out") }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    private static func truthy(_ value: Any?) -> Bool {
+        switch value {
+        case nil, is NSNull: false
+        case let b as Bool: b
+        case let n as NSNumber: n.doubleValue != 0
+        case let s as String: !s.isEmpty
+        default: true
+        }
+    }
+
+    // MARK: Pictures
+
+    private static func screenshot(_ r: ControlRequest) async throws -> Any? {
+        let (web, tab) = try page(r)
+        let image: NSImage
+        if r.bool("full") {
+            image = try await PageCapture.fullPage(in: web)
+        } else {
+            let configuration = WKSnapshotConfiguration()
+            if let selector = r.string("selector") {
+                let point = try await js(web, "return V.center(sel)", ["sel": try resolve(selector, tab)]) as? [String: Any]
+                guard let box = point?["box"] as? [Double], box.count == 4 else { throw ControlError("page_error", "no box") }
+                let zoom = web.pageZoom
+                configuration.rect = CGRect(x: box[0] * zoom, y: box[1] * zoom, width: box[2] * zoom, height: box[3] * zoom)
+            }
+            configuration.afterScreenUpdates = true
+            image = try await web.takeSnapshot(configuration: configuration)
+        }
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
+            throw ControlError("failed", "could not encode the screenshot")
+        }
+        return ["png": png.base64EncodedString(), "width": cg.width, "height": cg.height]
+    }
+
+    // MARK: Native input
+
+    /// Where `selector`'s middle is, in the web view's window, scrolled into view first.
+    private static func center(of selector: String, _ web: WKWebView, _ tab: Tab) async throws -> NSPoint {
+        try await center(try resolve(selector, tab), web)
+    }
+
+    private static func center(_ selector: [String: Any], _ web: WKWebView) async throws -> NSPoint {
+        await mounted(web)
+        guard let point = try await js(web, "return V.center(sel)", ["sel": selector]) as? [String: Any],
+              let x = point["x"] as? Double, let y = point["y"] as? Double else {
+            throw ControlError("page_error", "no position for that element")
+        }
+        let zoom = web.pageZoom
+        return web.convert(NSPoint(x: x * zoom, y: web.isFlipped ? y * zoom : web.bounds.height - y * zoom), to: nil)
+    }
+
+    /// Native events reach the page's process a moment after they are sent, so the next
+    /// command could otherwise read the page from before them. Waits (up to a second) for the
+    /// page to see a `type` event, or for the document to go, as a click on a link makes it.
+    private static func delivered(_ type: String, _ web: WKWebView, _ send: () throws -> Void) async throws {
+        func seen() async -> (String, Int)? {
+            guard let r = try? await js(web, "return [V.doc, V.count(type)]", ["type": type], timeout: 0.5) as? [Any],
+                  r.count == 2, let doc = r[0] as? String, let n = r[1] as? Int else { return nil }
+            return (doc, n)
+        }
+        let before = await seen()
+        try send()
+        for _ in 0..<40 {
+            guard let before, let now = await seen() else { return }
+            if now.0 != before.0 || now.1 > before.1 { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+    }
+
+    /// A tab just opened or activated reaches its window a moment later.
+    private static func mounted(_ web: WKWebView) async {
+        for _ in 0..<40 where web.window == nil { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    /// A view outside a window takes no events: only a tab that is showing can be clicked.
+    private static func window(of web: WKWebView) throws -> NSWindow {
+        guard let window = web.window, !web.isHiddenOrHasHiddenAncestor else {
+            throw ControlError.refused("that tab isn't showing; `vane activate` it first")
+        }
+        return window
+    }
+
+    private static func click(_ web: WKWebView, at point: NSPoint, count: Int, right: Bool) throws {
+        let window = try window(of: web)
+        if window.firstResponder === window { window.makeFirstResponder(web) }
+        for n in 1...count {
+            try mouse(right ? .rightMouseDown : .leftMouseDown, web, at: point, count: n)
+            try mouse(right ? .rightMouseUp : .leftMouseUp, web, at: point, count: n)
+        }
+    }
+
+    private static func mouse(_ type: NSEvent.EventType, _ web: WKWebView, at point: NSPoint, count: Int) throws {
+        let window = try window(of: web)
+        eventNumber += 1
+        guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                             timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber,
+                                             clickCount: count, pressure: type == .leftMouseDown || type == .rightMouseDown ? 1 : 0) else {
+            throw ControlError("failed", "could not make the mouse event")
+        }
+        switch type {
+        case .leftMouseDown: web.mouseDown(with: event)
+        case .leftMouseUp: web.mouseUp(with: event)
+        case .rightMouseDown: web.rightMouseDown(with: event)
+        case .rightMouseUp: web.rightMouseUp(with: event)
+        default: web.mouseMoved(with: event)
+        }
+    }
+
+    /// Text arrives as typing does: through the web view's input client, into whatever the
+    /// page has focused.
+    private static func insert(_ text: String, _ web: WKWebView) throws {
+        let window = try window(of: web)
+        if window.firstResponder !== web { window.makeFirstResponder(web) }
+        if let client = web as? NSTextInputClient {
+            client.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        } else {
+            web.insertText(text)
+        }
+    }
+
+    /// `Enter`, `a`, `Control+a`, `Meta+Shift+K`: DOM key names, `+`-joined modifiers.
+    private static func press(_ spec: String, _ web: WKWebView) throws {
+        let window = try window(of: web)
+        if window.firstResponder !== web { window.makeFirstResponder(web) }
+        var parts = spec.split(separator: "+").map(String.init)
+        guard let key = parts.popLast(), !key.isEmpty else { throw ControlError.bad("press takes a key, e.g. Enter or Control+a") }
+        var flags: NSEvent.ModifierFlags = []
+        for modifier in parts {
+            switch modifier.lowercased() {
+            case "shift": flags.insert(.shift)
+            case "control", "ctrl": flags.insert(.control)
+            case "alt", "option": flags.insert(.option)
+            case "meta", "cmd", "command": flags.insert(.command)
+            default: throw ControlError.bad("unknown modifier \(modifier)")
+            }
+        }
+        let single = key.count == 1 ? key.uppercased() : nil
+        let code = single.map { $0.first!.isNumber ? "Digit" + $0 : "Key" + $0 } ?? (key == " " ? "Space" : key)
+        guard let keyCode = ExtensionDebuggerAPI.keyCodes[code] ?? (key.lowercased() == "space" ? 49 : nil) else {
+            throw ControlError.bad("unknown key \(key)")
+        }
+        let special = ExtensionDebuggerAPI.functionCharacters[code].flatMap(UnicodeScalar.init).map { String(Character($0)) }
+        if let special, special.unicodeScalars.first.map({ $0.value >= 0xF700 }) == true { flags.insert(.function) }
+        let plain = special ?? (key.lowercased() == "space" ? " " : key.lowercased())
+        let characters = flags.contains(.shift) && special == nil ? plain.uppercased() : plain
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+                                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                               context: nil, characters: characters, charactersIgnoringModifiers: plain,
+                                               isARepeat: false, keyCode: keyCode) else {
+                throw ControlError("failed", "could not make the key event")
+            }
+            // A key the page leaves alone comes back through the application, which drops it
+            // short of Vane's own shortcuts: `press Meta+w` can't close the tab, nor Meta+q quit.
+            if type == .keyDown { ExtensionDebuggerAPI.markSynthesized(event); web.keyDown(with: event) }
+            else { web.keyUp(with: event) }
+        }
+    }
+}
