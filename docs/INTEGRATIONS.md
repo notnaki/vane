@@ -8,7 +8,7 @@ of these need a Vane account.
 
 ## Extensions
 
-Open **Extensions → Manage Extensions…**, **Settings → Advanced → Developer → Manage Extensions…**, or type
+Open **Extensions → Manage Extensions…**, **Settings → Advanced → Developer → Extensions → Manage…**, or type
 **Manage Extensions** in the command bar. The Extensions page opens as a
 [settings tab](BROWSING.md#settings-pages-in-a-tab); its profile menu picks whose
 extensions you see. Each profile has its own extensions. Private windows run none.

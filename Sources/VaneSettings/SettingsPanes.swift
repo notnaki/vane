@@ -1092,24 +1092,26 @@ struct AdvancedPane: View {
                         Toggle("", isOn: $inspector).labelsHidden()
                             .onChange(of: inspector) { Settings.apply(); rebuild() }
                     }
-                    SettingsRow("Extensions", icon: "puzzlepiece.extension.fill", tint: .blue) {
-                        // Stacked: three buttons in a row left the title a letter wide.
-                        VStack(alignment: .trailing, spacing: Look.inset / 2) {
-                            Button("Manage Extensions…") {
-                                VanePages.open(.extensions, profileID: ProfileManager.shared.active.id)
-                            }
-                            Button("Install from Chrome Web Store…") { ExtensionHost.shared.chooseStoreInstall(); rebuild() }
-                            Button("Install Extension…") {
-                                ExtensionHost.shared.chooseAndInstall(); rebuild()
-                            }
-                        }
-                    }
                     Footnote(Inspector.available
                              ? "Sites that sniff the browser see the user agent instead. Reload the "
                              + "page to apply it."
                              : "Sites that sniff the browser see the user agent instead. Reload the "
                              + "page to apply it. The in-app inspector is unavailable on this "
                              + "macOS — right-click → Inspect Element still works.")
+                    SettingsRow("Extensions", icon: "puzzlepiece.extension.fill", tint: .blue) {
+                        // Two controls on one line: the install sources share a menu, so the
+                        // title keeps its width and the row its height.
+                        HStack(spacing: Look.inset / 2) {
+                            Menu("Install") {
+                                Button("From Chrome Web Store…") { ExtensionHost.shared.chooseStoreInstall(); rebuild() }
+                                Button("From a Folder or Safari Extension…") { ExtensionHost.shared.chooseAndInstall(); rebuild() }
+                            }
+                            .fixedSize()
+                            Button("Manage…") {
+                                VanePages.open(.extensions, profileID: ProfileManager.shared.active.id)
+                            }
+                        }
+                    }
                     SettingsRow("Allow agents to control Vane", icon: "terminal", tint: .blue) {
                         Toggle("Allow agents to control Vane", isOn: $agentControl).labelsHidden()
                             .onChange(of: agentControl) { ControlHooks.setAgentControl(agentControl) }
