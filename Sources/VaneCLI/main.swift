@@ -1,0 +1,130 @@
+import Foundation
+
+// Everything printed goes through `sanitize`: Vane's replies carry page text, and even an
+// error message or a path can hold a terminal escape.
+func fail(_ message: String, _ code: Int32, max: Int = Int.max) -> Never {
+    let clean = CLI.sanitize(message, max: max)
+    FileHandle.standardError.write(Data((clean.hasSuffix("\n") ? clean : clean + "\n").utf8))
+    exit(code)
+}
+
+func say(_ text: String, max: Int = Int.max) { print(CLI.sanitize(text, max: max)) }
+
+let environment = ProcessInfo.processInfo.environment
+let home = NSHomeDirectory()
+let arguments: CLI.Arguments
+do { arguments = try CLI.parse(Array(CommandLine.arguments.dropFirst())) } catch CLI.Failure.refused(let m) { fail(m, 1) }
+func limit(_ a: CLI.Arguments) -> Int { Swift.max(a.value("--max").flatMap(Int.init) ?? 12_000, 1) }
+let max = limit(arguments)
+/// Stdin can be read once: by `batch` for its lines, or by one `-` argument.
+var stdinTaken: String?
+@MainActor func readStdin() throws -> String {
+    if let stdinTaken { throw CLI.Failure.refused(stdinTaken) }
+    stdinTaken = "stdin was already read by an earlier command; pass the text inline"
+    return String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+}
+
+switch arguments.positional.first {
+case nil, "help":
+    say(CLI.usage); exit(arguments.positional.isEmpty && !arguments.has("--help") && !arguments.has("-h") ? 1 : 0)
+case "skills":
+    switch arguments.positional.dropFirst().first {
+    case "get": say(Skill.text); exit(0)
+    case "install":
+        do {
+            let file = try CLI.installSkill(target: arguments.value("--target") ?? "claude-code",
+                                            project: arguments.has("--project"), home: home,
+                                            cwd: FileManager.default.currentDirectoryPath)
+            say(file); exit(0)
+        } catch CLI.Failure.refused(let m) { fail(m, 1) } catch { fail("\(error.localizedDescription)", 1) }
+    default: fail("vane skills get | vane skills install --target claude-code|codex|general [--project]", 1)
+    }
+case "install-cli":
+    do {
+        let link = try CLI.installCLI(home: home)
+        say(link)
+        if !(environment["PATH"] ?? "").split(separator: ":").contains(Substring(home + "/.local/bin")) {
+            say("add ~/.local/bin to your PATH to run `vane` by name")
+        }
+        exit(0)
+    } catch CLI.Failure.refused(let m) { fail(m, 1) } catch { fail("\(error.localizedDescription)", 1) }
+default: break
+}
+
+/// One command: its output, or a thrown `CLI.Failure`. `batch` runs several over this, and
+/// names the failing `step`. JSON is printed whole; only plain text is cut at `--max`. A
+/// command that couldn't find its element prints the page's snapshot with the error.
+@MainActor func execute(_ arguments: CLI.Arguments, step: Int? = nil) throws -> (text: String, json: Bool, plain: String) {
+    let json = arguments.has("--json")
+    let call = try CLI.call(for: arguments, stdin: readStdin)
+    let directories = CLI.socketDirectories(dataDir: arguments.value("--data-dir"), environment: environment, home: home)
+    var reply = try CLI.send(call, directories: directories)
+    if var error = reply["error"] as? [String: Any] {
+        if json {
+            if let step { error["step"] = step; reply["error"] = error }
+            say(String(decoding: try JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self))
+        }
+        throw CLI.Failure.refused((step.map { "batch step \($0) failed: " } ?? "") + "\(error["code"] ?? "error"): \(error["message"] ?? "")"
+            + ((error["snapshot"] as? String).map { "\nthe page now:\n" + $0 } ?? ""))
+    }
+    let plain = try CLI.render(reply["result"], as: call.output)
+    // The tab a `--tab SITE` picked, beside the output rather than in it, so `=> name` keeps only the result.
+    if !json, let tab = reply["tab"] as? String {
+        FileHandle.standardError.write(Data(CLI.sanitize("(--tab \(arguments.value("--tab") ?? "") is \(tab))\n", max: 200).utf8))
+    }
+    guard json else { return (plain, false, plain) }
+    var out = reply
+    // A picture goes to its file either way; the JSON says where.
+    if case .image = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
+    if case .pdf = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
+    return (String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self), true, plain)
+}
+
+func show(_ output: (text: String, json: Bool, plain: String), max: Int) { say(output.text, max: output.json ? Int.max : max) }
+
+do {
+    if arguments.positional.first == "batch" {
+        // `vane batch 'browse fill @e1 hi' 'browse press Enter'`, or one command per stdin line.
+        // Each runs in order and the first failure stops the rest, with that command's exit code.
+        let given = Array(arguments.positional.dropFirst())
+        var lines = given
+        if given.isEmpty {
+            lines = try readStdin().split(whereSeparator: \.isNewline).map(String.init)
+            stdinTaken = "batch read its commands from stdin, so `-` can't read it too; pass the text inline"
+        }
+        // `… => name` keeps a step's printed result for `$name` in later steps.
+        var variables: [String: String] = [:], number = 0
+        for line in lines {
+            var trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
+            // `?click text=Accept`: a step that may not apply (a cookie banner that isn't
+            // there); its failure is printed and the batch goes on.
+            let optional = trimmed.hasPrefix("?")
+            if optional { trimmed = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces) }
+            number += 1
+            let parsed: (step: CLI.Arguments, store: String?)
+            do { parsed = try CLI.batchLine(trimmed, inheriting: arguments, variables: variables) } catch CLI.Failure.refused(let m) {
+                throw CLI.Failure.refused("batch step \(number) failed: " + m)
+            }
+            let (step, store) = parsed
+            guard step.positional.first != "batch" else { throw CLI.Failure.refused("batch can't run batch") }
+            if !step.has("--json") { say("$ vane " + trimmed) }
+            let output: (text: String, json: Bool, plain: String)
+            do { output = try execute(step, step: number) } catch CLI.Failure.refused(let m) where optional {
+                // First line only: the page's snapshot rides along on a not-found error.
+                say("skipped: " + (m.split(separator: "\n").first.map(String.init) ?? m), max: limit(step))
+                continue
+            }
+            show(output, max: limit(step))
+            if let store { variables[store] = output.plain.trimmingCharacters(in: .whitespacesAndNewlines) }
+        }
+    } else {
+        show(try execute(arguments), max: max)
+    }
+} catch CLI.Failure.refused(let m) {
+    fail(m, 1, max: max)
+} catch CLI.Failure.unreachable(let m) {
+    fail(m, 2, max: max)
+} catch {
+    fail(error.localizedDescription, 1, max: max)
+}

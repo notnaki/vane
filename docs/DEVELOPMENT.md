@@ -47,9 +47,13 @@ use `vane` as shorthand for that path.
 | `vane https://example.com` | Open a URL in the browser. |
 | `vane selfcheck` | Run the in-app checks; they need neither a keychain nor a window server (`--pure` is accepted and changes nothing). |
 | `vane browsercheck` | Run real WebKit checks inside a signed, isolated app bundle; use the smoke-test script below. |
+| `vane controlcheck` | Drive a fixture page through the agent CLI (`Contents/Helpers/vane`) in a signed, isolated bundle; use `check-browser-smoke.py --control`. |
 | `vane import passwords.csv` | Import a browser password CSV into the login keychain. |
 | `vane drmcheck` | Probe which encrypted-media key systems WebKit can initialize. |
 | `vane drmcheck <url>` | Check decoded playback progress and report whether modern media keys are attached. |
+
+The agent client is a separate product, `.build/release/vane-cli`, shipped as
+`Vane.app/Contents/Helpers/vane`; see [the `vane` CLI](CLI.md).
 
 `browsercheck-cleanup` unregisters the isolated store identified by a browser-check
 fixture. Use it only with that fixture’s recorded identity; do not point it at a regular
@@ -353,6 +357,8 @@ python3 scripts/check-browser-smoke.py
 # Opt-in lifecycle measurement: 100 tab/window cycles, 25 suspend/resume cycles,
 # 200 parked rows, 30s settling before/after, and 60s idle sampling.
 python3 scripts/check-browser-smoke.py --lifecycle
+# The agent CLI end to end: controlcheck drives a fixture page with the real client.
+python3 scripts/check-browser-smoke.py --control
 ```
 
 ### Public media

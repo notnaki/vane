@@ -12,6 +12,7 @@ website's [field guide](https://vane.so/docs.html).
 | [Reading and customization](FEATURES.md) | Reader, saved articles, Easels, capture, Boosts, Space templates, themes, and Battery Saver. |
 | [Profiles, data, and privacy](DATA-AND-PRIVACY.md) | Passwords, passkeys, imports, exports, backups, website data, iCloud, and private browsing. |
 | [Extensions and integrations](INTEGRATIONS.md) | Extensions, content blocking, site permissions, AI connections, and Live Folders. |
+| [The `vane` command-line tool](CLI.md) | Let agents drive Vane from a terminal: tabs, page snapshots, clicks, typing and screenshots. |
 | [Chrome features in a WebKit browser](CHROMIUM-GAPS.md) | What Vane adds that Chrome has, what it can't add and why, Widevine, and Act as Chrome. |
 | [Privacy policy](../PRIVACY.md) | What Vane stores, what it sends, and how to control it. |
 

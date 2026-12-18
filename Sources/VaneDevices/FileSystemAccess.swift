@@ -815,6 +815,12 @@ import vane
         #if DEBUG
         if let pickerForTesting { return pickerForTesting(request) }
         #endif
+        // No panel while an agent drives the tab: it would wait for a person. The page gets AbortError.
+        if AgentControlActivity.shared.drives(tab.id) {
+            AgentControlActivity.shared.note(tab.id, "the page's \(request.kind == .directory ? "showDirectoryPicker" : "show\(request.kind.rawValue.capitalized)FilePicker")() was cancelled: "
+                + "agents answer only <input type=file> choosers")
+            return nil
+        }
         guard let window = usableWindow(session, tab, web) else { return nil }
         let site = site(session.scope)
         let panel: NSSavePanel

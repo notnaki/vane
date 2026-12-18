@@ -187,8 +187,19 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         super.mouseDown(with: event)
     }
 
+    /// An agent's right click (`vane browse click --right`) still reaches the page as a
+    /// contextmenu event, but opens no native menu, whose tracking would wait for a person.
+    /// A deadline (system uptime), so a page that prevents its menu can't eat the user's next one.
+    package var suppressMenusUntil: TimeInterval = 0
+
     package override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
+        if ProcessInfo.processInfo.systemUptime < suppressMenusUntil {
+            suppressMenusUntil = 0
+            menu.removeAllItems()
+            DispatchQueue.main.async { menu.cancelTrackingWithoutAnimation() }
+            return
+        }
         if activeMenu !== menu {
             originalItems = menu.items.map { ($0, $0.title) }
             pageContextMenu = nil
@@ -1595,6 +1606,7 @@ package struct TitleReveal: Equatable, Sendable {
         SiteBoosts.forget(tab: self)
         endPermissionDocument()
         WebNotifications.drop(tabID: id)
+        ControlHooks.tabClosed(id)
         presentationGeneration += 1
         windowSnapshot = nil
         easelSession?.liveItems.removeAll()
