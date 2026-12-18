@@ -145,11 +145,13 @@ import WebKit
         view.removeFromSuperview()
         self.view = nil
         progress = 0
+        // The page comes back untranslated.
+        translation = nil
     }
     nonisolated static let statesFolder = Store.directory.appending(path: "states")
     nonisolated static func stateFile(_ id: UUID) -> URL { statesFolder.appending(path: id.uuidString) }
     /// The history kept from before a relaunch, read once.
-    private static func savedState(_ id: UUID) -> Any? {
+    static func savedState(_ id: UUID) -> Any? {
         guard let data = try? Data(contentsOf: stateFile(id)) else { return nil }
         try? FileManager.default.removeItem(at: stateFile(id))
         return data
@@ -570,7 +572,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         tabs.removeAll { $0.id == tab.id }
         // Kept for Reopen Closed Tab, with its back and forward list; Incognito's go for good.
         if !tab.isPrivate {
-            closed.append(Closed(saved: tab.saved, state: tab.interactionState))
+            // A tab not shown since relaunch has its list only in its file.
+            closed.append(Closed(saved: tab.saved, state: tab.interactionState ?? Tab.savedState(tab.id)))
             if closed.count > 20 { closed.removeFirst(closed.count - 20) }
         }
         try? FileManager.default.removeItem(at: Tab.stateFile(tab.id))
@@ -825,7 +828,8 @@ enum SearchEngine: String, CaseIterable, Identifiable {
         return q.contains(" ") || !q.contains(".")
     }
     func suggestionURL(for text: String) -> URL? {
-        let base = ["google": "https://suggestqueries.google.com/complete/search?client=firefox",
+        // UTF-8 both ways for Google: by default it may answer in Latin-1, which doesn't parse as JSON.
+        let base = ["google": "https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8",
                     "duckduckgo": "https://duckduckgo.com/ac/", "bing": "https://api.bing.com/osjson.aspx",
                     "ecosia": "https://ac.ecosia.org/autocomplete?type=list"][rawValue]!
         var components = URLComponents(string: base)!

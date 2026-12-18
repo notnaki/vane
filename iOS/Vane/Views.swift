@@ -995,7 +995,8 @@ struct SearchSheet: View {
         .task(id: text) {
             guard SearchEngine.suggests, space?.isIncognito != true, !idle, SearchEngine.mayAsk(text) else { completions = []; return }
             try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled else { return }
+            // Switched to Incognito (or suggestions off) during the wait: nothing leaves.
+            guard !Task.isCancelled, SearchEngine.suggests, browser.spaceID != SpaceRow.incognito.id else { return }
             let found = await browser.engine.suggestions(for: text)
             if !Task.isCancelled { completions = found }
         }
@@ -1589,13 +1590,15 @@ struct SettingsView: View {
 
 struct HistoryView: View {
     @Environment(Browser.self) private var browser
+    @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     var body: some View {
         let visits = query.isEmpty ? Array(browser.allHistory.prefix(500)) : browser.suggestions(for: query, limit: 200)
         // By day, newest first, as Safari lists it.
         // Only this device's own visits can go one by one; synced ones clear from Settings.
-        let own = Set(browser.history)
+        // With history sync on, a page deleted here would stay on the other devices: Clear History covers those.
+        let own = library.syncHistory ? [] : Set(browser.history)
         let days = Dictionary(grouping: visits) { Calendar.current.startOfDay(for: $0.at) }.sorted { $0.key > $1.key }
         List {
             ForEach(days, id: \.key) { day, visits in
