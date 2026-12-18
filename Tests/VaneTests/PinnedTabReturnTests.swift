@@ -25,6 +25,8 @@ import XCTest
             let pin = store.newBlankTab(focus: false, as: .pinned)
             pin.park(url: home, Parked())
             store.current = pin.id
+            // The parked tab is the most recent one: only "open pages only" passes it over.
+            parked.lastActive = .now
             XCTAssertNotNil(open.existingWeb)
 
             store.close(pin.id)
