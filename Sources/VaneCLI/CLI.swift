@@ -45,20 +45,41 @@ enum CLI {
                                           "--target", "-p"]
     static let switchFlags: Set<String> = ["--json", "--background", "--pin", "--unpin", "-i", "--interactive", "--full",
                                            "--double", "--right", "--page-world", "--project", "--help", "-h",
-                                           "--no-snapshot", "--urls", "--all",
+                                           "--no-snapshot", "--urls", "--all", "--new", "--cancel",
                                            "--load"]  // `wait --load`: agent-browser's spelling of the default
 
     /// One line of `vane batch`: split like a shell would (quotes and backslashes), then
     /// given the outer `--data-dir`, `--tab`, `--max` and `--json` unless the line sets its own.
-    static func batchStep(_ line: String, inheriting outer: Arguments) throws -> Arguments {
+    /// `$name` and `${name}` take an earlier step's value (`… => name`), outside single
+    /// quotes as in a shell; a value is never split, so one with spaces stays one argument.
+    static func batchStep(_ line: String, inheriting outer: Arguments, variables: [String: String] = [:]) throws -> Arguments {
+        try batchLine(line, inheriting: outer, variables: variables).step
+    }
+
+    /// The step, and the variable `=> name` at the end of the line stores its result in.
+    static func batchLine(_ line: String, inheriting outer: Arguments,
+                          variables: [String: String]) throws -> (step: Arguments, store: String?) {
         var words: [String] = [], word = "", quote: Character?, escaped = false, started = false
-        for c in line {
+        var line = line, store: String?
+        if let match = line.firstMatch(of: /\s=>\s*([A-Za-z_][A-Za-z0-9_]*)\s*$/) {
+            store = String(match.1)
+            line = String(line[..<match.range.lowerBound])
+        }
+        var rest = Substring(line)
+        while let c = rest.popFirst() {
             if escaped {
                 // Inside double quotes a backslash escapes only " \ $ and `, as in a shell.
                 if quote == "\"", !"\"\\$`".contains(c) { word.append("\\") }
                 word.append(c); escaped = false; continue
             }
             if c == "\\", quote != "'" { escaped = true; started = true; continue }
+            if c == "$", quote != "'", let name = variableName(&rest) {
+                guard let value = variables[name] else {
+                    throw Failure.refused("batch: no variable $\(name); set one with `… => \(name)` on an earlier step")
+                }
+                word += value; started = true
+                continue
+            }
             if let q = quote {
                 if c == q { quote = nil } else { word.append(c) }
             } else if c == "\"" || c == "'" {
@@ -75,7 +96,23 @@ enum CLI {
         var step = try parse(words)
         for key in ["--data-dir", "--tab", "--max"] where step.values[key] == nil { step.values[key] = outer.values[key] }
         if outer.has("--json") { step.flags.insert("--json") }
-        return step
+        return (step, store)
+    }
+
+    /// `name` or `{name}` after a `$`, taken from `rest`; nil (and nothing taken) when the
+    /// `$` starts no name, so `$` alone or `$(` stays as it is.
+    private static func variableName(_ rest: inout Substring) -> String? {
+        let braced = rest.first == "{"
+        let body = braced ? rest.dropFirst() : rest
+        guard let first = body.first, first == "_" || (first.isASCII && first.isLetter) else { return nil }
+        let name = body.prefix { $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
+        if braced {
+            guard body.dropFirst(name.count).first == "}" else { return nil }
+            rest = body.dropFirst(name.count + 1)
+        } else {
+            rest = body.dropFirst(name.count)
+        }
+        return String(name)
     }
 
     static func parse(_ args: [String]) throws -> Arguments {
@@ -110,6 +147,8 @@ enum CLI {
         var method: String
         var params: [String: Any] = [:]
         var output: Output = .plain
+        /// Files sent open with the request (`upload`), in `params["files"][i].fd` order.
+        var files: [String] = []
     }
 
     /// `changes`: an action's reply, whose `text` is what changed (or the old plain answer).
@@ -128,7 +167,7 @@ enum CLI {
         case "windows": return Call(method: "windows.list", output: .windows)
         case "spaces": return Call(method: "spaces.list", output: .spaces)
         case "open":
-            var params: [String: Any] = ["url": try need("URL"), "background": a.has("--background"),
+            var params: [String: Any] = ["url": try need("URL"), "background": a.has("--background"), "new": a.has("--new"),
                                          "noSnapshot": a.has("--no-snapshot"), "urls": a.has("--urls"), "all": a.has("--all")]
             if let space = a.value("--space") { params["space"] = space }
             return Call(method: "tabs.open", params: params, output: .changes)
@@ -219,7 +258,7 @@ enum CLI {
         case "click": return make("click", ["selector": try need("SELECTOR"), "double": a.has("--double"), "right": a.has("--right")])
         case "hover": return make("hover", ["selector": try need("SELECTOR")])
         case "fill", "type":
-            if sub == "fill", let pairs = fillPairs(p) { return make("fill", ["fields": pairs]) }
+            if sub == "fill", let pairs = try fillPairs(p) { return make("fill", ["fields": pairs]) }
             let selector = try need("SELECTOR")
             return make(sub, ["selector": selector, "text": p.joined(separator: " ")])
         case "press": return make("press", ["key": try need("KEY")])
@@ -238,14 +277,16 @@ enum CLI {
             }
             return make("scroll", extra)
         case "upload":
-            let selector = try need("SELECTOR")
-            guard !p.isEmpty else { throw Failure.refused("vane browse upload: missing FILE") }
-            // Read here, not by Vane: the sandboxed app can't open your files, and shouldn't.
-            let files: [[String: String]] = try p.map { path in
-                guard let data = FileManager.default.contents(atPath: path) else { throw Failure.refused("can't read \(path)") }
-                return ["name": (path as NSString).lastPathComponent, "base64": data.base64EncodedString()]
-            }
-            return make("upload", ["selector": selector, "files": files])
+            if a.has("--cancel") { return make("upload", ["cancel": true]) }
+            // `upload FILE…` answers the open chooser; `upload SEL FILE…` opens one first.
+            let selector = p.count > 1 && (p[0].hasPrefix("@") || !FileManager.default.fileExists(atPath: p[0])) ? p.removeFirst() : nil
+            guard !p.isEmpty else { throw Failure.refused("vane browse upload: missing FILE (or --cancel)") }
+            guard p.count <= maxFiles else { throw Failure.refused("vane browse upload: at most \(maxFiles) files") }
+            // Opened here and passed open, not read by Vane: the sandboxed app can't open your files, and shouldn't.
+            var call = make("upload", ["files": p.indices.map { ["name": (p[$0] as NSString).lastPathComponent, "fd": $0] }])
+            if let selector { call.params["selector"] = selector }
+            call.files = p
+            return call
         case "dialog":
             let action = try need("accept|dismiss")
             guard action == "accept" || action == "dismiss" else { throw Failure.refused("dialog accept|dismiss [TEXT]") }
@@ -260,11 +301,16 @@ enum CLI {
     }
 
     /// `fill @e1 ada @e2 secret`: ref and text pairs, filled in order. Nil for the one-field
-    /// form, `fill SEL TEXT…`, whose words make one text.
-    static func fillPairs(_ words: [String]) -> [[String]]? {
-        guard words.count >= 4, words.count.isMultiple(of: 2) else { return nil }
-        let pairs = stride(from: 0, to: words.count, by: 2).map { [words[$0], words[$0 + 1]] }
-        return pairs.allSatisfy { $0[0].hasPrefix("@e") && (Int($0[0].dropFirst(2)) ?? 0) > 0 } ? pairs : nil
+    /// form, `fill SEL TEXT…`, whose words make one text. Refs in every other place with a
+    /// word missing (`fill @e1 ada @e2`) are refused, never typed as "ada @e2".
+    static func fillPairs(_ words: [String]) throws -> [[String]]? {
+        func ref(_ word: String) -> Bool { word.hasPrefix("@e") && (Int(word.dropFirst(2)) ?? 0) > 0 }
+        let leads = stride(from: 0, to: words.count, by: 2).map { words[$0] }
+        guard words.count >= 3, leads.allSatisfy(ref) else { return nil }
+        guard words.count.isMultiple(of: 2) else {
+            throw Failure.refused("vane browse fill: \(words.last!) has no text; fill takes REF TEXT pairs (quote text with spaces)")
+        }
+        return stride(from: 0, to: words.count, by: 2).map { [words[$0], words[$0 + 1]] }
     }
 
     // MARK: Printing
@@ -310,7 +356,12 @@ enum CLI {
             try data.write(to: URL(fileURLWithPath: file))
             return file
         case .changes:
-            return try ((result as? [String: Any])?["text"] as? String) ?? render(result, as: .plain)
+            // An action's own answer (select's values, scroll's position) comes first.
+            guard let reply = result as? [String: Any], let text = reply["text"] as? String else { return try render(result, as: .plain) }
+            guard let value = reply["result"], !(value is NSNull) else { return text }
+            let shown = value is String ? try render(value, as: .plain)
+                : String(decoding: try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes]), as: UTF8.self)
+            return shown + "\n" + text
         case .plain:
             switch result {
             case let s as String: return s
@@ -346,15 +397,33 @@ enum CLI {
         }
         var line = try JSONSerialization.data(withJSONObject: ["id": 1, "method": call.method, "params": call.params])
         // Vane closes a connection whose line passes the cap; say why here instead.
-        guard line.count <= maxLine else {
-            throw Failure.refused("the request is \(line.count / 1024) KB, over Vane's 1 MB limit"
-                + (call.method == "browse.upload" ? " (files are sent as base64: keep an upload under about 750 KB)" : ""))
-        }
+        guard line.count <= maxLine else { throw Failure.refused("the request is \(line.count / 1024) KB, over Vane's 1 MB limit") }
         line.append(0x0A)
+        let files = try call.files.map { path in
+            let file = open(path, O_RDONLY)
+            guard file >= 0 else { throw Failure.refused("can't read \(path): \(String(cString: strerror(errno)))") }
+            return file
+        }
+        defer { files.forEach { close($0) } }
+        // The files go with the line's first bytes, so Vane knows which request they belong to.
+        var control = rights(files)
         let sent = line.withUnsafeBytes { raw -> Bool in
             var offset = 0
             while offset < raw.count {
-                let n = write(fd, raw.baseAddress! + offset, raw.count - offset)
+                let n: Int
+                if offset == 0 && !control.isEmpty {
+                    n = control.withUnsafeMutableBytes { control in
+                        var vector = iovec(iov_base: UnsafeMutableRawPointer(mutating: raw.baseAddress!), iov_len: raw.count)
+                        return withUnsafeMutablePointer(to: &vector) { vector in
+                            var message = msghdr(msg_name: nil, msg_namelen: 0, msg_iov: vector, msg_iovlen: 1,
+                                                 msg_control: control.baseAddress, msg_controllen: socklen_t(control.count), msg_flags: 0)
+                            return sendmsg(fd, &message, 0)
+                        }
+                    }
+                } else {
+                    n = write(fd, raw.baseAddress! + offset, raw.count - offset)
+                }
+                if n < 0 && errno == EINTR { continue }
                 if n <= 0 { return false }
                 offset += n
             }
@@ -375,6 +444,21 @@ enum CLI {
             throw Failure.unreachable("Vane's answer wasn't readable")
         }
         return object
+    }
+
+    static let maxFiles = 16
+
+    /// One `SCM_RIGHTS` control message carrying `files` (`ControlFiles` reads it in Vane).
+    static func rights(_ files: [Int32]) -> [UInt8] {
+        guard !files.isEmpty else { return [] }
+        let header = (MemoryLayout<cmsghdr>.size + 3) & ~3
+        var control = [UInt8](repeating: 0, count: header + files.count * 4)
+        control.withUnsafeMutableBytes { raw in
+            raw.storeBytes(of: cmsghdr(cmsg_len: socklen_t(header + files.count * 4), cmsg_level: SOL_SOCKET, cmsg_type: SCM_RIGHTS),
+                           toByteOffset: 0, as: cmsghdr.self)
+            for (i, file) in files.enumerated() { raw.storeBytes(of: file, toByteOffset: header + i * 4, as: Int32.self) }
+        }
+        return control
     }
 
     /// `sun_path` holds 104 bytes and the sandboxed app's container path can be longer, so
@@ -441,21 +525,24 @@ enum CLI {
 
         app:
           tabs [--space S]             windows        spaces
-          open URL [--space S] [--background]         close TAB   (prints the tab id and its snapshot -i)
+          open URL [--space S] [--background] [--new] close TAB   (prints the tab id and its snapshot -i;
+                                       reuses a tab already showing URL unless --new)
           activate TAB|SPACE           move TAB --space S|--pin|--unpin
           commands                     run "Command name"
           state [sidebar|library|space|window]
           call METHOD [-p k=v]… [--params JSON|-]     methods [NAME]
           batch 'CMD …' 'CMD …'…  (or one command per stdin line): in order, stops at the first failure
+                                       'CMD … => name' keeps its output for $name in later steps
 
-        page (vane browse CMD [--tab tN]; the active tab otherwise):
+        page (vane browse CMD [--tab tN|SITE|TITLE]; the active tab otherwise):
           open URL | back | forward | reload | url | title
           wait [--load|--url GLOB|--text T|--selector S|--fn JS] [--timeout S]   (default: page load)
           snapshot [-i] [--all] [--urls] [--selector S] [--depth N]   (-i on a big page: what's on screen; --all for the rest)
           read (main content as Markdown)   text [SEL]   get attr SEL NAME | get value|html|box SEL   find role|text|label VALUE [--name N]
           screenshot [--full] [--el SEL] [-o FILE]    pdf -o FILE
           click SEL [--double|--right]   hover SEL   fill SEL TEXT | fill @e1 T1 @e2 T2…   type SEL TEXT   press KEY
-          select SEL VALUE…   check SEL   uncheck SEL   scroll [SEL] [--by DX,DY]   upload SEL FILE…
+          select SEL VALUE…   check SEL   uncheck SEL   scroll [SEL] [--by DX,DY]
+          upload FILE… | upload --cancel (answer an open file chooser)   upload SEL FILE… (open and answer)
           dialog accept|dismiss [TEXT]   eval JS|- [--page-world]
           actions wait for the page to settle and print what changed (+ added, ~ changed, - removed)
           or the new page's snapshot -i; --no-snapshot prints ok at once

@@ -51,26 +51,32 @@ case "install-cli":
 default: break
 }
 
-/// One command: its output, or a thrown `CLI.Failure`. `batch` runs several over this.
-/// JSON is printed whole; only plain text is cut at `--max`.
-@MainActor func execute(_ arguments: CLI.Arguments) throws -> (text: String, json: Bool) {
+/// One command: its output, or a thrown `CLI.Failure`. `batch` runs several over this, and
+/// names the failing `step`. JSON is printed whole; only plain text is cut at `--max`. A
+/// command that couldn't find its element prints the page's snapshot with the error.
+@MainActor func execute(_ arguments: CLI.Arguments, step: Int? = nil) throws -> (text: String, json: Bool, plain: String) {
     let json = arguments.has("--json")
     let call = try CLI.call(for: arguments, stdin: readStdin)
     let directories = CLI.socketDirectories(dataDir: arguments.value("--data-dir"), environment: environment, home: home)
-    let reply = try CLI.send(call, directories: directories)
-    if let error = reply["error"] as? [String: Any] {
-        if json { say(String(decoding: try JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)) }
-        throw CLI.Failure.refused("\(error["code"] ?? "error"): \(error["message"] ?? "")")
+    var reply = try CLI.send(call, directories: directories)
+    if var error = reply["error"] as? [String: Any] {
+        if json {
+            if let step { error["step"] = step; reply["error"] = error }
+            say(String(decoding: try JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self))
+        }
+        throw CLI.Failure.refused((step.map { "batch step \($0) failed: " } ?? "") + "\(error["code"] ?? "error"): \(error["message"] ?? "")"
+            + ((error["snapshot"] as? String).map { "\nthe page now:\n" + $0 } ?? ""))
     }
-    guard json else { return (try CLI.render(reply["result"], as: call.output), false) }
+    let plain = try CLI.render(reply["result"], as: call.output)
+    guard json else { return (plain, false, plain) }
     var out = reply
     // A picture goes to its file either way; the JSON says where.
     if case .image = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
     if case .pdf = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
-    return (String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self), true)
+    return (String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self), true, plain)
 }
 
-func show(_ output: (text: String, json: Bool), max: Int) { say(output.text, max: output.json ? Int.max : max) }
+func show(_ output: (text: String, json: Bool, plain: String), max: Int) { say(output.text, max: output.json ? Int.max : max) }
 
 do {
     if arguments.positional.first == "batch" {
@@ -82,13 +88,22 @@ do {
             lines = try readStdin().split(whereSeparator: \.isNewline).map(String.init)
             stdinTaken = "batch read its commands from stdin, so `-` can't read it too; pass the text inline"
         }
+        // `… => name` keeps a step's printed result for `$name` in later steps.
+        var variables: [String: String] = [:], number = 0
         for line in lines {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
-            let step = try CLI.batchStep(trimmed, inheriting: arguments)
+            number += 1
+            let parsed: (step: CLI.Arguments, store: String?)
+            do { parsed = try CLI.batchLine(trimmed, inheriting: arguments, variables: variables) } catch CLI.Failure.refused(let m) {
+                throw CLI.Failure.refused("batch step \(number) failed: " + m)
+            }
+            let (step, store) = parsed
             guard step.positional.first != "batch" else { throw CLI.Failure.refused("batch can't run batch") }
             if !step.has("--json") { say("$ vane " + trimmed) }
-            show(try execute(step), max: limit(step))
+            let output = try execute(step, step: number)
+            show(output, max: limit(step))
+            if let store { variables[store] = output.plain.trimmingCharacters(in: .whitespacesAndNewlines) }
         }
     } else {
         show(try execute(arguments), max: max)

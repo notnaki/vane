@@ -47,10 +47,19 @@ import vane
             let current = Set(stores().compactMap(\.currentSpaceID))
             return allSpaces().map { ["id": $0.id.uuidString, "name": $0.name, "current": current.contains($0.id)] }
         },
-        Method(name: "tabs.open", summary: "url [space] [background]", .acts) { request in
+        Method(name: "tabs.open", summary: "url [space] [background] [new]", .acts) { request in
             let url = try webURL(request.require("url"))
             let background = request.bool("background")
             let space = try request.string("space").map(space(named:))
+            // A tab already showing the url is reused, unless `new`.
+            if !request.bool("new"), let found = everyTab().first(where: {
+                (space == nil || $0.space?.id == space?.id) && $0.tab.currentURL.map(sameURL(url)) == true
+            }) {
+                if !background, !Windows.reveal(found.tab, in: found.store) {
+                    throw ControlError.refused("\(label(tab: found.tab)) can't be shown; pass --new for another tab")
+                }
+                return try await PageDriver.opened(found.tab, request, loading: false)
+            }
             let tab: Tab
             if let store = try storeShowing(space) {
                 // The command bar an empty window opens with would sit over the new page.
@@ -69,11 +78,13 @@ import vane
         },
         Method(name: "activate", summary: "tab or space", .acts) { request in
             let target = try request.require("target")
-            if let (tab, store) = try? tab(target) {
+            // A tab's id, then a Space's name, then a tab by site or title.
+            let named = try? ControlMethods.space(named: target)
+            if let (tab, store) = try? tab(target, bySite: named == nil) {
                 guard Windows.reveal(tab, in: store) else { throw ControlError.refused("\(target) can't be shown") }
                 return nil
             }
-            let space = try space(named: target)
+            let space = try named ?? ControlMethods.space(named: target)
             guard let store = try storeShowing(space) else { throw ControlError.refused("no window can show \(space.name)") }
             store.switchTo(space: space)
             return nil
@@ -175,13 +186,31 @@ import vane
         }
     }
 
-    static func tab(_ name: String) throws -> (Tab, TabStore) {
-        let id = name.hasPrefix("t") ? Int(name.dropFirst()).flatMap { n in tabLabels.first { $0.value == n }?.key }
-            : UUID(uuidString: name)
-        guard let id, let found = everyTab().first(where: { $0.tab.id == id }) else {
-            throw ControlError("no_tab", "no tab \(name); `vane tabs` lists them")
+    /// `t3` or a tab's UUID; with `bySite`, also text in its site or title (`ControlTabMatch`),
+    /// which `--tab` takes. Closing and moving take only exact names.
+    static func tab(_ name: String, bySite: Bool = false) throws -> (Tab, TabStore) {
+        let tabs = everyTab()
+        if !bySite || name.wholeMatch(of: /t\d+/) != nil || UUID(uuidString: name) != nil {
+            let id = name.hasPrefix("t") ? Int(name.dropFirst()).flatMap { n in tabLabels.first { $0.value == n }?.key }
+                : UUID(uuidString: name)
+            guard let id, let found = tabs.first(where: { $0.tab.id == id }) else {
+                throw ControlError("no_tab", "no tab \(name); `vane tabs` lists them")
+            }
+            return (found.tab, found.store)
         }
+        let found = tabs[try ControlTabMatch.pick(name, from: tabs.map {
+            ControlTabMatch.Candidate(label: label(tab: $0.tab), host: $0.tab.currentURL?.host() ?? "", title: $0.tab.title,
+                                      active: $0.store.current == $0.tab.id && $0.store.window != nil, lastActive: $0.tab.lastActive)
+        })]
         return (found.tab, found.store)
+    }
+
+    /// The same page, whether or not either spelling ends its host with `/`.
+    private static func sameURL(_ a: URL) -> (URL) -> Bool {
+        { b in
+            func key(_ u: URL) -> String { u.path().isEmpty ? u.absoluteString + "/" : u.absoluteString }
+            return key(a) == key(b)
+        }
     }
 
     private static func describe(_ found: Located) -> [String: Any] {

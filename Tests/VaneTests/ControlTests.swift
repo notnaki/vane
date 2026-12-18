@@ -63,8 +63,7 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(refs.assign(document: "b", keys: [10, 99]), [4, 5],
                        "a new document's refs carry on counting, so no old ref names one of its elements")
         XCTAssertEqual(try refs.resolve(4).document, "b")
-        XCTAssertEqual(refs.ref(for: 99), 5)
-        XCTAssertNil(refs.ref(for: 20))
+        XCTAssertEqual(try refs.resolve(5).key, 99)
         XCTAssertThrowsError(try refs.resolve(1), "refs from the old document are stale") {
             XCTAssertEqual(($0 as? ControlError)?.code, "stale_ref")
         }
@@ -115,11 +114,14 @@ final class ControlTests: XCTestCase {
     }
 
     func testFillTakesRefAndTextPairs() throws {
-        XCTAssertEqual(CLI.fillPairs(["@e1", "ada", "@e2", "secret", "@e3", "x"]), [["@e1", "ada"], ["@e2", "secret"], ["@e3", "x"]])
-        XCTAssertNil(CLI.fillPairs(["@e1", "ada"]), "one field stays the old form")
-        XCTAssertNil(CLI.fillPairs(["#q", "two", "more", "words"]), "words after a CSS selector are one text")
-        XCTAssertNil(CLI.fillPairs(["@e1", "a", "b", "c"]), "only refs start pairs")
-        XCTAssertNil(CLI.fillPairs(["@e1", "a", "@e2"]))
+        XCTAssertEqual(try CLI.fillPairs(["@e1", "ada", "@e2", "secret", "@e3", "x"]), [["@e1", "ada"], ["@e2", "secret"], ["@e3", "x"]])
+        XCTAssertNil(try CLI.fillPairs(["@e1", "ada"]), "one field stays the old form")
+        XCTAssertNil(try CLI.fillPairs(["#q", "two", "more", "words"]), "words after a CSS selector are one text")
+        XCTAssertNil(try CLI.fillPairs(["@e1", "a", "b", "c"]), "only refs start pairs")
+        XCTAssertNil(try CLI.fillPairs(["@e1", "two", "words"]), "a ref and a text of two words")
+        XCTAssertThrowsError(try CLI.fillPairs(["@e1", "user", "@e2"]), "a ref with no text is refused, not typed as \"user @e2\"")
+        XCTAssertThrowsError(try CLI.fillPairs(["@e1", "a", "@e2", "b", "@e3"]))
+        XCTAssertThrowsError(try CLI.call(for: CLI.parse(["browse", "fill", "@e1", "user", "@e2"]), stdin: { "" }))
         let call = try CLI.call(for: CLI.parse(["browse", "fill", "@e1", "ada", "@e2", "x y"]), stdin: { "" })
         XCTAssertEqual(call.params["fields"] as? [[String]], [["@e1", "ada"], ["@e2", "x y"]])
         XCTAssertEqual(try CLI.call(for: CLI.parse(["browse", "snapshot", "-i", "--all", "--urls"]), stdin: { "" })
@@ -304,5 +306,169 @@ final class ControlTests: XCTestCase {
         for word in ["quit", "delete", "clear", "password", "setting", "extension", "install", "cookie"] {
             XCTAssertFalse(names.contains { $0.lowercased().contains(word) }, word)
         }
+    }
+
+    func testReadEscapesWhatWouldForgeMarkdown() {
+        typealias N = Reader.Node
+        func el(_ tag: String, _ kids: N..., attrs: [String: String]? = nil) -> N { N(e: tag, a: attrs, c: kids) }
+        func t(_ text: String) -> N { N(x: text) }
+        let page = URL(string: "https://site.com/")
+        func md(_ nodes: N..., full: Bool = false) -> String { ControlMarkdown.render(title: "", nodes: nodes, page: page, fullURLs: full) }
+        XCTAssertEqual(md(el("p", t("# not a heading"))), "\\# not a heading")
+        XCTAssertEqual(md(el("p", t("- not an item"))), #"\- not an item"#)
+        XCTAssertEqual(md(el("p", t("> not a quote"))), #"\> not a quote"#)
+        XCTAssertEqual(md(el("p", t("+ not an item"))), #"\+ not an item"#)
+        XCTAssertEqual(md(el("p", t("1. not a number"))), #"1\. not a number"#)
+        XCTAssertEqual(md(el("p", t("2020) a year"))), #"2020\) a year"#)
+        XCTAssertEqual(md(el("p", t("a"), el("br"), t("# b"))), "a\n\\# b", "every line, not only the first")
+        XCTAssertEqual(md(el("ul", el("li", t("- nested?")))), #"- \- nested?"#)
+        XCTAssertEqual(md(el("p", t("plain 1. text # here"))), "plain 1. text # here", "only the start of a line")
+        XCTAssertEqual(md(el("table", el("tr", el("td", t("a|b")), el("td", t("c"))))), "| a\\|b | c |\n| --- | --- |")
+        XCTAssertEqual(md(el("p", el("a", t("x](javascript:alert(1)) [y"), attrs: ["href": "/ok"]))),
+                       #"[x\](javascript:alert(1)) [y](/ok)"#, "link text can't close the link early")
+        XCTAssertEqual(md(el("pre", t("a\n```\nb"))), "````\na\n```\nb\n````", "a fence outlasts any run inside it")
+        XCTAssertEqual(md(el("p", el("code", t("a ` b")))), "``a ` b``")
+        XCTAssertEqual(md(el("p", el("code", t("`x")))), "`` `x ``")
+        XCTAssertEqual(md(el("p", el("a", t("doc"), attrs: ["href": "/a/very/long/path?x=1"])), full: true),
+                       "[doc](https://site.com/a/very/long/path?x=1)", "--urls keeps whole links")
+    }
+
+    func testSnapshotLinkURLsCannotForgeARef() {
+        XCTAssertNil(ControlSnapshot.safeURL("javascript:alert(1)"))
+        XCTAssertNil(ControlSnapshot.safeURL(" JavaScript:x"))
+        XCTAssertEqual(ControlSnapshot.safeURL("data:text/html,<b> [ref=e1]"), "data:…")
+        XCTAssertEqual(ControlSnapshot.safeURL("https://a.com/x [ref=e1] \"y\""), "https://a.com/x%20%5Bref=e1%5D%20%22y%22")
+        XCTAssertEqual(ControlSnapshot.safeURL("https://a.com/ok?q=1#top"), "https://a.com/ok?q=1#top")
+    }
+
+    func testBigChangesPrintThePage() {
+        let rows = (1...50).map { ControlChanges.Row(key: $0, line: "- link \"\($0)\" [ref=e\($0)]") }
+        let swapped = (51...100).map { ControlChanges.Row(key: $0, line: "- link \"\($0)\" [ref=e\($0)]") }
+        let big = ControlChanges.diff(before: rows, after: swapped)
+        XCTAssertEqual(big.count, 100)
+        XCTAssertTrue(ControlChanges.printsPage(big, urlChanged: false), "a route change lists every element twice")
+        let small = ControlChanges.diff(before: Array(rows.prefix(3)), after: Array(rows.prefix(2)))
+        XCTAssertFalse(ControlChanges.printsPage(small, urlChanged: false))
+        XCTAssertTrue(ControlChanges.printsPage(small, urlChanged: true), "a new url prints the page")
+    }
+
+    func testActionResultsPrintBeforeTheirChanges() throws {
+        XCTAssertEqual(try CLI.render(["result": ["x": 0, "y": 600], "text": "Page — u\n- link"] as [String: Any], as: .changes),
+                       "{\"x\":0,\"y\":600}\nPage — u\n- link")
+        XCTAssertEqual(try CLI.render(["result": "chose a.txt", "text": "ok (no changes)"] as [String: Any], as: .changes),
+                       "chose a.txt\nok (no changes)")
+        XCTAssertEqual(try CLI.render(["tab": "t4", "text": "t4"] as [String: Any], as: .changes), "t4",
+                       "open answers one shape, snapshot or not")
+    }
+
+    func testFailuresCarryThePage() throws {
+        var error = ControlError("no_element", "no element matches css=#x")
+        error.snapshot = "Page — u\n- button \"Go\" [ref=e1]"
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: ControlReply.line(id: 1, error: error)) as? [String: Any])
+        XCTAssertEqual((object["error"] as? [String: Any])?["snapshot"] as? String, error.snapshot)
+        XCTAssertTrue(ControlError.showsPage.isSuperset(of: ["no_element", "stale_ref", "timeout"]))
+    }
+
+    func testBatchVariables() throws {
+        let outer = try CLI.parse(["batch"])
+        let vars = ["link": "/next page", "n": "3"]
+        let stored = try CLI.batchLine(#"browse get attr "text=Download" href => link"#, inheriting: outer, variables: [:])
+        XCTAssertEqual(stored.store, "link")
+        XCTAssertEqual(stored.step.positional, ["browse", "get", "attr", "text=Download", "href"])
+        XCTAssertEqual(try CLI.batchStep(#"browse fill #q $link"#, inheriting: outer, variables: vars).positional.last, "/next page",
+                       "a value with spaces stays one argument, quoted or not")
+        XCTAssertEqual(try CLI.batchStep(#"browse fill #q "go to ${link}!""#, inheriting: outer, variables: vars).positional.last,
+                       "go to /next page!")
+        XCTAssertEqual(try CLI.batchStep(#"browse fill #q '$link'"#, inheriting: outer, variables: vars).positional.last, "$link",
+                       "single quotes keep $ as it is")
+        XCTAssertEqual(try CLI.batchStep(#"browse fill #q \$link"#, inheriting: outer, variables: vars).positional.last, "$link")
+        XCTAssertEqual(try CLI.batchStep(#"browse eval "$('a') + $ + 1""#, inheriting: outer, variables: vars).positional.last,
+                       "$('a') + $ + 1", "a $ that starts no name stays")
+        XCTAssertEqual(try CLI.batchStep(#"browse fill #q a$n"#, inheriting: outer, variables: vars).positional.last, "a3")
+        XCTAssertThrowsError(try CLI.batchStep(#"browse fill #q $missing"#, inheriting: outer, variables: vars),
+                             "an unknown variable is an error")
+        XCTAssertNil(try CLI.batchLine(#"browse fill #q "a => b""#, inheriting: outer, variables: [:]).store,
+                     "=> inside quotes is text")
+    }
+
+    func testTabsMatchBySiteThenTitle() throws {
+        typealias C = ControlTabMatch.Candidate
+        let old = Date(timeIntervalSince1970: 1), new = Date(timeIntervalSince1970: 2)
+        let tabs = [C(label: "t1", host: "github.com", title: "Pull requests", active: false, lastActive: old),
+                    C(label: "t2", host: "www.notion.so", title: "Notes", active: false, lastActive: old),
+                    C(label: "t3", host: "github.com", title: "Issues", active: false, lastActive: new),
+                    C(label: "t4", host: "example.com", title: "GitHub tips", active: false, lastActive: new)]
+        XCTAssertEqual(try ControlTabMatch.pick("GitHub", from: tabs), 2, "host before title; then the most recent")
+        XCTAssertEqual(try ControlTabMatch.pick("notion.so", from: tabs), 1)
+        XCTAssertEqual(try ControlTabMatch.pick("tips", from: tabs), 3, "title when no host has it")
+        var active = tabs
+        active[0] = C(label: "t1", host: "github.com", title: "Pull requests", active: true, lastActive: old)
+        XCTAssertEqual(try ControlTabMatch.pick("github", from: active), 0, "the active tab first")
+        XCTAssertThrowsError(try ControlTabMatch.pick("gitlab", from: tabs)) {
+            let error = $0 as? ControlError
+            XCTAssertEqual(error?.code, "no_tab")
+            XCTAssertTrue(error?.message.contains("t1 github.com") == true, error?.message ?? "")
+        }
+    }
+
+    func testFilesTravelAsOneRightsMessage() throws {
+        XCTAssertEqual(CLI.rights([]), [])
+        let control = CLI.rights([7, 9, 12])
+        XCTAssertLessThanOrEqual(control.count, ControlFiles.controlSize)
+        XCTAssertEqual(control.withUnsafeBytes { ControlFiles.descriptors(in: $0, length: $0.count) }, [7, 9, 12])
+        XCTAssertEqual(control.withUnsafeBytes { ControlFiles.descriptors(in: $0, length: 4) }, [], "a cut message gives nothing")
+        XCTAssertEqual(CLI.maxFiles, ControlFiles.limit)
+        let call = try CLI.call(for: CLI.parse(["browse", "upload", "#f", "/nonexistent/a.txt", "/nonexistent/b.txt"]), stdin: { "" })
+        XCTAssertEqual(call.params["selector"] as? String, "#f")
+        XCTAssertEqual(call.files, ["/nonexistent/a.txt", "/nonexistent/b.txt"])
+        XCTAssertEqual((call.params["files"] as? [[String: Any]])?.map { $0["fd"] as? Int }, [0, 1])
+        let answer = try CLI.call(for: CLI.parse(["browse", "upload", "/nonexistent/a.txt"]), stdin: { "" })
+        XCTAssertNil(answer.params["selector"], "one word is a file for the open chooser")
+        XCTAssertEqual(try CLI.call(for: CLI.parse(["browse", "upload", "--cancel"]), stdin: { "" }).params["cancel"] as? Bool, true)
+        XCTAssertEqual(ControlUploads.name("../../etc/passwd"), "passwd")
+        XCTAssertEqual(ControlUploads.name(".hidden"), "upload")
+        XCTAssertEqual(ControlUploads.name(nil), "upload")
+    }
+
+    func testPassedFilesAreReadableAfterTheSenderClosesThem() throws {
+        // The server's side of fd passing, over a real socket pair: the descriptor that
+        // arrives reads the file even once the sender has closed its own.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("vane-fd-\(UUID().uuidString)")
+        try Data("passed".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var pair: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair), 0)
+        defer { close(pair[0]); close(pair[1]) }
+        let sent = open(file.path, O_RDONLY)
+        var control = CLI.rights([sent]), byte: UInt8 = 0x0A
+        let n = withUnsafeMutablePointer(to: &byte) { byte in
+            control.withUnsafeMutableBytes { control in
+                var vector = iovec(iov_base: byte, iov_len: 1)
+                return withUnsafeMutablePointer(to: &vector) { vector in
+                    var message = msghdr(msg_name: nil, msg_namelen: 0, msg_iov: vector, msg_iovlen: 1,
+                                         msg_control: control.baseAddress, msg_controllen: socklen_t(control.count), msg_flags: 0)
+                    return sendmsg(pair[0], &message, 0)
+                }
+            }
+        }
+        XCTAssertEqual(n, 1)
+        close(sent)
+        var buffer = [UInt8](repeating: 0, count: ControlFiles.controlSize), data: UInt8 = 0
+        let received = withUnsafeMutablePointer(to: &data) { data in
+            buffer.withUnsafeMutableBytes { raw in
+                var vector = iovec(iov_base: data, iov_len: 1)
+                return withUnsafeMutablePointer(to: &vector) { vector -> [Int32] in
+                    var message = msghdr(msg_name: nil, msg_namelen: 0, msg_iov: vector, msg_iovlen: 1,
+                                         msg_control: raw.baseAddress, msg_controllen: socklen_t(raw.count), msg_flags: 0)
+                    guard recvmsg(pair[1], &message, 0) == 1 else { return [] }
+                    return ControlFiles.descriptors(in: UnsafeRawBufferPointer(raw), length: Int(message.msg_controllen))
+                }
+            }
+        }
+        XCTAssertEqual(received.count, 1)
+        defer { received.forEach { close($0) } }
+        var text = [UInt8](repeating: 0, count: 16)
+        XCTAssertEqual(read(received[0], &text, text.count), 6)
+        XCTAssertEqual(String(decoding: text.prefix(6), as: UTF8.self), "passed")
     }
 }

@@ -7,7 +7,13 @@ import Foundation
 package struct ControlError: Error, Equatable {
     package let code: String
     package let message: String
+    /// The tab's `snapshot -i` when a page command failed to find its element, so the
+    /// agent can fix the step without another round trip.
+    package var snapshot: String?
     package init(_ code: String, _ message: String) { self.code = code; self.message = message }
+
+    /// The codes that come with the page's snapshot.
+    package static let showsPage: Set<String> = ["no_element", "stale_ref", "timeout"]
 
     package static func bad(_ message: String) -> ControlError { ControlError("bad_request", message) }
     package static func refused(_ message: String) -> ControlError { ControlError("refused", message) }
@@ -17,6 +23,9 @@ package struct ControlRequest {
     package let id: Int
     package let method: String
     package let params: [String: Any]
+    /// Open files the client passed with the line (`ControlFiles`), by `files[i].fd` index.
+    /// The server closes them once the request is done.
+    package var descriptors: [Int32] = []
 
     package static let maxLine = 1 << 20
 
@@ -32,6 +41,10 @@ package struct ControlRequest {
         guard let params = params as? [String: Any] else { throw ControlError.bad("params must be an object") }
         // JSONSerialization reads 1 and 1.0 alike; ids are small integers.
         return ControlRequest(id: (object["id"] as? NSNumber)?.intValue ?? 0, method: method, params: params)
+    }
+
+    package init(id: Int, method: String, params: [String: Any]) {
+        self.id = id; self.method = method; self.params = params
     }
 
     package func string(_ key: String) -> String? { params[key] as? String }
@@ -59,7 +72,9 @@ package enum ControlReply {
     }
 
     package static func line(id: Int, error: ControlError) -> Data {
-        encode(["id": id, "error": ["code": error.code, "message": error.message]])
+        var object: [String: Any] = ["code": error.code, "message": error.message]
+        if let snapshot = error.snapshot { object["snapshot"] = snapshot }
+        return encode(["id": id, "error": object])
     }
 
     private static func encode(_ object: [String: Any]) -> Data {
@@ -138,9 +153,6 @@ package struct ControlRefs {
         }
     }
 
-    /// The ref already given out for `key` in the current document.
-    package func ref(for key: Int) -> Int? { byKey[key] }
-
     /// The page key behind `ref`, in the document it was given out for.
     package func resolve(_ ref: Int) throws -> (document: String, key: Int) {
         guard let document, let key = byRef[ref] else {
@@ -194,6 +206,12 @@ package enum ControlChanges {
         return changes
     }
 
+    /// More changes than a viewport snapshot holds (a SPA's route change lists every element
+    /// twice) print as the page instead, as does a new url in the same document.
+    package static func printsPage(_ changes: [Change], urlChanged: Bool) -> Bool {
+        urlChanged || changes.count > ControlSnapshot.viewportLimit
+    }
+
     /// `changes:` and one line each, or `ok (no changes)`.
     package static func text(_ changes: [Change]) -> String {
         changes.isEmpty ? "ok (no changes)" : (["changes:"] + changes.map(\.text)).joined(separator: "\n")
@@ -219,10 +237,89 @@ package enum ControlSnapshot {
 
     private static func cut(_ text: String) -> String { text.count > 60 ? text.prefix(59) + "…" : text }
 
+    /// A link as a snapshot line may print it, or nil for one it leaves out. A link's url
+    /// is page-written and printed unquoted, so nothing in it may look like more of the
+    /// line: spaces, quotes and brackets are percent-encoded, so no `[ref=eN]` can be
+    /// forged. javascript: links print no url at all, and data: links only their scheme.
+    package static func safeURL(_ link: String) -> String? {
+        let scheme = link.prefix { $0 != ":" }.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if scheme == "javascript" { return nil }
+        if scheme == "data" { return "data:…" }
+        var out = ""
+        for scalar in link.unicodeScalars {
+            if scalar.properties.isWhitespace || scalar.value < 0x20 || "[]\"<>`".unicodeScalars.contains(scalar) {
+                out += String(scalar).utf8.map { String(format: "%%%02X", $0) }.joined()
+            } else {
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        return out.isEmpty ? nil : out
+    }
+
     /// Which rows to print, given where each sits (-1 above the viewport, 0 in it, 1 below):
     /// all of them up to `viewportLimit`, else only those on screen, with counts of the rest.
     package static func trim(_ at: [Int]) -> (keep: [Int], above: Int, below: Int) {
         guard at.count > viewportLimit else { return (Array(at.indices), 0, 0) }
         return (at.indices.filter { at[$0] == 0 }, at.filter { $0 < 0 }.count, at.filter { $0 > 0 }.count)
+    }
+}
+
+/// `--tab github`: a tab by site or title, for agents that know the site, not the id.
+/// Host first, then title, case-insensitively; among several, the active tab, then the
+/// one used most recently.
+package enum ControlTabMatch {
+    package struct Candidate {
+        package let label: String
+        package let host: String
+        package let title: String
+        package let active: Bool
+        package let lastActive: Date
+        package init(label: String, host: String, title: String, active: Bool, lastActive: Date) {
+            self.label = label; self.host = host; self.title = title; self.active = active; self.lastActive = lastActive
+        }
+    }
+
+    /// The index of the best match, or an error naming a few tabs to pick from.
+    package static func pick(_ query: String, from tabs: [Candidate]) throws -> Int {
+        let want = query.lowercased()
+        var matches = tabs.indices.filter { tabs[$0].host.lowercased().contains(want) }
+        if matches.isEmpty { matches = tabs.indices.filter { tabs[$0].title.lowercased().contains(want) } }
+        guard let best = matches.max(by: { a, b in
+            tabs[a].active != tabs[b].active ? !tabs[a].active : tabs[a].lastActive < tabs[b].lastActive
+        }) else {
+            let some = tabs.prefix(5).map { "\($0.label) \($0.host.isEmpty ? $0.title : $0.host)" }.joined(separator: ", ")
+            throw ControlError("no_tab", "no tab \(query): no tab's site or title has it"
+                + (some.isEmpty ? "" : "; tabs: " + some + (tabs.count > 5 ? ", …" : "")) + "; `vane tabs` lists them")
+        }
+        return best
+    }
+}
+
+/// Files passed with a request as open descriptors over the socket (`SCM_RIGHTS`), so the
+/// sandboxed app reads what the agent's shell can, at any size, without a path. The client
+/// builds the same control message in `CLI.rights`.
+package enum ControlFiles {
+    /// The most files one request may carry.
+    package static let limit = 16
+    /// `CMSG_SPACE(limit * 4)`: the header, aligned to 4 bytes, then the descriptors.
+    package static let controlSize = header + limit * 4
+    static let header = (MemoryLayout<cmsghdr>.size + 3) & ~3
+
+    /// The descriptors in a received control buffer of `length` bytes. Pure, so tests reach it.
+    package static func descriptors(in control: UnsafeRawBufferPointer, length: Int) -> [Int32] {
+        var out: [Int32] = [], offset = 0
+        let end = min(length, control.count)
+        while offset + MemoryLayout<cmsghdr>.size <= end {
+            let header = control.loadUnaligned(fromByteOffset: offset, as: cmsghdr.self)
+            let size = Int(header.cmsg_len)
+            guard size >= Self.header, offset + size <= end else { break }
+            if header.cmsg_level == SOL_SOCKET, header.cmsg_type == SCM_RIGHTS {
+                for at in stride(from: offset + Self.header, to: offset + size - 3, by: 4) {
+                    out.append(control.loadUnaligned(fromByteOffset: at, as: Int32.self))
+                }
+            }
+            offset += (size + 3) & ~3
+        }
+        return out
     }
 }

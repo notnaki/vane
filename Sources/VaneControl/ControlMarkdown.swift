@@ -3,11 +3,42 @@ import vane
 
 /// `vane browse read`: Reader's extraction (`Reader.Node`, only `ReaderExtraction.allowed`
 /// tags) as compact Markdown for an agent: headings, paragraphs, lists, quotes, code,
-/// tables, and links as `[text](short url)`. Images are dropped. Pure, so tests reach it.
-enum ControlMarkdown {
-    static func render(title: String, nodes: [Reader.Node], page: URL?) -> String {
-        let blocks = (title.isEmpty ? [] : ["# " + title]) + self.blocks(nodes, page)
+/// tables, and links as `[text](short url)` (whole with `fullURLs`). Images are dropped.
+/// Page text is escaped where it would otherwise read as Markdown structure: a line that
+/// starts like a heading, list item or quote, a `|` in a table cell, a `]` in link text,
+/// and backticks in code, so a page can't forge structure an agent trusts. Pure, so tests reach it.
+struct ControlMarkdown {
+    let page: URL?
+    let fullURLs: Bool
+
+    static func render(title: String, nodes: [Reader.Node], page: URL?, fullURLs: Bool = false) -> String {
+        let blocks = (title.isEmpty ? [] : ["# " + title]) + ControlMarkdown(page: page, fullURLs: fullURLs).blocks(nodes)
         return blocks.joined(separator: "\n\n")
+    }
+
+    /// Code between fences one backtick longer than any run of backticks inside it.
+    static func fence(_ code: String, inline: Bool) -> String {
+        var longest = 0, run = 0
+        for c in code { run = c == "`" ? run + 1 : 0; longest = max(longest, run) }
+        let ticks = String(repeating: "`", count: inline ? longest + 1 : max(3, longest + 1))
+        if !inline { return ticks + "\n" + code + "\n" + ticks }
+        let pad = code.hasPrefix("`") || code.hasSuffix("`") ? " " : ""
+        return ticks + pad + code + pad + ticks
+    }
+
+    /// A backslash before what would start a heading, list item, quote, numbered item or fence.
+    static func escapeLines(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+            let indent = line.prefix { $0 == " " }, body = line.dropFirst(indent.count)
+            if let first = body.first, "#->+".contains(first) || body.hasPrefix("```") || body.hasPrefix("~~~") {
+                return indent + "\\" + body
+            }
+            let digits = body.prefix { $0.isASCII && $0.isNumber }
+            if !digits.isEmpty, let mark = body.dropFirst(digits.count).first, mark == "." || mark == ")" {
+                return indent + digits + "\\" + body.dropFirst(digits.count)
+            }
+            return String(line)
+        }.joined(separator: "\n")
     }
 
     private static let blockTags: Set<String> = [
@@ -21,87 +52,93 @@ enum ControlMarkdown {
         nodes.contains { blockTags.contains(tag($0)) || hasBlock($0.c ?? []) }
     }
 
-    private static func blocks(_ nodes: [Reader.Node], _ page: URL?) -> [String] {
+    private func blocks(_ nodes: [Reader.Node]) -> [String] {
         var out: [String] = [], pending = ""
         func add(_ text: String) {
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { out.append(text) }
+            if !text.isEmpty { out.append(Self.escapeLines(text)) }
         }
         func flush() { add(pending); pending = "" }
         for node in nodes {
             let kids = node.c ?? []
-            switch tag(node) {
+            switch Self.tag(node) {
             case let h where h.count == 2 && h.hasPrefix("h") && h.last!.isNumber:
                 flush()
-                let text = inline(kids, page).trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = inline(kids).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !text.isEmpty { out.append(String(repeating: "#", count: Int(String(h.last!)) ?? 2) + " " + text) }
-            case "p", "figcaption", "caption", "dt", "dd": flush(); add(inline(kids, page))
-            case "ul", "ol": flush(); add(list(node, page, depth: 0).joined(separator: "\n"))
+            case "p", "figcaption", "caption", "dt", "dd": flush(); add(inline(kids))
+            case "ul", "ol": flush(); out += [list(node, depth: 0).joined(separator: "\n")].filter { !$0.isEmpty }
             case "blockquote":
                 flush()
-                add(blocks(kids, page).joined(separator: "\n\n").split(separator: "\n", omittingEmptySubsequences: false)
-                    .map { "> " + $0 }.joined(separator: "\n"))
-            case "pre": flush(); out.append("```\n" + plain(kids).trimmingCharacters(in: .newlines) + "\n```")
+                let quoted = blocks(kids).joined(separator: "\n\n")
+                if !quoted.isEmpty {
+                    out.append(quoted.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n"))
+                }
+            case "pre": flush(); out.append(Self.fence(plain(kids).trimmingCharacters(in: .newlines), inline: false))
             case "hr": flush(); out.append("---")
-            case "table": flush(); add(table(kids, page))
+            case "table": flush(); out += [table(kids)].filter { !$0.isEmpty }
             default:
-                if node.x == nil, hasBlock(kids) { flush(); out += blocks(kids, page) } else { pending += inline([node], page) }
+                if node.x == nil, Self.hasBlock(kids) { flush(); out += blocks(kids) } else { pending += inline([node]) }
             }
         }
         flush()
         return out
     }
 
-    private static func inline(_ nodes: [Reader.Node], _ page: URL?) -> String {
+    private func inline(_ nodes: [Reader.Node]) -> String {
         var out = ""
         for node in nodes {
             if let text = node.x { out += text.replacing(/\s+/, with: " "); continue }
             let kids = node.c ?? []
-            let text = inline(kids, page).trimmingCharacters(in: .whitespaces)
-            switch tag(node) {
+            let tag = Self.tag(node)
+            let text = (tag == "code" ? plain(kids).replacing(/\s+/, with: " ") : inline(kids))
+                .trimmingCharacters(in: .whitespaces)
+            switch tag {
             case "a":
-                if let href = link(node.a?["href"], page), !text.isEmpty {
-                    out += "[\(text)](\(ControlSnapshot.shortURL(href, page: page)))"
+                if let href = link(node.a?["href"]), !text.isEmpty {
+                    let label = text.replacingOccurrences(of: "]", with: "\\]")
+                    out += "[\(label)](\(fullURLs ? href : ControlSnapshot.shortURL(href, page: page)))"
                 } else { out += text }
             case "em", "i": out += text.isEmpty ? "" : "*\(text)*"
             case "strong", "b": out += text.isEmpty ? "" : "**\(text)**"
-            case "code": out += text.isEmpty ? "" : "`\(text)`"
+            case "code": out += text.isEmpty ? "" : Self.fence(text, inline: true)
             case "br": out += "\n"
             case "img": break
-            case let t where blockTags.contains(t) || t == "li": out += " " + text + " "
-            default: out += inline(kids, page)
+            case let t where Self.blockTags.contains(t) || t == "li": out += " " + text + " "
+            default: out += inline(kids)
             }
         }
         return out
     }
 
     /// Code keeps its own spacing.
-    private static func plain(_ nodes: [Reader.Node]) -> String {
-        nodes.map { $0.x ?? (tag($0) == "br" ? "\n" : plain($0.c ?? [])) }.joined()
+    private func plain(_ nodes: [Reader.Node]) -> String {
+        nodes.map { $0.x ?? (Self.tag($0) == "br" ? "\n" : plain($0.c ?? [])) }.joined()
     }
 
-    private static func list(_ node: Reader.Node, _ page: URL?, depth: Int) -> [String] {
+    private func list(_ node: Reader.Node, depth: Int) -> [String] {
         var lines: [String] = [], number = 1
-        let ordered = tag(node) == "ol", indent = String(repeating: "  ", count: depth)
-        for item in node.c ?? [] where tag(item) == "li" {
+        let ordered = Self.tag(node) == "ol", indent = String(repeating: "  ", count: depth)
+        for item in node.c ?? [] where Self.tag(item) == "li" {
             let kids = item.c ?? []
-            let nested = kids.filter { ["ul", "ol"].contains(tag($0)) }
-            let text = inline(kids.filter { !["ul", "ol"].contains(tag($0)) }, page)
+            let nested = kids.filter { ["ul", "ol"].contains(Self.tag($0)) }
+            let text = inline(kids.filter { !["ul", "ol"].contains(Self.tag($0)) })
                 .replacing(/\s+/, with: " ").trimmingCharacters(in: .whitespaces)
-            lines.append(indent + (ordered ? "\(number). " : "- ") + text)
+            lines.append(indent + (ordered ? "\(number). " : "- ") + Self.escapeLines(text))
             number += 1
-            for sub in nested { lines += list(sub, page, depth: depth + 1) }
+            for sub in nested { lines += list(sub, depth: depth + 1) }
         }
         return lines
     }
 
-    private static func table(_ nodes: [Reader.Node], _ page: URL?) -> String {
+    private func table(_ nodes: [Reader.Node]) -> String {
         func rows(_ nodes: [Reader.Node]) -> [Reader.Node] {
-            nodes.flatMap { tag($0) == "tr" ? [$0] : ["thead", "tbody", "tfoot"].contains(tag($0)) ? rows($0.c ?? []) : [] }
+            nodes.flatMap { Self.tag($0) == "tr" ? [$0] : ["thead", "tbody", "tfoot"].contains(Self.tag($0)) ? rows($0.c ?? []) : [] }
         }
         let lines = rows(nodes).map { row in
-            "| " + (row.c ?? []).filter { ["td", "th"].contains(tag($0)) }
-                .map { inline($0.c ?? [], page).replacing(/\s+/, with: " ").trimmingCharacters(in: .whitespaces) }
+            "| " + (row.c ?? []).filter { ["td", "th"].contains(Self.tag($0)) }
+                .map { inline($0.c ?? []).replacing(/\s+/, with: " ").trimmingCharacters(in: .whitespaces)
+                    .replacingOccurrences(of: "|", with: "\\|") }
                 .joined(separator: " | ") + " |"
         }
         guard let first = lines.first else { return "" }
@@ -110,10 +147,10 @@ enum ControlMarkdown {
     }
 
     /// Only web and mail links, made absolute against the page.
-    private static func link(_ raw: String?, _ page: URL?) -> String? {
+    private func link(_ raw: String?) -> String? {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
               let url = URL(string: raw, relativeTo: page)?.absoluteURL,
               ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") else { return nil }
-        return url.absoluteString
+        return ControlSnapshot.safeURL(url.absoluteString)
     }
 }

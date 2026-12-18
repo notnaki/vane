@@ -21,11 +21,20 @@ import VaneTools
     typealias Method = ControlMethods.Method
 
     /// Every action reports what it changed (`acting`); navigation always waits for the load.
+    /// A command that can't find its element, or times out, answers with the page as it is.
     static let methods: [Method] = commands.map { method in
-        guard method.touch == .acts, method.name != "browse.eval" else { return method }
+        let acts = method.touch == .acts && method.name != "browse.eval"
         let navigates = ["browse.open", "browse.back", "browse.forward", "browse.reload"].contains(method.name)
-        return Method(name: method.name, summary: method.summary, .acts) { r in
-            try await acting(r, navigates: navigates) { try await method.run(r) }
+        return Method(name: method.name, summary: method.summary, method.touch) { r in
+            do {
+                guard acts else { return try await method.run(r) }
+                return try await acting(r, method.name, navigates: navigates) { try await method.run(r) }
+            } catch var error as ControlError where ControlError.showsPage.contains(error.code) && error.snapshot == nil {
+                if let (tab, _) = try? target(r), waiting(tab) == nil, let page = await capture(tab, r) {
+                    error.snapshot = page.heading + "\n" + page.tree
+                }
+                throw error
+            }
         }
     }
 
@@ -34,7 +43,7 @@ import VaneTools
         Method(name: "browse.open", summary: "url", .acts) { r in
             let (tab, _) = try target(r)
             tab.navigate(to: try ControlMethods.webURL(r.require("url")))
-            return ControlMethods.label(tab: tab)
+            return nil
         },
         Method(name: "browse.back", summary: "", .acts) { r in _ = try web(r).goBack(); return nil },
         Method(name: "browse.forward", summary: "", .acts) { r in _ = try web(r).goForward(); return nil },
@@ -59,13 +68,16 @@ import VaneTools
             }
             return try await js(web, "return document.body ? document.body.innerText : ''")
         },
-        Method(name: "browse.read", summary: "main content as Markdown (Reader's extraction, else main's text)", .reads) { r in
-            let (web, _) = try page(r)
+        Method(name: "browse.read", summary: "main content as Markdown (Reader's extraction, else main's text) [urls]", .reads) { r in
+            let (web, tab) = try page(r)
+            if let waiting = waiting(tab) { throw ControlError.refused(waiting) }
             let title = web.title ?? ""
-            if let article = await ReaderHooks.extract(web), Reader.isEnough(words: article.words) {
-                return ControlMarkdown.render(title: article.title.isEmpty ? title : article.title, nodes: article.nodes, page: web.url)
+            if let article = try await extract(web), Reader.isEnough(words: article.words) {
+                return ControlMarkdown.render(title: article.title.isEmpty ? title : article.title, nodes: article.nodes,
+                                              page: web.url, fullURLs: r.bool("urls"))
             }
-            let text = try await js(web, "return (document.querySelector('main, [role=main], article') || document.body)?.innerText || ''") as? String ?? ""
+            let text = try await js(web, "return (document.querySelector('main, [role=main], article') || document.body)?.innerText || ''",
+                                    timeout: 5) as? String ?? ""
             return (title.isEmpty ? "" : "# " + title + "\n\n") + text.trimmingCharacters(in: .whitespacesAndNewlines)
         },
         Method(name: "browse.get", summary: "what (attr|value|html|box), selector, [name]", .reads) { r in
@@ -107,9 +119,22 @@ import VaneTools
         // Actions
         Method(name: "browse.click", summary: "selector, [double] [right]", .acts) { r in
             let (web, tab) = try page(r)
-            let point = try await center(of: r.require("selector"), web, tab)
-            try await delivered(r.bool("right") ? "contextmenu" : "click", web) {
-                try click(web, at: point, count: r.bool("double") ? 2 : 1, right: r.bool("right"))
+            let selector = try resolve(r.require("selector"), tab), right = r.bool("right")
+            // A <select>'s native menu would wait for a person: focus it and say how to pick.
+            if !right, let options = try await js(web, """
+                const el = V.find(sel);
+                if (el.tagName !== 'SELECT') return null;
+                el.focus();
+                return [...el.options].slice(0, 20).map(o => o.label.trim() || o.value);
+                """, ["sel": selector]) as? [String] {
+                return "focused the <select> instead of opening its menu; pick with `vane browse select SEL VALUE…` (options: "
+                    + options.map(quoted).joined(separator: ", ") + ")"
+            }
+            let point = try await center(selector, web)
+            // The page still gets its contextmenu event; Vane's native menu doesn't open.
+            if right { (web as? LinkContextWebView)?.suppressMenusUntil = ProcessInfo.processInfo.systemUptime + 2 }
+            try await delivered(right ? "contextmenu" : "click", web) {
+                try click(web, at: point, count: r.bool("double") ? 2 : 1, right: right)
             }
             return nil
         },
@@ -183,29 +208,15 @@ import VaneTools
                 return {x: scrollX, y: scrollY};
                 """, ["sel": selector ?? NSNull(), "dx": r.number("dx", in: -1e6...1e6) ?? 0, "dy": r.number("dy", in: -1e6...1e6) ?? 0])
         },
-        Method(name: "browse.upload", summary: "selector, files [{name, base64}]", .acts) { r in
-            let (web, tab) = try page(r)
-            guard let files = r.params["files"] as? [[String: String]], !files.isEmpty else {
-                throw ControlError.bad("upload needs files")
-            }
-            return try await js(web, """
-                const el = V.find(sel);
-                if (el.type !== 'file') throw new Error('not a file input');
-                const dt = new DataTransfer();
-                for (const f of files) {
-                  const bytes = Uint8Array.from(atob(f.base64), c => c.charCodeAt(0));
-                  dt.items.add(new File([bytes], f.name));
-                }
-                el.files = dt.files;
-                el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true}));
-                return el.files.length;
-                """, ["sel": try resolve(r.require("selector"), tab), "files": files])
+        Method(name: "browse.upload", summary: "[selector], files [{name, fd}] passed open | cancel", .acts) { r in
+            try await upload(r)
         },
         Method(name: "browse.dialog", summary: "accept | dismiss, [text]", .acts) { r in
             let (tab, _) = try target(r)
             let accept = try r.require("action") == "accept"
             // A click that opens one returns before the sheet is up.
             for _ in 0..<20 {
+                try Task.checkCancellation()
                 if PageDialogSheets.answer(tabID: tab.id, accept: accept, text: r.string("text")) { return nil }
                 try await Task.sleep(for: .milliseconds(100))
             }
@@ -236,7 +247,7 @@ import VaneTools
     /// pages (Settings, passwords, extensions…) or an Easel.
     private static func target(_ r: ControlRequest) throws -> (Tab, TabStore) {
         let found: (Tab, TabStore)
-        if let name = r.string("tab") { found = try ControlMethods.tab(name) }
+        if let name = r.string("tab") { found = try ControlMethods.tab(name, bySite: true) }
         else {
             guard let store = ControlMethods.front(), let tab = store.active else {
                 throw ControlError("no_tab", "no active tab; pass --tab")
@@ -399,7 +410,9 @@ import VaneTools
             }
             return changed;
           };
-          return {snapshot, find, findAll: all, list, center, count, doc, secret, mutations};
+          // Once an action has settled: a page left watched would pay for every change it makes.
+          const unwatch = () => { observer?.disconnect(); observer = null; };
+          return {snapshot, find, findAll: all, list, center, count, doc, secret, mutations, unwatch};
         })();
         """
 
@@ -457,7 +470,8 @@ import VaneTools
     private static func pageError(_ error: Error) -> ControlError {
         let message = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
         if let range = message.range(of: "stale: ") { return ControlError("stale_ref", String(message[range.upperBound...])) }
-        return ControlError("page_error", message.replacingOccurrences(of: "Error: ", with: ""))
+        let text = message.replacingOccurrences(of: "Error: ", with: "")
+        return ControlError(text.hasPrefix("no element matches") ? "no_element" : "page_error", text)
     }
 
     /// `vane browse eval`: an expression's value, or a function body's `return`. Compiled by
@@ -541,7 +555,7 @@ import VaneTools
             if node["disabled"] as? Bool == true { line += " [disabled]" }
             if let value = node["value"] as? String, !value.isEmpty { line += " value=" + quoted(value) }
             if let key = node["key"] as? Int, let ref = numbers[key] { line += " [ref=e\(ref)]" }
-            if let url = node["url"] as? String, !url.isEmpty {
+            if let url = (node["url"] as? String).flatMap(ControlSnapshot.safeURL) {
                 line += " → " + (urls ? url : ControlSnapshot.shortURL(url, page: tab.existingWeb?.url))
             }
             return (node["depth"] as? Int ?? 0, node["key"] as? Int, node["at"] as? Int ?? 0, line)
@@ -559,23 +573,26 @@ import VaneTools
     /// A tab's interactive elements at one moment, as `snapshot -i` shows them.
     private struct Capture {
         let document: String
+        let url: String
         let heading: String
         let rows: [ControlChanges.Row]
         let tree: String
     }
 
-    /// The last look at each tab, for `dialog`: a page showing one runs no script to look with.
+    /// The last look at each tab, for an action taken while the page can't be read (a page
+    /// dialog runs no script until it is answered).
     // ponytail: one per tab ever driven, kept until quit, like `refs`.
     private static var captures: [UUID: Capture] = [:]
 
     /// Every interactive element, so a change anywhere on the page shows; `tree` is trimmed
-    /// to the viewport unless the request says `all`.
-    private static func capture(_ tab: Tab, _ r: ControlRequest) async -> Capture? {
+    /// to the viewport unless the request says `all`. `watch` starts counting DOM changes
+    /// for `settle`.
+    private static func capture(_ tab: Tab, _ r: ControlRequest, watch: Bool = false) async -> Capture? {
         guard let web = tab.existingWeb,
-              let result = try? await js(web, "V.mutations(); return V.snapshot(document.body || document.documentElement, true, 0)",
+              let result = try? await js(web, (watch ? "V.mutations(); " : "") + "return V.snapshot(document.body || document.documentElement, true, 0)",
                                          timeout: 2, appear: 0),
               let (document, nodes) = try? rows(result, tab: tab, urls: r.bool("urls")) else { return nil }
-        let capture = Capture(document: document, heading: heading(web),
+        let capture = Capture(document: document, url: web.url?.absoluteString ?? "", heading: heading(web),
                               rows: nodes.compactMap { node in node.key.map { ControlChanges.Row(key: $0, line: node.line) } },
                               tree: tree(nodes, trim: !r.bool("all")))
         captures[tab.id] = capture
@@ -584,49 +601,97 @@ import VaneTools
 
     /// Runs an action, waits for the page to settle and answers with what changed among its
     /// interactive elements, so an agent needs no `wait` and `snapshot` after every step.
-    /// `noSnapshot` answers as before, without waiting.
-    private static func acting(_ r: ControlRequest, navigates: Bool, _ action: () async throws -> Any?) async throws -> Any? {
+    /// A new page, a new url or a change too big to list prints the page instead; so does
+    /// `scroll`, whose point is what is now on screen. `noSnapshot` answers as before.
+    private static func acting(_ r: ControlRequest, _ method: String, navigates: Bool,
+                               _ action: () async throws -> Any?) async throws -> Any? {
         guard !r.bool("noSnapshot") else { return try await action() }
         let (tab, _) = try target(r)
-        let before = PageDialogSheets.showing(tabID: tab.id) ? captures[tab.id] : await capture(tab, r)
+        let downloads = Set(Downloads.manager(for: tab.profileID).items.map(\.id))
+        let before = waiting(tab) != nil ? captures[tab.id] : await capture(tab, r, watch: true)
+        // `capture` can't throw, so a Stop during it is noticed here, before the action.
+        try Task.checkCancellation()
         let value = try await action()
         guard let web = tab.existingWeb else { return value }
-        var out: [String: Any] = [:]
+        var out: [String: Any] = [:], text: String
         if let value, !(value is NSNull) { out["result"] = value }
         if let note = try await settle(web, tab, navigates: navigates) {
-            out["text"] = note
+            text = note
         } else if let after = await capture(tab, r) {
-            if let before, before.document == after.document {
-                let changes = ControlChanges.diff(before: before.rows, after: after.rows)
-                out["text"] = ControlChanges.text(changes)
-                out["changes"] = changes.map { ["change": $0.kind.rawValue, "line": $0.row.line] }
-            } else {
-                out["text"] = (before == nil && !navigates ? "" : "navigated to ") + after.heading + "\n" + after.tree
-                out["navigated"] = true
+            _ = try? await js(web, "V.unwatch()", timeout: 0.5, appear: 0)
+            let changes = before.map { ControlChanges.diff(before: $0.rows, after: after.rows) } ?? []
+            let navigated = navigates || (before != nil && before?.document != after.document)
+            if navigated || before == nil || method == "browse.scroll"
+                || ControlChanges.printsPage(changes, urlChanged: before?.url != after.url) {
+                text = (navigated ? "navigated to " : "") + after.heading + "\n" + after.tree
+                out["url"] = after.url
                 out["title"] = web.title ?? ""
-                out["url"] = web.url?.absoluteString ?? ""
+                if navigated { out["navigated"] = true }
+            } else {
+                text = ControlChanges.text(changes)
+                out["changes"] = changes.map { ["change": $0.kind.rawValue, "line": $0.row.line] }
             }
         } else {
-            out["text"] = "ok (the page didn't answer in time; `vane browse snapshot -i` looks again)"
+            text = "ok (the page didn't answer in time; `vane browse snapshot -i` looks again)"
         }
+        let notes = await notes(tab, web, downloads: downloads, selector: try? r.string("selector").map { try resolve($0, tab) })
+        out["text"] = ([text] + notes).joined(separator: "\n")
+        if !notes.isEmpty { out["notes"] = notes }
         return out
     }
 
-    /// `vane open`: the new tab's id and, once it has loaded, its interactive snapshot.
-    static func opened(_ tab: Tab, _ r: ControlRequest) async throws -> Any {
+    /// What else an action set off: a file chooser the agent must answer, a download, a
+    /// picker that was refused.
+    private static func notes(_ tab: Tab, _ web: WKWebView, downloads: Set<UUID>, selector: [String: Any]?) async -> [String] {
+        var notes = AgentControlActivity.shared.takeNotes(tab.id)
+        if let held = AgentControlActivity.shared.choosers[tab.id] {
+            // The input clicked, else the focused one, else the page's only one.
+            let input = (try? await js(web, """
+                const inputs = document.querySelectorAll('input[type=file]');
+                const el = [sel && V.findAll(sel)[0], document.activeElement, inputs.length === 1 && inputs[0]]
+                  .find(e => e && e.tagName === 'INPUT' && e.type === 'file');
+                return el ? V.list([el]) : null;
+                """, ["sel": selector ?? NSNull()], timeout: 1, appear: 0)).flatMap { try? lines($0, tab: tab, urls: false) }
+            notes.append("file chooser opened for \(input.map { String($0.dropFirst(2)) } ?? "the page's file input")"
+                + " (multiple: \(held.multiple ? "yes" : "no")): answer with `vane browse upload FILE…` or `vane browse upload --cancel`")
+        }
+        for item in Downloads.manager(for: tab.profileID).items where !downloads.contains(item.id) {
+            notes.append(item.status == .done ? "downloaded \(item.name)" : "download started: \(item.name)")
+        }
+        return notes
+    }
+
+    /// `vane open`: the tab's id and, once it has loaded, its interactive snapshot. Always
+    /// the same shape: `tab` and `text`, with `title` and `url` once the page answered.
+    static func opened(_ tab: Tab, _ r: ControlRequest, loading: Bool = true) async throws -> Any {
+        try Task.checkCancellation()
         let id = ControlMethods.label(tab: tab)
-        guard !r.bool("noSnapshot"), let web = tab.existingWeb else { return id }
-        if let note = try await settle(web, tab, navigates: true) { return ["tab": id, "text": id + "\n" + note] }
-        guard let after = await capture(tab, r) else { return id }
+        guard !r.bool("noSnapshot"), let web = tab.existingWeb else { return ["tab": id, "text": id] }
+        if let note = try await settle(web, tab, navigates: loading) { return ["tab": id, "text": id + "\n" + note] }
+        guard let after = await capture(tab, r) else { return ["tab": id, "text": id] }
         return ["tab": id, "text": id + "\n" + after.heading + "\n" + after.tree,
                 "title": web.title ?? "", "url": web.url?.absoluteString ?? ""]
     }
 
+    /// Something only the user can answer, which holds the page or its load until they do.
+    static func waiting(_ tab: Tab) -> String? {
+        if PageDialogSheets.showing(tabID: tab.id) {
+            return "a page dialog is showing; answer it with `vane browse dialog accept|dismiss [TEXT]`"
+        }
+        if let question = SitePermissions.waiting(tabID: tab.id) { return "waiting on you: \(question)" }
+        guard let window = tab.existingWeb?.window else { return nil }
+        if CertificateTrust.memories.object(forKey: tab)?.prompt != nil {
+            return "waiting on you: a sign-in or certificate question in the window"
+        }
+        if DevicesHooks.prompt(window) != nil { return "waiting on you: a device or file access question" }
+        if window.attachedSheet != nil { return "waiting on you: a sheet in the window" }
+        return nil
+    }
+
     /// Waits for what an action set off: a navigation's load (up to 10 s), else a quiet
-    /// page (no DOM changes for 150 ms, at most 1.5 s). A page dialog ends the wait with a
-    /// note, since the page runs no script until it is answered. Stop cancels it.
+    /// page (no DOM changes for 150 ms, at most 1.5 s). Something only the user can answer
+    /// (`waiting`) ends the wait with a note. Stop cancels it.
     private static func settle(_ web: WKWebView, _ tab: Tab, navigates: Bool) async throws -> String? {
-        let dialog = "a page dialog is showing; answer it with `vane browse dialog accept|dismiss [TEXT]`"
         let start = Date.now
         if navigates {
             // The load begins a moment after it is asked for.
@@ -635,20 +700,109 @@ import VaneTools
         } else {
             var last: Int?, quiet = Date.now
             while !web.isLoading, Date.now < start + 1.5 {
-                if PageDialogSheets.showing(tabID: tab.id) { return dialog }
+                if let note = waiting(tab) { return note }
                 let now = try? await js(web, "return V.mutations()", timeout: 0.5, appear: 0) as? Int
                 if now != last { last = now; quiet = .now } else if Date.now >= quiet + 0.15 { break }
                 try await Task.sleep(for: .milliseconds(30))
             }
         }
         while Date.now < start + 10 {
-            if PageDialogSheets.showing(tabID: tab.id) { return dialog }
+            if let note = waiting(tab) { return note }
             if !web.isLoading, (try? await js(web, "return document.readyState", timeout: 0.5, appear: 0)) as? String == "complete" {
                 return nil
             }
             try await Task.sleep(for: .milliseconds(50))
         }
         return nil
+    }
+
+    /// Reader's extraction, given up after 5 s (it has no timeout of its own) or at Stop.
+    private static func extract(_ web: WKWebView) async throws -> Reader.Extraction? {
+        /// The extraction is plain data, handed over once.
+        struct Handed: @unchecked Sendable { let value: Reader.Extraction? }
+        let race = Race<Handed>()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                race.start(continuation)
+                Task { @MainActor in race.finish(.success(Handed(value: await ReaderHooks.extract(web)))) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { race.finish(.success(Handed(value: nil))) }
+            }
+        } onCancel: { race.finish(.failure(CancellationError())) }.value
+    }
+
+    /// The first of several answers wins; the rest are dropped.
+    private final class Race<T: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<T, Error>?
+        private var early: Result<T, Error>?
+        private var done = false
+
+        func start(_ continuation: CheckedContinuation<T, Error>) {
+            lock.lock()
+            if let early { lock.unlock(); continuation.resume(with: early); return }
+            self.continuation = continuation
+            lock.unlock()
+        }
+
+        func finish(_ result: Result<T, Error>) {
+            lock.lock()
+            guard !done else { lock.unlock(); return }
+            done = true
+            let waiting = continuation
+            continuation = nil
+            if waiting == nil { early = result }
+            lock.unlock()
+            waiting?.resume(with: result)
+        }
+    }
+
+    // MARK: Uploads
+
+    /// `upload FILE…` answers the chooser the page has open; `upload --cancel` cancels it;
+    /// `upload SEL FILE…` opens a file input's chooser and answers it. The files are the
+    /// client's, passed open and copied (`ControlUploads`), so WebKit streams them from disk.
+    /// Only when the page won't open a chooser do small files go in through script.
+    private static func upload(_ r: ControlRequest) async throws -> Any? {
+        let (web, tab) = try page(r)
+        let activity = AgentControlActivity.shared
+        if r.bool("cancel") {
+            guard activity.answerChooser(tab.id, with: nil) else { throw ControlError.refused("no file chooser is open in this tab") }
+            return "cancelled the file chooser"
+        }
+        guard let selector = try r.string("selector").map({ try resolve($0, tab) }) else {
+            guard let held = activity.choosers[tab.id] else {
+                throw ControlError.refused("no file chooser is open in this tab; click the file input, or pass its selector")
+            }
+            let urls = try await ControlUploads.receive(r, for: tab.id)
+            guard held.multiple || urls.count == 1 else { throw ControlError.refused("that chooser takes one file") }
+            guard activity.answerChooser(tab.id, with: urls) else { throw ControlError.refused("the file chooser closed") }
+            return "chose " + urls.map(\.lastPathComponent).joined(separator: ", ")
+        }
+        let multiple = try await js(web, """
+            const el = V.find(sel);
+            if (el.tagName !== 'INPUT' || el.type !== 'file') throw new Error('not a file input');
+            return el.multiple;
+            """, ["sel": selector]) as? Bool ?? false
+        let urls = try await ControlUploads.receive(r, for: tab.id)
+        guard multiple || urls.count == 1 else { throw ControlError.refused("that input takes one file") }
+        _ = activity.answerChooser(tab.id, with: nil)
+        // Script runs as a user gesture, so the page opens its chooser, which is held for the agent.
+        _ = try await js(web, "V.find(sel).click()", ["sel": selector])
+        for _ in 0..<40 where activity.choosers[tab.id] == nil { try await Task.sleep(for: .milliseconds(50)) }
+        if activity.answerChooser(tab.id, with: urls) { return "chose " + urls.map(\.lastPathComponent).joined(separator: ", ") }
+        let sizes = urls.map { ((try? FileManager.default.attributesOfItem(atPath: $0.path)[.size]) as? Int) ?? .max }
+        guard sizes.allSatisfy({ $0 < 5_000_000 }) else {
+            throw ControlError.refused("the page didn't open a file chooser, and files over 5 MB go only through one")
+        }
+        let files = try urls.map { ["name": $0.lastPathComponent, "base64": try Data(contentsOf: $0).base64EncodedString()] }
+        return try await js(web, """
+            const el = V.find(sel);
+            const dt = new DataTransfer();
+            for (const f of files) dt.items.add(new File([Uint8Array.from(atob(f.base64), c => c.charCodeAt(0))], f.name));
+            el.files = dt.files;
+            el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true}));
+            return 'chose ' + [...el.files].map(f => f.name).join(', ');
+            """, ["sel": selector, "files": files])
     }
 
     // MARK: Waiting

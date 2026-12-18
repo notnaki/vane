@@ -218,7 +218,7 @@ def main():
                     command.append("--public-media")
                 if options.crash_recovery:
                     command.append("--crash-recovery")
-                browser_code = run_fixture(command, environment, app, 620 if options.lifecycle or options.public_media else 75)
+                browser_code = run_fixture(command, environment, app, 620 if options.lifecycle or options.public_media else 120 if options.control else 75)
             except subprocess.TimeoutExpired:
                 print("FAIL: browser smoke process exceeded its deadline", file=sys.stderr)
                 browser_code = 1

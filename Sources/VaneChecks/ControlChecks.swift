@@ -13,7 +13,7 @@ import VaneControl
               let entries = try? FileManager.default.contentsOfDirectory(atPath: directory), entries.isEmpty else {
             fail("controlcheck requires VANE_DATA_DIR pointing to an existing empty directory", code: 2)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { fail("controlcheck exceeded its deadline", code: 1) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 110) { fail("controlcheck exceeded its deadline", code: 1) }
         Task {
             do {
                 let count = try await check(directory)
@@ -33,6 +33,8 @@ import VaneControl
     }
 
     private struct Failure: Error, CustomStringConvertible { let description: String }
+    /// Menus that began tracking, from a notification handled on the main queue.
+    private final class Seen: @unchecked Sendable { var menus: [NSMenu] = []; var ended = 0 }
 
     private static var assertions = 0
     private static func require(_ condition: Bool, _ label: String) throws {
@@ -49,12 +51,14 @@ import VaneControl
         <p id=out>waiting</p>
         <select id=s><option value=a>Apple<option value=b>Banana</select>
         <input type=checkbox id=c aria-label=Agree> <input type=file id=f>
+        <button id=menu oncontextmenu="out.textContent = 'context ' + event.isTrusted">Menu</button>
         <button id=ask onclick="out.textContent = confirm('Sure?') ? 'yes' : 'no'">Ask</button>
         <button id=more onclick="setTimeout(() => extra.hidden = false, 50)">More</button>
         <button id=extra hidden>Revealed</button> <a href=/next>Next page</a>
         <script>
           q.addEventListener('input', e => q.dataset.trusted = e.isTrusted);
           q.addEventListener('keydown', e => { if (e.key === 'Enter') out.textContent = 'enter ' + e.isTrusted; });
+          f.addEventListener('cancel', () => out.textContent = 'chooser cancelled');
         </script>
         """
 
@@ -86,7 +90,7 @@ import VaneControl
         guard FileManager.default.isExecutableFile(atPath: client.path) else {
             throw Failure(description: "no client at \(client.path)")
         }
-        func vane(_ arguments: String...) async throws -> (code: Int32, out: String) {
+        func vane(_ arguments: String...) async throws -> (code: Int32, out: String, err: String) {
             try await run(client, ["--data-dir", directory] + arguments, in: directory)
         }
 
@@ -134,8 +138,14 @@ import VaneControl
         try require(revealed.code == 0 && revealed.out.hasPrefix("changes:")
                     && revealed.out.contains("+ - button \"Revealed\" [ref=e"),
                     "a click that reveals an element prints a + line for it (\(revealed.out))")
-        let quiet = try await vane("browse", "scroll", "--by", "0,10")
+        let quiet = try await vane("browse", "hover", "#go")
         try require(quiet.out == "ok (no changes)", "an action that changes nothing says so (\(quiet.out))")
+        let scrolled = try await vane("browse", "scroll", "--by", "0,10")
+        try require(scrolled.out.hasPrefix("{\"x\":0,\"y\":") && scrolled.out.contains("Control Fixture — \(base)/form")
+                    && scrolled.out.contains("button \"Go\""), "scroll prints its position and what is now on screen (\(scrolled.out.prefix(120)))")
+        let select = try await vane("browse", "click", "#s")
+        try require(select.code == 0 && select.out.contains("focused the <select>") && select.out.contains("\"Banana\""),
+                    "a click on a <select> focuses it instead of opening its native menu (\(select.out.prefix(120)))")
         let fast = try await vane("browse", "scroll", "--by", "0,-10", "--no-snapshot")
         try require(fast.code == 0 && !fast.out.contains("changes"), "--no-snapshot answers without a diff (\(fast.out))")
         let next = try await vane("browse", "click", "text=Next page")
@@ -174,14 +184,62 @@ import VaneControl
         try require(try await vane("browse", "eval", "document.querySelector('#c').checked").out == "false", "vane browse uncheck")
         let upload = directory + "/upload.txt"
         try Data("fixture".utf8).write(to: URL(fileURLWithPath: upload))
-        _ = try await vane("browse", "upload", "#f", upload)
-        try require(try await vane("browse", "eval", "document.querySelector('#f').files[0].name").out == "upload.txt",
-                    "vane browse upload hands the page the file")
+        let uploaded = try await vane("browse", "upload", "#f", upload)
+        let uploadedName = try await vane("browse", "eval", "document.querySelector('#f').files[0].name").out
+        try require(uploaded.out.hasPrefix("chose upload.txt") && uploadedName == "upload.txt",
+                    "vane browse upload SEL FILE opens the input's chooser and answers it (\(uploaded.out.prefix(80)))")
+        let big = directory + "/big.bin"
+        try Data(repeating: 0x5A, count: 8 << 20).write(to: URL(fileURLWithPath: big))
+        let chooser = try await vane("browse", "click", "#f")
+        try require(chooser.out.contains("file chooser opened for button") && chooser.out.contains("(multiple: no)")
+                    && !NSApp.windows.contains { $0.attachedSheet is NSOpenPanel },
+                    "a chooser the agent opens is held for it, with no open panel (\(chooser.out.suffix(160)))")
+        let answered8 = try await vane("browse", "upload", big)
+        let size = try await vane("browse", "eval", "[...document.querySelector('#f').files].map(f => f.name + ':' + f.size).join()").out
+        try require(answered8.code == 0 && size == "big.bin:\(8 << 20)",
+                    "vane browse upload FILE answers the open chooser with an 8 MB file passed open (\(size))")
+        _ = try await vane("browse", "click", "#f")
+        let cancelled = try await vane("browse", "upload", "--cancel")
+        let none = try await vane("browse", "upload", "--cancel")
+        try require(cancelled.code == 0 && cancelled.out.hasPrefix("cancelled the file chooser") && none.code == 1,
+                    "vane browse upload --cancel cancels the open chooser, and only once (\(cancelled.out.prefix(80)))")
+        let seen = Seen()
+        let watcher = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) {
+            if let menu = $0.object as? NSMenu { seen.menus.append(menu) }
+        }
+        let closer = NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { _ in
+            seen.ended += 1
+        }
+        let right = try await vane("browse", "click", "--right", "#menu")
+        try await Task.sleep(for: .milliseconds(300))
+        NotificationCenter.default.removeObserver(watcher)
+        NotificationCenter.default.removeObserver(closer)
+        // A menu still tracking would be one a person has to close; close it so the check ends.
+        let menus = seen.menus, closedByItself = seen.ended >= menus.count
+        menus.forEach { $0.cancelTrackingWithoutAnimation() }
+        let context = try await vane("browse", "text", "#out").out
+        try require(right.code == 0 && context == "context true" && closedByItself && menus.allSatisfy { $0.items.isEmpty },
+                    "click --right reaches the page as a trusted contextmenu and opens no native menu (\(context), \(menus.count) menus)")
         _ = try await vane("browse", "click", "#ask")
         let answered = try await vane("browse", "dialog", "accept")
         let afterDialog = try await vane("browse", "text", "#out").out
         try require(answered.code == 0 && afterDialog == "yes",
                     "vane browse dialog accepts a confirm()")
+        let chained = try await vane("batch", "browse get attr \"text=Next page\" href => link", "browse fill #q \"$link\"")
+        let linked = try await vane("browse", "eval", "document.querySelector('#q').value").out
+        try require(chained.code == 0 && linked == "/next", "batch passes a step's result on with => name and $name (\(linked))")
+        let byHost = try await vane("browse", "title", "--tab", "127.0.0.1")
+        let noHost = try await vane("browse", "title", "--tab", "no-such-site.example")
+        try require(byHost.out == "Control Fixture" && noHost.code == 1 && noHost.err.contains("no tab no-such-site.example")
+                    && noHost.err.contains("127.0.0.1"), "--tab finds a tab by its site, and names tabs when none has it (\(noHost.err.prefix(160)))")
+        let tabsNow = store.tabs.count
+        let reused = try await vane("open", base + "/form")
+        try require(reused.out.hasPrefix(tabID + "\n") && store.tabs.count == tabsNow,
+                    "vane open reuses the tab already showing that url (\(reused.out.prefix(40)))")
+        let failing = try await vane("batch", "browse title", "browse click #missing")
+        try require(failing.code == 1 && failing.err.contains("batch step 2 failed: no_element")
+                    && failing.err.contains("the page now:") && failing.err.contains("button \"Go\" [ref=e"),
+                    "a failing step names its number and prints the page's snapshot (\(failing.err.prefix(200)))")
         let pdf = directory + "/page.pdf"
         _ = try await vane("browse", "pdf", "-o", pdf)
         try require(((try? Data(contentsOf: URL(fileURLWithPath: pdf))) ?? Data()).starts(with: Array("%PDF".utf8)),
@@ -278,23 +336,29 @@ import VaneControl
         return "@" + row[range].dropFirst(5).dropLast()
     }
 
-    private static func run(_ executable: URL, _ arguments: [String], in directory: String) async throws -> (code: Int32, out: String) {
+    private static func run(_ executable: URL, _ arguments: [String], in directory: String) async throws -> (code: Int32, out: String, err: String) {
         let output = URL(fileURLWithPath: directory).appendingPathComponent("client-\(UUID().uuidString).out")
+        let errors = output.appendingPathExtension("err")
         FileManager.default.createFile(atPath: output.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: output)
+        FileManager.default.createFile(atPath: errors.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: output), errorHandle = try FileHandle(forWritingTo: errors)
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
         process.standardOutput = handle
+        process.standardError = errorHandle
         let code: Int32 = try await withCheckedThrowingContinuation { continuation in
             process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
             do { try process.run() } catch { continuation.resume(throwing: error) }
         }
         try handle.close()
+        try errorHandle.close()
         let text = (try? String(contentsOf: output, encoding: .utf8)) ?? ""
+        let error = (try? String(contentsOf: errors, encoding: .utf8)) ?? ""
         try? FileManager.default.removeItem(at: output)
+        try? FileManager.default.removeItem(at: errors)
         print("  $ vane \(arguments.dropFirst(2).joined(separator: " ")) → \(code)")
-        return (code, text.trimmingCharacters(in: .whitespacesAndNewlines))
+        return (code, text.trimmingCharacters(in: .whitespacesAndNewlines), error.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// `article` for /article and `html` for every other path, over plain HTTP on loopback.

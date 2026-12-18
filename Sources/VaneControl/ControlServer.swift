@@ -25,6 +25,7 @@ import vane
     package static func install() {
         ControlHooks.setAgentControl = setAllowed
         AgentControlActivity.shared.stop = stop
+        ControlUploads.removeLeftovers()
     }
 
     /// The Settings switch.
@@ -44,7 +45,7 @@ import vane
         }
         guard listener == nil else { return }
         do {
-            listener = try ControlListener(path: socketURL.path) { line in await handle(line) }
+            listener = try ControlListener(path: socketURL.path) { line, files in await handle(line, files: files) }
         } catch {
             NSLog("Vane control: could not listen at %@: %@", socketURL.path, String(describing: error))
         }
@@ -59,11 +60,13 @@ import vane
         AgentControlActivity.shared.end(stopped: ControlMethods.front())
     }
 
-    static func handle(_ line: Data) async -> Data {
-        let request: ControlRequest
+    static func handle(_ line: Data, files: [Int32] = []) async -> Data {
+        defer { files.forEach { close($0) } }
+        var request: ControlRequest
         do { request = try ControlRequest.parse(line) } catch {
             return ControlReply.line(id: 0, error: error as? ControlError ?? .bad("unreadable request"))
         }
+        request.descriptors = files
         // A line read just before Stop is not run after it.
         guard listener != nil, !Task.isCancelled else {
             return ControlReply.line(id: request.id, error: .refused("agent control was stopped"))
@@ -72,7 +75,13 @@ import vane
             return ControlReply.line(id: request.id, error: ControlError("unknown_method",
                 "no method \(request.method); `vane methods` lists them"))
         }
-        showPill(method.touch(request), for: request)
+        let touch = method.touch(request)
+        showPill(touch, for: request)
+        let activity = AgentControlActivity.shared
+        activity.requests += 1
+        // The hold runs from the end of the agent's last request: a long one doesn't use it up.
+        defer { activity.requests -= 1; if listener != nil { showPill(touch, for: request) } }
+        ControlUploads.sweep()
         do {
             let result = try await method.run(request)
             return ControlReply.line(id: request.id, result: result)
@@ -87,11 +96,17 @@ import vane
 
     /// The pill over the page (`AgentControlPill`) for every request that touches a page or
     /// a tab: "controlling" for one that acts, a quieter "reading" for one that only looks.
-    /// In the window that owns the tab the request names, else the front one.
+    /// In the window that owns the tab the request names when a person can see it there,
+    /// else the front one: that store may be parked behind another profile, or its window
+    /// minimised or on another Space.
     private static func showPill(_ touch: ControlMethods.Touch, for request: ControlRequest) {
         guard touch != .nothing else { return }
-        let store = request.string("tab").flatMap { try? ControlMethods.tab($0).1 } ?? ControlMethods.front()
-        AgentControlActivity.shared.touch(acting: touch == .acts, in: store)
+        let named = request.string("tab").flatMap { try? ControlMethods.tab($0, bySite: request.method.hasPrefix("browse.")) }
+        let seen = named.map(\.1).flatMap { store in
+            store.window.map { !store.isParked && $0.isVisible && !$0.isMiniaturized && $0.isOnActiveSpace } == true ? store : nil
+        }
+        let tab = named?.0.id ?? (request.method.hasPrefix("browse.") ? ControlMethods.front()?.active?.id : nil)
+        AgentControlActivity.shared.touch(acting: touch == .acts, in: seen ?? ControlMethods.front(), tab: tab)
     }
 }
 
@@ -114,14 +129,14 @@ final class ControlListener: @unchecked Sendable {
     private let fd: Int32
     private var source: DispatchSourceRead?
     private var connections: [Int32: Connection] = [:]
-    private let handle: @Sendable (Data) async -> Data
+    private let handle: @Sendable (Data, [Int32]) async -> Data
     /// Connection descriptors still open, readable off the queue: `cancel` shuts them down
     /// first, so a reply blocked in `write` gives up at once instead of holding the queue
     /// (and the main thread waiting on it). Removed under the lock just before each close,
     /// so a number shut down here is never one the system has handed out again.
     private let open = OSAllocatedUnfairLock(initialState: Set<Int32>())
 
-    init(path: String, handle: @escaping @Sendable (Data) async -> Data) throws {
+    init(path: String, handle: @escaping @Sendable (Data, [Int32]) async -> Data) throws {
         self.path = path
         self.handle = handle
         chmod((path as NSString).deletingLastPathComponent, 0o700)
@@ -243,10 +258,10 @@ final class ControlListener: @unchecked Sendable {
         close(fd)
     }
 
-    fileprivate func respond(to line: Data, on connection: Connection, id: Int) -> Task<Void, Never> {
+    fileprivate func respond(to line: Data, files: [Int32], on connection: Connection, id: Int) -> Task<Void, Never> {
         let handle = handle
         return Task {
-            let reply = await handle(line)
+            let reply = await handle(line, files)
             self.queue.async { connection.finish(reply, id: id) }
         }
     }
@@ -258,6 +273,9 @@ final class ControlListener: @unchecked Sendable {
         private var source: DispatchSourceRead?
         private var timer: DispatchSourceTimer?
         private var buffer = Data()
+        /// Descriptors passed with the bytes from `at` on in `buffer`: they belong to the
+        /// line that byte is in, since a client sends each request's files with its first byte.
+        private var files: [(at: Int, fds: [Int32])] = []
         /// Requests still running, cancelled when the connection closes (and so by Stop).
         private var tasks: [Int: Task<Void, Never>] = [:]
         private var nextTask = 0
@@ -292,12 +310,29 @@ final class ControlListener: @unchecked Sendable {
 
         private func read() {
             var chunk = [UInt8](repeating: 0, count: 65_536)
-            let count = Darwin.read(fd, &chunk, chunk.count)
+            var control = [UInt8](repeating: 0, count: ControlFiles.controlSize)
+            var received: [Int32] = []
+            let count = chunk.withUnsafeMutableBytes { data in
+                control.withUnsafeMutableBytes { control in
+                    var vector = iovec(iov_base: data.baseAddress, iov_len: data.count)
+                    return withUnsafeMutablePointer(to: &vector) { vector in
+                        var message = msghdr(msg_name: nil, msg_namelen: 0, msg_iov: vector, msg_iovlen: 1,
+                                             msg_control: control.baseAddress, msg_controllen: socklen_t(control.count), msg_flags: 0)
+                        let count = recvmsg(fd, &message, 0)
+                        if count >= 0 {
+                            received = ControlFiles.descriptors(in: UnsafeRawBufferPointer(control), length: Int(message.msg_controllen))
+                        }
+                        return count
+                    }
+                }
+            }
             guard count > 0 else {
+                received.forEach { Darwin.close($0) }
                 if count == 0 || (errno != EAGAIN && errno != EINTR) { close() }
                 return
             }
             touch()
+            if !received.isEmpty { files.append((buffer.count, received)) }
             buffer.append(contentsOf: chunk[0..<count])
             while open {
                 let newline = buffer.firstIndex(of: 0x0A)
@@ -311,15 +346,19 @@ final class ControlListener: @unchecked Sendable {
                 guard let newline else { return }
                 let line = buffer[buffer.startIndex..<newline]
                 buffer = Data(buffer[buffer.index(after: newline)...])
-                guard !line.isEmpty else { continue }
-                guard tasks.count < ControlListener.maxInFlight else {
+                let used = line.count + 1
+                let mine = files.filter { $0.at < used }.flatMap(\.fds)
+                files = files.filter { $0.at >= used }.map { ($0.at - used, $0.fds) }
+                guard !line.isEmpty, tasks.count < ControlListener.maxInFlight, mine.count <= ControlFiles.limit else {
+                    mine.forEach { Darwin.close($0) }
+                    guard !line.isEmpty else { continue }
                     let id = (try? ControlRequest.parse(Data(line)))?.id ?? 0
                     write(ControlReply.line(id: id, error: ControlError("busy",
                         "\(ControlListener.maxInFlight) requests are already running on this connection")))
                     continue
                 }
                 nextTask += 1
-                tasks[nextTask] = owner?.respond(to: Data(line), on: self, id: nextTask)
+                tasks[nextTask] = owner?.respond(to: Data(line), files: mine, on: self, id: nextTask)
             }
         }
 
@@ -355,6 +394,8 @@ final class ControlListener: @unchecked Sendable {
             open = false
             tasks.values.forEach { $0.cancel() }
             tasks.removeAll()
+            files.flatMap(\.fds).forEach { Darwin.close($0) }
+            files.removeAll()
             source?.cancel()
             timer?.cancel()
             owner?.closed(self)
