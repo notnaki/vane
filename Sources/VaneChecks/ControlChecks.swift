@@ -106,6 +106,11 @@ import VaneControl
         try require(try await vane("browse", "press", "Enter").code == 0, "vane browse press")
         let entered = try await vane("browse", "text", "#out").out
         try require(entered == "enter true", "a pressed key reaches the page as a trusted event (\(entered))")
+        let tabsBefore = store.tabs.count
+        let closeKey = try await vane("browse", "press", "Meta+w")
+        let stillThere = try await vane("browse", "title")
+        try require(closeKey.code == 0 && store.tabs.count == tabsBefore && stillThere.out == "Control Fixture",
+                    "vane browse press Meta+w leaves the tab open and Vane running")
         let textClick = try await vane("browse", "click", "text=Go")
         try require(textClick.code == 0, "text= selectors find the button")
         let world = try await vane("browse", "eval", "typeof window.__vaneControl")
@@ -158,7 +163,8 @@ import VaneControl
         let duplicate = try await vane("run", "Duplicate Tab")
         try require(duplicate.code == 0 && store.tabs.count == before + 1, "vane run runs a command-bar action")
         let refused = try await vane("run", "Clear Site Data…")
-        try require(refused.code == 1, "command-bar rows that delete data are not offered")
+        let copy = try await vane("run", "Copy URL")
+        try require(refused.code == 1 && copy.code == 1, "command-bar rows that delete data or write the clipboard are not offered")
         let quit = try await vane("call", "app.quit")
         try require(quit.code == 1 && quit.out.isEmpty, "there is no method to quit Vane")
 

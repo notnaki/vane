@@ -23,6 +23,7 @@ import VaneCommands
 import VaneLibrary
 import VaneMedia
 import VaneLinks
+import VaneControl
 
 /// Connects every feature module to the hooks `vane` declares for it. Called before launch,
 /// and by the test bundle before its first test. See docs/agents/modules.md.
@@ -58,4 +59,5 @@ import VaneLinks
     MediaHooks.install()
     LinksHooks.install()
     QuitHooks.install()
+    ControlServer.install()
 }

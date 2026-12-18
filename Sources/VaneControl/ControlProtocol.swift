@@ -36,8 +36,15 @@ package struct ControlRequest {
 
     package func string(_ key: String) -> String? { params[key] as? String }
     package func bool(_ key: String) -> Bool { (params[key] as? Bool) ?? ((params[key] as? String) == "true") }
-    package func number(_ key: String) -> Double? {
-        (params[key] as? NSNumber)?.doubleValue ?? (params[key] as? String).flatMap(Double.init)
+    /// A number within `range`, or nil when absent or not a number. NaN counts as absent
+    /// and infinities clamp, so no value an agent sends can trap a conversion to `Int`.
+    package func number(_ key: String, in range: ClosedRange<Double>) -> Double? {
+        guard let n = (params[key] as? NSNumber)?.doubleValue ?? (params[key] as? String).flatMap(Double.init),
+              !n.isNaN else { return nil }
+        return Swift.min(Swift.max(n, range.lowerBound), range.upperBound)
+    }
+    package func integer(_ key: String, in range: ClosedRange<Int>) -> Int? {
+        number(key, in: Double(range.lowerBound)...Double(range.upperBound)).map { Int($0) }
     }
     package func require(_ key: String) throws -> String {
         guard let value = string(key), !value.isEmpty else { throw ControlError.bad("missing parameter \(key)") }
@@ -61,17 +68,6 @@ package enum ControlReply {
         var data = (try? JSONSerialization.data(withJSONObject: safe, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
         data.append(0x0A)
         return data
-    }
-}
-
-/// Who may talk to the socket: only a process running as the same user as Vane.
-package enum ControlPeer {
-    package static func allowed(uid: uid_t, ours: uid_t = getuid()) -> Bool { uid == ours }
-
-    /// The connecting process's uid, or nil when the kernel won't say.
-    package static func uid(of socket: Int32) -> uid_t? {
-        var uid: uid_t = 0, gid: gid_t = 0
-        return getpeereid(socket, &uid, &gid) == 0 ? uid : nil
     }
 }
 
@@ -147,9 +143,4 @@ package struct ControlRefs {
         }
         return (document, key)
     }
-}
-
-/// Where the socket lives: in the data directory, beside everything else of that instance.
-package enum ControlSocket {
-    package static let name = "VaneControl.sock"
 }

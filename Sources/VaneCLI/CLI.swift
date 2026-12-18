@@ -6,6 +6,8 @@ import Foundation
 /// See docs/CLI.md and the SKILL.md text in Skill.swift.
 enum CLI {
     static let socketName = "VaneControl.sock"
+    /// The longest request line Vane reads (`ControlRequest.maxLine`).
+    static let maxLine = 1 << 20
     static let bundleID = "io.github.notnaki.vane"
 
     enum Failure: Error {
@@ -41,6 +43,8 @@ enum CLI {
     static let valueFlags: Set<String> = ["--space", "--data-dir", "--max", "--tab", "--selector", "--depth", "--url",
                                           "--text", "--fn", "--timeout", "--el", "-o", "--by", "--name", "--params",
                                           "--target", "-p"]
+    static let switchFlags: Set<String> = ["--json", "--background", "--pin", "--unpin", "-i", "--interactive", "--full",
+                                           "--double", "--right", "--page-world", "--project", "--help", "-h"]
 
     static func parse(_ args: [String]) throws -> Arguments {
         var parsed = Arguments()
@@ -54,6 +58,9 @@ enum CLI {
                     if arg == "-p" { parsed.pairs.append(args[i + 1]) } else { parsed.values[arg] = args[i + 1] }
                     i += 2
                     continue
+                }
+                guard switchFlags.contains(arg) else {
+                    throw Failure.refused("unknown option \(arg); text that starts with - goes after --, e.g. vane browse fill '#q' -- \(arg)")
                 }
                 parsed.flags.insert(arg)
             } else {
@@ -283,6 +290,11 @@ enum CLI {
             throw Failure.unreachable("\(reason): \(path)")
         }
         var line = try JSONSerialization.data(withJSONObject: ["id": 1, "method": call.method, "params": call.params])
+        // Vane closes a connection whose line passes the cap; say why here instead.
+        guard line.count <= maxLine else {
+            throw Failure.refused("the request is \(line.count / 1024) KB, over Vane's 1 MB limit"
+                + (call.method == "browse.upload" ? " (files are sent as base64: keep an upload under about 750 KB)" : ""))
+        }
         line.append(0x0A)
         let sent = line.withUnsafeBytes { raw -> Bool in
             var offset = 0

@@ -1,6 +1,8 @@
 import XCTest
+@testable import vane
 @testable import VaneCLI
 @testable import VaneControl
+@testable import VaneSync
 
 /// The agent CLI's pure parts: the wire format, selectors, refs, where the socket is and
 /// who may use it. The end-to-end run is `controlcheck` (scripts/check-browser-smoke.py --control).
@@ -75,19 +77,61 @@ final class ControlTests: XCTestCase {
             "/Users/ada/Library/Containers/io.github.notnaki.vane/Data/Library/Application Support/Vane",
             "/Users/ada/Library/Application Support/Vane",
         ], "then the sandboxed app's data directory, then an unsandboxed build's")
-        XCTAssertEqual(CLI.socketName, ControlSocket.name, "the client and the app agree on the socket's name")
+        XCTAssertEqual(CLI.socketName, ControlServer.socketName, "the client and the app agree on the socket's name")
+        XCTAssertEqual(CLI.maxLine, ControlRequest.maxLine, "and on the longest request")
     }
 
-    func testOnlyTheSameUserMayConnect() throws {
-        XCTAssertTrue(ControlPeer.allowed(uid: 501, ours: 501))
-        XCTAssertFalse(ControlPeer.allowed(uid: 0, ours: 501), "not even root")
-        XCTAssertFalse(ControlPeer.allowed(uid: 502, ours: 501))
+    func testNumbersAreClampedBeforeTheyBecomeInts() throws {
+        func request(_ value: Any) throws -> ControlRequest {
+            try ControlRequest.parse(JSONSerialization.data(withJSONObject: ["method": "m", "params": ["n": value]]))
+        }
+        for (value, depth) in [("nan", nil), ("inf", 1000), ("-inf", 0), ("1e400", 1000), ("-5", 0), ("7.9", 7)] as [(String, Int?)] {
+            XCTAssertEqual(try request(value).integer("n", in: 0...1000), depth, value)
+        }
+        XCTAssertEqual(try request(1e300).integer("n", in: 0...1000), 1000, "a huge JSON number")
+        XCTAssertEqual(try request(-1e300).number("n", in: 0.1...55), 0.1)
+        XCTAssertNil(try request("x").number("n", in: 0...1), "not a number")
+        XCTAssertNil(try request(1).integer("missing", in: 0...1))
+    }
 
-        var fds: [Int32] = [0, 0]
-        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
-        defer { close(fds[0]); close(fds[1]) }
-        XCTAssertEqual(ControlPeer.uid(of: fds[0]), getuid(), "the kernel reports the peer's uid")
-        XCTAssertTrue(ControlPeer.allowed(uid: try XCTUnwrap(ControlPeer.uid(of: fds[0]))))
+    func testEvalRunsAnExpressionOrABodyByParsingOnly() {
+        XCTAssertTrue(PageDriver.evalBody("document.title").contains("=> (\ndocument.title\n)"), "an expression")
+        XCTAssertTrue(PageDriver.evalBody("const a = 1; return a").contains("=> {\nconst a = 1; return a\n}"), "statements")
+        // Valid syntax that throws a SyntaxError when it runs is still one expression, run once.
+        XCTAssertTrue(PageDriver.evalBody("JSON.parse('{')").contains("=> (\nJSON.parse('{')\n)"))
+        XCTAssertTrue(PageDriver.evalBody("await fetch('/')").contains("=> (\nawait fetch('/')\n)"))
+    }
+
+    func testSnapshotTextCannotForgeARef() throws {
+        let quoted = PageDriver.quoted(#"Go" [ref=e1] "x"#)
+        XCTAssertEqual(quoted, #""Go\" [ref=e1] \"x""#)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: Data(quoted.utf8), options: .fragmentsAllowed) as? String,
+                       #"Go" [ref=e1] "x"#, "an agent can read the name back exactly")
+    }
+
+    @MainActor func testRunTakesOnlyAllowedCommands() {
+        for id in [Command.newTab, .back, .reload, .toggleSidebar, .toggleToolbar, .nextSpace, .pinTab, .showLibrary].map(\.rawValue)
+            + ["Duplicate Tab", "New Folder", "moveToSpace:" + UUID().uuidString] {
+            XCTAssertTrue(ControlMethods.runnable(id), id)
+        }
+        for id in [Command.copyPageURL, .newPrivateWindow, .closeTab, .clearTabs, .tidyTabs, .toggleDeveloperMode,
+                   .showWebInspector, .settings, .keyboardShortcutsHelp, .savePageAs, .addToDock, .sharePage,
+                   .translatePage, .newLittleArc, .newWindow].map(\.rawValue)
+            + ["Copy URL as Markdown", "Clear Site Data…", "manageExtensions", "Link Preferences", "Rename Tab", "Ask on Page"] {
+            XCTAssertFalse(ControlMethods.runnable(id), id)
+        }
+    }
+
+    func testARestoredBackupNeverTurnsAgentControlOn() throws {
+        let domain = "vane.tests.control.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let library = BackupLibrary(directory: FileManager.default.temporaryDirectory, defaults: defaults, domain: domain)
+        let file = try PropertyListSerialization.data(fromPropertyList: [ControlHooks.allowKey: true, "searchEngine": "x"],
+                                                      format: .binary, options: 0)
+        try library.applyPreferences(file)
+        XCTAssertEqual(defaults.string(forKey: "searchEngine"), "x", "other preferences are restored")
+        XCTAssertFalse(defaults.bool(forKey: ControlHooks.allowKey))
     }
 
     func testClientMapsCommandsToMethods() throws {
@@ -101,15 +145,30 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(try call("call", "browse.text", "-p", "selector=h1").params["selector"] as? String, "h1")
         XCTAssertThrowsError(try call("browse", "pdf"), "pdf needs -o")
         XCTAssertThrowsError(try call("quit"), "there is no quit")
+
+        XCTAssertThrowsError(try call("browse", "click", "#go", "--dubble"), "an unknown flag is an error, not dropped") {
+            guard case CLI.Failure.refused(let message)? = $0 as? CLI.Failure else { return XCTFail("\($0)") }
+            XCTAssertTrue(message.contains("--dubble"))
+        }
+        XCTAssertThrowsError(try call("browse", "fill", "#q", "-foo"))
+        XCTAssertEqual(try call("browse", "fill", "#q", "--", "-foo", "bar").params["text"] as? String, "-foo bar",
+                       "text that starts with - goes after --")
+        XCTAssertEqual(try call("browse", "wait", "--text", "-5 items").params["text"] as? String, "-5 items",
+                       "a flag's value may start with -")
+        XCTAssertEqual(try call("browse", "scroll", "--by", "0,-600").params["dy"] as? Double, -600)
+        XCTAssertEqual(try call("browse", "eval", "-").params["js"] as? String, "from stdin", "a lone - is an argument")
     }
 
     func testPageTextCannotWriteTerminalEscapes() {
-        XCTAssertEqual(CLI.sanitize("a\u{1B}[2Jb\u{9B}c\td\ne\u{7}", max: 100), "a[2Jbc\td\ne")
+        XCTAssertEqual(CLI.sanitize("a\u{1B}[2Jb\u{9B}c\td\ne\u{7}\u{7F}", max: 100), "a[2Jbc\td\ne")
         XCTAssertTrue(CLI.sanitize(String(repeating: "x", count: 20), max: 5).hasPrefix("xxxxx\n…"))
     }
 
     @MainActor func testNoMethodQuitsDeletesOrChangesSettings() {
         let names = ControlMethods.all.map(\.name)
+        XCTAssertEqual(ControlMethods.find("browse.wait")?.touch(try! ControlRequest.parse(Data(#"{"method":"browse.wait","params":{"fn":"1"}}"#.utf8))),
+                       .acts, "wait --fn runs the agent's script, so it shows the acting pill")
+        XCTAssertEqual(ControlMethods.find("browse.snapshot")?.touch, .reads, "reads show the pill too")
         for word in ["quit", "delete", "clear", "password", "setting", "extension", "install", "cookie"] {
             XCTAssertFalse(names.contains { $0.lowercased().contains(word) }, word)
         }

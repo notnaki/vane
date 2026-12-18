@@ -1,4 +1,5 @@
 import AppKit
+import os
 import vane
 
 /// Lets agents drive Vane from the shell through `Contents/Helpers/vane`. See docs/CLI.md.
@@ -9,21 +10,24 @@ import vane
 /// The control pill's Stop closes every connection and keeps the door shut until the next
 /// launch or until the switch is turned off and on again.
 @MainActor package enum ControlServer {
-    package static let allowKey = "allowAgentControl"
+    /// Where the socket lives: in the data directory, beside everything else of that instance.
+    nonisolated package static let socketName = "VaneControl.sock"
     private static var listener: ControlListener?
+    /// Only a copy with its own data directory: Stop there holds until the next launch.
     private static var stopped = false
     private static let pill = UUID()
 
     /// A copy pointed at its own data directory always listens.
     package static var isolated: Bool { Store.overrideDirectory != nil }
-    package static var allowed: Bool { UserDefaults.vane.bool(forKey: allowKey) }
+    package static var allowed: Bool { UserDefaults.vane.bool(forKey: ControlHooks.allowKey) }
     package static var isListening: Bool { listener != nil }
-    package static var socketURL: URL { Store.directory.appendingPathComponent(ControlSocket.name) }
+    package static var socketURL: URL { Store.directory.appendingPathComponent(socketName) }
 
-    /// The Settings switch. Turning it on again is also what lifts a Stop.
+    package static func install() { ControlHooks.setAgentControl = setAllowed }
+
+    /// The Settings switch.
     package static func setAllowed(_ on: Bool) {
-        UserDefaults.vane.set(on, forKey: allowKey)
-        if !on { stopped = false }
+        UserDefaults.vane.set(on, forKey: ControlHooks.allowKey)
         apply()
     }
 
@@ -44,11 +48,13 @@ import vane
         }
     }
 
-    /// The pill's Stop: every connection closes and no new one is taken.
+    /// The pill's Stop: every connection closes, every request still running is cancelled
+    /// and no new one is taken. In the real data directory it turns the switch off, so
+    /// Settings shows what is true; an isolated copy stays stopped until it is relaunched.
     package static func stop() {
-        stopped = true
+        if isolated { stopped = true } else { UserDefaults.vane.set(false, forKey: ControlHooks.allowKey) }
         apply()
-        Toasts.show("Agent control stopped", icon: .symbol("hand.raised"), id: pill)
+        Toasts.show("Agent control stopped", icon: .symbol("hand.raised"), in: ControlMethods.front(), id: pill)
     }
 
     static func handle(_ line: Data) async -> Data {
@@ -57,38 +63,49 @@ import vane
             return ControlReply.line(id: 0, error: error as? ControlError ?? .bad("unreadable request"))
         }
         // A line read just before Stop is not run after it.
-        guard listener != nil else {
+        guard listener != nil, !Task.isCancelled else {
             return ControlReply.line(id: request.id, error: .refused("agent control was stopped"))
         }
         guard let method = ControlMethods.find(request.method) else {
             return ControlReply.line(id: request.id, error: ControlError("unknown_method",
                 "no method \(request.method); `vane methods` lists them"))
         }
+        showPill(method.touch(request))
         do {
             let result = try await method.run(request)
-            if method.mutates, listener != nil { showPill() }
             return ControlReply.line(id: request.id, result: result)
         } catch let error as ControlError {
             return ControlReply.line(id: request.id, error: error)
+        } catch is CancellationError {
+            return ControlReply.line(id: request.id, error: .refused("agent control was stopped"))
         } catch {
             return ControlReply.line(id: request.id, error: ControlError("failed", error.localizedDescription))
         }
     }
 
-    /// "Agent is controlling Vane · Stop", in the front browser window. Each mutating
-    /// request re-puts the same pill, so it stays while an agent works and goes on its own
-    /// clock once it stops; reads never show it.
-    private static func showPill() {
-        Toasts.show("Agent is controlling Vane", icon: .symbol("cursorarrow.motionlines"),
-                    action: ("Stop", { ControlServer.stop() }), in: Windows.main, id: pill)
+    /// "Agent is controlling Vane · Stop" in the front browser window, for every request that
+    /// touches a page or a tab; a quieter "reading" for one that only looks. Each request
+    /// re-puts the same pill, so it stays while an agent works and goes on its own clock
+    /// once it stops.
+    private static func showPill(_ touch: ControlMethods.Touch) {
+        guard touch != .nothing else { return }
+        let text = touch == .acts ? "Agent is controlling Vane" : "Agent is reading Vane"
+        Toasts.show(text, icon: .symbol("cursorarrow.motionlines"),
+                    action: ("Stop", { ControlServer.stop() }), in: ControlMethods.front(), id: pill)
     }
 }
 
 /// The socket itself: accepts, reads lines, hands each to `handle` and writes the reply.
-/// Every socket and connection is touched only on `queue`.
+/// Every socket and connection is touched only on `queue`; a descriptor is closed only in
+/// its dispatch source's cancel handler, once libdispatch has let go of it.
 final class ControlListener: @unchecked Sendable {
     static let maxConnections = 8
     static let idleSeconds = 60
+    /// Requests one connection may have running at once; more are refused, not queued.
+    static let maxInFlight = 4
+    /// How long one reply may take to write. A client that stops reading loses its
+    /// connection rather than holding the queue every connection shares.
+    static let writeSeconds = 5.0
 
     private let queue = DispatchQueue(label: "vane.control")
     /// What clients connect to, and the socket itself when that is somewhere else.
@@ -98,6 +115,11 @@ final class ControlListener: @unchecked Sendable {
     private var source: DispatchSourceRead?
     private var connections: [Int32: Connection] = [:]
     private let handle: @Sendable (Data) async -> Data
+    /// Connection descriptors still open, readable off the queue: `cancel` shuts them down
+    /// first, so a reply blocked in `write` gives up at once instead of holding the queue
+    /// (and the main thread waiting on it). Removed under the lock just before each close,
+    /// so a number shut down here is never one the system has handed out again.
+    private let open = OSAllocatedUnfairLock(initialState: Set<Int32>())
 
     init(path: String, handle: @escaping @Sendable (Data) async -> Data) throws {
         self.path = path
@@ -112,12 +134,11 @@ final class ControlListener: @unchecked Sendable {
         // socket goes in the container's tmp and the data directory gets a link to it, which
         // `connect` follows. Unsandboxed builds bind in place.
         var socketPath = path
-        if Self.withAddress(path, { bind(fd, $0, $1) }) != 0 {
+        if Self.bind(fd, to: path) != 0 {
             guard errno == EPERM else { close(fd); throw POSIXError(.init(rawValue: errno) ?? .EIO) }
             socketPath = NSTemporaryDirectory() + "VaneControl-\(getpid()).sock"
             unlink(socketPath)
-            guard Self.withAddress(socketPath, { bind(fd, $0, $1) }) == 0,
-                  symlink(socketPath, path) == 0 else {
+            guard Self.bind(fd, to: socketPath) == 0, symlink(socketPath, path) == 0 else {
                 let error = POSIXError(.init(rawValue: errno) ?? .EIO)
                 close(fd)
                 unlink(socketPath)
@@ -135,17 +156,18 @@ final class ControlListener: @unchecked Sendable {
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in self?.accept() }
+        source.setCancelHandler { close(fd) }
         source.resume()
         self.source = source
     }
 
     func cancel() {
+        open.withLock { fds in fds.forEach { shutdown($0, SHUT_RDWR) } }
         queue.sync {
             source?.cancel()
             source = nil
             for connection in connections.values { connection.close() }
             connections.removeAll()
-            close(fd)
             unlink(path)
             if socketPath != path { unlink(socketPath) }
         }
@@ -165,7 +187,7 @@ final class ControlListener: @unchecked Sendable {
     /// container. A longer path is bound by its name from inside the directory.
     /// ponytail: chdir is process-wide; it is changed and put back within one call on the
     /// main thread, and Vane opens nothing by relative path. bindat/connectat are private API.
-    static func withAddress<T>(_ path: String, _ body: (UnsafePointer<sockaddr>, socklen_t) -> T) -> T {
+    static func bind(_ fd: Int32, to path: String) -> Int32 {
         var address = sockaddr_un()
         let capacity = MemoryLayout.size(ofValue: address.sun_path)
         let fits = path.utf8.count < capacity
@@ -173,9 +195,13 @@ final class ControlListener: @unchecked Sendable {
         var previous: String?
         if !fits {
             previous = FileManager.default.currentDirectoryPath
-            chdir((path as NSString).deletingLastPathComponent)
+            guard chdir((path as NSString).deletingLastPathComponent) == 0 else { return -1 }
         }
-        defer { if let previous { chdir(previous) } }
+        defer {
+            if let previous, chdir(previous) != 0 {
+                NSLog("Vane control: could not return to %@ after binding", previous)
+            }
+        }
         address.sun_family = sa_family_t(AF_UNIX)
         withUnsafeMutableBytes(of: &address.sun_path) { buffer in
             let bytes = Array(name.utf8.prefix(capacity - 1)) + [0]
@@ -183,7 +209,9 @@ final class ControlListener: @unchecked Sendable {
         }
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
         return withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { body($0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
         }
     }
 
@@ -191,16 +219,16 @@ final class ControlListener: @unchecked Sendable {
         while true {
             let client = Darwin.accept(fd, nil, nil)
             guard client >= 0 else { return }
-            guard let uid = ControlPeer.uid(of: client), ControlPeer.allowed(uid: uid),
+            // Only a process running as the same user as Vane.
+            var uid: uid_t = 0, gid: gid_t = 0
+            guard getpeereid(client, &uid, &gid) == 0, uid == getuid(),
                   connections.count < Self.maxConnections else {
                 close(client)
                 continue
             }
             var on: Int32 = 1
             setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-            // A client that stops reading must not hold the queue every connection shares.
-            var timeout = timeval(tv_sec: 5, tv_usec: 0)
-            setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            open.withLock { _ = $0.insert(client) }
             let connection = Connection(fd: client, queue: queue, owner: self)
             connections[client] = connection
             connection.start()
@@ -209,11 +237,17 @@ final class ControlListener: @unchecked Sendable {
 
     fileprivate func closed(_ connection: Connection) { connections[connection.fd] = nil }
 
-    fileprivate func respond(to line: Data, on connection: Connection) {
+    /// Called from the connection's cancel handler, which owns the close.
+    fileprivate func release(_ fd: Int32) {
+        open.withLock { _ = $0.remove(fd) }
+        close(fd)
+    }
+
+    fileprivate func respond(to line: Data, on connection: Connection, id: Int) -> Task<Void, Never> {
         let handle = handle
-        Task {
+        return Task {
             let reply = await handle(line)
-            self.queue.async { connection.finish(reply) }
+            self.queue.async { connection.finish(reply, id: id) }
         }
     }
 
@@ -224,7 +258,9 @@ final class ControlListener: @unchecked Sendable {
         private var source: DispatchSourceRead?
         private var timer: DispatchSourceTimer?
         private var buffer = Data()
-        private var inFlight = 0
+        /// Requests still running, cancelled when the connection closes (and so by Stop).
+        private var tasks: [Int: Task<Void, Never>] = [:]
+        private var nextTask = 0
         private var open = true
 
         init(fd: Int32, queue: DispatchQueue, owner: ControlListener) {
@@ -235,13 +271,17 @@ final class ControlListener: @unchecked Sendable {
             _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
             source.setEventHandler { [weak self] in self?.read() }
+            let fd = fd, listener = owner
+            source.setCancelHandler { [weak listener] in
+                if let listener { listener.release(fd) } else { Darwin.close(fd) }
+            }
             source.resume()
             self.source = source
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.setEventHandler { [weak self] in
                 guard let self else { return }
                 // Idle means nothing asked and nothing owed: a long `wait` is not idle.
-                if inFlight == 0 { close() } else { touch() }
+                if tasks.isEmpty { close() } else { touch() }
             }
             timer.resume()
             self.timer = timer
@@ -272,27 +312,39 @@ final class ControlListener: @unchecked Sendable {
                 let line = buffer[buffer.startIndex..<newline]
                 buffer = Data(buffer[buffer.index(after: newline)...])
                 guard !line.isEmpty else { continue }
-                inFlight += 1
-                owner?.respond(to: Data(line), on: self)
+                guard tasks.count < ControlListener.maxInFlight else {
+                    let id = (try? ControlRequest.parse(Data(line)))?.id ?? 0
+                    write(ControlReply.line(id: id, error: ControlError("busy",
+                        "\(ControlListener.maxInFlight) requests are already running on this connection")))
+                    continue
+                }
+                nextTask += 1
+                tasks[nextTask] = owner?.respond(to: Data(line), on: self, id: nextTask)
             }
         }
 
-        func finish(_ reply: Data) {
-            inFlight -= 1
+        func finish(_ reply: Data, id: Int) {
+            tasks[id] = nil
             touch()
             write(reply)
         }
 
+        /// Blocking, so a full send buffer is waited out, but never past `writeSeconds` for
+        /// the whole reply however the client trickles it out.
         private func write(_ data: Data) {
             guard open else { return }
-            // The socket is non-blocking for reads; wait out a full send buffer here.
+            let deadline = Date.now.addingTimeInterval(ControlListener.writeSeconds)
             _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK)
-            defer { _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) }
+            defer { if open { _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) } }
             data.withUnsafeBytes { raw in
                 var offset = 0
                 while offset < raw.count {
+                    let left = deadline.timeIntervalSinceNow
+                    guard left > 0 else { close(); return }
+                    var timeout = timeval(tv_sec: Int(left), tv_usec: Int32((left - left.rounded(.down)) * 1_000_000))
+                    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
                     let sent = Darwin.write(fd, raw.baseAddress! + offset, raw.count - offset)
-                    if sent <= 0 { if errno == EINTR { continue }; close(); return }
+                    if sent <= 0 { if sent < 0 && errno == EINTR { continue }; close(); return }
                     offset += sent
                 }
             }
@@ -301,9 +353,10 @@ final class ControlListener: @unchecked Sendable {
         func close() {
             guard open else { return }
             open = false
+            tasks.values.forEach { $0.cancel() }
+            tasks.removeAll()
             source?.cancel()
             timer?.cancel()
-            Darwin.close(fd)
             owner?.closed(self)
         }
     }

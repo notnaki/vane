@@ -1,8 +1,7 @@
 import AppKit
+import JavaScriptCore
 import WebKit
 import vane
-import VaneEasel
-import VaneExtensions
 import VaneTools
 
 /// `vane browse …`: one tab's page, driven the way a person would.
@@ -23,34 +22,39 @@ import VaneTools
 
     static let methods: [Method] = [
         // Navigation
-        Method(name: "browse.open", summary: "url", mutates: true) { r in
+        Method(name: "browse.open", summary: "url", .acts) { r in
             let (tab, _) = try target(r)
             tab.navigate(to: try ControlMethods.webURL(r.require("url")))
             return ControlMethods.label(tab: tab)
         },
-        Method(name: "browse.back", summary: "", mutates: true) { r in _ = try web(r).goBack(); return nil },
-        Method(name: "browse.forward", summary: "", mutates: true) { r in _ = try web(r).goForward(); return nil },
-        Method(name: "browse.reload", summary: "", mutates: true) { r in _ = try web(r).reload(); return nil },
-        Method(name: "browse.url", summary: "", mutates: false) { r in try web(r).url?.absoluteString ?? "" },
-        Method(name: "browse.title", summary: "", mutates: false) { r in try web(r).title ?? "" },
-        Method(name: "browse.wait", summary: "load | url GLOB | text T | selector S | fn JS, [timeout s]", mutates: false) { r in
+        Method(name: "browse.back", summary: "", .acts) { r in _ = try web(r).goBack(); return nil },
+        Method(name: "browse.forward", summary: "", .acts) { r in _ = try web(r).goForward(); return nil },
+        Method(name: "browse.reload", summary: "", .acts) { r in _ = try web(r).reload(); return nil },
+        Method(name: "browse.url", summary: "", .reads) { r in try web(r).url?.absoluteString ?? "" },
+        Method(name: "browse.title", summary: "", .reads) { r in try web(r).title ?? "" },
+        Method(name: "browse.wait", summary: "load | url GLOB | text T | selector S | fn JS, [timeout s]", .reads) { r in
             try await wait(r)
         },
         // Reading
-        Method(name: "browse.snapshot", summary: "[interactive] [selector] [depth]", mutates: false) { r in
+        Method(name: "browse.snapshot", summary: "[interactive] [selector] [depth]", .reads) { r in
             try await snapshot(r)
         },
-        Method(name: "browse.text", summary: "[selector]", mutates: false) { r in
+        Method(name: "browse.text", summary: "[selector]", .reads) { r in
             let (web, tab) = try page(r)
             if let selector = r.string("selector") {
-                return try await js(web, "return V.find(sel).innerText", ["sel": try resolve(selector, tab)])
+                return try await js(web, """
+                    const el = V.find(sel);
+                    if (V.secret(el)) throw new Error('that is a password field; its value is not read');
+                    return el.innerText;
+                    """, ["sel": try resolve(selector, tab)])
             }
             return try await js(web, "return document.body ? document.body.innerText : ''")
         },
-        Method(name: "browse.get", summary: "what (attr|value|html|box), selector, [name]", mutates: false) { r in
+        Method(name: "browse.get", summary: "what (attr|value|html|box), selector, [name]", .reads) { r in
             let (web, tab) = try page(r)
             return try await js(web, """
                 const el = V.find(sel);
+                if (what !== 'box' && V.secret(el)) throw new Error('that is a password field; its value is not read');
                 switch (what) {
                   case 'attr': return el.getAttribute(name);
                   case 'value': return 'value' in el ? el.value : null;
@@ -60,7 +64,7 @@ import VaneTools
                 throw new Error('get takes attr, value, html or box');
                 """, ["sel": try resolve(r.require("selector"), tab), "what": try r.require("what"), "name": r.string("name") ?? ""])
         },
-        Method(name: "browse.find", summary: "by (role|text|label), value, [name]", mutates: false) { r in
+        Method(name: "browse.find", summary: "by (role|text|label), value, [name]", .reads) { r in
             let (web, tab) = try page(r)
             let by = try r.require("by"), value = try r.require("value")
             let selector: [String: Any] = switch by {
@@ -72,10 +76,10 @@ import VaneTools
             let found = try await js(web, "return V.list(V.findAll(sel))", ["sel": selector])
             return try lines(found, tab: tab)
         },
-        Method(name: "browse.screenshot", summary: "[full] [selector] → base64 png", mutates: false) { r in
+        Method(name: "browse.screenshot", summary: "[full] [selector] → base64 png", .reads) { r in
             try await screenshot(r)
         },
-        Method(name: "browse.pdf", summary: "→ base64 pdf", mutates: false) { r in
+        Method(name: "browse.pdf", summary: "→ base64 pdf", .reads) { r in
             let web = try web(r)
             let data: Data = try await withCheckedThrowingContinuation { c in
                 web.createPDF(configuration: WKPDFConfiguration()) { c.resume(with: $0) }
@@ -83,7 +87,7 @@ import VaneTools
             return ["pdf": data.base64EncodedString()]
         },
         // Actions
-        Method(name: "browse.click", summary: "selector, [double] [right]", mutates: true) { r in
+        Method(name: "browse.click", summary: "selector, [double] [right]", .acts) { r in
             let (web, tab) = try page(r)
             let point = try await center(of: r.require("selector"), web, tab)
             try await delivered(r.bool("right") ? "contextmenu" : "click", web) {
@@ -91,13 +95,13 @@ import VaneTools
             }
             return nil
         },
-        Method(name: "browse.hover", summary: "selector", mutates: true) { r in
+        Method(name: "browse.hover", summary: "selector", .acts) { r in
             let (web, tab) = try page(r)
             let point = try await center(of: r.require("selector"), web, tab)
             try await delivered("mousemove", web) { try mouse(.mouseMoved, web, at: point, count: 0) }
             return nil
         },
-        Method(name: "browse.fill", summary: "selector, text (replaces the value)", mutates: true) { r in
+        Method(name: "browse.fill", summary: "selector, text (replaces the value)", .acts) { r in
             let (web, tab) = try page(r)
             let text = r.string("text") ?? ""
             _ = try await js(web, """
@@ -112,7 +116,7 @@ import VaneTools
             if !text.isEmpty { try await delivered("input", web) { try insert(text, web) } }
             return nil
         },
-        Method(name: "browse.type", summary: "selector, text (types at the end)", mutates: true) { r in
+        Method(name: "browse.type", summary: "selector, text (types at the end)", .acts) { r in
             let (web, tab) = try page(r)
             _ = try await js(web, """
                 const el = V.find(sel); el.focus();
@@ -123,14 +127,14 @@ import VaneTools
             try await delivered("input", web) { try insert(text, web) }
             return nil
         },
-        Method(name: "browse.press", summary: "key, e.g. Enter, Control+a, Meta+Shift+K", mutates: true) { r in
+        Method(name: "browse.press", summary: "key, e.g. Enter, Control+a, Meta+Shift+K", .acts) { r in
             let web = try web(r)
             await mounted(web)
             let key = try r.require("key")
             try await delivered("keyup", web) { try press(key, web) }
             return nil
         },
-        Method(name: "browse.select", summary: "selector, values", mutates: true) { r in
+        Method(name: "browse.select", summary: "selector, values", .acts) { r in
             let (web, tab) = try page(r)
             let values = r.params["values"] as? [String] ?? r.string("value").map { [$0] } ?? []
             return try await js(web, """
@@ -146,7 +150,7 @@ import VaneTools
                 return picked;
                 """, ["sel": try resolve(r.require("selector"), tab), "values": values])
         },
-        Method(name: "browse.check", summary: "selector, [off]", mutates: true) { r in
+        Method(name: "browse.check", summary: "selector, [off]", .acts) { r in
             let (web, tab) = try page(r)
             let selector = try resolve(r.require("selector"), tab)
             let want = !r.bool("off")
@@ -157,7 +161,7 @@ import VaneTools
             }
             return nil
         },
-        Method(name: "browse.scroll", summary: "[selector] [dx] [dy]", mutates: true) { r in
+        Method(name: "browse.scroll", summary: "[selector] [dx] [dy]", .acts) { r in
             let (web, tab) = try page(r)
             let selector = try r.string("selector").map { try resolve($0, tab) }
             return try await js(web, """
@@ -165,9 +169,9 @@ import VaneTools
                 if (el && !dx && !dy) el.scrollIntoView({block: 'center', behavior: 'instant'});
                 else (el || window).scrollBy({left: dx, top: dy, behavior: 'instant'});
                 return {x: scrollX, y: scrollY};
-                """, ["sel": selector ?? NSNull(), "dx": r.number("dx") ?? 0, "dy": r.number("dy") ?? 0])
+                """, ["sel": selector ?? NSNull(), "dx": r.number("dx", in: -1e6...1e6) ?? 0, "dy": r.number("dy", in: -1e6...1e6) ?? 0])
         },
-        Method(name: "browse.upload", summary: "selector, files [{name, base64}]", mutates: true) { r in
+        Method(name: "browse.upload", summary: "selector, files [{name, base64}]", .acts) { r in
             let (web, tab) = try page(r)
             guard let files = r.params["files"] as? [[String: String]], !files.isEmpty else {
                 throw ControlError.bad("upload needs files")
@@ -185,7 +189,7 @@ import VaneTools
                 return el.files.length;
                 """, ["sel": try resolve(r.require("selector"), tab), "files": files])
         },
-        Method(name: "browse.dialog", summary: "accept | dismiss, [text]", mutates: true) { r in
+        Method(name: "browse.dialog", summary: "accept | dismiss, [text]", .acts) { r in
             let (tab, _) = try target(r)
             let accept = try r.require("action") == "accept"
             // A click that opens one returns before the sheet is up.
@@ -195,7 +199,7 @@ import VaneTools
             }
             throw ControlError.refused("no page dialog is showing in this tab")
         },
-        Method(name: "browse.eval", summary: "js, [pageWorld]", mutates: true) { r in
+        Method(name: "browse.eval", summary: "js, [pageWorld]", .acts) { r in
             try await evaluate(r.require("js"), in: try web(r), world: r.bool("pageWorld") ? .page : world)
         },
     ]
@@ -208,8 +212,9 @@ import VaneTools
         let found: (Tab, TabStore)
         if let name = r.string("tab") { found = try ControlMethods.tab(name) }
         else {
-            guard let store = ControlMethods.stores().first(where: { $0 === (Windows.current ?? Windows.main) }),
-                  let tab = store.active else { throw ControlError("no_tab", "no active tab; pass --tab") }
+            guard let store = ControlMethods.front(), let tab = store.active else {
+                throw ControlError("no_tab", "no active tab; pass --tab")
+            }
             found = (tab, store)
         }
         guard found.0.vanePage == nil, found.0.easelID == nil else {
@@ -266,12 +271,14 @@ import VaneTools
             if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return clean(el.placeholder || el.title);
             return clean(el.innerText || el.textContent || el.title);
           };
+          // A password field's value is never read out.
+          const secret = el => el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'password';
           const shown = el => !el.checkVisibility || el.checkVisibility({visibilityProperty: true});
           const describe = (el, depth) => {
             const r = role(el), out = {depth, role: r || 'text', name: name(el)};
             if (r && interactive.has(r)) out.key = key(el);
             if (r === 'heading') out.level = Number(el.tagName[1]) || Number(el.getAttribute('aria-level')) || 0;
-            if ('value' in el && ['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider'].includes(r)) out.value = clean(String(el.value));
+            if ('value' in el && !secret(el) && ['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider'].includes(r)) out.value = clean(String(el.value));
             if ('checked' in el && (r === 'checkbox' || r === 'radio')) out.checked = el.checked;
             if (el.disabled) out.disabled = true;
             if (r === 'link') out.url = el.href;
@@ -351,7 +358,7 @@ import VaneTools
             if (!(type in counts)) { counts[type] = 0; addEventListener(type, () => counts[type]++, true); }
             return counts[type];
           };
-          return {snapshot, find, findAll: all, list, center, count, doc};
+          return {snapshot, find, findAll: all, list, center, count, doc, secret};
         })();
         """
 
@@ -369,6 +376,8 @@ import VaneTools
     /// so a call gives up after `timeout` rather than holding the agent's command forever.
     private static func call(_ web: WKWebView, _ source: String, _ arguments: [String: Any],
                              _ world: WKContentWorld, timeout: Double = 20) async throws -> Any? {
+        // Stop cancels the request: a multi-step command ends at its next page call.
+        try Task.checkCancellation()
         let wrapped = """
             const __out = v => { try { return JSON.stringify(v === undefined ? null : v); } catch (e) { return JSON.stringify(String(v)); } };
             \(source)
@@ -402,11 +411,20 @@ import VaneTools
     /// `vane browse eval`: an expression's value, or a function body's `return`. Compiled by
     /// WebKit as a function body, so no `eval()` and no page CSP is involved.
     static func evaluate(_ source: String, in web: WKWebView, world: WKContentWorld) async throws -> Any? {
-        do {
-            return try await call(web, "return __out(await (async () => (\n\(source)\n))());", [:], world)
-        } catch let error as ControlError where error.message.contains("SyntaxError") {
-            return try await call(web, "return __out(await (async () => {\n\(source)\n})());", [:], world)
-        }
+        try await call(web, "return __out(await " + evalBody(source) + ");", [:], world)
+    }
+
+    /// The agent's script as an expression if it parses as one, else as statements. Decided
+    /// by parsing alone (JavaScriptCore's syntax check runs nothing), so the script runs
+    /// once: a SyntaxError it throws at run time is its own, not a reason to run it again.
+    nonisolated static func evalBody(_ source: String) -> String {
+        let expression = "(async () => (\n\(source)\n))()"
+        let context = JSGlobalContextCreate(nil)
+        defer { JSGlobalContextRelease(context) }
+        // Checked inside a function, the way callAsyncJavaScript compiles it.
+        let script = JSStringCreateWithUTF8CString("(function () { return " + expression + "; })")
+        defer { JSStringRelease(script) }
+        return JSCheckScriptSyntax(context, script, nil, 0, nil) ? expression : "(async () => {\n\(source)\n})()"
     }
 
     // MARK: Selectors and refs
@@ -430,7 +448,7 @@ import VaneTools
         let root = try r.string("selector").map { try resolve($0, tab) }
         let result = try await js(web, "return V.snapshot(root ? V.find(root) : (document.body || document.documentElement), onlyInteractive, depth)",
                                   ["root": root ?? NSNull(), "onlyInteractive": r.bool("interactive"),
-                                   "depth": Int(r.number("depth") ?? 0)])
+                                   "depth": r.integer("depth", in: 0...1000) ?? 0])
         let text = try lines(result, tab: tab)
         return "\(web.title ?? "") — \(web.url?.absoluteString ?? "")\n" + (text.isEmpty ? "(nothing to show)" : text)
     }
@@ -445,15 +463,21 @@ import VaneTools
         refs[tab.id] = table
         return nodes.map { node in
             var line = String(repeating: "  ", count: node["depth"] as? Int ?? 0) + "- " + (node["role"] as? String ?? "text")
-            if let name = node["name"] as? String, !name.isEmpty { line += " \"\(name)\"" }
+            if let name = node["name"] as? String, !name.isEmpty { line += " " + quoted(name) }
             if let level = node["level"] as? Int, level > 0 { line += " [level=\(level)]" }
             if let checked = node["checked"] as? Bool { line += checked ? " [checked]" : " [unchecked]" }
             if node["disabled"] as? Bool == true { line += " [disabled]" }
-            if let value = node["value"] as? String, !value.isEmpty { line += " value=\"\(value)\"" }
+            if let value = node["value"] as? String, !value.isEmpty { line += " value=" + quoted(value) }
             if let key = node["key"] as? Int, let ref = numbers[key] { line += " [ref=e\(ref)]" }
             if let url = node["url"] as? String, !url.isEmpty { line += " → \(url)" }
             return line
         }.joined(separator: "\n")
+    }
+
+    /// Page text as a JSON string, so a name can't close its quotes and forge a `[ref=eN]`.
+    nonisolated static func quoted(_ text: String) -> String {
+        (try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed, .withoutEscapingSlashes]))
+            .map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
     }
 
     // MARK: Waiting
@@ -461,7 +485,7 @@ import VaneTools
     private static func wait(_ r: ControlRequest) async throws -> Any? {
         let (web, tab) = try page(r)
         // Below the connection's idle timeout, so the reply always has somewhere to go.
-        let deadline = Date.now.addingTimeInterval(min(max(r.number("timeout") ?? 10, 0.1), 55))
+        let deadline = Date.now.addingTimeInterval(r.number("timeout", in: 0.1...55) ?? 10)
         let check: () async throws -> Bool
         if let glob = r.string("url") {
             check = { fnmatch(glob, web.url?.absoluteString ?? "", 0) == 0 }
@@ -548,6 +572,7 @@ import VaneTools
             return (doc, n)
         }
         let before = await seen()
+        try Task.checkCancellation()
         try send()
         for _ in 0..<40 {
             guard let before, let now = await seen() else { return }
@@ -558,7 +583,7 @@ import VaneTools
 
     /// A tab just opened or activated reaches its window a moment later.
     private static func mounted(_ web: WKWebView) async {
-        for _ in 0..<40 where web.window == nil { try? await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<40 where web.window == nil && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
     }
 
     /// A view outside a window takes no events: only a tab that is showing can be clicked.

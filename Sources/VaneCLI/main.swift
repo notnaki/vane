@@ -1,9 +1,14 @@
 import Foundation
 
+// Everything printed goes through `sanitize`: Vane's replies carry page text, and even an
+// error message or a path can hold a terminal escape.
 func fail(_ message: String, _ code: Int32) -> Never {
-    FileHandle.standardError.write(Data((message.hasSuffix("\n") ? message : message + "\n").utf8))
+    let clean = CLI.sanitize(message, max: Int.max)
+    FileHandle.standardError.write(Data((clean.hasSuffix("\n") ? clean : clean + "\n").utf8))
     exit(code)
 }
+
+func say(_ text: String, max: Int = Int.max) { print(CLI.sanitize(text, max: max)) }
 
 let environment = ProcessInfo.processInfo.environment
 let home = NSHomeDirectory()
@@ -15,25 +20,25 @@ let readStdin = { String(decoding: FileHandle.standardInput.readDataToEndOfFile(
 
 switch arguments.positional.first {
 case nil, "help":
-    print(CLI.usage); exit(arguments.positional.isEmpty && !arguments.has("--help") && !arguments.has("-h") ? 1 : 0)
+    say(CLI.usage); exit(arguments.positional.isEmpty && !arguments.has("--help") && !arguments.has("-h") ? 1 : 0)
 case "skills":
     switch arguments.positional.dropFirst().first {
-    case "get": print(Skill.text); exit(0)
+    case "get": say(Skill.text); exit(0)
     case "install":
         do {
             let file = try CLI.installSkill(target: arguments.value("--target") ?? "claude-code",
                                             project: arguments.has("--project"), home: home,
                                             cwd: FileManager.default.currentDirectoryPath)
-            print(file); exit(0)
+            say(file); exit(0)
         } catch CLI.Failure.refused(let m) { fail(m, 1) } catch { fail("\(error.localizedDescription)", 1) }
     default: fail("vane skills get | vane skills install --target claude-code|codex|general [--project]", 1)
     }
 case "install-cli":
     do {
         let link = try CLI.installCLI(home: home)
-        print(link)
+        say(link)
         if !(environment["PATH"] ?? "").split(separator: ":").contains(Substring(home + "/.local/bin")) {
-            print("add ~/.local/bin to your PATH to run `vane` by name")
+            say("add ~/.local/bin to your PATH to run `vane` by name")
         }
         exit(0)
     } catch CLI.Failure.refused(let m) { fail(m, 1) } catch { fail("\(error.localizedDescription)", 1) }
@@ -45,7 +50,7 @@ do {
     let directories = CLI.socketDirectories(dataDir: arguments.value("--data-dir"), environment: environment, home: home)
     let reply = try CLI.send(call, directories: directories)
     if let error = reply["error"] as? [String: Any] {
-        if json { print(String(decoding: try JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)) }
+        if json { say(String(decoding: try JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)) }
         fail(CLI.sanitize("\(error["code"] ?? "error"): \(error["message"] ?? "")", max: max), 1)
     }
     if json {
@@ -53,10 +58,9 @@ do {
         // A picture goes to its file either way; the JSON says where.
         if case .image = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
         if case .pdf = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
-        print(CLI.sanitize(String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self),
-                           max: Int.max))
+        say(String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self))
     } else {
-        print(CLI.sanitize(try CLI.render(reply["result"], as: call.output), max: max))
+        say(try CLI.render(reply["result"], as: call.output), max: max)
     }
 } catch CLI.Failure.refused(let m) {
     fail(m, 1)

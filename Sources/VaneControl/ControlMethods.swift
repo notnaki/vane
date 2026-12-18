@@ -5,12 +5,24 @@ import vane
 /// browsing data, reads or fills saved passwords, changes settings or installs extensions:
 /// what isn't here can't be asked for. `vane methods` prints this list.
 @MainActor enum ControlMethods {
+    /// What a request does to the user's pages and tabs, which decides the control pill.
+    enum Touch: String { case nothing, reads, acts }
+
     struct Method {
         let name: String
         let summary: String
-        /// Shows the control pill. Reads (lists, snapshots, screenshots) don't.
-        let mutates: Bool
+        /// `reads` and `acts` show the control pill; `acts` says so more loudly.
+        let touch: Touch
         let run: @MainActor (ControlRequest) async throws -> Any?
+
+        init(name: String, summary: String, _ touch: Touch, run: @escaping @MainActor (ControlRequest) async throws -> Any?) {
+            self.name = name; self.summary = summary; self.touch = touch; self.run = run
+        }
+
+        /// A `wait --fn` runs the agent's script in the page, which can do anything.
+        func touch(_ request: ControlRequest) -> Touch {
+            name == "browse.wait" && request.string("fn") != nil ? .acts : touch
+        }
     }
 
     static func find(_ name: String) -> Method? { all.first { $0.name == name } }
@@ -18,24 +30,24 @@ import vane
     static let all: [Method] = app + PageDriver.methods
 
     private static let app: [Method] = [
-        Method(name: "methods", summary: "this list", mutates: false) { _ in
-            all.map { ["name": $0.name, "summary": $0.summary, "mutates": $0.mutates] }
+        Method(name: "methods", summary: "this list", .nothing) { _ in
+            all.map { ["name": $0.name, "summary": $0.summary, "touch": $0.touch.rawValue] }
         },
-        Method(name: "tabs.list", summary: "tabs [space]", mutates: false) { request in
+        Method(name: "tabs.list", summary: "tabs [space]", .reads) { request in
             let space = try request.string("space").map(space(named:))
             return everyTab().filter { space == nil || $0.space?.id == space?.id }.map(describe)
         },
-        Method(name: "windows.list", summary: "browser windows", mutates: false) { _ in
+        Method(name: "windows.list", summary: "browser windows", .reads) { _ in
             stores().map { store in
                 ["id": label(window: store), "title": store.window?.title ?? "", "key": store.window?.isKeyWindow == true,
                  "space": store.currentSpace?.name ?? "", "tabs": store.tabs.count, "private": store.isPrivate]
             }
         },
-        Method(name: "spaces.list", summary: "Spaces of every profile", mutates: false) { _ in
+        Method(name: "spaces.list", summary: "Spaces of every profile", .nothing) { _ in
             let current = Set(stores().compactMap(\.currentSpaceID))
             return allSpaces().map { ["id": $0.id.uuidString, "name": $0.name, "current": current.contains($0.id)] }
         },
-        Method(name: "tabs.open", summary: "url [space] [background]", mutates: true) { request in
+        Method(name: "tabs.open", summary: "url [space] [background]", .acts) { request in
             let url = try webURL(request.require("url"))
             let background = request.bool("background")
             let space = try request.string("space").map(space(named:))
@@ -46,12 +58,12 @@ import vane
             let tab = store.newBlankTab(focus: !background, loading: url)
             return label(tab: tab)
         },
-        Method(name: "tabs.close", summary: "tab", mutates: true) { request in
+        Method(name: "tabs.close", summary: "tab", .acts) { request in
             let (tab, store) = try tab(request.require("tab"))
             store.close(tab.id)
             return nil
         },
-        Method(name: "activate", summary: "tab or space", mutates: true) { request in
+        Method(name: "activate", summary: "tab or space", .acts) { request in
             let target = try request.require("target")
             if let (tab, store) = try? tab(target) {
                 guard Windows.reveal(tab, in: store) else { throw ControlError.refused("\(target) can't be shown") }
@@ -62,7 +74,7 @@ import vane
             store.switchTo(space: space)
             return nil
         },
-        Method(name: "tabs.move", summary: "tab, space | pin | unpin", mutates: true) { request in
+        Method(name: "tabs.move", summary: "tab, space | pin | unpin", .acts) { request in
             let (tab, store) = try tab(request.require("tab"))
             if let name = request.string("space") {
                 await Spaces.moveAsync(tab.id, to: try space(named: name).id, as: .today, from: store)
@@ -75,35 +87,46 @@ import vane
             }
             return nil
         },
-        Method(name: "commands.list", summary: "command bar actions for the front window", mutates: false) { _ in
-            try paletteCommands().map { ["id": $0.id, "title": $0.title] }
+        Method(name: "commands.list", summary: "command bar actions `run` can take, for the front window", .nothing) { _ in
+            guard let store = front() else { throw ControlError.refused("no browser window is open") }
+            return paletteCommands(store).map { ["id": $0.id, "title": $0.title] }
         },
-        Method(name: "commands.run", summary: "name (title or id)", mutates: true) { request in
+        Method(name: "commands.run", summary: "name (title or id)", .acts) { request in
             let name = try request.require("name")
-            guard let command = try paletteCommands().first(where: {
+            // Menu commands act on `Windows.current`, which can be a private window: none is run then.
+            guard let store = Windows.current, ControlMethods.stores().contains(where: { $0 === store }) else {
+                throw ControlError.refused("the front window is private or not a browser window; commands run only in ordinary windows")
+            }
+            guard let command = paletteCommands(store).first(where: {
                 $0.id == name || $0.title.caseInsensitiveCompare(name) == .orderedSame
-            }) else { throw ControlError.bad("no command \(name); `vane commands` lists them") }
+            }) else { throw ControlError.bad("no command \(name) can be run; `vane commands` lists them") }
             command.run()
             return command.title
         },
-        Method(name: "state", summary: "[sidebar|library|space|window] UI state, for testing Vane", mutates: false) { request in
+        Method(name: "state", summary: "[sidebar|library|space|window] UI state, for testing Vane", .reads) { request in
             try state(request.string("part"))
         },
     ]
 
     // MARK: Command bar
 
-    /// Rows that would change settings, install something, delete data or need a person at
-    /// a panel are left out; everything else the command bar offers can be run.
-    static let refusedCommands: Set<String> = [
-        Command.settings.rawValue, Command.toggleToolbar.rawValue, Command.addToDock.rawValue,
-        Command.savePageAs.rawValue, Command.keyboardShortcutsHelp.rawValue,
-        "Clear Site Data…", "manageExtensions", "Link Preferences",
-    ]
+    /// The command-bar rows `vane run` may take, by id: moving around (navigation, tabs,
+    /// Spaces, panes), showing and hiding the sidebar, toolbar and panels, and rearranging
+    /// tabs without closing them. Nothing that writes the clipboard, opens a private window,
+    /// closes, clears or archives tabs, changes settings, turns on developer mode or the
+    /// inspector, sends a page anywhere or needs a person at a sheet. docs/CLI.md lists it.
+    static let runnableCommands: Set<String> = Set([
+        Command.newTab, .reopenClosedTab, .reload, .hardReload, .back, .forward, .find,
+        .zoomIn, .zoomOut, .actualSize, .showReader, .muteTab, .pauseAllMedia,
+        .pinTab, .favouriteTab, .addSplit, .removeSplit, .nextPane,
+        .toggleSidebar, .toggleToolbar, .nextSpace, .previousSpace,
+        .showLibrary, .viewArchive, .viewHistory, .showDownloads,
+    ].map(\.rawValue)).union(["Duplicate Tab", "New Folder"])
 
-    private static func paletteCommands() throws -> [PaletteCommand] {
-        guard let store = Windows.current ?? Windows.main else { throw ControlError.refused("no browser window is open") }
-        return PaletteCommand.all(for: store).filter { !refusedCommands.contains($0.id) }
+    static func runnable(_ id: String) -> Bool { runnableCommands.contains(id) || id.hasPrefix("moveToSpace:") }
+
+    private static func paletteCommands(_ store: TabStore) -> [PaletteCommand] {
+        PaletteCommand.all(for: store).filter { runnable($0.id) }
     }
 
     // MARK: Names
@@ -128,6 +151,14 @@ import vane
 
     /// Ordinary windows and Little Vanes. Private windows stay out of an agent's sight.
     static func stores() -> [TabStore] { TabStore.all.filter { !$0.isPrivate } }
+
+    /// The window an agent's request means when it names none: the key one, else the
+    /// frontmost ordinary one, and never a private window. `Windows.current` and
+    /// `Windows.main` both hand back a private window when it is in front.
+    static func front(little: Bool = true) -> TabStore? {
+        let open = stores().filter { !$0.isParked && $0.window != nil && (little || !$0.isLittle) }
+        return open.first { $0.window?.isKeyWindow == true } ?? open.last { !$0.isLittle } ?? open.last
+    }
 
     struct Located { let tab: Tab; let store: TabStore; let space: Space? }
 
@@ -172,7 +203,7 @@ import vane
     /// The window to put a tab in: the front one, switched to `space` if one is named.
     /// Nil when no window of that profile is open.
     private static func storeShowing(_ space: Space?) throws -> TabStore? {
-        guard let space else { return Windows.main }
+        guard let space else { return front(little: false) }
         if let showing = stores().first(where: { $0.currentSpaceID == space.id && $0.window != nil }) { return showing }
         guard let store = Windows.current(in: space.profileID) else { return nil }
         store.switchTo(space: space)
@@ -192,7 +223,7 @@ import vane
     // MARK: State
 
     private static func state(_ part: String?) throws -> [String: Any] {
-        guard let store = Windows.current ?? Windows.main else { throw ControlError.refused("no browser window is open") }
+        guard let store = front() else { throw ControlError.refused("no browser window is open") }
         func titles(_ kind: TabKind) -> [String] { store.tabs.filter { $0.kind == kind }.map(\.title) }
         let parts: [String: () -> Any] = [
             "window": {

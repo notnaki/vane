@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 import vane
-import VaneControl
 import VaneCommands
 import VaneCore
 import VaneUpdater
@@ -1042,7 +1041,7 @@ struct AdvancedPane: View {
     @AppStorage("userAgent") private var userAgent = ""
     @AppStorage("inspector") private var inspector = true
     @State private var predictive = Prefs.predictiveLoading
-    @State private var agentControl = ControlServer.allowed
+    @AppStorage(ControlHooks.allowKey, store: .vane) private var agentControl = false
 
     var body: some View {
         Pane(spacing: Look.inset / 2) {
@@ -1110,11 +1109,12 @@ struct AdvancedPane: View {
                              + "macOS — right-click → Inspect Element still works.")
                     SettingsRow("Allow agents to control Vane", icon: "terminal", tint: .blue) {
                         Toggle("Allow agents to control Vane", isOn: $agentControl).labelsHidden()
-                            .onChange(of: agentControl) { ControlServer.setAllowed(agentControl) }
+                            .onChange(of: agentControl) { ControlHooks.setAgentControl(agentControl) }
                     }
                     Footnote("Lets the vane command-line tool (Vane.app/Contents/Helpers/vane) open tabs, read pages, click and type in them for "
-                             + "agents running as you on this Mac. It can't quit Vane, delete data, read passwords, change settings or install "
-                             + "extensions. Stop on the pill that shows while an agent works cuts it off.")
+                             + "agents running as you on this Mac. Its eval command can read anything a page can, including what you type "
+                             + "into password fields, which is why this is off by default. It can't quit Vane, delete data, change settings "
+                             + "or install extensions. Stop on the pill that shows while an agent works turns this off.")
                 }
             }
 

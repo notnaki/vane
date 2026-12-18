@@ -18,8 +18,9 @@ enum Skill {
       off: ask the user to turn on Settings → Advanced → "Allow agents to control Vane".
     - To test Vane itself, run a copy with its own data: `VANE_DATA_DIR=$(mktemp -d ~/Downloads/vane-XXXX)`.
       A copy like that always listens; point `vane` at it with the same `VANE_DATA_DIR` or `--data-dir`.
-    - While you act, Vane shows "Agent is controlling Vane · Stop". If the user presses Stop,
-      every command fails with exit 2 until they turn control back on. Don't retry around it.
+    - While you work, Vane shows "Agent is controlling Vane · Stop". If the user presses Stop,
+      your running command is cancelled and every command fails with exit 2 until they turn
+      control back on. Don't retry around it.
 
     ## The loop: snapshot, act, check
 
@@ -46,7 +47,8 @@ enum Skill {
 
     App: `tabs [--space S]`, `windows`, `spaces`, `open URL [--space S] [--background]`,
     `close tN`, `activate tN|SPACE`, `move tN --space S|--pin|--unpin`, `commands`,
-    `run "Command name"` (a command-bar action, e.g. `run "Duplicate Tab"`), `state [sidebar|library|space|window]`.
+    `run "Command name"` (an allowed command-bar action, e.g. `run "Duplicate Tab"`; `commands` lists them),
+    `state [sidebar|library|space|window]`.
 
     Page (`vane browse …`, the active tab unless `--tab tN`):
     - `open URL`, `back`, `forward`, `reload`, `url`, `title`, `wait …`
@@ -60,6 +62,8 @@ enum Skill {
 
     Raw access: `vane methods` lists every method; `vane call browse.text -p selector=h1`.
 
+    Unknown options are errors. Text that starts with `-` goes after `--`: `vane browse fill '#q' -- -5`.
+
     ## Output
 
     Human text by default; `--json` prints the whole reply. Page text is cut at 12 000
@@ -68,8 +72,11 @@ enum Skill {
     ## Limits
 
     - Clicks, typing and screenshots need the tab on screen: `vane activate tN` first.
-    - Vane's own pages (Settings, passwords, extensions) can't be driven, and there is no way
-      to quit Vane, delete browsing data, read passwords, change settings or install extensions.
-    - Private windows are not listed.
+    - Snapshots, `get` and `text` don't read password fields. `eval` can read anything the
+      page can, passwords included: never use it to read credentials.
+    - Vane's own pages (Settings, passwords, extensions) can't be driven, and there is no
+      method to quit Vane, delete browsing data, change settings or install extensions.
+    - Private windows are not listed and are never acted on.
+    - A request line is at most 1 MB; keep an `upload` under about 750 KB.
     """#
 }
