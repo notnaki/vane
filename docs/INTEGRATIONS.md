@@ -385,7 +385,8 @@ The extension's tabs sit next to Elements and Console.
 - **Claude in Chrome** hasn't been tried with a real account. It can't read console or
   network events or answer page dialogs. It drives background tabs, several at once, only
   after you turn on **Let it control background tabs** on its page in Extensions; a driven
-  tab's sidebar row shows it, and it isn't suspended while driven.
+  tab's sidebar row shows it, and it isn't suspended while driven. With the setting off, a
+  command on a background tab fails with a message telling the agent why and not to retry.
 - **`chrome.debugger`** supports evaluating script, screenshots, mouse, keys and
   navigation; other protocol commands fail. **`chrome.tabGroups`** colours aren't shown,
   groups stay in one window, and `tabs.onUpdated` doesn't report group changes.

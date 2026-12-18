@@ -239,7 +239,7 @@ import XCTest
         // No attaching to a page shown without the pill, as a Peek shows one.
         mount.showsDebuggerPill = false
         let unseen = try await run("return await failure(chrome.debugger.attach({tabId}, '1.3'))", in: page)
-        XCTAssertEqual(unseen, "Vane can only control a tab that is on screen.")
+        XCTAssertEqual(unseen, ExtensionDebugger.offScreen)
         XCTAssertNil(host.debugger.session(on: tab.id))
         mount.showsDebuggerPill = true
         let attach = try await run("""
@@ -514,7 +514,7 @@ import XCTest
                     await failure(send('Page.captureScreenshot', {}))].join('|');
             """, in: page)
         tab.web.isHidden = false
-        XCTAssertEqual(hidden, Array(repeating: "Vane can only control a tab that is on screen.", count: 4).joined(separator: "|"))
+        XCTAssertEqual(hidden, Array(repeating: ExtensionDebugger.offScreen, count: 4).joined(separator: "|"))
         // On screen but with no pill over it (a Peek, a popup): nothing runs there either.
         mount.showsDebuggerPill = false
         let unmarked = try await run("""
@@ -522,7 +522,7 @@ import XCTest
                     await failure(send('Page.captureScreenshot', {}))].join('|');
             """, in: page)
         mount.showsDebuggerPill = true
-        XCTAssertEqual(unmarked, Array(repeating: "Vane can only control a tab that is on screen.", count: 2).joined(separator: "|"))
+        XCTAssertEqual(unmarked, Array(repeating: ExtensionDebugger.offScreen, count: 2).joined(separator: "|"))
         XCTAssertTrue(window.firstResponder === holder, "A hidden page took the keyboard")
         let untouched = try await run("return JSON.parse(await evaluate('i.value')).result.value", in: page)
         XCTAssertEqual(untouched, "xqr")
@@ -554,7 +554,7 @@ import XCTest
         try await wait("input on the staged page") { try await self.run(value, in: page) == "xqrqrqr" }
         let stage = try XCTUnwrap(tab.web.window)
         let stagedShot = try await run(input + shot, in: page)
-        XCTAssertNotEqual(stagedShot?.hasPrefix("0x"), true, "A staged page is captured: \(stagedShot ?? "nil")")
+        XCTAssertEqual(stagedShot.map { $0.contains("x") && !$0.hasPrefix("0x") }, true, "A staged page is captured: \(stagedShot ?? "nil")")
         XCTAssertFalse(stage === window)
         XCTAssertFalse(stage.isVisible, "The stage is never on screen")
         debugger.release(try XCTUnwrap(debugger.session(on: tab.id)))
@@ -564,14 +564,14 @@ import XCTest
         try await wait("text inserted on the stage") { try await self.run(value, in: page) == "xqrqrqrs" }
         mount.show(tab.web)
         XCTAssertTrue(tab.web.window === window, "The card takes the page back from the stage")
-        // Taken back mid-session: refused, and off the stage.
         mount.remove(tab.web)
         _ = try await run(input + "await send('Input.insertText', {text: 't'}); return 'sent'", in: page)
         XCTAssertTrue(tab.web.window === stage)
         try await wait("text inserted on the stage again") { try await self.run(value, in: page) == "xqrqrqrst" }
+        // Taken back mid-session: refused, and off the stage.
         UserDefaults.vane.removeObject(forKey: background)
         let refused = try await run("return await failure(send('Input.insertText', {text: 'u'}))", in: page)
-        XCTAssertEqual(refused, "Vane can only control a tab that is on screen.")
+        XCTAssertEqual(refused, ExtensionDebugger.offScreen)
         XCTAssertNil(tab.web.superview, "Taking the permission back takes the page off the stage")
         mount.show(tab.web)
         XCTAssertTrue(window.makeFirstResponder(tab.web))

@@ -572,7 +572,11 @@ extension ExtensionDebugger {
     // (`ExtensionDebuggerAPI.stage`), and its sidebar row shows who is driving it. Many
     // such pages can be driven at once, as in Chrome.
 
-    private static let offScreen = "Vane can only control a tab that is on screen."
+    /// Written for the agent reading it: the reason, and that retrying will not help, so an
+    /// extension like Claude stops rather than spending turns on a tab it cannot reach.
+    static let offScreen = "This tab is not on screen, and Vane lets this extension control only the tab the user is "
+        + "looking at. Retrying will not help. Ask the user to switch to this tab, or to turn on \"Let it control "
+        + "background tabs\" for this extension in Vane's Extensions settings."
 
     /// Asked again as the event is made: the user may have switched tabs since `page`, and
     /// the page they left stays in the window, hidden.
