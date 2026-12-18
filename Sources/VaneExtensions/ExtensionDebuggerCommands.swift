@@ -221,7 +221,7 @@ extension ExtensionDebuggerAPI {
     // MARK: Input
 
     /// DOM `code` to the Mac virtual key code WebKit derives it back from.
-    nonisolated static let keyCodes: [String: UInt16] = [
+    nonisolated package static let keyCodes: [String: UInt16] = [
         "KeyA": 0, "KeyS": 1, "KeyD": 2, "KeyF": 3, "KeyH": 4, "KeyG": 5, "KeyZ": 6, "KeyX": 7, "KeyC": 8, "KeyV": 9,
         "KeyB": 11, "KeyQ": 12, "KeyW": 13, "KeyE": 14, "KeyR": 15, "KeyY": 16, "KeyT": 17, "Digit1": 18, "Digit2": 19,
         "Digit3": 20, "Digit4": 21, "Digit6": 22, "Digit5": 23, "Equal": 24, "Digit9": 25, "Digit7": 26, "Minus": 27,
@@ -234,7 +234,7 @@ extension ExtensionDebuggerAPI {
     ]
 
     /// What AppKit puts in `characters` for keys that type nothing.
-    nonisolated static let functionCharacters: [String: Int] = [
+    nonisolated package static let functionCharacters: [String: Int] = [
         "Enter": 0x0D, "NumpadEnter": 0x03, "Tab": 0x09, "Backspace": 0x7F, "Escape": 0x1B, "Delete": NSDeleteFunctionKey,
         "ArrowUp": NSUpArrowFunctionKey, "ArrowDown": NSDownArrowFunctionKey, "ArrowLeft": NSLeftArrowFunctionKey,
         "ArrowRight": NSRightArrowFunctionKey, "Home": NSHomeFunctionKey, "End": NSEndFunctionKey,

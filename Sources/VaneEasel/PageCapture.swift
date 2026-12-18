@@ -124,7 +124,7 @@ extension PageCapture {
     }
 
     /// PDF rendering includes the document outside the viewport without moving the live page.
-    static func fullPage(in web: WKWebView) async throws -> NSImage {
+    package static func fullPage(in web: WKWebView) async throws -> NSImage {
         let dimensions: [Double] = try await withCheckedThrowingContinuation { continuation in
             web.evaluateJavaScript("""
             (() => {
