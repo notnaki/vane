@@ -366,10 +366,22 @@ import VaneTools
 
     /// Runs `body` as an async function in the private world with `V` in scope and
     /// `arguments` as named variables. The value comes back through JSON, so only data does.
+    /// An element that isn't there yet is waited for, up to `appear` seconds, as agent-browser
+    /// and Playwright do: a click usually reveals what the next command acts on a frame or a
+    /// fetch later, and a chained `batch` has no snapshot in between to notice. Every body
+    /// looks its element up before acting, so a retry never repeats a side effect.
     static func js(_ web: WKWebView, _ body: String, _ arguments: [String: Any] = [:],
-                   timeout: Double = 20) async throws -> Any? {
-        try await call(web, library + "\nreturn __out(await (async () => {\n" + body + "\n})());", arguments, world,
-                       timeout: timeout)
+                   timeout: Double = 20, appear: Double = 5) async throws -> Any? {
+        let source = library + "\nreturn __out(await (async () => {\n" + body + "\n})());"
+        let deadline = Date.now.addingTimeInterval(appear)
+        while true {
+            do {
+                return try await call(web, source, arguments, world, timeout: timeout)
+            } catch let error as ControlError where error.message.hasPrefix("no element matches")
+                        && !error.message.hasSuffix("that ref") && Date.now < deadline {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        }
     }
 
     private final class Once: @unchecked Sendable { var done = false }
@@ -490,7 +502,12 @@ import VaneTools
         let deadline = Date.now.addingTimeInterval(r.number("timeout", in: 0.1...55) ?? 10)
         let check: () async throws -> Bool
         if let glob = r.string("url") {
-            check = { fnmatch(glob, web.url?.absoluteString ?? "", 0) == 0 }
+            // The url changes when the navigation commits, before the new document has loaded:
+            // waiting for the url alone handed agents the old page's text.
+            check = {
+                guard fnmatch(glob, web.url?.absoluteString ?? "", 0) == 0, !web.isLoading else { return false }
+                return try await js(web, "return document.readyState") as? String == "complete"
+            }
         } else if let text = r.string("text") {
             check = { try await js(web, "return (document.body?.innerText || '').includes(text)", ["text": text]) as? Bool == true }
         } else if let selector = r.string("selector") {

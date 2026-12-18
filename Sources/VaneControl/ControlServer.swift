@@ -15,7 +15,6 @@ import vane
     private static var listener: ControlListener?
     /// Only a copy with its own data directory: Stop there holds until the next launch.
     private static var stopped = false
-    private static let pill = UUID()
 
     /// A copy pointed at its own data directory always listens.
     package static var isolated: Bool { Store.overrideDirectory != nil }
@@ -23,7 +22,10 @@ import vane
     package static var isListening: Bool { listener != nil }
     package static var socketURL: URL { Store.directory.appendingPathComponent(socketName) }
 
-    package static func install() { ControlHooks.setAgentControl = setAllowed }
+    package static func install() {
+        ControlHooks.setAgentControl = setAllowed
+        AgentControlActivity.shared.stop = stop
+    }
 
     /// The Settings switch.
     package static func setAllowed(_ on: Bool) {
@@ -54,7 +56,8 @@ import vane
     package static func stop() {
         if isolated { stopped = true } else { UserDefaults.vane.set(false, forKey: ControlHooks.allowKey) }
         apply()
-        Toasts.show("Agent control stopped", icon: .symbol("hand.raised"), in: ControlMethods.front(), id: pill)
+        AgentControlActivity.shared.end()
+        Toasts.show("Agent control stopped", icon: .symbol("hand.raised"), in: ControlMethods.front())
     }
 
     static func handle(_ line: Data) async -> Data {
@@ -83,15 +86,11 @@ import vane
         }
     }
 
-    /// "Agent is controlling Vane · Stop" in the front browser window, for every request that
-    /// touches a page or a tab; a quieter "reading" for one that only looks. Each request
-    /// re-puts the same pill, so it stays while an agent works and goes on its own clock
-    /// once it stops.
+    /// The pill over the page (`AgentControlPill`) for every request that touches a page or
+    /// a tab: "controlling" for one that acts, a quieter "reading" for one that only looks.
     private static func showPill(_ touch: ControlMethods.Touch) {
         guard touch != .nothing else { return }
-        let text = touch == .acts ? "Agent is controlling Vane" : "Agent is reading Vane"
-        Toasts.show(text, icon: .symbol("cursorarrow.motionlines"),
-                    action: ("Stop", { ControlServer.stop() }), in: ControlMethods.front(), id: pill)
+        AgentControlActivity.shared.touch(acting: touch == .acts, in: ControlMethods.front())
     }
 }
 

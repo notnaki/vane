@@ -97,7 +97,7 @@ import VaneControl
         try require(try await vane("browse", "fill", field!, "hello world").code == 0, "vane browse fill")
         let value = try await vane("browse", "eval", "document.querySelector('#q').value").out
         try require(value == "hello world", "fill typed into the field (\(value))")
-        let trusted = try await vane("browse", "get", "attr", "data-trusted", "#q").out
+        let trusted = try await vane("browse", "get", "attr", "#q", "data-trusted").out
         try require(trusted == "true", "typing reaches the page as trusted input events (\(trusted))")
         try require(try await vane("browse", "click", button!).code == 0, "vane browse click")
         let clicked = try await vane("browse", "text", "#out").out

@@ -120,10 +120,10 @@ Safety (PR 1):
   Stop cancels every running request, closes every connection and turns the Settings
   switch off (persisted, so the switch shows the truth). A `VANE_DATA_DIR` copy has no
   switch and stays stopped until it is relaunched.
-  *As built:* the pill is Vane's own toast (`Toasts.show` with a fixed id, so each request
-  re-puts the same pill and restarts its clock instead of sliding a new one in). It shows in
-  the front non-private browser window and goes after the toast duration (Settings' toast
-  seconds); another toast can replace it until the next request.
+  *As built:* the pill is its own view (`AgentControlPill`, in `vane`), pinned top-centre
+  over the page of the front non-private browser window. It stays 20 s after the agent's
+  last request, so it doesn't blink between commands while a task runs; acting outranks
+  reading for that hold. `vane open` closes the command bar an empty window opens with.
 - A request can never quit Vane, delete browsing data, read or fill saved passwords from the
   password manager, change settings, or install extensions. Those methods don't exist.
   The snapshot, `find`, `get` and `text` never read a password field's value, but `eval`

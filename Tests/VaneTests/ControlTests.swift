@@ -159,6 +159,22 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(try call("browse", "eval", "-").params["js"] as? String, "from stdin", "a lone - is an argument")
     }
 
+    func testBatchLinesSplitLikeAShellAndInheritTheOuterFlags() throws {
+        let outer = try CLI.parse(["batch", "--data-dir", "/tmp/d", "--tab", "t2", "--json"])
+        let step = try CLI.batchStep(#"vane browse fill @e1 "two words" "it's" 'a\b' c\ d"#, inheriting: outer)
+        XCTAssertEqual(step.positional, ["browse", "fill", "@e1", "two words", "it's", #"a\b"#, "c d"])
+        XCTAssertEqual(step.value("--data-dir"), "/tmp/d")
+        XCTAssertEqual(step.value("--tab"), "t2")
+        XCTAssertTrue(step.has("--json"))
+        XCTAssertEqual(try CLI.batchStep("browse text --tab t5", inheriting: outer).value("--tab"), "t5",
+                       "a line's own --tab wins")
+        XCTAssertEqual(try CLI.batchStep(#"browse fill @e1 """#, inheriting: outer).positional.last, "",
+                       "an empty quoted word is still a word")
+        XCTAssertThrowsError(try CLI.batchStep(#"browse fill @e1 "open"#, inheriting: outer))
+        XCTAssertEqual(try CLI.call(for: CLI.parse(["browse", "get", "attr", "#q", "data-x"]), stdin: { "" })
+            .params["name"] as? String, "data-x", "get attr takes the element first, as agent-browser does")
+    }
+
     func testPageTextCannotWriteTerminalEscapes() {
         XCTAssertEqual(CLI.sanitize("a\u{1B}[2Jb\u{9B}c\td\ne\u{7}\u{7F}", max: 100), "a[2Jbc\td\ne")
         XCTAssertTrue(CLI.sanitize(String(repeating: "x", count: 20), max: 5).hasPrefix("xxxxx\n…"))

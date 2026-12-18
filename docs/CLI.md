@@ -40,11 +40,20 @@ vane browse screenshot -o page.png
 vane run "Duplicate Tab"               # an allowed command-bar action; `vane commands` lists them
 ```
 
+Chain commands with `batch`: each quoted command runs in order over the same socket, and the
+first failure stops the rest with that command's exit code. With no arguments it reads one
+command per line from stdin (blank lines and `#` comments are skipped):
+
+```sh
+vane batch 'browse fill @e2 "ada@example.com"' 'browse press Enter' 'browse wait --text Welcome'
+printf 'open https://example.com\nbrowse wait\nbrowse snapshot -i\n' | vane batch
+```
+
 `vane` with no arguments prints every command. Page commands act on the front window's
 active tab unless you pass `--tab tN`. Selectors are `@eN` (a ref from the last
 snapshot), CSS, `text=…`, `role=button[name="…"]` or `xpath=…`. A ref stays the same
 across snapshots of an unchanged page and goes stale when the page navigates; a stale ref
-is an error, never a click on something else. An unknown option is an error; text that
+is an error, never a click on something else. A command waits up to 5 s for a CSS, text or role selector's element to appear, so a chain of commands doesn't race the page. An unknown option is an error; text that
 starts with `-` goes after `--` (`vane browse fill '#q' -- -5`).
 
 Output is plain text by default and the whole reply as JSON with `--json`. Page text is

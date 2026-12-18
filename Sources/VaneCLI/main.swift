@@ -45,22 +45,37 @@ case "install-cli":
 default: break
 }
 
-do {
+/// One command: its output, or a thrown `CLI.Failure`. `batch` runs several over this.
+@MainActor func execute(_ arguments: CLI.Arguments) throws -> String {
     let call = try CLI.call(for: arguments, stdin: readStdin)
     let directories = CLI.socketDirectories(dataDir: arguments.value("--data-dir"), environment: environment, home: home)
     let reply = try CLI.send(call, directories: directories)
     if let error = reply["error"] as? [String: Any] {
         if json { say(String(decoding: try JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)) }
-        fail(CLI.sanitize("\(error["code"] ?? "error"): \(error["message"] ?? "")", max: max), 1)
+        throw CLI.Failure.refused("\(error["code"] ?? "error"): \(error["message"] ?? "")")
     }
-    if json {
-        var out = reply
-        // A picture goes to its file either way; the JSON says where.
-        if case .image = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
-        if case .pdf = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
-        say(String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self))
+    guard json else { return try CLI.render(reply["result"], as: call.output) }
+    var out = reply
+    // A picture goes to its file either way; the JSON says where.
+    if case .image = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
+    if case .pdf = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
+    return String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
+}
+
+do {
+    if arguments.positional.first == "batch" {
+        // `vane batch 'browse fill @e1 hi' 'browse press Enter'`, or one command per stdin line.
+        // Each runs in order and the first failure stops the rest, with that command's exit code.
+        let given = Array(arguments.positional.dropFirst())
+        let lines = given.isEmpty ? readStdin().split(separator: "\n").map(String.init) : given
+        for line in lines where !line.trimmingCharacters(in: .whitespaces).isEmpty && !line.hasPrefix("#") {
+            let step = try CLI.batchStep(line, inheriting: arguments)
+            guard step.positional.first != "batch" else { throw CLI.Failure.refused("batch can't run batch") }
+            if !json { say("$ vane " + line) }
+            say(try execute(step), max: max)
+        }
     } else {
-        say(try CLI.render(reply["result"], as: call.output), max: max)
+        say(try execute(arguments), max: max)
     }
 } catch CLI.Failure.refused(let m) {
     fail(m, 1)

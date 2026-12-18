@@ -44,7 +44,34 @@ enum CLI {
                                           "--text", "--fn", "--timeout", "--el", "-o", "--by", "--name", "--params",
                                           "--target", "-p"]
     static let switchFlags: Set<String> = ["--json", "--background", "--pin", "--unpin", "-i", "--interactive", "--full",
-                                           "--double", "--right", "--page-world", "--project", "--help", "-h"]
+                                           "--double", "--right", "--page-world", "--project", "--help", "-h",
+                                           "--load"]  // `wait --load`: agent-browser's spelling of the default
+
+    /// One line of `vane batch`: split like a shell would (quotes and backslashes), then
+    /// given the outer `--data-dir`, `--tab` and `--json` unless the line sets its own.
+    static func batchStep(_ line: String, inheriting outer: Arguments) throws -> Arguments {
+        var words: [String] = [], word = "", quote: Character?, escaped = false, started = false
+        for c in line {
+            if escaped { word.append(c); escaped = false; continue }
+            if c == "\\", quote != "'" { escaped = true; started = true; continue }
+            if let q = quote {
+                if c == q { quote = nil } else { word.append(c) }
+            } else if c == "\"" || c == "'" {
+                quote = c; started = true
+            } else if c == " " || c == "\t" {
+                if started { words.append(word); word = ""; started = false }
+            } else {
+                word.append(c); started = true
+            }
+        }
+        guard quote == nil, !escaped else { throw Failure.refused("batch: unclosed quote in: \(line)") }
+        if started { words.append(word) }
+        if words.first == "vane" { words.removeFirst() }
+        var step = try parse(words)
+        for key in ["--data-dir", "--tab"] where step.values[key] == nil { step.values[key] = outer.values[key] }
+        if outer.has("--json") { step.flags.insert("--json") }
+        return step
+    }
 
     static func parse(_ args: [String]) throws -> Arguments {
         var parsed = Arguments()
@@ -157,8 +184,9 @@ enum CLI {
         case "get":
             let what = try need("attr|value|html|box")
             if what == "attr" {
-                let name = try need("NAME")
-                return make("get", ["what": what, "name": name, "selector": try need("SELECTOR")])
+                // agent-browser's order: the element first, then the attribute.
+                let selector = try need("SELECTOR")
+                return make("get", ["what": what, "selector": selector, "name": try need("NAME")])
             }
             return make("get", ["what": what, "selector": try need("SELECTOR")])
         case "find":
@@ -391,12 +419,13 @@ enum CLI {
           commands                     run "Command name"
           state [sidebar|library|space|window]
           call METHOD [-p k=v]… [--params JSON|-]     methods [NAME]
+          batch 'CMD …' 'CMD …'…  (or one command per stdin line): in order, stops at the first failure
 
         page (vane browse CMD [--tab tN]; the active tab otherwise):
           open URL | back | forward | reload | url | title
-          wait [--url GLOB|--text T|--selector S|--fn JS] [--timeout S]   (default: page load)
+          wait [--load|--url GLOB|--text T|--selector S|--fn JS] [--timeout S]   (default: page load)
           snapshot [-i] [--selector S] [--depth N]
-          text [SEL]   get attr NAME SEL | get value|html|box SEL   find role|text|label VALUE [--name N]
+          text [SEL]   get attr SEL NAME | get value|html|box SEL   find role|text|label VALUE [--name N]
           screenshot [--full] [--el SEL] [-o FILE]    pdf -o FILE
           click SEL [--double|--right]   hover SEL   fill SEL TEXT   type SEL TEXT   press KEY
           select SEL VALUE…   check SEL   uncheck SEL   scroll [SEL] [--by DX,DY]   upload SEL FILE…

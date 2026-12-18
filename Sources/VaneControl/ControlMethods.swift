@@ -55,6 +55,8 @@ import vane
                 let store = Windows.open(urls: [url], space: space, focus: false)
                 return store.tabs.last.map { label(tab: $0) }
             }
+            // The command bar an empty window opens with would sit over the new page.
+            if !background, store.palette != nil { store.palette = nil }
             let tab = store.newBlankTab(focus: !background, loading: url)
             return label(tab: tab)
         },

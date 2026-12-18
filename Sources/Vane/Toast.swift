@@ -136,15 +136,12 @@ import SwiftUI
     package static func show(_ text: String, icon: Icon? = nil, kind: Kind = .normal, detail: String? = nil,
                      spoken: String? = nil, action: (title: String, run: @MainActor () -> Void)? = nil,
                      in store: TabStore? = Windows.current, replacingCurrent: Bool = true,
-                     raisedByPage: Bool = false, id: UUID? = nil) {
+                     raisedByPage: Bool = false) {
         guard replacingCurrent || shared.queue.latest == nil else { return }
-        var toast = Toast(text: text, action: action,
-                          owner: store.map(ObjectIdentifier.init),
-                          armedAt: raisedByPage ? .now + SitePermissionPrompt.armDelay : nil,
-                          icon: icon, kind: kind, detail: detail, spoken: spoken)
-        // A caller's own id re-puts the same pill: its clock restarts and it doesn't slide in again.
-        if let id { toast.id = id }
-        shared.put(toast)
+        shared.put(Toast(text: text, action: action,
+                         owner: store.map(ObjectIdentifier.init),
+                         armedAt: raisedByPage ? .now + SitePermissionPrompt.armDelay : nil,
+                         icon: icon, kind: kind, detail: detail, spoken: spoken))
     }
 
     /// Up it goes, and whatever was showing goes with it — clock, hover and all. Dropping
