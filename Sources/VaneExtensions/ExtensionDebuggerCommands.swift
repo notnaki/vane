@@ -396,10 +396,9 @@ extension ExtensionDebugger {
               !tab.isPrivate || context.hasAccessToPrivateData else {
             throw ExtensionHost.Failure("No tab with given id \(label).")
         }
-        guard ExtensionDebuggerAPI.isShowing(web) || ExtensionDebuggerAPI.reachesBackground(context) else {
-            // Taken back since the last command: off the stage, too.
-            ExtensionDebuggerAPI.unstage(web)
-            throw ExtensionHost.Failure(Self.offScreen)
+        if !ExtensionDebuggerAPI.isShowing(web) {
+            // Refused, or taken back since the last command: off the stage, too.
+            do { try mayReachBackground(context) } catch { ExtensionDebuggerAPI.unstage(web); throw error }
         }
         let probe = try await probe(web)
         guard probe.count == 4, let href = probe[0] as? String, let url = URL(string: href),
@@ -572,11 +571,45 @@ extension ExtensionDebugger {
     // (`ExtensionDebuggerAPI.stage`), and its sidebar row shows who is driving it. Many
     // such pages can be driven at once, as in Chrome.
 
+    /// Controlling background tabs is a permission of its own, asked for the first time an
+    /// extension reaches for a tab off screen and remembered either way. The Extensions
+    /// page shows it and changes it.
+    static var askBackground: @MainActor (_ name: String?) -> Bool = { name in
+        let alert = StyledAlert()
+        alert.symbol = "cursorarrow.rays"
+        alert.messageText = "Allow “\(name ?? "An extension")” to control tabs in the background?"
+        alert.informativeText = "It could read, click, type in and take pictures of tabs you are not looking at, "
+            + "several at once. Their rows in the sidebar show it. You can change this in Extensions."
+        alert.addButton(withTitle: "Don't Allow")
+        alert.addButton(withTitle: "Allow")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+    /// Extensions (by host) whose question is on screen: one question at a time each.
+    private static var asking = Set<String>()
+
+    /// Throws unless this extension may drive a tab off screen, asking the user if they
+    /// have never answered.
+    private func mayReachBackground(_ context: WKWebExtensionContext) throws {
+        if ExtensionDebuggerAPI.reachesBackground(context) { return }
+        let owner = context.baseURL.host ?? ""
+        let key = ExtensionDebuggerAPI.backgroundKey + "." + owner
+        guard UserDefaults.vane.object(forKey: key) == nil else { throw ExtensionHost.Failure(Self.offScreen) }
+        guard !Self.asking.contains(owner) else { throw ExtensionHost.Failure(Self.awaitingAnswer) }
+        Self.asking.insert(owner)
+        defer { Self.asking.remove(owner) }
+        let allowed = Self.askBackground(context.webExtension.displayName)
+        UserDefaults.vane.set(allowed, forKey: key)
+        guard allowed else { throw ExtensionHost.Failure(Self.offScreen) }
+    }
+
+    static let awaitingAnswer = "Vane is asking the user whether this extension may control background tabs. "
+        + "Wait for their answer, then try again."
+
     /// Written for the agent reading it: the reason, and that retrying will not help, so an
     /// extension like Claude stops rather than spending turns on a tab it cannot reach.
     static let offScreen = "This tab is not on screen, and Vane lets this extension control only the tab the user is "
-        + "looking at. Retrying will not help. Ask the user to switch to this tab, or to turn on \"Let it control "
-        + "background tabs\" for this extension in Vane's Extensions settings."
+        + "looking at: the user has not allowed it to control background tabs. Retrying will not help. Ask the user to "
+        + "switch to this tab, or to turn on \"Control background tabs\" for this extension in Vane's Extensions settings."
 
     /// Asked again as the event is made: the user may have switched tabs since `page`, and
     /// the page they left stays in the window, hidden.

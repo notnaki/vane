@@ -24,10 +24,16 @@ import XCTest
     private var windows: [NSWindow] = []
     private var server: NavigationHTTPFixture!
     private var originalPolicy: NSApplication.ActivationPolicy!
+    private var originalAsk = ExtensionDebugger.askBackground
+    /// How often the background permission was asked for, and the answer the test gives.
+    private var asked = 0
+    private var allowBackground = false
 
     override func setUp() async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared
+        originalAsk = ExtensionDebugger.askBackground
+        ExtensionDebugger.askBackground = { [unowned self] _ in asked += 1; return allowBackground }
         originalPolicy = NSApp.activationPolicy()
         profile = UUID()
         server = try NavigationHTTPFixture()
@@ -85,6 +91,7 @@ import XCTest
         try? FileManager.default.removeItem(at: folder)
         try await NativeFixtureProfileCleanup.release([profile])
         NSApp.setActivationPolicy(originalPolicy)
+        ExtensionDebugger.askBackground = originalAsk
     }
 
     private func wait(_ description: String, until ready: () async throws -> Bool) async throws {
@@ -236,10 +243,15 @@ import XCTest
         // Nothing before attach; one debugger per tab.
         let refused = try await run("return await failure(send('Page.enable'))", in: page)
         XCTAssertEqual(refused, "Debugger is not attached to the tab with id: \(id).")
-        // No attaching to a page shown without the pill, as a Peek shows one.
+        // No attaching to a page shown without the pill, as a Peek shows one, unless the
+        // user allows background tabs: asked once, here, and refused.
+        let background = ExtensionDebuggerAPI.backgroundKey + "." + (context.baseURL.host ?? "")
+        defer { UserDefaults.vane.removeObject(forKey: background) }
         mount.showsDebuggerPill = false
         let unseen = try await run("return await failure(chrome.debugger.attach({tabId}, '1.3'))", in: page)
         XCTAssertEqual(unseen, ExtensionDebugger.offScreen)
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(UserDefaults.vane.object(forKey: background) as? Bool, false, "A refusal is remembered")
         XCTAssertNil(host.debugger.session(on: tab.id))
         mount.showsDebuggerPill = true
         let attach = try await run("""
@@ -515,6 +527,7 @@ import XCTest
             """, in: page)
         tab.web.isHidden = false
         XCTAssertEqual(hidden, Array(repeating: ExtensionDebugger.offScreen, count: 4).joined(separator: "|"))
+        XCTAssertEqual(asked, 1, "Refused once, never asked again")
         // On screen but with no pill over it (a Peek, a popup): nothing runs there either.
         mount.showsDebuggerPill = false
         let unmarked = try await run("""
@@ -527,11 +540,11 @@ import XCTest
         let untouched = try await run("return JSON.parse(await evaluate('i.value')).result.value", in: page)
         XCTAssertEqual(untouched, "xqr")
 
-        // Let into background tabs, it drives that hidden page: clicks, keys, script and a
-        // picture all land, and the user's keyboard still stays where it is.
+        // Allowed when asked, it drives that hidden page: clicks, keys, script and a picture
+        // all land, and the user's keyboard still stays where it is.
         let background = ExtensionDebuggerAPI.backgroundKey + "." + (page.url?.host ?? "")
-        UserDefaults.vane.set(true, forKey: background)
-        defer { UserDefaults.vane.removeObject(forKey: background) }
+        UserDefaults.vane.removeObject(forKey: background)
+        allowBackground = true
         tab.web.isHidden = true
         let value = "return JSON.parse(await evaluate('i.value')).result.value"
         let shot = """
@@ -542,6 +555,8 @@ import XCTest
         _ = try await run(input + "await attempt(); return 'sent'", in: page)
         // Keys reach the page in turn, each after the last is handled: wait for them all.
         try await wait("input on the hidden page") { try await self.run(value, in: page) == "xqrqr" }
+        XCTAssertEqual(asked, 2)
+        XCTAssertEqual(UserDefaults.vane.object(forKey: background) as? Bool, true, "An allowance is remembered")
         let behind = try await run(input + shot, in: page)
         let scale = Int(window.backingScaleFactor)
         XCTAssertEqual(behind, "\(600 * scale)x\(400 * scale)")
@@ -568,8 +583,8 @@ import XCTest
         _ = try await run(input + "await send('Input.insertText', {text: 't'}); return 'sent'", in: page)
         XCTAssertTrue(tab.web.window === stage)
         try await wait("text inserted on the stage again") { try await self.run(value, in: page) == "xqrqrqrst" }
-        // Taken back mid-session: refused, and off the stage.
-        UserDefaults.vane.removeObject(forKey: background)
+        // Taken back mid-session in Extensions: refused, and off the stage.
+        UserDefaults.vane.set(false, forKey: background)
         let refused = try await run("return await failure(send('Input.insertText', {text: 'u'}))", in: page)
         XCTAssertEqual(refused, ExtensionDebugger.offScreen)
         XCTAssertNil(tab.web.superview, "Taking the permission back takes the page off the stage")
