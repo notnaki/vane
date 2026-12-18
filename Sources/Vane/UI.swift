@@ -7486,15 +7486,16 @@ struct SidebarPageIcon: View {
         }
         .frame(width: size, height: size)
         // The mark is cut out of the glyph under it, so it reads on any sidebar colour
-        // instead of getting lost in the octocat.
+        // instead of getting lost in the octocat. The mask overhangs the frame: a tab row's
+        // favicon is drawn 18pt in this 16pt box, and must not be cropped square.
         .mask {
             if hasMark {
-                Rectangle().overlay(alignment: .bottomTrailing) {
+                Rectangle().padding(-size).overlay(alignment: .bottomTrailing) {
                     Circle().frame(width: size * 0.68, height: size * 0.68)
                         .offset(x: size * 0.2, y: size * 0.2).blendMode(.destinationOut)
                 }
                 .compositingGroup()
-            } else { Rectangle() }
+            } else { Rectangle().padding(-size) }
         }
         .overlay(alignment: .bottomTrailing) {
             // GitHub's own marks, from the API rather than a page load. Merged and closed
