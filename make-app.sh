@@ -97,9 +97,9 @@ WEBAPP_INSTALLER_BIN=".build/$CONF/VaneWebAppInstaller"
 build_helper "$WEBAPP_INSTALLER_BIN" -O -package-name vane Sources/VaneCore/WebApps.swift Sources/Vane/AppIconPersistence.swift \
   Sources/VaneMenu/WebAppInstalling.swift Sources/WebAppInstaller/main.swift
 
-echo ">> building vane command-line client..."
+# The vane command-line client is SwiftPM's own `vane-cli` product, built above with the app.
 CLI_BIN=".build/$CONF/vane-cli"
-build_helper "$CLI_BIN" -swift-version 6 -O -module-name VaneCLI Sources/VaneCLI/CLI.swift Sources/VaneCLI/Skill.swift Sources/VaneCLI/main.swift
+[ -x "$CLI_BIN" ] || { echo "FAIL: $CLI_BIN is missing; run swift build -c $CONF"; exit 1; }
 
 echo ">> compiling app icon..."
 ICONOUT="$(mktemp -d)"
