@@ -1,0 +1,114 @@
+# `vane` CLI: drive Vane from the shell
+
+Goal: one agent can drive Vane from a terminal, as Ardia's `ardia` CLI drives Ardia, without
+XCTest runs, extra agents, real mouse input or stealing focus. The user chose full Ardia
+parity (option D), delivered in two PRs.
+
+## Who uses it
+
+- **Agents doing web tasks in the user's own Vane.** Off until the user turns on
+  Settings → Advanced → "Allow agents to control Vane".
+- **Agents checking Vane changes against an isolated copy** (`VANE_DATA_DIR=<empty folder>`).
+  A copy with its own data directory always listens: it holds nothing of the user's.
+
+## Transport
+
+- The app listens on a Unix socket at `<Store.directory>/VaneControl.sock`. The socket is
+  mode 0600 and its folder is 0700. A peer whose uid (`getpeereid`) differs from ours is
+  refused. The server allows at most 8 connections, a 1 MB line limit and a 60 s idle timeout.
+- Protocol: newline-delimited JSON. A request is `{"id":N,"method":"tabs.list","params":{…}}`
+  and a reply is `{"id":N,"result":…}` or `{"id":N,"error":{"code":"…","message":"…"}}`.
+  Events are pushed as `{"event":"tab.opened","data":{…}}` after `events.subscribe`.
+- With the switch off in the user's real data directory, there is no socket file at all.
+  Turning the switch on starts the listener; turning it off closes it and removes the file.
+- No DevTools protocol (WebKit has none). Page work runs in a private content world,
+  `WKContentWorld.world(name: "vane-control")`, so pages cannot see or tamper with it.
+  Clicks and typing are native `NSEvent`s delivered to the tab's `WKWebView`, so the page
+  sees them as trusted. This works without key focus and without moving the user's mouse.
+  JS events are used only where a native event cannot reach the element.
+
+## The `vane` client
+
+- A small Foundation-only executable (`Sources/VaneCLI`, no `vane` module import), so it
+  starts instantly. It ships at `Vane.app/Contents/Helpers/vane`.
+  `vane install-cli` links it to `~/.local/bin/vane`.
+- Finds the socket in this order: `--data-dir DIR`, then `$VANE_DATA_DIR`, then the default
+  `Store.directory`. The client duplicates that path logic and does not import it.
+- Output is human text by default and a single JSON object with `--json`. Page text is
+  stripped of control characters so a page cannot write terminal escapes. Text output is
+  capped at 12 000 characters, with `--max N` to raise the cap.
+- Exit codes: 0 done, 1 refused or bad request, 2 Vane unreachable or switched off (the
+  message says which).
+
+## Commands
+
+### PR 1: core
+
+App:
+- `vane tabs [--space S] [--json]` lists id `tN`, title, url, Space, pinned/favourite, active
+- `vane windows`, `vane spaces`
+- `vane open URL [--space S] [--background]` and `vane close TAB`
+- `vane activate TAB|SPACE`, `vane move TAB --space S|--pin|--unpin`
+- `vane commands` lists palette commands; `vane run "Command name"` runs one
+- `vane state [sidebar|library|space|window]` dumps UI state as JSON (for testing Vane)
+- `vane call METHOD [-p k=v]… [--params JSON|-]` sends a raw request; `vane methods [NAME]`
+  lists the catalog
+
+Page (`vane browse <cmd>`; the active tab unless `--tab tN`):
+- Navigation: `open URL`, `back`, `forward`, `reload`, `url`, `title`, `wait --load|--url
+  GLOB|--text T|--selector S|--fn JS [--timeout S]`
+- Reading: `snapshot [-i] [--selector S] [--depth N]` prints an accessibility-style tree in
+  which each interactive element carries `[ref=eN]` (use `@eN`). `text [SEL]`,
+  `get attr|value|html|box SEL`, `find role|text|label …`,
+  `screenshot [--full] [--el SEL] [-o FILE]`, `pdf -o FILE`
+- Actions: `click SEL [--double|--right]`, `hover SEL`, `fill SEL TEXT`, `type SEL TEXT`,
+  `press KEY[+mods]`, `select SEL VALUE…`, `check|uncheck SEL`, `scroll [SEL] [--by DX,DY]`,
+  `upload SEL FILE…`, `dialog accept|dismiss [TEXT]`
+- Script: `eval JS|-` runs in the `vane-control` world; `--page-world` opts into the
+  page's own world
+- Selectors: `@eN`, CSS, `text=…`, `role=button[name="…"]`, `xpath=…`
+- Ref rules: refs stay stable across snapshots of an unchanged document and go stale when
+  the document goes away. A stale ref is an error telling the agent to snapshot again.
+
+Skill:
+- `vane skills get` prints SKILL.md
+- `vane skills install --target claude-code|codex|general [--project]` copies it into
+  `~/.claude/skills/vane` or `~/.agents/skills/vane`
+
+Safety (PR 1):
+- The Settings switch and the socket lifecycle described above.
+- **Control pill**: while any mutating request has run in the last 3 s, a small pill shows in
+  the affected window: "Agent is controlling Vane · Stop". Stop closes every connection
+  and refuses new ones until the next launch or until the switch is turned off and on
+  again. Reads (tabs, snapshot, text, screenshot) don't show it.
+- A request can never quit Vane, delete browsing data, read or fill saved passwords, change
+  settings, or install extensions. Those methods don't exist.
+
+### PR 2: the rest of the parity list
+
+- `vane events [EVENT…]` streams events. `vane on EVENT[,EVENT…] -- PROGRAM` runs a program
+  per event, with the event JSON on stdin. Events: `tab.opened|closed|navigated|activated`,
+  `space.changed`, `download.finished`, `page.load`.
+- `vane browse cookies [get|set|clear]` and `vane browse storage local|session [get|set|clear]`
+  act on the tab's site only.
+- `vane browse network [start|stop|list] [--filter GLOB]` records requests for the tab, from
+  a `vane-control` world script that wraps fetch/XHR, plus navigation and resource entries.
+- `vane browse record start|stop -o FILE.mov` captures the tab's web view into a video
+  (frames from `takeSnapshot`, written with `AVAssetWriter`).
+- `vane browse batch -` runs one command per line from stdin and stops at the first error.
+  `vane browse script FILE.js` runs a JS file with a `vane` helper object
+  (`await vane.click('@e3')`).
+- Hooks: `vane hooks list|install|uninstall NAME -- EVENT PROGRAM` keeps `on` handlers
+  registered across launches, stored in the data directory.
+
+Ardia features left out because Vane has no counterpart: notes, themes, config editing,
+`computer` (cua-driver), plugin management and feedback.
+
+## Testing
+
+- Pure unit tests: request parsing, the selector grammar, ref assignment and staleness,
+  socket path resolution, and the peer-uid refusal.
+- One end-to-end check, a `controlcheck` in VaneChecks in the style of `browsercheck`:
+  launch with an empty `VANE_DATA_DIR`, drive a local fixture page through the real socket
+  (open, snapshot, click, fill, eval, screenshot, tabs), assert, then quit. No window steals
+  focus.
