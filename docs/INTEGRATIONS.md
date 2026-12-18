@@ -297,6 +297,14 @@ Xcode's `appintentsmetadataprocessor` to write `Metadata.appintents` into the ap
 macOS lists the actions of ad-hoc signed builds but rejects some of their App Intents
 requests, since they have no team ID, so try them in a build signed with your team.
 
+## Agents and the `vane` CLI
+
+With Settings → Advanced → Developer → **Allow agents to control Vane** on, agents running
+as you can drive Vane from a terminal with `Vane.app/Contents/Helpers/vane`: open tabs,
+read pages, click, type and take screenshots. A pill with **Stop** shows while an agent
+is changing something. It can't quit Vane, delete data, read passwords, change settings or
+install extensions. See [the `vane` CLI](CLI.md).
+
 ## Live Folders
 
 A Live Folder is a pinned folder that fills itself. Choose **New Live Folder** from a

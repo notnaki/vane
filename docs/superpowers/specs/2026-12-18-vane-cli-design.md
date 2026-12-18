@@ -7,7 +7,7 @@ parity (option D), delivered in two PRs.
 ## Who uses it
 
 - **Agents doing web tasks in the user's own Vane.** Off until the user turns on
-  Settings → Advanced → "Allow agents to control Vane".
+  Settings → Advanced → Developer → "Allow agents to control Vane".
 - **Agents checking Vane changes against an isolated copy** (`VANE_DATA_DIR=<empty folder>`).
   A copy with its own data directory always listens: it holds nothing of the user's.
 
@@ -15,7 +15,16 @@ parity (option D), delivered in two PRs.
 
 - The app listens on a Unix socket at `<Store.directory>/VaneControl.sock`. The socket is
   mode 0600 and its folder is 0700. A peer whose uid (`getpeereid`) differs from ours is
-  refused. The server allows at most 8 connections, a 1 MB line limit and a 60 s idle timeout.
+  refused. The server allows at most 8 connections, a 1 MB line limit (a longer line closes
+  the connection) and a 60 s idle timeout (a request still being answered is not idle).
+- *As built:* App Sandbox lets Vane bind a Unix socket only inside its own container
+  (measured: `bind` in `~/Downloads` and `/tmp` fails with EPERM). The installed app's
+  `Store.directory` is in the container, so it binds there. A `VANE_DATA_DIR` copy binds
+  `<container>/Data/tmp/VaneControl-<pid>.sock` and leaves a symlink at
+  `<data dir>/VaneControl.sock`, which `connect` follows. `sun_path` holds 104 bytes and the
+  container path is longer, so both sides bind/connect by name after a `chdir` into the
+  folder (`bindat`/`connectat` are private API). An unsandboxed shell can connect into the
+  container (measured); no TCC prompt appeared for this agent's shell.
 - Protocol: newline-delimited JSON. A request is `{"id":N,"method":"tabs.list","params":{…}}`
   and a reply is `{"id":N,"result":…}` or `{"id":N,"error":{"code":"…","message":"…"}}`.
   Events are pushed as `{"event":"tab.opened","data":{…}}` after `events.subscribe`.
@@ -23,9 +32,13 @@ parity (option D), delivered in two PRs.
   Turning the switch on starts the listener; turning it off closes it and removes the file.
 - No DevTools protocol (WebKit has none). Page work runs in a private content world,
   `WKContentWorld.world(name: "vane-control")`, so pages cannot see or tamper with it.
-  Clicks and typing are native `NSEvent`s delivered to the tab's `WKWebView`, so the page
-  sees them as trusted. This works without key focus and without moving the user's mouse.
-  JS events are used only where a native event cannot reach the element.
+  Clicks, hovers, keys and typing are native `NSEvent`s handed straight to the tab's
+  `WKWebView` (`mouseDown`/`keyDown`/`insertText`, as the extension debugger does), so the
+  page sees them as trusted. Verified by `controlcheck` with the window not key and Vane not
+  active. Keys are marked synthesized, so a key the page ignores never reaches Vane's own
+  shortcuts. `select`, `scroll`, `upload` and an empty `fill` set the page through script
+  (there is no native popup to drive). Each native action waits up to 1 s for the page to
+  see the event, so the next command reads the result.
 
 ## The `vane` client
 
@@ -39,24 +52,33 @@ parity (option D), delivered in two PRs.
   capped at 12 000 characters, with `--max N` to raise the cap.
 - Exit codes: 0 done, 1 refused or bad request, 2 Vane unreachable or switched off (the
   message says which).
+- *As built:* files for `upload` are read by the client and sent as base64, and
+  `screenshot`/`pdf` come back as base64 that the client writes: the sandboxed app can't
+  open arbitrary paths, and the socket can't be used to make it.
 
 ## Commands
 
 ### PR 1: core
 
 App:
-- `vane tabs [--space S] [--json]` lists id `tN`, title, url, Space, pinned/favourite, active
+- `vane tabs [--space S] [--json]` lists id `tN`, title, url, Space, pinned/favourite, active.
+  `tN` is numbered per launch; windows are `wN`; Spaces are named by name or UUID. Private
+  windows are not listed.
 - `vane windows`, `vane spaces`
 - `vane open URL [--space S] [--background]` and `vane close TAB`
 - `vane activate TAB|SPACE`, `vane move TAB --space S|--pin|--unpin`
-- `vane commands` lists palette commands; `vane run "Command name"` runs one
+- `vane commands` lists palette commands; `vane run "Command name"` runs one. Rows that
+  would change settings, install, delete data or need a person at a panel (Settings,
+  Show/Hide Toolbar, Add to Dock, Save Page As, Shortcuts Settings, Clear Site Data,
+  Manage Extensions, Link Preferences) are left out.
 - `vane state [sidebar|library|space|window]` dumps UI state as JSON (for testing Vane)
 - `vane call METHOD [-p k=v]… [--params JSON|-]` sends a raw request; `vane methods [NAME]`
   lists the catalog
 
 Page (`vane browse <cmd>`; the active tab unless `--tab tN`):
 - Navigation: `open URL`, `back`, `forward`, `reload`, `url`, `title`, `wait --load|--url
-  GLOB|--text T|--selector S|--fn JS [--timeout S]`
+  GLOB|--text T|--selector S|--fn JS [--timeout S]` (load is the default; the timeout is
+  capped at 55 s, under the idle timeout)
 - Reading: `snapshot [-i] [--selector S] [--depth N]` prints an accessibility-style tree in
   which each interactive element carries `[ref=eN]` (use `@eN`). `text [SEL]`,
   `get attr|value|html|box SEL`, `find role|text|label …`,
@@ -65,7 +87,10 @@ Page (`vane browse <cmd>`; the active tab unless `--tab tN`):
   `press KEY[+mods]`, `select SEL VALUE…`, `check|uncheck SEL`, `scroll [SEL] [--by DX,DY]`,
   `upload SEL FILE…`, `dialog accept|dismiss [TEXT]`
 - Script: `eval JS|-` runs in the `vane-control` world; `--page-world` opts into the
-  page's own world
+  page's own world. It is compiled by WebKit as a function body (an expression first, then
+  statements), so no `eval()` and no page CSP is involved. Page script calls give up after
+  20 s: a page showing `alert()`/`confirm()`/`prompt()` runs no script until
+  `dialog accept|dismiss` answers it. Vane's own pages and Easels are refused.
 - Selectors: `@eN`, CSS, `text=…`, `role=button[name="…"]`, `xpath=…`
 - Ref rules: refs stay stable across snapshots of an unchanged document and go stale when
   the document goes away. A stale ref is an error telling the agent to snapshot again.
@@ -81,6 +106,11 @@ Safety (PR 1):
   the affected window: "Agent is controlling Vane · Stop". Stop closes every connection
   and refuses new ones until the next launch or until the switch is turned off and on
   again. Reads (tabs, snapshot, text, screenshot) don't show it.
+  *As built:* the pill is Vane's own toast (`Toasts.show` with a fixed id, so each mutating
+  request re-puts the same pill and restarts its clock instead of sliding a new one in). It
+  shows in the front browser window and goes after the toast duration (Settings' toast
+  seconds) rather than a separate 3 s clock; another toast can replace it until the next
+  mutating request.
 - A request can never quit Vane, delete browsing data, read or fill saved passwords, change
   settings, or install extensions. Those methods don't exist.
 
@@ -111,4 +141,8 @@ Ardia features left out because Vane has no counterpart: notes, themes, config e
 - One end-to-end check, a `controlcheck` in VaneChecks in the style of `browsercheck`:
   launch with an empty `VANE_DATA_DIR`, drive a local fixture page through the real socket
   (open, snapshot, click, fill, eval, screenshot, tabs), assert, then quit. No window steals
-  focus.
+  focus. *As built:* `python3 scripts/check-browser-smoke.py --control` assembles the signed
+  sandboxed fixture with `vane-cli` at `Contents/Helpers/vane` and runs it. The window is
+  opened off screen and never key. It also covers press, select, check, upload, dialog,
+  pdf, find, move, close, `run`, refused rows and methods, stale refs, the 9th-connection
+  and 1 MB caps, and Stop.

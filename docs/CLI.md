@@ -1,0 +1,93 @@
+# The `vane` command-line tool
+
+[Documentation index](README.md) · [Project README](../README.md)
+
+`vane` lets an agent (or you) drive Vane from a terminal: list and open tabs, read a page
+as an accessibility tree, click, type, fill forms, take screenshots and run command-bar
+actions. It ships inside the app at `Vane.app/Contents/Helpers/vane`. Input reaches the
+page as real, trusted events without moving your mouse or bringing Vane to the front.
+
+## Turn it on
+
+- **Your own Vane:** Settings → Advanced → Developer → **Allow agents to control Vane**.
+  While it's off there is no socket at all.
+- **A test copy:** a Vane started with `VANE_DATA_DIR=<empty folder>` always listens. It
+  holds none of your data. Point `vane` at it with the same `VANE_DATA_DIR` or `--data-dir`.
+
+Put it on your `PATH` and give your agent the skill:
+
+```sh
+/Applications/Vane.app/Contents/Helpers/vane install-cli          # links ~/.local/bin/vane
+vane skills install --target claude-code                         # ~/.claude/skills/vane/SKILL.md
+vane skills install --target codex                               # ~/.agents/skills/vane/SKILL.md
+vane skills get                                                  # print it
+```
+
+`--project` installs the skill into the current folder instead of your home folder.
+
+## Use it
+
+```sh
+vane tabs                              # t1  Title  https://…  [Space]  active
+vane open https://example.com          # prints the new tab's id
+vane browse wait                       # until the page has loaded
+vane browse snapshot -i                # interactive elements, each with [ref=eN]
+vane browse fill @e2 "ada@example.com"
+vane browse click @e3
+vane browse press Enter
+vane browse wait --text "Welcome"
+vane browse screenshot -o page.png
+vane run "Duplicate Tab"               # any command-bar action; `vane commands` lists them
+```
+
+`vane` with no arguments prints every command. Page commands act on the front window's
+active tab unless you pass `--tab tN`. Selectors are `@eN` (a ref from the last
+snapshot), CSS, `text=…`, `role=button[name="…"]` or `xpath=…`. A ref stays the same
+across snapshots of an unchanged page and goes stale when the page navigates; a stale ref
+is an error, never a click on something else.
+
+Output is plain text by default and the whole reply as JSON with `--json`. Page text is
+stripped of control characters, so a page can't write terminal escapes, and cut at 12 000
+characters (`--max N`). Exit codes: 0 done, 1 refused or bad request, 2 Vane unreachable
+or agent control off.
+
+## Safety
+
+- Only processes running as you can connect: the socket is `0600` in a `0700` folder and
+  Vane checks each peer's user id. At most 8 connections, 1 MB per request line, and a
+  connection idle for 60 seconds is closed.
+- While an agent changes something, Vane shows **Agent is controlling Vane · Stop**.
+  Stop closes every connection and refuses new ones until the next launch, or until
+  you turn the switch off and on again. Reads (lists, snapshots, screenshots) don't show it.
+- There is no way to quit Vane, delete browsing data, read or fill saved passwords,
+  change settings or install extensions: those methods don't exist. Command-bar rows that
+  would do any of that (Clear Site Data, Settings, Add to Dock…) aren't offered.
+- Vane's own pages (Settings, passwords, extensions) and Easels can't be driven. Private
+  windows aren't listed.
+- Page scripts run in a private content world, `vane-control`, which the page can't see.
+  `vane browse eval --page-world` opts into the page's own world.
+
+## How it works
+
+Newline-delimited JSON over a Unix socket at `<data dir>/VaneControl.sock`: a request is
+`{"id":1,"method":"tabs.list","params":{}}` and a reply is `{"id":1,"result":…}` or
+`{"id":1,"error":{"code":"…","message":"…"}}`. `vane methods` lists the catalog and
+`vane call METHOD -p key=value` sends any of it.
+
+App Sandbox lets Vane create a socket only inside its own container. The installed app's
+data folder is in there. A `VANE_DATA_DIR` copy keeps its socket in the container's
+`tmp` folder and leaves a link to it at `<data dir>/VaneControl.sock`. The client looks
+in `--data-dir`, then `$VANE_DATA_DIR`, then the app's container and an unsandboxed
+build's `~/Library/Application Support/Vane`.
+
+Clicks, hovers and keys are AppKit events handed straight to the tab's web view, the way
+the extension debugger sends them, so the window doesn't need to be key. `select`,
+`scroll`, `upload` and clearing a field with an empty `fill` set the page through script:
+there's no native popup to drive. A click, hover or key needs the tab on screen
+(`vane activate tN` first). While a page shows `alert()`, `confirm()` or `prompt()` it runs
+no script, so answer it with `vane browse dialog accept|dismiss [TEXT]`.
+
+The code is in [`Sources/VaneControl`](../Sources/VaneControl/) (server, methods, page
+driver) and [`Sources/VaneCLI`](../Sources/VaneCLI/) (the client and SKILL.md). The end
+to end check is `python3 scripts/check-browser-smoke.py --control`, which runs the app's
+`controlcheck` in an isolated signed copy and drives a fixture page with the real client.
