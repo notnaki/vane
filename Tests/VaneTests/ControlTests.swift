@@ -60,11 +60,85 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(try refs.resolve(3).document, "a")
         XCTAssertThrowsError(try refs.resolve(9)) { XCTAssertEqual(($0 as? ControlError)?.code, "stale_ref") }
 
-        XCTAssertEqual(refs.assign(document: "b", keys: [99]), [1], "a new document starts over")
-        XCTAssertEqual(try refs.resolve(1).document, "b")
-        XCTAssertThrowsError(try refs.resolve(2), "refs from the old document are stale") {
+        XCTAssertEqual(refs.assign(document: "b", keys: [10, 99]), [4, 5],
+                       "a new document's refs carry on counting, so no old ref names one of its elements")
+        XCTAssertEqual(try refs.resolve(4).document, "b")
+        XCTAssertEqual(refs.ref(for: 99), 5)
+        XCTAssertNil(refs.ref(for: 20))
+        XCTAssertThrowsError(try refs.resolve(1), "refs from the old document are stale") {
             XCTAssertEqual(($0 as? ControlError)?.code, "stale_ref")
         }
+    }
+
+    func testChangesListAddedChangedAndRemovedElements() {
+        typealias Row = ControlChanges.Row
+        let before = [Row(key: 1, line: #"- textbox "Email" [ref=e1]"#), Row(key: 2, line: #"- link "Old" [ref=e2]"#),
+                      Row(key: 3, line: #"- button "Go" [ref=e3]"#)]
+        let after = [Row(key: 1, line: #"- textbox "Email" value="a@b.c" [ref=e1]"#), Row(key: 3, line: #"- button "Go" [ref=e3]"#),
+                     Row(key: 4, line: #"- button "Save" [ref=e4]"#)]
+        let changes = ControlChanges.diff(before: before, after: after)
+        XCTAssertEqual(changes.map(\.kind), [.changed, .added, .removed])
+        XCTAssertEqual(ControlChanges.text(changes), [
+            "changes:",
+            #"~ textbox "Email" value="a@b.c" [ref=e1]"#,
+            #"+ - button "Save" [ref=e4]"#,
+            #"- link "Old" [ref=e2]"#,
+        ].joined(separator: "\n"))
+        XCTAssertEqual(ControlChanges.text(ControlChanges.diff(before: before, after: before)), "ok (no changes)")
+        XCTAssertEqual(ControlChanges.diff(before: [], after: before).map(\.kind), [.added, .added, .added])
+    }
+
+    func testSnapshotLinksAreShort() {
+        let page = URL(string: "https://shop.example.com/cart?x=1")
+        XCTAssertEqual(ControlSnapshot.shortURL("https://shop.example.com/items/42?ref=nav#top", page: page), "/items/42?ref=nav#top",
+                       "the page's own origin shows its path")
+        XCTAssertEqual(ControlSnapshot.shortURL("https://shop.example.com/", page: page), "/")
+        XCTAssertEqual(ControlSnapshot.shortURL("https://docs.example.org/guide", page: page), "docs.example.org/guide",
+                       "another origin shows host and path")
+        XCTAssertEqual(ControlSnapshot.shortURL("https://docs.example.org/", page: page), "docs.example.org")
+        XCTAssertEqual(ControlSnapshot.shortURL("http://shop.example.com/a", page: page), "shop.example.com/a", "another scheme is another origin")
+        XCTAssertEqual(ControlSnapshot.shortURL("http://127.0.0.1:8080/next", page: URL(string: "http://127.0.0.1:9090/")), "127.0.0.1:8080/next")
+        let long = ControlSnapshot.shortURL("https://shop.example.com/" + String(repeating: "a", count: 100), page: page)
+        XCTAssertEqual(long.count, 60)
+        XCTAssertTrue(long.hasSuffix("…"))
+        XCTAssertEqual(ControlSnapshot.shortURL("mailto:ada@example.com", page: page), "mailto:ada@example.com")
+    }
+
+    func testBigInteractiveSnapshotsKeepToTheViewport() {
+        let small = [-1, 0, 1]
+        XCTAssertEqual(ControlSnapshot.trim(small).keep, [0, 1, 2], "a small page prints everything")
+        let big = Array(repeating: -1, count: 5) + Array(repeating: 0, count: 10) + Array(repeating: 1, count: 30)
+        let trimmed = ControlSnapshot.trim(big)
+        XCTAssertEqual(trimmed.keep, Array(5..<15))
+        XCTAssertEqual(trimmed.above, 5)
+        XCTAssertEqual(trimmed.below, 30)
+    }
+
+    func testFillTakesRefAndTextPairs() throws {
+        XCTAssertEqual(CLI.fillPairs(["@e1", "ada", "@e2", "secret", "@e3", "x"]), [["@e1", "ada"], ["@e2", "secret"], ["@e3", "x"]])
+        XCTAssertNil(CLI.fillPairs(["@e1", "ada"]), "one field stays the old form")
+        XCTAssertNil(CLI.fillPairs(["#q", "two", "more", "words"]), "words after a CSS selector are one text")
+        XCTAssertNil(CLI.fillPairs(["@e1", "a", "b", "c"]), "only refs start pairs")
+        XCTAssertNil(CLI.fillPairs(["@e1", "a", "@e2"]))
+        let call = try CLI.call(for: CLI.parse(["browse", "fill", "@e1", "ada", "@e2", "x y"]), stdin: { "" })
+        XCTAssertEqual(call.params["fields"] as? [[String]], [["@e1", "ada"], ["@e2", "x y"]])
+        XCTAssertEqual(try CLI.call(for: CLI.parse(["browse", "snapshot", "-i", "--all", "--urls"]), stdin: { "" })
+            .params["all"] as? Bool, true)
+    }
+
+    func testActionsPrintWhatChanged() throws {
+        let changed: [String: Any] = ["text": "changes:\n+ - button \"Save\" [ref=e9]", "changes": [["change": "added"]]]
+        XCTAssertEqual(try CLI.render(changed, as: .changes), "changes:\n+ - button \"Save\" [ref=e9]")
+        XCTAssertEqual(try CLI.render(nil, as: .changes), "ok", "--no-snapshot answers as before")
+        XCTAssertEqual(try CLI.render("t4", as: .changes), "t4")
+        func call(_ args: String...) throws -> CLI.Call { try CLI.call(for: CLI.parse(args), stdin: { "" }) }
+        guard case .changes = try call("browse", "click", "@e1").output else { return XCTFail("click prints changes") }
+        guard case .changes = try call("open", "a.com").output else { return XCTFail("open prints its snapshot") }
+        guard case .plain = try call("browse", "text").output else { return XCTFail("reads print as before") }
+        XCTAssertEqual(try call("browse", "click", "@e1", "--no-snapshot").params["noSnapshot"] as? Bool, true)
+        XCTAssertEqual(try call("open", "a.com", "--no-snapshot").params["noSnapshot"] as? Bool, true)
+        XCTAssertThrowsError(try CLI.call(for: CLI.parse(["browse", "eval", "-"]), stdin: { throw CLI.Failure.refused("taken") }),
+                             "a refused stdin read fails the command instead of sending an empty script")
     }
 
     func testSocketPathResolution() {
@@ -171,6 +245,8 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(try CLI.batchStep(#"browse fill @e1 """#, inheriting: outer).positional.last, "",
                        "an empty quoted word is still a word")
         XCTAssertThrowsError(try CLI.batchStep(#"browse fill @e1 "open"#, inheriting: outer))
+        XCTAssertEqual(try CLI.batchStep(#"browse eval "/\d+/.test(\"a\\b\$\`\")""#, inheriting: outer).positional.last,
+                       #"/\d+/.test("a\b$`")"#, "inside double quotes a backslash escapes only \" \\ $ and `, as in a shell")
         XCTAssertEqual(try CLI.call(for: CLI.parse(["browse", "get", "attr", "#q", "data-x"]), stdin: { "" })
             .params["name"] as? String, "data-x", "get attr takes the element first, as agent-browser does")
     }

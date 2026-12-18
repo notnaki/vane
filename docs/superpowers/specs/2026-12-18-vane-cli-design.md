@@ -52,8 +52,9 @@ parity (option D), delivered in two PRs.
 - Finds the socket in this order: `--data-dir DIR`, then `$VANE_DATA_DIR`, then the default
   `Store.directory`. The client duplicates that path logic and does not import it.
 - Output is human text by default and a single JSON object with `--json`. Page text is
-  stripped of control characters so a page cannot write terminal escapes. Text output is
-  capped at 12 000 characters, with `--max N` to raise the cap.
+  stripped of control characters so a page cannot write terminal escapes. Text output and
+  error messages are capped at 12 000 characters, with `--max N` to raise the cap; JSON is
+  never cut, so it stays valid.
 - Exit codes: 0 done, 1 refused or bad request, 2 Vane unreachable or switched off (the
   message says which).
 - *As built:* every string the client prints (results, `--json`, errors) goes through the
@@ -72,7 +73,9 @@ App:
   windows are not listed, and a request that names no window or tab uses the front
   non-private window (`ControlMethods.front()`), never a private one.
 - `vane windows`, `vane spaces`
-- `vane open URL [--space S] [--background]` and `vane close TAB`
+- `vane open URL [--space S] [--background]` and `vane close TAB`. *As built:* `open` waits
+  for the load and prints the tab id and the page's `snapshot -i` (`--no-snapshot`: the id
+  at once).
 - `vane activate TAB|SPACE`, `vane move TAB --space S|--pin|--unpin`
 - `vane commands` lists palette commands; `vane run "Command name"` runs one. *As built:*
   only an allowlist (`ControlMethods.runnableCommands`, listed in docs/CLI.md): navigation,
@@ -105,6 +108,29 @@ Page (`vane browse <cmd>`; the active tab unless `--tab tN`):
 - Selectors: `@eN`, CSS, `text=…`, `role=button[name="…"]`, `xpath=…`
 - Ref rules: refs stay stable across snapshots of an unchanged document and go stale when
   the document goes away. A stale ref is an error telling the agent to snapshot again.
+  *As built:* a new document's refs carry on counting from the last one, so an old ref
+  never names an element of the page an action has just printed.
+
+Fewer round trips (*as built*, after the first review): an agent's cost is calls and
+tokens, not the milliseconds each command takes.
+- Every action (`click`, `hover`, `fill`, `type`, `press`, `select`, `check`, `scroll`,
+  `upload`, `dialog`, `back`, `forward`, `reload`, `browse open`) takes an interactive
+  snapshot just before it (for `dialog`, the last one, since a page showing a dialog runs
+  no script), then settles: a navigation's load up to 10 s, else 150 ms without DOM
+  mutations (a `MutationObserver` in the private world), at most 1.5 s; a page dialog ends
+  the wait with a note; Stop cancels it. It then compares the tab's interactive snapshot by
+  element key (`ControlChanges.diff`) and answers `changes:` lines (`+` added, `~` changed,
+  `-` removed), `ok (no changes)`, or `navigated to <title> — <url>` with the new
+  `snapshot -i`. `--json` carries the structured changes. `--no-snapshot` skips the wait
+  and the diff. Password values never appear, since the snapshot never reads them.
+- `fill @e1 T1 @e2 T2…` fills several fields in one call and one `changes:` block (pairs
+  only when every selector is a ref; otherwise the words after one selector are its text).
+- Snapshot links print as a path on the page's own origin, else host and path, cut at
+  60 characters (`--urls` for whole addresses). On a page with more than 40 interactive
+  elements, `snapshot -i` and printed snapshots keep to the viewport, with
+  `… N more above/below (scroll or --all)` lines; the diff always covers the whole page.
+- `batch` runs commands in order over one invocation: lines split like a shell, each
+  line's own `--json`/`--max` honoured, and stdin read at most once.
 
 Skill:
 - `vane skills get` prints SKILL.md
@@ -121,9 +147,11 @@ Safety (PR 1):
   switch off (persisted, so the switch shows the truth). A `VANE_DATA_DIR` copy has no
   switch and stays stopped until it is relaunched.
   *As built:* the pill is its own view (`AgentControlPill`, in `vane`), pinned top-centre
-  over the page of the front non-private browser window. It stays 20 s after the agent's
-  last request, so it doesn't blink between commands while a task runs; acting outranks
-  reading for that hold. `vane open` closes the command bar an empty window opens with.
+  over the page of the window that owns the tab a request names (else the front
+  non-private browser window). It stays 20 s after the agent's last request, so it doesn't
+  blink between commands while a task runs; acting outranks reading for that hold. Stop
+  turns it into "Agent control stopped" (hand.raised, no button) for 2.5 s, then it fades,
+  instantly under Reduce Motion or Battery Saver. `vane open` closes the command bar an empty window opens with.
 - A request can never quit Vane, delete browsing data, read or fill saved passwords from the
   password manager, change settings, or install extensions. Those methods don't exist.
   The snapshot, `find`, `get` and `text` never read a password field's value, but `eval`
@@ -142,8 +170,7 @@ Safety (PR 1):
   a `vane-control` world script that wraps fetch/XHR, plus navigation and resource entries.
 - `vane browse record start|stop -o FILE.mov` captures the tab's web view into a video
   (frames from `takeSnapshot`, written with `AVAssetWriter`).
-- `vane browse batch -` runs one command per line from stdin and stops at the first error.
-  `vane browse script FILE.js` runs a JS file with a `vane` helper object
+- `vane browse script FILE.js` runs a JS file with a `vane` helper object
   (`await vane.click('@e3')`).
 - Hooks: `vane hooks list|install|uninstall NAME -- EVENT PROGRAM` keeps `on` handlers
   registered across launches, stored in the data directory.
@@ -154,13 +181,15 @@ Ardia features left out because Vane has no counterpart: notes, themes, config e
 ## Testing
 
 - Pure unit tests: request parsing, number clamping, the selector grammar, ref assignment
-  and staleness, socket path resolution, option parsing, eval's expression-or-body choice,
-  snapshot quoting, the `run` allowlist and the backup restore dropping the switch.
+  and staleness, socket path resolution, option parsing, batch splitting, eval's
+  expression-or-body choice, snapshot quoting, the changes diff, link shortening, the
+  viewport trim, fill pairs, the `run` allowlist and the backup restore dropping the switch.
 - One end-to-end check, a `controlcheck` in VaneChecks in the style of `browsercheck`:
   launch with an empty `VANE_DATA_DIR`, drive a local fixture page through the real socket
   (open, snapshot, click, fill, eval, screenshot, tabs), assert, then quit. No window steals
   focus. *As built:* `python3 scripts/check-browser-smoke.py --control` assembles the signed
   sandboxed fixture with `vane-cli` at `Contents/Helpers/vane` and runs it. The window is
   opened off screen and never key. It also covers press, select, check, upload, dialog,
-  pdf, find, move, close, `run`, refused rows and methods, stale refs, `press Meta+w`
+  pdf, find, move, close, `run`, refused rows and methods, stale refs, the `changes:` a
+  revealing click prints, `navigated to` after a link, multi-field fill, `press Meta+w`
   leaving the tab open, the 9th-connection and 1 MB caps, and Stop.

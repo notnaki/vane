@@ -15,25 +15,33 @@ enum Skill {
     Vane". If they press Stop on the pill, stop too; don't retry around it.
 
     ```sh
-    vane open https://example.com          # new tab; prints its id (t4)
-    vane browse wait                       # until loaded (or --url GLOB, --text T, --selector S)
+    vane open https://example.com          # waits for the load; prints t4 and the snapshot
     vane browse snapshot -i                # interactive elements, each with [ref=eN]
-    vane browse click @e3
-    vane browse fill @e5 "ada@example.com"
+    vane browse click @e3                  # prints what changed, or the new page
+    vane browse fill @e5 "ada@example.com" @e6 "secret"   # several fields, one call
     vane browse press Enter
     vane browse text main                  # read text; `get attr SEL NAME`, `get value SEL`
     vane browse screenshot -o page.png
-    vane batch 'browse fill @e5 hi' 'browse press Enter' 'browse wait --text Done'   # chain; stops at first failure
+    vane batch 'browse fill @e5 hi' 'browse press Enter'  # chain; stops at first failure
     ```
 
-    - Selectors: `@eN` from the last snapshot (preferred), CSS, `text=Sign in`,
-      `role=button[name="Save"]`, `xpath=…`. A missing element is waited for up to 5 s.
-      `stale_ref` means: snapshot again.
+    ## Efficient use
+
+    - Actions (click, fill, press, select, check, scroll, back…) wait for the page to settle
+      and print `changes:` (`+` added, `~` changed, `-` removed) or `navigated to …` with the
+      new snapshot. A separate `wait` or `snapshot` is rarely needed.
+    - Refs come from the last output, whichever printed them. Chain steps with `batch`.
+    - `snapshot -i` on a big page lists what is on screen; `--all` lists the rest. Links show
+      as paths; `--urls` prints them whole.
+
+    ## Notes
+
+    - Selectors: `@eN` (preferred), CSS, `text=Sign in`, `role=button[name="Save"]`,
+      `xpath=…`. A missing element is waited for up to 5 s. `stale_ref`: snapshot again.
     - Page commands act on the front window's active tab, or `--tab tN`. `vane tabs` lists tabs.
-    - Also: `back`, `forward`, `reload`, `hover`, `type`, `select`, `check`, `scroll --by 0,600`,
-      `upload`, `dialog accept`, `eval JS`, `pdf -o F`; app: `close tN`, `activate tN`,
-      `run "Duplicate Tab"` (`vane commands` lists them), `state`. `vane` alone prints all.
-    - `--json` for machine output. Text after a `-` goes after `--`: `fill '#q' -- -5`.
+    - Also: `hover`, `type`, `upload`, `dialog accept`, `eval JS`, `wait --text T`, `pdf -o F`;
+      app: `close tN`, `activate tN`, `run "Duplicate Tab"` (`vane commands`). `vane` alone
+      prints all. `--json` for machine output. Text starting with `-` goes after `--`.
     - To test Vane itself, run a copy with `VANE_DATA_DIR=<empty dir>` and point `vane` at the
       same `VANE_DATA_DIR`; it always listens.
     - Never read credentials with `eval`. Private windows, Vane's own pages, quitting,

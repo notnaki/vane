@@ -45,14 +45,19 @@ enum CLI {
                                           "--target", "-p"]
     static let switchFlags: Set<String> = ["--json", "--background", "--pin", "--unpin", "-i", "--interactive", "--full",
                                            "--double", "--right", "--page-world", "--project", "--help", "-h",
+                                           "--no-snapshot", "--urls", "--all",
                                            "--load"]  // `wait --load`: agent-browser's spelling of the default
 
     /// One line of `vane batch`: split like a shell would (quotes and backslashes), then
-    /// given the outer `--data-dir`, `--tab` and `--json` unless the line sets its own.
+    /// given the outer `--data-dir`, `--tab`, `--max` and `--json` unless the line sets its own.
     static func batchStep(_ line: String, inheriting outer: Arguments) throws -> Arguments {
         var words: [String] = [], word = "", quote: Character?, escaped = false, started = false
         for c in line {
-            if escaped { word.append(c); escaped = false; continue }
+            if escaped {
+                // Inside double quotes a backslash escapes only " \ $ and `, as in a shell.
+                if quote == "\"", !"\"\\$`".contains(c) { word.append("\\") }
+                word.append(c); escaped = false; continue
+            }
             if c == "\\", quote != "'" { escaped = true; started = true; continue }
             if let q = quote {
                 if c == q { quote = nil } else { word.append(c) }
@@ -68,7 +73,7 @@ enum CLI {
         if started { words.append(word) }
         if words.first == "vane" { words.removeFirst() }
         var step = try parse(words)
-        for key in ["--data-dir", "--tab"] where step.values[key] == nil { step.values[key] = outer.values[key] }
+        for key in ["--data-dir", "--tab", "--max"] where step.values[key] == nil { step.values[key] = outer.values[key] }
         if outer.has("--json") { step.flags.insert("--json") }
         return step
     }
@@ -107,9 +112,10 @@ enum CLI {
         var output: Output = .plain
     }
 
-    enum Output { case plain, tabs, windows, spaces, commands, methods(String?), image(String), pdf(String) }
+    /// `changes`: an action's reply, whose `text` is what changed (or the old plain answer).
+    enum Output { case plain, changes, tabs, windows, spaces, commands, methods(String?), image(String), pdf(String) }
 
-    static func call(for a: Arguments, stdin: () -> String) throws -> Call {
+    static func call(for a: Arguments, stdin: () throws -> String) throws -> Call {
         var p = a.positional
         guard !p.isEmpty else { throw Failure.refused(usage) }
         let command = p.removeFirst()
@@ -122,9 +128,10 @@ enum CLI {
         case "windows": return Call(method: "windows.list", output: .windows)
         case "spaces": return Call(method: "spaces.list", output: .spaces)
         case "open":
-            var params: [String: Any] = ["url": try need("URL"), "background": a.has("--background")]
+            var params: [String: Any] = ["url": try need("URL"), "background": a.has("--background"),
+                                         "noSnapshot": a.has("--no-snapshot"), "urls": a.has("--urls"), "all": a.has("--all")]
             if let space = a.value("--space") { params["space"] = space }
-            return Call(method: "tabs.open", params: params)
+            return Call(method: "tabs.open", params: params, output: .changes)
         case "close": return Call(method: "tabs.close", params: ["tab": try need("TAB")])
         case "activate": return Call(method: "activate", params: ["target": try need("TAB or SPACE")])
         case "move":
@@ -138,7 +145,7 @@ enum CLI {
         case "call":
             var params: [String: Any] = [:]
             if let raw = a.value("--params") {
-                let text = raw == "-" ? stdin() : raw
+                let text = raw == "-" ? try stdin() : raw
                 guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
                     throw Failure.refused("--params must be a JSON object")
                 }
@@ -154,7 +161,7 @@ enum CLI {
         }
     }
 
-    private static func browse(_ a: Arguments, _ p: inout [String], stdin: () -> String) throws -> Call {
+    private static func browse(_ a: Arguments, _ p: inout [String], stdin: () throws -> String) throws -> Call {
         guard !p.isEmpty else { throw Failure.refused(usage) }
         let sub = p.removeFirst()
         func need(_ what: String) throws -> String {
@@ -163,8 +170,16 @@ enum CLI {
         }
         var params: [String: Any] = [:]
         if let tab = a.value("--tab") { params["tab"] = tab }
+        for (flag, key) in [("--no-snapshot", "noSnapshot"), ("--urls", "urls"), ("--all", "all")] where a.has(flag) {
+            params[key] = true
+        }
+        // Actions answer with what they changed.
+        let acts: Set = ["open", "back", "forward", "reload", "click", "hover", "fill", "type", "press", "select",
+                         "check", "uncheck", "scroll", "upload", "dialog"]
         func make(_ method: String, _ extra: [String: Any] = [:], _ output: Output = .plain) -> Call {
-            Call(method: "browse." + method, params: params.merging(extra) { _, new in new }, output: output)
+            var output = output
+            if case .plain = output, acts.contains(sub) { output = .changes }
+            return Call(method: "browse." + method, params: params.merging(extra) { _, new in new }, output: output)
         }
         switch sub {
         case "open": return make("open", ["url": try need("URL")])
@@ -203,6 +218,7 @@ enum CLI {
         case "click": return make("click", ["selector": try need("SELECTOR"), "double": a.has("--double"), "right": a.has("--right")])
         case "hover": return make("hover", ["selector": try need("SELECTOR")])
         case "fill", "type":
+            if sub == "fill", let pairs = fillPairs(p) { return make("fill", ["fields": pairs]) }
             let selector = try need("SELECTOR")
             return make(sub, ["selector": selector, "text": p.joined(separator: " ")])
         case "press": return make("press", ["key": try need("KEY")])
@@ -237,9 +253,17 @@ enum CLI {
             return make("dialog", extra)
         case "eval":
             let source = try need("JS")
-            return make("eval", ["js": source == "-" ? stdin() : source, "pageWorld": a.has("--page-world")])
+            return make("eval", ["js": source == "-" ? try stdin() : source, "pageWorld": a.has("--page-world")])
         default: throw Failure.refused("unknown browse command \(sub)\n\n" + usage)
         }
+    }
+
+    /// `fill @e1 ada @e2 secret`: ref and text pairs, filled in order. Nil for the one-field
+    /// form, `fill SEL TEXT…`, whose words make one text.
+    static func fillPairs(_ words: [String]) -> [[String]]? {
+        guard words.count >= 4, words.count.isMultiple(of: 2) else { return nil }
+        let pairs = stride(from: 0, to: words.count, by: 2).map { [words[$0], words[$0 + 1]] }
+        return pairs.allSatisfy { $0[0].hasPrefix("@e") && (Int($0[0].dropFirst(2)) ?? 0) > 0 } ? pairs : nil
     }
 
     // MARK: Printing
@@ -284,6 +308,8 @@ enum CLI {
             }
             try data.write(to: URL(fileURLWithPath: file))
             return file
+        case .changes:
+            return try ((result as? [String: Any])?["text"] as? String) ?? render(result, as: .plain)
         case .plain:
             switch result {
             case let s as String: return s
@@ -414,7 +440,7 @@ enum CLI {
 
         app:
           tabs [--space S]             windows        spaces
-          open URL [--space S] [--background]         close TAB
+          open URL [--space S] [--background]         close TAB   (prints the tab id and its snapshot -i)
           activate TAB|SPACE           move TAB --space S|--pin|--unpin
           commands                     run "Command name"
           state [sidebar|library|space|window]
@@ -424,12 +450,15 @@ enum CLI {
         page (vane browse CMD [--tab tN]; the active tab otherwise):
           open URL | back | forward | reload | url | title
           wait [--load|--url GLOB|--text T|--selector S|--fn JS] [--timeout S]   (default: page load)
-          snapshot [-i] [--selector S] [--depth N]
+          snapshot [-i] [--all] [--urls] [--selector S] [--depth N]   (-i on a big page: what's on screen; --all for the rest)
           text [SEL]   get attr SEL NAME | get value|html|box SEL   find role|text|label VALUE [--name N]
           screenshot [--full] [--el SEL] [-o FILE]    pdf -o FILE
-          click SEL [--double|--right]   hover SEL   fill SEL TEXT   type SEL TEXT   press KEY
+          click SEL [--double|--right]   hover SEL   fill SEL TEXT | fill @e1 T1 @e2 T2…   type SEL TEXT   press KEY
           select SEL VALUE…   check SEL   uncheck SEL   scroll [SEL] [--by DX,DY]   upload SEL FILE…
           dialog accept|dismiss [TEXT]   eval JS|- [--page-world]
+          actions wait for the page to settle and print what changed (+ added, ~ changed, - removed)
+          or the new page's snapshot -i; --no-snapshot prints ok at once
+          links show as /path (same site) or host/path, cut at 60 characters; --urls prints them whole
           selectors: @e3 (snapshot ref), CSS, text=…, role=button[name="…"], xpath=…
 
         setup:

@@ -2,8 +2,8 @@ import Foundation
 
 // Everything printed goes through `sanitize`: Vane's replies carry page text, and even an
 // error message or a path can hold a terminal escape.
-func fail(_ message: String, _ code: Int32) -> Never {
-    let clean = CLI.sanitize(message, max: Int.max)
+func fail(_ message: String, _ code: Int32, max: Int = Int.max) -> Never {
+    let clean = CLI.sanitize(message, max: max)
     FileHandle.standardError.write(Data((clean.hasSuffix("\n") ? clean : clean + "\n").utf8))
     exit(code)
 }
@@ -14,9 +14,15 @@ let environment = ProcessInfo.processInfo.environment
 let home = NSHomeDirectory()
 let arguments: CLI.Arguments
 do { arguments = try CLI.parse(Array(CommandLine.arguments.dropFirst())) } catch CLI.Failure.refused(let m) { fail(m, 1) }
-let json = arguments.has("--json")
-let max = Swift.max(arguments.value("--max").flatMap(Int.init) ?? 12_000, 1)
-let readStdin = { String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) }
+func limit(_ a: CLI.Arguments) -> Int { Swift.max(a.value("--max").flatMap(Int.init) ?? 12_000, 1) }
+let max = limit(arguments)
+/// Stdin can be read once: by `batch` for its lines, or by one `-` argument.
+var stdinTaken: String?
+@MainActor func readStdin() throws -> String {
+    if let stdinTaken { throw CLI.Failure.refused(stdinTaken) }
+    stdinTaken = "stdin was already read by an earlier command; pass the text inline"
+    return String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+}
 
 switch arguments.positional.first {
 case nil, "help":
@@ -46,7 +52,9 @@ default: break
 }
 
 /// One command: its output, or a thrown `CLI.Failure`. `batch` runs several over this.
-@MainActor func execute(_ arguments: CLI.Arguments) throws -> String {
+/// JSON is printed whole; only plain text is cut at `--max`.
+@MainActor func execute(_ arguments: CLI.Arguments) throws -> (text: String, json: Bool) {
+    let json = arguments.has("--json")
     let call = try CLI.call(for: arguments, stdin: readStdin)
     let directories = CLI.socketDirectories(dataDir: arguments.value("--data-dir"), environment: environment, home: home)
     let reply = try CLI.send(call, directories: directories)
@@ -54,33 +62,41 @@ default: break
         if json { say(String(decoding: try JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)) }
         throw CLI.Failure.refused("\(error["code"] ?? "error"): \(error["message"] ?? "")")
     }
-    guard json else { return try CLI.render(reply["result"], as: call.output) }
+    guard json else { return (try CLI.render(reply["result"], as: call.output), false) }
     var out = reply
     // A picture goes to its file either way; the JSON says where.
     if case .image = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
     if case .pdf = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
-    return String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
+    return (String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self), true)
 }
+
+func show(_ output: (text: String, json: Bool), max: Int) { say(output.text, max: output.json ? Int.max : max) }
 
 do {
     if arguments.positional.first == "batch" {
         // `vane batch 'browse fill @e1 hi' 'browse press Enter'`, or one command per stdin line.
         // Each runs in order and the first failure stops the rest, with that command's exit code.
         let given = Array(arguments.positional.dropFirst())
-        let lines = given.isEmpty ? readStdin().split(separator: "\n").map(String.init) : given
-        for line in lines where !line.trimmingCharacters(in: .whitespaces).isEmpty && !line.hasPrefix("#") {
-            let step = try CLI.batchStep(line, inheriting: arguments)
+        var lines = given
+        if given.isEmpty {
+            lines = try readStdin().split(whereSeparator: \.isNewline).map(String.init)
+            stdinTaken = "batch read its commands from stdin, so `-` can't read it too; pass the text inline"
+        }
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
+            let step = try CLI.batchStep(trimmed, inheriting: arguments)
             guard step.positional.first != "batch" else { throw CLI.Failure.refused("batch can't run batch") }
-            if !json { say("$ vane " + line) }
-            say(try execute(step), max: max)
+            if !step.has("--json") { say("$ vane " + trimmed) }
+            show(try execute(step), max: limit(step))
         }
     } else {
-        say(try execute(arguments), max: max)
+        show(try execute(arguments), max: max)
     }
 } catch CLI.Failure.refused(let m) {
-    fail(m, 1)
+    fail(m, 1, max: max)
 } catch CLI.Failure.unreachable(let m) {
-    fail(m, 2)
+    fail(m, 2, max: max)
 } catch {
-    fail(error.localizedDescription, 1)
+    fail(error.localizedDescription, 1, max: max)
 }

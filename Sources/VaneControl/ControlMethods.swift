@@ -51,14 +51,16 @@ import vane
             let url = try webURL(request.require("url"))
             let background = request.bool("background")
             let space = try request.string("space").map(space(named:))
-            guard let store = try storeShowing(space) else {
-                let store = Windows.open(urls: [url], space: space, focus: false)
-                return store.tabs.last.map { label(tab: $0) }
+            let tab: Tab
+            if let store = try storeShowing(space) {
+                // The command bar an empty window opens with would sit over the new page.
+                if !background, store.palette != nil { store.palette = nil }
+                tab = store.newBlankTab(focus: !background, loading: url)
+            } else {
+                guard let opened = Windows.open(urls: [url], space: space, focus: false).tabs.last else { return nil }
+                tab = opened
             }
-            // The command bar an empty window opens with would sit over the new page.
-            if !background, store.palette != nil { store.palette = nil }
-            let tab = store.newBlankTab(focus: !background, loading: url)
-            return label(tab: tab)
+            return try await PageDriver.opened(tab, request)
         },
         Method(name: "tabs.close", summary: "tab", .acts) { request in
             let (tab, store) = try tab(request.require("tab"))

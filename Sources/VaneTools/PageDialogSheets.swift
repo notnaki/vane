@@ -79,6 +79,9 @@ import vane
         return true
     }
 
+    /// Whether a page dialog is up in the tab, waiting for an answer.
+    package static func showing(tabID: UUID) -> Bool { pending[tabID] != nil }
+
     /// Resolves WebKit once when navigation, teardown or a closing window ends the dialog.
     static func cancel(tabID: UUID) {
         guard let request = pending.removeValue(forKey: tabID) else { return }

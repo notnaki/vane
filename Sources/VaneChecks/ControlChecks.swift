@@ -44,12 +44,14 @@ import VaneControl
     private static let page = """
         <!doctype html><title>Control Fixture</title>
         <h1>Control fixture</h1>
-        <label for=q>Query</label><input id=q>
+        <label for=q>Query</label><input id=q> <input id=n aria-label=Name>
         <button id=go onclick="out.textContent = 'clicked ' + event.isTrusted">Go</button>
         <p id=out>waiting</p>
         <select id=s><option value=a>Apple<option value=b>Banana</select>
         <input type=checkbox id=c aria-label=Agree> <input type=file id=f>
         <button id=ask onclick="out.textContent = confirm('Sure?') ? 'yes' : 'no'">Ask</button>
+        <button id=more onclick="setTimeout(() => extra.hidden = false, 50)">More</button>
+        <button id=extra hidden>Revealed</button> <a href=/next>Next page</a>
         <script>
           q.addEventListener('input', e => q.dataset.trusted = e.isTrusted);
           q.addEventListener('keydown', e => { if (e.key === 'Enter') out.textContent = 'enter ' + e.isTrusted; });
@@ -82,8 +84,11 @@ import VaneControl
         }
 
         let opened = try await vane("open", base + "/form")
-        try require(opened.code == 0 && opened.out.hasPrefix("t"), "vane open prints the new tab's id (\(opened.out))")
-        let tabID = opened.out
+        let tabID = String(opened.out.prefix { $0 != "\n" })
+        try require(opened.code == 0 && tabID.hasPrefix("t") && opened.out.contains("textbox \"Query\""),
+                    "vane open prints the new tab's id and its interactive snapshot (\(opened.out))")
+        try require(opened.out.contains("link \"Next page\"") && opened.out.contains("] → /next"),
+                    "snapshot links on the page's own site show as a path")
         try require(try await vane("browse", "wait").code == 0, "vane browse wait returns once the page loads")
         try require(try await vane("browse", "title").out == "Control Fixture", "vane browse title reads the page")
 
@@ -99,6 +104,11 @@ import VaneControl
         try require(value == "hello world", "fill typed into the field (\(value))")
         let trusted = try await vane("browse", "get", "attr", "#q", "data-trusted").out
         try require(trusted == "true", "typing reaches the page as trusted input events (\(trusted))")
+        let name = ref(in: snapshot, line: "textbox \"Name\"")
+        let both = try await vane("browse", "fill", field!, "ada", name ?? "@e0", "lovelace")
+        try require(both.code == 0 && both.out.contains("~ textbox \"Query\" value=\"ada\"")
+                    && both.out.contains("~ textbox \"Name\" value=\"lovelace\""),
+                    "fill takes ref and text pairs and prints one changes block (\(both.out))")
         try require(try await vane("browse", "click", button!).code == 0, "vane browse click")
         let clicked = try await vane("browse", "text", "#out").out
         try require(clicked == "clicked true", "the click is a trusted native event (\(clicked))")
@@ -113,6 +123,19 @@ import VaneControl
                     "vane browse press Meta+w leaves the tab open and Vane running")
         let textClick = try await vane("browse", "click", "text=Go")
         try require(textClick.code == 0, "text= selectors find the button")
+        let revealed = try await vane("browse", "click", "#more")
+        try require(revealed.code == 0 && revealed.out.hasPrefix("changes:")
+                    && revealed.out.contains("+ - button \"Revealed\" [ref=e"),
+                    "a click that reveals an element prints a + line for it (\(revealed.out))")
+        let quiet = try await vane("browse", "scroll", "--by", "0,10")
+        try require(quiet.out == "ok (no changes)", "an action that changes nothing says so (\(quiet.out))")
+        let fast = try await vane("browse", "scroll", "--by", "0,-10", "--no-snapshot")
+        try require(fast.code == 0 && !fast.out.contains("changes"), "--no-snapshot answers without a diff (\(fast.out))")
+        let next = try await vane("browse", "click", "text=Next page")
+        try require(next.out.hasPrefix("navigated to Control Fixture — \(base)/next") && next.out.contains("textbox \"Query\""),
+                    "a click that navigates prints the new page's snapshot (\(next.out.prefix(80)))")
+        let back = try await vane("browse", "back")
+        try require(back.out.hasPrefix("navigated to Control Fixture — \(base)/form"), "vane browse back waits for the load")
         let world = try await vane("browse", "eval", "typeof window.__vaneControl")
         let pageWorld = try await vane("browse", "eval", "--page-world", "typeof window.__vaneControl")
         try require(world.out == "object" && pageWorld.out == "undefined",

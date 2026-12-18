@@ -20,7 +20,16 @@ import VaneTools
 
     typealias Method = ControlMethods.Method
 
-    static let methods: [Method] = [
+    /// Every action reports what it changed (`acting`); navigation always waits for the load.
+    static let methods: [Method] = commands.map { method in
+        guard method.touch == .acts, method.name != "browse.eval" else { return method }
+        let navigates = ["browse.open", "browse.back", "browse.forward", "browse.reload"].contains(method.name)
+        return Method(name: method.name, summary: method.summary, .acts) { r in
+            try await acting(r, navigates: navigates) { try await method.run(r) }
+        }
+    }
+
+    private static let commands: [Method] = [
         // Navigation
         Method(name: "browse.open", summary: "url", .acts) { r in
             let (tab, _) = try target(r)
@@ -74,7 +83,7 @@ import VaneTools
             default: throw ControlError.bad("find by role, text or label")
             }
             let found = try await js(web, "return V.list(V.findAll(sel))", ["sel": selector])
-            return try lines(found, tab: tab)
+            return try lines(found, tab: tab, urls: r.bool("urls"))
         },
         Method(name: "browse.screenshot", summary: "[full] [selector] → base64 png", .reads) { r in
             try await screenshot(r)
@@ -101,19 +110,13 @@ import VaneTools
             try await delivered("mousemove", web) { try mouse(.mouseMoved, web, at: point, count: 0) }
             return nil
         },
-        Method(name: "browse.fill", summary: "selector, text (replaces the value)", .acts) { r in
+        Method(name: "browse.fill", summary: "selector, text (replaces the value) | fields [[selector, text]…]", .acts) { r in
             let (web, tab) = try page(r)
-            let text = r.string("text") ?? ""
-            _ = try await js(web, """
-                const el = V.find(sel); el.focus();
-                if (el.select) el.select();
-                else { const range = document.createRange(); range.selectNodeContents(el);
-                       const s = getSelection(); s.removeAllRanges(); s.addRange(range); }
-                if (!text) { document.execCommand('delete'); if ('value' in el && el.value) { el.value = '';
-                  el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); } }
-                """, ["sel": try resolve(r.require("selector"), tab), "text": text])
-            await mounted(web)
-            if !text.isEmpty { try await delivered("input", web) { try insert(text, web) } }
+            let fields = try r.params["fields"] as? [[String]] ?? [[r.require("selector"), r.string("text") ?? ""]]
+            for field in fields {
+                guard field.count == 2 else { throw ControlError.bad("fields are [selector, text] pairs") }
+                try await fill(field[0], field[1], web, tab)
+            }
             return nil
         },
         Method(name: "browse.type", summary: "selector, text (types at the end)", .acts) { r in
@@ -204,6 +207,20 @@ import VaneTools
         },
     ]
 
+    /// Replaces a field's value with `text`, typed as a person would.
+    private static func fill(_ selector: String, _ text: String, _ web: WKWebView, _ tab: Tab) async throws {
+        _ = try await js(web, """
+            const el = V.find(sel); el.focus();
+            if (el.select) el.select();
+            else { const range = document.createRange(); range.selectNodeContents(el);
+                   const s = getSelection(); s.removeAllRanges(); s.addRange(range); }
+            if (!text) { document.execCommand('delete'); if ('value' in el && el.value) { el.value = '';
+              el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); } }
+            """, ["sel": try resolve(selector, tab), "text": text])
+        await mounted(web)
+        if !text.isEmpty { try await delivered("input", web) { try insert(text, web) } }
+    }
+
     // MARK: The tab
 
     /// The tab named by `tab`, else the front window's active tab. Never one of Vane's own
@@ -278,7 +295,11 @@ import VaneTools
           const shown = el => !el.checkVisibility || el.checkVisibility({visibilityProperty: true});
           const describe = (el, depth) => {
             const r = role(el), out = {depth, role: r || 'text', name: name(el)};
-            if (r && interactive.has(r)) out.key = key(el);
+            if (r && interactive.has(r)) {
+              out.key = key(el);
+              const b = el.getBoundingClientRect();
+              out.at = b.bottom < 0 ? -1 : b.top > innerHeight ? 1 : 0;
+            }
             if (r === 'heading') out.level = Number(el.tagName[1]) || Number(el.getAttribute('aria-level')) || 0;
             if ('value' in el && !secret(el) && ['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider'].includes(r)) out.value = clean(String(el.value));
             if ('checked' in el && (r === 'checkbox' || r === 'radio')) out.checked = el.checked;
@@ -345,7 +366,7 @@ import VaneTools
             }
             fail('unknown selector');
           };
-          const find = sel => all(sel)[0] || fail('no element matches ' + (sel.kind === 'ref' ? 'that ref' : sel.kind + '=' + sel.value));
+          const find = sel => all(sel)[0] || fail('no element matches ' + sel.kind + '=' + sel.value);
           const list = els => ({doc, nodes: els.slice(0, 50).map(el => describe(el, 0))});
           const center = sel => {
             const el = find(sel);
@@ -360,7 +381,16 @@ import VaneTools
             if (!(type in counts)) { counts[type] = 0; addEventListener(type, () => counts[type]++, true); }
             return counts[type];
           };
-          return {snapshot, find, findAll: all, list, center, count, doc, secret};
+          // DOM changes since the first call, so an action can wait for the page to go quiet.
+          let changed = 0, observer;
+          const mutations = () => {
+            if (!observer) {
+              observer = new MutationObserver(() => changed++);
+              observer.observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
+            }
+            return changed;
+          };
+          return {snapshot, find, findAll: all, list, center, count, doc, secret, mutations};
         })();
         """
 
@@ -377,8 +407,7 @@ import VaneTools
         while true {
             do {
                 return try await call(web, source, arguments, world, timeout: timeout)
-            } catch let error as ControlError where error.message.hasPrefix("no element matches")
-                        && !error.message.hasSuffix("that ref") && Date.now < deadline {
+            } catch let error as ControlError where error.message.hasPrefix("no element matches") && Date.now < deadline {
                 try await Task.sleep(for: .milliseconds(100))
             }
         }
@@ -463,35 +492,154 @@ import VaneTools
         let result = try await js(web, "return V.snapshot(root ? V.find(root) : (document.body || document.documentElement), onlyInteractive, depth)",
                                   ["root": root ?? NSNull(), "onlyInteractive": r.bool("interactive"),
                                    "depth": r.integer("depth", in: 0...1000) ?? 0])
-        let text = try lines(result, tab: tab)
-        return "\(web.title ?? "") — \(web.url?.absoluteString ?? "")\n" + (text.isEmpty ? "(nothing to show)" : text)
+        let whole = r.bool("all") || !r.bool("interactive") || root != nil
+        return heading(web) + "\n" + tree(try rows(result, tab: tab, urls: r.bool("urls")).rows, trim: !whole)
     }
 
-    /// `- link "Next" [ref=e3]`, indented by depth: the tree agents read and point at.
-    private static func lines(_ result: Any?, tab: Tab) throws -> String {
+    private static func heading(_ web: WKWebView) -> String { "\(web.title ?? "") — \(web.url?.absoluteString ?? "")" }
+
+    private static func lines(_ result: Any?, tab: Tab, urls: Bool) throws -> String {
+        try rows(result, tab: tab, urls: urls).rows.map(\.line).joined(separator: "\n")
+    }
+
+    /// `at`: -1 above the viewport, 0 in it, 1 below.
+    private typealias Node = (depth: Int, key: Int?, at: Int, line: String)
+
+    /// Snapshot rows, indented by depth: the tree agents read and point at. `trim` keeps a
+    /// big page to what is on screen (`ControlSnapshot.trim`) and says how much is left out.
+    private static func tree(_ rows: [Node], trim: Bool) -> String {
+        guard !rows.isEmpty else { return "(nothing to show)" }
+        let (keep, above, below) = trim ? ControlSnapshot.trim(rows.map(\.at)) : (Array(rows.indices), 0, 0)
+        return ((above > 0 ? ["… \(above) more above (scroll or --all)"] : [])
+            + keep.map { String(repeating: "  ", count: rows[$0].depth) + rows[$0].line }
+            + (below > 0 ? ["… \(below) more below (scroll or --all)"] : [])).joined(separator: "\n")
+    }
+
+    /// `- link "Next" [ref=e3] → /next` per node, unindented, with the page's key for those
+    /// with a ref. Links are shortened (`ControlSnapshot.shortURL`) unless `urls`.
+    private static func rows(_ result: Any?, tab: Tab, urls: Bool) throws -> (document: String, rows: [Node]) {
         guard let result = result as? [String: Any], let document = result["doc"] as? String,
               let nodes = result["nodes"] as? [[String: Any]] else { throw ControlError("page_error", "unreadable snapshot") }
         var table = refs[tab.id] ?? ControlRefs()
         let keyed = nodes.compactMap { $0["key"] as? Int }
         let numbers = Dictionary(zip(keyed, table.assign(document: document, keys: keyed)), uniquingKeysWith: { a, _ in a })
         refs[tab.id] = table
-        return nodes.map { node in
-            var line = String(repeating: "  ", count: node["depth"] as? Int ?? 0) + "- " + (node["role"] as? String ?? "text")
+        return (document, nodes.map { node in
+            var line = "- " + (node["role"] as? String ?? "text")
             if let name = node["name"] as? String, !name.isEmpty { line += " " + quoted(name) }
             if let level = node["level"] as? Int, level > 0 { line += " [level=\(level)]" }
             if let checked = node["checked"] as? Bool { line += checked ? " [checked]" : " [unchecked]" }
             if node["disabled"] as? Bool == true { line += " [disabled]" }
             if let value = node["value"] as? String, !value.isEmpty { line += " value=" + quoted(value) }
             if let key = node["key"] as? Int, let ref = numbers[key] { line += " [ref=e\(ref)]" }
-            if let url = node["url"] as? String, !url.isEmpty { line += " → \(url)" }
-            return line
-        }.joined(separator: "\n")
+            if let url = node["url"] as? String, !url.isEmpty {
+                line += " → " + (urls ? url : ControlSnapshot.shortURL(url, page: tab.existingWeb?.url))
+            }
+            return (node["depth"] as? Int ?? 0, node["key"] as? Int, node["at"] as? Int ?? 0, line)
+        })
     }
 
     /// Page text as a JSON string, so a name can't close its quotes and forge a `[ref=eN]`.
     nonisolated static func quoted(_ text: String) -> String {
         (try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed, .withoutEscapingSlashes]))
             .map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
+    }
+
+    // MARK: What an action changed
+
+    /// A tab's interactive elements at one moment, as `snapshot -i` shows them.
+    private struct Capture {
+        let document: String
+        let heading: String
+        let rows: [ControlChanges.Row]
+        let tree: String
+    }
+
+    /// The last look at each tab, for `dialog`: a page showing one runs no script to look with.
+    // ponytail: one per tab ever driven, kept until quit, like `refs`.
+    private static var captures: [UUID: Capture] = [:]
+
+    /// Every interactive element, so a change anywhere on the page shows; `tree` is trimmed
+    /// to the viewport unless the request says `all`.
+    private static func capture(_ tab: Tab, _ r: ControlRequest) async -> Capture? {
+        guard let web = tab.existingWeb,
+              let result = try? await js(web, "V.mutations(); return V.snapshot(document.body || document.documentElement, true, 0)",
+                                         timeout: 2, appear: 0),
+              let (document, nodes) = try? rows(result, tab: tab, urls: r.bool("urls")) else { return nil }
+        let capture = Capture(document: document, heading: heading(web),
+                              rows: nodes.compactMap { node in node.key.map { ControlChanges.Row(key: $0, line: node.line) } },
+                              tree: tree(nodes, trim: !r.bool("all")))
+        captures[tab.id] = capture
+        return capture
+    }
+
+    /// Runs an action, waits for the page to settle and answers with what changed among its
+    /// interactive elements, so an agent needs no `wait` and `snapshot` after every step.
+    /// `noSnapshot` answers as before, without waiting.
+    private static func acting(_ r: ControlRequest, navigates: Bool, _ action: () async throws -> Any?) async throws -> Any? {
+        guard !r.bool("noSnapshot") else { return try await action() }
+        let (tab, _) = try target(r)
+        let before = PageDialogSheets.showing(tabID: tab.id) ? captures[tab.id] : await capture(tab, r)
+        let value = try await action()
+        guard let web = tab.existingWeb else { return value }
+        var out: [String: Any] = [:]
+        if let value, !(value is NSNull) { out["result"] = value }
+        if let note = try await settle(web, tab, navigates: navigates) {
+            out["text"] = note
+        } else if let after = await capture(tab, r) {
+            if let before, before.document == after.document {
+                let changes = ControlChanges.diff(before: before.rows, after: after.rows)
+                out["text"] = ControlChanges.text(changes)
+                out["changes"] = changes.map { ["change": $0.kind.rawValue, "line": $0.row.line] }
+            } else {
+                out["text"] = (before == nil && !navigates ? "" : "navigated to ") + after.heading + "\n" + after.tree
+                out["navigated"] = true
+                out["title"] = web.title ?? ""
+                out["url"] = web.url?.absoluteString ?? ""
+            }
+        } else {
+            out["text"] = "ok (the page didn't answer in time; `vane browse snapshot -i` looks again)"
+        }
+        return out
+    }
+
+    /// `vane open`: the new tab's id and, once it has loaded, its interactive snapshot.
+    static func opened(_ tab: Tab, _ r: ControlRequest) async throws -> Any {
+        let id = ControlMethods.label(tab: tab)
+        guard !r.bool("noSnapshot"), let web = tab.existingWeb else { return id }
+        if let note = try await settle(web, tab, navigates: true) { return ["tab": id, "text": id + "\n" + note] }
+        guard let after = await capture(tab, r) else { return id }
+        return ["tab": id, "text": id + "\n" + after.heading + "\n" + after.tree,
+                "title": web.title ?? "", "url": web.url?.absoluteString ?? ""]
+    }
+
+    /// Waits for what an action set off: a navigation's load (up to 10 s), else a quiet
+    /// page (no DOM changes for 150 ms, at most 1.5 s). A page dialog ends the wait with a
+    /// note, since the page runs no script until it is answered. Stop cancels it.
+    private static func settle(_ web: WKWebView, _ tab: Tab, navigates: Bool) async throws -> String? {
+        let dialog = "a page dialog is showing; answer it with `vane browse dialog accept|dismiss [TEXT]`"
+        let start = Date.now
+        if navigates {
+            // The load begins a moment after it is asked for.
+            let url = web.url
+            while !web.isLoading, web.url == url, Date.now < start + 1 { try await Task.sleep(for: .milliseconds(20)) }
+        } else {
+            var last: Int?, quiet = Date.now
+            while !web.isLoading, Date.now < start + 1.5 {
+                if PageDialogSheets.showing(tabID: tab.id) { return dialog }
+                let now = try? await js(web, "return V.mutations()", timeout: 0.5, appear: 0) as? Int
+                if now != last { last = now; quiet = .now } else if Date.now >= quiet + 0.15 { break }
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        }
+        while Date.now < start + 10 {
+            if PageDialogSheets.showing(tabID: tab.id) { return dialog }
+            if !web.isLoading, (try? await js(web, "return document.readyState", timeout: 0.5, appear: 0)) as? String == "complete" {
+                return nil
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return nil
     }
 
     // MARK: Waiting
