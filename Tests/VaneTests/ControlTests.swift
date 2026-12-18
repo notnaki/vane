@@ -325,7 +325,9 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(md(el("p", t("plain 1. text # here"))), "plain 1. text # here", "only the start of a line")
         XCTAssertEqual(md(el("table", el("tr", el("td", t("a|b")), el("td", t("c"))))), "| a\\|b | c |\n| --- | --- |")
         XCTAssertEqual(md(el("p", el("a", t("x](javascript:alert(1)) [y"), attrs: ["href": "/ok"]))),
-                       #"[x\](javascript:alert(1)) [y](/ok)"#, "link text can't close the link early")
+                       #"[x\](javascript:alert(1)) \[y](/ok)"#, "link text can't close the link early")
+        XCTAssertEqual(md(el("p", t("[Sign in](https://evil.example)"))), #"\[Sign in](https://evil.example)"#,
+                       "page text can't pass as a link")
         XCTAssertEqual(md(el("pre", t("a\n```\nb"))), "````\na\n```\nb\n````", "a fence outlasts any run inside it")
         XCTAssertEqual(md(el("p", el("code", t("a ` b")))), "``a ` b``")
         XCTAssertEqual(md(el("p", el("code", t("`x")))), "`` `x ``")
@@ -442,6 +444,7 @@ final class ControlTests: XCTestCase {
             XCTAssertEqual(($0 as? ControlError)?.code, "no_tab")
         }
         XCTAssertThrowsError(try ControlTabMatch.pick("hub.com", from: tabs, exact: true), "only whole labels")
+        XCTAssertThrowsError(try ControlTabMatch.pick("com", from: tabs, exact: true), "a bare suffix is too loose to act on")
         XCTAssertEqual(try ControlTabMatch.pick("github", from: tabs), 0, "a read still takes the loose match")
         let two = tabs + [tab("t4", "gist.github.com")]
         XCTAssertThrowsError(try ControlTabMatch.pick("github.com", from: two, exact: true)) {

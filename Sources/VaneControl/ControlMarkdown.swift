@@ -94,7 +94,12 @@ struct ControlMarkdown {
     private func inline(_ nodes: [Reader.Node]) -> String {
         var out = ""
         for node in nodes {
-            if let text = node.x { out += text.replacing(/\s+/, with: " ").replacingOccurrences(of: Self.emphasis, with: ""); continue }
+            // A `[` in page text could start a link that only looks like the page's own.
+            if let text = node.x {
+                out += text.replacing(/\s+/, with: " ").replacingOccurrences(of: Self.emphasis, with: "")
+                    .replacingOccurrences(of: "[", with: "\\[")
+                continue
+            }
             let kids = node.c ?? []
             let tag = Self.tag(node)
             let text = (tag == "code" ? plain(kids).replacing(/\s+/, with: " ") : inline(kids))

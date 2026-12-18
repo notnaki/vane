@@ -42,6 +42,7 @@ import WebKit
         stopped = true
         actingRequests = [:]
         settleUntil = [:]
+        notes = [:]
         epoch += 1
         releaseChoosers()
         clear(after: Self.stoppedHold)
@@ -52,6 +53,8 @@ import WebKit
         clear = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
+            // A long `wait --fn` or upload copy is still the agent acting: keep the pill up.
+            if requests > 0, !stopped { clear(after: Self.hold); return }
             if active { active = false }
             if acting { acting = false }
             if stopped { stopped = false }

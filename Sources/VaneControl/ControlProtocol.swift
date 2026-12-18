@@ -294,6 +294,11 @@ package enum ControlTabMatch {
         let want = query.lowercased()
         if exact {
             let site = bare(want)
+            // `com` would match every .com tab: an acting command names a site, not a suffix.
+            guard site.contains(".") || site == "localhost" else {
+                throw ControlError("no_tab", "--tab \(query) is too loose for a command that acts; "
+                    + "name the site (github.com) or pass the tab's id")
+            }
             let matches = tabs.indices.filter { let host = bare(tabs[$0].host.lowercased()); return host == site || host.hasSuffix("." + site) }
             if matches.count == 1 { return matches[0] }
             if matches.count > 1 {

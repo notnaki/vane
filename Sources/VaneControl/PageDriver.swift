@@ -79,7 +79,10 @@ import VaneTools
             }
             let text = try await js(web, "return (document.querySelector('main, [role=main], article') || document.body)?.innerText || ''",
                                     timeout: 5) as? String ?? ""
-            return (title.isEmpty ? "" : "# " + title + "\n\n") + text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Plain page text, escaped like Reader's: it must not read as headings or links.
+            let body = ControlMarkdown.escapeLines(text.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "[", with: "\\["))
+            return (title.isEmpty ? "" : "# " + title + "\n\n") + body
         },
         Method(name: "browse.get", summary: "what (attr|value|html|box), selector, [name]", .reads) { r in
             let (web, tab) = try page(r)
@@ -623,14 +626,17 @@ import VaneTools
         let before = waiting(tab) != nil ? captures[tab.id] : await capture(tab, r, watch: true)
         // `capture` can't throw, so a Stop during it is noticed here, before the action.
         try Task.checkCancellation()
-        let value = try await action()
+        let value: Any?
+        do { value = try await action() } catch {
+            if let web = tab.existingWeb { unwatch(web) }
+            throw error
+        }
         guard let web = tab.existingWeb else { return value }
         var out: [String: Any] = [:], text: String
         if let value, !(value is NSNull) { out["result"] = value }
         if let note = try await settle(web, tab, navigates: navigates) {
             text = note
         } else if let after = await capture(tab, r) {
-            _ = try? await js(web, "V.unwatch()", timeout: 0.5, appear: 0)
             let changes = before.map { ControlChanges.diff(before: $0.rows, after: after.rows) } ?? []
             let navigated = navigates || (before != nil && before?.document != after.document)
             if navigated || before == nil || method == "browse.scroll"
@@ -708,6 +714,18 @@ import VaneTools
     /// page (no DOM changes for 150 ms, at most 1.5 s). Something only the user can answer
     /// (`waiting`) ends the wait with a note. Stop cancels it.
     private static func settle(_ web: WKWebView, _ tab: Tab, navigates: Bool) async throws -> String? {
+        // Whatever ends the wait, the page stops being watched: left on, its observer would
+        // cost a user's animated page work on every frame after the agent is gone.
+        defer { unwatch(web) }
+        return try await settling(web, tab, navigates: navigates)
+    }
+
+    /// Fire and forget, so it still runs after Stop has cancelled the request.
+    private static func unwatch(_ web: WKWebView) {
+        web.evaluateJavaScript("window.__vaneControl?.unwatch()", in: nil, in: world) { _ in }
+    }
+
+    private static func settling(_ web: WKWebView, _ tab: Tab, navigates: Bool) async throws -> String? {
         let start = Date.now
         if navigates {
             // The load begins a moment after it is asked for.

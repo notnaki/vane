@@ -45,7 +45,24 @@ import vane
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         folders[tab, default: []].append(folder)
         let files = zip(sources, sizes).map { (name: $0.name, fd: $0.fd, size: $1) }
-        return try await Task.detached { try copy(files, into: folder) }.value
+        // Stop cancels the request, not this detached copy: the flag reaches it between chunks.
+        let stop = StopFlag()
+        do {
+            return try await withTaskCancellationHandler {
+                try await Task.detached { try copy(files, into: folder, stop: stop) }.value
+            } onCancel: { stop.set() }
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+    }
+
+    /// Set once, read between chunks on the copy's thread.
+    private final class StopFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        func set() { lock.withLock { value = true } }
+        var isSet: Bool { lock.withLock { value } }
     }
 
     /// Only a file name: no folders, nothing hidden by a leading dot.
@@ -55,7 +72,8 @@ import vane
     }
 
     /// Copies at most each file's size when it was checked, so a file still growing can't fill the disk.
-    private nonisolated static func copy(_ sources: [(name: String, fd: Int32, size: Int64)], into folder: URL) throws -> [URL] {
+    private nonisolated static func copy(_ sources: [(name: String, fd: Int32, size: Int64)], into folder: URL,
+                                         stop: StopFlag) throws -> [URL] {
         var used: Set<String> = []
         var chunk = [UInt8](repeating: 0, count: 1 << 20)
         return try sources.map { source in
@@ -70,6 +88,7 @@ import vane
             defer { close(out) }
             var offset: Int64 = 0
             while offset < source.size {
+                if stop.isSet { throw CancellationError() }
                 let want = Int(min(Int64(chunk.count), source.size - offset))
                 let got = chunk.withUnsafeMutableBytes { pread(source.fd, $0.baseAddress, want, off_t(offset)) }
                 if got < 0 && errno == EINTR { continue }
