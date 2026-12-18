@@ -14,7 +14,7 @@ extension EnvironmentValues {
 private struct ToolbarPopoverSurface: ViewModifier {
     @Environment(\.popoverScheme) private var browser
     @Environment(\.colorScheme) private var inherited
-    @ScreenPref(SidebarToolPreferences.glassKey) private var glass = false
+    @ScreenPref(SidebarToolPreferences.glassKey) private var glass: Bool? = nil
 
     func body(content: Content) -> some View {
         let scheme = browser ?? inherited
@@ -25,7 +25,7 @@ private struct ToolbarPopoverSurface: ViewModifier {
                 // A toolbar tinted for the opposite scheme needs a stronger contrast guard.
                 let wash = scheme == inherited ? (scheme == .dark ? 0 : 0.18) : 0.92
                 Color(white: scheme == .dark ? 0.14 : 0.98)
-                    .opacity(Look.mac || glass ? wash : 1)
+                    .opacity((glass ?? Look.mac) ? wash : 1)
             }
             .environment(\.colorScheme, scheme)
     }

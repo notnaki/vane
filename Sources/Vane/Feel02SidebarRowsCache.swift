@@ -61,6 +61,7 @@ import Foundation
         let today: Pins
         let stashedShapes: [UUID: [Pins]]
         let unlocked: Set<UUID>
+        let tabTrees: Bool
     }
 
     private var key: Key?
@@ -94,16 +95,16 @@ import Foundation
         }.map(\.id))
     }
 
-    func resolve(in store: TabStore, shape: Pins) -> Snapshot {
+    func resolve(in store: TabStore, shape: Pins, tabTrees: Bool = false) -> Snapshot {
         let unlocked = store.unlockedFolders
         let next = Key(owner: ObjectIdentifier(store), tabs: store.tabs.map(ObjectIdentifier.init),
             kinds: store.tabs.map(\.kind), panes: store.splits.map(\.tabs), shape: shape,
             pins: store.pins, today: store.todayShape,
-            stashedShapes: store.stashes.mapValues { [$0.pins, $0.todayShape] }, unlocked: unlocked)
+            stashedShapes: store.stashes.mapValues { [$0.pins, $0.todayShape] }, unlocked: unlocked, tabTrees: tabTrees)
         if key == next, let snapshot { return snapshot }
         let accessible = store.accessibleTabs
         let rows = SidebarRows(tabs: accessible, splits: store.splits,
-            shape: shape, unlocked: unlocked).rows
+            shape: shape, unlocked: unlocked, tabTrees: tabTrees).rows
         var expandedRows: [SidebarRows.Row] = []
         if shape.entries.contains(where: { $0.folder?.collapsed == true }) {
             var expanded = shape
@@ -118,7 +119,7 @@ import Foundation
             // Expanding changes disclosure only. Authentication and split-lead filtering
             // still run before constructing retained surfaces, including nested locks.
             expandedRows = SidebarRows(tabs: accessible, splits: store.splits,
-                shape: expanded, unlocked: unlocked).rows.map { row in
+                shape: expanded, unlocked: unlocked, tabTrees: tabTrees).rows.map { row in
                     SidebarRows.Row(visible: Pins.Visible(entry: row.tab == nil ? originals[row.id] ?? row.visible.entry : row.visible.entry,
                         depth: row.visible.depth), tab: row.tab)
                 }

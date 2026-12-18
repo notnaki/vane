@@ -29,71 +29,28 @@ package actor LocalSuggestionReader {
         return Self.read(db, query: query, limit: limit, scopedTo: engine)
     }
 
-    // Build once, only when Frequent Sites is requested. The reader stays read-only.
-    // Backfill and trigger installation commit together, so no writer can fall
-    // between the initial snapshot and incremental maintenance.
-    private func prepareRanking(_ reader: OpaquePointer) -> Bool {
-        var check: OpaquePointer?
-        let lookup = "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='visit_rank'"
-        guard sqlite3_prepare_v2(reader, lookup, -1, &check, nil) == SQLITE_OK else { return false }
-        let status = sqlite3_step(check)
-        sqlite3_finalize(check)
-        if status == SQLITE_ROW { return true }
-        guard status == SQLITE_DONE else { return false }
-        guard !Task.isCancelled else { return false }
-        var writer: OpaquePointer?
-        defer { sqlite3_close(writer) }
-        guard sqlite3_open_v2(path, &writer, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK,
-              let writer else { return false }
-        sqlite3_progress_handler(writer, 1000, { _ in Task.isCancelled ? 1 : 0 }, nil)
-        let add = """
-            INSERT INTO visit_rank(url,hits,latest)
-            SELECT NEW.url,1,NEW.at WHERE NEW.url LIKE 'https://%' OR NEW.url LIKE 'http://%'
-            ON CONFLICT(url) DO UPDATE SET hits=hits+1, latest=max(latest,NEW.at);
-            """
-        let remove = """
-            DELETE FROM visit_rank WHERE url=OLD.url AND hits=1;
-            UPDATE visit_rank SET hits=hits-1,
-                latest=CASE WHEN OLD.at=latest THEN
-                    (SELECT MAX(at) FROM visits WHERE url=OLD.url)
-                ELSE latest END
-            WHERE url=OLD.url;
-            """
-        let setup = """
-            PRAGMA synchronous=NORMAL;
-            PRAGMA temp_store=MEMORY;
-            BEGIN;
-            CREATE TEMP TABLE seed AS
-                SELECT url, COUNT(*) AS hits, MAX(at) AS latest FROM visits
-                WHERE url LIKE 'https://%' OR url LIKE 'http://%' GROUP BY url;
-            CREATE TABLE visit_rank(url TEXT PRIMARY KEY, hits INTEGER NOT NULL, latest REAL NOT NULL) WITHOUT ROWID;
-            INSERT INTO visit_rank SELECT * FROM seed;
-            CREATE INDEX visit_rank_order ON visit_rank(hits DESC, latest DESC, url);
-            CREATE TRIGGER visit_rank_add AFTER INSERT ON visits BEGIN
-                \(add)
-            END;
-            CREATE TRIGGER visit_rank_remove AFTER DELETE ON visits BEGIN
-                \(remove)
-            END;
-            CREATE TRIGGER visit_rank_move AFTER UPDATE OF url,at ON visits
-            WHEN OLD.url <> NEW.url OR OLD.at <> NEW.at BEGIN
-                \(remove)
-                \(add)
-            END;
-            COMMIT;
-            """
-        return sqlite3_exec(writer, setup, nil, nil, nil) == SQLITE_OK
-    }
+    nonisolated static let frequentSiteAggregates = """
+        SELECT url, COUNT(*) AS hits, MAX(at) AS latest FROM visits
+        WHERE url LIKE 'https://%' OR url LIKE 'http://%' GROUP BY url
+        """
 
     func frequentSites(limit: Int) -> [Suggestion] {
         guard limit > 0, connect(), let db else { return [] }
-        defer { sqlite3_progress_handler(db, 0, nil, nil) }
-        // A concurrent write may prevent the initial WAL snapshot from being
-        // promoted. Fall back to an exact read and retry setup on the next open.
-        let source = prepareRanking(db) ? "visit_rank" : """
-            (SELECT url, COUNT(*) AS hits, MAX(at) AS latest FROM visits
-             WHERE url LIKE 'https://%' OR url LIKE 'http://%' GROUP BY url)
-            """
+        // Keep the schema check and SELECT on one read snapshot: a concurrent
+        // clear can otherwise remove the table between them.
+        let began = sqlite3_exec(db, "BEGIN", nil, nil, nil) == SQLITE_OK
+        defer {
+            sqlite3_progress_handler(db, 0, nil, nil)
+            if began { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) }
+        }
+        guard began else { return [] }
+        var check: OpaquePointer?
+        let lookup = "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='visit_rank'"
+        guard sqlite3_prepare_v2(db, lookup, -1, &check, nil) == SQLITE_OK else { return [] }
+        let status = sqlite3_step(check)
+        sqlite3_finalize(check)
+        guard status == SQLITE_ROW || status == SQLITE_DONE else { return [] }
+        let source = status == SQLITE_ROW ? "visit_rank" : "(\(Self.frequentSiteAggregates))"
         var sites: [Suggestion] = []
         Self.rows(db, sql: """
             SELECT ranked.url, (

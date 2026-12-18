@@ -733,7 +733,7 @@ extension TabStore {
         case .headOfToday: todayShape.insert(id.uuidString, after: nil)
         case .afterOpener:
             guard let opener else { return }
-            if UserDefaults.vane.bool(forKey: TabBranches.preference),
+            if TabBranches.enabled,
                split(containing: opener) == nil, !isTabLocked(opener) {
                 todayShape.insert(id.uuidString, after: opener.uuidString)
                 todayShape.attachLink(id.uuidString, to: opener.uuidString)

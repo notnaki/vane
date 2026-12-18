@@ -221,7 +221,8 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         // exist. The unused SDK popover is not this view's presentation owner.
         configurePageUI(web, context: context, window: presentation.window)
         presentation.focusChanged = { [weak self, weak presentation] in
-            self?.setNeedsSync()
+            if presentation?.usesActionAnchor == true { self?.setNeedsSync() }
+            else { self?.sync() }
             hold(presentation?.window.isKeyWindow == true)
         }
         presentation.show()

@@ -25,7 +25,7 @@ import WebKit
     package var focusChanged: (() -> Void)?
 
     let placement: ExtensionPopupPlacement
-    var usesActionAnchor: Bool { placement != .standard }
+    package var usesActionAnchor: Bool { placement != .standard }
     private var actionAnchor: CGRect?
     private weak var actionButton: NSView?
     private var dismissalMonitor: Any?
@@ -96,28 +96,35 @@ import WebKit
         dismissalMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.keyDown, .leftMouseDown, .rightMouseDown]
         ) { [weak self] event in
-            let consumed = MainActor.assumeIsolated {
-                guard let self, !self.isClosed, self.window.attachedSheet == nil,
-                      let source = event.window else { return false }
-                if event.type != .keyDown {
-                    guard source === self.observedParentWindow else { return false }
-                    // A second click toggles the popup off. Check the live button,
-                    // not the old screen rect: the toolbar may have moved.
-                    var repeatClick = false
-                    if event.type == .leftMouseDown, let button = self.actionButton,
-                       button.window === source, !button.isHiddenOrHasHiddenAncestor {
-                        repeatClick = button.visibleRect.contains(button.convert(event.locationInWindow, from: nil))
-                    }
-                    self.close()
-                    return repeatClick
-                }
-                guard source === self.window else { return false }
-                let keys = event.modifierFlags.intersection([.command, .option, .control, .shift])
-                guard keys.isEmpty && event.keyCode == 53 else { return false }
-                self.close()
-                return true
-            }
+            let consumed = MainActor.assumeIsolated { self?.dismissAction(for: event) == true }
             return consumed ? nil : event
+        }
+    }
+
+    /// Returns true only when the dismissal also consumes the event.
+    func dismissAction(for event: NSEvent) -> Bool {
+        guard !isClosed, window.attachedSheet == nil, let source = event.window else { return false }
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown:
+            guard source === observedParentWindow else { return false }
+            // Only a second click on the live button should be consumed, not a click
+            // elsewhere in the parent window.
+            let repeatClick: Bool
+            if event.type == .leftMouseDown, let button = actionButton,
+               button.window === source, !button.isHiddenOrHasHiddenAncestor {
+                repeatClick = button.visibleRect.contains(button.convert(event.locationInWindow, from: nil))
+            } else {
+                repeatClick = false
+            }
+            close()
+            return repeatClick
+        case .keyDown:
+            guard source === window, event.keyCode == 53,
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
+            close()
+            return true
+        default:
+            return false
         }
     }
 

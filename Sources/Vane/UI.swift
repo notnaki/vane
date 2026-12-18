@@ -2442,7 +2442,9 @@ private struct PillBody: View {
         .accessibilityElement(children: .contain)
         .onChange(of: tab?.id) { showingSiteControls = false }
         .onChange(of: address) { showingSiteControls = false }
-        .onChange(of: store.palette != nil) { if store.palette != nil { showingSiteControls = false } }
+        .onChange(of: plain && MainToolbar.expanded && store.palette != nil) { _, opened in
+            if opened { showingSiteControls = false }
+        }
         // A peeking sidebar stays out while its Site Controls popover is open.
         .onChange(of: showingSiteControls) { _, on in holdBar(on) }
         .onDisappear { holdBar(false) }
@@ -4275,7 +4277,7 @@ private struct SpaceRow: View {
 
     private func row(_ icon: String, _ space: Space?, _ name: String) -> some View {
         let highlighted = space.map { hovered || optionsFocused || ((icons || theme) && openedOn == $0.id) } ?? false
-        let count = showCount ? SpaceTabCount(store.tabs.lazy.map(\.kind)) : nil
+        let count = showCount ? SpaceTabCount(store: store) : nil
         return HStack(spacing: 0) {
             HStack(spacing: Look.rowSpacing) {
                 ZStack {
@@ -5988,9 +5990,10 @@ private struct OpenTabs: View {
     /// Today's folders are in `todayShape`, which this still hears in full.
     @SidebarMembershipObserved var store: TabStore
     @State private var rowsCache = Feel02SidebarRowsCache()
+    @ScreenPref(TabBranches.preference) private var tabTrees = false
 
     var body: some View {
-        let snapshot = rowsCache.resolve(in: store, shape: store.todayShape)
+        let snapshot = rowsCache.resolve(in: store, shape: store.todayShape, tabTrees: tabTrees)
         // Drawn from `store.todayShape`, exactly as Pinned is drawn from `store.pins`: a
         // tidy's folders live here now, and a folder is not a tab. Only the entries that
         // actually draw a row are counted — a pane that is not its split's lead, and an

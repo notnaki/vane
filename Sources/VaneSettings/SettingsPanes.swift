@@ -677,7 +677,7 @@ struct LinksPane: View {
                 SettingsRow("Group linked tabs in trees", icon: "list.bullet.indent", tint: .green) {
                     Toggle("Group linked tabs in trees", isOn: $tabTrees).labelsHidden()
                 }
-                Footnote("New links opened beside a Today tab nest under it. Turning this off keeps existing trees.")
+                Footnote("New links opened beside a Today tab nest under it. Turning this off shows all tabs in a flat list.")
             }
 
             SettingsCard {

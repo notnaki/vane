@@ -39,6 +39,7 @@ extension Pins {
 /// a stale reference through a folder, a split or a manual reorder.
 package struct TabBranches {
     package static let preference = "groupLinkedTabs"
+    static var enabled: Bool { UserDefaults.vane.bool(forKey: preference) }
     private(set) var ranges: [Int: Range<Int>] = [:]
     private(set) var parents: [Int: Int] = [:]
 
@@ -106,7 +107,7 @@ extension TabStore {
     }
 
     func branchIDs(_ root: UUID) -> [UUID] {
-        guard let i = todayShape.index(of: root), todayShape.entries[i].branch != nil,
+        guard TabBranches.enabled, let i = todayShape.index(of: root), todayShape.entries[i].branch != nil,
               let range = branches.ranges[i] else { return [] }
         let ids = todayShape.entries[range].compactMap { $0.tab.flatMap(UUID.init(uuidString:)) }
         let eligible = Set(accessibleTabs.filter { $0.kind == .today }.map(\.id))
@@ -123,7 +124,8 @@ extension TabStore {
     }
 
     func revealBranch(_ id: UUID) {
-        guard let child = todayShape.index(of: id), todayShape.entries[child].openedFrom != nil else { return }
+        guard TabBranches.enabled, let child = todayShape.index(of: id),
+              todayShape.entries[child].openedFrom != nil else { return }
         let tree = branches
         var i = child
         while let parent = tree.parents[i] {

@@ -123,7 +123,8 @@ extension TabStore {
     /// can draw, and a bulk action over one archives pages they were never shown.
     func section(_ kind: TabKind) -> Selection.Section {
         if kind == .today, todayShape.entries.contains(where: { $0.folded == true }) {
-            let rows = SidebarRows(tabs: accessibleTabs, splits: splits, shape: todayShape, unlocked: unlockedFolders)
+            let rows = SidebarRows(tabs: accessibleTabs, splits: splits, shape: todayShape,
+                                   unlocked: unlockedFolders, tabTrees: TabBranches.enabled)
             return .init(kind: kind, ids: rows.rows.compactMap { $0.tab?.id })
         }
         guard kind == .pinned else {

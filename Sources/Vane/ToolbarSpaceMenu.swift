@@ -37,6 +37,10 @@ struct SpaceTabCount: Equatable {
     let value: Int
     var label: String { value == 1 ? "1 Tab" : "\(value) Tabs" }
 
+    @MainActor init(store: TabStore) {
+        self.init(store.accessibleTabs.lazy.map(\.kind))
+    }
+
     /// Favourites follow the profile, not the current Space.
     init(_ kinds: some Sequence<TabKind>) {
         value = kinds.reduce(0) { $0 + ($1 == .favourite ? 0 : 1) }
@@ -67,7 +71,7 @@ struct ToolbarSpaceMenu: View {
     var body: some View {
         let space = store.currentSpace
         let name = store.isPrivate ? "Private" : space?.name ?? "Spaces"
-        let count = visible ? SpaceTabCount(store.tabs.lazy.map(\.kind)).label : ""
+        let count = visible ? SpaceTabCount(store: store).label : ""
         let title = "\(name) · \(count)"
         let label = HStack(spacing: 7) {
             SpaceIcon(store.isPrivate ? "lock.fill" : space?.icon ?? "cloud", filledCloud: true)

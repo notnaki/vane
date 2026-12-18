@@ -31,11 +31,26 @@ import XCTest
         XCTAssertEqual(store.branchLinks(ids, markdown: true), "- [A](<https://example.org/a>)")
         XCTAssertTrue(store.selection.isEmpty)
         XCTAssertEqual(store.section(.today).ids, [root.id, unrelated.id])
+        let cache = Feel02SidebarRowsCache()
+        XCTAssertEqual(cache.resolve(in: store, shape: store.todayShape, tabTrees: true)
+            .rows.compactMap { $0.tab?.id }, [root.id, unrelated.id])
         UserDefaults.vane.set(false, forKey: key)
+        let flat = cache.resolve(in: store, shape: store.todayShape).rows
+        XCTAssertEqual(flat.compactMap { $0.tab?.id }, ids + [unrelated.id])
+        XCTAssertTrue(flat.allSatisfy { $0.visible.depth == 0 && $0.visible.entry.folded == nil })
+        let foldedShape = store.todayShape
+        XCTAssertTrue(store.branchIDs(root.id).isEmpty)
+        XCTAssertNil(store.branchLinks(ids, markdown: false))
+        store.toggleBranch(root.id)
+        store.current = nested.id
+        XCTAssertEqual(store.todayShape, foldedShape, "Selecting a child while off must not unfold its saved tree")
         let outside = store.newTabBeside(root.id, focus: false)
-        XCTAssertEqual(store.branchIDs(root.id), ids)
         XCTAssertEqual(store.tabs.map(\.id), ids + [outside.id, unrelated.id])
+        XCTAssertEqual(store.section(.today).ids, ids + [outside.id, unrelated.id])
+        UserDefaults.vane.set(true, forKey: key)
+        XCTAssertEqual(store.branchIDs(root.id), ids)
         XCTAssertEqual(store.section(.today).ids, [root.id, outside.id, unrelated.id])
+        store.current = unrelated.id
         store.current = nested.id
         XCTAssertEqual(store.section(.today).ids, ids + [outside.id, unrelated.id])
         store.toggleBranch(root.id)

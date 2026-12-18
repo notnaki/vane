@@ -601,11 +601,12 @@ private struct SpaceStripReadiness: View {
     @Environment(\.nativeCachedSidebarBatches) private var nativeCachedBatches
     @State private var pinnedRows = Feel02SidebarRowsCache()
     @State private var todayRows = Feel02SidebarRowsCache()
+    @ScreenPref(TabBranches.preference) private var tabTrees = false
 
     private func declareNativePopulation() -> [String: [String]]? {
         guard nativeCachedBatches || NativeCachedSidebarBatchesExperiment.enabled else { return nil }
         let pinned = pinnedRows.resolve(in: store, shape: store.pins).rows
-        let today = todayRows.resolve(in: store, shape: store.todayShape).rows
+        let today = todayRows.resolve(in: store, shape: store.todayShape, tabTrees: tabTrees).rows
         let sections = ["today": today.map(\.id),
                         "pinned": store.pinnedSectionCollapsed ? [] : pinned.map(\.id)]
         SidebarNativeReadinessCoordinator.shared.expectPopulation(scope, sections: sections, populationOwnerID: ownerID)

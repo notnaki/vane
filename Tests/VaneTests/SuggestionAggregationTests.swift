@@ -121,6 +121,93 @@ import SQLite3
         XCTAssertEqual(remaining.map(\.url), [a.absoluteString])
     }
 
+    func testColdRankingQueuesWritesWithoutLosingHistory() async throws {
+        let (store, db) = try fixture()
+        let removed = try XCTUnwrap(URL(string: "https://removed.example/"))
+        let added = try XCTUnwrap(URL(string: "https://added.example/"))
+        XCTAssertEqual(store.record([(removed, "Old", Date(timeIntervalSince1970: 1))]), 1)
+        XCTAssertEqual(sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil), SQLITE_OK)
+        defer { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) }
+
+        let ranking = Task { await store.frequentSites(limit: 4) }
+        let deadline = ContinuousClock.now + .milliseconds(500)
+        while !store.hasPendingWrites, ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertTrue(store.hasPendingWrites)
+        XCTAssertTrue(store.forget(url: removed.absoluteString))
+        XCTAssertTrue(store.record(added, title: "Kept"))
+        XCTAssertEqual(sqlite3_exec(db, "COMMIT", nil, nil, nil), SQLITE_OK)
+
+        let sites = await ranking.value
+        XCTAssertEqual(sites.map(\.url), [added.absoluteString])
+        XCTAssertEqual(store.history().map(\.url), [added.absoluteString])
+        XCTAssertFalse(store.hasPendingWrites)
+    }
+
+    func testDisablingFrequentlyVisitedDropsDerivedRankingAndKeepsVisits() async throws {
+        TestEnvironment.prepare()
+        let key = PaletteMode.frequentlyVisitedKey
+        let previous = UserDefaults.vane.object(forKey: key)
+        let profile = UUID()
+        defer {
+            UserDefaults.vane.set(previous, forKey: key)
+            Store.forget(profile)
+        }
+        UserDefaults.vane.set(true, forKey: key)
+        let store = Store.store(for: profile)
+        let db = try StoreSQLiteFixture.writer(store)
+        let page = try XCTUnwrap(URL(string: "https://kept.example/"))
+        func rankingObjects() -> Int {
+            var statement: OpaquePointer?
+            defer { sqlite3_finalize(statement) }
+            XCTAssertEqual(sqlite3_prepare_v2(db,
+                "SELECT COUNT(*) FROM sqlite_schema WHERE name GLOB 'visit_rank*'", -1, &statement, nil), SQLITE_OK)
+            XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+            return Int(sqlite3_column_int(statement, 0))
+        }
+
+        XCTAssertTrue(store.record(page, title: "Kept"))
+        _ = await store.frequentSites(limit: 1)
+        XCTAssertEqual(rankingObjects(), 5)
+        UserDefaults.vane.set(false, forKey: key)
+        await Store.discardFrequentSiteRankings()
+        XCTAssertEqual(rankingObjects(), 0)
+        XCTAssertEqual(store.history().map(\.url), [page.absoluteString])
+        _ = await store.frequentSites(limit: 1)
+        XCTAssertEqual(rankingObjects(), 0)
+        UserDefaults.vane.set(true, forKey: key)
+        let sites = await store.frequentSites(limit: 1)
+        XCTAssertEqual(sites.map(\.url), [page.absoluteString])
+        XCTAssertEqual(rankingObjects(), 5)
+    }
+
+    func testDateRangeClearKeepsMaterializedHitsAndLatestExact() async throws {
+        let (store, db) = try fixture()
+        let a = try XCTUnwrap(URL(string: "https://a.example/"))
+        let b = try XCTUnwrap(URL(string: "https://b.example/"))
+        let c = try XCTUnwrap(URL(string: "https://c.example/"))
+        let at: (Double) -> Date = { Date(timeIntervalSince1970: $0) }
+        XCTAssertEqual(store.record([(a, "A kept", at(1)), (a, "A removed", at(4)),
+                                     (b, "B removed", at(3)), (c, "C kept", at(5))]), 4)
+        _ = await store.frequentSites(limit: 3)
+        XCTAssertTrue(store.deleteVisits(from: at(3), to: at(5)))
+
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let compare = """
+            WITH fresh AS (
+                SELECT url, COUNT(*) AS hits, MAX(at) AS latest FROM visits
+                WHERE url LIKE 'https://%' OR url LIKE 'http://%' GROUP BY url
+            )
+            SELECT (SELECT COUNT(*) FROM (SELECT * FROM visit_rank EXCEPT SELECT * FROM fresh))
+                 + (SELECT COUNT(*) FROM (SELECT * FROM fresh EXCEPT SELECT * FROM visit_rank))
+            """
+        XCTAssertEqual(sqlite3_prepare_v2(db, compare, -1, &statement, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+        XCTAssertEqual(sqlite3_column_int(statement, 0), 0)
+        let sites = await store.frequentSites(limit: 3)
+        XCTAssertEqual(sites.map(\.title), ["C kept", "A kept"])
+    }
+
     func testTitleUsesBestScoreThenNewestMatchingTimestampThenVisitIdentity() throws {
         let (store, _) = try fixture()
         let page = URL(string: "https://renamed.example")!

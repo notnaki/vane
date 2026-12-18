@@ -1489,7 +1489,7 @@ private struct ActionAnchorView: NSViewRepresentable {
 /// to itself — which swallows the button's own mouseDown and lets whatever tap gesture is
 /// wrapped around the button fire instead. Measured: with this returning `self`, clicking a
 /// pinned glyph opened the pill's search bar rather than the extension.
-private final class AnchorView: NSView {
+final class AnchorView: NSView {
     var placement = ExtensionPopupPlacement.standard
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
