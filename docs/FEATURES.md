@@ -123,6 +123,16 @@ Touch ID or your password to save or use, and stay locked in the new Space.
 
 ## Appearance
 
+**Toolbar.** **View ▸ Show Toolbar** (<kbd>⇧⌘D</kbd>) shows the standard toolbar.
+In **Settings → Appearance → Toolbar**, turn on **Toolbar enhancements** for the Space
+switcher, pinned extensions, and expanded page actions. The Space switcher stays in the
+toolbar when the sidebar is docked. **Edit address in the toolbar** controls where the
+address editor opens. **Show Frequently Visited** adds Favorites and Frequently Visited
+to the empty address editor, whether or not it opens inline. All three are off by default.
+
+**Sidebar.** In **Settings → Appearance → Sidebar**, choose whether to show the tab
+count next to the Space name or a moon on sleeping tabs.
+
 **Themes.** Right-click a Space to edit its colours, gradient, grain, and light/dark
 appearance.
 

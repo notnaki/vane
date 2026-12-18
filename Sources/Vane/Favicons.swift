@@ -269,6 +269,13 @@ import WebKit
 
     // MARK: Public
 
+    /// Browsing history is not permission to contact the sites in it.
+    func memoryIcon(for url: URL) -> NSImage? {
+        guard !retired, let key = Favicons.key(for: url) else { return nil }
+        if let page = Favicons.pageKey(for: url), let own = memory[page] { return own }
+        return memory[key]
+    }
+
     /// Cached icon if there is one, otherwise nil and a fetch starts; `generation` bumps
     /// when it lands.
     package func icon(for url: URL) -> NSImage? {

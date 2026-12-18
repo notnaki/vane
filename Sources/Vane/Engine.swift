@@ -764,8 +764,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// are, and both are written down so they come back after a relaunch. Almost everything
     /// that used to ask "is this pinned?" means this.
     package var stays: Bool { kind != .today }
-    /// True while this tab has no live page — see `suspend()`. Published so anything that
-    /// wants to badge the strip can, but nothing does: suspension is meant to be invisible.
+    /// True while this tab has no live page. Sidebar rows observe this without waking it.
     @Published package private(set) var suspended = false {
         didSet { if suspended { previewSnapshot = nil } }
     }
@@ -3622,7 +3621,20 @@ package struct Stash {
     /// same value rather than a section field on every row, so a tab in a folder here stays
     /// an ordinary Today tab: it keeps auto-archiving, ⌘W archives it, and Clear takes it.
     /// See `TabStore.shape(of:)`, which is what tells the shared rows which one they are on.
-    @Published package var todayShape = Pins() { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
+    @Published package var todayShape = Pins() {
+        didSet {
+            foldedBranches = nil
+            SharedTabs.schedule(from: self)
+            outlineChanged()
+        }
+    }
+    private var foldedBranches: Bool?
+    private var hasFoldedBranches: Bool {
+        if let foldedBranches { return foldedBranches }
+        let present = todayShape.entries.contains { $0.folded == true }
+        foldedBranches = present
+        return present
+    }
     /// What every mounted row's accessibility value looks up on each sidebar update, a tab
     /// switch included: built once per change to the tabs or a shape, not once per row.
     struct RowLookup {
@@ -3720,6 +3732,9 @@ package struct Stash {
             // All selection paths enforce the same boundary, before resume or auto PiP.
             if let id = current, isTabLocked(id) {
                 return
+            }
+            if let current, current != oldValue, hasFoldedBranches {
+                revealBranch(current)
             }
             if lockedFolderBackdrop != nil, lockedPageFolder == nil { lockedFolderBackdrop = nil }
             let selectedTab = tabs.first { $0.id == current }
@@ -3866,6 +3881,7 @@ package struct Stash {
     }
     var addressFocusRequest: AddressFocusRequest?
     /// The actual mounted address control; cached/profile roots never retain it here.
+    let toolbarAddress = ToolbarAddressAnchor()
     weak var mountedAddressEndpoint: MountedAddressButton?
     /// Presentation only, per Space and window: hiding pins never changes their contents.
     @Published private(set) var collapsedPinnedSpaces: Set<UUID> = []

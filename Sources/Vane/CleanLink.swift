@@ -23,6 +23,11 @@ package enum CleanLink {
         return components.string ?? url.absoluteString
     }
 
+    /// Share a URL, not a string, so the system offers link-specific services.
+    static func shareURL(for url: URL) -> URL {
+        URL(string: string(for: url)) ?? url
+    }
+
     @MainActor package static func copy(_ url: URL, to pasteboard: NSPasteboard = .general) {
         pasteboard.clearContents()
         pasteboard.setString(string(for: url), forType: .string)

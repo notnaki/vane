@@ -103,6 +103,28 @@ import XCTest
         return (owner, page)
     }
 
+    func testSidebarSleepingHintFollowsSuspendAndResume() async throws {
+        let (_, page) = try await backgroundPage()
+        XCTAssertNil(page.sleepHint)
+        page.suspend()
+        XCTAssertEqual(page.sidebarSleeping, SidebarToolPreferences.sleeping)
+        XCTAssertEqual(page.sleepHint, SidebarToolPreferences.sleeping ? "Sleeping — saving memory and battery." : nil)
+        XCTAssertNil(page.existingWeb)
+        page.resume()
+        XCTAssertFalse(page.sidebarSleeping)
+        XCTAssertNil(page.sleepHint)
+    }
+
+    func testRecoveryIsNotReportedAsSleeping() throws {
+        _ = store()
+        let page = tab()
+        let parked = Parked(title: "Recover", needsRecovery: true)
+        page.park(url: try XCTUnwrap(URL(string: "https://example.test/")), parked)
+        XCTAssertTrue(page.suspended)
+        XCTAssertFalse(page.sidebarSleeping)
+        XCTAssertNil(page.sleepHint)
+    }
+
     func testRestoredObjectWithSameIDCannotKeepRemovedPageEligibleAfterAwait() async throws {
         let (owner, page) = try await backgroundPage()
         let restored = tab(id: page.id, isPrivate: false, profile: owner.profileID)

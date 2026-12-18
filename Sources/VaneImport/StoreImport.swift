@@ -30,6 +30,7 @@ extension StoreConnection {
                 } else { historyFailure(rollingBack: true) }
             }
         }
+        guard prepareVisitBatch(visits.count) else { return nil }
         // Imports deduplicate exact visits. Normal initialization supplies this index;
         // keep the worker fallback for connections opened without schema initialization.
         if !visits.isEmpty, !exec("CREATE INDEX IF NOT EXISTS visits_url_at ON visits(url, at)") { return nil }

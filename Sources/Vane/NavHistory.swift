@@ -102,8 +102,8 @@ extension NavHistory {
 /// layer of hit testing. It is the shortest way to say "the secondary click only" to a view
 /// that has to be on top to get one at all. Ceiling: an event dispatched with no
 /// `NSApp.currentEvent` — none that a pointer generates — falls through to the button.
-private final class HoldTarget: NSView {
-    var build: @MainActor () -> NSMenu? = { nil }
+private final class SecondaryClickTarget: NSView {
+    var action: @MainActor (NSView) -> Void = { _ in }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let event = NSApp.currentEvent else { return nil }
@@ -117,37 +117,36 @@ private final class HoldTarget: NSView {
         }
     }
 
-    override func rightMouseDown(with event: NSEvent) { pop() }
-    override func mouseDown(with event: NSEvent) { pop() }
+    override func rightMouseDown(with event: NSEvent) { action(self) }
+    override func mouseDown(with event: NSEvent) { action(self) }
+}
 
-    /// Under the glyph, the way a pop-up button drops its list, and blocking until the menu
-    /// closes — which is what lets the caller know the press is over. An `NSView` is not
-    /// flipped, so under it is *below* the origin.
+/// The secondary-click target is also a stable anchor for the native picker.
+@MainActor final class HoldMenu: ObservableObject {
+    fileprivate weak var target: SecondaryClickTarget?
     func pop() {
-        guard let menu = build() else { return }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -Look.rowGap), in: self)
+        guard let target else { return }
+        target.action(target)
+    }
+
+    func share(_ url: URL) {
+        guard let target, target.window != nil else { return }
+        NSSharingServicePicker(items: [url]).show(relativeTo: target.bounds, of: target, preferredEdge: .minY)
     }
 }
 
-/// Handed to SwiftUI so the long press and the VoiceOver action can reach the view above
-/// without SwiftUI having to own it.
-@MainActor final class HoldMenu: ObservableObject {
-    fileprivate weak var target: HoldTarget?
-    func pop() { target?.pop() }
-}
-
-private struct HoldAnchor: NSViewRepresentable {
+struct SecondaryClickAnchor: NSViewRepresentable {
     let holder: HoldMenu
-    let build: @MainActor () -> NSMenu?
+    let action: @MainActor (NSView) -> Void
 
     func makeNSView(context: Context) -> NSView {
-        let view = HoldTarget()
+        let view = SecondaryClickTarget()
         holder.target = view
         return view
     }
 
     func updateNSView(_ view: NSView, context: Context) {
-        (view as? HoldTarget)?.build = build
+        (view as? SecondaryClickTarget)?.action = action
     }
 }
 
@@ -162,7 +161,14 @@ extension View {
     @MainActor func holdMenu(_ holder: HoldMenu, enabled: Bool,
                              named: String,
                              _ build: @escaping @MainActor () -> NSMenu?) -> some View {
-        overlay { if enabled { HoldAnchor(holder: holder, build: build) } }
+        overlay {
+            if enabled {
+                SecondaryClickAnchor(holder: holder) { view in
+                    // The anchor is not flipped: below the glyph is below the origin.
+                    build()?.popUp(positioning: nil, at: NSPoint(x: 0, y: -Look.rowGap), in: view)
+                }
+            }
+        }
             .simultaneousGesture(
                 LongPressGesture(minimumDuration: Look.holdDelay)
                     .onEnded { _ in if enabled { holder.pop() } })
