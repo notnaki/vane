@@ -48,7 +48,8 @@ enum Skill {
     - File chooser opened: `upload FILE…` (any size) or `upload --cancel`; `upload --el SEL
       FILE…` does both at once.
     - Also: `hover`, `type`, `dialog accept`, `eval JS`, `wait --text T`, `pdf -o F`;
-      `close tN`, `activate tN`, `run "Duplicate Tab"`. `vane` alone prints all. `--json`
+      `close tN`, `activate tN`, `run "Duplicate Tab"`, `move tN --pin|--folder F|--space S`,
+      `folder new NAME tN…`, `space new NAME`. `vane` alone prints all. `--json`
       for machine output. Text starting with `-` goes after `--`.
     - To test Vane itself, run a copy with `VANE_DATA_DIR=<empty dir>` and point `vane` at the
       same `VANE_DATA_DIR`; it always listens.

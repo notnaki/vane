@@ -42,7 +42,7 @@ enum CLI {
 
     static let valueFlags: Set<String> = ["--space", "--data-dir", "--max", "--tab", "--selector", "--depth", "--url",
                                           "--text", "--fn", "--timeout", "--el", "-o", "--by", "--name", "--params",
-                                          "--target", "-p"]
+                                          "--target", "-p", "--folder"]
     static let switchFlags: Set<String> = ["--json", "--background", "--pin", "--unpin", "-i", "--interactive", "--full",
                                            "--double", "--right", "--page-world", "--project", "--help", "-h",
                                            "--no-snapshot", "--urls", "--all", "--new", "--cancel",
@@ -189,7 +189,12 @@ enum CLI {
         case "move":
             var params: [String: Any] = ["tab": try need("TAB"), "pin": a.has("--pin"), "unpin": a.has("--unpin")]
             if let space = a.value("--space") { params["space"] = space }
+            if let folder = a.value("--folder") { params["folder"] = folder }
             return Call(method: "tabs.move", params: params)
+        case "folder", "space":
+            guard p.first == "new", p.count >= 2 else { throw Failure.refused("usage: vane \(command) new NAME" + (command == "folder" ? " [TAB…]" : "")) }
+            return command == "folder" ? Call(method: "folders.new", params: ["name": p[1], "tabs": Array(p.dropFirst(2))])
+                : Call(method: "spaces.new", params: ["name": p.dropFirst().joined(separator: " ")])
         case "commands": return Call(method: "commands.list", output: .commands)
         case "run": return Call(method: "commands.run", params: ["name": p.joined(separator: " ")])
         case "state": return Call(method: "state", params: p.first.map { ["part": $0] } ?? [:])
@@ -350,7 +355,8 @@ enum CLI {
             return rows { t in
                 let marks = [(t["active"] as? Bool == true) ? "active" : nil,
                              (t["kind"] as? String).flatMap { $0 == "today" ? nil : $0 }].compactMap { $0 }
-                return "\(t["id"] ?? "")\t\(t["title"] ?? "")\t\(t["url"] ?? "")\t[\(t["space"] ?? "")]"
+                let folder = (t["folder"] as? String).flatMap { $0.isEmpty ? nil : "/" + $0 } ?? ""
+                return "\(t["id"] ?? "")\t\(t["title"] ?? "")\t\(t["url"] ?? "")\t[\(t["space"] ?? "")\(folder)]"
                     + (marks.isEmpty ? "" : " " + marks.joined(separator: ", "))
             }
         case .windows:
@@ -541,7 +547,8 @@ enum CLI {
           tabs [--space S]             windows        spaces
           open URL [--space S] [--background] [--new] close TAB   (prints the tab id and its snapshot -i;
                                        reuses a tab already showing URL unless --new)
-          activate TAB|SPACE           move TAB --space S|--pin|--unpin
+          activate TAB|SPACE           move TAB --space S|--folder F|--pin|--unpin
+          folder new NAME [TAB…]       (pinned, in the front window's Space)   space new NAME
           commands                     run "Command name"
           state [sidebar|library|space|window]
           call METHOD [-p k=v]… [--params JSON|-]     methods [NAME]

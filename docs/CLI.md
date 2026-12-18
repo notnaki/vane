@@ -184,6 +184,13 @@ lines; `--all` lists every one. Refs are numbered in document order and stay sta
 across snapshots of one document. A new document's refs carry on counting, so a ref from
 an old page is always stale, never another element.
 
+Tabs can be organised without the sidebar. `vane move t3 --pin`, `--unpin`, `--space Work`
+or `--folder Research` moves a tab. A folder is found by name (case ignored) among the pinned
+folders of the tab's window and current Space. `vane folder new Research t1 t2` makes a pinned
+folder in the front window's Space (or the tabs' window and Space) and moves the tabs into it.
+`vane space new Work` makes a Space in the front window's profile and doesn't switch to it.
+`vane tabs` shows a tab's folder after its Space (`[Personal/Research]`).
+
 `vane` with no arguments prints every command. Page commands act on the front window's
 active tab unless you pass `--tab`: a tab id (`t3`) or a site. A command that acts takes
 only a tab whose host is that site or a subdomain of it, ignoring `www.` (`--tab

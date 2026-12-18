@@ -96,17 +96,49 @@ import vane
             store.switchTo(space: space)
             return nil
         },
-        Method(name: "tabs.move", summary: "tab, space | pin | unpin", .acts) { request in
+        Method(name: "tabs.move", summary: "tab, space | folder | pin | unpin", .acts) { request in
             let (tab, store) = try tab(request.require("tab"))
             if let name = request.string("space") {
                 await Spaces.moveAsync(tab.id, to: try space(named: name).id, as: .today, from: store)
+            } else if let name = request.string("folder") {
+                guard store.tabs.contains(where: { $0.id == tab.id }) else {
+                    throw ControlError.refused("\(label(tab: tab)) isn't in its window's current Space; activate it first")
+                }
+                store.move(tab.id, into: try folder(named: name, in: store))
             } else if request.bool("pin") {
                 store.move(tab.id, to: .pinned)
             } else if request.bool("unpin") {
                 store.move(tab.id, to: .today)
             } else {
-                throw ControlError.bad("say where: space, pin or unpin")
+                throw ControlError.bad("say where: space, folder, pin or unpin")
             }
+            return nil
+        },
+        Method(name: "folders.new", summary: "name, [tabs]: a pinned folder in the front window's Space, tabs moved in", .acts) { request in
+            guard let name = TabActions.cleanName(try request.require("name")) else { throw ControlError.bad("name the folder") }
+            let tabs = (request.params["tabs"] as? [String] ?? []).map { try? tab($0) }
+            guard let store = tabs.first??.1 ?? front(little: false) else { throw ControlError.refused("no window to make a folder in") }
+            // All checked before anything is made, so a bad tab leaves no half-filled folder.
+            let ids = try zip(request.params["tabs"] as? [String] ?? [], tabs).map { raw, found in
+                guard let (tab, owner) = found else { throw ControlError("no_tab", "no tab \(raw); `vane tabs` lists them") }
+                guard owner === store, store.tabs.contains(where: { $0.id == tab.id }) else {
+                    throw ControlError.refused("\(raw) isn't in the same window and Space as the others")
+                }
+                return tab.id
+            }
+            guard let made = store.newFolder() else { throw ControlError.refused("no room for a folder there") }
+            store.renamingFolder = nil
+            store.pins.edit(folder: made.id) { $0.name = name }
+            store.savePins()
+            ids.forEach { store.move($0, into: made.id) }
+            return nil
+        },
+        Method(name: "spaces.new", summary: "name: a Space in the front window's profile (the window stays where it is)", .acts) { request in
+            guard let name = TabActions.cleanName(try request.require("name")) else { throw ControlError.bad("name the Space") }
+            guard let store = front(little: false) else { throw ControlError.refused("no window to take the profile from") }
+            guard !allSpaces().contains(where: { $0.profileID == store.profileID && $0.name.caseInsensitiveCompare(name) == .orderedSame })
+            else { throw ControlError.refused("a Space named \(name) already exists") }
+            _ = ProfileManager.shared.createSpace(name: name, in: store.profileID)
             return nil
         },
         Method(name: "commands.list", summary: "command bar actions `run` can take, for the front window", .nothing) { _ in
@@ -228,7 +260,18 @@ import vane
         let tab = found.tab
         return ["id": label(tab: tab), "title": tab.title, "url": tab.currentURL?.absoluteString ?? "",
                 "space": found.space?.name ?? "", "kind": "\(tab.kind)", "window": label(window: found.store),
-                "active": found.store.current == tab.id && found.store.window != nil]
+                "active": found.store.current == tab.id && found.store.window != nil,
+                "folder": found.store.pins.folder(holding: tab.id.uuidString)?.name ?? ""]
+    }
+
+    /// A pinned folder in `store`'s current Space, by name (case ignored); refused when two share it.
+    private static func folder(named name: String, in store: TabStore) throws -> UUID {
+        let matches = store.pins.entries.compactMap(\.folder).filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        guard matches.count < 2 else { throw ControlError.refused("\(matches.count) folders are named \(name); rename one in the sidebar") }
+        guard let found = matches.first else {
+            throw ControlError("no_folder", "no folder \(name) in this Space; `vane folder new \(name)` makes one")
+        }
+        return found.id
     }
 
     private static func allSpaces() -> [Space] {

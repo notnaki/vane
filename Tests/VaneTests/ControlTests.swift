@@ -128,6 +128,18 @@ final class ControlTests: XCTestCase {
             .params["all"] as? Bool, true)
     }
 
+    func testFolderAndSpaceCommands() throws {
+        let folder = try CLI.call(for: CLI.parse(["folder", "new", "Research", "t1", "t2"]), stdin: { "" })
+        XCTAssertEqual(folder.method, "folders.new")
+        XCTAssertEqual(folder.params["name"] as? String, "Research")
+        XCTAssertEqual(folder.params["tabs"] as? [String], ["t1", "t2"])
+        XCTAssertEqual(try CLI.call(for: CLI.parse(["space", "new", "Side", "Project"]), stdin: { "" }).params["name"] as? String,
+                       "Side Project")
+        XCTAssertEqual(try CLI.call(for: CLI.parse(["move", "t3", "--folder", "Research"]), stdin: { "" }).params["folder"] as? String,
+                       "Research")
+        XCTAssertThrowsError(try CLI.call(for: CLI.parse(["folder", "new"]), stdin: { "" }))
+    }
+
     func testReadTurnsReaderExtractionIntoMarkdown() {
         typealias N = Reader.Node
         func el(_ tag: String, _ kids: N..., attrs: [String: String]? = nil) -> N { N(e: tag, a: attrs, c: kids) }
