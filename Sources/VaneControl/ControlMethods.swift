@@ -51,9 +51,12 @@ import vane
             let url = try webURL(request.require("url"))
             let background = request.bool("background")
             let space = try request.string("space").map(space(named:))
-            // A tab already showing the url is reused, unless `new`.
+            // A tab already showing the url is reused, unless `new`: only one of the profile
+            // the new tab would open in (the Space's, else the front window's).
+            let profile = space?.profileID ?? front(little: false)?.profileID
             if !request.bool("new"), let found = everyTab().first(where: {
-                (space == nil || $0.space?.id == space?.id) && $0.tab.currentURL.map(sameURL(url)) == true
+                $0.store.profileID == profile && (space == nil || $0.space?.id == space?.id)
+                    && $0.tab.currentURL.map(sameURL(url)) == true
             }) {
                 if !background, !Windows.reveal(found.tab, in: found.store) {
                     throw ControlError.refused("\(label(tab: found.tab)) can't be shown; pass --new for another tab")
@@ -80,7 +83,11 @@ import vane
             let target = try request.require("target")
             // A tab's id, then a Space's name, then a tab by site or title.
             let named = try? ControlMethods.space(named: target)
-            if let (tab, store) = try? tab(target, bySite: named == nil) {
+            var found: (Tab, TabStore)?
+            do { found = try tab(target, bySite: named == nil) } catch let error as ControlError where error.code == "ambiguous_tab" {
+                throw error
+            } catch {}
+            if let (tab, store) = found {
                 guard Windows.reveal(tab, in: store) else { throw ControlError.refused("\(target) can't be shown") }
                 return nil
             }
@@ -186,11 +193,15 @@ import vane
         }
     }
 
-    /// `t3` or a tab's UUID; with `bySite`, also text in its site or title (`ControlTabMatch`),
-    /// which `--tab` takes. Closing and moving take only exact names.
-    static func tab(_ name: String, bySite: Bool = false) throws -> (Tab, TabStore) {
+    /// `t3` or a tab's UUID; with `bySite`, also its site (`ControlTabMatch`, which takes
+    /// only one exact site for a command that `acts`), which `--tab` takes. Closing and
+    /// moving take only tab ids.
+    /// Whether `name` picks a tab by site rather than naming it.
+    static func bySite(_ name: String) -> Bool { name.wholeMatch(of: /t\d+/) == nil && UUID(uuidString: name) == nil }
+
+    static func tab(_ name: String, bySite: Bool = false, acts: Bool = true) throws -> (Tab, TabStore) {
         let tabs = everyTab()
-        if !bySite || name.wholeMatch(of: /t\d+/) != nil || UUID(uuidString: name) != nil {
+        if !bySite || !Self.bySite(name) {
             let id = name.hasPrefix("t") ? Int(name.dropFirst()).flatMap { n in tabLabels.first { $0.value == n }?.key }
                 : UUID(uuidString: name)
             guard let id, let found = tabs.first(where: { $0.tab.id == id }) else {
@@ -201,7 +212,7 @@ import vane
         let found = tabs[try ControlTabMatch.pick(name, from: tabs.map {
             ControlTabMatch.Candidate(label: label(tab: $0.tab), host: $0.tab.currentURL?.host() ?? "", title: $0.tab.title,
                                       active: $0.store.current == $0.tab.id && $0.store.window != nil, lastActive: $0.tab.lastActive)
-        })]
+        }, exact: acts)]
         return (found.tab, found.store)
     }
 

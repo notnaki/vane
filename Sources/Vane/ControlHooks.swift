@@ -8,4 +8,6 @@ import Foundation
     nonisolated package static let allowKey = "allowAgentControl"
     /// The switch: persists it and starts or ends the socket to match.
     package static var setAgentControl: (Bool) -> Void = { UserDefaults.vane.set($0, forKey: allowKey) }
+    /// A tab closed (`Tab.tearDown`): the files an agent uploaded to it go.
+    package static var tabClosed: (UUID) -> Void = { _ in }
 }

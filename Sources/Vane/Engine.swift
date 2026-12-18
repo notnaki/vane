@@ -1607,6 +1607,7 @@ package struct TitleReveal: Equatable, Sendable {
         SiteBoosts.forget(tab: self)
         endPermissionDocument()
         WebNotifications.drop(tabID: id)
+        ControlHooks.tabClosed(id)
         presentationGeneration += 1
         windowSnapshot = nil
         easelSession?.liveItems.removeAll()

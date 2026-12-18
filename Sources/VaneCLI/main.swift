@@ -68,6 +68,10 @@ default: break
             + ((error["snapshot"] as? String).map { "\nthe page now:\n" + $0 } ?? ""))
     }
     let plain = try CLI.render(reply["result"], as: call.output)
+    // The tab a `--tab SITE` picked, beside the output rather than in it, so `=> name` keeps only the result.
+    if !json, let tab = reply["tab"] as? String {
+        FileHandle.standardError.write(Data(CLI.sanitize("(--tab \(arguments.value("--tab") ?? "") is \(tab))\n", max: 200).utf8))
+    }
     guard json else { return (plain, false, plain) }
     var out = reply
     // A picture goes to its file either way; the JSON says where.

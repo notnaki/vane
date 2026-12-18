@@ -60,6 +60,8 @@ enum CLI {
     static func batchLine(_ line: String, inheriting outer: Arguments,
                           variables: [String: String]) throws -> (step: Arguments, store: String?) {
         var words: [String] = [], word = "", quote: Character?, escaped = false, started = false
+        // Words with a variable's value in them: always text, never an option, whatever the value is.
+        var substituted: Set<Int> = [], fromVariable = false
         var line = line, store: String?
         if let match = line.firstMatch(of: /\s=>\s*([A-Za-z_][A-Za-z0-9_]*)\s*$/) {
             store = String(match.1)
@@ -77,7 +79,7 @@ enum CLI {
                 guard let value = variables[name] else {
                     throw Failure.refused("batch: no variable $\(name); set one with `… => \(name)` on an earlier step")
                 }
-                word += value; started = true
+                word += value; started = true; fromVariable = true
                 continue
             }
             if let q = quote {
@@ -85,15 +87,24 @@ enum CLI {
             } else if c == "\"" || c == "'" {
                 quote = c; started = true
             } else if c == " " || c == "\t" {
-                if started { words.append(word); word = ""; started = false }
+                if started {
+                    if fromVariable { substituted.insert(words.count) }
+                    words.append(word); word = ""; started = false; fromVariable = false
+                }
             } else {
                 word.append(c); started = true
             }
         }
         guard quote == nil, !escaped else { throw Failure.refused("batch: unclosed quote in: \(line)") }
-        if started { words.append(word) }
-        if words.first == "vane" { words.removeFirst() }
-        var step = try parse(words)
+        if started {
+            if fromVariable { substituted.insert(words.count) }
+            words.append(word)
+        }
+        if words.first == "vane", !substituted.contains(0) {
+            words.removeFirst()
+            substituted = Set(substituted.map { $0 - 1 })
+        }
+        var step = try parse(words, text: substituted)
         for key in ["--data-dir", "--tab", "--max"] where step.values[key] == nil { step.values[key] = outer.values[key] }
         if outer.has("--json") { step.flags.insert("--json") }
         return (step, store)
@@ -115,11 +126,13 @@ enum CLI {
         return String(name)
     }
 
-    static func parse(_ args: [String]) throws -> Arguments {
+    /// `text`: indexes of words that are positional whatever they look like (batch variables).
+    static func parse(_ args: [String], text: Set<Int> = []) throws -> Arguments {
         var parsed = Arguments()
         var i = 0
         while i < args.count {
             let arg = args[i]
+            if text.contains(i) { parsed.positional.append(arg); i += 1; continue }
             if arg == "--" { parsed.positional += args[(i + 1)...]; break }
             if arg.count > 1, arg.hasPrefix("-"), Double(arg) == nil {
                 if valueFlags.contains(arg) {
@@ -278,8 +291,9 @@ enum CLI {
             return make("scroll", extra)
         case "upload":
             if a.has("--cancel") { return make("upload", ["cancel": true]) }
-            // `upload FILE…` answers the open chooser; `upload SEL FILE…` opens one first.
-            let selector = p.count > 1 && (p[0].hasPrefix("@") || !FileManager.default.fileExists(atPath: p[0])) ? p.removeFirst() : nil
+            // `upload FILE…` answers the open chooser; `upload --el SEL FILE…` opens one first.
+            // Every word is a file: a selector comes only with --el, so neither is taken for the other.
+            let selector = a.value("--el")
             guard !p.isEmpty else { throw Failure.refused("vane browse upload: missing FILE (or --cancel)") }
             guard p.count <= maxFiles else { throw Failure.refused("vane browse upload: at most \(maxFiles) files") }
             // Opened here and passed open, not read by Vane: the sandboxed app can't open your files, and shouldn't.
@@ -542,7 +556,7 @@ enum CLI {
           screenshot [--full] [--el SEL] [-o FILE]    pdf -o FILE
           click SEL [--double|--right]   hover SEL   fill SEL TEXT | fill @e1 T1 @e2 T2…   type SEL TEXT   press KEY
           select SEL VALUE…   check SEL   uncheck SEL   scroll [SEL] [--by DX,DY]
-          upload FILE… | upload --cancel (answer an open file chooser)   upload SEL FILE… (open and answer)
+          upload FILE… | upload --cancel (answer an open file chooser)   upload --el SEL FILE… (open and answer)
           dialog accept|dismiss [TEXT]   eval JS|- [--page-world]
           actions wait for the page to settle and print what changed (+ added, ~ changed, - removed)
           or the new page's snapshot -i; --no-snapshot prints ok at once

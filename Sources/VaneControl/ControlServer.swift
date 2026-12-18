@@ -25,6 +25,7 @@ import vane
     package static func install() {
         ControlHooks.setAgentControl = setAllowed
         AgentControlActivity.shared.stop = stop
+        ControlHooks.tabClosed = { ControlUploads.forget(tab: $0) }
         ControlUploads.removeLeftovers()
     }
 
@@ -76,15 +77,24 @@ import vane
                 "no method \(request.method); `vane methods` lists them"))
         }
         let touch = method.touch(request)
-        showPill(touch, for: request)
+        let tab = tab(of: request, acts: touch != .reads)
+        showPill(touch, tab: tab)
         let activity = AgentControlActivity.shared
         activity.requests += 1
+        // Native UI this tab opens is held for the agent only while it acts there (`drives`).
+        let acting = touch == .acts ? tab.map { activity.beginActing($0.0.id) } : nil
         // The hold runs from the end of the agent's last request: a long one doesn't use it up.
-        defer { activity.requests -= 1; if listener != nil { showPill(touch, for: request) } }
+        defer {
+            activity.requests -= 1
+            if let acting { activity.endActing(acting) }
+            if listener != nil { showPill(touch, tab: tab) }
+        }
         ControlUploads.sweep()
+        // A tab picked by site: the reply says which one, so a loose read never passes unnoticed.
+        let named = request.string("tab").flatMap { ControlMethods.bySite($0) ? tab.map { ControlMethods.label(tab: $0.0) + " " + ($0.0.currentURL?.host() ?? $0.0.title) } : nil }
         do {
             let result = try await method.run(request)
-            return ControlReply.line(id: request.id, result: result)
+            return ControlReply.line(id: request.id, result: result, tab: named)
         } catch let error as ControlError {
             return ControlReply.line(id: request.id, error: error)
         } catch is CancellationError {
@@ -94,19 +104,25 @@ import vane
         }
     }
 
+    /// The tab a request drives: the one `tab` names, else for a page command the front
+    /// window's active tab, as `PageDriver` resolves it.
+    private static func tab(of request: ControlRequest, acts: Bool) -> (Tab, TabStore)? {
+        let page = request.method.hasPrefix("browse.")
+        if let name = request.string("tab") { return try? ControlMethods.tab(name, bySite: page, acts: acts) }
+        guard page, let store = ControlMethods.front(), let tab = store.active else { return nil }
+        return (tab, store)
+    }
+
     /// The pill over the page (`AgentControlPill`) for every request that touches a page or
     /// a tab: "controlling" for one that acts, a quieter "reading" for one that only looks.
-    /// In the window that owns the tab the request names when a person can see it there,
-    /// else the front one: that store may be parked behind another profile, or its window
-    /// minimised or on another Space.
-    private static func showPill(_ touch: ControlMethods.Touch, for request: ControlRequest) {
+    /// In the window that owns the tab when a person can see it there, else the front one:
+    /// that store may be parked behind another profile, or its window minimised or on another Space.
+    private static func showPill(_ touch: ControlMethods.Touch, tab: (Tab, TabStore)?) {
         guard touch != .nothing else { return }
-        let named = request.string("tab").flatMap { try? ControlMethods.tab($0, bySite: request.method.hasPrefix("browse.")) }
-        let seen = named.map(\.1).flatMap { store in
+        let seen = tab.map(\.1).flatMap { store in
             store.window.map { !store.isParked && $0.isVisible && !$0.isMiniaturized && $0.isOnActiveSpace } == true ? store : nil
         }
-        let tab = named?.0.id ?? (request.method.hasPrefix("browse.") ? ControlMethods.front()?.active?.id : nil)
-        AgentControlActivity.shared.touch(acting: touch == .acts, in: seen ?? ControlMethods.front(), tab: tab)
+        AgentControlActivity.shared.touch(acting: touch == .acts, in: seen ?? ControlMethods.front())
     }
 }
 
@@ -310,21 +326,11 @@ final class ControlListener: @unchecked Sendable {
 
         private func read() {
             var chunk = [UInt8](repeating: 0, count: 65_536)
-            var control = [UInt8](repeating: 0, count: ControlFiles.controlSize)
-            var received: [Int32] = []
-            let count = chunk.withUnsafeMutableBytes { data in
-                control.withUnsafeMutableBytes { control in
-                    var vector = iovec(iov_base: data.baseAddress, iov_len: data.count)
-                    return withUnsafeMutablePointer(to: &vector) { vector in
-                        var message = msghdr(msg_name: nil, msg_namelen: 0, msg_iov: vector, msg_iovlen: 1,
-                                             msg_control: control.baseAddress, msg_controllen: socklen_t(control.count), msg_flags: 0)
-                        let count = recvmsg(fd, &message, 0)
-                        if count >= 0 {
-                            received = ControlFiles.descriptors(in: UnsafeRawBufferPointer(control), length: Int(message.msg_controllen))
-                        }
-                        return count
-                    }
-                }
+            let (count, received, truncated) = chunk.withUnsafeMutableBytes { ControlFiles.receive(fd, into: $0) }
+            if truncated {
+                received.forEach { Darwin.close($0) }
+                close()
+                return
             }
             guard count > 0 else {
                 received.forEach { Darwin.close($0) }
@@ -332,6 +338,13 @@ final class ControlListener: @unchecked Sendable {
                 return
             }
             touch()
+            // Whatever is still held belongs to a line not yet ended: they never pile up past the cap.
+            if files.reduce(received.count, { $0 + $1.fds.count }) > ControlFiles.limit {
+                received.forEach { Darwin.close($0) }
+                write(ControlReply.line(id: 0, error: .bad("a request may pass at most \(ControlFiles.limit) files")))
+                close()
+                return
+            }
             if !received.isEmpty { files.append((buffer.count, received)) }
             buffer.append(contentsOf: chunk[0..<count])
             while open {
@@ -349,7 +362,7 @@ final class ControlListener: @unchecked Sendable {
                 let used = line.count + 1
                 let mine = files.filter { $0.at < used }.flatMap(\.fds)
                 files = files.filter { $0.at >= used }.map { ($0.at - used, $0.fds) }
-                guard !line.isEmpty, tasks.count < ControlListener.maxInFlight, mine.count <= ControlFiles.limit else {
+                guard !line.isEmpty, tasks.count < ControlListener.maxInFlight else {
                     mine.forEach { Darwin.close($0) }
                     guard !line.isEmpty else { continue }
                     let id = (try? ControlRequest.parse(Data(line)))?.id ?? 0

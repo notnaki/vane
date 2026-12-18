@@ -184,10 +184,10 @@ import VaneControl
         try require(try await vane("browse", "eval", "document.querySelector('#c').checked").out == "false", "vane browse uncheck")
         let upload = directory + "/upload.txt"
         try Data("fixture".utf8).write(to: URL(fileURLWithPath: upload))
-        let uploaded = try await vane("browse", "upload", "#f", upload)
+        let uploaded = try await vane("browse", "upload", "--el", "#f", upload)
         let uploadedName = try await vane("browse", "eval", "document.querySelector('#f').files[0].name").out
         try require(uploaded.out.hasPrefix("chose upload.txt") && uploadedName == "upload.txt",
-                    "vane browse upload SEL FILE opens the input's chooser and answers it (\(uploaded.out.prefix(80)))")
+                    "vane browse upload --el SEL FILE opens the input's chooser and answers it (\(uploaded.out.prefix(80)))")
         let big = directory + "/big.bin"
         try Data(repeating: 0x5A, count: 8 << 20).write(to: URL(fileURLWithPath: big))
         let chooser = try await vane("browse", "click", "#f")
@@ -203,6 +203,13 @@ import VaneControl
         let none = try await vane("browse", "upload", "--cancel")
         try require(cancelled.code == 0 && cancelled.out.hasPrefix("cancelled the file chooser") && none.code == 1,
                     "vane browse upload --cancel cancels the open chooser, and only once (\(cancelled.out.prefix(80)))")
+        // Choosers are held only for the agent's own actions: a moment after the last one
+        // ends, one the page opens (a person's click) gets the ordinary panel again.
+        let driven = store.active?.id ?? UUID()
+        let justActed = AgentControlActivity.shared.drives(driven)
+        try await Task.sleep(for: .seconds(AgentControlActivity.settle + 0.3))
+        try require(justActed && !AgentControlActivity.shared.drives(driven),
+                    "the tab counts as driven only during and just after an acting request, not for the whole pill hold")
         let seen = Seen()
         let watcher = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) {
             if let menu = $0.object as? NSMenu { seen.menus.append(menu) }
@@ -230,8 +237,12 @@ import VaneControl
         try require(chained.code == 0 && linked == "/next", "batch passes a step's result on with => name and $name (\(linked))")
         let byHost = try await vane("browse", "title", "--tab", "127.0.0.1")
         let noHost = try await vane("browse", "title", "--tab", "no-such-site.example")
-        try require(byHost.out == "Control Fixture" && noHost.code == 1 && noHost.err.contains("no tab no-such-site.example")
-                    && noHost.err.contains("127.0.0.1"), "--tab finds a tab by its site, and names tabs when none has it (\(noHost.err.prefix(160)))")
+        try require(byHost.out == "Control Fixture" && byHost.err.contains("(--tab 127.0.0.1 is t") && noHost.code == 1
+                    && noHost.err.contains("no tab no-such-site.example") && noHost.err.contains("127.0.0.1"),
+                    "--tab finds a tab by its site, says which, and names tabs when none has it (\(byHost.err) \(noHost.err.prefix(160)))")
+        let ambiguous = try await vane("browse", "click", "#go", "--tab", "127.0.0.1")
+        try require(ambiguous.code == 1 && ambiguous.err.contains("ambiguous_tab") && ambiguous.err.contains(" matches "),
+                    "an action refuses a --tab site more than one tab has, and lists them (\(ambiguous.err.prefix(160)))")
         let tabsNow = store.tabs.count
         let reused = try await vane("open", base + "/form")
         try require(reused.out.hasPrefix(tabID + "\n") && store.tabs.count == tabsNow,

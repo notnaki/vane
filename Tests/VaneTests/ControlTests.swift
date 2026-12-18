@@ -331,6 +331,17 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(md(el("p", el("code", t("`x")))), "`` `x ``")
         XCTAssertEqual(md(el("p", el("a", t("doc"), attrs: ["href": "/a/very/long/path?x=1"])), full: true),
                        "[doc](https://site.com/a/very/long/path?x=1)", "--urls keeps whole links")
+        XCTAssertEqual(md(el("h2", t("Top"), el("br"), t("\n# forged  heading"))), "## Top # forged heading",
+                       "a heading stays one line")
+        XCTAssertEqual(md(el("p", t("* not an item"))), #"\* not an item"#)
+        XCTAssertEqual(md(el("p", t("_not emphasis_"))), #"\_not emphasis_"#)
+        XCTAssertEqual(md(el("p", el("strong", t("Note:")), t(" "), el("em", t("this")), t(" stays"))), "**Note:** *this* stays",
+                       "Vane's own emphasis at a line's start is not escaped")
+        XCTAssertEqual(md(el("p", t("\u{E000}* a"))), "\\* a", "page text can't pass for Vane's emphasis")
+        XCTAssertEqual(md(el("p", t("a"), el("br"), t("***"))), "a\n\\***", "no thematic break")
+        XCTAssertEqual(md(el("p", t("a"), el("br"), t("==="))), "a\n\\===", "no setext heading")
+        XCTAssertEqual(md(el("p", el("a", t("w"), attrs: ["href": "/wiki/A_(b))[x](javascript:1"]))),
+                       "[w](/wiki/A_%28b%29%29%5Bx%5D%28javascript:1)", "a url's parentheses can't end the link")
     }
 
     func testSnapshotLinkURLsCannotForgeARef() {
@@ -385,6 +396,12 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(try CLI.batchStep(#"browse eval "$('a') + $ + 1""#, inheriting: outer, variables: vars).positional.last,
                        "$('a') + $ + 1", "a $ that starts no name stays")
         XCTAssertEqual(try CLI.batchStep(#"browse fill #q a$n"#, inheriting: outer, variables: vars).positional.last, "a3")
+        let flag = try CLI.batchStep(#"browse fill #q $x"#, inheriting: outer, variables: ["x": "--tab"])
+        XCTAssertEqual(flag.positional.last, "--tab", "a value that looks like an option stays text")
+        XCTAssertNil(flag.value("--tab"))
+        XCTAssertEqual(try CLI.batchStep(#"browse click $x"#, inheriting: outer, variables: ["x": "--"]).positional, ["browse", "click", "--"])
+        XCTAssertEqual(try CLI.batchStep(#"browse text --tab $x"#, inheriting: outer, variables: ["x": "--json"]).value("--tab"), "--json",
+                       "an option's value can still come from a variable")
         XCTAssertThrowsError(try CLI.batchStep(#"browse fill #q $missing"#, inheriting: outer, variables: vars),
                              "an unknown variable is an error")
         XCTAssertNil(try CLI.batchLine(#"browse fill #q "a => b""#, inheriting: outer, variables: [:]).store,
@@ -411,19 +428,96 @@ final class ControlTests: XCTestCase {
         }
     }
 
+    func testActionsTakeOnlyOneExactSite() throws {
+        typealias C = ControlTabMatch.Candidate
+        let at = Date(timeIntervalSince1970: 1)
+        func tab(_ label: String, _ host: String, active: Bool = false) -> C {
+            C(label: label, host: host, title: "GitHub", active: active, lastActive: at)
+        }
+        let tabs = [tab("t1", "github.com.evil.example", active: true), tab("t2", "user.github.io"), tab("t3", "www.github.com")]
+        XCTAssertEqual(try ControlTabMatch.pick("github.com", from: tabs, exact: true), 2, "www. aside, the host itself")
+        XCTAssertEqual(try ControlTabMatch.pick("www.github.com", from: tabs, exact: true), 2)
+        XCTAssertEqual(try ControlTabMatch.pick("github.io", from: tabs, exact: true), 1, "a subdomain of the site")
+        XCTAssertThrowsError(try ControlTabMatch.pick("github", from: tabs, exact: true), "no host is github, and no title fallback") {
+            XCTAssertEqual(($0 as? ControlError)?.code, "no_tab")
+        }
+        XCTAssertThrowsError(try ControlTabMatch.pick("hub.com", from: tabs, exact: true), "only whole labels")
+        XCTAssertEqual(try ControlTabMatch.pick("github", from: tabs), 0, "a read still takes the loose match")
+        let two = tabs + [tab("t4", "gist.github.com")]
+        XCTAssertThrowsError(try ControlTabMatch.pick("github.com", from: two, exact: true)) {
+            let error = $0 as? ControlError
+            XCTAssertEqual(error?.code, "ambiguous_tab")
+            XCTAssertTrue(error?.message.contains("t3 www.github.com, t4 gist.github.com") == true, error?.message ?? "")
+        }
+    }
+
+    @MainActor func testOnlyTheAgentsOwnActionsHoldNativeUI() {
+        let activity = AgentControlActivity(), tab = UUID(), other = UUID(), now = Date.now
+        XCTAssertFalse(activity.drives(tab), "nothing running: the user's chooser is theirs")
+        let first = activity.beginActing(tab), second = activity.beginActing(tab)
+        XCTAssertTrue(activity.drives(tab))
+        XCTAssertFalse(activity.drives(other), "only the tab the agent acts in")
+        activity.endActing(first, now: now)
+        XCTAssertTrue(activity.drives(tab, now: now + 60), "another acting request still runs")
+        activity.endActing(second, now: now)
+        XCTAssertTrue(activity.drives(tab, now: now + 1), "a chooser a click opens a moment later is the agent's")
+        XCTAssertFalse(activity.drives(tab, now: now + AgentControlActivity.settle + 0.1), "afterwards, the user's again")
+        let late = activity.beginActing(tab)
+        activity.end(stopped: nil)
+        XCTAssertFalse(activity.drives(tab), "Stop ends it at once")
+        activity.endActing(late, now: now)
+        XCTAssertFalse(activity.drives(tab, now: now + 1), "a request that ends after Stop starts no window")
+    }
+
+    func testOverfullAndCutRightsMessagesLeaveNothingOpen() throws {
+        func openCount() -> Int { (0..<4096).filter { fcntl(Int32($0), F_GETFD) != -1 }.count }
+        var pair: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair), 0)
+        defer { close(pair[0]); close(pair[1]) }
+        let file = open("/etc/hosts", O_RDONLY)
+        defer { close(file) }
+        // More than a request may carry: every one arrives and can be closed.
+        var control = CLI.rights(Array(repeating: file, count: 40)), byte: UInt8 = 0x61
+        let sent = withUnsafeMutablePointer(to: &byte) { byte in
+            control.withUnsafeMutableBytes { control in
+                var vector = iovec(iov_base: byte, iov_len: 1)
+                return withUnsafeMutablePointer(to: &vector) { vector in
+                    var message = msghdr(msg_name: nil, msg_namelen: 0, msg_iov: vector, msg_iovlen: 1,
+                                         msg_control: control.baseAddress, msg_controllen: socklen_t(control.count), msg_flags: 0)
+                    return sendmsg(pair[0], &message, 0)
+                }
+            }
+        }
+        XCTAssertEqual(sent, 1)
+        let before = openCount()
+        var data = [UInt8](repeating: 0, count: 16)
+        let received = data.withUnsafeMutableBytes { ControlFiles.receive(pair[1], into: $0) }
+        XCTAssertEqual(received.count, 1)
+        XCTAssertFalse(received.truncated)
+        XCTAssertEqual(received.fds.count, 40, "the buffer holds more than the limit, so none is left unnamed")
+        received.fds.forEach { close($0) }
+        XCTAssertEqual(openCount(), before, "all of them closed")
+        // A message cut short still names the descriptors that fit.
+        let cut = CLI.rights([3, 4, 5])
+        XCTAssertEqual(cut.withUnsafeBytes { ControlFiles.descriptors(in: $0, length: $0.count - 4) }, [3, 4])
+    }
+
     func testFilesTravelAsOneRightsMessage() throws {
         XCTAssertEqual(CLI.rights([]), [])
         let control = CLI.rights([7, 9, 12])
         XCTAssertLessThanOrEqual(control.count, ControlFiles.controlSize)
         XCTAssertEqual(control.withUnsafeBytes { ControlFiles.descriptors(in: $0, length: $0.count) }, [7, 9, 12])
-        XCTAssertEqual(control.withUnsafeBytes { ControlFiles.descriptors(in: $0, length: 4) }, [], "a cut message gives nothing")
+        XCTAssertEqual(control.withUnsafeBytes { ControlFiles.descriptors(in: $0, length: 4) }, [], "no header, nothing")
         XCTAssertEqual(CLI.maxFiles, ControlFiles.limit)
-        let call = try CLI.call(for: CLI.parse(["browse", "upload", "#f", "/nonexistent/a.txt", "/nonexistent/b.txt"]), stdin: { "" })
+        let call = try CLI.call(for: CLI.parse(["browse", "upload", "--el", "#f", "/nonexistent/a.txt", "/nonexistent/b.txt"]), stdin: { "" })
         XCTAssertEqual(call.params["selector"] as? String, "#f")
         XCTAssertEqual(call.files, ["/nonexistent/a.txt", "/nonexistent/b.txt"])
         XCTAssertEqual((call.params["files"] as? [[String: Any]])?.map { $0["fd"] as? Int }, [0, 1])
         let answer = try CLI.call(for: CLI.parse(["browse", "upload", "/nonexistent/a.txt"]), stdin: { "" })
         XCTAssertNil(answer.params["selector"], "one word is a file for the open chooser")
+        let two = try CLI.call(for: CLI.parse(["browse", "upload", "#f", "/nonexistent/a.txt"]), stdin: { "" })
+        XCTAssertNil(two.params["selector"], "without --el every word is a file")
+        XCTAssertEqual(two.files, ["#f", "/nonexistent/a.txt"])
         XCTAssertEqual(try CLI.call(for: CLI.parse(["browse", "upload", "--cancel"]), stdin: { "" }).params["cancel"] as? Bool, true)
         XCTAssertEqual(ControlUploads.name("../../etc/passwd"), "passwd")
         XCTAssertEqual(ControlUploads.name(".hidden"), "upload")

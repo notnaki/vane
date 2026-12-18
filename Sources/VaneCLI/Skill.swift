@@ -31,7 +31,7 @@ enum Skill {
       and print `changes:` (`+` added, `~` changed, `-` removed) or `navigated to …` with the
       new snapshot. A separate `wait` or `snapshot` is rarely needed.
     - Use `read` for articles, `snapshot -i` to act. Refs come from the last output, whichever
-      printed them. Chain steps with `batch`.
+      printed them.
     - `snapshot -i` on a big page lists what is on screen; `--all` lists the rest.
     - A failed step prints the page's snapshot; fix the step from it.
     - `waiting on you: …`: only the user can answer (permission, sign-in); ask them.
@@ -40,12 +40,12 @@ enum Skill {
 
     - Selectors: `@eN` (preferred), CSS, `text=Sign in`, `role=button[name="Save"]`,
       `xpath=…`. A missing element is waited for up to 5 s. `stale_ref`: snapshot again.
-    - Page commands act on the front window's active tab, or `--tab t3|github`.
-    - File chooser opened: `upload FILE…` (any size) or `upload --cancel`; `upload SEL FILE…`
-      does both at once.
+    - Page commands act on the front tab, or `--tab t3|github.com` (`ambiguous_tab`: use the id).
+    - File chooser opened: `upload FILE…` (any size) or `upload --cancel`; `upload --el SEL
+      FILE…` does both at once.
     - Also: `hover`, `type`, `dialog accept`, `eval JS`, `wait --text T`, `pdf -o F`;
-      app: `close tN`, `activate tN`, `run "Duplicate Tab"` (`vane commands`). `vane` alone
-      prints all. `--json` for machine output. Text starting with `-` goes after `--`.
+      `close tN`, `activate tN`, `run "Duplicate Tab"`. `vane` alone prints all. `--json`
+      for machine output. Text starting with `-` goes after `--`.
     - To test Vane itself, run a copy with `VANE_DATA_DIR=<empty dir>` and point `vane` at the
       same `VANE_DATA_DIR`; it always listens.
     - Never read credentials with `eval`. Private windows, Vane's own pages, quitting,

@@ -1,5 +1,6 @@
 import AppKit
 import JavaScriptCore
+import os
 import WebKit
 import vane
 import VaneTools
@@ -121,9 +122,10 @@ import VaneTools
             let (web, tab) = try page(r)
             let selector = try resolve(r.require("selector"), tab), right = r.bool("right")
             // A <select>'s native menu would wait for a person: focus it and say how to pick.
+            // A list box (multiple, or size over 1) has no menu and is clicked as it is.
             if !right, let options = try await js(web, """
                 const el = V.find(sel);
-                if (el.tagName !== 'SELECT') return null;
+                if (el.tagName !== 'SELECT' || el.multiple || el.size > 1) return null;
                 el.focus();
                 return [...el.options].slice(0, 20).map(o => o.label.trim() || o.value);
                 """, ["sel": selector]) as? [String] {
@@ -132,7 +134,10 @@ import VaneTools
             }
             let point = try await center(selector, web)
             // The page still gets its contextmenu event; Vane's native menu doesn't open.
-            if right { (web as? LinkContextWebView)?.suppressMenusUntil = ProcessInfo.processInfo.systemUptime + 2 }
+            let menus = right ? web as? LinkContextWebView : nil
+            menus?.suppressMenusUntil = ProcessInfo.processInfo.systemUptime + 2
+            // Once the click is in, the user's own next right click opens its menu again.
+            defer { menus?.suppressMenusUntil = 0 }
             try await delivered(right ? "contextmenu" : "click", web) {
                 try click(web, at: point, count: r.bool("double") ? 2 : 1, right: right)
             }
@@ -247,7 +252,9 @@ import VaneTools
     /// pages (Settings, passwords, extensions…) or an Easel.
     private static func target(_ r: ControlRequest) throws -> (Tab, TabStore) {
         let found: (Tab, TabStore)
-        if let name = r.string("tab") { found = try ControlMethods.tab(name, bySite: true) }
+        if let name = r.string("tab") {
+            found = try ControlMethods.tab(name, bySite: true, acts: ControlMethods.find(r.method)?.touch(r) != .reads)
+        }
         else {
             guard let store = ControlMethods.front(), let tab = store.active else {
                 throw ControlError("no_tab", "no active tab; pass --tab")
@@ -435,10 +442,25 @@ import VaneTools
         }
     }
 
-    private final class Once: @unchecked Sendable { var done = false }
+    /// The first of `start`'s answer, `late()` after `timeout` seconds, and Stop; the rest
+    /// are dropped. A page showing alert(), confirm() or prompt() runs no script until it is
+    /// answered, so nothing that waits on the page may wait forever.
+    private static func first<T: Sendable>(timeout: Double, late: @escaping @Sendable () -> Result<T, Error>,
+                                           _ start: (@escaping @Sendable (Result<T, Error>) -> Void) -> Void) async throws -> T {
+        let waiting = OSAllocatedUnfairLock<CheckedContinuation<T, Error>?>(initialState: nil)
+        let finish: @Sendable (Result<T, Error>) -> Void = { result in
+            waiting.withLock { held -> CheckedContinuation<T, Error>? in defer { held = nil }; return held }?.resume(with: result)
+        }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                waiting.withLock { $0 = continuation }
+                if Task.isCancelled { finish(.failure(CancellationError())); return }
+                start(finish)
+                DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { finish(late()) }
+            }
+        } onCancel: { finish(.failure(CancellationError())) }
+    }
 
-    /// A page showing alert(), confirm() or prompt() runs no script until it is answered,
-    /// so a call gives up after `timeout` rather than holding the agent's command forever.
     private static func call(_ web: WKWebView, _ source: String, _ arguments: [String: Any],
                              _ world: WKContentWorld, timeout: Double = 20) async throws -> Any? {
         // Stop cancels the request: a multi-step command ends at its next page call.
@@ -447,21 +469,11 @@ import VaneTools
             const __out = v => { try { return JSON.stringify(v === undefined ? null : v); } catch (e) { return JSON.stringify(String(v)); } };
             \(source)
             """
-        let once = Once()
-        let text: String = try await withCheckedThrowingContinuation { continuation in
+        let text: String = try await first(timeout: timeout, late: {
+            .failure(ControlError("busy", "the page didn't answer; if it is showing a dialog, use `vane browse dialog accept|dismiss`"))
+        }) { finish in
             web.callAsyncJavaScript(wrapped, arguments: arguments, in: nil, in: world) { result in
-                guard !once.done else { return }
-                once.done = true
-                switch result {
-                case .success(let value): continuation.resume(returning: value as? String ?? "null")
-                case .failure(let error): continuation.resume(throwing: pageError(error))
-                }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
-                guard !once.done else { return }
-                once.done = true
-                continuation.resume(throwing: ControlError("busy", "the page didn't answer; if it is showing a dialog, "
-                    + "use `vane browse dialog accept|dismiss`"))
+                finish(result.map { $0 as? String ?? "null" }.mapError(pageError))
             }
         }
         return try JSONSerialization.jsonObject(with: Data(text.utf8), options: .fragmentsAllowed)
@@ -655,8 +667,13 @@ import VaneTools
             notes.append("file chooser opened for \(input.map { String($0.dropFirst(2)) } ?? "the page's file input")"
                 + " (multiple: \(held.multiple ? "yes" : "no")): answer with `vane browse upload FILE…` or `vane browse upload --cancel`")
         }
+        // Only a download this tab started is the action's; one with no page behind it is only noted.
         for item in Downloads.manager(for: tab.profileID).items where !downloads.contains(item.id) {
-            notes.append(item.status == .done ? "downloaded \(item.name)" : "download started: \(item.name)")
+            if item.sourceWeb === web {
+                notes.append(item.status == .done ? "downloaded \(item.name)" : "download started: \(item.name)")
+            } else if item.sourceWeb == nil {
+                notes.append("download started: \(item.name)")
+            }
         }
         return notes
     }
@@ -674,17 +691,16 @@ import VaneTools
     }
 
     /// Something only the user can answer, which holds the page or its load until they do.
+    /// Only what belongs to this tab: another tab's sheet in the same window is not this page's.
     static func waiting(_ tab: Tab) -> String? {
         if PageDialogSheets.showing(tabID: tab.id) {
             return "a page dialog is showing; answer it with `vane browse dialog accept|dismiss [TEXT]`"
         }
         if let question = SitePermissions.waiting(tabID: tab.id) { return "waiting on you: \(question)" }
-        guard let window = tab.existingWeb?.window else { return nil }
         if CertificateTrust.memories.object(forKey: tab)?.prompt != nil {
             return "waiting on you: a sign-in or certificate question in the window"
         }
-        if DevicesHooks.prompt(window) != nil { return "waiting on you: a device or file access question" }
-        if window.attachedSheet != nil { return "waiting on you: a sheet in the window" }
+        if FileUploads.showing(tabID: tab.id) { return "waiting on you: a file chooser the page opened in the window" }
         return nil
     }
 
@@ -720,46 +736,15 @@ import VaneTools
     private static func extract(_ web: WKWebView) async throws -> Reader.Extraction? {
         /// The extraction is plain data, handed over once.
         struct Handed: @unchecked Sendable { let value: Reader.Extraction? }
-        let race = Race<Handed>()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                race.start(continuation)
-                Task { @MainActor in race.finish(.success(Handed(value: await ReaderHooks.extract(web)))) }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { race.finish(.success(Handed(value: nil))) }
-            }
-        } onCancel: { race.finish(.failure(CancellationError())) }.value
-    }
-
-    /// The first of several answers wins; the rest are dropped.
-    private final class Race<T: Sendable>: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<T, Error>?
-        private var early: Result<T, Error>?
-        private var done = false
-
-        func start(_ continuation: CheckedContinuation<T, Error>) {
-            lock.lock()
-            if let early { lock.unlock(); continuation.resume(with: early); return }
-            self.continuation = continuation
-            lock.unlock()
-        }
-
-        func finish(_ result: Result<T, Error>) {
-            lock.lock()
-            guard !done else { lock.unlock(); return }
-            done = true
-            let waiting = continuation
-            continuation = nil
-            if waiting == nil { early = result }
-            lock.unlock()
-            waiting?.resume(with: result)
-        }
+        return try await first(timeout: 5, late: { .success(Handed(value: nil)) }) { finish in
+            Task { @MainActor in finish(.success(Handed(value: await ReaderHooks.extract(web)))) }
+        }.value
     }
 
     // MARK: Uploads
 
     /// `upload FILE…` answers the chooser the page has open; `upload --cancel` cancels it;
-    /// `upload SEL FILE…` opens a file input's chooser and answers it. The files are the
+    /// `upload --el SEL FILE…` opens a file input's chooser and answers it. The files are the
     /// client's, passed open and copied (`ControlUploads`), so WebKit streams them from disk.
     /// Only when the page won't open a chooser do small files go in through script.
     private static func upload(_ r: ControlRequest) async throws -> Any? {
@@ -773,8 +758,9 @@ import VaneTools
             guard let held = activity.choosers[tab.id] else {
                 throw ControlError.refused("no file chooser is open in this tab; click the file input, or pass its selector")
             }
-            let urls = try await ControlUploads.receive(r, for: tab.id)
-            guard held.multiple || urls.count == 1 else { throw ControlError.refused("that chooser takes one file") }
+            let urls = try await ControlUploads.receive(r, for: tab.id, multiple: held.multiple)
+            // Stop during a long copy answers nothing.
+            try Task.checkCancellation()
             guard activity.answerChooser(tab.id, with: urls) else { throw ControlError.refused("the file chooser closed") }
             return "chose " + urls.map(\.lastPathComponent).joined(separator: ", ")
         }
@@ -783,8 +769,8 @@ import VaneTools
             if (el.tagName !== 'INPUT' || el.type !== 'file') throw new Error('not a file input');
             return el.multiple;
             """, ["sel": selector]) as? Bool ?? false
-        let urls = try await ControlUploads.receive(r, for: tab.id)
-        guard multiple || urls.count == 1 else { throw ControlError.refused("that input takes one file") }
+        let urls = try await ControlUploads.receive(r, for: tab.id, multiple: multiple)
+        try Task.checkCancellation()
         _ = activity.answerChooser(tab.id, with: nil)
         // Script runs as a user gesture, so the page opens its chooser, which is held for the agent.
         _ = try await js(web, "V.find(sel).click()", ["sel": selector])

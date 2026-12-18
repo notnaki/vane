@@ -67,8 +67,11 @@ package struct ControlRequest {
 
 package enum ControlReply {
     /// One line, newline included. A result that is not valid JSON becomes its description.
-    package static func line(id: Int, result: Any?) -> Data {
-        encode(["id": id, "result": result ?? NSNull()])
+    /// `tab` names the tab a `--tab SITE` picked.
+    package static func line(id: Int, result: Any?, tab: String? = nil) -> Data {
+        var object: [String: Any] = ["id": id, "result": result ?? NSNull()]
+        if let tab { object["tab"] = tab }
+        return encode(object)
     }
 
     package static func line(id: Int, error: ControlError) -> Data {
@@ -264,9 +267,11 @@ package enum ControlSnapshot {
     }
 }
 
-/// `--tab github`: a tab by site or title, for agents that know the site, not the id.
-/// Host first, then title, case-insensitively; among several, the active tab, then the
-/// one used most recently.
+/// `--tab github.com`: a tab by site, for agents that know the site, not the id.
+/// A command that acts takes only a tab whose host is the site or one of its subdomains
+/// (`www.` aside), and refuses when more than one tab has it: a click must never land in a
+/// look-alike tab. A read also takes text anywhere in the host, then in the title, and
+/// picks the active tab, then the one used most recently; the reply names the tab it read.
 package enum ControlTabMatch {
     package struct Candidate {
         package let label: String
@@ -279,17 +284,32 @@ package enum ControlTabMatch {
         }
     }
 
-    /// The index of the best match, or an error naming a few tabs to pick from.
-    package static func pick(_ query: String, from tabs: [Candidate]) throws -> Int {
+    /// The index of the match (`exact` for commands that act), or an error naming a few tabs to pick from.
+    package static func pick(_ query: String, from tabs: [Candidate], exact: Bool = false) throws -> Int {
+        func bare(_ host: String) -> String { host.hasPrefix("www.") ? String(host.dropFirst(4)) : host }
+        func describe(_ list: some Collection<Candidate>) -> String {
+            list.prefix(5).map { "\($0.label) \($0.host.isEmpty ? $0.title : $0.host)" }.joined(separator: ", ")
+                + (list.count > 5 ? ", …" : "")
+        }
         let want = query.lowercased()
+        if exact {
+            let site = bare(want)
+            let matches = tabs.indices.filter { let host = bare(tabs[$0].host.lowercased()); return host == site || host.hasSuffix("." + site) }
+            if matches.count == 1 { return matches[0] }
+            if matches.count > 1 {
+                throw ControlError("ambiguous_tab", "--tab \(query) matches \(matches.count) tabs (\(describe(matches.map { tabs[$0] }))); "
+                    + "pass the tab's id")
+            }
+            throw ControlError("no_tab", "no tab's site is \(query); commands that act take a site's host, e.g. github.com, or a tab id"
+                + (tabs.isEmpty ? "" : "; tabs: " + describe(tabs)) + "; `vane tabs` lists them")
+        }
         var matches = tabs.indices.filter { tabs[$0].host.lowercased().contains(want) }
         if matches.isEmpty { matches = tabs.indices.filter { tabs[$0].title.lowercased().contains(want) } }
         guard let best = matches.max(by: { a, b in
             tabs[a].active != tabs[b].active ? !tabs[a].active : tabs[a].lastActive < tabs[b].lastActive
         }) else {
-            let some = tabs.prefix(5).map { "\($0.label) \($0.host.isEmpty ? $0.title : $0.host)" }.joined(separator: ", ")
             throw ControlError("no_tab", "no tab \(query): no tab's site or title has it"
-                + (some.isEmpty ? "" : "; tabs: " + some + (tabs.count > 5 ? ", …" : "")) + "; `vane tabs` lists them")
+                + (tabs.isEmpty ? "" : "; tabs: " + describe(tabs)) + "; `vane tabs` lists them")
         }
         return best
     }
@@ -301,20 +321,42 @@ package enum ControlTabMatch {
 package enum ControlFiles {
     /// The most files one request may carry.
     package static let limit = 16
-    /// `CMSG_SPACE(limit * 4)`: the header, aligned to 4 bytes, then the descriptors.
-    package static let controlSize = header + limit * 4
+    /// Room for far more than `limit`: XNU installs every descriptor a message carries
+    /// before it checks whether the buffer holds them, so a buffer cut short (`MSG_CTRUNC`)
+    /// leaves descriptors open that nothing can name. A sender's control data is capped at
+    /// 2 KB (`MCLBYTES`), so 4 KB always holds all of it.
+    package static let controlSize = 4096
     static let header = (MemoryLayout<cmsghdr>.size + 3) & ~3
 
-    /// The descriptors in a received control buffer of `length` bytes. Pure, so tests reach it.
+    /// One `recvmsg` into `data`: the byte count (as `recvmsg` returns it), every descriptor
+    /// that arrived, and whether the kernel had to cut the control data. On a cut message
+    /// the caller closes what came and drops the connection.
+    package static func receive(_ fd: Int32, into data: UnsafeMutableRawBufferPointer) -> (count: Int, fds: [Int32], truncated: Bool) {
+        var control = [UInt8](repeating: 0, count: controlSize)
+        return control.withUnsafeMutableBytes { control in
+            var vector = iovec(iov_base: data.baseAddress, iov_len: data.count)
+            return withUnsafeMutablePointer(to: &vector) { vector in
+                var message = msghdr(msg_name: nil, msg_namelen: 0, msg_iov: vector, msg_iovlen: 1,
+                                     msg_control: control.baseAddress, msg_controllen: socklen_t(control.count), msg_flags: 0)
+                let count = recvmsg(fd, &message, 0)
+                guard count >= 0 else { return (count, [], false) }
+                return (count, descriptors(in: UnsafeRawBufferPointer(control), length: Int(message.msg_controllen)),
+                        message.msg_flags & MSG_CTRUNC != 0)
+            }
+        }
+    }
+
+    /// The descriptors in a received control buffer of `length` bytes, including those of a
+    /// message the kernel cut short, so every one that arrived can be closed. Pure, so tests reach it.
     package static func descriptors(in control: UnsafeRawBufferPointer, length: Int) -> [Int32] {
         var out: [Int32] = [], offset = 0
         let end = min(length, control.count)
         while offset + MemoryLayout<cmsghdr>.size <= end {
             let header = control.loadUnaligned(fromByteOffset: offset, as: cmsghdr.self)
             let size = Int(header.cmsg_len)
-            guard size >= Self.header, offset + size <= end else { break }
+            guard size >= Self.header else { break }
             if header.cmsg_level == SOL_SOCKET, header.cmsg_type == SCM_RIGHTS {
-                for at in stride(from: offset + Self.header, to: offset + size - 3, by: 4) {
+                for at in stride(from: offset + Self.header, to: min(offset + size, end) - 3, by: 4) {
                     out.append(control.loadUnaligned(fromByteOffset: at, as: Int32.self))
                 }
             }

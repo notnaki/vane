@@ -20,21 +20,17 @@ import WebKit
     /// Set by VaneControl: closes every connection and turns agent control off.
     package var stop: @MainActor () -> Void = {}
     private var clear: Task<Void, Never>?
-    /// The tab the agent's last request drove. Native UI that would strand the agent (a
-    /// file chooser) is held for it only in this tab and only during the hold.
-    private var tab: UUID?
     /// Requests still running: a long `wait` outlasts the hold.
     package var requests = 0
 
     /// Assigns only what changes: every request lands here, and each assignment of a
     /// `@Published` value redraws every window's pill.
-    package func touch(acting: Bool, in store: TabStore?, tab: UUID? = nil) {
+    package func touch(acting: Bool, in store: TabStore?) {
         let acting = acting || (active && self.acting), owner = store.map(ObjectIdentifier.init)
         if self.acting != acting { self.acting = acting }
         if self.owner != owner { self.owner = owner }
         if !active { active = true }
         if stopped { stopped = false }
-        if let tab { self.tab = tab }
         clear(after: Self.hold)
     }
 
@@ -44,6 +40,9 @@ import WebKit
         if active { active = false }
         if acting { acting = false }
         stopped = true
+        actingRequests = [:]
+        settleUntil = [:]
+        epoch += 1
         releaseChoosers()
         clear(after: Self.stoppedHold)
     }
@@ -62,26 +61,51 @@ import WebKit
 
     // MARK: Native UI while an agent acts
 
-    /// Whether native UI for `tabID` should not open now: an agent is driving that tab.
-    package func drives(_ tabID: UUID) -> Bool { (active || requests > 0) && tab == tabID }
+    /// How long after an acting request ends its tab still counts as driven: a click's
+    /// chooser can open a moment after the click returns.
+    package static let settle: TimeInterval = 2
+    /// Acting requests running per tab, and when each tab's settle window ends.
+    private var actingRequests: [UUID: Int] = [:]
+    private var settleUntil: [UUID: Date] = [:]
+    /// Bumped by Stop, so a request that ends after it counts for nothing.
+    private var epoch = 0
+
+    /// One acting request on a tab, from `beginActing` to `endActing`.
+    package struct Acting { let tab: UUID; let epoch: Int }
+
+    package func beginActing(_ tab: UUID) -> Acting {
+        actingRequests[tab, default: 0] += 1
+        return Acting(tab: tab, epoch: epoch)
+    }
+
+    package func endActing(_ acting: Acting, now: Date = .now) {
+        guard acting.epoch == epoch, let count = actingRequests[acting.tab] else { return }
+        actingRequests[acting.tab] = count > 1 ? count - 1 : nil
+        settleUntil = settleUntil.filter { $0.value > now }
+        if count == 1 { settleUntil[acting.tab] = now + Self.settle }
+    }
+
+    /// Whether native UI for `tabID` should not open now: an agent's acting request on that
+    /// tab is running or just ended. A chooser or picker the user opens at any other time,
+    /// even while the agent works in another tab or reads this one, is theirs as always.
+    package func drives(_ tabID: UUID, now: Date = .now) -> Bool {
+        !stopped && (actingRequests[tabID, default: 0] > 0 || settleUntil[tabID].map { now < $0 } == true)
+    }
 
     /// A page's file chooser, held instead of an open panel while an agent drives its tab.
-    /// `answer` resolves WebKit's request (nil cancels); `present` shows the ordinary panel.
+    /// `answer` resolves WebKit's request (nil cancels), exactly once: whoever takes it out
+    /// of `choosers` calls it.
     package struct HeldChooser {
         package let multiple: Bool
-        package let directories: Bool
         package let answer: @MainActor ([URL]?) -> Void
-        let present: @MainActor () -> Void
     }
     package private(set) var choosers: [UUID: HeldChooser] = [:]
 
     /// True when the chooser is held for the agent; false means show it as always.
-    func hold(_ parameters: WKOpenPanelParameters, tabID: UUID, answer: @escaping @MainActor ([URL]?) -> Void,
-              present: @escaping @MainActor () -> Void) -> Bool {
+    func hold(_ parameters: WKOpenPanelParameters, tabID: UUID, answer: @escaping @MainActor ([URL]?) -> Void) -> Bool {
         guard drives(tabID) else { return false }
         if choosers[tabID] != nil { answer(nil); return true }
-        choosers[tabID] = HeldChooser(multiple: parameters.allowsMultipleSelection,
-                                      directories: parameters.allowsDirectories, answer: answer, present: present)
+        choosers[tabID] = HeldChooser(multiple: parameters.allowsMultipleSelection, answer: answer)
         return true
     }
 
@@ -95,12 +119,12 @@ import WebKit
     /// Navigation or teardown ends the page's request.
     func dropChooser(_ tabID: UUID) { _ = answerChooser(tabID, with: nil) }
 
-    /// Once the agent is done (or stopped), a chooser it never answered becomes the panel a
-    /// person sees, so a chooser the user opened during the hold is never lost.
+    /// Once the agent has gone quiet (or is stopped), a chooser it never answered is
+    /// cancelled. Only the agent's own actions open one, so no panel pops up later.
     private func releaseChoosers() {
         let held = choosers
         choosers = [:]
-        held.values.forEach { $0.present() }
+        held.values.forEach { $0.answer(nil) }
     }
 
     /// One-line notes for the agent's next action output, such as a picker that was refused.
