@@ -127,15 +127,14 @@ struct LivePageResizeAnchor {
 
         func prepare(_ size: NSSize, holdChild: Bool = false, progress: (() -> Void)? = nil) {
             prepared = size
-            // WebKit's native child follows the frame at once, shifting or clipping the old
-            // paint. Keep it at its painted size and screen position until the new paint lands.
+            // WebKit's native child follows the frame at once, shifting the old paint with a
+            // trailing anchor's moving origin. Keep it at its painted size and screen position
+            // until the new paint lands. A leading anchor needs no hold: its child keeps its
+            // origin, and a shrink then reflows with the edge rather than behind the old
+            // wider paint; growth there leaves the old paint in place by itself.
             var pinned: [(view: NSView, rect: NSRect)] = []
-            // Growth on a leading anchor leaves the old paint in place by itself; holding the
-            // child on a growing axis would leave that edge empty (a corner drag) for a frame.
-            let grows = size.width > web.frame.width || size.height > web.frame.height
-            let shrinks = size.width < web.frame.width || size.height < web.frame.height
             let trailingWidth = anchor.trailing && size.width != web.frame.width && size.height <= web.frame.height
-            if holdChild, heldChildSize == nil, autoSubviews, let host, (shrinks && !grows) || trailingWidth {
+            if holdChild, heldChildSize == nil, autoSubviews, let host, trailingWidth {
                 heldChildSize = web.frame.size
                 heldChildFrames = web.subviews.map { ($0, $0.frame) }
                 pinned = web.subviews.map { ($0, $0.convert($0.bounds, to: host)) }
@@ -747,8 +746,9 @@ struct LivePageResizeAnchor {
         }
         // A window drag lays the page out at exactly the visible width. Lookahead
         // clipped a responsive page off the window edge, so every refill reflowed it
-        // visibly. A shrink follows the pointer at once, its old paint pinned to the
-        // still edge; growth waits (briefly, see awaitPaint) for its exact paint.
+        // visibly. A shrink follows the pointer at once, reflowing with the edge (a
+        // left-edge drag's old paint pinned to the still one); growth waits (briefly,
+        // see awaitPaint) for its exact paint.
         if frameDriver != nil {
             let targets = zip(pages, desired).map { Self.windowTarget($0.currentVisibleSize, $1) }
             if zip(pages, targets).contains(where: { $0.prepared != $1 || $0.painted != $1 }) {
