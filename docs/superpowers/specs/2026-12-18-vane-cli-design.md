@@ -40,7 +40,7 @@ parity (option D), delivered in two PRs.
   `WKWebView` (`mouseDown`/`keyDown`/`insertText`, as the extension debugger does), so the
   page sees them as trusted. Verified by `controlcheck` with the window not key and Vane not
   active. Keys are marked synthesized, so a key the page ignores never reaches Vane's own
-  shortcuts. `select`, `scroll`, `upload` and an empty `fill` set the page through script
+  shortcuts. `select`, `scroll` and an empty `fill` set the page through script
   (there is no native popup to drive). Each native action waits up to 1 s for the page to
   see the event, so the next command reads the result.
 
@@ -59,9 +59,13 @@ parity (option D), delivered in two PRs.
   message says which).
 - *As built:* every string the client prints (results, `--json`, errors) goes through the
   control-character filter. Unknown options are errors; text starting with `-` goes after `--`.
-- *As built:* files for `upload` are read by the client and sent as base64, and
-  `screenshot`/`pdf` come back as base64 that the client writes: the sandboxed app can't
-  open arbitrary paths, and the socket can't be used to make it.
+- *As built:* `upload` files are opened by the client and passed open with the request
+  (`sendmsg`, `SCM_RIGHTS`; `params.files[i].fd` names the index), at most 16. Vane copies
+  each with `fcopyfile` into `tmp/VaneControlUploads/<pid>/<uuid>/<name>` and the page gets
+  the copies, read from disk by WebKit, so there is no size cap and no base64. A tab's copies
+  go once the tab is gone (swept on each request), and a launch removes those of ended
+  processes. `screenshot`/`pdf` come back as base64 that the client writes. The sandboxed
+  app never opens an agent-supplied path, and the socket can't be used to make it.
 
 ## Commands
 
@@ -88,7 +92,9 @@ App:
 - `vane call METHOD [-p k=v]… [--params JSON|-]` sends a raw request; `vane methods [NAME]`
   lists the catalog
 
-Page (`vane browse <cmd>`; the active tab unless `--tab tN`):
+Page (`vane browse <cmd>`; the active tab unless `--tab`, which takes `tN` or text matched
+against each tab's host, then title, preferring the active tab, then the most recently
+used; `ControlTabMatch`):
 - Navigation: `open URL`, `back`, `forward`, `reload`, `url`, `title`, `wait --load|--url
   GLOB|--text T|--selector S|--fn JS [--timeout S]` (load is the default; the timeout is
   capped at 55 s, under the idle timeout)
@@ -98,7 +104,7 @@ Page (`vane browse <cmd>`; the active tab unless `--tab tN`):
   `screenshot [--full] [--el SEL] [-o FILE]`, `pdf -o FILE`
 - Actions: `click SEL [--double|--right]`, `hover SEL`, `fill SEL TEXT`, `type SEL TEXT`,
   `press KEY[+mods]`, `select SEL VALUE…`, `check|uncheck SEL`, `scroll [SEL] [--by DX,DY]`,
-  `upload SEL FILE…`, `dialog accept|dismiss [TEXT]`
+  `upload [SEL] FILE…|--cancel`, `dialog accept|dismiss [TEXT]`
 - Script: `eval JS|-` runs in the `vane-control` world; `--page-world` opts into the
   page's own world. It is compiled by WebKit as a function body (as an expression if
   JavaScriptCore's syntax check accepts one, else as statements; it runs once), so no
@@ -121,8 +127,28 @@ tokens, not the milliseconds each command takes.
   the wait with a note; Stop cancels it. It then compares the tab's interactive snapshot by
   element key (`ControlChanges.diff`) and answers `changes:` lines (`+` added, `~` changed,
   `-` removed), `ok (no changes)`, or `navigated to <title> — <url>` with the new
-  `snapshot -i`. `--json` carries the structured changes. `--no-snapshot` skips the wait
-  and the diff. Password values never appear, since the snapshot never reads them.
+  `snapshot -i`. A new url in the same document, or more than 40 changes, prints the url and
+  the trimmed snapshot instead (in `--json` too: no `changes` array then); `scroll` always
+  prints the page. An action's own result comes first. `--json` carries the structured
+  changes. `--no-snapshot` skips the wait and the diff. Password values never appear,
+  since the snapshot never reads them. The mutation observer is disconnected once the page
+  has settled. Stop is checked between the snapshot before an action and the action.
+- Native UI never strands an agent (`AgentControlActivity.drives(tab)`: a request running,
+  or within the pill's hold, for the tab the last request named). A page's file chooser
+  (`Tab.webView(_:runOpenPanelWith:…)`) is held, not shown; the action prints `file chooser
+  opened for … (multiple: yes/no)`, and `upload FILE…` or `upload --cancel` answers it.
+  `upload SEL FILE…` clicks the input through script (a user gesture), answers the chooser
+  that opens, and only if none does sets files under 5 MB through `DataTransfer`. A chooser
+  still held when the hold ends or at Stop opens as the usual panel. File System Access
+  pickers are cancelled with a note. `click --right` sets `LinkContextWebView.
+  suppressMenusUntil`, which empties and cancels the native menu; a plain click on a
+  `<select>` focuses it and prints its options. Permission bubbles, sign-in and certificate
+  sheets, device choosers and any other sheet end the settle wait with `waiting on you: …`.
+  A page's `print()` shows nothing (no `_webView:printFrame:` delegate) and `beforeunload`
+  never asks (no prompt delegate, so WebKit leaves), so neither can hang. Downloads an
+  action started are listed (`download started: NAME` / `downloaded NAME`).
+- A command that fails with `no_element`, `stale_ref` or `timeout` answers with the tab's
+  trimmed `snapshot -i` in `error.snapshot`; the client prints it under `the page now:`.
 - `fill @e1 T1 @e2 T2…` fills several fields in one call and one `changes:` block (pairs
   only when every selector is a ref; otherwise the words after one selector are its text).
 - Snapshot links print as a path on the page's own origin, else host and path, cut at
@@ -131,10 +157,21 @@ tokens, not the milliseconds each command takes.
   `… N more above/below (scroll or --all)` lines; the diff always covers the whole page.
 - `browse read` prints the main content as Markdown from Reader mode's extraction
   (`ReaderHooks.extract`, the `vane-reader` world): headings, paragraphs, lists, quotes,
-  code, tables, links as `[text](short url)`, no images (`ControlMarkdown`). A page
-  Reader wouldn't offer falls back to `main`/`article`/body text. It counts as a read.
+  code, tables, links as `[text](short url)` (`--urls`: whole), no images (`ControlMarkdown`).
+  Page text that would read as structure is escaped (leading `#`, `-`, `>`, `+`, `1.`;
+  `|` in cells; `]` in link text; fences longer than any backtick run inside). A page
+  Reader wouldn't offer falls back to `main`/`article`/body text. The extraction is given
+  up after 5 s (it has no timeout of its own) and Stop cancels it; a showing dialog or
+  question refuses `read` up front. It counts as a read.
 - `batch` runs commands in order over one invocation: lines split like a shell, each
-  line's own `--json`/`--max` honoured, and stdin read at most once.
+  line's own `--json`/`--max` honoured, and stdin read at most once. `… => name` stores a
+  step's printed result, trimmed; `$name`/`${name}` put it in after splitting (outside
+  single quotes), so it stays one argument; an unknown name is an error. A failing step is
+  named (`batch step N failed: …`, `error.step` in `--json`).
+- `vane open URL` reuses a tab already showing the url unless `--new`; `--json` always
+  answers `{tab, text[, title, url]}`.
+- Snapshot link urls are percent-encoded where they could forge a ref (spaces, quotes,
+  brackets); `javascript:` links print none and `data:` ones `data:…`.
 
 Skill:
 - `vane skills get` prints SKILL.md
@@ -151,8 +188,9 @@ Safety (PR 1):
   switch off (persisted, so the switch shows the truth). A `VANE_DATA_DIR` copy has no
   switch and stays stopped until it is relaunched.
   *As built:* the pill is its own view (`AgentControlPill`, in `vane`), pinned top-centre
-  over the page of the window that owns the tab a request names (else the front
-  non-private browser window). It stays 20 s after the agent's last request, so it doesn't
+  over the page of the window that owns the tab a request names when that window is
+  showing it (not parked behind another profile, not minimised, on the active Space), else
+  the front non-private browser window. It stays 20 s after the agent's last request, so it doesn't
   blink between commands while a task runs; acting outranks reading for that hold. Stop
   turns it into "Agent control stopped" (hand.raised, no button) for 2.5 s, then it fades,
   instantly under Reduce Motion or Battery Saver. `vane open` closes the command bar an empty window opens with.
@@ -187,7 +225,10 @@ Ardia features left out because Vane has no counterpart: notes, themes, config e
 - Pure unit tests: request parsing, number clamping, the selector grammar, ref assignment
   and staleness, socket path resolution, option parsing, batch splitting, eval's
   expression-or-body choice, snapshot quoting, the changes diff, `read`'s Markdown, link shortening, the
-  viewport trim, fill pairs, the `run` allowlist and the backup restore dropping the switch.
+  viewport trim, fill pairs (and refusing a ref with no text), the `run` allowlist, the
+  backup restore dropping the switch, Markdown escaping, safe link urls, the big-diff
+  cutoff, batch variables and quoting, tab matching, the `SCM_RIGHTS` message both ways and
+  a descriptor passed over a real socket pair.
 - One end-to-end check, a `controlcheck` in VaneChecks in the style of `browsercheck`:
   launch with an empty `VANE_DATA_DIR`, drive a local fixture page through the real socket
   (open, snapshot, click, fill, eval, screenshot, tabs), assert, then quit. No window steals
@@ -197,4 +238,7 @@ Ardia features left out because Vane has no counterpart: notes, themes, config e
   pdf, find, move, close, `run`, refused rows and methods, stale refs, the `changes:` a
   revealing click prints, `navigated to` after a link, multi-field fill, `read` on an
   article and its fallback, `press Meta+w`
-  leaving the tab open, the 9th-connection and 1 MB caps, and Stop.
+  leaving the tab open, the 9th-connection and 1 MB caps, and Stop. Also: an 8 MB upload
+  through a held chooser, `upload --cancel`, `click --right` with no native menu left open,
+  a `<select>` click, `scroll`'s page, a batch with `=> var` and `$var`, `--tab` by host,
+  `open` reusing a tab, and a failing step printing the page. Its deadline is 110 s.

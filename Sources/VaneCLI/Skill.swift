@@ -22,7 +22,7 @@ enum Skill {
     vane browse press Enter
     vane browse read                       # main content as Markdown; `text SEL`, `get value SEL`
     vane browse screenshot -o page.png
-    vane batch 'browse fill @e5 hi' 'browse press Enter'  # chain; stops at first failure
+    vane batch 'browse get attr @e3 href => u' 'browse open "$u"'  # chain; => keeps a result
     ```
 
     ## Efficient use
@@ -32,15 +32,18 @@ enum Skill {
       new snapshot. A separate `wait` or `snapshot` is rarely needed.
     - Use `read` for articles, `snapshot -i` to act. Refs come from the last output, whichever
       printed them. Chain steps with `batch`.
-    - `snapshot -i` on a big page lists what is on screen; `--all` lists the rest. Links show
-      as paths; `--urls` prints them whole.
+    - `snapshot -i` on a big page lists what is on screen; `--all` lists the rest.
+    - A failed step prints the page's snapshot; fix the step from it.
+    - `waiting on you: …`: only the user can answer (permission, sign-in); ask them.
 
     ## Notes
 
     - Selectors: `@eN` (preferred), CSS, `text=Sign in`, `role=button[name="Save"]`,
       `xpath=…`. A missing element is waited for up to 5 s. `stale_ref`: snapshot again.
-    - Page commands act on the front window's active tab, or `--tab tN`. `vane tabs` lists tabs.
-    - Also: `hover`, `type`, `upload`, `dialog accept`, `eval JS`, `wait --text T`, `pdf -o F`;
+    - Page commands act on the front window's active tab, or `--tab t3|github`.
+    - File chooser opened: `upload FILE…` (any size) or `upload --cancel`; `upload SEL FILE…`
+      does both at once.
+    - Also: `hover`, `type`, `dialog accept`, `eval JS`, `wait --text T`, `pdf -o F`;
       app: `close tN`, `activate tN`, `run "Duplicate Tab"` (`vane commands`). `vane` alone
       prints all. `--json` for machine output. Text starting with `-` goes after `--`.
     - To test Vane itself, run a copy with `VANE_DATA_DIR=<empty dir>` and point `vane` at the

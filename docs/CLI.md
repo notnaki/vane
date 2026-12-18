@@ -36,6 +36,7 @@ vane browse click @e3                  # prints what changed, or the new page
 vane browse press Enter
 vane browse wait --text "Welcome"
 vane browse read                       # the main content as Markdown
+vane browse upload @e7 ~/report.pdf    # any size: the file is passed open, not copied into the request
 vane browse screenshot -o page.png
 vane run "Duplicate Tab"               # an allowed command-bar action; `vane commands` lists them
 ```
@@ -53,6 +54,21 @@ A batch line is split like a shell would split it; inside double quotes a backsl
 escapes `"`, `\`, `$` and a backtick. Its own `--json` or `--max` applies to that line. A
 batch that reads its lines from stdin can't also take `eval -` or `call --params -`; given
 as arguments, one of its commands may read stdin once.
+
+A step that ends with `=> name` keeps what it printed, trimmed, and later steps use it as
+`$name` or `${name}`. The value is put in after the line is split, so one with spaces stays
+one argument. Inside single quotes `$` stays as it is, as in a shell, and so does a `$`
+that starts no name (`$(`, `$ `); an unknown variable stops the batch. In the shell, quote
+the whole step in single quotes so your shell leaves `$link` alone:
+
+```sh
+vane batch 'browse get attr "text=Download" href => link' 'browse fill @e4 "$link"'
+```
+
+When a step (or any page command) fails because its element isn't there, a ref is stale
+or a wait timed out, the error names the step (`batch step 2 failed: no_element: …`) and
+is followed by `the page now:` and the tab's `snapshot -i`, so the next attempt needs no
+extra look. With `--json` the error object carries `snapshot` (and `step` in a batch).
 
 ### What actions print
 
@@ -72,13 +88,53 @@ changes:
 action. Nothing changed prints `ok (no changes)`. Settling means: when a navigation
 started, wait for its load (up to 10 s); otherwise wait until the page has gone 150 ms
 without DOM changes (at most 1.5 s). When the action navigated, it prints
-`navigated to <title> — <url>` and the new page's `snapshot -i`. A page that opens
-`alert()`, `confirm()` or `prompt()` ends the wait with a note to answer it. Stop cancels
-the wait. `--json` carries the same text plus `changes` (each `change` and `line`) or
-`navigated`, `title` and `url`. `--no-snapshot` skips the wait and the diff and prints the
-old short answer (`ok`, or the tab id for `open`).
+`navigated to <title> — <url>` and the new page's `snapshot -i`. When the url changed
+without a new document (a single-page app's route), or more than 40 elements changed, it
+prints `<title> — <url>` and the trimmed snapshot instead of a long diff. `scroll` always
+prints its new position and what is now on screen. An action's own answer (`select`'s
+values, `scroll`'s position, `upload`'s file names) comes on the first line.
+
+Something only you can answer ends the wait with a note: a page's `alert()`, `confirm()`
+or `prompt()` (answer it with `dialog`), or `waiting on you: …` for a camera, microphone,
+location or notification question, a sign-in or certificate sheet, a device chooser, or
+any other sheet on the window. The agent can't answer those; you do. Further lines report
+a download the action started (`download started: NAME`, or `downloaded NAME`) and a file
+chooser it opened (below). Stop cancels the wait. `--json` carries the same text plus
+`changes` (each `change` and `line`) or `navigated`, `title` and `url`, and `notes`.
+`--no-snapshot` skips the wait and the diff and prints the old short answer.
 
 `vane open URL` waits for the load too and prints the tab id, then the page's `snapshot -i`.
+A tab already showing that url is reused (and brought forward unless `--background`);
+`--new` always opens another. `--json` always answers `tab` and `text`, with `title` and
+`url` once the page answered.
+
+### Native UI never strands an agent
+
+While an agent drives a tab (a request is running, or within 20 s of its last one), the
+native UI that would wait for a person doesn't open there:
+
+- **File choosers.** A click that opens a page's file chooser shows no open panel; the
+  action prints `file chooser opened for button [ref=e7] (multiple: no): answer with
+  vane browse upload FILE… or vane browse upload --cancel`. `upload FILE…` answers it,
+  `upload --cancel` cancels it. `upload SEL FILE…` opens a file input's chooser and
+  answers it in one step. The client opens each file and passes it to Vane open over the
+  socket, so the sandboxed app reads exactly those files and nothing else, at any size;
+  Vane copies them, streamed, into its own temporary folder and the page reads the copies
+  from disk. Only when a page won't open a chooser do files under 5 MB go in through
+  script instead. A tab's copies are deleted once the tab is gone, or at the next launch.
+  A chooser left unanswered when the agent is done, or stopped, opens as the usual panel.
+  `showOpenFilePicker()` and the other File System Access pickers are cancelled instead
+  (the page gets an AbortError) and the action says so.
+- **Context menus.** `click --right` sends the page its `contextmenu` event but Vane's
+  native menu doesn't open.
+- **`<select>` menus.** A plain `click` on a `<select>` focuses it and prints its options;
+  pick with `vane browse select SEL VALUE…`.
+- Permission questions, sign-in sheets and the like still open, for you, and the action
+  says `waiting on you: …`. A page's `print()` and `beforeunload` never wait: Vane shows
+  no print panel for a page's `print()`, and WebKit leaves a page without asking when its
+  app has no beforeunload prompt, which Vane doesn't.
+
+A chooser you open yourself while no agent is driving that tab works as always.
 
 `fill @e1 ada @e2 secret …` fills each ref with its text in order and prints one
 `changes:` block. With one selector, every word after it is the text, as before.
@@ -90,12 +146,19 @@ headings, paragraphs, lists, quotes, code, tables, and links as `[text](short ur
 no navigation, ads or footers. It uses Reader mode's extraction; a page Reader wouldn't
 offer (under 140 words of article text) falls back to the text of `main`, `article` or the
 body. Use `read` for articles and `snapshot -i` to act. `--max N` raises the 12 000
-character cut.
+character cut and `--urls` prints whole link addresses. Page text that would read as
+Markdown structure is escaped: a line starting with `#`, `-`, `>`, `+` or `1.`, a `|` in a
+table cell and a `]` in link text get a backslash, and code fences are longer than any run
+of backticks inside them. `read` gives up on Reader's extraction after 5 s and falls back
+to the text, and refuses while a page dialog or a question for you is showing.
 
 ### Short snapshots
 
 Snapshot lines show a link as its path when it is on the page's own site and as host and
-path otherwise, cut at 60 characters; `--urls` prints whole addresses. On a page with more
+path otherwise, cut at 60 characters; `--urls` prints whole addresses. A link's address is
+never printed with spaces, quotes or brackets in it (they are percent-encoded), so it can't
+forge a `[ref=eN]`; a `javascript:` link shows no address and a `data:` one only `data:…`.
+On a page with more
 than 40 interactive elements, `snapshot -i` (and the snapshot an action or `open` prints)
 lists only those on screen, with `… N more above` and `… N more below (scroll or --all)`
 lines; `--all` lists every one. Refs are numbered in document order and stay stable
@@ -103,7 +166,11 @@ across snapshots of one document. A new document's refs carry on counting, so a 
 an old page is always stale, never another element.
 
 `vane` with no arguments prints every command. Page commands act on the front window's
-active tab unless you pass `--tab tN`. Selectors are `@eN` (a ref from the last
+active tab unless you pass `--tab`: a tab id (`t3`), or text matched against each tab's
+site, then its title, ignoring case (`--tab github`, `--tab notion.so`). When several
+match, the active one wins, then the one used most recently; when none does, the error
+lists a few tabs. `close` and `move` take only tab ids; `activate` takes a tab id, then a
+Space's name, then a site or title. Selectors are `@eN` (a ref from the last
 snapshot or action output), CSS, `text=…`, `role=button[name="…"]` or `xpath=…`. A ref
 stays the same across snapshots of an unchanged page and goes stale when the page
 navigates; a stale ref is an error, never a click on something else. A command waits up to 5 s for a CSS, text or role selector's element to appear, so a chain of commands doesn't race the page. An unknown option is an error; text that
@@ -123,9 +190,9 @@ see. Turn it on only for agents you trust with your logged-in sites.
 
 - Only processes running as you can connect: the socket is `0600` in a `0700` folder and
   Vane checks each peer's user id. At most 8 connections, 4 requests running at once on
-  each, 1 MB per request line (the client refuses a bigger one before sending it; files
-  for `upload` travel as base64, so keep an upload under about 750 KB), and a connection
-  idle for 60 seconds is closed. A reply that can't be written within 5 seconds closes
+  each, 1 MB per request line (the client refuses a bigger one before sending it; `upload`
+  files travel as open file descriptors beside the line, at most 16, so they have no size
+  cap), and a connection idle for 60 seconds is closed. A reply that can't be written within 5 seconds closes
   its connection.
 - While an agent uses a page or a tab, Vane shows **Agent is controlling Vane · Stop**
   (**Agent is reading Vane** for requests that only read) at the top of that tab's
@@ -156,7 +223,9 @@ see. Turn it on only for agents you trust with your logged-in sites.
 Newline-delimited JSON over a Unix socket at `<data dir>/VaneControl.sock`: a request is
 `{"id":1,"method":"tabs.list","params":{}}` and a reply is `{"id":1,"result":…}` or
 `{"id":1,"error":{"code":"…","message":"…"}}`. `vane methods` lists the catalog and
-`vane call METHOD -p key=value` sends any of it.
+`vane call METHOD -p key=value` sends any of it. `upload` sends its files' descriptors with
+the line's first bytes (`sendmsg` with `SCM_RIGHTS`), and `params.files[i].fd` says which
+index is which file.
 
 App Sandbox lets Vane create a socket only inside its own container. The installed app's
 data folder is in there. A `VANE_DATA_DIR` copy keeps its socket in the container's
@@ -166,8 +235,8 @@ build's `~/Library/Application Support/Vane`.
 
 Clicks, hovers and keys are AppKit events handed straight to the tab's web view, the way
 the extension debugger sends them, so the window doesn't need to be key. `select`,
-`scroll`, `upload` and clearing a field with an empty `fill` set the page through script:
-there's no native popup to drive. A click, hover or key needs the tab on screen
+`scroll` and clearing a field with an empty `fill` set the page through script: there's no
+native popup to drive. A click, hover or key needs the tab on screen
 (`vane activate tN` first). While a page shows `alert()`, `confirm()` or `prompt()` it runs
 no script, so answer it with `vane browse dialog accept|dismiss [TEXT]`.
 
