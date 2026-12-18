@@ -243,15 +243,14 @@ import XCTest
         // Nothing before attach; one debugger per tab.
         let refused = try await run("return await failure(send('Page.enable'))", in: page)
         XCTAssertEqual(refused, "Debugger is not attached to the tab with id: \(id).")
-        // No attaching to a page shown without the pill, as a Peek shows one, unless the
-        // user allows background tabs: asked once, here, and refused.
+        // No attaching to a page shown without the pill, as a Peek shows one; and the user
+        // is not asked about background tabs for a page in plain sight.
         let background = ExtensionDebuggerAPI.backgroundKey + "." + (context.baseURL.host ?? "")
         defer { UserDefaults.vane.removeObject(forKey: background) }
         mount.showsDebuggerPill = false
         let unseen = try await run("return await failure(chrome.debugger.attach({tabId}, '1.3'))", in: page)
         XCTAssertEqual(unseen, ExtensionDebugger.offScreen)
-        XCTAssertEqual(asked, 1)
-        XCTAssertEqual(UserDefaults.vane.object(forKey: background) as? Bool, false, "A refusal is remembered")
+        XCTAssertEqual(asked, 0)
         XCTAssertNil(host.debugger.session(on: tab.id))
         mount.showsDebuggerPill = true
         let attach = try await run("""
@@ -517,9 +516,15 @@ import XCTest
         XCTAssertTrue(window.firstResponder === holder, "The click took the keyboard from the field")
         XCTAssertEqual(field.stringValue, "")
 
-        // Behind another page the host keeps it mounted but hidden: nothing reaches it, and
-        // it is handed no keyboard. Nor does anything else run in it.
+        // Behind another page the host keeps it mounted but hidden. The first reach for it
+        // asks the user, without waiting: the command says so at once. Refused, nothing
+        // reaches it, it is handed no keyboard, and the user is never asked again.
+        let background = ExtensionDebuggerAPI.backgroundKey + "." + (page.url?.host ?? "")
         tab.web.isHidden = true
+        let first = try await run("return await failure(send('Input.insertText', {text: 'z'}))", in: page)
+        XCTAssertEqual(first, ExtensionDebugger.awaitingAnswer)
+        try await wait("the user's answer") { UserDefaults.vane.object(forKey: background) as? Bool == false }
+        XCTAssertEqual(asked, 1)
         let hidden = try await run(input + """
             return [await failure(attempt()), await failure(send('Input.insertText', {text: 'z'})),
                     await failure(send('Runtime.evaluate', {expression: 'i.value = "driven unseen"'})),
@@ -542,10 +547,12 @@ import XCTest
 
         // Allowed when asked, it drives that hidden page: clicks, keys, script and a picture
         // all land, and the user's keyboard still stays where it is.
-        let background = ExtensionDebuggerAPI.backgroundKey + "." + (page.url?.host ?? "")
         UserDefaults.vane.removeObject(forKey: background)
         allowBackground = true
         tab.web.isHidden = true
+        let asking = try await run("return await failure(send('Input.insertText', {text: 'z'}))", in: page)
+        XCTAssertEqual(asking, ExtensionDebugger.awaitingAnswer)
+        try await wait("the user's answer") { UserDefaults.vane.object(forKey: background) as? Bool == true }
         let value = "return JSON.parse(await evaluate('i.value')).result.value"
         let shot = """
             const {data} = await send('Page.captureScreenshot', {format: 'png'});
@@ -555,8 +562,7 @@ import XCTest
         _ = try await run(input + "await attempt(); return 'sent'", in: page)
         // Keys reach the page in turn, each after the last is handled: wait for them all.
         try await wait("input on the hidden page") { try await self.run(value, in: page) == "xqrqr" }
-        XCTAssertEqual(asked, 2)
-        XCTAssertEqual(UserDefaults.vane.object(forKey: background) as? Bool, true, "An allowance is remembered")
+        XCTAssertEqual(asked, 2, "An allowance is remembered")
         let behind = try await run(input + shot, in: page)
         let scale = Int(window.backingScaleFactor)
         XCTAssertEqual(behind, "\(600 * scale)x\(400 * scale)")

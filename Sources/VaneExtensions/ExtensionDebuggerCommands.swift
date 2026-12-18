@@ -396,9 +396,14 @@ extension ExtensionDebugger {
               !tab.isPrivate || context.hasAccessToPrivateData else {
             throw ExtensionHost.Failure("No tab with given id \(label).")
         }
-        if !ExtensionDebuggerAPI.isShowing(web) {
-            // Refused, or taken back since the last command: off the stage, too.
-            do { try mayReachBackground(context) } catch { ExtensionDebuggerAPI.unstage(web); throw error }
+        let showing = ExtensionDebuggerAPI.isShowing(web)
+        // Refused, or taken back since the last command: off the stage, too. Nothing is
+        // asked yet: only for a page it could drive (below), and never for one in plain
+        // sight without its pill, as a Peek is, which is no background tab.
+        if !showing, !ExtensionDebuggerAPI.reachesBackground(context),
+           Self.answered(context) || (web.window?.isVisible == true && !web.isHiddenOrHasHiddenAncestor) {
+            ExtensionDebuggerAPI.unstage(web)
+            throw ExtensionHost.Failure(Self.offScreen)
         }
         let probe = try await probe(web)
         guard probe.count == 4, let href = probe[0] as? String, let url = URL(string: href),
@@ -408,6 +413,7 @@ extension ExtensionDebugger {
         guard allows(url, shim, context) else {
             throw ExtensionHost.Failure("Cannot access contents of the page. Extension manifest must request permission to access the respective host.")
         }
+        if !showing { try mayReachBackground(context) }
         return Page(tab: tab, web: web, url: url, href: href,
                     scroll: CGPoint(x: (probe[1] as? Double) ?? 0, y: (probe[2] as? Double) ?? 0),
                     began: (probe[3] as? Double) ?? 0)
@@ -572,9 +578,16 @@ extension ExtensionDebugger {
     // such pages can be driven at once, as in Chrome.
 
     /// Controlling background tabs is a permission of its own, asked for the first time an
-    /// extension reaches for a tab off screen and remembered either way. The Extensions
-    /// page shows it and changes it.
+    /// extension reaches for a tab off screen that it could otherwise drive, and remembered
+    /// either way. The Extensions page shows it and changes it.
     static var askBackground: @MainActor (_ name: String?) -> Bool = { name in
+        // The user is often in another app while an agent works: the Dock says so; nothing is
+        // brought forward over what they are doing.
+        NSApp.requestUserAttention(.informationalRequest)
+        return backgroundAlert(name).runModal() == .alertSecondButtonReturn
+    }
+
+    static func backgroundAlert(_ name: String?) -> StyledAlert {
         let alert = StyledAlert()
         alert.symbol = "cursorarrow.rays"
         alert.messageText = "Allow “\(name ?? "An extension")” to control tabs in the background?"
@@ -582,28 +595,39 @@ extension ExtensionDebugger {
             + "several at once. Their rows in the sidebar show it. You can change this in Extensions."
         alert.addButton(withTitle: "Don't Allow")
         alert.addButton(withTitle: "Allow")
-        return alert.runModal() == .alertSecondButtonReturn
+        return alert
     }
     /// Extensions (by host) whose question is on screen: one question at a time each.
     private static var asking = Set<String>()
 
-    /// Throws unless this extension may drive a tab off screen, asking the user if they
-    /// have never answered.
-    private func mayReachBackground(_ context: WKWebExtensionContext) throws {
-        if ExtensionDebuggerAPI.reachesBackground(context) { return }
-        let owner = context.baseURL.host ?? ""
-        let key = ExtensionDebuggerAPI.backgroundKey + "." + owner
-        guard UserDefaults.vane.object(forKey: key) == nil else { throw ExtensionHost.Failure(Self.offScreen) }
-        guard !Self.asking.contains(owner) else { throw ExtensionHost.Failure(Self.awaitingAnswer) }
-        Self.asking.insert(owner)
-        defer { Self.asking.remove(owner) }
-        let allowed = Self.askBackground(context.webExtension.displayName)
-        UserDefaults.vane.set(allowed, forKey: key)
-        guard allowed else { throw ExtensionHost.Failure(Self.offScreen) }
+    private static func key(_ context: WKWebExtensionContext) -> String {
+        ExtensionDebuggerAPI.backgroundKey + "." + (context.baseURL.host ?? "")
     }
 
-    static let awaitingAnswer = "Vane is asking the user whether this extension may control background tabs. "
-        + "Wait for their answer, then try again."
+    /// Whether the user has answered for this extension, either way.
+    static func answered(_ context: WKWebExtensionContext) -> Bool { UserDefaults.vane.object(forKey: key(context)) != nil }
+
+    /// Throws unless this extension may drive a tab off screen. Never answered, it asks the
+    /// user, without waiting: the command fails at once saying so, and the agent tries
+    /// again once they have answered. Nothing is held open meanwhile.
+    private func mayReachBackground(_ context: WKWebExtensionContext) throws {
+        if ExtensionDebuggerAPI.reachesBackground(context) { return }
+        guard !Self.answered(context) else { throw ExtensionHost.Failure(Self.offScreen) }
+        let owner = context.baseURL.host ?? "", key = Self.key(context), name = context.webExtension.displayName
+        if Self.asking.insert(owner).inserted {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let allowed = Self.askBackground(name)
+                    if UserDefaults.vane.object(forKey: key) == nil { UserDefaults.vane.set(allowed, forKey: key) }
+                    Self.asking.remove(owner)
+                }
+            }
+        }
+        throw ExtensionHost.Failure(Self.awaitingAnswer)
+    }
+
+    static let awaitingAnswer = "This tab is not on screen. Vane is asking the user whether this extension may control "
+        + "background tabs. Wait for their answer before trying again."
 
     /// Written for the agent reading it: the reason, and that retrying will not help, so an
     /// extension like Claude stops rather than spending turns on a tab it cannot reach.
