@@ -4772,8 +4772,8 @@ package struct Stash {
         // and then reassigned `current` to the most recently used Today tab, and `current`'s
         // didSet *resumes* whatever it lands on — so one click on a pinned row's × swapped
         // the window's web view, woke a suspended tab and reloaded its page, all on the main
-        // actor before the click returned. Clearing the closed page's selection wakes
-        // nothing.
+        // actor before the click returned. Handing over only to a page that is already open
+        // wakes nothing.
         //
         // `tab.suspended` alone, and not "or it has no url": `resume` hands the web view a
         // load and clears `parkedURL` before `WKWebView.url` has caught up with it, so for
@@ -4795,9 +4795,10 @@ package struct Stash {
             if tab.stays, !asPaneClose, !sendHome(tab),
                !TabStore.all.contains(where: { $0 !== self && $0.onScreenTabs.contains { $0.id == id } }) { tab.suspend() }
         case .unload:
-            // Both parking in place and sending home close the page being shown. Leave
-            // the content column bare without selecting (and waking) another tab.
-            defer { if current == id { current = nil } }
+            // Both parking in place and sending home close the page being shown. Hand over
+            // to the most recent tab whose page is still up: nothing is woken, and the
+            // column is bare only when no other page is open.
+            defer { if current == id { current = openHandover(excluding: id) } }
             // Arc's rule: a pinned row remembers the url it was pinned at, and this press
             // puts it back there. It is the middle step of three — page → home → unpin.
             if sendHome(tab) { return }
@@ -4889,13 +4890,27 @@ package struct Stash {
     /// and nil leaves the column bare.
     var openPinHandover: Tab.ID? {
         TabStore.recentOpenPin(kinds: tabs.map(\.kind), lastActive: tabs.map(\.lastActive),
-                               open: tabs.map { !$0.suspended && !isTabLocked($0.id)
-                                   && ($0.existingWeb != nil || $0.easelSession != nil || $0.vanePage != nil) })
-            .map { tabs[$0].id }
+                               open: tabs.map(hasOpenPage)).map { tabs[$0].id }
+    }
+
+    /// What a window shows once the pinned page it was showing is unloaded: the most
+    /// recently used tab, of any section, whose page is still up. Never wakes one.
+    func openHandover(excluding id: Tab.ID) -> Tab.ID? {
+        TabStore.recentOpen(lastActive: tabs.map(\.lastActive),
+                            open: tabs.map { $0.id != id && hasOpenPage($0) }).map { tabs[$0].id }
+    }
+
+    private func hasOpenPage(_ tab: Tab) -> Bool {
+        !tab.suspended && !isTabLocked(tab.id)
+            && (tab.existingWeb != nil || tab.easelSession != nil || tab.vanePage != nil)
     }
 
     nonisolated static func recentOpenPin(kinds: [TabKind], lastActive: [Date], open: [Bool]) -> Int? {
-        kinds.indices.filter { kinds[$0] == .pinned && open[$0] }.max { lastActive[$0] < lastActive[$1] }
+        recentOpen(lastActive: lastActive, open: kinds.indices.map { kinds[$0] == .pinned && open[$0] })
+    }
+
+    nonisolated static func recentOpen(lastActive: [Date], open: [Bool]) -> Int? {
+        open.indices.filter { open[$0] }.max { lastActive[$0] < lastActive[$1] }
     }
 
     package func cycle(_ delta: Int) {
