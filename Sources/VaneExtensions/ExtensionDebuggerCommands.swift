@@ -400,8 +400,7 @@ extension ExtensionDebugger {
         // Refused, or taken back since the last command: off the stage, too. Nothing is
         // asked yet: only for a page it could drive (below), and never for one in plain
         // sight without its pill, as a Peek is, which is no background tab.
-        if !showing, !ExtensionDebuggerAPI.reachesBackground(context),
-           Self.answered(context) || (web.window?.isVisible == true && !web.isHiddenOrHasHiddenAncestor) {
+        if !showing, Self.inPlainSight(web) || (!ExtensionDebuggerAPI.reachesBackground(context) && Self.answered(context)) {
             ExtensionDebuggerAPI.unstage(web)
             throw ExtensionHost.Failure(Self.offScreen)
         }
@@ -413,7 +412,11 @@ extension ExtensionDebugger {
         guard allows(url, shim, context) else {
             throw ExtensionHost.Failure("Cannot access contents of the page. Extension manifest must request permission to access the respective host.")
         }
-        if !showing { try mayReachBackground(context) }
+        // Asked again: the user may have switched tabs during the probe.
+        if !ExtensionDebuggerAPI.isShowing(web) {
+            guard !Self.inPlainSight(web) else { throw ExtensionHost.Failure(Self.offScreen) }
+            try mayReachBackground(context)
+        }
         return Page(tab: tab, web: web, url: url, href: href,
                     scroll: CGPoint(x: (probe[1] as? Double) ?? 0, y: (probe[2] as? Double) ?? 0),
                     began: (probe[3] as? Double) ?? 0)
@@ -496,7 +499,8 @@ extension ExtensionDebugger {
         }
         // The compile awaited: the user may have switched tabs, or pressed Stop, since the page was checked.
         guard sessions.contains(where: { $0 === session }) else { throw ExtensionHost.Failure("Detached while handling command.") }
-        guard ExtensionDebuggerAPI.isShowing(page.web) || ExtensionDebuggerAPI.reachesBackground(session.context) else {
+        guard ExtensionDebuggerAPI.isShowing(page.web)
+                || (ExtensionDebuggerAPI.reachesBackground(session.context) && !Self.inPlainSight(page.web)) else {
             throw ExtensionHost.Failure(Self.offScreen)
         }
         let outcome: Result<Any, any Error> = try await bounded { finish in
@@ -558,7 +562,8 @@ extension ExtensionDebugger {
         guard after.count == 4, let moved = (after[0] as? String).flatMap(URL.init(string:)),
               ExtensionDebuggerAPI.origin(of: moved) == ExtensionDebuggerAPI.origin(of: page.url),
               after[3] as? Double == page.began,
-              ExtensionDebuggerAPI.isShowing(page.web) || (!showing && ExtensionDebuggerAPI.reachesBackground(context)) else {
+              ExtensionDebuggerAPI.isShowing(page.web)
+                || (!showing && ExtensionDebuggerAPI.reachesBackground(context) && !Self.inPlainSight(page.web)) else {
             throw ExtensionDebuggerAPI.failure(-32000, "Inspected target navigated or closed")
         }
         guard let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil).map(NSBitmapImageRep.init(cgImage:)),
@@ -604,6 +609,11 @@ extension ExtensionDebugger {
         ExtensionDebuggerAPI.backgroundKey + "." + (context.baseURL.host ?? "")
     }
 
+    /// On screen without its pill, as a Peek is: no background tab, and never driven.
+    static func inPlainSight(_ web: WKWebView) -> Bool {
+        !ExtensionDebuggerAPI.isShowing(web) && web.window?.isVisible == true && !web.isHiddenOrHasHiddenAncestor
+    }
+
     /// Whether the user has answered for this extension, either way.
     static func answered(_ context: WKWebExtensionContext) -> Bool { UserDefaults.vane.object(forKey: key(context)) != nil }
 
@@ -640,7 +650,7 @@ extension ExtensionDebugger {
     private func window(of web: WKWebView, _ context: WKWebExtensionContext) throws -> NSWindow {
         if ExtensionDebuggerAPI.isShowing(web), let window = web.window { return window }
         // Taken back since the last command: off the stage, too.
-        guard ExtensionDebuggerAPI.reachesBackground(context) else {
+        guard ExtensionDebuggerAPI.reachesBackground(context), !Self.inPlainSight(web) else {
             ExtensionDebuggerAPI.unstage(web)
             throw ExtensionDebuggerAPI.failure(-32000, Self.offScreen)
         }

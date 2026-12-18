@@ -568,6 +568,16 @@ import XCTest
         XCTAssertEqual(behind, "\(600 * scale)x\(400 * scale)")
         XCTAssertTrue(window.firstResponder === holder, "A background page took the keyboard")
         XCTAssertTrue(tab.web.window === window, "A page hidden in the window stays there")
+        // Allowed or not, a page in plain sight without its pill (a Peek) is never driven.
+        tab.web.isHidden = false
+        mount.showsDebuggerPill = false
+        let peek = try await run("""
+            return [await failure(send('Runtime.evaluate', {expression: 'i.value = "peeked"'})),
+                    await failure(send('Input.insertText', {text: 'p'}))].join('|');
+            """, in: page)
+        XCTAssertEqual(peek, Array(repeating: ExtensionDebugger.offScreen, count: 2).joined(separator: "|"))
+        mount.showsDebuggerPill = true
+        tab.web.isHidden = true
         // Out of every window, as a tab never shown is, it is driven on a stage that is never
         // on screen. Its session's end takes it off; the card takes it back on sight.
         mount.remove(tab.web)
