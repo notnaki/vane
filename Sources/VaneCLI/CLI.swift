@@ -308,9 +308,12 @@ enum CLI {
         guard sent else { throw Failure.unreachable("Vane closed the connection") }
         var reply = Data()
         var chunk = [UInt8](repeating: 0, count: 65_536)
-        while !reply.contains(0x0A) {
+        // Only the new chunk is scanned: rescanning the whole reply made large screenshots quadratic.
+        var done = false
+        while !done {
             let n = read(fd, &chunk, chunk.count)
             guard n > 0 else { throw Failure.unreachable("Vane closed the connection before answering") }
+            done = chunk[0..<n].contains(0x0A)
             reply.append(contentsOf: chunk[0..<n])
         }
         guard let object = try? JSONSerialization.jsonObject(with: reply.prefix { $0 != 0x0A }) as? [String: Any] else {
@@ -325,10 +328,17 @@ enum CLI {
         var address = sockaddr_un()
         let capacity = MemoryLayout.size(ofValue: address.sun_path)
         var name = path
+        var cwd: Int32 = -1
         if path.utf8.count >= capacity {
-            guard chdir((path as NSString).deletingLastPathComponent) == 0 else { return -1 }
+            // Come back afterwards, or a relative `-o FILE` would land in Vane's data folder.
+            cwd = open(".", O_RDONLY)
+            guard cwd >= 0, chdir((path as NSString).deletingLastPathComponent) == 0 else {
+                if cwd >= 0 { close(cwd) }
+                return -1
+            }
             name = (path as NSString).lastPathComponent
         }
+        defer { if cwd >= 0 { _ = fchdir(cwd); close(cwd) } }
         address.sun_family = sa_family_t(AF_UNIX)
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
         withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(name.utf8.prefix(capacity - 1)) + [0]) }

@@ -253,7 +253,9 @@ import VaneTools
           const leaves = new Set([...interactive, 'heading', 'img']);
           const role = el => {
             const explicit = el.getAttribute('role');
-            if (explicit) return explicit.split(' ')[0];
+            // Only a plain word: a page-written role could otherwise forge `[ref=eN]` lines.
+            const token = (explicit || '').trim().split(/\\s+/)[0].toLowerCase();
+            if (/^[a-z]{1,32}$/.test(token)) return token;
             if (el.tagName === 'A') return el.hasAttribute('href') ? 'link' : null;
             if (el.tagName === 'INPUT') { const t = (el.type || 'text').toLowerCase(); return t in types ? types[t] : 'textbox'; }
             if (/^H[1-6]$/.test(el.tagName)) return 'heading';

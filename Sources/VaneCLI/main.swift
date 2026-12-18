@@ -15,7 +15,7 @@ let home = NSHomeDirectory()
 let arguments: CLI.Arguments
 do { arguments = try CLI.parse(Array(CommandLine.arguments.dropFirst())) } catch CLI.Failure.refused(let m) { fail(m, 1) }
 let json = arguments.has("--json")
-let max = arguments.value("--max").flatMap(Int.init) ?? 12_000
+let max = Swift.max(arguments.value("--max").flatMap(Int.init) ?? 12_000, 1)
 let readStdin = { String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) }
 
 switch arguments.positional.first {

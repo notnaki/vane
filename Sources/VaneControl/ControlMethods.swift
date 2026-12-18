@@ -43,7 +43,7 @@ import vane
                  "space": store.currentSpace?.name ?? "", "tabs": store.tabs.count, "private": store.isPrivate]
             }
         },
-        Method(name: "spaces.list", summary: "Spaces of every profile", .nothing) { _ in
+        Method(name: "spaces.list", summary: "Spaces of every profile", .reads) { _ in
             let current = Set(stores().compactMap(\.currentSpaceID))
             return allSpaces().map { ["id": $0.id.uuidString, "name": $0.name, "current": current.contains($0.id)] }
         },
