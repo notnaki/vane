@@ -754,7 +754,7 @@ private struct LibrarySwipe: ViewModifier {
                 settlement = UUID()
                 if sliding, let dragOrigin { store.libraryGesture.paint?.takeOver(at: dragOrigin) }
                 if store.libraryGesture.pageLeadingInset == nil {
-                    store.libraryGesture.pageLeadingInset = store.sidebarShown || store.libraryOpen ? 0 : BrowserPageFrame.gap
+                    store.libraryGesture.pageLeadingInset = store.sidebarShown || store.libraryOpen ? 0 : TabStrip.hiddenGap(store)
                 }
                 if case .close = action, !sliding, store.libraryOpen, store.libraryGesture.paint?.progress == 1,
                    let window = store.window as? VaneWindow {

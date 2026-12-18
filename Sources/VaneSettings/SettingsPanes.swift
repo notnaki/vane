@@ -49,6 +49,8 @@ struct GeneralPane: View {
     @State private var afterCrash = Prefs.afterCrash
     @State private var toastSeconds = Prefs.toastSeconds
     @State private var stackSplits = Prefs.stackSplits
+    @AppStorage(TabStrip.prefKey, store: .vane) private var tabStrip = false
+    @AppStorage(TabStrip.focusKey, store: .vane) private var tabStripFocus = false
 
     var body: some View {
         Pane {
@@ -84,9 +86,20 @@ struct GeneralPane: View {
                 }
             }
 
-            SettingsDisclosure("Windows and Tabs", summary: "Startup, homepage, and Split View",
+            SettingsDisclosure("Windows and Tabs", summary: "Tab layout, startup, homepage, and Split View",
                                icon: "macwindow", tint: .green) {
                 SettingsCard {
+                    SettingsRow("Tabs", icon: "rectangle.topthird.inset.filled", tint: .green) {
+                        Picker("Tabs", selection: Binding(
+                            get: { !tabStrip ? 0 : tabStripFocus ? 2 : 1 },
+                            set: { tabStrip = $0 > 0; tabStripFocus = $0 == 2; rebuild() })) {
+                            Text("Sidebar").tag(0)
+                            Text("Across the top").tag(1)
+                            Text("Top, hidden until hover").tag(2)
+                        }.labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
+                            .help("Across the top: a compact tab bar replaces the sidebar (\(Keybindings.binding(for: .toggleTabStrip).display)). "
+                                  + "Hidden until hover: the bar slides down when the pointer reaches the top edge (\(Keybindings.binding(for: .toggleTabStripFocus).display)).")
+                    }
                     SettingsRow("Show page titles in window titles", icon: "macwindow", tint: .green) {
                         Toggle("Show page titles in window titles", isOn: $pageTitlesInWindows).labelsHidden()
                     }
