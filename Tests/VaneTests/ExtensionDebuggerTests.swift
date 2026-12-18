@@ -343,7 +343,7 @@ import XCTest
             "hI ✓|true|click:true:1,key:true:h:KeyH,key:true:I:KeyI", "hI✓", "x"
         ])
 
-        try await theUsersKeyboardStaysTheirs(page, tab: tab, mount: mount, window: window)
+        try await theUsersKeyboardStaysTheirs(page, tab: tab, mount: mount, window: window, debugger: host.debugger)
         try await keysStayInThePage(page, window: window)
 
         // Between a synthesized press and its release, a drag the page would start is
@@ -476,8 +476,10 @@ import XCTest
     }
 
     /// A synthesized click does not take the keyboard from where the user has it, and a
-    /// page the user cannot see takes no input at all.
-    private func theUsersKeyboardStaysTheirs(_ page: WKWebView, tab: Tab, mount: WebHost, window: NSWindow) async throws {
+    /// page the user cannot see takes no input at all unless the user lets the extension
+    /// into background tabs.
+    private func theUsersKeyboardStaysTheirs(_ page: WKWebView, tab: Tab, mount: WebHost, window: NSWindow,
+                                             debugger: ExtensionDebugger) async throws {
         // The address bar, in effect: a field outside the page, being typed in.
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 22))
         window.contentView?.addSubview(field)
@@ -524,6 +526,54 @@ import XCTest
         XCTAssertTrue(window.firstResponder === holder, "A hidden page took the keyboard")
         let untouched = try await run("return JSON.parse(await evaluate('i.value')).result.value", in: page)
         XCTAssertEqual(untouched, "xqr")
+
+        // Let into background tabs, it drives that hidden page: clicks, keys, script and a
+        // picture all land, and the user's keyboard still stays where it is.
+        let background = ExtensionDebuggerAPI.backgroundKey + "." + (page.url?.host ?? "")
+        UserDefaults.vane.set(true, forKey: background)
+        defer { UserDefaults.vane.removeObject(forKey: background) }
+        tab.web.isHidden = true
+        let value = "return JSON.parse(await evaluate('i.value')).result.value"
+        let shot = """
+            const {data} = await send('Page.captureScreenshot', {format: 'png'});
+            const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + data)).blob());
+            return image.width + 'x' + image.height;
+            """
+        _ = try await run(input + "await attempt(); return 'sent'", in: page)
+        // Keys reach the page in turn, each after the last is handled: wait for them all.
+        try await wait("input on the hidden page") { try await self.run(value, in: page) == "xqrqr" }
+        let behind = try await run(input + shot, in: page)
+        let scale = Int(window.backingScaleFactor)
+        XCTAssertEqual(behind, "\(600 * scale)x\(400 * scale)")
+        XCTAssertTrue(window.firstResponder === holder, "A background page took the keyboard")
+        XCTAssertTrue(tab.web.window === window, "A page hidden in the window stays there")
+        // Out of every window, as a tab never shown is, it is driven on a stage that is never
+        // on screen. Its session's end takes it off; the card takes it back on sight.
+        mount.remove(tab.web)
+        _ = try await run(input + "await attempt(); return 'sent'", in: page)
+        try await wait("input on the staged page") { try await self.run(value, in: page) == "xqrqrqr" }
+        let stage = try XCTUnwrap(tab.web.window)
+        let stagedShot = try await run(input + shot, in: page)
+        XCTAssertNotEqual(stagedShot?.hasPrefix("0x"), true, "A staged page is captured: \(stagedShot ?? "nil")")
+        XCTAssertFalse(stage === window)
+        XCTAssertFalse(stage.isVisible, "The stage is never on screen")
+        debugger.release(try XCTUnwrap(debugger.session(on: tab.id)))
+        XCTAssertNil(tab.web.superview, "The session's end takes the page off the stage")
+        _ = try await run(input + "await send('Input.insertText', {text: 's'}); return 'sent'", in: page)
+        XCTAssertTrue(tab.web.window === stage)
+        try await wait("text inserted on the stage") { try await self.run(value, in: page) == "xqrqrqrs" }
+        mount.show(tab.web)
+        XCTAssertTrue(tab.web.window === window, "The card takes the page back from the stage")
+        // Taken back mid-session: refused, and off the stage.
+        mount.remove(tab.web)
+        _ = try await run(input + "await send('Input.insertText', {text: 't'}); return 'sent'", in: page)
+        XCTAssertTrue(tab.web.window === stage)
+        try await wait("text inserted on the stage again") { try await self.run(value, in: page) == "xqrqrqrst" }
+        UserDefaults.vane.removeObject(forKey: background)
+        let refused = try await run("return await failure(send('Input.insertText', {text: 'u'}))", in: page)
+        XCTAssertEqual(refused, "Vane can only control a tab that is on screen.")
+        XCTAssertNil(tab.web.superview, "Taking the permission back takes the page off the stage")
+        mount.show(tab.web)
         XCTAssertTrue(window.makeFirstResponder(tab.web))
     }
 

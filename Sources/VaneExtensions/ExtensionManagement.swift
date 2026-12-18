@@ -985,10 +985,10 @@ private struct ExtensionTabOptions: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if debugger {
-                    Toggle("Let it run scripts in background tabs", isOn: Binding(
+                    Toggle("Let it control background tabs", isOn: Binding(
                         get: { _ = changed; return ExtensionDebuggerAPI.reachesBackground(context) },
                         set: { UserDefaults.vane.set($0, forKey: ExtensionDebuggerAPI.backgroundKey + "." + owner); changed += 1 }))
-                    Text("It can read and change a tab you are not looking at, with no notice on that tab. Clicks, typing and screenshots still need the tab on screen.")
+                    Text("It can read, click, type in and take pictures of tabs you are not looking at, several at once. Their rows in the sidebar show it.")
                         .font(.caption).foregroundStyle(.secondary)
                     if groups {
                         Toggle("Dissolve its groups when it is done", isOn: Binding(

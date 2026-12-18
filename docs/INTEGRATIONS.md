@@ -382,8 +382,10 @@ The extension's tabs sit next to Elements and Console.
 - **Apple's iCloud Passwords extension** can't run: macOS only starts its helper for
   Apple-approved browsers. See [Password manager](PASSWORD-MANAGER.md) and the
   [investigation](EXTENSION-VALIDATION.md#icloud-passwords-investigation--2026-11-22).
-- **Claude in Chrome** hasn't been tried with a real account. It can't drive background
-  tabs, read console or network events, or answer page dialogs.
+- **Claude in Chrome** hasn't been tried with a real account. It can't read console or
+  network events or answer page dialogs. It drives background tabs, several at once, only
+  after you turn on **Let it control background tabs** on its page in Extensions; a driven
+  tab's sidebar row shows it, and it isn't suspended while driven.
 - **`chrome.debugger`** supports evaluating script, screenshots, mouse, keys and
   navigation; other protocol commands fail. **`chrome.tabGroups`** colours aren't shown,
   groups stay in one window, and `tabs.onUpdated` doesn't report group changes.
