@@ -825,10 +825,10 @@ package final class VaneWindow: NSWindow {
 /// are one group and lighting only the one under the pointer reads as a rollover on a button
 /// rather than as a window waking up. Leaving all three takes them back.
 ///
-/// In a window that has not got the keyboard there is no third state to reach: plain grey
-/// discs, no colour, and a pointer passing over them changes nothing — the same as every
-/// other Mac window in the background, and for the same reason. They are not what you are
-/// aiming at; the window is.
+/// In a window that has not got the keyboard they rest as plain grey discs, no colour, and
+/// the pointer reaching them brings the full lights in just the same — as Arc's and every
+/// other Mac window's do in the background, so a window behind can be closed or minimised
+/// without first clicking it forward.
 ///
 /// ponytail: paint laid *over* AppKit's own buttons, which are faded out under it, rather
 /// than three buttons of our own. The full-colour face is then AppKit's — exactly the lights
@@ -857,9 +857,9 @@ final class TrafficLightRest: NSView {
     /// Paint, never a target: the buttons underneath are the things being clicked.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// True while AppKit's own buttons are the ones to show: the key window, pointer on the
-    /// group. A background window's lights stay ours however near the pointer gets.
-    private var lit: Bool { key && !resting }
+    /// True while AppKit's own buttons are the ones to show: the pointer on the group, in a
+    /// key window or a background one alike.
+    private var lit: Bool { !resting }
 
     /// Sits the overlay on `buttons` — which have just been moved onto the sidebar's row, and
     /// which AppKit hides with the rest of the chrome. Hidden when they are: a window with no
