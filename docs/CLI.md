@@ -37,14 +37,15 @@ vane browse click @e3
 vane browse press Enter
 vane browse wait --text "Welcome"
 vane browse screenshot -o page.png
-vane run "Duplicate Tab"               # any command-bar action; `vane commands` lists them
+vane run "Duplicate Tab"               # an allowed command-bar action; `vane commands` lists them
 ```
 
 `vane` with no arguments prints every command. Page commands act on the front window's
 active tab unless you pass `--tab tN`. Selectors are `@eN` (a ref from the last
 snapshot), CSS, `text=…`, `role=button[name="…"]` or `xpath=…`. A ref stays the same
 across snapshots of an unchanged page and goes stale when the page navigates; a stale ref
-is an error, never a click on something else.
+is an error, never a click on something else. An unknown option is an error; text that
+starts with `-` goes after `--` (`vane browse fill '#q' -- -5`).
 
 Output is plain text by default and the whole reply as JSON with `--json`. Page text is
 stripped of control characters, so a page can't write terminal escapes, and cut at 12 000
@@ -53,17 +54,37 @@ or agent control off.
 
 ## Safety
 
+The switch is off by default because an agent with it on can do in your pages what you
+can: `vane browse eval` runs any script in the page and can read anything the page can,
+including a password you or a password manager typed into a field, and cookies a script can
+see. Turn it on only for agents you trust with your logged-in sites.
+
 - Only processes running as you can connect: the socket is `0600` in a `0700` folder and
-  Vane checks each peer's user id. At most 8 connections, 1 MB per request line, and a
-  connection idle for 60 seconds is closed.
-- While an agent changes something, Vane shows **Agent is controlling Vane · Stop**.
-  Stop closes every connection and refuses new ones until the next launch, or until
-  you turn the switch off and on again. Reads (lists, snapshots, screenshots) don't show it.
-- There is no way to quit Vane, delete browsing data, read or fill saved passwords,
-  change settings or install extensions: those methods don't exist. Command-bar rows that
-  would do any of that (Clear Site Data, Settings, Add to Dock…) aren't offered.
+  Vane checks each peer's user id. At most 8 connections, 4 requests running at once on
+  each, 1 MB per request line (the client refuses a bigger one before sending it; files
+  for `upload` travel as base64, so keep an upload under about 750 KB), and a connection
+  idle for 60 seconds is closed. A reply that can't be written within 5 seconds closes
+  its connection.
+- While an agent uses a page or a tab, Vane shows **Agent is controlling Vane · Stop**
+  (**Agent is reading Vane** for requests that only read). Stop cancels every running
+  request, closes every connection and turns the Settings switch off. A `VANE_DATA_DIR`
+  copy, which has no switch, stays stopped until it is relaunched.
+- The snapshot, `find`, `get` and `text` never read a password field's value. That is no
+  guard against `eval`, which can.
+- There is no method to quit Vane, delete browsing data, read or fill saved passwords
+  from Vane's password manager, change settings or install extensions. A backup restore
+  never turns the switch on.
+- `vane run` takes only these command-bar rows: New Tab, Reopen Closed Tab, Reload, Reload
+  Ignoring Cache, Back, Forward, Find, Zoom In, Zoom Out, Actual Size, Reader Mode,
+  Mute/Unmute Tab, Pause All Media, Pin/Unpin Tab, Favourite/Unfavourite Tab, Add Split,
+  Remove Split, Next Pane, Toggle Sidebar, Show/Hide Toolbar, Next Space, Previous Space,
+  Move Tab to *Space*, Show Library, View Archive, View History, Show Downloads, Duplicate
+  Tab and New Folder (`ControlMethods.runnableCommands`). Nothing that writes the
+  clipboard, opens a private window, closes, clears or archives tabs, turns on developer
+  mode or the Web Inspector, or changes settings. It refuses while a private window is in
+  front.
 - Vane's own pages (Settings, passwords, extensions) and Easels can't be driven. Private
-  windows aren't listed.
+  windows aren't listed, and a command that names no tab never falls back to one.
 - Page scripts run in a private content world, `vane-control`, which the page can't see.
   `vane browse eval --page-world` opts into the page's own world.
 
