@@ -33,6 +33,10 @@ enum Skill {
     - Use `read` for articles, `snapshot -i` to act. Refs come from the last output, whichever
       printed them.
     - `snapshot -i` on a big page lists what is on screen; `--all` lists the rest.
+    - Do a whole task in one `batch` when you can guess the steps. Prefix a step that may not
+      apply with `?` (`'?browse click text=Accept'` for a cookie banner): it is skipped, not fatal.
+      A step's own `--tab github.com` picks its tab, so one batch can read one site and fill another.
+    - `find text "Sign in"` lists only the matching elements with refs: cheaper than a snapshot.
     - A failed step prints the page's snapshot; fix the step from it.
     - `waiting on you: …`: only the user can answer (permission, sign-in); ask them.
 

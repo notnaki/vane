@@ -72,6 +72,15 @@ or a wait timed out, the error names the step (`batch step 2 failed: no_element:
 is followed by `the page now:` and the tab's `snapshot -i`, so the next attempt needs no
 extra look. With `--json` the error object carries `snapshot` (and `step` in a batch).
 
+A step that may not apply starts with `?`. If it fails, the batch prints `skipped: …` and goes
+on. A missing element is still waited for, up to 5 s. A step's own `--tab` picks its tab, so
+one batch can read one site and fill in another:
+
+```sh
+vane batch '?browse click "text=Accept all"' 'browse get attr @e3 href --tab en.wikipedia.org => u' \
+  'browse fill #q "$u" --tab duckduckgo.com' 'browse press Enter --tab duckduckgo.com'
+```
+
 ### What actions print
 
 Every action (`click`, including `--double`, `hover`, `fill`, `type`, `press`,

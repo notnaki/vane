@@ -547,6 +547,8 @@ enum CLI {
           call METHOD [-p k=v]… [--params JSON|-]     methods [NAME]
           batch 'CMD …' 'CMD …'…  (or one command per stdin line): in order, stops at the first failure
                                        'CMD … => name' keeps its output for $name in later steps
+                                       '?CMD …' may fail (a cookie banner that isn't there): skipped, the rest go on
+                                       a step's own --tab picks its tab, so one batch can copy from one site to another
 
         page (vane browse CMD [--tab tN|SITE|TITLE]; the active tab otherwise):
           open URL | back | forward | reload | url | title

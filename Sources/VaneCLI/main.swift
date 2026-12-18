@@ -95,8 +95,12 @@ do {
         // `… => name` keeps a step's printed result for `$name` in later steps.
         var variables: [String: String] = [:], number = 0
         for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            var trimmed = line.trimmingCharacters(in: .whitespaces)
             guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
+            // `?click text=Accept`: a step that may not apply (a cookie banner that isn't
+            // there); its failure is printed and the batch goes on.
+            let optional = trimmed.hasPrefix("?")
+            if optional { trimmed = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces) }
             number += 1
             let parsed: (step: CLI.Arguments, store: String?)
             do { parsed = try CLI.batchLine(trimmed, inheriting: arguments, variables: variables) } catch CLI.Failure.refused(let m) {
@@ -105,7 +109,12 @@ do {
             let (step, store) = parsed
             guard step.positional.first != "batch" else { throw CLI.Failure.refused("batch can't run batch") }
             if !step.has("--json") { say("$ vane " + trimmed) }
-            let output = try execute(step, step: number)
+            let output: (text: String, json: Bool, plain: String)
+            do { output = try execute(step, step: number) } catch CLI.Failure.refused(let m) where optional {
+                // First line only: the page's snapshot rides along on a not-found error.
+                say("skipped: " + (m.split(separator: "\n").first.map(String.init) ?? m), max: limit(step))
+                continue
+            }
             show(output, max: limit(step))
             if let store { variables[store] = output.plain.trimmingCharacters(in: .whitespacesAndNewlines) }
         }
