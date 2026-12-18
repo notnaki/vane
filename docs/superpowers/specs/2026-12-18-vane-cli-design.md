@@ -61,9 +61,10 @@ parity (option D), delivered in two PRs.
   control-character filter. Unknown options are errors; text starting with `-` goes after `--`.
 - *As built:* `upload` files are opened by the client and passed open with the request
   (`sendmsg`, `SCM_RIGHTS`; `params.files[i].fd` names the index), at most 16. Vane copies
-  each with `fcopyfile` into `tmp/VaneControlUploads/<pid>/<uuid>/<name>` and the page gets
+  each, at most its size when passed and only if 1 GB stays free, into `tmp/VaneControlUploads/<pid>/<uuid>/<name>` and the page gets
   the copies, read from disk by WebKit, so there is no size cap and no base64. A tab's copies
-  go once the tab is gone (swept on each request), and a launch removes those of ended
+  go when the tab closes (`ControlHooks.tabClosed` from `Tab.tearDown`, with a sweep on each
+  request as a backstop; a folder swept mid-copy is not made again), and a launch removes those of ended
   processes. `screenshot`/`pdf` come back as base64 that the client writes. The sandboxed
   app never opens an agent-supplied path, and the socket can't be used to make it.
 
@@ -92,9 +93,11 @@ App:
 - `vane call METHOD [-p k=v]… [--params JSON|-]` sends a raw request; `vane methods [NAME]`
   lists the catalog
 
-Page (`vane browse <cmd>`; the active tab unless `--tab`, which takes `tN` or text matched
-against each tab's host, then title, preferring the active tab, then the most recently
-used; `ControlTabMatch`):
+Page (`vane browse <cmd>`; the active tab unless `--tab`, which takes `tN` or a site;
+`ControlTabMatch`. An acting command takes only a host equal to the site or ending in
+`.site`, `www.` aside, and refuses with `ambiguous_tab` when several match. A read also
+takes text in the host, then the title, preferring the active tab, then the most recently
+used, and the reply's `tab` names the one it used):
 - Navigation: `open URL`, `back`, `forward`, `reload`, `url`, `title`, `wait --load|--url
   GLOB|--text T|--selector S|--fn JS [--timeout S]` (load is the default; the timeout is
   capped at 55 s, under the idle timeout)
@@ -104,7 +107,7 @@ used; `ControlTabMatch`):
   `screenshot [--full] [--el SEL] [-o FILE]`, `pdf -o FILE`
 - Actions: `click SEL [--double|--right]`, `hover SEL`, `fill SEL TEXT`, `type SEL TEXT`,
   `press KEY[+mods]`, `select SEL VALUE…`, `check|uncheck SEL`, `scroll [SEL] [--by DX,DY]`,
-  `upload [SEL] FILE…|--cancel`, `dialog accept|dismiss [TEXT]`
+  `upload [--el SEL] FILE…|--cancel`, `dialog accept|dismiss [TEXT]`
 - Script: `eval JS|-` runs in the `vane-control` world; `--page-world` opts into the
   page's own world. It is compiled by WebKit as a function body (as an expression if
   JavaScriptCore's syntax check accepts one, else as statements; it runs once), so no
@@ -133,20 +136,24 @@ tokens, not the milliseconds each command takes.
   changes. `--no-snapshot` skips the wait and the diff. Password values never appear,
   since the snapshot never reads them. The mutation observer is disconnected once the page
   has settled. Stop is checked between the snapshot before an action and the action.
-- Native UI never strands an agent (`AgentControlActivity.drives(tab)`: a request running,
-  or within the pill's hold, for the tab the last request named). A page's file chooser
+- Native UI never strands an agent (`AgentControlActivity.drives(tab)`: an acting request
+  running on that tab, counted per tab in `ControlServer.handle`, or one that ended under
+  2 s ago; Stop clears both). Reads, other tabs and the agent's idle time don't count, so
+  the user's own choosers and pickers open as always. A page's file chooser
   (`Tab.webView(_:runOpenPanelWith:…)`) is held, not shown; the action prints `file chooser
   opened for … (multiple: yes/no)`, and `upload FILE…` or `upload --cancel` answers it.
-  `upload SEL FILE…` clicks the input through script (a user gesture), answers the chooser
+  `upload --el SEL FILE…` clicks the input through script (a user gesture), answers the chooser
   that opens, and only if none does sets files under 5 MB through `DataTransfer`. A chooser
-  still held when the hold ends or at Stop opens as the usual panel. File System Access
+  still held when the pill's 20 s hold ends or at Stop is cancelled, never shown later. File System Access
   pickers are cancelled with a note. `click --right` sets `LinkContextWebView.
-  suppressMenusUntil`, which empties and cancels the native menu; a plain click on a
-  `<select>` focuses it and prints its options. Permission bubbles, sign-in and certificate
-  sheets, device choosers and any other sheet end the settle wait with `waiting on you: …`.
+  suppressMenusUntil` until the click is in, which empties and cancels the native menu; a
+  plain click on a drop-down `<select>` (not `multiple`, `size` ≤ 1) focuses it and prints
+  its options. This tab's permission bubbles, sign-in and certificate sheets and its own
+  upload panel end the settle wait with `waiting on you: …`; other tabs' sheets don't.
   A page's `print()` shows nothing (no `_webView:printFrame:` delegate) and `beforeunload`
-  never asks (no prompt delegate, so WebKit leaves), so neither can hang. Downloads an
-  action started are listed (`download started: NAME` / `downloaded NAME`).
+  never asks (no prompt delegate, so WebKit leaves), so neither can hang. Downloads the
+  tab started are listed (`download started: NAME` / `downloaded NAME`, by the item's
+  `sourceWeb`); one with no source is only `download started: NAME`, another tab's not at all.
 - A command that fails with `no_element`, `stale_ref` or `timeout` answers with the tab's
   trimmed `snapshot -i` in `error.snapshot`; the client prints it under `the page now:`.
 - `fill @e1 T1 @e2 T2…` fills several fields in one call and one `changes:` block (pairs
@@ -158,17 +165,20 @@ tokens, not the milliseconds each command takes.
 - `browse read` prints the main content as Markdown from Reader mode's extraction
   (`ReaderHooks.extract`, the `vane-reader` world): headings, paragraphs, lists, quotes,
   code, tables, links as `[text](short url)` (`--urls`: whole), no images (`ControlMarkdown`).
-  Page text that would read as structure is escaped (leading `#`, `-`, `>`, `+`, `1.`;
-  `|` in cells; `]` in link text; fences longer than any backtick run inside). A page
+  Page text that would read as structure is escaped (leading `#`, `-`, `>`, `+`, `*`, `_`,
+  `=`, `1.`; `|` in cells; `]` in link text; `(` `)` in link urls percent-encoded; headings
+  one line; fences longer than any backtick run inside). A page
   Reader wouldn't offer falls back to `main`/`article`/body text. The extraction is given
   up after 5 s (it has no timeout of its own) and Stop cancels it; a showing dialog or
   question refuses `read` up front. It counts as a read.
 - `batch` runs commands in order over one invocation: lines split like a shell, each
   line's own `--json`/`--max` honoured, and stdin read at most once. `… => name` stores a
   step's printed result, trimmed; `$name`/`${name}` put it in after splitting (outside
-  single quotes), so it stays one argument; an unknown name is an error. A failing step is
+  single quotes), so it stays one argument and is never read as an option; an unknown
+  name is an error. A failing step is
   named (`batch step N failed: …`, `error.step` in `--json`).
-- `vane open URL` reuses a tab already showing the url unless `--new`; `--json` always
+- `vane open URL` reuses a tab already showing the url, in the profile it would open in
+  (never a private window), unless `--new`; `--json` always
   answers `{tab, text[, title, url]}`.
 - Snapshot link urls are percent-encoded where they could forge a ref (spaces, quotes,
   brackets); `javascript:` links print none and `data:` ones `data:…`.
@@ -240,5 +250,6 @@ Ardia features left out because Vane has no counterpart: notes, themes, config e
   article and its fallback, `press Meta+w`
   leaving the tab open, the 9th-connection and 1 MB caps, and Stop. Also: an 8 MB upload
   through a held chooser, `upload --cancel`, `click --right` with no native menu left open,
-  a `<select>` click, `scroll`'s page, a batch with `=> var` and `$var`, `--tab` by host,
+  a `<select>` click, `scroll`'s page, a batch with `=> var` and `$var`, `--tab` by host and an action's
+  `ambiguous_tab`, a tab counting as driven only just after an action,
   `open` reusing a tab, and a failing step printing the page. Its deadline is 110 s.
