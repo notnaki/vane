@@ -672,7 +672,7 @@ private struct BrowserWindowContent: View {
                 .frame(width: 6)
                 .frame(maxHeight: .infinity)
                 .contentShape(.rect)
-                .onHover { if $0 { peekTask?.cancel(); peeking = true } }
+                .onHover { if $0 { peeking = true; endPeek() } }
                 .accessibilityHidden(true)      // ⌘S is the accessible route back
         }
     }
@@ -701,14 +701,13 @@ private struct BrowserWindowContent: View {
             }
             // Above the page during edge reveal and dismissal; below the resize handle.
             .zIndex(1)
-            .onHover { hovering in
-                guard visible, !store.sidebarShown else { return }
-                hovering ? peekTask?.cancel() : endPeek()
-            }
     }
 
     /// Like Arc, leaving the panel doesn't close it: it stays out until the pointer is
     /// `Look.peekReleaseDistance` past its right edge, so overshooting it is harmless.
+    /// Polled from the moment the peek opens, not armed by a hover exit: the sidebar takes
+    /// no hits while it slides in, and a window in front swallows the exit, so a quick
+    /// flick out or a trip to another window left it stuck open.
     /// A held bar (Site Controls open) keeps it out too: leaving the sidebar for its
     /// popover would otherwise slide the anchor away and disable the popover's controls.
     private func endPeek() {
@@ -717,7 +716,9 @@ private struct BrowserWindowContent: View {
             // ponytail: polls the pointer every 30ms, the page's WKWebView swallows hover;
             // an event monitor if this ever shows up in a profile.
             repeat { try? await Task.sleep(for: .milliseconds(30)) }
-            while !Task.isCancelled && (store.barHeld > 0 || !pointerPastPeek)
+            // Event tracking: a menu from the sidebar is open, and the panel stays under it.
+            while !Task.isCancelled && (store.barHeld > 0 || RunLoop.main.currentMode == .eventTracking
+                                        || !pointerPastPeek)
             guard !Task.isCancelled else { return }
             peeking = false
         }
