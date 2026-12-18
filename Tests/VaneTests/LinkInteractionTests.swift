@@ -71,6 +71,27 @@ final class LinkInteractionTests: XCTestCase {
         }
     }
 
+    func testOutboundRedirectLinksFromKeptTabsPeekLikeOtherSites() {
+        let news = URL(string: "https://news.google.com/home?hl=en-US")!
+        let headline = URL(string: "https://news.google.com/read/CBMiWkFVX3lxTE1?hl=en-US")!
+        let section = URL(string: "https://news.google.com/topics/CAAqJggKIiBDQkFTRWdvSUwyMHZNRGx")!
+        for kind in [TabKind.pinned, .favourite] {
+            for target in [LinkInteraction.Target.main, .newWindow] {
+                XCTAssertEqual(LinkInteraction.route(to: headline,
+                    context: .init(kind: kind, source: news, target: target), modifiers: []), .peek)
+            }
+            XCTAssertEqual(LinkInteraction.route(to: section,
+                context: .init(kind: kind, source: news), modifiers: []), .navigate,
+                "Moving around Google News is still using Google News")
+        }
+        XCTAssertEqual(LinkInteraction.route(to: headline,
+            context: .init(kind: .today, source: news, target: .newWindow), modifiers: []),
+            .popup(floating: false))
+        XCTAssertTrue(Peek.leavesSite(URL(string: "https://www.google.com/url?q=https://example.com")!))
+        XCTAssertFalse(Peek.leavesSite(URL(string: "https://www.google.com/search?q=url")!))
+        XCTAssertFalse(Peek.leavesSite(URL(string: "https://example.com/read/thing")!))
+    }
+
     func testTargetsAndFloatingWindowsKeepTheirOwnNavigation() {
         XCTAssertEqual(route([], target: .newWindow), .popup(floating: false))
         XCTAssertEqual(route(.shift, target: .newWindow), .peek)
