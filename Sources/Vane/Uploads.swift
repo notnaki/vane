@@ -93,6 +93,7 @@ import WebKit
     /// Resolve WebKit exactly once, including when AppKit's dismissal callback arrives
     /// after navigation, teardown, process termination, or a window-close notification.
     static func cancel(tabID: UUID) {
+        AgentControlActivity.shared.dropChooser(tabID)
         guard let request = pending.removeValue(forKey: tabID) else { return }
         request.stopObserving()
         if let alert = request.explanation {
@@ -107,7 +108,12 @@ extension Tab {
     package func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping @MainActor ([URL]?) -> Void) {
-        FileUploads.choose(parameters: parameters, tab: self, web: webView,
-                           completion: completionHandler)
+        // While an agent drives this tab, no panel: the agent answers it (`vane browse upload`).
+        let present: @MainActor () -> Void = { [weak self, weak webView] in
+            guard let self, let webView else { completionHandler(nil); return }
+            FileUploads.choose(parameters: parameters, tab: self, web: webView, completion: completionHandler)
+        }
+        if AgentControlActivity.shared.hold(parameters, tabID: id, answer: completionHandler, present: present) { return }
+        present()
     }
 }

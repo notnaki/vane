@@ -1117,7 +1117,7 @@ struct WebCard: View {
                        value: profileManager.saveFailures)
         }
         // An agent driving this window through `vane`: top centre, over the page it acts on.
-        .overlay(alignment: .top) { AgentControlPill(store: store).padding(.top, 10) }
+        .overlay(alignment: .top) { AgentControlPill(owner: ObjectIdentifier(store)).padding(.top, 10) }
         // Drag targets stay above the page controls without determining its size.
         .overlay { SplitDropWell() }
         // The status bar: the hovered link's url, bottom-left, inside the card's clip the
