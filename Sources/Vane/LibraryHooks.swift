@@ -14,6 +14,8 @@ import Foundation
     /// without VaneLibrary.
     package static var suspensionSweep: (_ now: Date) -> Void = { _ in }
     package static var suspensionRelieve: (_ critical: Bool) -> Void = { _ in }
+    /// `SuspensionSweep.refreshAfterSleep`: once, when the Mac wakes from a long sleep.
+    package static var refreshAfterSleep: () -> Void = {}
     package static var suspendIfEligible: @MainActor (_ tab: Tab, _ underPressure: Bool,
         _ draftCheck: @MainActor (Tab) async -> Bool) async -> Void = { _, _, _ in }
 }

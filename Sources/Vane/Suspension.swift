@@ -255,6 +255,59 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
         return f.idle >= limit
     }
 
+    // MARK: Waking from sleep
+
+    /// How long the Mac has to have slept before its favorites and pinned tabs are treated
+    /// as stale. A lid closed over lunch does not count; a night does.
+    package static let longSleep: TimeInterval = 30 * 60
+
+    /// After a long sleep WebKit can leave a page in a state it never recovers from by
+    /// itself: a content process that no longer runs script, or a page whose connections
+    /// died under it, so a reload brings back the header and nothing else, with no spinner
+    /// to say it is stuck. Today tabs never live long enough to show it, because the idle
+    /// sweep parks them after half an hour. Favorites and pinned tabs are exempt from that
+    /// sweep (see `shouldSuspend`), so they were the ones found dead in the morning. After a
+    /// long sleep a background pin is parked like any idle tab and comes back on a fresh
+    /// process when it is clicked. Every other protection still holds.
+    package static func shouldRefreshAfterSleep(_ f: Facts) -> Bool {
+        if f.suspended || !f.loaded { return false }
+        if f.active || f.isPrivate || !f.pinned { return false }
+        if f.kept || f.playing || f.hasInput { return false }
+        return true
+    }
+
+    /// Wall clock on purpose: the uptime clocks stop while the Mac sleeps.
+    package static func sleptLongEnough(from start: Date?, to end: Date) -> Bool {
+        guard let start else { return false }
+        return end.timeIntervalSince(start) >= longSleep
+    }
+
+    private static var fellAsleep: Date?
+    private static var sleepObservers: [NSObjectProtocol] = []
+
+    private static func watchSleep() {
+        guard sleepObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        sleepObservers = [
+            center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { fellAsleep = .now }
+            },
+            center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    let slept = sleptLongEnough(from: fellAsleep, to: .now)
+                    fellAsleep = nil
+                    if slept { LibraryHooks.refreshAfterSleep() }
+                }
+            },
+        ]
+    }
+
+    private static func unwatchSleep() {
+        for observer in sleepObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        sleepObservers = []
+        fellAsleep = nil
+    }
+
     /// Least-recently-active first. Ties broken on id so the order is total and the check
     /// can assert it.
     package static func lru(_ tabs: [(id: UUID, lastActive: Date)]) -> [UUID] {
@@ -291,6 +344,7 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
             timer = nil
             pressure?.cancel()
             pressure = nil
+            unwatchSleep()
             SidebarWarmOwnerBudget.setUnderPressure(false)
         } else { begin() }
     }
@@ -318,6 +372,7 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
         }
         src.resume()
         pressure = src
+        watchSleep()
     }
 
     /// Ownership facts for one synchronous sweep. Shared pages are deduplicated by object,
