@@ -24,8 +24,15 @@ import WebKit
     package var openExternal: ((URL) -> Void)?
     package var focusChanged: (() -> Void)?
 
+    let placement: ExtensionPopupPlacement
+    package var usesActionAnchor: Bool { placement != .standard }
+    private var actionAnchor: CGRect?
+    private weak var actionButton: NSView?
+    private var dismissalMonitor: Any?
+
     package init(web: WKWebView, context: WKWebExtensionContext, action: WKWebExtension.Action? = nil,
          parentStore: TabStore?, parentTab: Tab?, title: String, requestedFrame: CGRect? = nil,
+         anchor: ExtensionHost.PopupAnchor? = nil,
          didClose: @escaping (ExtensionWindowPresentation) -> Void) {
         self.context = context
         self.action = action
@@ -36,9 +43,13 @@ import WebKit
         parentWasPrivate = parentStore?.isPrivate ?? false
         self.didClose = didClose
         let size = Self.popupSize(web.intrinsicContentSize)
-        window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
-                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        let bounds = CGRect(origin: .zero, size: size)
+        placement = action == nil ? .standard : (anchor?.placement ?? .standard)
+        let anchored = placement != .standard
+        window = NSWindow(contentRect: bounds, styleMask: [.titled, .closable, .resizable],
+                          backing: .buffered, defer: false)
         super.init()
+        if anchored { window.animationBehavior = .none }
         window.isReleasedWhenClosed = false
         window.title = title
         window.delegate = self
@@ -61,16 +72,60 @@ import WebKit
             window.setFrame(Self.normalizedFrame(requestedFrame, fallback: window.frame,
                                                   screen: screen), display: false)
         } else {
-            window.center()
             if let parent = parentStore?.window {
-                var frame = window.frame
-                frame.origin = CGPoint(x: parent.frame.midX - frame.width / 2,
-                                       y: parent.frame.midY - frame.height / 2)
-                window.setFrame(Self.contained(frame, in: parent.screen?.visibleFrame), display: false)
+                if anchored {
+                    position(below: anchor, parent: parent)
+                } else {
+                    var frame = window.frame
+                    frame.origin = CGPoint(x: parent.frame.midX - frame.width / 2, y: parent.frame.midY - frame.height / 2)
+                    window.setFrame(Self.contained(frame, in: parent.screen?.visibleFrame), display: false)
+                }
+            } else {
+                window.center()
             }
             content.didLayout = { [weak self] in self?.scheduleActionContentFit() }
         }
-        if action != nil, let parentStore { rebindParent(to: parentStore) }
+        if action != nil, let parentStore {
+            rebindParent(to: parentStore)
+            if anchored && !isClosed { monitorActionDismissal() }
+        }
+    }
+
+    /// Keep extension-created windows and native file/permission sheets independent.
+    private func monitorActionDismissal() {
+        dismissalMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.keyDown, .leftMouseDown, .rightMouseDown]
+        ) { [weak self] event in
+            let consumed = MainActor.assumeIsolated { self?.dismissAction(for: event) == true }
+            return consumed ? nil : event
+        }
+    }
+
+    /// Returns true only when the dismissal also consumes the event.
+    func dismissAction(for event: NSEvent) -> Bool {
+        guard !isClosed, window.attachedSheet == nil, let source = event.window else { return false }
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown:
+            guard source === observedParentWindow else { return false }
+            // Only a second click on the live button should be consumed, not a click
+            // elsewhere in the parent window.
+            let repeatClick: Bool
+            if event.type == .leftMouseDown, let button = actionButton,
+               button.window === source, !button.isHiddenOrHasHiddenAncestor {
+                repeatClick = button.visibleRect.contains(button.convert(event.locationInWindow, from: nil))
+            } else {
+                repeatClick = false
+            }
+            close()
+            return repeatClick
+        case .keyDown:
+            guard source === window, event.keyCode == 53,
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
+            close()
+            return true
+        default:
+            return false
+        }
     }
 
     /// A tab can move while its action stays open. The close observer must follow
@@ -93,6 +148,31 @@ import WebKit
                     self.close()
                 }
             }
+    }
+
+    /// AppKit screen coordinates grow upwards. Keep the top edge stable as
+    /// WebKit learns the popup size, including on screens left of the primary.
+    static func actionFrame(size: CGSize, below anchor: CGRect, visible: CGRect?) -> CGRect {
+        let width = min(size.width, visible?.width ?? size.width)
+        let height = min(size.height, visible?.height ?? size.height)
+        let frame = CGRect(x: anchor.midX - width / 2, y: anchor.minY - 6 - height,
+                           width: width, height: height)
+        return contained(frame, in: visible)
+    }
+
+    private func visibleFrame(at target: CGRect) -> CGRect? {
+        let point = CGPoint(x: target.midX, y: target.midY)
+        return (NSScreen.screens.first { $0.frame.contains(point) } ?? parentStore?.window?.screen)?.visibleFrame
+    }
+
+    func position(below anchor: ExtensionHost.PopupAnchor?, parent: NSWindow) {
+        guard usesActionAnchor, parent === parentStore?.window else { return }
+        // A keyboard action may have no live toolbar button.
+        actionButton = anchor?.button
+        let target = anchor?.rect ?? CGRect(x: parent.frame.maxX - 40, y: parent.frame.maxY - 48, width: 0, height: 0)
+        actionAnchor = target
+        window.setFrame(Self.actionFrame(size: window.frame.size, below: target,
+                                         visible: visibleFrame(at: target)), display: false)
     }
 
     private static func popupSize(_ size: CGSize) -> CGSize {
@@ -172,7 +252,11 @@ import WebKit
         actionFitTarget = size
         var frame = window.frameRect(forContentRect: CGRect(origin: .zero, size: size))
         frame.origin = CGPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
-        frame = Self.contained(frame, in: window.screen?.visibleFrame)
+        if let actionAnchor {
+            frame = Self.actionFrame(size: frame.size, below: actionAnchor, visible: visibleFrame(at: actionAnchor))
+        } else {
+            frame = Self.contained(frame, in: window.screen?.visibleFrame)
+        }
         window.setFrame(frame, display: true, animate: window.isVisible && !Motion.reduced)
     }
 
@@ -184,6 +268,7 @@ import WebKit
     }
 
     package func windowWillClose(_ notification: Notification) { retire(closeNativeWindow: false) }
+    package func windowWillMove(_ notification: Notification) { actionAnchor = nil }
     package func windowWillStartLiveResize(_ notification: Notification) {
         userResized = true
         cancelActionContentFit()
@@ -205,6 +290,8 @@ import WebKit
     private func retire(closeNativeWindow: Bool) {
         guard !isClosed else { return }
         isClosed = true
+        if let dismissalMonitor { NSEvent.removeMonitor(dismissalMonitor) }
+        dismissalMonitor = nil
         cancelActionContentFit()
         if let parentCloseObserver { NotificationCenter.default.removeObserver(parentCloseObserver) }
         parentCloseObserver = nil

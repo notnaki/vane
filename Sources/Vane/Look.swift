@@ -601,8 +601,8 @@ package enum Look {
     static let lightRest = nsInk(lightRestAlpha)
     static let lightRingOpacity = 0.25
     /// In a window that has not got the keyboard: the system's own plain grey, and no
-    /// colour at all. A background window's lights are not a control you are aiming at, so
-    /// they neither wear their colours nor take one from a pointer passing over them.
+    /// colour at rest. The pointer reaching them still brings AppKit's full lights in, as in
+    /// every other background Mac window.
     static let lightInactiveAlpha = 0.16
     static let lightInactive = nsInk(lightInactiveAlpha)
     static let lightInactiveRingOpacity = 0.0

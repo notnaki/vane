@@ -29,6 +29,7 @@ import AVFoundation
                 Button("New Tab") { browser.editing = .newTab }.keyboardShortcut("t")
                 Button("Open Location") { browser.editing = browser.selected == nil ? .newTab : .current }.keyboardShortcut("l")
                 Button("Close Tab") { if let tab = browser.selected { browser.close(tab) } }.keyboardShortcut("w")
+                Button("Reopen Closed Tab") { browser.reopenClosed() }.keyboardShortcut("t", modifiers: [.command, .shift])
             }
             CommandMenu("Page") {
                 Button("Reload") { browser.selected?.webView.reload() }.keyboardShortcut("r")
@@ -67,6 +68,9 @@ import AVFoundation
         }
         browser.syncedHistory = { library.syncHistory ? library.syncedHistory : [] }
         browser.onTabsChanged = { sync.soon() }
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { browser.unloadHidden() }
+        }
         library.ownTabs = {
             browser.tabs.enumerated().compactMap { index, tab in
                 guard ["http", "https"].contains(tab.url.scheme ?? ""), let profile = library.publishingProfile(for: tab.spaceID) else { return nil }

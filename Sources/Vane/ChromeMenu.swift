@@ -258,6 +258,8 @@ private struct ChromeMenuSurface: View {
 
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
     /// Mac style draws the menu in system material and colours; see `SpaceChromeTheme.floating`.
+    @ScreenPref(SidebarToolPreferences.glassKey) private var glassPreference: Bool? = nil
+    private var glassMenus: Bool { glassPreference ?? Look.mac }
     private var surfaceTheme: SpaceChromeTheme { theme.floating }
 
     var body: some View {
@@ -284,10 +286,14 @@ private struct ChromeMenuSurface: View {
     }
 
     private var pointer: some View {
-        ChromeMenuPointer(x: pointerX ?? 0, below: pointerBelow)
-            .fill(Look.mac ? .clear : surfaceTheme.bubble)
+        let shape = ChromeMenuPointer(x: pointerX ?? 0, below: pointerBelow)
+        return shape.fill(Look.mac && glassMenus ? .clear : surfaceTheme.bubble)
             .frame(height: ChromeMenuLayout.pointerHeight)
-            .floatingSurface(ChromeMenuPointer(x: pointerX ?? 0, below: pointerBelow)) { $0 }
+            .floatingSurface(shape, macGlass: glassMenus) { content in
+                content.background {
+                    if Look.mac { shape.fill(Look.barMaterial) }
+                }
+            }
             .accessibilityHidden(true)
     }
 
@@ -325,7 +331,19 @@ private struct ChromeMenuSurface: View {
             }
         }
         .padding(ChromeMenuLayout.inset)
-        .floatingSurface(.rect(cornerRadius: 10)) { $0.background(surfaceTheme.bubble, in: .rect(cornerRadius: 10)) }
+        .floatingSurface(.rect(cornerRadius: 10), macGlass: glassMenus) { content in
+            content.background {
+                if glassMenus {
+                    Color.clear.glassEffect(.regular.tint(surfaceTheme.bubble.opacity(0.12)),
+                                            in: .rect(cornerRadius: 10))
+                } else {
+                    RoundedRectangle(cornerRadius: 10).fill(surfaceTheme.bubble)
+                }
+            }
+            .background {
+                if Look.mac { RoundedRectangle(cornerRadius: 10).fill(Look.barMaterial) }
+            }
+        }
         .clipShape(.rect(cornerRadius: 10))
     }
 

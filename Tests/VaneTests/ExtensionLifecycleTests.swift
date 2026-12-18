@@ -27,7 +27,7 @@ import XCTest
         ownedProfiles.insert(profile)
         folder = Store.directory.appendingPathComponent("lifecycle-extension-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data(#"{"manifest_version":3,"name":"Lifecycle Fixture","version":"1.0","description":"Runtime integration fixture","permissions":["tabs"],"options_ui":{"page":"options.html"},"commands":{"fixture":{"suggested_key":{"mac":"Command+Shift+Y"},"description":"Fixture command"}}}"#.utf8).write(to: folder.appendingPathComponent("manifest.json"))
+        try Data(#"{"manifest_version":3,"name":"Lifecycle Fixture","version":"1.0","description":"Runtime integration fixture","permissions":["tabs"],"action":{"default_popup":"options.html"},"options_ui":{"page":"options.html"},"commands":{"fixture":{"suggested_key":{"mac":"Command+Shift+Y"},"description":"Fixture command"}}}"#.utf8).write(to: folder.appendingPathComponent("manifest.json"))
         try Data("<title>Lifecycle fixture</title>".utf8).write(to: folder.appendingPathComponent("options.html"))
     }
 
@@ -74,6 +74,78 @@ import XCTest
         store.window = window
         stores.append(store); windows.append(window)
         return store
+    }
+
+    private func anchoredPopup() async throws -> (ExtensionWindowPresentation, NSWindow, NSView) {
+        let (_, context, _) = try await fixture()
+        let store = browser()
+        let parent = try XCTUnwrap(store.window)
+        let button = AnchorView(frame: NSRect(x: 25, y: 30, width: 40, height: 28))
+        button.placement = .below
+        parent.contentView?.addSubview(button)
+        let anchor = try XCTUnwrap(ExtensionHost.PopupAnchor(button, owner: parent))
+        let action = try XCTUnwrap(context.action(for: nil))
+        let popup = ExtensionWindowPresentation(web: WKWebView(), context: context, action: action,
+                                                parentStore: store, parentTab: nil, title: "Test", anchor: anchor) { _ in }
+        XCTAssertTrue(popup.usesActionAnchor)
+        return (popup, parent, button)
+    }
+
+    private func click(_ button: NSView, in window: NSWindow) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown,
+            location: button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil),
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+    }
+
+    private func key(_ value: String, code: UInt16, in window: NSWindow,
+                     modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: value, charactersIgnoringModifiers: value, isARepeat: false, keyCode: code))
+    }
+
+    func testAnchoredPopupConsumesRepeatClickAndCloses() async throws {
+        let (popup, parent, button) = try await anchoredPopup()
+        defer { popup.close() }
+        XCTAssertTrue(popup.dismissAction(for: try click(button, in: parent)))
+        XCTAssertTrue(popup.isClosed)
+    }
+
+    func testAnchoredPopupConsumesEscapeAndCloses() async throws {
+        let (popup, parent, _) = try await anchoredPopup()
+        defer { popup.close() }
+        XCTAssertFalse(popup.dismissAction(for: try key("\u{1B}", code: 53, in: parent)))
+        XCTAssertTrue(popup.dismissAction(for: try key("\u{1B}", code: 53, in: popup.window)))
+        XCTAssertTrue(popup.isClosed)
+    }
+
+    func testAnchoredPopupStaysOpenWhileNativeSheetOwnsInput() async throws {
+        let (popup, parent, button) = try await anchoredPopup()
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 120),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        defer { popup.close(); sheet.close() }
+        popup.window.beginSheet(sheet, completionHandler: nil)
+        defer { popup.window.endSheet(sheet) }
+        XCTAssertTrue(popup.window.attachedSheet === sheet)
+        XCTAssertFalse(popup.dismissAction(for: try click(button, in: parent)))
+        XCTAssertFalse(popup.dismissAction(for: try key("\u{1B}", code: 53, in: popup.window)))
+        XCTAssertFalse(popup.isClosed)
+    }
+
+    func testCloseShortcutsCloseAnchoredPopupRatherThanUnderlyingTabOrWindow() async throws {
+        for modifiers: NSEvent.ModifierFlags in [.command, [.command, .shift]] {
+            let (popup, parent, _) = try await anchoredPopup()
+            defer { popup.close() }
+            let store = try XCTUnwrap(popup.parentStore)
+            let tab = store.newBlankTab()
+            XCTAssertTrue(Keybindings.handle(try key(modifiers.contains(.shift) ? "W" : "w",
+                                                     code: 13, in: popup.window, modifiers: modifiers)))
+            XCTAssertTrue(popup.isClosed)
+            XCTAssertTrue(store.window === parent)
+            XCTAssertTrue(store.tabs.contains { $0.id == tab.id })
+        }
     }
 
     func testCommandEventReachesOnlyEnabledOriginatingProfileIncludingTextEntry() async throws {

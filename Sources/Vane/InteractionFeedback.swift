@@ -156,13 +156,14 @@ import SwiftUI
 /// A prompt acknowledgement that keeps the copy button and its focus owner stable.
 struct CopyLinkGlyph: View {
     let copied: Bool
+    var symbol = "link"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
 
     var body: some View {
         ZStack {
-            Image(systemName: "link")
+            Image(systemName: symbol)
                 .foregroundStyle(Look.inkSecondary)
                 .opacity(copied ? 0 : 1)
             Image(systemName: "checkmark")

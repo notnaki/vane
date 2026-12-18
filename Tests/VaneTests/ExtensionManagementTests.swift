@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import WebKit
 import XCTest
 @testable import vane
@@ -73,6 +74,12 @@ import XCTest
         let host = ExtensionHost.host(for: profile)
         _ = try await host.load(folder, installing: true) { _ in true }
         return (host, try XCTUnwrap(host.installed.first))
+    }
+
+    func testPopupDefaultsToStandardPlacementWithoutAnAnchor() {
+        let defaults = EnvironmentValues()
+        XCTAssertEqual(defaults.extensionPlacement, .standard)
+        XCTAssertNil(ExtensionHost.PopupAnchor(NSView(frame: CGRect(x: 0, y: 0, width: 28, height: 28)), owner: nil))
     }
 
     func testBrokenUpdateKeepsAcceptedCodeAndRecoverableConfiguration() async throws {

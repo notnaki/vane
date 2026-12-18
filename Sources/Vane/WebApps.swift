@@ -8,6 +8,8 @@ import WebKit
 ///
 /// One array scan per link from another app or per cross-site link click; never per frame.
 @MainActor package enum WebApps {
+    package static var installPage: (Tab) -> Void = { _ in }
+
     package struct Installed: Equatable {
         package let scope: URL
         package let id: String

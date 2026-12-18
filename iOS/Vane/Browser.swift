@@ -126,9 +126,35 @@ import WebKit
             web.scrollView.observe(\.contentOffset) { [weak self] scroll, _ in MainActor.assumeIsolated { self?.scrolled(scroll) } },
             web.observe(\.isLoading) { [weak self] web, _ in MainActor.assumeIsolated { if !web.isLoading { if let u = web.url, u != self?.url { self?.show(u) }; self?.progress = 0; self?.onLoaded(); self?.sampleEdges(); self?.sampleSoon(after: 1.2) } } },
         ]
-        web.load(URLRequest(url: url))
+        // Back where it was, with its back and forward list: a reopened tab, one put away under
+        // memory pressure, or one from before a relaunch. Otherwise its address, fresh.
+        if let state = restoreState ?? Self.savedState(id) { web.interactionState = state } else { web.load(URLRequest(url: url)) }
+        restoreState = nil
         view = web
         return web
+    }
+
+    /// WebKit's own record of the page and its back and forward list (`interactionState`).
+    @ObservationIgnored var restoreState: Any?
+    var interactionState: Any? { view?.interactionState ?? restoreState }
+    /// Lets the web view go, keeping its picture and history so it comes back as it was when next shown.
+    func unload() {
+        guard let view else { return }
+        restoreState = view.interactionState
+        observations = []
+        view.removeFromSuperview()
+        self.view = nil
+        progress = 0
+        // The page comes back untranslated.
+        translation = nil
+    }
+    nonisolated static let statesFolder = Store.directory.appending(path: "states")
+    nonisolated static func stateFile(_ id: UUID) -> URL { statesFolder.appending(path: id.uuidString) }
+    /// The history kept from before a relaunch, read once.
+    static func savedState(_ id: UUID) -> Any? {
+        guard let data = try? Data(contentsOf: stateFile(id)) else { return nil }
+        try? FileManager.default.removeItem(at: stateFile(id))
+        return data
     }
 
     private func pulled(_ pan: UIPanGestureRecognizer) {
@@ -544,17 +570,53 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     }
     func close(_ tab: Tab) {
         tabs.removeAll { $0.id == tab.id }
+        // Kept for Reopen Closed Tab, with its back and forward list; Incognito's go for good.
+        if !tab.isPrivate {
+            // A tab not shown since relaunch has its list only in its file.
+            closed.append(Closed(saved: tab.saved, state: tab.interactionState ?? Tab.savedState(tab.id)))
+            if closed.count > 20 { closed.removeFirst(closed.count - 20) }
+        }
+        try? FileManager.default.removeItem(at: Tab.stateFile(tab.id))
         forgetPrivateData()
         if selectedID == tab.id { select(spaceTabs.last) }
         save()
     }
     func closeTabs(in space: UUID) {
+        for tab in tabs where tab.spaceID == space { try? FileManager.default.removeItem(at: Tab.stateFile(tab.id)) }
+        closed.removeAll { $0.saved.spaceID == space }
         tabs.removeAll { $0.spaceID == space }
         forgetPrivateData()
         archived.removeAll { $0.spaceID == space }; saveArchive()
         if selected == nil { select(nil) }
         save()
     }
+    /// Tabs closed this session, newest last. Memory only.
+    struct Closed { var saved: Tab.Saved; var state: Any? }
+    private(set) var closed: [Closed] = []
+    /// The last closed tab back, with its back and forward list, in the Space on screen.
+    func reopenClosed(_ id: UUID? = nil) {
+        let found = id.map { id in closed.lastIndex { $0.saved.id == id } } ?? closed.indices.last
+        guard let index = found else { return }
+        let item = closed.remove(at: index)
+        var saved = item.saved
+        saved.spaceID = spaceID == SpaceRow.incognito.id ? beforeIncognito ?? Local.space : spaceID
+        if saved.spaceID != spaceID { switchSpace(saved.spaceID) }
+        saved.active = .now
+        let tab = Tab(saved)
+        tab.restoreState = item.state
+        watch(tab)
+        tabs.append(tab)
+        editing = nil
+        select(tab)
+        save()
+    }
+
+    /// Low on memory: pages out of view let their web views go. Each keeps its picture and
+    /// history, and loads again where it was when next opened.
+    func unloadHidden() {
+        for tab in tabs where tab.id != selectedID { tab.unload() }
+    }
+
     /// Tabs left in a Space that's gone (deleted on another device, or dropped with an Apple
     /// Account change) move to `fallback`, as does the Space on screen, so none are unreachable.
     func adoptTabs(keeping spaces: Set<UUID>, fallback: UUID) {
@@ -602,10 +664,15 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         guard !text.contains(" "), text.contains("."), let url = URL(string: "https://" + text), url.host()?.contains(".") == true else { return nil }
         return url
     }
-    func suggestions(for text: String) -> [Visit] {
+    func suggestions(for text: String, limit: Int = 8) -> [Visit] {
         guard !text.isEmpty else { return [] }
         var seen = Set<URL>()
-        return allHistory.filter { ($0.url.absoluteString.localizedCaseInsensitiveContains(text) || $0.title.localizedCaseInsensitiveContains(text)) && seen.insert($0.url).inserted }.prefix(8).map { $0 }
+        return allHistory.lazy.filter { ($0.url.absoluteString.localizedCaseInsensitiveContains(text) || $0.title.localizedCaseInsensitiveContains(text)) && seen.insert($0.url).inserted }.prefix(limit).map { $0 }
+    }
+    /// Takes one page out of this device's history, every visit to it.
+    func forget(_ visit: Visit) {
+        history.removeAll { $0.url == visit.url }
+        saveHistory()
     }
 
     /// The tab on screen becomes the favourite's or pin's own, so tapping that link returns to it.
@@ -628,6 +695,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         // ponytail: newest 500 kept; plenty for a phone's archive.
         archived = Array(archived.prefix(500))
         tabs.removeAll { tab in idle.contains { $0.id == tab.id } }
+        for tab in idle { try? FileManager.default.removeItem(at: Tab.stateFile(tab.id)) }
         // Both files at once: a kill between them would leave a tab open and archived.
         save(); saveArchive(); flush()
     }
@@ -639,6 +707,9 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
 
     func clearHistory() {
         history = []; saveHistory(); flush(); clearArchive()
+        // Closed tabs and saved back lists are history too.
+        closed = []
+        try? FileManager.default.removeItem(at: Tab.statesFolder)
         WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
     }
 
@@ -715,7 +786,16 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
                 if let history { try? JSONEncoder().encode(history).write(to: historyFile, options: options) }
             }
         }
-        if wait { Self.disk.sync {} }
+        if wait {
+            // Going to the background: each open page's back and forward list, so a relaunch
+            // keeps it (read back, once, when the tab is next shown).
+            let states = self.tabs.filter { !$0.isPrivate }.compactMap { tab in (tab.interactionState as? Data).map { (tab.id, $0) } }
+            Self.disk.async {
+                try? FileManager.default.createDirectory(at: Tab.statesFolder, withIntermediateDirectories: true)
+                for (id, data) in states { try? data.write(to: Tab.stateFile(id), options: options) }
+            }
+            Self.disk.sync {}
+        }
         if syncDirty { syncDirty = false; onTabsChanged() }
     }
     private func saveArchive() {
@@ -734,7 +814,54 @@ enum SearchEngine: String, CaseIterable, Identifiable {
                     "bing": "https://www.bing.com/search", "ecosia": "https://www.ecosia.org/search"][rawValue]!
         var components = URLComponents(string: base)!
         components.queryItems = [URLQueryItem(name: "q", value: query)]
-        return components.url
+        return components.withPlusEncoded
+    }
+
+    /// The engine's own completions, as on the Mac (`SearchSuggestions`): off unless turned on in
+    /// Settings, since they send what you type to the engine. Never asked in Incognito, nor for
+    /// anything that could be an address, a path or a credential.
+    static var suggests: Bool { UserDefaults.standard.bool(forKey: "searchSuggestions") }
+    nonisolated static func mayAsk(_ text: String) -> Bool {
+        let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q.count >= 2, !q.contains("://"), !q.contains("@"), !q.hasPrefix("/"), !q.hasPrefix("~") else { return false }
+        // A single word with a dot (a host, a file name) stays here.
+        return q.contains(" ") || !q.contains(".")
+    }
+    func suggestionURL(for text: String) -> URL? {
+        // UTF-8 both ways for Google: by default it may answer in Latin-1, which doesn't parse as JSON.
+        let base = ["google": "https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8",
+                    "duckduckgo": "https://duckduckgo.com/ac/", "bing": "https://api.bing.com/osjson.aspx",
+                    "ecosia": "https://ac.ecosia.org/autocomplete?type=list"][rawValue]!
+        var components = URLComponents(string: base)!
+        components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: self == .bing ? "query" : "q", value: text)]
+        return components.withPlusEncoded
+    }
+    /// DuckDuckGo answers `[{"phrase": …}]`; the rest OpenSearch's `[query, [phrases], …]`.
+    /// Anything else is no completions, never an error.
+    nonisolated static func parseSuggestions(_ data: Data) -> [String] {
+        let json = try? JSONSerialization.jsonObject(with: data)
+        let phrases = (json as? [[String: Any]])?.compactMap { $0["phrase"] as? String }
+            ?? ((json as? [Any])?.dropFirst().first as? [String]) ?? []
+        return Array(phrases.filter { !$0.isEmpty }.prefix(5))
+    }
+    /// No cookies either way and no cache, so completions aren't tied to a signed-in session.
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 2; c.httpCookieStorage = nil; c.httpShouldSetCookies = false; c.urlCache = nil
+        return URLSession(configuration: c)
+    }()
+    func suggestions(for text: String) async -> [String] {
+        guard let url = suggestionURL(for: text), let (data, _) = try? await Self.session.data(from: url) else { return [] }
+        return Self.parseSuggestions(data)
+    }
+}
+
+extension URLComponents {
+    /// URLComponents leaves "+" bare in a query, which engines read as a space: "c++" searched for "c".
+    var withPlusEncoded: URL? {
+        var copy = self
+        copy.percentEncodedQuery = percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return copy.url
     }
 }
 

@@ -111,10 +111,42 @@ import WebKit
     }
 
     package nonisolated static let backgroundKey = "debuggerBackgroundTabs"
-    /// Whether the user lets this extension script tabs that are not on screen, from its
+    /// Whether the user lets this extension drive tabs that are not on screen, from its
     /// page in Extensions. Off unless they turn it on.
     package static func reachesBackground(_ context: WKWebExtensionContext) -> Bool {
         UserDefaults.vane.bool(forKey: backgroundKey + "." + (context.baseURL.host ?? ""))
+    }
+
+    /// Where a page driven in the background lives when no window holds it: a window that
+    /// is never ordered in. A view needs a window to take events and be captured; this one
+    /// is never seen, never key and in no accessibility tree. The page card takes the page
+    /// back the moment the user shows its tab (a view has one superview), and the session's
+    /// end lets it go. The sidebar row's glyph is the page's notice meanwhile.
+    // ponytail: one window for every such page. Events are handed to each web view
+    // directly, so pages never compete for hit-testing or first responder.
+    private static let stage: NSWindow = {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSView(frame: window.contentRect(forFrameRect: window.frame))
+        return window
+    }()
+
+    /// The window `web` takes background events in: the one it is in, else the stage. None
+    /// while some host holds it out of a window (a rebuild, a Space switch): that host
+    /// will show it again, and must find it where it left it.
+    package static func stage(_ web: WKWebView) -> NSWindow? {
+        if let window = web.window { return window }
+        guard web.superview == nil else { return nil }
+        // A page never shown has no size; this is the stage's, a common laptop viewport.
+        if web.frame.isEmpty { web.frame = stage.contentView?.bounds ?? .zero }
+        stage.contentView?.addSubview(web)
+        return stage
+    }
+
+    /// Takes `web` off the stage, if it is there.
+    package static func unstage(_ web: WKWebView?) {
+        if let web, web.superview === stage.contentView { web.removeFromSuperview() }
     }
 
     /// Whether `web` is the page the user is looking at, under the pill that names its
@@ -174,7 +206,15 @@ extension NSApplication {
         }
     }
 
-    @Published package var sessions: [Session] = []
+    @Published package var sessions: [Session] = [] {
+        didSet {
+            Self.driven.subtract(oldValue.map(\.tabID))
+            Self.driven.formUnion(sessions.map(\.tabID))
+        }
+    }
+    /// Every profile's driven tabs. A tab an extension is driving is in use, on screen or
+    /// not, and is never suspended under it.
+    package private(set) static var driven = Set<Tab.ID>()
     /// When each tab was last driven, and by which extension (its host): how
     /// `ExtensionTabGroups.dissolveIdle` tells a finished session's group.
     package var used: [Tab.ID: (owner: String, at: Date)] = [:]
@@ -239,8 +279,10 @@ extension NSApplication {
     }
 
     /// The page gets its own drags back, had a press not been released; see `ExtensionDebuggerAPI.dragGuard`.
+    /// A page driven in the background leaves the stage.
     package func release(_ session: Session) {
         session.tab?.existingWeb?.evaluateJavaScript(ExtensionDebuggerAPI.armDragGuard(false), in: nil, in: .defaultClient)
+        ExtensionDebuggerAPI.unstage(session.tab?.existingWeb)
     }
 
     /// The banner's Stop: the user takes the tab back.

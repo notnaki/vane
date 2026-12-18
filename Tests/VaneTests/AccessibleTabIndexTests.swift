@@ -27,10 +27,13 @@ import XCTest
             .init(row: .tab(tabs[1].id.uuidString))])
         XCTAssertEqual(store.accessibleTabs.map(\.id), [tabs[1].id, tabs[2].id])
         XCTAssertEqual(store.accessibleTabs.map(\.id), [tabs[1].id, tabs[2].id])
+        XCTAssertEqual(SpaceTabCount(store: store).label, "2 Tabs")
         store.folderAuthentication.unlock(folder.id, profile: store.profileID, reason: "Fixture") { _ in }
         XCTAssertEqual(store.accessibleTabs.map(\.id), tabs.map(\.id))
+        XCTAssertEqual(SpaceTabCount(store: store).label, "3 Tabs")
         store.folderAuthentication.lockAll()
         XCTAssertEqual(store.accessibleTabs.map(\.id), [tabs[1].id, tabs[2].id])
+        XCTAssertEqual(SpaceTabCount(store: store).label, "2 Tabs")
         store.pins.entries[1].parent = nil
         store.pins.entries[2].parent = folder.id
         XCTAssertEqual(store.accessibleTabs.map(\.id), [tabs[0].id, tabs[2].id])

@@ -84,7 +84,7 @@ extension TabStore {
         }
         var shape = todayShape
         let rowIDs = Set(ids.map(\.uuidString))
-        shape.entries.removeAll { rowIDs.contains($0.id) }
+        shape.removeTabs(rowIDs.contains)
         shape.removeEmptyFolders()
         var keptSelection = selection
         keptSelection.keep(remaining.map(\.id))
@@ -107,7 +107,7 @@ extension Stash {
         let rows = Set(ids.map(\.uuidString))
         tabs = remaining
         pins.entries.removeAll { rows.contains($0.id) }
-        todayShape.entries.removeAll { rows.contains($0.id) }
+        todayShape.removeTabs(rows.contains)
         todayShape.removeEmptyFolders()
         splits = splits.compactMap { split in
             var reduced: Split? = split

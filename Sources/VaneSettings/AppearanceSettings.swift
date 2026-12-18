@@ -7,6 +7,11 @@ import VaneSettingsKit
 struct AppearancePane: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var selection: SettingsSelection
+    @AppStorage(SidebarToolPreferences.arrowsKey, store: .vane) private var arrows = false
+    @AppStorage(SidebarToolPreferences.glassKey, store: .vane) private var glass: Bool?
+    @AppStorage(MainToolbar.enhancementsKey, store: .vane) private var toolbarEnhancements = false
+    @AppStorage(MainToolbar.inlineAddressKey, store: .vane) private var inlineAddress = false
+    @AppStorage(PaletteMode.frequentlyVisitedKey, store: .vane) private var frequentlyVisited = false
     private let themes = BrowserThemes.shared
     @AppStorage(Look.interfaceStyleKey, store: .vane) private var interfaceStyle = "default"
     @AppStorage(SpaceFooterPreferences.showIconsKey, store: .vane) private var showSpaceIcons = true
@@ -45,6 +50,13 @@ struct AppearancePane: View {
                         .onChange(of: interfaceStyle) { Look.interfaceStyle.update(interfaceStyle) }
                         .help("Streamlined uses smaller sidebar text and tighter spacing in the sidebar and command bar. Mac adds Liquid Glass buttons, Finder's folder icon, system colours, and a roomier top row.")
                 }
+                SettingsRow("Glass menus and command bar", icon: "square.on.square", tint: .cyan) {
+                    Toggle("Glass menus", isOn: Binding(
+                        get: { glass ?? (interfaceStyle == "mac") },
+                        set: { glass = $0 }
+                    )).labelsHidden()
+                }
+                SettingsRow("Icon-only command bar actions", icon: "arrow.right.square", tint: .gray) { Toggle("Icon-only actions", isOn: $arrows).labelsHidden() }
                 SettingsRow("Window Border", icon: "rectangle.inset.filled", tint: .blue) {
                     WindowBorderSettings(scheme: palette, themes: themes)
                 }
@@ -63,6 +75,7 @@ struct AppearancePane: View {
                 .help("Go back to System mode, the default colors and the default window border. Saved Space themes stay intact.")
             }
             SettingsSection("Sidebar") {
+                SidebarToolsSettings()
                 SettingsCard {
                     SettingsRow("Space icons in the footer", icon: "square.grid.2x2.fill", tint: .purple) {
                         Toggle("Show Space icons in the footer", isOn: $showSpaceIcons).labelsHidden()
@@ -85,6 +98,25 @@ struct AppearancePane: View {
                     }
                 }
             }
+            SettingsSection("Toolbar") {
+                SettingsCard {
+                    SettingsRow("Toolbar enhancements", icon: "macwindow", tint: .blue) {
+                        Toggle("Toolbar enhancements", isOn: $toolbarEnhancements).labelsHidden()
+                            .help("Add the Space switcher, pinned extensions, and page actions when View → Show Toolbar is on.")
+                    }
+                    SettingsRow("Edit address in the toolbar", icon: "pencil", tint: .blue) {
+                        Toggle("Edit address in the toolbar", isOn: $inlineAddress).labelsHidden()
+                            .help("Edit in place when View → Show Toolbar is on, even with enhancements off.")
+                    }
+                    SettingsRow("Show Frequently Visited", icon: "clock", tint: .blue) {
+                        Toggle("Show Frequently Visited", isOn: $frequentlyVisited).labelsHidden()
+                            .help("Show Favorites and Frequently Visited before typing in the address editor, wherever it opens.")
+                            .onChange(of: frequentlyVisited) { _, enabled in
+                                if !enabled { Task { await Store.discardFrequentSiteRankings() } }
+                            }
+                    }
+                }
+            }
             SettingsSection("Command Bar") { CommandBarSettings() }
             SettingsSection("Motion") {
                 SettingsCard(divided: false) {
@@ -98,6 +130,18 @@ struct AppearancePane: View {
             }
         }
         .padding(.top, Look.inset * 2)
+    }
+}
+
+private struct SidebarToolsSettings: View {
+    @AppStorage(SidebarToolPreferences.countKey, store: .vane) private var counts = false
+    @AppStorage(SidebarToolPreferences.sleepingKey, store: .vane) private var sleeping = false
+
+    var body: some View {
+        SettingsCard {
+            SettingsRow("Show tab count next to Space name", icon: "number", tint: .purple) { Toggle("Show tab count", isOn: $counts).labelsHidden() }
+            SettingsRow("Show moon on sleeping tabs", icon: "moon.fill", tint: .indigo) { Toggle("Show moon", isOn: $sleeping).labelsHidden() }
+        }
     }
 }
 

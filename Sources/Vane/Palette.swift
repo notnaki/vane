@@ -337,10 +337,15 @@ package enum Palette {
 /// the "search tabs" gesture Arc and Safari both have. A separate overlay for that would be
 /// the same hundred lines with one line deleted.
 package enum PaletteMode {
+    package static let frequentlyVisitedKey = "addressShowsFrequentlyVisited"
     case all, tabs, address, newTab
 
+    func offersFrequentlyVisited(optedIn: Bool, isPrivate: Bool, isLittle: Bool) -> Bool {
+        optedIn && !isPrivate && !isLittle && (self == .address || self == .newTab)
+    }
+
     @MainActor func usesSidebarAddress(in store: TabStore) -> Bool {
-        self == .address && store.sidebarShown && !store.libraryOpen && !store.isLittle
+        self == .address && !MainToolbar.inlineAddress && store.sidebarShown && !store.libraryOpen && !store.isLittle
     }
 
     /// What VoiceOver calls the bar. Never drawn — the prompt below is what is drawn.
@@ -436,6 +441,12 @@ package struct PaletteRow: Identifiable {
     var matchURL: String = ""
     var subtitle: String = ""
     var trailing: String = ""
+
+    /// Common actions use just the arrow visually, retaining the verb for VoiceOver.
+    var usesArrowOnly: Bool {
+        trailing == "Open" || trailing == "Switch to Tab" || trailing == "Switch to Space"
+    }
+
     /// Draw `icon` inside a filled square rather than bare. Arc marks the one row in the bar
     /// that is not a place — Report a Problem — this way: a chip where a favicon would be,
     /// so it reads as a button in a list of pages.
@@ -786,6 +797,7 @@ private enum CommandInk {
 /// A result slot owns its pointer state. Hovering must not invalidate the field,
 /// tab snapshots, or neighboring results while the user scrolls through search.
 @MainActor package struct PaletteResultRow: View {
+    @ScreenPref(SidebarToolPreferences.arrowsKey) private var iconsOnly = false
     let row: PaletteRow
     let index: Int
     let rowCount: Int
@@ -818,6 +830,7 @@ private enum CommandInk {
     package var body: some View {
         let on = selected
         let lit = hovering
+        let arrowOnly = iconsOnly && row.usesArrowOnly
         // Mac style: white on the system accent, as a selected menu item's is. A brand's or
         // a bang's own colour still picks the ink that reads on it.
         let selectedInk = !on ? Color.primary
@@ -888,25 +901,25 @@ private enum CommandInk {
                 .accessibilityLabel("Remove from history")
                 .accessibilityHidden(!(lit || on))
             }
-            // The verb and its chip travel together, on every row that has one; the
-            // selected row's are the bright pair, because that is the one Return presses.
             if !row.shortcut.isEmpty {
                 Text(row.shortcut).font(Look.rowText)
                     .foregroundStyle(on ? selectedInk : secondary)
                     .lineLimit(1).layoutPriority(1)
             }
             if !row.trailing.isEmpty {
-                Text(row.trailing).font(Look.rowText)
-                    .foregroundStyle(on ? selectedInk : secondary)
-                    .lineLimit(1).layoutPriority(1)
-                // Arc's selected chip turns solid white, its arrow in the row's brand or Space
-                // colour. Mac style's rows are a menu's: the verb alone, no chip.
-                if !Look.mac {
+                if !arrowOnly {
+                    Text(row.trailing).font(Look.rowText)
+                        .foregroundStyle(on ? selectedInk : secondary)
+                        .lineLimit(1).layoutPriority(1)
+                }
+                // Mac uses verbs by default, or an unboxed arrow when explicitly opted in.
+                if !Look.mac || arrowOnly {
                     Image(systemName: "arrow.right")
                         .font(Look.chipGlyph)
-                        .foregroundStyle(on ? selectionColor : secondary)
+                        .foregroundStyle(Look.mac ? secondary : (on ? selectionColor : secondary))
                         .frame(width: Look.chip, height: Look.chip)
-                        .background(on ? Look.barSelectedText : CommandInk.hovered, in: .rect(cornerRadius: Look.chipRadius))
+                        .background(Look.mac ? Color.clear : (on ? Look.barSelectedText : CommandInk.hovered),
+                                    in: .rect(cornerRadius: Look.chipRadius))
                 }
             }
         }
@@ -925,6 +938,7 @@ private enum CommandInk {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.title)
         .accessibilityValue("\(row.kind), \(row.detail), \(index + 1) of \(rowCount)")
+        .accessibilityHint(Text(verbatim: arrowOnly ? row.trailing : ""))
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { activate() }
     }
@@ -953,16 +967,28 @@ struct PaletteSizing {
     var chromeHeight = Look.barFieldHeight
     var topFraction = Look.barTop
     var anchorTop: CGFloat?
+    var toolbar: CGRect?
 
-    var width: CGFloat { min(preferredWidth, max(0, window.width - Look.inset * 2)) }
+    // Even a narrow split needs enough room for the editor and its scope controls.
+    var width: CGFloat {
+        let requested = toolbar.map { max(320, $0.width) } ?? preferredWidth
+        return min(requested, max(0, window.width - 2 * Look.inset))
+    }
+    var fieldLeft: CGFloat {
+        guard let toolbar else { return Look.inset }
+        return max(Look.inset, min(toolbar.midX - width / 2, window.width - width - Look.inset))
+    }
+
     var listPadding: CGFloat { Look.barInset * 2 - Look.barRowGap }
     var rowCap: Int {
-        Palette.fittingRows(Look.clampedVisibleRows(visibleRows), windowHeight: window.height,
+        Palette.fittingRows(Look.clampedVisibleRows(visibleRows),
+                            windowHeight: window.height - max(0, (toolbar?.minY ?? 0) - Look.inset),
                             chrome: chromeHeight + 1 + listPadding)
     }
     var listHeight: CGFloat { Palette.rowsHeight(min(rowCount, rowCap)) + listPadding }
     var height: CGFloat { chromeHeight + (rowCount == 0 ? 0 : 1 + listHeight) }
     var top: CGFloat {
+        if let toolbar { return max(0, toolbar.minY) }
         if let anchorTop {
             return max(Look.inset, min(anchorTop, window.height - height - Look.inset))
         }
@@ -1055,6 +1081,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
     private var chromeTheme: SpaceChromeTheme { spaceTheme.floating }
     @Environment(\.colorScheme) private var scheme
 
+    @ScreenPref(SidebarToolPreferences.glassKey) private var glassPreference: Bool? = nil
+    private var glassMenus: Bool { glassPreference ?? Look.mac }
     private var commandFill: Color {
         // Mac style: the system material shows through, as Safari's suggestions do.
         if Look.mac { return MacSurface.fill }
@@ -1137,7 +1165,24 @@ private struct PaletteSuggestionWatch: View, Equatable {
     private var sidebarAddress: Bool {
         mode.usesSidebarAddress(in: store)
     }
-    private var fieldHeight: CGFloat { sidebarAddress ? Look.barRowHeight : Look.barFieldHeight }
+    private var toolbarAddress: Bool {
+        mode == .address && MainToolbar.inlineAddress && !store.isLittle && !store.libraryOpen
+    }
+    private var fieldHeight: CGFloat {
+        if toolbarAddress { return MainToolbar.height }
+        return sidebarAddress ? Look.barRowHeight : Look.barFieldHeight
+    }
+
+    @State private var gridHeight: CGFloat = 150
+    @State private var visitsRevision = 0
+    @State private var frequentSites: [Suggestion] = []
+    @ScreenPref(PaletteMode.frequentlyVisitedKey) private var frequentlyVisited = false
+    private var offersFrequentlyVisited: Bool {
+        mode.offersFrequentlyVisited(optedIn: frequentlyVisited, isPrivate: store.isPrivate, isLittle: store.isLittle)
+    }
+    private var showingSites: Bool {
+        offersFrequentlyVisited && typed.isEmpty && !actionsOnly && keyword == nil && activeBang == nil
+    }
 
     /// Nil under Reduce Motion, Battery Saver or the Search Settings switch, which SwiftUI
     /// reads as "just change".
@@ -1169,16 +1214,19 @@ private struct PaletteSuggestionWatch: View, Equatable {
 
     var body: some View {
         GeometryReader { geo in
+            let field = store.toolbarAddress.frame
+            let inline = toolbarAddress && !field.isEmpty
             let sizing = PaletteSizing(window: geo.size,
                 preferredWidth: sidebarAddress ? Look.sidebarSearchWidth : Look.barWidth,
                 visibleRows: visibleRows, rowCount: rows.count, chromeHeight: chromeHeight,
-                topFraction: barTop, anchorTop: sidebarAddress ? sidebarLayout.addressTop : nil)
-            ZStack(alignment: sidebarAddress ? .topLeading : .top) {
+                topFraction: barTop, anchorTop: sidebarAddress ? sidebarLayout.addressTop : nil,
+                toolbar: inline ? field.insetBy(dx: 0, dy: (field.height - fieldHeight) / 2) : nil)
+            ZStack(alignment: sidebarAddress || inline ? .topLeading : .top) {
                 // Click-off to dismiss. Decoration only — Esc is the accessible route out,
                 // and VoiceOver should never land on a full-screen unlabelled rectangle.
                 Color.clear
                     .background {
-                        PaletteScrimSurface(opacity: sidebarAddress ? 0 : Look.scrimOpacity, appear: appear)
+                        PaletteScrimSurface(opacity: sidebarAddress || inline ? 0 : Look.scrimOpacity, appear: appear)
                             .allowsHitTesting(false)
                             .geometryGroup()
                             .opacity(shown ? 1 : 0)
@@ -1193,15 +1241,15 @@ private struct PaletteSuggestionWatch: View, Equatable {
                     }
                     .accessibilityHidden(true)
 
-                bar(listHeight: sizing.listHeight)
+                bar(listHeight: showingSites
+                    ? min(gridHeight, max(0, geo.size.height - sizing.top - fieldHeight - Look.inset - 1))
+                    : sizing.listHeight)
                     .frame(width: sizing.width)
                     .background(LayerSlideMarker { appear.bar = $0 })
                     .geometryGroup()
                     .scaleEffect(shown ? 1 : Look.appearScale)
                     .opacity(shown ? 1 : 0)
-                    // Editing the current address opens over the sidebar pill. Other
-                    // search modes sit at the position chosen in Search Settings.
-                    .padding(.leading, sidebarAddress ? Look.inset : 0)
+                    .padding(.leading, sidebarAddress || inline ? sizing.fieldLeft : 0)
                     .padding(.top, sizing.top)
                     .transaction(value: rows.count) {
                         // Native Space handoff keeps covered sidebar rows immediate.
@@ -1230,6 +1278,20 @@ private struct PaletteSuggestionWatch: View, Equatable {
             heldSuggestions = []
             layout = Feel03PaletteLayout()
             tabs.watch([Tab]())
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Store.visitsRemoved)) { note in
+            guard offersFrequentlyVisited, note.object as? Store === store.history else { return }
+            visitsRevision += 1
+            frequentSites = []
+            if showingSites { refresh(reset: false) }
+        }
+        .task(id: offersFrequentlyVisited ? visitsRevision : nil) {
+            guard offersFrequentlyVisited else { return }
+            let revision = visitsRevision
+            let sites = await store.history.frequentSites(limit: 24)
+            guard !Task.isCancelled, acceptingInput, offersFrequentlyVisited, revision == visitsRevision else { return }
+            frequentSites = sites
+            if showingSites { refresh(reset: false) }
         }
         .onExitCommand { close() }
         .onReceive(store.palettePublisher) { presented in
@@ -1288,6 +1350,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
         }
         // Search Tabs can replace the mode of an already-open bar. SwiftUI keeps
         // its state in that case, so rows/scopes must refresh without another onAppear.
+        .onChange(of: offersFrequentlyVisited) { _, offers in
+            if !offers { frequentSites = [] }
+            refresh()
+        }
         .onChange(of: mode) {
             // Held rows answered another scope; they must not stand in for this one.
             heldSuggestions = []
@@ -1363,7 +1429,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Look.barRowInset) {
                 Group {
-                    if sidebarAddress, !actionsOnly, activeBang == nil, let icon = store.active?.favicon {
+                    if sidebarAddress || toolbarAddress, !actionsOnly, activeBang == nil, let icon = store.active?.favicon {
                         SiteIcon(icon: icon, size: Look.rowIcon, rounded: store.active?.currentURL?.isFileURL != true)
                     } else {
                         Image(systemName: actionsOnly ? "command" : "magnifyingglass")
@@ -1414,7 +1480,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                                      + "Backspace in an empty site search removes its chip, "
                                      + "Option-Command-Delete forgets a history result, "
                                      + "Escape closes.",
-                                 font: sidebarAddress ? Look.Typography.addressInput.native
+                                 font: sidebarAddress || toolbarAddress ? Look.Typography.addressInput.native
                                      : Look.Typography.input.native,
                                  focusRequest: fieldFocusRequest,
                                  canFocus: { acceptingInput }, completion: completion?.text,
@@ -1483,16 +1549,20 @@ private struct PaletteSuggestionWatch: View, Equatable {
 
             if !rows.isEmpty {
                 Hairline().padding(.horizontal, Look.barInset)
-                list(height: listHeight)
+                if showingSites {
+                    siteGrid(maxHeight: listHeight)
+                } else {
+                    list(height: listHeight)
+                }
             }
         }
         // Arc's bar is one flat surface, not glass: a blur of whatever is behind it,
         // tinted to match the window, and a single hairline. No specular edge, no
         // refraction — the shadow is what lifts it off the page.
-        .floatingSurface(.rect(cornerRadius: Look.barRadius)) {
+        .floatingSurface(.rect(cornerRadius: Look.barRadius), macGlass: glassMenus) {
             $0.background {
                 RoundedRectangle(cornerRadius: Look.barRadius)
-                    .fill(commandFill)
+                    .fill(glassMenus ? Color.clear : commandFill)
                     .transaction(value: commandFill) {
                         // Search sits above the native handoff, so its colour must not
                         // inherit that covered content's animation suppression.
@@ -1500,14 +1570,69 @@ private struct PaletteSuggestionWatch: View, Equatable {
                         $0.animation = motion(Look.spaceSlide)
                     }
             }
-            .background(Look.barMaterial, in: .rect(cornerRadius: Look.barRadius))
-            .hairline(radius: Look.barRadius, Color.primary.opacity(0.18))
+            .background {
+                if glassMenus {
+                    Color.clear.glassEffect(.regular.tint(commandFill.opacity(0.12)),
+                                            in: .rect(cornerRadius: Look.barRadius))
+                } else {
+                    RoundedRectangle(cornerRadius: Look.barRadius).fill(Look.barMaterial)
+                }
+            }
+            .hairline(radius: Look.barRadius, Look.mac ? BarInk.stroke : Color.primary.opacity(0.18))
         }
         .shadow(color: BarInk.shadow, radius: Look.barShadowRadius, y: Look.barShadowY)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(mode.title)
         // The bar owns the window while it is up, so everything behind it is noise.
         .accessibilityAddTraits(ownsAccessibilityModal ? .isModal : [])
+    }
+
+    private func siteGrid(maxHeight: CGFloat) -> some View {
+        let favorites = rows.indices.filter { rows[$0].kind == "Open tab" }
+        let frequent = rows.indices.filter { rows[$0].kind == "Frequently Visited" }
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    siteSection("Favorites", indices: favorites)
+                    siteSection("Frequently Visited", indices: frequent)
+                }
+                .padding(16)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { gridHeight = $0 }
+            }
+            .frame(height: maxHeight)
+            .onChange(of: index) { proxy.scrollTo(index) }
+        }
+    }
+
+    @ViewBuilder private func siteSection(_ title: String, indices: [Int]) -> some View {
+        if !indices.isEmpty {
+            Text(title).font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 84))], spacing: 8) {
+                ForEach(indices, id: \.self) { i in
+                    let row = rows[i]
+                    Button { index = i; activate() } label: {
+                        VStack {
+                            Group {
+                                if let icon = row.image {
+                                    Image(nsImage: icon).resizable().scaledToFit()
+                                } else {
+                                    Image(systemName: row.icon).font(.title)
+                                }
+                            }
+                            .frame(width: 32, height: 32)
+                            .padding(8)
+                            .background(.primary.opacity(0.08), in: .rect(cornerRadius: 12))
+                            Text(row.title).font(.caption).lineLimit(2, reservesSpace: true)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(4)
+                        .background(index == i ? CommandInk.hovered : Color.clear, in: .rect(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain).focusable(false)
+                    .help(row.matchURL)
+                }
+            }
+        }
     }
 
     private func list(height: CGFloat) -> some View {
@@ -1710,6 +1835,10 @@ private struct PaletteSuggestionWatch: View, Equatable {
     }
 
     private func activate(inNewTab: Bool = false) {
+        if showingSites && index < 0 {
+            close()
+            return
+        }
         guard rows.indices.contains(index) else { return }
         let row = rows[index]
         if keyword != nil {
@@ -1832,6 +1961,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
                     + commands.trailing).prefix(24))
                 fresh.assistant = asked == nil ? ai : nil
                 fresh.acceptsSuggestions = true
+            } else if showingSites {
+                fresh.leading = siteRows()
             } else {
                 // Nothing typed (ref 2): Arc's bar at rest is the handful of tabs you are most
                 // likely to want back — this window's, most recently used first — with one row
@@ -1856,6 +1987,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
         let forgottenAt = reset ? nil : forgotten.flatMap { $0.id == selectedID ? $0.index : nil }
         index = Palette.selectedIndex(selectedID: selectedID, rowIDs: rowIDs, reset: reset,
                                       forgottenAt: forgottenAt)
+        // Return on the untouched URL must never open the first favorite.
+        if showingSites && (reset || selectedID == nil || vanished) { index = -1 }
         // Kept only while the forgotten row is still listed, awaiting the store's new results.
         if forgottenAt == nil || vanished { forgotten = nil }
         if mode == .newTab, layout.leading.last?.id == "report",
@@ -2065,6 +2198,21 @@ private struct PaletteSuggestionWatch: View, Equatable {
             guard let tab, let owner else { return }
             Windows.reveal(tab, in: owner)
         }
+    }
+
+    private func siteRows() -> [PaletteRow] {
+        let favorites = store.accessibleTabs.filter { $0.kind == .favourite }
+        var seen = Set(favorites.map(\.address))
+        var result = favorites.map { tabRow($0, in: store, place: "") }
+        for site in frequentSites where seen.insert(site.url).inserted {
+            guard let url = URL(string: site.url), let host = url.host else { continue }
+            result.append(PaletteRow(id: "frequent:" + site.url, icon: "globe",
+                image: Favicons.cache(for: store.profileID).memoryIcon(for: url),
+                title: site.title.isEmpty ? host : site.title, matchURL: site.url,
+                kind: "Frequently Visited") { target in target().go(site.url) })
+            if result.count >= favorites.count + 12 { break }
+        }
+        return result
     }
 
     /// The bar at rest: *this* window's tabs, most recently used first with the one in front

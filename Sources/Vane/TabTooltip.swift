@@ -449,8 +449,9 @@ private struct TabTooltipModifier: ViewModifier {
 }
 
 extension View {
-    func tabTooltip(_ title: String, enabled: Bool, preview: Tab? = nil, in store: TabStore? = nil) -> some View {
-        modifier(TabTooltipModifier(title: title, enabled: enabled, preview: preview, store: store))
+    @MainActor func tabTooltip(_ title: String, enabled: Bool, preview: Tab? = nil, in store: TabStore? = nil) -> some View {
+        modifier(TabTooltipModifier(title: title, hint: preview?.sleepHint ?? "Double-click to rename",
+                                    enabled: enabled, preview: preview, store: store))
     }
 
     /// Custom chrome hints share the tabs' passive panel and cancellation rules.
@@ -511,8 +512,17 @@ package struct TabPreviewCard: View {
                 if let image {
                     Image(nsImage: image).resizable().scaledToFill()
                 } else {
-                    TabIcon(tab: tab, size: 32).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(theme.bubbleHover)
+                    VStack(spacing: 8) {
+                        TabIcon(tab: tab, size: 32)
+                        if let hint = tab.sleepHint {
+                            Text(hint).font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(theme.bubbleHint)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 12)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(theme.bubbleHover)
                 }
             }
             .frame(width: Self.width, height: Self.width * 0.625, alignment: .top)
