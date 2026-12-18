@@ -129,6 +129,10 @@ tokens, not the milliseconds each command takes.
   60 characters (`--urls` for whole addresses). On a page with more than 40 interactive
   elements, `snapshot -i` and printed snapshots keep to the viewport, with
   `… N more above/below (scroll or --all)` lines; the diff always covers the whole page.
+- `browse read` prints the main content as Markdown from Reader mode's extraction
+  (`ReaderHooks.extract`, the `vane-reader` world): headings, paragraphs, lists, quotes,
+  code, tables, links as `[text](short url)`, no images (`ControlMarkdown`). A page
+  Reader wouldn't offer falls back to `main`/`article`/body text. It counts as a read.
 - `batch` runs commands in order over one invocation: lines split like a shell, each
   line's own `--json`/`--max` honoured, and stdin read at most once.
 
@@ -182,7 +186,7 @@ Ardia features left out because Vane has no counterpart: notes, themes, config e
 
 - Pure unit tests: request parsing, number clamping, the selector grammar, ref assignment
   and staleness, socket path resolution, option parsing, batch splitting, eval's
-  expression-or-body choice, snapshot quoting, the changes diff, link shortening, the
+  expression-or-body choice, snapshot quoting, the changes diff, `read`'s Markdown, link shortening, the
   viewport trim, fill pairs, the `run` allowlist and the backup restore dropping the switch.
 - One end-to-end check, a `controlcheck` in VaneChecks in the style of `browsercheck`:
   launch with an empty `VANE_DATA_DIR`, drive a local fixture page through the real socket
@@ -191,5 +195,6 @@ Ardia features left out because Vane has no counterpart: notes, themes, config e
   sandboxed fixture with `vane-cli` at `Contents/Helpers/vane` and runs it. The window is
   opened off screen and never key. It also covers press, select, check, upload, dialog,
   pdf, find, move, close, `run`, refused rows and methods, stale refs, the `changes:` a
-  revealing click prints, `navigated to` after a link, multi-field fill, `press Meta+w`
+  revealing click prints, `navigated to` after a link, multi-field fill, `read` on an
+  article and its fallback, `press Meta+w`
   leaving the tab open, the 9th-connection and 1 MB caps, and Stop.

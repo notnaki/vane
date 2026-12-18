@@ -35,6 +35,7 @@ vane browse fill @e2 "ada@example.com" @e4 "secret"   # several fields in one ca
 vane browse click @e3                  # prints what changed, or the new page
 vane browse press Enter
 vane browse wait --text "Welcome"
+vane browse read                       # the main content as Markdown
 vane browse screenshot -o page.png
 vane run "Duplicate Tab"               # an allowed command-bar action; `vane commands` lists them
 ```
@@ -82,6 +83,15 @@ old short answer (`ok`, or the tab id for `open`).
 `fill @e1 ada @e2 secret …` fills each ref with its text in order and prints one
 `changes:` block. With one selector, every word after it is the text, as before.
 
+### Reading a page
+
+`vane browse read` prints the page's main content as compact Markdown: the title, then
+headings, paragraphs, lists, quotes, code, tables, and links as `[text](short url)`, with
+no navigation, ads or footers. It uses Reader mode's extraction; a page Reader wouldn't
+offer (under 140 words of article text) falls back to the text of `main`, `article` or the
+body. Use `read` for articles and `snapshot -i` to act. `--max N` raises the 12 000
+character cut.
+
 ### Short snapshots
 
 Snapshot lines show a link as its path when it is on the page's own site and as host and
@@ -122,8 +132,8 @@ see. Turn it on only for agents you trust with your logged-in sites.
   window. Stop cancels every running request, closes every connection, turns the Settings
   switch off and shows **Agent control stopped** in the pill's place for a moment. A `VANE_DATA_DIR`
   copy, which has no switch, stays stopped until it is relaunched.
-- The snapshot, `find`, `get`, `text` and the `changes:` an action prints never read a
-  password field's value. That is no guard against `eval`, which can.
+- The snapshot, `find`, `get`, `text`, `read` and the `changes:` an action prints never
+  read a password field's value. That is no guard against `eval`, which can.
 - There is no method to quit Vane, delete browsing data, read or fill saved passwords
   from Vane's password manager, change settings or install extensions. A backup restore
   never turns the switch on.

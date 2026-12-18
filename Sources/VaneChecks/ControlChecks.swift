@@ -58,8 +58,15 @@ import VaneControl
         </script>
         """
 
+    /// `/article`: enough prose for Reader, between a nav and a footer `read` leaves out.
+    private static let article = "<!doctype html><title>Fixture Article</title><nav><a href=/>Home</a> <a href=/shop>Shop menu</a></nav>"
+        + "<article><h1>Fixture Article</h1><h2>Why it works</h2>"
+        + (1...6).map { "<p>Paragraph \($0) explains the fixture in plain words, with a <a href=/guide>guide link</a> "
+            + "and enough sentences that the reader extraction counts it as a real article rather than a stub page.</p>" }.joined()
+        + "<ul><li>First point</li><li>Second point</li></ul></article><footer>Footer legal text</footer>"
+
     private static func check(_ directory: String) async throws -> Int {
-        let server = try Fixture(html: page)
+        let server = try Fixture(html: page, article: article)
         let deadline = Date.now.addingTimeInterval(5)
         while server.port == nil, Date.now < deadline { try await Task.sleep(for: .milliseconds(25)) }
         guard let port = server.port else { throw Failure(description: "the fixture server did not start") }
@@ -136,6 +143,16 @@ import VaneControl
                     "a click that navigates prints the new page's snapshot (\(next.out.prefix(80)))")
         let back = try await vane("browse", "back")
         try require(back.out.hasPrefix("navigated to Control Fixture — \(base)/form"), "vane browse back waits for the load")
+        let reading = String(try await vane("open", base + "/article", "--background").out.prefix { $0 != "\n" })
+        let read = try await vane("browse", "read", "--tab", reading)
+        try require(read.code == 0 && read.out.hasPrefix("# Fixture Article") && read.out.contains("## Why it works")
+                    && read.out.contains("[guide link](/guide)") && read.out.contains("- Second point")
+                    && !read.out.contains("Shop menu") && !read.out.contains("Footer legal"),
+                    "vane browse read prints the article as Markdown without nav or footer (\(read.out.prefix(200)))")
+        let fallback = try await vane("browse", "read")
+        try require(fallback.out.hasPrefix("# Control Fixture") && fallback.out.contains("Control fixture"),
+                    "vane browse read falls back to the page's text (\(fallback.out.prefix(80)))")
+        _ = try await vane("close", reading)
         let world = try await vane("browse", "eval", "typeof window.__vaneControl")
         let pageWorld = try await vane("browse", "eval", "--page-world", "typeof window.__vaneControl")
         try require(world.out == "object" && pageWorld.out == "undefined",
@@ -280,22 +297,23 @@ import VaneControl
         return (code, text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// One page for every path, over plain HTTP on loopback.
+    /// `article` for /article and `html` for every other path, over plain HTTP on loopback.
     @MainActor private final class Fixture {
         let listener: NWListener
         var port: UInt16?
 
-        init(html: String) throws {
+        init(html: String, article: String) throws {
             let parameters = NWParameters.tcp
             parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
             listener = try NWListener(using: parameters)
-            let body = Data(html.utf8)
+            let page = Data(html.utf8), story = Data(article.utf8)
             listener.stateUpdateHandler = { [weak self] state in
                 MainActor.assumeIsolated { if case .ready = state { self?.port = self?.listener.port?.rawValue } }
             }
             listener.newConnectionHandler = { connection in
                 connection.start(queue: .main)
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { _, _, _, _ in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { request, _, _, _ in
+                    let body = request.map { $0.starts(with: Data("GET /article".utf8)) } == true ? story : page
                     var response = Data("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
                     response.append(body)
                     connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })

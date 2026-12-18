@@ -126,6 +126,46 @@ final class ControlTests: XCTestCase {
             .params["all"] as? Bool, true)
     }
 
+    func testReadTurnsReaderExtractionIntoMarkdown() {
+        typealias N = Reader.Node
+        func el(_ tag: String, _ kids: N..., attrs: [String: String]? = nil) -> N { N(e: tag, a: attrs, c: kids) }
+        func t(_ text: String) -> N { N(x: text) }
+        let nodes = [
+            el("h2", t("Getting  started")),
+            el("p", t("Read the "), el("a", t("guide"), attrs: ["href": "/docs/guide"]), t(", then "),
+               el("strong", t("install")), t(" it. "), el("a", t("Elsewhere"), attrs: ["href": "https://other.org/x"]),
+               el("a", t("bad"), attrs: ["href": "javascript:alert(1)"]), el("img", attrs: ["src": "/a.png"])),
+            el("ul", el("li", t("one")), el("li", t("two"), el("ol", el("li", t("nested"))))),
+            el("", el("p", t("wrapped"))),
+            el("blockquote", el("p", t("quoted"))),
+            el("pre", t("let x = 1")),
+            el("table", el("tr", el("th", t("A")), el("th", t("B"))), el("tr", el("td", t("1")), el("td", t("2")))),
+        ]
+        XCTAssertEqual(ControlMarkdown.render(title: "Docs", nodes: nodes, page: URL(string: "https://site.com/start")), """
+            # Docs
+
+            ## Getting started
+
+            Read the [guide](/docs/guide), then **install** it. [Elsewhere](other.org/x)bad
+
+            - one
+            - two
+              1. nested
+
+            wrapped
+
+            > quoted
+
+            ```
+            let x = 1
+            ```
+
+            | A | B |
+            | --- | --- |
+            | 1 | 2 |
+            """)
+    }
+
     func testActionsPrintWhatChanged() throws {
         let changed: [String: Any] = ["text": "changes:\n+ - button \"Save\" [ref=e9]", "changes": [["change": "added"]]]
         XCTAssertEqual(try CLI.render(changed, as: .changes), "changes:\n+ - button \"Save\" [ref=e9]")

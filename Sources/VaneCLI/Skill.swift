@@ -20,7 +20,7 @@ enum Skill {
     vane browse click @e3                  # prints what changed, or the new page
     vane browse fill @e5 "ada@example.com" @e6 "secret"   # several fields, one call
     vane browse press Enter
-    vane browse text main                  # read text; `get attr SEL NAME`, `get value SEL`
+    vane browse read                       # main content as Markdown; `text SEL`, `get value SEL`
     vane browse screenshot -o page.png
     vane batch 'browse fill @e5 hi' 'browse press Enter'  # chain; stops at first failure
     ```
@@ -30,7 +30,8 @@ enum Skill {
     - Actions (click, fill, press, select, check, scroll, back…) wait for the page to settle
       and print `changes:` (`+` added, `~` changed, `-` removed) or `navigated to …` with the
       new snapshot. A separate `wait` or `snapshot` is rarely needed.
-    - Refs come from the last output, whichever printed them. Chain steps with `batch`.
+    - Use `read` for articles, `snapshot -i` to act. Refs come from the last output, whichever
+      printed them. Chain steps with `batch`.
     - `snapshot -i` on a big page lists what is on screen; `--all` lists the rest. Links show
       as paths; `--urls` prints them whole.
 

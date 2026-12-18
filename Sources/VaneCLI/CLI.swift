@@ -196,6 +196,7 @@ enum CLI {
             if let d = a.value("--depth") { extra["depth"] = d }
             return make("snapshot", extra)
         case "text": return make("text", p.first.map { ["selector": $0] } ?? [:])
+        case "read": return make("read")
         case "get":
             let what = try need("attr|value|html|box")
             if what == "attr" {
@@ -451,7 +452,7 @@ enum CLI {
           open URL | back | forward | reload | url | title
           wait [--load|--url GLOB|--text T|--selector S|--fn JS] [--timeout S]   (default: page load)
           snapshot [-i] [--all] [--urls] [--selector S] [--depth N]   (-i on a big page: what's on screen; --all for the rest)
-          text [SEL]   get attr SEL NAME | get value|html|box SEL   find role|text|label VALUE [--name N]
+          read (main content as Markdown)   text [SEL]   get attr SEL NAME | get value|html|box SEL   find role|text|label VALUE [--name N]
           screenshot [--full] [--el SEL] [-o FILE]    pdf -o FILE
           click SEL [--double|--right]   hover SEL   fill SEL TEXT | fill @e1 T1 @e2 T2…   type SEL TEXT   press KEY
           select SEL VALUE…   check SEL   uncheck SEL   scroll [SEL] [--by DX,DY]   upload SEL FILE…

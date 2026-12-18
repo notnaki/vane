@@ -59,6 +59,15 @@ import VaneTools
             }
             return try await js(web, "return document.body ? document.body.innerText : ''")
         },
+        Method(name: "browse.read", summary: "main content as Markdown (Reader's extraction, else main's text)", .reads) { r in
+            let (web, _) = try page(r)
+            let title = web.title ?? ""
+            if let article = await ReaderHooks.extract(web), Reader.isEnough(words: article.words) {
+                return ControlMarkdown.render(title: article.title.isEmpty ? title : article.title, nodes: article.nodes, page: web.url)
+            }
+            let text = try await js(web, "return (document.querySelector('main, [role=main], article') || document.body)?.innerText || ''") as? String ?? ""
+            return (title.isEmpty ? "" : "# " + title + "\n\n") + text.trimmingCharacters(in: .whitespacesAndNewlines)
+        },
         Method(name: "browse.get", summary: "what (attr|value|html|box), selector, [name]", .reads) { r in
             let (web, tab) = try page(r)
             return try await js(web, """
