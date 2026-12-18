@@ -18,9 +18,12 @@ private func cgsSetConnectionProperty(_ connection: Int32, _ target: Int32, _ ke
     private var entryMinimumSize: NSSize?
     private var returnPlacement: NSRect?
     private var returnMinimumSize: NSSize?
+    private var returnOrigin: NSRect = .zero
     private var returnDestination: NSRect = .zero
+    private var returnStarted: CFTimeInterval = 0
+    private var returnLink: CADisplayLink?
     private var returnCompletion: (@MainActor () -> Void)?
-    private enum Flight { case entry, back }
+    private enum Flight { case entry }
     private var flight: Flight?
     private var flightGeneration = 0
     private var flightIgnoredMouse = false
@@ -355,17 +358,8 @@ private func cgsSetConnectionProperty(_ connection: Int32, _ target: Int32, _ ke
               [destination.minX, destination.minY, destination.width, destination.height].allSatisfy(\.isFinite),
               destination.width > 0, destination.height > 0,
               !Self.reducesMotion,
-              NSScreen.screens.contains(where: { $0.frame.intersects(frame) }),
+              let display = NSScreen.screens.first(where: { $0.frame.intersects(frame) }),
               NSScreen.screens.contains(where: { $0.frame.intersects(destination) }) else {
-            fadeOut(completion: completion)
-            return
-        }
-        alphaValue = 1
-        let origin = frame
-        // Keep the video visible throughout the flight, then hand it back inline.
-        guard fly(.back, from: origin, to: Self.fitted(origin.size, in: destination), rest: origin,
-                  corners: (12, 0), controls: ([1, 0, 0], [0, 0.3, 1]),
-                  landed: { [weak self] in self?.landReturn() }) else {
             fadeOut(completion: completion)
             return
         }
@@ -373,28 +367,36 @@ private func cgsSetConnectionProperty(_ connection: Int32, _ target: Int32, _ ke
         entryMinimumSize = nil
         entryDestination = nil
         contentMinSize = .zero
+        returnOrigin = frame
         returnDestination = destination
         returnCompletion = completion
+        returnStarted = CACurrentMediaTime()
+        alphaValue = 1
+        // The return resizes the panel each frame: WebKit resizes the video for the page
+        // as it exits, so a layer-scaled flight (as entry uses) drew it zoomed twice over.
+        let link = display.displayLink(target: self, selector: #selector(advanceReturn(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
+        returnLink = link
+        link.add(to: .main, forMode: .common)
     }
 
-    private func landReturn() {
-        guard flight == .back, let content = contentView as? VideoContent else { return }
-        // Size the video for its inline box before handing it back, as the last frame of
-        // a resizing flight did. It already sits there, so nothing moves on screen.
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        content.flightRect = returnDestination.offsetBy(dx: -frame.minX, dy: -frame.minY)
-        content.place()
-        for (layer, _, _) in flightCorners { layer.removeAnimation(forKey: Self.flightKey) }
-        if videoView.superview === content { videoView.resize(withOldSuperviewSize: content.bounds.size) }
-        CATransaction.commit()
-        // Land on the inline box, as the resizing flight did, not on the transparent span.
-        endFlight(placing: returnDestination)
-        finishReturn()
+    @objc private func advanceReturn(_ link: CADisplayLink) {
+        guard returnLink === link else { return }
+        let time = min(1, max(0, (CACurrentMediaTime() - returnStarted) / 0.28))
+        let progress = CGFloat(1 - pow(1 - time, 3))
+        applyEntryFrame(NSRect(
+            x: returnOrigin.minX + (returnDestination.minX - returnOrigin.minX) * progress,
+            y: returnOrigin.minY + (returnDestination.minY - returnOrigin.minY) * progress,
+            width: returnOrigin.width + (returnDestination.width - returnOrigin.width) * progress,
+            height: returnOrigin.height + (returnDestination.height - returnOrigin.height) * progress))
+        controlsView.alphaValue = max(0, 1 - time / 0.3)
+        // Keep the video visible throughout the flight, then hand it back inline.
+        if time >= 1 { finishReturn() }
     }
 
     private func finishReturn() {
-        if flight == .back { endFlight(placing: nil) }
+        returnLink?.invalidate()
+        returnLink = nil
         let completion = returnCompletion
         returnCompletion = nil
         completion?()
