@@ -1470,6 +1470,17 @@ package struct TitleReveal: Equatable, Sendable {
         release()
     }
 
+    /// Rebuild a page whose content process stopped answering, in place: the same
+    /// back/forward list and scroll position, on a new process. Parked first and woken a
+    /// turn later, so SwiftUI sees the old view go and mounts the new one rather than
+    /// holding on to the view `release` just took down.
+    package func revive() {
+        guard !tornDown, !suspended, easelSession == nil, vanePage == nil, existingWeb != nil else { return }
+        suspend()
+        guard suspended else { return }
+        Task { @MainActor [weak self] in self?.resume() }
+    }
+
     /// A lock also parks pages still loading their first URL and removes cached pixels.
     func suspendForFolderLock() {
         if let url = currentURL ?? homeURL {

@@ -111,6 +111,29 @@ extension SnapshotPersistence {
                [active, pinned, priv, playing, typing, loading, already, blank]
                    .allSatisfy { !shouldSuspend($0, after: 0) })
 
+        // MARK: waking from a long sleep
+        assert("after a long sleep a background pin is refreshed", shouldRefreshAfterSleep(pinned))
+        assert("…and a pin in a kept-alive Space", shouldRefreshAfterSleep(stashedPin))
+        var shownPin = pinned; shownPin.active = true
+        assert("…but not the pin on screen, which is only rebuilt if it stopped answering",
+               !shouldRefreshAfterSleep(shownPin))
+        assert("a Today tab is left to the idle sweep", !shouldRefreshAfterSleep(idle))
+        var playingPin = pinned; playingPin.playing = true
+        var typingPin = pinned; typingPin.hasInput = true
+        var keptPin = pinned; keptPin.kept = true
+        var privatePin = pinned; privatePin.isPrivate = true
+        var parkedPin = pinned; parkedPin.suspended = true
+        var blankPin = pinned; blankPin.loaded = false
+        assert("a pin playing media, holding a draft, kept loaded, private, parked or blank is left alone",
+               [playingPin, typingPin, keptPin, privatePin, parkedPin, blankPin].allSatisfy { !shouldRefreshAfterSleep($0) })
+        var loadingPin = pinned; loadingPin.loading = true
+        assert("a pin still loading after a night asleep is refreshed", shouldRefreshAfterSleep(loadingPin))
+        let bedtime = Date(timeIntervalSince1970: 0)
+        assert("a wake with no sleep seen is not a long sleep", !sleptLongEnough(from: nil, to: bedtime))
+        assert("a short nap is not a long sleep",
+               !sleptLongEnough(from: bedtime, to: bedtime.addingTimeInterval(longSleep - 1)))
+        assert("a night is", sleptLongEnough(from: bedtime, to: bedtime.addingTimeInterval(8 * hour)))
+
         // MARK: keep-loaded sites
         let exact = KeepLoadedRule(host: "example.com")
         let wide = KeepLoadedRule(host: "example.com", subdomains: true)
