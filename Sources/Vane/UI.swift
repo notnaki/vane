@@ -716,7 +716,9 @@ private struct BrowserWindowContent: View {
             // ponytail: polls the pointer every 30ms, the page's WKWebView swallows hover;
             // an event monitor if this ever shows up in a profile.
             repeat { try? await Task.sleep(for: .milliseconds(30)) }
-            while !Task.isCancelled && (store.barHeld > 0 || !pointerPastPeek)
+            // Event tracking: a menu from the sidebar is open, and the panel stays under it.
+            while !Task.isCancelled && (store.barHeld > 0 || RunLoop.main.currentMode == .eventTracking
+                                        || !pointerPastPeek)
             guard !Task.isCancelled else { return }
             peeking = false
         }
