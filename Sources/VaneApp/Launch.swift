@@ -99,6 +99,7 @@ if args.first == "import" {
     DeveloperMode.clearPrivateState()
     WebNotifications.clearAtLaunch()
     FirstLaunch.prepare()
+    Favicons.resetAfter1074(profiles: ProfileManager.shared.profiles.map(\.id))
     await Suspension.SpaceState.prepare(profiles: ProfileManager.shared.profiles.map(\.id), in: Store.directory)
     await SiteBoosts.prepare(profiles: ProfileManager.shared.profiles.map(\.id))
 

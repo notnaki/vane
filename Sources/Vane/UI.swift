@@ -7303,8 +7303,7 @@ private struct TabHomeIcon: View {
             // frame is a layout box, not a clip — which is what `rowTarget` is for.
             GoHomeGlyph(store: store, tab: tab).frame(width: size, height: size)
         } else {
-            TabIcon(tab: tab, size: size,
-                    faviconScale: tab.kind == .pinned ? 1 : Look.sidebarFaviconScale)
+            TabIcon(tab: tab, size: size)
         }
     }
 }
@@ -7332,7 +7331,7 @@ private struct GoHomeGlyph: View {
             store.goHome(tab.id, separating: tiled && NSEvent.modifierFlags.contains(.command))
         } label: {
             if tiled {
-                TabIcon(tab: tab, size: Look.rowIcon, faviconScale: 1)
+                TabIcon(tab: tab, size: Look.rowIcon)
                     .frame(width: Look.returnTileSize, height: Look.returnTileSize)
                     .overlay(alignment: .trailing) {
                     Text("/")
@@ -7469,7 +7468,6 @@ struct SidebarPageIcon: View {
     var pr: GitHub.Row? = nil
     var rounded = true
     var size: CGFloat = Look.rowIcon
-    var faviconScale: CGFloat = Look.sidebarFaviconScale
 
     private var hasMark: Bool { pr?.checks != nil || pr?.state == .merged || pr?.state == .closed }
 
@@ -7478,24 +7476,21 @@ struct SidebarPageIcon: View {
             if let pr, !pr.feed { GitHubMark().fill(Look.inkPrimary) }
             else if easel { EaselIcon().frame(width: 16, height: 16) }
             else if let icon {
-                SiteIcon(icon: icon,
-                         size: rounded ? size * faviconScale : size,
-                         rounded: rounded)
+                SiteIcon(icon: icon, size: size, rounded: rounded)
             }
             else { FaviconPlaceholder(size: size) }
         }
         .frame(width: size, height: size)
         // The mark is cut out of the glyph under it, so it reads on any sidebar colour
-        // instead of getting lost in the octocat. The mask overhangs the frame: a tab row's
-        // favicon is drawn 18pt in this 16pt box, and must not be cropped square.
+        // instead of getting lost in the octocat.
         .mask {
             if hasMark {
-                Rectangle().padding(-size).overlay(alignment: .bottomTrailing) {
+                Rectangle().overlay(alignment: .bottomTrailing) {
                     Circle().frame(width: size * 0.68, height: size * 0.68)
                         .offset(x: size * 0.2, y: size * 0.2).blendMode(.destinationOut)
                 }
                 .compositingGroup()
-            } else { Rectangle().padding(-size) }
+            } else { Rectangle() }
         }
         .overlay(alignment: .bottomTrailing) {
             // GitHub's own marks, from the API rather than a page load. Merged and closed
@@ -7550,7 +7545,6 @@ extension GitHub.Checks {
 struct TabIcon: View {
     @ObservedObject var tab: Tab
     var size: CGFloat = 16
-    var faviconScale: CGFloat = Look.sidebarFaviconScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     /// Set only on the rows a live folder owns — see `PinnedRow`. Every other row in the app
@@ -7559,7 +7553,7 @@ struct TabIcon: View {
 
     var body: some View {
         SidebarPageIcon(icon: tab.favicon, easel: tab.easelID != nil, pr: pr,
-                        rounded: tab.currentURL?.isFileURL != true, size: size, faviconScale: faviconScale)
+                        rounded: tab.currentURL?.isFileURL != true, size: size)
         .overlay(alignment: .bottomTrailing) {
             if tab.needsRecovery {
                 Image(systemName: "exclamationmark.circle.fill")
