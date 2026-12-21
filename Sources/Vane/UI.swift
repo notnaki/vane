@@ -453,6 +453,19 @@ struct TabPage: View {
                     }
                 }
                 .overlay(alignment: .topLeading) { PasswordChooser(tab: tab) }
+                // Arc's capture outline: this page is sharing a screen or window.
+                .overlay {
+                    ZStack {
+                        if tab.sharingScreen && !offscreen {
+                            RoundedRectangle(cornerRadius: Look.pageRadius)
+                                .strokeBorder(.yellow, lineWidth: 3)
+                                .transition(.opacity)
+                        }
+                    }
+                    .animation(Motion.reduced ? nil : Look.quick, value: tab.sharingScreen)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
                 // An extension driving this page through `chrome.debugger`, and the way to
                 // stop it. On the page, so each pane of a split carries its own. At the
                 // foot: the top belongs to the find bar and a local site's dev bar.
@@ -3402,6 +3415,7 @@ private struct FavoriteTile: View {
         }
     }
     if tab.inMeetCall { bits.append("in a Google Meet call") }
+    if tab.sharingScreen { bits.append("sharing your screen") }
     if TabAudio.isMuted(tab) { bits.append("muted") } else if tab.audible { bits.append("playing audio") }
     if store.extensions.debugger.session(on: tab.id) != nil { bits.append("controlled by an extension") }
     if tab.needsRecovery { bits.append("paused after an unexpected stop, select to recover") }

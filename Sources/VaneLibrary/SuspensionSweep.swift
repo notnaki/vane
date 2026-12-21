@@ -12,7 +12,7 @@ import vane
     /// far, because both cost a round trip into WebKit.
     private static func facts(_ tab: Tab, now: Date, active: Bool, stashed: Bool, warm: Bool) -> Suspension.Facts {
         Suspension.Facts(active: active, pinned: tab.stays, stashed: stashed,
-              isPrivate: tab.isPrivate, playing: tab.inMeetCall || DevicesHooks.inUse(tab.id) || ExtensionDebugger.driven.contains(tab.id),
+              isPrivate: tab.isPrivate, playing: tab.inMeetCall || tab.sharingScreen || DevicesHooks.inUse(tab.id) || ExtensionDebugger.driven.contains(tab.id),
               loading: tab.loading,
               kept: KeepLoadedRule.matches(tab.currentURL, in: Prefs.keepLoaded), warm: warm, suspended: tab.suspended,
               loaded: tab.existingWeb?.url != nil, idle: now.timeIntervalSince(tab.lastActive))
@@ -126,7 +126,7 @@ import vane
         guard tab.existingWeb === web, web.url == pageURL,
               tab.readingDocumentGeneration == document, tab.lastActive == lastActive,
               tab.presentationOwner == owner, var fresh = currentFacts(tab, now: .now) else { return }
-        fresh.playing = playing || tab.pictureInPicture || tab.inMeetCall || DevicesHooks.inUse(tab.id)
+        fresh.playing = playing || tab.pictureInPicture || tab.inMeetCall || tab.sharingScreen || DevicesHooks.inUse(tab.id)
             || ExtensionDebugger.driven.contains(tab.id)
             || (MediaState.shared.isPlaying(tab) && !TabAudio.isMuted(tab))
         fresh.hasInput = hasInput

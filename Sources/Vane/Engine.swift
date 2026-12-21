@@ -669,6 +669,7 @@ package struct TitleReveal: Equatable, Sendable {
     @Published package var pictureInPicture = false
     @Published package var inMeetCall = false
     @Published var callPoppedOut = false
+    @Published package var sharingScreen = false
     var meetCallRead = UUID()
     /// The frame of this page that last said it holds a video, and so the frame ⌥⌘P and
     /// auto-PiP are aimed at: `evaluateJavaScript(in: nil)` only ever reaches the main
@@ -963,6 +964,8 @@ package struct TitleReveal: Equatable, Sendable {
                          forMainFrameOnly: false, in: PictureInPicture.world))
         c.addUserScript(WKUserScript(source: MeetCall.script, injectionTime: .atDocumentEnd,
                                     forMainFrameOnly: true, in: MeetCall.world))
+        c.addUserScript(WKUserScript(source: ScreenShare.script, injectionTime: .atDocumentStart,
+                                    forMainFrameOnly: true))
         c.addUserScript(
             WKUserScript(source: TabAudio.script, injectionTime: .atDocumentEnd,
                          forMainFrameOnly: false, in: TabAudio.world))
@@ -1046,6 +1049,7 @@ package struct TitleReveal: Equatable, Sendable {
                                                     name: Previews.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: TabAudio.world, name: TabAudio.messageName)
         web.configuration.userContentController.add(WeakHandler(self), name: MediaTray.messageName)
+        web.configuration.userContentController.add(WeakHandler(self), name: ScreenShare.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: StatusBar.world, name: StatusBar.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: LiveFavicon.world, name: LiveFavicon.messageName)
         web.configuration.userContentController.add(WeakHandler(self),
@@ -1493,6 +1497,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// "nothing was parked" must never mean "nothing was released".
     private func release() {
         MeetCall.reset(self)
+        sharingScreen = false
         Previews.shared.cancel(from: self)
         navigationState.invalidate()
         loading = false
@@ -2472,6 +2477,7 @@ package struct TitleReveal: Equatable, Sendable {
         // A canceled provisional load/download leaves the old call document alive.
         // Release its status and floating host only when a document replaces it.
         MeetCall.reset(self)
+        sharingScreen = false
         #if DEBUG
         recordNavigationStage("commit-accepted", navigation: navigation)
         #endif
@@ -2948,6 +2954,7 @@ package struct TitleReveal: Equatable, Sendable {
         if m.name == TabAudio.messageName { TabAudio.handle(m.body, for: self); return }
         if m.name == LiveFavicon.messageName { LiveFavicon.receive(m, tab: self); return }
         if m.name == MeetCall.messageName { MeetCall.receive(m, tab: self); return }
+        if m.name == ScreenShare.messageName { ScreenShare.receive(m, tab: self); return }
         if m.name == MediaTray.messageName {
             MediaState.shared.handle(m.body, for: self, from: m.frameInfo)
             return
