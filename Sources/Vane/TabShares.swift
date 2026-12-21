@@ -1,5 +1,5 @@
-// How `vane` reaches tab sharing in VaneMedia; see docs/agents/modules.md.
 import AppKit
+import ExtensionResourceBridge
 import SwiftUI
 import WebKit
 
@@ -21,8 +21,12 @@ import WebKit
         /// The requester's host, as the bar names it.
         package let site: String
         package let audio: Bool
-        package init(source: Tab, requester: Tab, site: String, audio: Bool) {
+        /// The site asked for `surfaceSwitching: "include"`, which is what puts "Share this
+        /// tab instead" on the other tabs' bars in Chrome.
+        package let surfaceSwitching: Bool
+        package init(source: Tab, requester: Tab, site: String, audio: Bool, surfaceSwitching: Bool = false) {
             self.source = source; self.requester = requester; self.site = site; self.audio = audio
+            self.surfaceSwitching = surfaceSwitching
         }
     }
 
@@ -36,14 +40,14 @@ import WebKit
 
     package func add(_ session: Session) {
         sessions.append(session)
-        session.source?.existingWeb.map(WebHost.refreshConcealment)
+        session.source?.existingWeb.map(refresh)
     }
 
     package func remove(_ session: Session) {
         guard sessions.contains(where: { $0 === session }) else { return }
         sessions.removeAll { $0 === session }
         hidden = hidden.filter { !$0.hasPrefix(session.id.uuidString) }
-        session.source?.existingWeb.map(WebHost.refreshConcealment)
+        session.source?.existingWeb.map(refresh)
     }
 
     /// Point a live session at another tab. The old page goes back to being an ordinary
@@ -52,8 +56,18 @@ import WebKit
         let old = session.source?.existingWeb
         objectWillChange.send()
         session.source = tab
-        old.map(WebHost.refreshConcealment)
-        tab.existingWeb.map(WebHost.refreshConcealment)
+        old.map(refresh)
+        tab.existingWeb.map(refresh)
+    }
+
+    /// Bring a page up to date with whether it is shared: concealed rather than hidden in
+    /// its card, and drawing even in a window that is covered or on another Space — WebKit
+    /// stops painting an occluded window's pages otherwise. respondsToSelector-guarded SPI;
+    /// without it, a shared tab in a covered window repeats its last frame until uncovered.
+    private func refresh(_ page: WKWebView) {
+        WebHost.refreshConcealment(page)
+        VaneSetBooleanPreference(page, NSSelectorFromString("_setWindowOcclusionDetectionEnabled:"), !paints(page))
+        BrowserWindowHost.refreshParkedShares()
     }
 
     /// Being shared or holding a share: never suspended, and kept in the window.
@@ -63,6 +77,11 @@ import WebKit
 
     package func sharing(_ tabID: UUID) -> Session? {
         sessions.last { $0.source?.id == tabID }
+    }
+
+    /// A parked profile holding a shared page keeps drawing (see `BrowserWindowHost`).
+    func holds(_ store: TabStore) -> Bool {
+        sessions.contains { session in session.source.map { tab in store.everyTab.contains { $0 === tab } } == true }
     }
 
     /// Whether this page must keep drawing while it is out of sight. An `isHidden` page
@@ -81,18 +100,6 @@ import WebKit
     }
 }
 
-/// Filled by `TabShareService.install()`. Page loads, tab lifecycle and user actions only.
-@MainActor package enum TabShareHooks {
-    /// Adds the page scripts to a new web view configuration.
-    package static var install: (WKUserContentController) -> Void = { _ in }
-    /// Points the bridges at `web` for this tab.
-    package static var attach: (Tab, WKWebView) -> Void = { _, _ in }
-    /// The tab's document is gone: a commit, a suspension or a close.
-    package static var documentEnded: (Tab) -> Void = { _ in }
-    /// The tab let go of its page: a suspension or a close.
-    package static var released: (Tab) -> Void = { _ in }
-}
-
 extension WKWebView {
     /// Out of the user's sight: hidden, or concealed because it is being shared (see
     /// `WebHost.conceal`). Every "is this page on screen" question in Vane asks this rather
@@ -100,6 +107,7 @@ extension WKWebView {
     /// dialog, a chooser or a sheet over the tab you are actually looking at.
     package var isOutOfSight: Bool {
         isHiddenOrHasHiddenAncestor || (self as? LinkContextWebView)?.concealed == true
+            || BrowserWindowHost.parks(self)
     }
 }
 
@@ -136,9 +144,10 @@ extension WebHost {
 
 // MARK: - The bar
 
-/// Chrome's sharing bar, as a pill at the foot of the page like the debugger's: on the
-/// shared tab "Sharing this tab to …", on the tab that asked "Sharing … with this tab", and
-/// on every other tab "Share this tab instead". One per pane in a split.
+/// Chrome's sharing bar, as a pill at the top of the page where Chrome puts it: on the shared
+/// tab "Sharing this tab to …", on the tab that asked "Sharing … with this tab", and on every
+/// other tab, when the site asked for surface switching, "Share this tab instead". One per
+/// pane in a split.
 struct TabShareBar: View {
     @ObservedObject var shares = TabShares.shared
     let tab: Tab
@@ -146,11 +155,13 @@ struct TabShareBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Only tabs the share could have picked from: the same profile, private with private.
+    /// With two shares at once, the one this tab is shown in, then the one it asked for.
     private var session: TabShares.Session? {
-        shares.sessions.last {
+        let mine = shares.sessions.filter {
             $0.requester?.profileID == tab.profileID && $0.requester?.isPrivate == tab.isPrivate
                 && $0.source != nil && !shares.isHidden($0, on: tab.id)
         }
+        return mine.last { $0.source === tab } ?? mine.last { $0.requester === tab } ?? mine.last
     }
 
     var body: some View {
@@ -167,7 +178,7 @@ struct TabShareBar: View {
                          : isRequester ? "Sharing “\(source.title)” with this tab"
                          : "Sharing “\(source.title)” to \(session.site)")
                         .font(Look.caption).lineLimit(1).truncationMode(.middle)
-                    if !isSource && !isRequester {
+                    if !isSource && !isRequester && session.surfaceSwitching {
                         pillButton("Share this tab instead", help: "Show this tab to \(session.site) instead") {
                             TabShares.shareInstead(session, tab)
                         }
@@ -180,7 +191,7 @@ struct TabShareBar: View {
                 .padding(.leading, Look.rowInset).padding(.trailing, 5).padding(.vertical, 5)
                 .background(Look.panelFill, in: .capsule)
                 .overlay { Capsule().strokeBorder(Color(nsColor: .separatorColor)) }
-                .padding(.bottom, Look.inset).padding(.horizontal, Look.inset)
+                .padding(.top, Look.inset).padding(.horizontal, Look.inset)
                 .accessibilityElement(children: .contain)
                 .id(session.id)
                 .transition(.opacity)

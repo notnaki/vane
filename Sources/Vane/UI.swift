@@ -109,6 +109,13 @@ package final class WebHost: NSView {
     private(set) var resizeLayoutRevision: UInt = 0
     private var resizeLayoutAckScheduled = false
 
+    /// A shared page concealed in this host is not there to VoiceOver. WKWebView answers
+    /// the older attribute-based accessibility calls itself, so it is left out here, where
+    /// the tree is walked, rather than trusted to refuse on its own.
+    package override func accessibilityChildren() -> [Any]? {
+        super.accessibilityChildren()?.filter { ($0 as? LinkContextWebView)?.concealed != true }
+    }
+
     /// Same-size SwiftUI updates need an acknowledgment after native layout too.
     /// Schedule only this host's normal layout; never force the containing tree.
     func didUpdateResizeLayout() {
@@ -463,18 +470,20 @@ struct TabPage: View {
                         .overlay {
                             if !offscreen { LinkPreviewOverlay(tab: tab) }
                         }
+                        // A tab share, at the top of the page as Chrome has its sharing bar:
+                        // under a local site's dev bar, centred clear of the find bar. On the
+                        // page, so each pane of a split carries its own.
+                        .overlay(alignment: .top) {
+                            if !offscreen { TabShareBar(tab: tab) }
+                        }
                     }
                 }
                 .overlay(alignment: .topLeading) { PasswordChooser(tab: tab) }
                 // An extension driving this page through `chrome.debugger`, and the way to
-                // stop it. On the page, so each pane of a split carries its own. At the
-                // foot: the top belongs to the find bar and a local site's dev bar.
+                // stop it. At the foot: the top belongs to the find bar and a local site's dev bar.
                 .overlay(alignment: .bottom) {
                     if !offscreen {
-                        VStack(spacing: 0) {
-                            TabShareBar(tab: tab)
-                            ExtensionDebuggerBanner(debugger: store.extensions.debugger, host: store.extensions, tab: tab.id)
-                        }
+                        ExtensionDebuggerBanner(debugger: store.extensions.debugger, host: store.extensions, tab: tab.id)
                     }
                 }
             }

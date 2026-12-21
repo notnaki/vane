@@ -5,7 +5,8 @@ import XCTest
 @testable import VaneMedia
 
 /// Renders the picker and the sharing bar to PNGs for a visual check, light and dark. The
-/// window is never ordered in. Runs only when VANE_TAB_SHARE_SNAPSHOT_DIR names a folder.
+/// window is never ordered in; it only says it is key, so controls draw as they do in the
+/// window the picker really sits in. Runs only when VANE_TAB_SHARE_SNAPSHOT_DIR names a folder.
 @MainActor final class TabShareSnapshotTests: XCTestCase {
     func testPickerAndBarSnapshots() throws {
         guard let folder = ProcessInfo.processInfo.environment["VANE_TAB_SHARE_SNAPSHOT_DIR"] else {
@@ -22,7 +23,8 @@ import XCTest
         }
         let request = TabShareService.Request(requester: requester, site: "meet.google.com", candidates: tabs,
                                               wantsAudio: true, preferCurrentTab: false)
-        let session = TabShares.Session(source: tabs[0], requester: requester, site: "meet.google.com", audio: true)
+        let session = TabShares.Session(source: tabs[0], requester: requester, site: "meet.google.com", audio: true,
+                                        surfaceSwitching: true)
         TabShares.shared.add(session)
         defer { TabShares.shared.remove(session) }
 
@@ -34,7 +36,7 @@ import XCTest
                            to: "\(folder)/picker-\(label)-\(name).png")
             }
             for (tab, label) in [(tabs[0], "source"), (requester, "requester"), (tabs[1], "other")] {
-                try render(TabShareBar(tab: tab).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                try render(TabShareBar(tab: tab).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                                .background(Color(nsColor: .textBackgroundColor)),
                            size: NSSize(width: 900, height: 90), appearance: appearance,
                            to: "\(folder)/bar-\(label)-\(name).png")
@@ -43,8 +45,8 @@ import XCTest
     }
 
     private func render<V: View>(_ view: V, size: NSSize, appearance: NSAppearance.Name, to path: String) throws {
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
-                              backing: .buffered, defer: false)
+        let window = KeyLookingWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: .borderless,
+                                      backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: appearance)
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
@@ -58,4 +60,10 @@ import XCTest
         host.cacheDisplay(in: host.bounds, to: bitmap)
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: path))
     }
+}
+
+/// Never ordered in and never made key: it only answers as the key window does.
+private final class KeyLookingWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
 }

@@ -42,8 +42,17 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
 
     /// Out of sight but still drawing, because the tab is being shared (`WebHost.conceal`).
     /// It is at zero alpha rather than hidden, so everything `isHidden` gave for free is
-    /// refused here by hand: the pointer, the keyboard and VoiceOver.
-    var concealed = false
+    /// refused here by hand: the pointer, the keyboard and VoiceOver. Hover too: its tracking
+    /// areas would still hand it mouse moves and set the cursor, so WebKit is told to ignore
+    /// every event (`_setIgnoresAllEvents:`, respondsToSelector-guarded SPI, which also
+    /// takes its tracking area away).
+    var concealed = false {
+        didSet {
+            if concealed != oldValue {
+                VaneSetBooleanPreference(self, NSSelectorFromString("_setIgnoresAllEvents:"), concealed)
+            }
+        }
+    }
     package override func hitTest(_ point: NSPoint) -> NSView? { concealed ? nil : super.hitTest(point) }
     package override var acceptsFirstResponder: Bool { !concealed && super.acceptsFirstResponder }
     package override var canBecomeKeyView: Bool { !concealed && super.canBecomeKeyView }
@@ -2855,6 +2864,7 @@ package struct TitleReveal: Equatable, Sendable {
         #endif
         if navigationResponse.isForMainFrame { navigationState.receivedResponse = true }
         let http = navigationResponse.response as? HTTPURLResponse
+        if navigationResponse.isForMainFrame { TabShareHooks.mainResponse(self, http) }
         // Private browsing leaves no trace, HSTS included. The exception scan runs only
         // when the stored entry would change (see `noteHSTS`).
         if !isPrivate, let http, let url = http.url, let host = url.host() {

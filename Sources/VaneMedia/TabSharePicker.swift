@@ -4,9 +4,11 @@ import WebKit
 import vane
 
 /// Chrome's "Choose what to share" dialog, in Vane's permission bubble: Tab, Window and
-/// Entire Screen along the top; for Tab, the tabs on the left and a preview of the one
-/// picked on the right; "Also share tab audio" at the foot. Window and Entire Screen have
-/// nothing to list here, because macOS asks which one in its own picker straight after.
+/// Entire Screen along the top (`displaySurface` picks the one it opens on, and
+/// `monitorTypeSurfaces: "exclude"` takes Entire Screen away); for Tab, the tabs on the left
+/// and a preview of the one picked on the right; "Also share tab audio" at the foot, on as in
+/// Chrome. Window and Entire Screen have nothing to list here, because macOS asks which one in
+/// its own picker straight after.
 struct TabSharePicker: View {
     enum Pane: String, CaseIterable, Identifiable {
         case tab = "Tab", window = "Window", screen = "Entire Screen"
@@ -23,10 +25,10 @@ struct TabSharePicker: View {
     @ObservedObject private var batterySaver = BatterySaver.shared
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
 
-    init(request: TabShareService.Request, pane: Pane = .tab, respond: @escaping (TabShareService.Choice) -> Void) {
+    init(request: TabShareService.Request, pane: Pane? = nil, respond: @escaping (TabShareService.Choice) -> Void) {
         self.request = request
         self.respond = respond
-        _pane = State(initialValue: pane)
+        _pane = State(initialValue: pane ?? request.pane)
         _selection = State(initialValue: request.preferCurrentTab ? request.candidates.first?.id : nil)
     }
 
@@ -41,7 +43,7 @@ struct TabSharePicker: View {
                     .font(Look.caption).foregroundStyle(.secondary)
             }
             Picker("Share", selection: $pane) {
-                ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(Pane.allCases.filter { $0 != .screen || request.screens }) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -74,7 +76,6 @@ struct TabSharePicker: View {
             }
             .font(.system(size: 14, weight: .semibold))
         }
-        .foregroundStyle(.primary.opacity(0.85))
         .padding(12)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Screen sharing request from \(request.site)")
