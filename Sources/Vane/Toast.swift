@@ -298,7 +298,7 @@ private struct ToastSlot: View {
                     height: max(0, slot.height - 16 - (downloadsVisible ? 40 + Look.inset : 0)))
                 let covered = store.palette != nil ||
                     (!store.libraryOpen && sidebarVisible && bounds[.sidebarCovered] != nil)
-                ToastHost()
+                ToastHost(alignment: chrome ? .center : .leading)
                     .frame(width: target.width, alignment: chrome ? .center : .leading)
                     .padding(.leading, target.minX)
                     .padding(.bottom, max(0, geometry.size.height - target.maxY))
@@ -348,6 +348,9 @@ private struct ToastSlot: View {
 /// Dark whatever the appearance, like the command bar, with the space's colour washed over it.
 struct ToastHost: View {
     var stickyOnly = false
+    /// Over the sidebar or Library a short pill centres under a full-width update card
+    /// rather than hugging its left edge; at the page corner it keeps to the corner.
+    var alignment: HorizontalAlignment = .leading
     @EnvironmentObject var store: TabStore
     @ObservedObject private var toasts = Toasts.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -358,7 +361,7 @@ struct ToastHost: View {
         // Grows upward from the footer: the thing that just happened is the pill nearest
         // it, and the sticky notice — when there is one — rises above. A ZStack put them in
         // depth, where the second one is simply invisible.
-        VStack(alignment: .leading, spacing: Look.rowGap) {
+        VStack(alignment: alignment, spacing: Look.rowGap) {
             // Keep each of the two slots stable when its news changes. Rapid actions
             // rewrite the existing pill rather than accumulating departing toast views.
             ForEach(mine, id: \.sticky) { toast in
