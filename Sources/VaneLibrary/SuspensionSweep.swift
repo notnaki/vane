@@ -70,7 +70,8 @@ import vane
             let probe = BoundedProbe()
             probe.continuation = continuation
             probe.timeout = Task { @MainActor in
-                do { try await Task.sleep(for: limit) } catch { return }
+                // Suspending: time asleep must not count as silence.
+                do { try await Task.sleep(for: limit, clock: .suspending) } catch { return }
                 probe.finish(false)
             }
             web.evaluateJavaScript("1") { _, _ in probe.finish(true) }
@@ -150,46 +151,43 @@ import vane
         }
     }
 
-    /// Once, on waking from a long sleep (`Suspension.shouldRefreshAfterSleep`). A page that
-    /// no longer runs script is rebuilt wherever it is, the one on screen too: it is dead
-    /// already, and any input in it with it. Every other background favorite and pin is
-    /// parked under the sweep's own protections and reloads when it is next shown.
+    /// Once, on waking from a long sleep (`Suspension.longSleep`). A page that no longer runs
+    /// script is rebuilt wherever it is, the one on screen too: it is dead already, and any
+    /// input in it with it. A page that still answers is left exactly as it was.
+    ///
+    /// The check waits a few seconds and asks twice before calling a page dead: every
+    /// content process thaws at once on wake, and a page that is only slow must not lose
+    /// what is in it. A page held by a sheet (an alert, a print panel) or a debugger cannot
+    /// answer either, and is skipped.
     static func refreshAfterSleep() {
-        let now = Date.now
-        let membership = Suspension.Membership(stores: TabStore.all)
-        for tab in membership.tabs {
-            let initial = facts(tab, now: now, active: membership.isActive(tab), stashed: membership.isStashed(tab),
-                                warm: membership.isWarm(tab))
-            guard !initial.suspended, initial.loaded, !initial.isPrivate,
-                  initial.active || Suspension.shouldRefreshAfterSleep(initial) else { continue }
-            Task { @MainActor [weak tab] in
-                if let tab { await refreshIfStale(tab) }
+        Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(5), clock: .suspending) } catch { return }
+            for tab in Suspension.Membership(stores: TabStore.all).tabs {
+                Task { @MainActor [weak tab] in
+                    if let tab { await reviveIfDead(tab) }
+                }
             }
         }
     }
 
-    private static func refreshIfStale(_ tab: Tab) async {
+    private static func reviveIfDead(_ tab: Tab) async {
         let identity = ObjectIdentifier(tab)
-        guard !checking.contains(identity), let web = tab.existingWeb else { return }
+        // The idle sweep may be probing this tab right now; give it a moment rather than skip it.
+        for _ in 0..<10 where checking.contains(identity) {
+            do { try await Task.sleep(for: .seconds(1), clock: .suspending) } catch { return }
+        }
+        guard !checking.contains(identity), !tab.suspended, let web = tab.existingWeb,
+              let initial = currentFacts(tab, now: .now), initial.loaded, !initial.isPrivate else { return }
         checking.insert(identity)
         defer { checking.remove(identity) }
         let pageURL = web.url
-        guard await answers(web) else {
-            guard tab.existingWeb === web, let current = currentFacts(tab, now: .now), !current.isPrivate else { return }
-            if current.active { tab.revive() } else { tab.suspend() }
-            return
-        }
-        guard let initial = currentFacts(tab, now: .now), Suspension.shouldRefreshAfterSleep(initial) else { return }
-        let playing: Bool
-        if tab.pictureInPicture { playing = true }
-        else { playing = await protectedPlayback(in: web) && !TabAudio.isMuted(tab) }
-        let hasInput = await tab.hasUnsubmittedInput()
-        guard tab.existingWeb === web, web.url == pageURL, var fresh = currentFacts(tab, now: .now) else { return }
-        fresh.playing = playing || tab.pictureInPicture || tab.inMeetCall || DevicesHooks.inUse(tab.id)
-            || ExtensionDebugger.driven.contains(tab.id)
-            || (MediaState.shared.isPlaying(tab) && !TabAudio.isMuted(tab))
-        fresh.hasInput = hasInput
-        if Suspension.shouldRefreshAfterSleep(fresh) { tab.suspend() }
+        func blocked() -> Bool { web.window?.attachedSheet != nil || ExtensionDebugger.driven.contains(tab.id) }
+        if blocked() { return }
+        if await answers(web) || blocked() { return }
+        if await answers(web) { return }
+        guard !blocked(), tab.existingWeb === web, web.url == pageURL,
+              let current = currentFacts(tab, now: .now), !current.isPrivate else { return }
+        if current.active { tab.revive() } else { tab.suspend() }
     }
 
     /// Pressure changes the idle threshold, never the media or draft protections.
