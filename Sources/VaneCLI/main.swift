@@ -54,12 +54,17 @@ default: break
 /// One command: its output, or a thrown `CLI.Failure`. `batch` runs several over this, and
 /// names the failing `step`. JSON is printed whole; only plain text is cut at `--max`. A
 /// command that couldn't find its element prints the page's snapshot with the error.
+/// The code of the last error Vane answered with, for `batch`'s `?` steps.
+var lastErrorCode: String?
+
 @MainActor func execute(_ arguments: CLI.Arguments, step: Int? = nil) throws -> (text: String, json: Bool, plain: String) {
+    lastErrorCode = nil
     let json = arguments.has("--json")
     let call = try CLI.call(for: arguments, stdin: readStdin)
     let directories = CLI.socketDirectories(dataDir: arguments.value("--data-dir"), environment: environment, home: home)
     var reply = try CLI.send(call, directories: directories)
     if var error = reply["error"] as? [String: Any] {
+        lastErrorCode = error["code"] as? String
         if json {
             if let step { error["step"] = step; reply["error"] = error }
             say(String(decoding: try JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self))
@@ -110,9 +115,11 @@ do {
             guard step.positional.first != "batch" else { throw CLI.Failure.refused("batch can't run batch") }
             if !step.has("--json") { say("$ vane " + trimmed) }
             let output: (text: String, json: Bool, plain: String)
-            do { output = try execute(step, step: number) } catch CLI.Failure.refused(let m) where optional {
-                // First line only: the page's snapshot rides along on a not-found error.
-                say("skipped: " + (m.split(separator: "\n").first.map(String.init) ?? m), max: limit(step))
+            // Only "the page isn't like that" is skipped: a typo, Stop or a question for the user still ends the batch.
+            do { output = try execute(step, step: number) } catch CLI.Failure.refused(let m)
+                where optional && ["no_element", "stale_ref", "timeout"].contains(lastErrorCode ?? "") {
+                // First line only: the page's snapshot rides along on a not-found error. JSON already printed the error.
+                if !step.has("--json") { say("skipped: " + (m.split(separator: "\n").first.map(String.init) ?? m), max: limit(step)) }
                 continue
             }
             show(output, max: limit(step))

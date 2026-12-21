@@ -119,6 +119,8 @@ import vane
             guard let name = TabActions.cleanName(try request.require("name")) else { throw ControlError.bad("name the folder") }
             let tabs = (request.params["tabs"] as? [String] ?? []).map { try? tab($0) }
             guard let store = tabs.first??.1 ?? front(little: false) else { throw ControlError.refused("no window to make a folder in") }
+            // A Little Vane keeps no pins: the folder would be gone at the next launch.
+            guard !store.isLittle else { throw ControlError.refused("Little Vane has no folders; move the tabs to a window first") }
             // All checked before anything is made, so a bad tab leaves no half-filled folder.
             let ids = try zip(request.params["tabs"] as? [String] ?? [], tabs).map { raw, found in
                 guard let (tab, owner) = found else { throw ControlError("no_tab", "no tab \(raw); `vane tabs` lists them") }
@@ -233,7 +235,8 @@ import vane
 
     static func everyTab() -> [Located] {
         stores().flatMap { store in
-            store.everyTab.map { tab in
+            // A locked folder's tabs don't exist for an agent, as for extensions.
+            store.everyTab.filter { !store.isTabLocked($0.id) }.map { tab in
                 let id = store.space(stashing: tab.id) ?? store.currentSpaceID
                 return Located(tab: tab, store: store, space: store.spaces.first { $0.id == id })
             }
@@ -281,7 +284,9 @@ import vane
 
     /// A pinned folder in `store`'s current Space, by name (case ignored); refused when two share it.
     private static func folder(named name: String, in store: TabStore) throws -> UUID {
-        let matches = store.pins.entries.compactMap(\.folder).filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        let matches = store.pins.entries.compactMap(\.folder).filter {
+            $0.name.caseInsensitiveCompare(name) == .orderedSame && !store.isTabLocked($0.id)
+        }
         guard matches.count < 2 else { throw ControlError.refused("\(matches.count) folders are named \(name); rename one in the sidebar") }
         guard let found = matches.first else {
             throw ControlError("no_folder", "no folder \(name) in this Space; `vane folder new \(name)` makes one")

@@ -557,7 +557,7 @@ enum CLI {
                                        reuses a tab already showing URL unless --new)
           activate TAB|SPACE           move TAB --space S|--folder F|--pin|--unpin
           folder new NAME [TAB…]       (pinned, in the front window's Space)   space new NAME
-          settings                     settings set KEY VALUE   (appearance, sounds, search engine, Battery Saver, Max helpers)
+          settings                     settings set KEY VALUE   (Battery Saver, search engine, sounds, tab previews, Max helpers)
           commands                     run "Command name"
           state [sidebar|library|space|window]
           call METHOD [-p k=v]… [--params JSON|-]     methods [NAME]

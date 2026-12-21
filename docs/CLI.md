@@ -74,8 +74,9 @@ or a wait timed out, the error names the step (`batch step 2 failed: no_element:
 is followed by `the page now:` and the tab's `snapshot -i`, so the next attempt needs no
 extra look. With `--json` the error object carries `snapshot` (and `step` in a batch).
 
-A step that may not apply starts with `?`. If it fails, the batch prints `skipped: …` and goes
-on. A missing element is still waited for, up to 5 s. A step's own `--tab` picks its tab, so
+A step that may not apply starts with `?`. If its element isn't there, its ref is stale or its
+wait times out, the batch prints `skipped: …` and goes on; any other failure (a typo, Stop, a
+question only the user can answer) still stops it. A missing element is still waited for, up to 5 s. A step's own `--tab` picks its tab, so
 one batch can read one site and fill in another:
 
 ```sh
@@ -233,11 +234,14 @@ see. Turn it on only for agents you trust with your logged-in sites.
   copy, which has no switch, stays stopped until it is relaunched.
 - The snapshot, `find`, `get`, `text`, `read` and the `changes:` an action prints never
   read a password field's value. That is no guard against `eval`, which can.
+- Tabs in a locked folder, and the folder itself, don't exist for `vane` until you unlock it,
+  just as for extensions.
 - There is no method to quit Vane, delete browsing data, read or fill saved passwords
   from Vane's password manager or install extensions. `vane settings set` changes only the
   settings `vane settings` lists (Battery Saver, the search engine, sounds, haptics, tab
   previews, warn before quitting and the Max helpers), never one about privacy, security,
-  accounts, sync, data, extensions or agent control. A backup restore
+  accounts, sync, data, extensions or agent control. Most of these sync through iCloud like
+  any change you make, so they reach your other Macs too. A backup restore
   never turns the switch on.
 - `vane run` takes only these command-bar rows: New Tab, Reopen Closed Tab, Reload, Reload
   Ignoring Cache, Back, Forward, Find, Zoom In, Zoom Out, Actual Size, Reader Mode,
