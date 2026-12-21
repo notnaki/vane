@@ -384,11 +384,10 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
     ///
     /// Protected pages count too: the budget is about what the pages hold, not who holds it.
     ///
-    /// ponytail: a fixed quarter of physical memory, and resident size rather than
-    /// footprint (the sandbox denies proc_pid_rusage on a page's process; measured).
-    /// Resident size leaves out what macOS has compressed (measured: 470 MB resident for a
-    /// 1478 MB footprint), so this trips late rather than early. Cross-site frames in
-    /// processes of their own are not counted. A setting if anyone asks.
+    /// ponytail: a fixed quarter of physical memory, measured as each page process's
+    /// footprint (compressed pages included; resident size once read 470 MB for a 1478 MB
+    /// footprint and tripped this far too late). Cross-site frames in processes of their own
+    /// are not counted. A setting if anyone asks.
     package nonisolated static func isOverBudget(used: UInt64, physical: UInt64) -> Bool { used > physical / 4 }
 
     /// Written by VaneLibrary's sweep (`SuspensionSweep`); read by `Predictive`.
