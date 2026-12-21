@@ -120,7 +120,7 @@ import WebKit
                                   modifiers: NSEvent.ModifierFlags, enabled: Bool) -> Open {
         guard let scheme = to.scheme?.lowercased(), scheme == "http" || scheme == "https"
         else { return .navigate }
-        return decision(kind: sourceKind, sameSite: sameSite(from, to),
+        return decision(kind: sourceKind, sameSite: sameSite(from, to) && !leavesSite(to),
                         shift: modifiers.contains(.shift),
                         command: modifiers.contains(.command), setting: enabled)
     }
@@ -133,6 +133,29 @@ import WebKit
     package nonisolated static func sameSite(_ a: URL, _ b: URL) -> Bool {
         guard let x = registrable(a), let y = registrable(b) else { return false }
         return x == y
+    }
+
+    /// A link that is on the site only in name: the address belongs to the site, but all it
+    /// does is send you somewhere else. Google News is the case that matters — every headline
+    /// is `news.google.com/read/…`, which forwards to the publisher — so reading the href alone
+    /// called each headline a same-site link, and a pinned Google News opened them as tabs
+    /// instead of in Peek. These are judged by where they are going, which is off the site.
+    ///
+    /// ponytail: a short list of well-known outbound paths, not a watch on redirects. A
+    /// redirect is only seen after the tab has started loading, and these are the ones a
+    /// kept tab actually meets. Upgrade path: peek a kept tab's same-site navigation whose
+    /// first committed page is on another site.
+    nonisolated static func leavesSite(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased() else { return false }
+        let path = url.path(percentEncoded: true)
+        switch host {
+        case "news.google.com":
+            return ["/read/", "/articles/", "/rss/articles/"].contains { path.hasPrefix($0) }
+        case "google.com", "www.google.com":
+            return path == "/url"
+        default:
+            return false
+        }
     }
 
     /// The registrable domain of a url's host: `mail.example.com` → `example.com`.
