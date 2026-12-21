@@ -3406,6 +3406,7 @@ private struct FavoriteTile: View {
     if tab.inMeetCall { bits.append("in a Google Meet call") }
     if TabAudio.isMuted(tab) { bits.append("muted") } else if tab.audible { bits.append("playing audio") }
     if store.extensions.debugger.session(on: tab.id) != nil { bits.append("controlled by an extension") }
+    if tab.agentUse != nil { bits.append("in use by an agent") }
     if tab.needsRecovery { bits.append("paused after an unexpected stop, select to recover") }
     else if tab.sidebarSleeping { bits.append("sleeping") }
     else { bits.append(tab.loading ? "loading" : "loaded") }
@@ -7152,6 +7153,7 @@ private struct TabRowTrailing: View {
             // Do not construct that button's focus/tooltip graph in every preview.
             HStack(spacing: 0) {
                 debuggerGlyph
+                AgentTabGlyph(use: tab.agentUse)
                 if tab.audible || TabAudio.isMuted(tab) { audioGlyph }
                 branchCount
                 if tab.sidebarSleeping { moon }
@@ -7203,6 +7205,7 @@ private struct TabRowTrailing: View {
         // belongs to the row's own tap and so *shows* the tab from between its two glyphs.
         HStack(spacing: 0) {
             debuggerGlyph
+            AgentTabGlyph(use: tab.agentUse)
             if tab.audible || TabAudio.isMuted(tab) {
                 Button { TabAudio.toggleMute(tab) } label: {
                     audioGlyph

@@ -1,6 +1,9 @@
 import SwiftUI
 import WebKit
 
+/// How an agent is using a tab, for its sidebar row (`Tab.agentUse`).
+package enum AgentUse { case reading, acting }
+
 /// What an agent driving Vane through the `vane` CLI (VaneControl) is doing right now.
 /// Each request touches it; it clears `hold` after the agent's last one. Stop turns it into
 /// "Agent control stopped" for `stoppedHold`, in the same place, before it goes.
@@ -44,6 +47,7 @@ import WebKit
         settleUntil = [:]
         notes = [:]
         epoch += 1
+        unmarkTabs()
         releaseChoosers()
         clear(after: Self.stoppedHold)
     }
@@ -58,6 +62,7 @@ import WebKit
             if active { active = false }
             if acting { acting = false }
             if stopped { stopped = false }
+            unmarkTabs()
             if requests == 0 { releaseChoosers() }
         }
     }
@@ -85,7 +90,29 @@ import WebKit
         guard acting.epoch == epoch, let count = actingRequests[acting.tab] else { return }
         actingRequests[acting.tab] = count > 1 ? count - 1 : nil
         settleUntil = settleUntil.filter { $0.value > now }
-        if count == 1 { settleUntil[acting.tab] = now + Self.settle }
+        if count == 1 {
+            settleUntil[acting.tab] = now + Self.settle
+            if let tab = marked[acting.tab]?.tab, tab.agentUse == .acting { tab.agentUse = .reading }
+        }
+    }
+
+    // MARK: Tabs in use
+
+    private struct WeakTab { weak var tab: Tab? }
+    /// Tabs the agent used during this hold: their rows show `AgentTabGlyph` until it ends.
+    private var marked: [UUID: WeakTab] = [:]
+
+    /// A request on `tab` is starting. Acting outranks reading until that action ends; only
+    /// a change is assigned, so only that row redraws.
+    package func mark(_ tab: Tab, acting: Bool) {
+        let use: AgentUse = acting || tab.agentUse == .acting ? .acting : .reading
+        if tab.agentUse != use { tab.agentUse = use }
+        marked[tab.id] = WeakTab(tab: tab)
+    }
+
+    private func unmarkTabs() {
+        marked.values.forEach { $0.tab?.agentUse = nil }
+        marked = [:]
     }
 
     /// Whether native UI for `tabID` should not open now: an agent's acting request on that
@@ -134,6 +161,30 @@ import WebKit
     private var notes: [UUID: [String]] = [:]
     package func note(_ tabID: UUID, _ text: String) { notes[tabID, default: []].append(text) }
     package func takeNotes(_ tabID: UUID) -> [String] { notes.removeValue(forKey: tabID) ?? [] }
+}
+
+/// A sidebar row's sign that an agent is using its tab: the pill's glyph, pulsing while an
+/// action runs there. Beside the extension debugger's glyph, which says the same for an extension.
+struct AgentTabGlyph: View {
+    let use: AgentUse?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var batterySaver = BatterySaver.shared
+
+    var body: some View {
+        let still = reduceMotion || batterySaver.isActive
+        ZStack {
+            if let use {
+                Image(systemName: "cursorarrow.motionlines")
+                    .font(Look.rowGlyph)
+                    .symbolEffect(.pulse, isActive: use == .acting && !still)
+                    .frame(width: Look.rowTarget, height: Look.rowTarget)
+                    .vaneTooltip("An agent is using this tab")
+                    .accessibilityLabel("Agent is using this tab")
+                    .transition(.opacity)
+            }
+        }
+        .animation(still ? nil : Look.appear, value: use == nil)
+    }
 }
 
 /// "Agent is controlling Vane · Stop", centred at the top of the page in the window the

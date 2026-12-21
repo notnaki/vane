@@ -688,6 +688,8 @@ import VaneTools
     /// the same shape: `tab` and `text`, with `title` and `url` once the page answered.
     static func opened(_ tab: Tab, _ r: ControlRequest, loading: Bool = true) async throws -> Any {
         try Task.checkCancellation()
+        // The tab `open` made or reused: its row shows the agent is using it, like any `--tab`.
+        AgentControlActivity.shared.mark(tab, acting: false)
         let id = ControlMethods.label(tab: tab)
         guard !r.bool("noSnapshot"), let web = tab.existingWeb else { return ["tab": id, "text": id] }
         if let note = try await settle(web, tab, navigates: loading) { return ["tab": id, "text": id + "\n" + note] }

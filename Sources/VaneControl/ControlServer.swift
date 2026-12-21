@@ -81,6 +81,7 @@ import vane
         showPill(touch, tab: tab)
         let activity = AgentControlActivity.shared
         activity.requests += 1
+        if touch != .nothing, let used = tab?.0 { activity.mark(used, acting: touch == .acts) }
         // Native UI this tab opens is held for the agent only while it acts there (`drives`).
         let acting = touch == .acts ? tab.map { activity.beginActing($0.0.id) } : nil
         // The hold runs from the end of the agent's last request: a long one doesn't use it up.

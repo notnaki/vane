@@ -484,6 +484,21 @@ final class ControlTests: XCTestCase {
         XCTAssertFalse(activity.drives(tab, now: now + 1), "a request that ends after Stop starts no window")
     }
 
+    @MainActor func testTabRowsShowWhatTheAgentIsDoingThere() {
+        let activity = AgentControlActivity()
+        let tab = Tab(url: URL(string: "https://example.com")!, profileID: UUID())
+        activity.mark(tab, acting: false)
+        XCTAssertEqual(tab.agentUse, .reading)
+        activity.mark(tab, acting: true)
+        let click = activity.beginActing(tab.id)
+        activity.mark(tab, acting: false)
+        XCTAssertEqual(tab.agentUse, .acting, "a read during a click doesn't soften the row")
+        activity.endActing(click)
+        XCTAssertEqual(tab.agentUse, .reading, "the action ended; the row stays marked for the hold")
+        activity.end(stopped: nil)
+        XCTAssertNil(tab.agentUse, "Stop clears every row")
+    }
+
     func testOverfullAndCutRightsMessagesLeaveNothingOpen() throws {
         func openCount() -> Int { (0..<4096).filter { fcntl(Int32($0), F_GETFD) != -1 }.count }
         var pair: [Int32] = [0, 0]

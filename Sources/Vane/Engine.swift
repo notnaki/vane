@@ -689,6 +689,9 @@ package struct TitleReveal: Equatable, Sendable {
     var pipFrame: WKFrameInfo?
     /// Making noise the user can hear. Muting the tab clears it.
     @Published var audible = false
+    /// An agent driving Vane through the `vane` CLI is using this tab: the sidebar row's
+    /// glyph. Set and cleared by `AgentControlActivity`.
+    @Published package var agentUse: AgentUse?
     @Published package var favicon: NSImage?
     /// The link under the pointer, for the status bar. nil when nothing is hovered. Only
     /// the status bar reads it, so crossing links redraws nothing else; see `progress`.
