@@ -384,6 +384,7 @@ package struct VanePageOutlineButtonStyle: ButtonStyle {
 package struct PageHoverStyle: ButtonStyle {
     var outset: CGFloat
     var radius: CGFloat
+    @Environment(\.isEnabled) private var enabled
     package init(outset: CGFloat = 4, radius: CGFloat = Look.chipRadius) { self.outset = outset; self.radius = radius }
     package func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -392,6 +393,8 @@ package struct PageHoverStyle: ButtonStyle {
                     .fill(Look.ink(pressed ? 0.10 : hovered ? 0.05 : 0))
                     .padding(-outset)
             })
+            // A custom style drops `.plain`'s disabled dimming.
+            .opacity(enabled ? 1 : Look.dimmed)
     }
 }
 
@@ -403,8 +406,9 @@ private struct PageHover<Fill: View>: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background { fill(enabled && hovered, enabled && pressed) }
-            .contentShape(.rect)
             .onHover { hovered = $0 }
+            .onChange(of: enabled) { _, enabled in if !enabled { hovered = false } }
+            .onDisappear { hovered = false }
             .animation(Motion.reduced ? nil : Look.quick, value: hovered)
     }
 }

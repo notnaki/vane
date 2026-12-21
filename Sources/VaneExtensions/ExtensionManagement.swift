@@ -383,7 +383,7 @@ struct ExtensionManagementView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Button { Motion.list { selected = nil }; searchFocused = true } label: {
                     Label("All Extensions", systemImage: "chevron.left")
-                }.buttonStyle(PageHoverStyle()).padding(.horizontal, 22).padding(.vertical, 14)
+                }.buttonStyle(PageHoverStyle()).foregroundStyle(Color.accentColor).padding(.horizontal, 22).padding(.vertical, 14)
                     .accessibilityLabel("Back to extension list")
                     .keyboardShortcut(.escape, modifiers: [])
                 Divider()
@@ -553,7 +553,7 @@ private struct ExtensionListRow: View {
                 Button { host.togglePin(entry.path) } label: {
                     Image(systemName: host.pins.contains(entry.path) ? "pin.fill" : "pin")
                         .frame(width: 20, height: 20)
-                }.buttonStyle(PageHoverStyle())
+                }.buttonStyle(PageHoverStyle()).foregroundStyle(Color.accentColor)
                     .accessibilityLabel((host.pins.contains(entry.path) ? "Unpin " : "Pin ") + entry.name)
                     .help(host.pins.contains(entry.path) ? "Unpin from the toolbar" : host.canPin ? "Pin to the toolbar" : "Three extensions are already pinned. Unpin one first.")
                     .disabled(entry.busy || (!host.pins.contains(entry.path) && !host.canPin))
