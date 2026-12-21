@@ -97,11 +97,33 @@ struct NativeSidebarStructuralKey: Equatable {
     private var withdrawn: Set<UUID> = []
     private var scheduled = false
     private var started = false
+    private var lastEnqueue = 0
+    /// How long the barrier waits after the last row enqueued before starting with the rows
+    /// that came. A row that never enqueued (its owner hidden, not removed, so it never
+    /// withdrew) otherwise held the whole strip folded beneath its header, its slots empty,
+    /// until the next fold. Counted from each enqueue, so owners still mounting on a busy
+    /// main thread keep the strip together. Rows enqueued after the start land at rest, as a
+    /// late owner already does.
+    static var deadline: Duration = .milliseconds(200)
     init(animation: Animation) { self.animation = animation }
     func admit(_ ids: Set<UUID>) {
         guard !started else { return }
+        // Only the first admission arms it: every reconcile admits again, and a busy
+        // section reconciling within each deadline would otherwise postpone it for good.
+        let first = expected == nil
         expected = ids.subtracting(withdrawn)
+        if first && !pending.isEmpty { armDeadline() }
         scheduleIfReady()
+    }
+    private func armDeadline() {
+        lastEnqueue &+= 1
+        let mark = lastEnqueue
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.deadline)
+            guard let self, mark == self.lastEnqueue, !self.started, self.expected != nil,
+                  !self.pending.isEmpty else { return }
+            self.start()
+        }
     }
     func enqueue(_ id: UUID, apply: @escaping () -> Void, completed: @escaping () -> Void) {
         guard !started else {
@@ -113,6 +135,7 @@ struct NativeSidebarStructuralKey: Equatable {
         }
         withdrawn.remove(id)
         pending[id] = Request(apply: apply, completed: completed)
+        armDeadline()
         scheduleIfReady()
     }
     func withdraw(_ id: UUID) {
@@ -130,14 +153,17 @@ struct NativeSidebarStructuralKey: Equatable {
             self.scheduled = false
             guard !self.started, let expected = self.expected, !expected.isEmpty,
                   expected.isSubset(of: Set(self.pending.keys)) else { return }
-            self.started = true
-            let requests = Array(self.pending.values)
-            self.pending.removeAll()
-            withAnimation(self.animation, completionCriteria: .removed) {
-                requests.forEach { $0.apply() }
-            } completion: {
-                requests.forEach { $0.completed() }
-            }
+            self.start()
+        }
+    }
+    private func start() {
+        started = true
+        let requests = Array(pending.values)
+        pending.removeAll()
+        withAnimation(animation, completionCriteria: .removed) {
+            requests.forEach { $0.apply() }
+        } completion: {
+            requests.forEach { $0.completed() }
         }
     }
 }
