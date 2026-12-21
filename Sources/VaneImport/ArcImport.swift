@@ -481,9 +481,9 @@ extension ArcImport {
     /// What the import managed to do, for the toast at the end — and what it did not, which
     /// is the half a summary of successes alone cannot say.
     struct Counts: Sendable {
-        var profiles = 0, spaces = 0, spacesSkipped = 0
+        var profiles = 0, spaces = 0, spacesSkipped = 0, spacesUpdated = 0
         var favourites = 0, liveFolders = 0
-        var passwords = 0, passwordsAlready = 0, passwordsSkipped = 0
+        var passwords = 0, passwordsAlready = 0, passwordsSkipped = 0, passwordsUpdated = 0
         var cookies = 0, cookiesSkipped = 0, cookiesFailed = 0, history = 0, bookmarks = 0
         var historyImportFailures: [String] = []
         var sidebarWarnings = ArcSidebar.Warnings()
@@ -505,7 +505,7 @@ extension ArcImport {
         /// reads as "Arc had none", which is the opposite of what happened.
         var wrongKey: Bool {
             !noKey && locked > 0 && refused == 0 && passwords == 0 && passwordsAlready == 0
-                && cookies == 0 && cookiesSkipped == 0 && cookiesFailed == 0
+                && cookies == 0 && cookiesSkipped == 0 && cookiesFailed == 0 && passwordsUpdated == 0
         }
     }
 
@@ -726,13 +726,24 @@ extension ArcImport {
     /// second run safe: there is no field-by-field merge to get wrong, and a user who wants
     /// one space again can rename or delete the one they have.
     ///
+    /// `update` instead replaces it: the Vane Space is deleted the ordinary way (its pages to
+    /// the Archive, protected folders asking first) and Arc's takes its place in the list, its
+    /// link rules and the Space order. A fresh id, not the old one: iCloud sync may already
+    /// have recorded the old id as deleted, and other Macs would refuse it from then on.
+    ///
     /// The new Space identity, or nil when skipped. Link rules only target Spaces actually
     /// imported by this run, never an unrelated Vane Space sharing the same display name.
     @MainActor private static func write(_ arc: ArcSpace, into profileID: UUID, ignoring placeholder: UUID? = nil,
-                                         counts: inout Counts) async throws -> UUID? {
-        guard !ProfileManager.shared.spaces(for: profileID)
-            .contains(where: { $0.id != placeholder && $0.name.caseInsensitiveCompare(arc.title) == .orderedSame })
-        else { counts.spacesSkipped += 1; return nil }
+                                         update: Bool = false, counts: inout Counts) async throws -> UUID? {
+        let before = ProfileManager.shared.spaces(for: profileID)
+        var replacing: (id: UUID, index: Int, showing: [TabStore])?
+        if let i = before.firstIndex(where: { $0.id != placeholder && $0.name.caseInsensitiveCompare(arc.title) == .orderedSame }) {
+            let old = before[i].id
+            let showing = TabStore.all.filter { $0.profileID == profileID && $0.currentSpaceID == old }
+            guard update, await Spaces.deleteAsync(old, in: profileID) else { counts.spacesSkipped += 1; return nil }
+            try Task.checkCancellation()
+            replacing = (old, i, showing)
+        }
 
         let (pins, pinnedURLs, pinnedTitles) = shape(arc.pinned)
         // Today has a shape of its own on disk — a second key of exactly the same form, named
@@ -741,7 +752,26 @@ extension ArcImport {
         // what `flatten` used to do to them.
         let (todayShape, todayURLs, todayTitles) = shape(arc.today)
 
-        var space = ProfileManager.shared.createSpace(name: arc.title, in: profileID)
+        var space: Space
+        if let replacing {
+            let manager = ProfileManager.shared
+            space = Space(name: arc.title, profileID: profileID)
+            var all = manager.spaces(for: profileID)
+            all.insert(space, at: min(replacing.index, all.count))
+            manager.saveSpaces(all, for: profileID)
+            if let j = manager.spaceOrder.firstIndex(of: replacing.id) {
+                var order = manager.spaceOrder
+                order[j] = space.id
+                manager.saveSpaceOrder(order)
+            }
+            let old = replacing.id.uuidString, new = space.id.uuidString
+            let rules = AirTraffic.rules
+            if rules.contains(where: { $0.destination == old }) {
+                AirTraffic.rules = rules.map { var rule = $0; if rule.destination == old { rule.destination = new }; return rule }
+            }
+        } else {
+            space = ProfileManager.shared.createSpace(name: arc.title, in: profileID)
+        }
         space.icon = arc.icon ?? space.icon
         space.pinnedTabURLs = pinnedURLs
         space.tabURLs = todayURLs
@@ -771,7 +801,14 @@ extension ArcImport {
         let parked = space.layout != nil ? parkedTitles(in: workspace)
             : pinnedTitles.merging(todayTitles, uniquingKeysWith: { a, _ in a }).mapValues { Parked(title: $0) }
         try await saveImportedTitles(parked, space: space.id, profileID: profileID, in: Store.directory)
-        counts.spaces += 1
+        if let replacing {
+            counts.spacesUpdated += 1
+            // The delete moved these windows off the Space; bring them back to the new one.
+            for store in replacing.showing where TabStore.all.contains(where: { $0 === store }) {
+                store.spacesChanged()
+                store.switchTo(space: space)
+            }
+        } else { counts.spaces += 1 }
         return space.id
     }
 
@@ -875,12 +912,25 @@ extension ArcImport {
     /// Keep existing credentials and the first successfully saved row for each origin/account.
     /// The reader orders Arc's rows by last password modification (creation in old schemas),
     /// so duplicates have a deterministic winner.
+    ///
+    /// `update`, when given, is offered the first Arc row for each login Vane already has:
+    /// nil when Vane's password is the same, else whether replacing it succeeded.
     static func importLogins(_ logins: [(origin: PasswordOrigin, account: String, password: String)],
                              existing: Set<String>, counts: inout Counts,
+                             update: ((PasswordOrigin, String, String) -> Bool?)? = nil,
                              save: (PasswordOrigin, String, String) -> Bool) {
         var already = existing
+        var offered: Set<String> = []
         for login in logins {
             let id = login.origin.key(account: login.account)
+            if existing.contains(id), let update, offered.insert(id).inserted {
+                switch update(login.origin, login.account, login.password) {
+                case nil: counts.passwordsAlready += 1
+                case true?: counts.passwordsUpdated += 1
+                case false?: counts.refused += 1
+                }
+                continue
+            }
             guard !already.contains(id) else { counts.passwordsAlready += 1; continue }
             if save(login.origin, login.account, login.password) {
                 already.insert(id)
@@ -890,7 +940,7 @@ extension ArcImport {
     }
 
     @MainActor private static func write(logins: [(origin: PasswordOrigin, account: String, password: String)],
-                                         into profileID: UUID, counts: inout Counts) async throws {
+                                         into profileID: UUID, update: Bool, counts: inout Counts) async throws {
         guard ProfileManager.shared.profiles.contains(where: { $0.id == profileID }) else {
             counts.refused += logins.count; return
         }
@@ -898,13 +948,21 @@ extension ArcImport {
         let result = try await Passwords.perform {
             var imported = Counts()
             guard !destination.isRetired else { imported.refused += logins.count; return imported }
-            importLogins(logins, existing: Set(Passwords.all(profileID: profileID).map(\.id)), counts: &imported) {
+            let replace: ((PasswordOrigin, String, String) -> Bool?)? = update ? { origin, account, password in
+                guard !destination.isRetired else { return false }
+                guard (try? Passwords.passwordChecked(origin: origin, account: account, profileID: profileID)) != password
+                else { return nil }
+                return Passwords.save(origin: origin, account: account, password: password, profileID: profileID)
+            } : nil
+            importLogins(logins, existing: Set(Passwords.all(profileID: profileID).map(\.id)), counts: &imported,
+                         update: replace) {
                 guard !destination.isRetired else { return false }
                 return Passwords.save(origin: $0, account: $1, password: $2, profileID: profileID, replacingExisting: false)
             }
             return imported
         }
         counts.passwords += result.passwords
+        counts.passwordsUpdated += result.passwordsUpdated
         counts.passwordsAlready += result.passwordsAlready
         counts.refused += result.refused
     }
@@ -923,11 +981,15 @@ extension ArcImport {
     ///
     /// One profile throwing never stops the next: a locked `History` in Arc's work profile
     /// must not cost the user the personal profile's spaces.
-    @MainActor static func apply(_ scan: Scan) async throws -> Counts {
-        try await ImportOperations.run { admission in try await applyAccepted(scan, admission: admission) }
+    ///
+    /// `update` makes Vane match Arc where both have the thing: same-named Spaces are replaced
+    /// by Arc's, and passwords that differ take Arc's. Everything else is the plain import.
+    @MainActor static func apply(_ scan: Scan, update: Bool = false) async throws -> Counts {
+        try await ImportOperations.run { admission in try await applyAccepted(scan, update: update, admission: admission) }
     }
 
-    @MainActor private static func applyAccepted(_ scan: Scan, admission: ImportOperations.Admission) async throws -> Counts {
+    @MainActor private static func applyAccepted(_ scan: Scan, update: Bool,
+                                                 admission: ImportOperations.Admission) async throws -> Counts {
         var counts = Counts()
         counts.sidebarWarnings = scan.sidebar.warnings
         let ids = profileIDs(for: scan, counts: &counts)
@@ -951,7 +1013,7 @@ extension ArcImport {
             guard let profileID = ids[space.profileDirectory],
                   ProfileManager.shared.profiles.contains(where: { $0.id == profileID }) else { continue }
             let ignoring = profileID == ProfileManager.defaultID ? placeholder : nil
-            if let id = try await write(space, into: profileID, ignoring: ignoring, counts: &counts) {
+            if let id = try await write(space, into: profileID, ignoring: ignoring, update: update, counts: &counts) {
                 spaceIDs[space.id] = id
                 gained.insert(profileID)
             }
@@ -984,7 +1046,7 @@ extension ArcImport {
                 counts.cookiesSkipped += opened.cookiesSkipped
                 try Task.checkCancellation()
                 let published = try await publishCookiesAfterCredentials({
-                    try await write(logins: opened.logins, into: profileID, counts: &counts)
+                    try await write(logins: opened.logins, into: profileID, update: update, counts: &counts)
                 }, publishCookies: {
                     guard ProfileManager.shared.profiles.contains(where: { $0.id == profileID }) else { return 0 }
                     guard profileID != Profile.incognito.id else { return 0 }
@@ -1090,14 +1152,17 @@ extension ArcImport {
                 StyledAlertRows(rows: reassurance)
             })
             alert.addButton(withTitle: "Import")
+            alert.addButton(withTitle: "Update Existing")
             alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let answer = alert.runModal()
+            guard answer == .alertFirstButtonReturn || answer == .alertSecondButtonReturn else { return }
+            let update = answer == .alertSecondButtonReturn
 
             // Said before the work rather than only after it: the sessions go in one cookie
             // at a time and a big Arc is a few seconds of nothing happening otherwise.
             Toasts.show("Importing from Arc…", icon: .spinner)
             do {
-                let counts = try await apply(scan)
+                let counts = try await apply(scan, update: update)
                 Toasts.show(report(counts), icon: .symbol("square.and.arrow.down"))
             } catch is CancellationError {
                 Toasts.show("Import cancelled", kind: .info, detail: "Completed changes were kept.")
@@ -1142,7 +1207,9 @@ extension ArcImport {
         .init("checkmark", "Nothing in Arc is changed, and Arc can stay open"),
         .init("key.viewfinder", "macOS asks once to let Vane read Arc's key from your keychain — "
             + "saved passwords and staying signed in need it"),
-        .init("rectangle.stack", "Spaces you already have with the same name are left alone"),
+        .init("rectangle.stack", "Import leaves Spaces you already have with the same name alone"),
+        .init("arrow.triangle.2.circlepath", "Update Existing replaces them with Arc's (their tabs go to the Archive) "
+            + "and takes Arc's password where it differs"),
     ]
 
     /// The toast: what happened, and then what did not.
@@ -1167,6 +1234,9 @@ extension ArcImport {
         if c.history > 0 { parts.append("\(c.history) history entr\(c.history == 1 ? "y" : "ies")") }
         if c.bookmarks > 0 { parts.append("\(c.bookmarks) bookmark\(c.bookmarks == 1 ? "" : "s")") }
 
+        var updated: [String] = []
+        if c.spacesUpdated > 0 { updated.append("\(c.spacesUpdated) space\(c.spacesUpdated == 1 ? "" : "s")") }
+        if c.passwordsUpdated > 0 { updated.append("\(c.passwordsUpdated) password\(c.passwordsUpdated == 1 ? "" : "s")") }
         var tail = c.sidebarWarnings.messages
         if c.routingRulesSkipped > 0 { tail.append("\(c.routingRulesSkipped) Air Traffic Control rules were skipped (unsupported match or destination, or Space not imported).") }
         if c.routingRulesAlready > 0 { tail.append("\(c.routingRulesAlready) duplicate or existing Air Traffic Control rules were kept.") }
@@ -1191,9 +1261,10 @@ extension ArcImport {
             tail.append("\(c.unreadable) Arc data file\(c.unreadable == 1 ? "" : "s") could not be read.")
         }
         tail.append(contentsOf: c.historyImportFailures)
+        if !updated.isEmpty { tail.insert("Updated " + updated.joined(separator: " and ") + " from Arc.", at: 0) }
         guard !parts.isEmpty else {
             return tail.isEmpty ? "Arc had nothing left to import."
-                : (["Nothing came across."] + tail).joined(separator: " ")
+                : (updated.isEmpty ? ["Nothing came across."] + tail : tail).joined(separator: " ")
         }
         return (["Imported " + parts.joined(separator: ", ") + "."] + tail).joined(separator: " ")
     }
