@@ -504,6 +504,7 @@ package enum MediaTray {
     func keepsRunning(_ tab: Tab) -> Bool {
         // The in-memory sets first; the tab's own published flags cost a key-path read each.
         isPlaying(tab) || asking.contains(tab.id) || held.contains(tab.id) || tab.inMeetCall || tab.pictureInPicture
+            || TabShares.shared.busy(tab.id)
     }
 
     func handle(_ body: Any, for tab: Tab, from frame: WKFrameInfo) {
@@ -703,6 +704,8 @@ package enum MediaTray {
 struct OffscreenPages: View {
     @EnvironmentObject var store: TabStore
     @ObservedObject private var media = MediaState.shared
+    /// A tab being shared is kept here too, and drawing: see `WebHost.conceal`.
+    @ObservedObject private var shares = TabShares.shared
 
     /// Everything already drawn in the card — the active tab, or every pane of its split.
     private var onScreen: Set<UUID> {

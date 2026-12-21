@@ -133,13 +133,23 @@ package final class WebHost: NSView {
     /// neither Tab-able nor readable by VoiceOver, and it costs no compositing either.
     /// Measured: it does *not* stop the page's media, unlike taking the view out of the
     /// window, which is what the mini audio player is up against in the first place.
+    ///
+    /// A page being shared is the exception: hidden, it would stop drawing, so the host stays
+    /// unhidden and conceals the page instead (`WebHost.conceal`).
     var offscreen = false {
         didSet {
             if offscreen != oldValue {
                 if offscreen { pageResizeOwnershipWillChange?() }
-                isHidden = offscreen
+                applyOffscreen()
             }
         }
+    }
+
+    func applyOffscreen() {
+        let paints = offscreen && web.map(TabShares.shared.paints) == true
+        isHidden = offscreen && !paints
+        guard let web, web.superview === self else { return }
+        if paints { WebHost.conceal(web) } else { WebHost.reveal(web) }
     }
 
     /// `offscreen` at init and not only through the property, so a host is what it is from
@@ -152,6 +162,7 @@ package final class WebHost: NSView {
         self.offscreen = offscreen
         isHidden = offscreen
         if let web { show(web) }
+        applyOffscreen()
     }
 
     package override func viewDidMoveToWindow() {
@@ -205,7 +216,7 @@ package final class WebHost: NSView {
         // automatic hints before ordinary autoresizing, including after a window
         // drag cleared them. Prepared pages have their native mask suspended.
         if !wasEmpty, !offscreen, window != nil, let web, web.superview === self,
-           !web.isHiddenOrHasHiddenAncestor,
+           !web.isOutOfSight,
            (newSize.width != previous.width && web.autoresizingMask.contains(.width)
             || newSize.height != previous.height && web.autoresizingMask.contains(.height)) {
             let mask = web.autoresizingMask
@@ -228,7 +239,8 @@ package final class WebHost: NSView {
     /// and stay, as does a docked inspector's split (a visible WKWebView sibling).
     func reseat(_ page: WKWebView) {
         guard page === web, page.superview === self, !page.autoresizingMask.isEmpty,
-              subviews.allSatisfy({ $0 === page || !($0 is WKWebView) || $0.isHidden }) else { return }
+              subviews.allSatisfy({ $0 === page || !($0 is WKWebView) || $0.isHidden
+                                       || ($0 as? LinkContextWebView)?.concealed == true }) else { return }
         func snap(_ value: CGFloat, to edge: CGFloat) -> CGFloat { abs(value - edge) < 1 ? edge : value }
         let frame = page.frame
         let minX = snap(frame.minX, to: bounds.minX), maxX = snap(frame.maxX, to: bounds.maxX)
@@ -349,7 +361,7 @@ package final class WebHost: NSView {
             addSubview(next)
             ground(next)
         }
-        next.isHidden = false
+        WebHost.reveal(next)
         web = next
         if outgoing !== next { PageResizeStyle.warm(next) }
         recent.removeAll { $0 === next }
@@ -375,7 +387,7 @@ package final class WebHost: NSView {
            let holder = window.firstResponder as? NSView, holder.isDescendant(of: outgoing) {
             window.makeFirstResponder(nil)
             DispatchQueue.main.async { [weak self, weak next] in
-                guard let self, let next, self.web === next, !next.isHidden,
+                guard let self, let next, self.web === next, !next.isOutOfSight,
                       next.window === window else { return }
                 window.makeFirstResponder(next)
             }
@@ -385,8 +397,9 @@ package final class WebHost: NSView {
                 Inspector.hideAttached(to: page, in: self)
                 page.removeFromSuperview()
             }
-            else { page.isHidden = true }
+            else { WebHost.conceal(page) }
         }
+        if offscreen { applyOffscreen() }
         // A page let go of here, and a page some other host or a suspension took out from
         // under this one, must not be kept alive by the order alone.
         recent.removeAll { $0.superview !== self }
@@ -398,7 +411,7 @@ package final class WebHost: NSView {
         if page.superview !== self { page.removeFromSuperview() }
         page.frame = bounds
         page.autoresizingMask = [.width, .height]
-        page.isHidden = true
+        WebHost.conceal(page)
         addSubview(page, positioned: .below, relativeTo: nil)
         ground(page)
         if !recent.contains(where: { $0 === page }) { recent.append(page) }
@@ -458,7 +471,10 @@ struct TabPage: View {
                 // foot: the top belongs to the find bar and a local site's dev bar.
                 .overlay(alignment: .bottom) {
                     if !offscreen {
-                        ExtensionDebuggerBanner(debugger: store.extensions.debugger, host: store.extensions, tab: tab.id)
+                        VStack(spacing: 0) {
+                            TabShareBar(tab: tab)
+                            ExtensionDebuggerBanner(debugger: store.extensions.debugger, host: store.extensions, tab: tab.id)
+                        }
                     }
                 }
             }
@@ -3810,6 +3826,7 @@ struct PaneStrip: View {
     @ViewBuilder private func trailing(hover: Bool) -> some View {
         HStack(spacing: 0) {
             ExtensionDebuggerRowGlyph(debugger: store.extensions.debugger, tabs: panes.map(\.id))
+            TabShareRowGlyph(tabs: panes.map(\.id))
             if let voice = panes.first(where: { $0.audible || TabAudio.isMuted($0) }) {
                 Button { TabAudio.toggleMute(voice) } label: {
                     Image(systemName: TabAudio.isMuted(voice) ? "speaker.slash.fill" : "speaker.wave.2.fill")
@@ -7182,7 +7199,10 @@ private struct TabRowTrailing: View {
     }
 
     private var debuggerGlyph: some View {
-        ExtensionDebuggerRowGlyph(debugger: store.extensions.debugger, tabs: driven ?? [tab.id])
+        HStack(spacing: 0) {
+            ExtensionDebuggerRowGlyph(debugger: store.extensions.debugger, tabs: driven ?? [tab.id])
+            TabShareRowGlyph(tabs: driven ?? [tab.id])
+        }
     }
 
     private var audioGlyph: some View {

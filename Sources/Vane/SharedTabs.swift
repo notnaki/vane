@@ -323,7 +323,7 @@ import WebKit
             tab.windowSnapshot = image
         }
         if tab.presentationOwner != nil, let web = tab.existingWeb, web.window != nil,
-           !web.isHiddenOrHasHiddenAncestor, !tab.suspended {
+           !web.isOutOfSight, !tab.suspended {
             // The page moves on the snapshot or a deadline, whichever comes first: WebKit
             // may never answer for a window ⌘N just covered, and waiting for it left the
             // new window blank while the old one kept the page.

@@ -611,7 +611,7 @@ extension ExtensionDebugger {
 
     /// On screen without its pill, as a Peek is: no background tab, and never driven.
     static func inPlainSight(_ web: WKWebView) -> Bool {
-        !ExtensionDebuggerAPI.isShowing(web) && web.window?.isVisible == true && !web.isHiddenOrHasHiddenAncestor
+        !ExtensionDebuggerAPI.isShowing(web) && web.window?.isVisible == true && !web.isOutOfSight
     }
 
     /// Whether the user has answered for this extension, either way.

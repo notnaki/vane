@@ -1,0 +1,172 @@
+import AppKit
+import SwiftUI
+import WebKit
+import vane
+
+/// Chrome's "Choose what to share" dialog, in Vane's permission bubble: Tab, Window and
+/// Entire Screen along the top; for Tab, the tabs on the left and a preview of the one
+/// picked on the right; "Also share tab audio" at the foot. Window and Entire Screen have
+/// nothing to list here, because macOS asks which one in its own picker straight after.
+struct TabSharePicker: View {
+    enum Pane: String, CaseIterable, Identifiable {
+        case tab = "Tab", window = "Window", screen = "Entire Screen"
+        var id: Self { self }
+    }
+
+    let request: TabShareService.Request
+    let respond: (TabShareService.Choice) -> Void
+    @State private var pane = Pane.tab
+    @State private var selection: UUID?
+    @State private var audio = true
+    @State private var preview: NSImage?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var batterySaver = BatterySaver.shared
+    private var reduced: Bool { reduceMotion || batterySaver.isActive }
+
+    init(request: TabShareService.Request, pane: Pane = .tab, respond: @escaping (TabShareService.Choice) -> Void) {
+        self.request = request
+        self.respond = respond
+        _pane = State(initialValue: pane)
+        _selection = State(initialValue: request.preferCurrentTab ? request.candidates.first?.id : nil)
+    }
+
+    private var picked: Tab? { selection.flatMap { id in request.candidates.first { $0.id == id } } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Choose what to share with \(request.site)")
+                    .font(.system(size: 14, weight: .medium))
+                Text("\(request.site) will be able to see the contents of your screen")
+                    .font(Look.caption).foregroundStyle(.secondary)
+            }
+            Picker("Share", selection: $pane) {
+                ForEach(Pane.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            ZStack {
+                switch pane {
+                case .tab: tabs.transition(.opacity)
+                case .window: handOff(symbol: "macwindow", text: "macOS shows the windows you can share next.").transition(.opacity)
+                case .screen: handOff(symbol: "display", text: "macOS asks which screen to share next.").transition(.opacity)
+                }
+            }
+            .frame(height: 220)
+            .animation(reduced ? nil : Look.quick, value: pane)
+            HStack(spacing: 8) {
+                if pane == .tab && request.wantsAudio {
+                    Toggle("Also share tab audio", isOn: $audio)
+                        .toggleStyle(.switch).controlSize(.mini)
+                        .font(Look.caption)
+                }
+                Spacer(minLength: 0)
+                Button { respond(.cancel) } label: { Text("Cancel") }
+                    .buttonStyle(PermissionButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                    .frame(width: 96)
+                // No default key: a keystroke meant for the page must not be able to share.
+                Button { share() } label: { Text("Share") }
+                    .buttonStyle(PermissionButtonStyle(emphasized: true))
+                    .disabled(pane == .tab && picked == nil)
+                    .opacity(pane == .tab && picked == nil ? 0.5 : 1)
+                    .frame(width: 96)
+            }
+            .font(.system(size: 14, weight: .semibold))
+        }
+        .foregroundStyle(.primary.opacity(0.85))
+        .padding(12)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Screen sharing request from \(request.site)")
+    }
+
+    private func share() {
+        switch pane {
+        case .tab: if let picked { respond(.tab(picked, audio: audio && request.wantsAudio)) }
+        case .window, .screen: respond(.system)
+        }
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 12) {
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(request.candidates, id: \.id) { tab in
+                        Button { selection = tab.id } label: { TabShareRow(tab: tab, picked: selection == tab.id) }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selection == tab.id ? .isSelected : [])
+                    }
+                }
+            }
+            .overlay {
+                if request.candidates.isEmpty {
+                    Text("No other tabs to share.").font(Look.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 300)
+            .animation(reduced ? nil : Look.feedback, value: selection)
+            VStack(spacing: 6) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 6).fill(.quaternary)
+                    if let preview {
+                        Image(nsImage: preview).resizable().aspectRatio(contentMode: .fit)
+                            .clipShape(.rect(cornerRadius: 4)).padding(4)
+                            .transition(.opacity)
+                    } else if let picked {
+                        Image(nsImage: picked.favicon ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)!)
+                            .resizable().frame(width: 32, height: 32).opacity(0.6)
+                    }
+                }
+                .frame(height: 150)
+                .animation(reduced ? nil : Look.quick, value: preview)
+                Text(picked?.title ?? "Pick a tab to preview it")
+                    .font(Look.caption).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.center)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityHidden(true)
+        }
+        .task(id: selection) { await loadPreview() }
+    }
+
+    private func handOff(symbol: String, text: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol).font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
+            Text(text).font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 6))
+    }
+
+    private func loadPreview() async {
+        preview = nil
+        guard let web = picked?.existingWeb, web.window != nil, !web.isOutOfSight else {
+            preview = picked?.windowSnapshot
+            return
+        }
+        let config = WKSnapshotConfiguration()
+        config.snapshotWidth = 480
+        preview = try? await web.takeSnapshot(configuration: config)
+    }
+}
+
+private struct TabShareRow: View {
+    @ObservedObject var tab: Tab
+    let picked: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Group {
+                if let icon = tab.favicon { Image(nsImage: icon).resizable() }
+                else { Image(systemName: "globe").resizable().foregroundStyle(.secondary) }
+            }
+            .frame(width: 16, height: 16)
+            .accessibilityHidden(true)
+            Text(tab.title).font(.system(size: 13)).lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(.primary.opacity(picked ? 0.21 : 0.04), in: .rect(cornerRadius: 6))
+        .contentShape(.rect(cornerRadius: 6))
+    }
+}

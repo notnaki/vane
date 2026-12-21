@@ -117,7 +117,7 @@ import WebKit
 
     func confirmResubmission(tab: Tab, web: WKWebView, requestGeneration: UUID, to url: URL? = nil) async -> Bool {
         guard generation == requestGeneration, prompt == nil, tab.existingWeb === web, let window = web.window,
-              !web.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil,
+              !web.isOutOfSight, window.attachedSheet == nil,
               resubmissionRefusedAt != AutoDownloads.lastInput else { return false }
         let generation = requestGeneration
         let presentation = tab.presentationGeneration
@@ -139,6 +139,6 @@ import WebKit
         if answer == .alertFirstButtonReturn { resubmissionRefusedAt = AutoDownloads.lastInput }
         return answer == .alertSecondButtonReturn && self.generation == generation
             && tab.presentationGeneration == presentation && tab.existingWeb === web
-            && web.window === window && !web.isHiddenOrHasHiddenAncestor
+            && web.window === window && !web.isOutOfSight
     }
 }

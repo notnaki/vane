@@ -94,7 +94,7 @@ struct LivePageResizeAnchor {
         var owned: Bool {
             guard let host else { return false }
             return web.superview === host && host.web === web && !host.offscreen
-                && !web.isHiddenOrHasHiddenAncestor && web.frame == expectedFrame && host.isFlipped == anchor.flipped
+                && !web.isOutOfSight && web.frame == expectedFrame && host.isFlipped == anchor.flipped
                 && web.autoresizingMask.isEmpty && (web.autoresizesSubviews == autoSubviews || heldChildSize != nil)
                 && host.clipsToBounds && host.resizeFraction == fraction
                 && (navigation == nil ? host.resizeLayout.enabled : host.resizeLayout.permitsLibraryNavigation)
@@ -313,7 +313,7 @@ struct LivePageResizeAnchor {
                 if navigation != nil, host.pageResizeOwnershipWillChange != nil { admitted = false; return }
                 guard navigation == nil ? host.resizeLayout.enabled : host.resizeLayout.permitsLibraryNavigation
                     else { admitted = false; return }
-                let visible = host.subviews.compactMap { $0 as? WKWebView }.filter { !$0.isHiddenOrHasHiddenAncestor }
+                let visible = host.subviews.compactMap { $0 as? WKWebView }.filter { !$0.isOutOfSight }
                 guard !visible.isEmpty else { return }
                 // Docked inspector frontends are WKWebView siblings with their own
                 // geometry. Fall back before freezing any part of that arrangement.

@@ -777,7 +777,7 @@ import vane
             return chooserForTesting(Filter.candidates(HIDDevices.shared.devices, filters: filters, excluding: excluding))?.identity
         }
         #endif
-        guard let window = web.window, window.isVisible, !web.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil,
+        guard let window = web.window, window.isVisible, !web.isOutOfSight, window.attachedSheet == nil,
               SitePermissions.activePrompt(in: window) == nil, !sessions.values.contains(where: { $0.chooser != nil })
         else { return nil }
         let scope = session.scope
@@ -795,7 +795,7 @@ import vane
         let monitor = Task { @MainActor in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(150))
-                if tab.existingWeb !== web || web.window !== window || web.isHiddenOrHasHiddenAncestor { prompt.finish(.abort) }
+                if tab.existingWeb !== web || web.window !== window || web.isOutOfSight { prompt.finish(.abort) }
             }
         }
         let response = await prompt.present(in: window, tabID: tab.id)

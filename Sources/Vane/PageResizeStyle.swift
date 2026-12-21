@@ -27,7 +27,7 @@ import WebKit
 
     /// Warm a loaded visible page before its first drag, including host-only resizes.
     static func warm(_ web: WKWebView) {
-        guard web.window != nil, !web.isHiddenOrHasHiddenAncestor, !web.isLoading else { return }
+        guard web.window != nil, !web.isOutOfSight, !web.isLoading else { return }
         prepare(web)
     }
 

@@ -96,7 +96,7 @@ extension EnvironmentValues {
     }
 
     var stillOwned: Bool {
-        web.superview === parent && parent != nil && !web.isHiddenOrHasHiddenAncestor
+        web.superview === parent && parent != nil && !web.isOutOfSight
             && parent?.bounds.size == preparationParentSize && web.frame.size == size
     }
 
@@ -114,7 +114,7 @@ extension EnvironmentValues {
     }
 
     func admitClippedParent() -> Bool {
-        guard let parent, web.superview === parent, !web.isHiddenOrHasHiddenAncestor,
+        guard let parent, web.superview === parent, !web.isOutOfSight,
               web.frame.size == originalSize else { return false }
         preparationParentSize = parent.bounds.size
         return true
@@ -429,7 +429,7 @@ extension EnvironmentValues {
                 let dx = delta.width + leadingExpansion - layout.leadingWidth(at: nextSize.width)
                     + layout.leadingWidth(at: root.bounds.width)
                 for web in host.subviews.compactMap({ $0 as? WKWebView })
-                where !web.isHiddenOrHasHiddenAncestor && web.bounds.width > 0 && web.bounds.height > 0 {
+                where !web.isOutOfSight && web.bounds.width > 0 && web.bounds.height > 0 {
                     guard web.responds(to: presentation) else { admitted = false; return }
                     let mask = web.autoresizingMask
                     let size = NSSize(width: web.frame.width + (mask.contains(.width) ? dx * host.resizeFraction.width : 0),

@@ -13,6 +13,7 @@ These notes follow `main`, so the latest release may be a little behind.
 | Feature | What you get | More |
 | --- | --- | --- |
 | Web notifications | Sites can show notifications in Notification Center once you allow them. A site can only ask after you click or type on it. Clicking a notification brings back its tab. | [Site permissions](INTEGRATIONS.md#site-permissions) |
+| Tab sharing | Sites like Google Meet can share a tab, as in Chrome: pick it in Vane's picker, optionally with only that tab's audio, then switch with "Share this tab instead" or stop from the bar. Window and Entire Screen still use the macOS chooser. | [Site permissions](SITE-PERMISSIONS.md) |
 | `chrome.notifications` | Extensions can show text notifications under their own name, with up to two buttons. | [Chrome APIs Vane adds](INTEGRATIONS.md#compatibility-and-validation) |
 | `chrome.downloads` | Extensions can save files into your downloads folder, list, pause, resume, cancel and open downloads, and hear when they change. Their downloads show in the Library. | [Chrome APIs Vane adds](INTEGRATIONS.md#compatibility-and-validation) |
 | `chrome.bookmarks`, `chrome.history`, `chrome.topSites`, `chrome.sessions` | Extensions can read and change your bookmarks and history, see your most-visited pages and reopen closed tabs. Private windows stay hidden. | [Chrome APIs Vane adds](INTEGRATIONS.md#compatibility-and-validation) |

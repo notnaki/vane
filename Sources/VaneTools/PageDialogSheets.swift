@@ -31,7 +31,7 @@ import vane
                         completion: @escaping @MainActor (Bool) -> Void) {
         let site = frame.securityOrigin.host
         guard tab.existingWeb === web, let window = web.window, window.isVisible,
-              !web.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil,
+              !web.isOutOfSight, window.attachedSheet == nil,
               pending[tab.id] == nil, !tab.dialogPolicy.isSuppressed(site) else {
             completion(false); return
         }

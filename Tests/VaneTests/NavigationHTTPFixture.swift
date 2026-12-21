@@ -11,6 +11,8 @@ import XCTest
     var connections: [NWConnection] = []
     var submissions: [Data] = []
     var pages: [String: String] = [:]
+    /// Bodies that are not text, such as audio.
+    var binaryPages: [String: Data] = [:]
     var redirects: [String: URL] = [:]
     var requests: [String] = []
     var heldPaths: Set<String> = []
@@ -94,10 +96,12 @@ import XCTest
                 let customHeaders = (self.responseHeaders[path] ?? [:]).sorted { $0.key < $1.key }
                     .map { "\($0.key): \($0.value)\r\n" }.joined()
                 let contentType = self.contentTypes[path] ?? "text/html; charset=utf-8"
-                let responseLength = responseBody.utf8.count + (self.interruptedPaths.contains(path) ? 10000 : 0)
+                let binary = header.hasPrefix("POST ") ? nil : self.binaryPages[path]
+                let responseLength = (binary?.count ?? responseBody.utf8.count) + (self.interruptedPaths.contains(path) ? 10000 : 0)
                 let location = destination.map { "Location: \($0.absoluteString)\r\n" } ?? ""
-                let response = "HTTP/1.1 \(status)\r\n\(location)\(extras)\(customHeaders)Content-Type: \(contentType)\r\nContent-Length: \(responseLength)\r\nConnection: close\r\n\r\n" + responseBody
-                connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
+                let head = "HTTP/1.1 \(status)\r\n\(location)\(extras)\(customHeaders)Content-Type: \(contentType)\r\nContent-Length: \(responseLength)\r\nConnection: close\r\n\r\n"
+                let response = Data(head.utf8) + (binary ?? Data(responseBody.utf8))
+                connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
             }
         }
     }

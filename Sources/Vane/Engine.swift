@@ -40,6 +40,16 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     /// page. When nobody holds it, a page that focuses its own field still may take it.
     private var keyboardWatch: NSKeyValueObservation?
 
+    /// Out of sight but still drawing, because the tab is being shared (`WebHost.conceal`).
+    /// It is at zero alpha rather than hidden, so everything `isHidden` gave for free is
+    /// refused here by hand: the pointer, the keyboard and VoiceOver.
+    var concealed = false
+    package override func hitTest(_ point: NSPoint) -> NSView? { concealed ? nil : super.hitTest(point) }
+    package override var acceptsFirstResponder: Bool { !concealed && super.acceptsFirstResponder }
+    package override var canBecomeKeyView: Bool { !concealed && super.canBecomeKeyView }
+    package override func isAccessibilityElement() -> Bool { !concealed && super.isAccessibilityElement() }
+    package override func accessibilityChildren() -> [Any]? { concealed ? [] : super.accessibilityChildren() }
+
     package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         keyboardWatch = window?.observe(\.firstResponder, options: [.initial]) { [weak self] _, _ in
@@ -395,7 +405,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// Starts at once, so a tab being left is captured before its page leaves the window.
     func refreshPreviewSnapshot(then done: (@MainActor () -> Void)? = nil) {
         TabPreviewCard.settingWatch.activate()
-        guard TabPreviewCard.enabled, !suspended, let web = existingWeb, web.window != nil, !web.isHiddenOrHasHiddenAncestor else { return }
+        guard TabPreviewCard.enabled, !suspended, let web = existingWeb, web.window != nil, !web.isOutOfSight else { return }
         let configuration = WKSnapshotConfiguration()
         configuration.snapshotWidth = TabPreviewCard.width as NSNumber
         configuration.afterScreenUpdates = false
@@ -947,6 +957,7 @@ package struct TitleReveal: Equatable, Sendable {
         c.addUserScript(WKUserScript(source: SitePermissionDocument.script, injectionTime: .atDocumentStart,
                                     forMainFrameOnly: true, in: SitePermissionDocument.world))
         DevicesHooks.install(c)
+        TabShareHooks.install(c)
         c.addUserScript(
             WKUserScript(source: Autofill.script, injectionTime: .atDocumentEnd,
                          forMainFrameOnly: false, in: Autofill.world))
@@ -1010,6 +1021,7 @@ package struct TitleReveal: Equatable, Sendable {
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: SiteBoostScripts.world, name: SiteBoostScripts.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: ChromeWebStorePage.world, name: ChromeWebStorePage.messageName)
         DevicesHooks.attach(self, web)
+        TabShareHooks.attach(self, web)
         NativePiPHostBridge.register(tab: self, web: web)
         WebNotifications.attach(self, web)
         if let linkView = web as? LinkContextWebView {
@@ -1520,6 +1532,7 @@ package struct TitleReveal: Equatable, Sendable {
         certificateNavigation = nil
         MediaState.shared.forget(id)
         NativePiPHostBridge.unregister(id)
+        TabShareHooks.released(self)
         guard let old = existingWeb else { return }
         FullscreenNotice.hide(over: old, immediately: true)
         titleSettleTask?.cancel()
@@ -4600,7 +4613,7 @@ package struct Stash {
         // site to remember an answer for gets the news and no button.
         t.onPopupBlocked = { [weak self, weak t] url, scope in
             // A hidden tab (playing media stays in the window) doesn't raise one over the tab on screen.
-            guard let self, let t, t.existingWeb?.isHiddenOrHasHiddenAncestor != true else { return }
+            guard let self, let t, t.existingWeb?.isOutOfSight != true else { return }
             let site = scope.flatMap { Files.pillLabel(URL(string: $0.origin)) } ?? "this page"
             var action: (title: String, run: @MainActor () -> Void)?
             if let url, ["http", "https"].contains(url.scheme?.lowercased()) {

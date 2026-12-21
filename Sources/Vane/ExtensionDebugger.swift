@@ -131,7 +131,7 @@ import WebKit
     /// showing, not a tab in the background, not a Peek (which has no pill).
     package static func isShowing(_ web: WKWebView) -> Bool {
         guard let host = web.superview as? WebHost, host.web === web, host.showsDebuggerPill else { return false }
-        return web.window?.isVisible == true && !web.isHiddenOrHasHiddenAncestor
+        return web.window?.isVisible == true && !web.isOutOfSight
     }
 }
 

@@ -195,7 +195,7 @@ import vane
     private static func present(_ alert: StyledAlert, tab: Tab, web: WKWebView,
                                 memory: CertificateTrust.Memory) async -> NSApplication.ModalResponse {
         guard memory.prompt == nil, let window = web.window,
-              !web.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil else { return .abort }
+              !web.isOutOfSight, window.attachedSheet == nil else { return .abort }
         let generation = memory.generation
         memory.prompt = alert
         memory.window = window
@@ -217,7 +217,7 @@ import vane
         if memory.prompt === alert { memory.prompt = nil; memory.window = nil }
         guard !Task.isCancelled, CertificateTrust.stillCurrent(generation: generation, currentGeneration: memory.generation,
                            sameWeb: tab.existingWeb === web, sameWindow: web.window === window,
-                           visible: !web.isHiddenOrHasHiddenAncestor) else { return .abort }
+                           visible: !web.isOutOfSight) else { return .abort }
         return response
     }
 }

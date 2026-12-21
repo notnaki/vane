@@ -27,5 +27,6 @@ extension MediaHooks {
         faviconImage = { FaviconWork.image(from: $0) }
         faviconArtwork = { FaviconWork.canonicalArtwork($0) }
         faviconPrune = { FaviconWork.prune(in: $0) }
+        TabShareService.install()
     }
 }
