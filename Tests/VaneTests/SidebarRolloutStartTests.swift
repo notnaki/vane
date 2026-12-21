@@ -14,4 +14,16 @@ import XCTest
         try await Task.sleep(for: NativeSidebarRolloutStart.deadline + .seconds(1))
         XCTAssertTrue(applied)
     }
+
+    /// Admitted before any row enqueued, the barrier still starts once one does.
+    func testStripStartsWhenRowsEnqueueAfterAdmission() async throws {
+        let start = NativeSidebarRolloutStart(animation: .linear(duration: 0.01))
+        let (came, never) = (UUID(), UUID())
+        var applied = false
+        start.admit([came, never])
+        try await Task.sleep(for: NativeSidebarRolloutStart.deadline + .milliseconds(100))
+        start.enqueue(came, apply: { applied = true }, completed: {})
+        try await Task.sleep(for: NativeSidebarRolloutStart.deadline + .seconds(1))
+        XCTAssertTrue(applied)
+    }
 }
