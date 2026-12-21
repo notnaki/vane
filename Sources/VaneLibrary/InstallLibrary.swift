@@ -11,6 +11,7 @@ extension LibraryHooks {
         archiveIdleToday = { store, now, after in store.archiveIdleToday(now: now, after: after) }
         suspensionSweep = { SuspensionSweep.sweep(now: $0) }
         suspensionRelieve = { SuspensionSweep.relieve(critical: $0) }
+        refreshAfterSleep = { SuspensionSweep.refreshAfterSleep() }
         suspendIfEligible = { await SuspensionSweep.suspendIfEligible($0, underPressure: $1, draftCheck: $2) }
     }
 }
