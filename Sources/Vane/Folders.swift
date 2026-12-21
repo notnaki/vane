@@ -122,6 +122,11 @@ package struct Folder: Identifiable, Codable, Equatable, Sendable {
         let rest = String(name.dropFirst()).trimmingCharacters(in: .whitespaces)
         return rest.isEmpty ? name : rest
     }
+    /// The stored name for a rename typed over `shownName`: the status stays at its head,
+    /// so a rename can neither show nor delete it.
+    package func named(_ shown: String) -> String {
+        extensionStatus.map { "\(Character($0.rawValue)) \(shown)" } ?? shown
+    }
 }
 
 /// The whole shape of a sidebar section: folders, the tabs in them, and the order they are
@@ -1318,7 +1323,7 @@ struct FolderNameField: View {
             .focused($focused)
             .onSubmit { commit() }
             .onExitCommand { cancel() }
-            .onAppear { draft = folder.name }
+            .onAppear { draft = folder.shownName }
             // Focus on the *next* turn, not inside `onAppear`. A click on a folder row also
             // folds it, so the rename starts while the list animation that click began is
             // still running — and a focus request made in that frame is dropped, leaving a
@@ -1337,8 +1342,8 @@ struct FolderNameField: View {
         guard !done else { return }
         done = true
         defer { if store.renamingFolder == folder.id { store.renamingFolder = nil } }
-        guard let name = TabActions.cleanName(draft), name != folder.name else { return }
-        store[keyPath: shape].edit(folder: folder.id) { $0.name = name }
+        guard let name = TabActions.cleanName(draft), name != folder.shownName else { return }
+        store[keyPath: shape].edit(folder: folder.id) { $0.name = folder.named(name) }
         store.savePins()
         axAnnounce("Renamed to \(name).")
     }
