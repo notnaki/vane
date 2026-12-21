@@ -40,6 +40,7 @@ import WebKit
             MainActor.assumeIsolated {
                 capture(window)
                 update(window)
+                cover(window)
             }
         })
         observers.append(center.addObserver(forName: NSWindow.didMiniaturizeNotification,
@@ -51,6 +52,7 @@ import WebKit
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { notification in
                 guard let window = notification.object as? NSWindow else { return }
                 MainActor.assumeIsolated {
+                    uncover(window, afterPaint: name == NSWindow.didDeminiaturizeNotification)
                     guard let entry = entries.removeValue(forKey: ObjectIdentifier(window)) else { return }
                     if entry.protected { window.miniwindowImage = nil }
                     if window.dockTile.contentView === entry.preview {
@@ -73,6 +75,7 @@ import WebKit
 
     /// Replace every retained pixel and reject in-flight WebKit snapshot replies.
     static func protect(_ window: NSWindow) {
+        uncover(window, afterPaint: false)
         guard let entry = entries[ObjectIdentifier(window)] else { return }
         entry.protected = true
         entry.pages.removeAll()
@@ -87,6 +90,64 @@ import WebKit
         entry.preview.thumbnail = image
         window.miniwindowImage = image
         update(window)
+    }
+
+    /// After an hour or so in the Dock WebKit has let the hidden page's painted layers go, and
+    /// it paints again only once the window counts as visible: after the genie. So the page
+    /// came back empty. Hold each page's last frame over it while minimized instead.
+    private static var covers: [ObjectIdentifier: [NSImageView]] = [:]
+
+    /// A shared tab's page moves to another window of its Space while this one is in the
+    /// Dock; the frozen frame must not go with it over a live page.
+    private final class Cover: NSImageView {
+        weak var owner: NSWindow?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window !== owner { removeFromSuperview() }
+        }
+    }
+
+    private static func cover(_ window: NSWindow) {
+        guard !(window is NSPanel), let root = window.contentView?.superview else { return }
+        let id = ObjectIdentifier(window)
+        uncover(window, afterPaint: false)
+        covers[id] = []
+        for web in webViews(in: root) {
+            let configuration = WKSnapshotConfiguration()
+            configuration.afterScreenUpdates = false
+            web.takeSnapshot(with: configuration) { [weak window, weak web] image, _ in
+                // Gone from `covers`: restored, closed or locked before the reply.
+                guard let image, let window, let web, web.window === window,
+                      covers[ObjectIdentifier(window)] != nil else { return }
+                let view = Cover(frame: web.bounds)
+                view.owner = window
+                view.image = image
+                view.imageScaling = .scaleAxesIndependently
+                view.autoresizingMask = [.width, .height]
+                view.setAccessibilityElement(false)
+                web.addSubview(view)
+                covers[ObjectIdentifier(window)]?.append(view)
+            }
+        }
+    }
+
+    private static func uncover(_ window: NSWindow, afterPaint: Bool) {
+        guard let views = covers.removeValue(forKey: ObjectIdentifier(window)) else { return }
+        for view in views {
+            let remove: @MainActor () -> Void = { [weak view] in view?.removeFromSuperview() }
+            let presented = NSSelectorFromString("_doAfterNextPresentationUpdate:")
+            guard afterPaint, let web = view.superview as? WKWebView, web.responds(to: presented) else { remove(); continue }
+            let block: @convention(block) () -> Void = { MainActor.assumeIsolated { remove() } }
+            web.perform(presented, with: block)
+            // ponytail: fixed fallback in case WebKit never commits (crashed or stalled page).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { remove() } }
+        }
+    }
+
+    private static func webViews(in view: NSView) -> [WKWebView] {
+        guard !view.isHidden else { return [] }
+        if let web = view as? WKWebView { return web.visibleRect.isEmpty ? [] : [web] }
+        return view.subviews.flatMap(webViews)
     }
 
     private static func capture(_ window: NSWindow) {
