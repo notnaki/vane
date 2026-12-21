@@ -97,11 +97,24 @@ struct NativeSidebarStructuralKey: Equatable {
     private var withdrawn: Set<UUID> = []
     private var scheduled = false
     private var started = false
+    private var deadlineSet = false
+    /// How long the barrier waits for every admitted row before starting with those that
+    /// came. A row that never enqueued (its owner hidden, not removed, so it never withdrew)
+    /// otherwise held the whole strip folded beneath its header, its slots empty, until the
+    /// next fold. Rows enqueued after the start land at rest, as a late owner already does.
+    static var deadline: Duration = .milliseconds(200)
     init(animation: Animation) { self.animation = animation }
     func admit(_ ids: Set<UUID>) {
         guard !started else { return }
         expected = ids.subtracting(withdrawn)
         scheduleIfReady()
+        guard !deadlineSet else { return }
+        deadlineSet = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.deadline)
+            guard let self, !self.started, !self.pending.isEmpty else { return }
+            self.start()
+        }
     }
     func enqueue(_ id: UUID, apply: @escaping () -> Void, completed: @escaping () -> Void) {
         guard !started else {
@@ -130,14 +143,17 @@ struct NativeSidebarStructuralKey: Equatable {
             self.scheduled = false
             guard !self.started, let expected = self.expected, !expected.isEmpty,
                   expected.isSubset(of: Set(self.pending.keys)) else { return }
-            self.started = true
-            let requests = Array(self.pending.values)
-            self.pending.removeAll()
-            withAnimation(self.animation, completionCriteria: .removed) {
-                requests.forEach { $0.apply() }
-            } completion: {
-                requests.forEach { $0.completed() }
-            }
+            self.start()
+        }
+    }
+    private func start() {
+        started = true
+        let requests = Array(pending.values)
+        pending.removeAll()
+        withAnimation(animation, completionCriteria: .removed) {
+            requests.forEach { $0.apply() }
+        } completion: {
+            requests.forEach { $0.completed() }
         }
     }
 }
