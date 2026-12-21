@@ -103,8 +103,10 @@ struct SidebarSlideDriver: NSViewRepresentable {
             store?.sidebarSlideState.land()
         }
         if !started { state.land() }
-        else if slide == .docked(shown: true), let moving = store.librarySwipeMonitor.slide.sidebarLayers()?.page {
-            page.start(in: view, narrowing: pageDelta, following: moving)
+        else if slide == .docked(shown: true), let layer = store.librarySwipeMonitor.slide.sidebarLayers()?.page {
+            // The mask carries only this opening's counter-slide; the page layer also nets
+            // any leftover of a close still landing, which would leave a strip at the cut.
+            page.start(in: view, narrowing: pageDelta, following: layer.mask ?? layer)
         }
     }
 
@@ -214,7 +216,7 @@ extension View {
         let key = "transform.translation.x"
         let shown = (moving.presentation()?.value(forKeyPath: key) as? CGFloat) ?? 0
         let model = (moving.value(forKeyPath: key) as? CGFloat) ?? 0
-        let remaining = min(delta, max(0, model - shown))
+        let remaining = min(delta, abs(shown - model))
         if remaining > 0.5 { moved = true }
         guard moved else { return }
         let progress = 1 - remaining / delta
