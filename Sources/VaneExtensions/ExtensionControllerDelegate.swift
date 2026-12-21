@@ -60,7 +60,9 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
                                                              configuration.window as? ExtWindow, context)
         }
         if let request = ExtensionDebuggerAPI.Request(configuration.url, base: context.baseURL) {
-            defer { sweepIdleGroups() }
+            // Only a request that drives a tab restarts the clock: an attached extension's
+            // event poll comes back every 25 s and would otherwise keep it from ever running out.
+            defer { if request.operation == "attach" || request.operation == "sendCommand" { sweepIdleGroups() } }
             return try await debugger.handle(request, tab: configuration.parentTab as? ExtTab, panels: sidePanels, for: context)
         }
         if let url = configuration.url, ExternalApps.isOwn(url.scheme) {
