@@ -9,7 +9,7 @@ settings:
     DEVELOPMENT_TEAM: T7X84HN3W3
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "1.1"
-    CURRENT_PROJECT_VERSION: "8"
+    CURRENT_PROJECT_VERSION: "9"
 targets:
   Vane:
     type: application
@@ -48,10 +48,8 @@ targets:
         com.apple.developer.icloud-services: [CloudKit]
         aps-environment: development
         keychain-access-groups: ["$(AppIdentifierPrefix)io.github.notnaki.vane.iphone"]
-        # Default browser. Uncomment once Apple grants the entitlement to this App ID, and set
-        # Look.canBeDefaultBrowser to true;
-        # signing fails while the profile doesn't include it.
-        # com.apple.developer.web-browser: true
+        # Default browser (granted to this App ID). Pairs with Look.canBeDefaultBrowser.
+        com.apple.developer.web-browser: true
     info:
       path: Vane/Info.plist
       properties:

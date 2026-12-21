@@ -1145,8 +1145,7 @@ package struct SpacePreviewList: View, Equatable {
                 CachedFavicon(cache: Favicons.cache(for: space.profileID),
                               url: fixedIcon == nil && page?.isFileURL != true ? page : nil) { cached in
                     SidebarPageIcon(icon: fixedIcon ?? cached, easel: page.flatMap(EaselAddress.boardID) != nil,
-                                    pr: row.pr, rounded: page?.isFileURL != true,
-                                    size: Look.rowIcon, faviconScale: pinned ? 1 : Look.sidebarFaviconScale)
+                                    pr: row.pr, rounded: page?.isFileURL != true, size: Look.rowIcon)
                 }
                 .frame(width: Look.rowIcon, height: Look.rowIcon)
                 if returning {

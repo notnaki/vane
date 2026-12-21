@@ -215,9 +215,6 @@ package enum Look {
     /// Favicon / symbol slot at the leading edge of a row. Sidebar artwork is inset
     /// within this slot; command bar icons keep their own sizing.
     package static let rowIcon: CGFloat = 16
-    /// Arc lets site artwork draw slightly beyond the sidebar's 16pt alignment slot.
-    /// The slot stays fixed so larger favicons do not move row titles or controls.
-    static let sidebarFaviconScale: CGFloat = 18.0 / 16.0
     /// The "→" square on a row that has a trailing label: what Return will press.
     package static let chip: CGFloat = 24
     package static let chipRadius: CGFloat = 6

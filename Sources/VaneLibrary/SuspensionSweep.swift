@@ -66,8 +66,8 @@ import vane
         BatterySaver.idleLimit(normal: Prefs.suspendAfter, saving: BatterySaver.shared.isActive || Suspension.overBudget)
     }
 
-    /// Resident memory of the processes behind the loaded tabs. Same-site tabs can share a
-    /// process, so each one is counted once.
+    /// Footprint of the processes behind the loaded tabs: what Activity Monitor shows, compressed
+    /// pages included. Same-site tabs can share a process, so each one is counted once.
     private static func pageMemory(_ tabs: [Tab]) -> UInt64 {
         let selector = NSSelectorFromString("_webProcessIdentifier")
         var pids = Set<Int32>()
@@ -76,11 +76,25 @@ import vane
                   let pid = (web.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else { continue }
             pids.insert(pid)
         }
-        return pids.reduce(0) { total, pid in
-            var info = proc_taskinfo()
-            let size = Int32(MemoryLayout<proc_taskinfo>.size)
-            return proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, size) == size ? total + info.pti_resident_size : total
+        return pids.reduce(0) { $0 + footprint(pid: $1) }
+    }
+
+    /// The sandbox denies `proc_pid_rusage` on another process but allows its task name port,
+    /// and `TASK_VM_INFO` through that port reports `phys_footprint` (checked with a sandboxed
+    /// probe, Dec 2026: matches `footprint -p`). Resident size, the old measure, leaves out
+    /// compressed pages, so a long-lived 141 MB page read as 89 MB.
+    private static func footprint(pid: Int32) -> UInt64 {
+        var task: mach_port_name_t = 0
+        guard task_name_for_pid(mach_task_self_, pid, &task) == KERN_SUCCESS else { return 0 }
+        defer { mach_port_deallocate(mach_task_self_, task) }
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(task, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
         }
+        return result == KERN_SUCCESS ? info.phys_footprint : 0
     }
 
     private static var checking = Set<ObjectIdentifier>()

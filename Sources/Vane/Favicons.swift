@@ -116,6 +116,18 @@ import WebKit
         }
     }
 
+    /// #1074 changed which declared icon wins (GitHub's bare octocat over its touch tile).
+    /// A parked pinned row reads its own file and never refetches, so it kept the old pick
+    /// beside loaded tabs showing the new one. Clear every profile's cache once, at launch.
+    package static func resetAfter1074(profiles: [UUID]) {
+        let done = "faviconsResetAfter1074"
+        guard !UserDefaults.vane.bool(forKey: done) else { return }
+        for id in profiles {
+            try? FileManager.default.removeItem(at: ProfileManager.faviconDir(for: id, in: Store.directory))
+        }
+        UserDefaults.vane.set(true, forKey: done)
+    }
+
     /// The file names a profile's pinned and favourite rows keep their icons under.
     /// ponytail: open windows only (their stores and stashed Spaces); a Space no window has
     /// loaded this session loses its rows' files and refetches them on the next visit.
