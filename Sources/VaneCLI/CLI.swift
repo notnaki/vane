@@ -165,7 +165,7 @@ enum CLI {
     }
 
     /// `changes`: an action's reply, whose `text` is what changed (or the old plain answer).
-    enum Output { case plain, changes, tabs, windows, spaces, commands, methods(String?), image(String), pdf(String) }
+    enum Output { case plain, changes, tabs, windows, spaces, commands, settings, methods(String?), image(String), pdf(String) }
 
     static func call(for a: Arguments, stdin: () throws -> String) throws -> Call {
         var p = a.positional
@@ -195,6 +195,12 @@ enum CLI {
             guard p.first == "new", p.count >= 2 else { throw Failure.refused("usage: vane \(command) new NAME" + (command == "folder" ? " [TAB…]" : "")) }
             return command == "folder" ? Call(method: "folders.new", params: ["name": p[1], "tabs": Array(p.dropFirst(2))])
                 : Call(method: "spaces.new", params: ["name": p.dropFirst().joined(separator: " ")])
+        case "settings":
+            if p.first == "set" {
+                guard p.count == 3 else { throw Failure.refused("usage: vane settings set KEY VALUE") }
+                return Call(method: "settings.set", params: ["key": p[1], "value": p[2]])
+            }
+            return Call(method: "settings.list", output: .settings)
         case "commands": return Call(method: "commands.list", output: .commands)
         case "run": return Call(method: "commands.run", params: ["name": p.joined(separator: " ")])
         case "state": return Call(method: "state", params: p.first.map { ["part": $0] } ?? [:])
@@ -365,6 +371,8 @@ enum CLI {
             return rows { "\($0["name"] ?? "")\t\($0["id"] ?? "")" + ($0["current"] as? Bool == true ? "\tcurrent" : "") }
         case .commands:
             return rows { "\($0["title"] ?? "")" }
+        case .settings:
+            return rows { "\($0["key"] ?? "")\t\($0["value"] ?? "")\t(\(($0["choices"] as? [String] ?? []).joined(separator: "|")))\t\($0["summary"] ?? "")" }
         case .methods(let name):
             let list = ((result as? [[String: Any]]) ?? []).filter { name == nil || ($0["name"] as? String)?.hasPrefix(name!) == true }
             return list.map { "\($0["name"] ?? "")\t\($0["summary"] ?? "")" }.joined(separator: "\n")
@@ -549,6 +557,7 @@ enum CLI {
                                        reuses a tab already showing URL unless --new)
           activate TAB|SPACE           move TAB --space S|--folder F|--pin|--unpin
           folder new NAME [TAB…]       (pinned, in the front window's Space)   space new NAME
+          settings                     settings set KEY VALUE   (appearance, sounds, search engine, Battery Saver, Max helpers)
           commands                     run "Command name"
           state [sidebar|library|space|window]
           call METHOD [-p k=v]… [--params JSON|-]     methods [NAME]

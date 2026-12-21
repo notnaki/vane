@@ -39,6 +39,8 @@ vane browse read                       # the main content as Markdown
 vane browse upload --el @e7 ~/report.pdf   # any size: the file is passed open, not copied into the request
 vane browse screenshot -o page.png
 vane run "Duplicate Tab"               # an allowed command-bar action; `vane commands` lists them
+vane settings                          # the settings an agent may change, with their values
+vane settings set batterySaver alwaysOn
 ```
 
 Chain commands with `batch`: each quoted command runs in order over the same socket, and the
@@ -232,7 +234,10 @@ see. Turn it on only for agents you trust with your logged-in sites.
 - The snapshot, `find`, `get`, `text`, `read` and the `changes:` an action prints never
   read a password field's value. That is no guard against `eval`, which can.
 - There is no method to quit Vane, delete browsing data, read or fill saved passwords
-  from Vane's password manager, change settings or install extensions. A backup restore
+  from Vane's password manager or install extensions. `vane settings set` changes only the
+  settings `vane settings` lists (Battery Saver, the search engine, sounds, haptics, tab
+  previews, warn before quitting and the Max helpers), never one about privacy, security,
+  accounts, sync, data, extensions or agent control. A backup restore
   never turns the switch on.
 - `vane run` takes only these command-bar rows: New Tab, Reopen Closed Tab, Reload, Reload
   Ignoring Cache, Back, Forward, Find, Zoom In, Zoom Out, Actual Size, Reader Mode,

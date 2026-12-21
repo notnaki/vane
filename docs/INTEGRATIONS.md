@@ -302,8 +302,8 @@ requests, since they have no team ID, so try them in a build signed with your te
 With Settings → Advanced → Developer → **Allow agents to control Vane** on, agents running
 as you can drive Vane from a terminal with `Vane.app/Contents/Helpers/vane`: open tabs,
 read pages, click, type and take screenshots. A pill with **Stop** shows at the top of the page while an agent
-uses a page or a tab. It can't quit Vane, delete data, change settings or install
-extensions, but its `eval` command can read anything a page can, passwords typed into it
+uses a page or a tab. It can't quit Vane, delete data, install extensions or change privacy
+and security settings, but its `eval` command can read anything a page can, passwords typed into it
 included, which is why the switch is off by default. See [the `vane` CLI](CLI.md).
 
 ## Live Folders

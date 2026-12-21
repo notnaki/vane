@@ -315,9 +315,16 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(ControlMethods.find("browse.wait")?.touch(try! ControlRequest.parse(Data(#"{"method":"browse.wait","params":{"fn":"1"}}"#.utf8))),
                        .acts, "wait --fn runs the agent's script, so it shows the acting pill")
         XCTAssertEqual(ControlMethods.find("browse.snapshot")?.touch, .reads, "reads show the pill too")
-        for word in ["quit", "delete", "clear", "password", "setting", "extension", "install", "cookie"] {
+        for word in ["quit", "delete", "clear", "password", "extension", "install", "cookie"] {
             XCTAssertFalse(names.contains { $0.lowercased().contains(word) }, word)
         }
+        // Settings: only the short list, none about privacy, security, sync or agent control.
+        let keys = Set(AgentSettings.all.map(\.key))
+        for key in ["allowAgentControl", "inspector", "userAgent", "httpsOnly", "searchSuggestions", "homepage",
+                    "tidyDownloads", "checkForUpdates"] {
+            XCTAssertFalse(keys.contains(key), key)
+        }
+        XCTAssertTrue(AgentSettings.all.allSatisfy { !$0.choices.isEmpty })
     }
 
     func testReadEscapesWhatWouldForgeMarkdown() {

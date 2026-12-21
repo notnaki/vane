@@ -32,7 +32,7 @@ enum Skill {
       tab unless `--tab t3|github.com`.
     - File chooser open: `upload FILE…` or `upload --cancel`. `waiting on you: …`: ask the user.
     - Tabs: `close`, `activate`, `move tN --pin|--folder F|--space S`, `folder new NAME tN…`,
-      `space new NAME`, `run "Command"`. `vane` alone lists every command.
+      `space new NAME`, `run "Command"`, `settings` / `settings set KEY VALUE`. `vane` alone lists every command.
     - Testing Vane itself: run a copy with `VANE_DATA_DIR=<empty dir>` and the same variable for `vane`.
     - Never read credentials with `eval`.
     """#

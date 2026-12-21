@@ -2,7 +2,8 @@ import AppKit
 import vane
 
 /// The catalog the socket answers. There is deliberately no method that quits Vane, deletes
-/// browsing data, reads or fills saved passwords, changes settings or installs extensions:
+/// browsing data, reads or fills saved passwords, installs extensions or changes a setting
+/// outside `AgentSettings`' short list:
 /// what isn't here can't be asked for. `vane methods` prints this list.
 @MainActor enum ControlMethods {
     /// What a request does to the user's pages and tabs, which decides the control pill.
@@ -139,6 +140,20 @@ import vane
             guard !allSpaces().contains(where: { $0.profileID == store.profileID && $0.name.caseInsensitiveCompare(name) == .orderedSame })
             else { throw ControlError.refused("a Space named \(name) already exists") }
             _ = ProfileManager.shared.createSpace(name: name, in: store.profileID)
+            return nil
+        },
+        Method(name: "settings.list", summary: "the settings an agent may change, with their values", .nothing) { _ in
+            AgentSettings.all.map { ["key": $0.key, "value": $0.value, "choices": $0.choices, "summary": $0.summary] }
+        },
+        Method(name: "settings.set", summary: "key, value: one of `settings.list`", .acts) { request in
+            let key = try request.require("key"), value = try request.require("value")
+            guard let setting = AgentSettings.all.first(where: { $0.key == key }) else {
+                throw ControlError.refused("\(key) isn't a setting agents may change; `vane settings` lists them")
+            }
+            guard setting.choices.contains(value) else {
+                throw ControlError.bad("\(key) takes \(setting.choices.joined(separator: ", "))")
+            }
+            setting.write(value)
             return nil
         },
         Method(name: "commands.list", summary: "command bar actions `run` can take, for the front window", .nothing) { _ in
@@ -332,3 +347,44 @@ import vane
         return parts.mapValues { $0() }
     }
 }
+
+/// The settings `vane settings set` may change: how Vane looks, sounds and helps, nothing
+/// that touches privacy, security, accounts, sync, data, extensions or agent control itself.
+/// Each reads and writes the same defaults key its Settings control does, so the change is live.
+@MainActor enum AgentSettings {
+    struct Setting {
+        let key: String
+        let summary: String
+        let choices: [String]
+        let read: () -> String
+        let write: (String) -> Void
+        var value: String { read() }
+    }
+
+    private static func flag(_ key: String, _ summary: String, default on: Bool) -> Setting {
+        Setting(key: key, summary: summary, choices: ["on", "off"],
+                read: { (UserDefaults.vane.object(forKey: key) as? Bool ?? on) ? "on" : "off" },
+                write: { UserDefaults.vane.set($0 == "on", forKey: key) })
+    }
+
+    static var all: [Setting] {
+        [
+            Setting(key: "batterySaver", summary: "Battery Saver", choices: BatterySaver.Mode.allCases.map(\.rawValue),
+                    read: { BatterySaver.shared.mode.rawValue },
+                    write: { BatterySaver.Mode(rawValue: $0).map(BatterySaver.shared.setMode) }),
+            // Built-in engines only: a custom one is a URL template, which is the user's to add.
+            Setting(key: "searchEngine", summary: "Search engine", choices: Search.builtIn.map(\.id),
+                    read: { Search.current.id },
+                    write: { id in Search.builtIn.first { $0.id == id }.map { Search.current = $0 } }),
+            flag("warnBeforeQuit", "Warn before quitting", default: true),
+            flag(InteractionSounds.preferenceKey, "Interaction sounds", default: false),
+            flag(TrackpadHaptics.preferenceKey, "Trackpad haptics", default: true),
+            flag(TabPreviewCard.key, "Show tab previews on hover", default: true),
+            flag("linkPreviews", "Link previews", default: true),
+            flag("instantLinks", "Instant Links", default: true),
+            flag("tidyTitles", "Tidy Titles", default: true),
+            flag("tidyTabs", "Tidy Tabs", default: true),
+        ]
+    }
+}
+
