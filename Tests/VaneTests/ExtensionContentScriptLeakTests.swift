@@ -1,0 +1,74 @@
+import JavaScriptCore
+import XCTest
+@testable import VaneExtensions
+
+/// WebKit keeps a content script's `runtime.onMessage` listener, and through it the whole
+/// page, after the tab moves on. Claude in Chrome's indicator does this on every site, which
+/// grew one GitHub tab past 4 GB. Vane's content-script prelude drops runtime and storage
+/// listeners with the page and puts them back if the page returns from the back-forward cache.
+final class ExtensionContentScriptLeakTests: XCTestCase {
+    /// The prelude, run over stand-ins for WebKit's events: one prototype shared by every event,
+    /// as WebKit's are, and `pagehide`/`pageshow` handlers the test fires itself.
+    private func prelude() throws -> JSContext {
+        let context = try XCTUnwrap(JSContext())
+        context.exceptionHandler = { _, error in XCTFail("JavaScript: \(error?.toString() ?? "?")") }
+        context.evaluateScript("""
+            const live = new Map(), handlers = {};
+            function Event(name) { this.name = name; live.set(name, new Set()); }
+            Event.prototype.addListener = function (listener) { live.get(this.name).add(listener); };
+            Event.prototype.removeListener = function (listener) { live.get(this.name).delete(listener); };
+            Event.prototype.hasListener = function (listener) { return live.get(this.name).has(listener); };
+            globalThis.addEventListener = (type, handler) => { (handlers[type] ??= []).push(handler); };
+            const fire = (type, init) => handlers[type]?.forEach(handler => handler({isTrusted: true, persisted: false, ...init}));
+            const count = name => live.get(name).size;
+            globalThis.chrome = {
+              runtime: {onMessage: new Event('message'), onConnect: new Event('connect'), getManifest: () => ({manifest_version: 3})},
+              storage: {onChanged: new Event('storage'), local: {onChanged: new Event('local'), get() {}}}
+            };
+            const port = new Event('port');
+            """)
+        context.evaluateScript(ExtensionChromiumGaps.contentScript)
+        // An extension's own content script, after the prelude.
+        context.evaluateScript("""
+            const listener = () => {};
+            for (const event of [chrome.runtime.onMessage, chrome.runtime.onConnect, chrome.storage.onChanged,
+                                 chrome.storage.local.onChanged, port]) event.addListener(listener);
+            """)
+        return context
+    }
+
+    private func counts(_ context: JSContext) -> [Int] {
+        (context.evaluateScript("['message', 'connect', 'storage', 'local', 'port'].map(count)").toArray() as? [Int]) ?? []
+    }
+
+    func testListenersGoWithThePageAndComeBackWithIt() throws {
+        let context = try prelude()
+        XCTAssertEqual(counts(context), [1, 1, 1, 1, 1])
+        context.evaluateScript("fire('pagehide')")
+        // A port's events go with its port, so they are left to WebKit.
+        XCTAssertEqual(counts(context), [0, 0, 0, 0, 1])
+        // Added while hidden: held until the page is shown again.
+        context.evaluateScript("chrome.runtime.onMessage.addListener(() => {})")
+        XCTAssertEqual(counts(context), [0, 0, 0, 0, 1])
+        context.evaluateScript("fire('pageshow', {persisted: true})")
+        XCTAssertEqual(counts(context), [2, 1, 1, 1, 1])
+    }
+
+    func testRemovedListenersStayRemoved() throws {
+        let context = try prelude()
+        context.evaluateScript("chrome.runtime.onMessage.removeListener(listener); fire('pagehide'); fire('pageshow', {persisted: true})")
+        XCTAssertEqual(counts(context), [0, 1, 1, 1, 1])
+    }
+
+    func testAPageCannotCutAnExtensionOff() throws {
+        let context = try prelude()
+        context.evaluateScript("fire('pagehide', {isTrusted: false})")
+        XCTAssertEqual(counts(context), [1, 1, 1, 1, 1])
+    }
+
+    func testAFreshPageShowRestoresNothingTwice() throws {
+        let context = try prelude()
+        context.evaluateScript("fire('pageshow', {persisted: false}); fire('pageshow', {persisted: true})")
+        XCTAssertEqual(counts(context), [1, 1, 1, 1, 1])
+    }
+}

@@ -120,6 +120,52 @@ import vane
           \#(disposeSymbols)
           \#(ExtensionIdentityAPI.withLastError)
           \#(managedStorage)
+          // WebKit never lets go of a content script's runtime or storage event listeners when
+          // its page goes away, and a listener holds its script world: every page the tab
+          // ever showed stays in memory. Claude's indicator, on every site, grew one GitHub tab
+          // past 4 GB. Chrome drops them with the page; so does this, and puts them back if the
+          // page returns from the back-forward cache. Patched on the events' shared prototype,
+          // as WebKit can drop and remake an event's wrapper; a port's events pass straight
+          // through, as the port goes with its page.
+          const releaseWithPage = event => {
+            const proto = event && Object.getPrototypeOf(event), key = Symbol.for('vane.releaseWithPage');
+            if (!proto || Object.hasOwn(proto, key) || !Object.isExtensible(proto)
+                || typeof proto.addListener !== 'function' || typeof proto.removeListener !== 'function') return;
+            const add = proto.addListener, remove = proto.removeListener;
+            const released = owner => [globalThis.chrome, globalThis.browser].some(api => [
+              api?.runtime?.onMessage, api?.runtime?.onConnect, api?.storage?.onChanged,
+              api?.storage?.local?.onChanged, api?.storage?.sync?.onChanged, api?.storage?.session?.onChanged
+            ].includes(owner));
+            const live = new Map();
+            let shown = true;
+            const each = body => { try { body(); } catch (error) { console.error(error); } };
+            Object.defineProperty(proto, key, {value: true});
+            Object.defineProperty(proto, 'addListener', {configurable: true, writable: true, value: function (listener, ...rest) {
+              if (typeof listener !== 'function' || !released(this)) return add.call(this, listener, ...rest);
+              const result = shown ? add.call(this, listener, ...rest) : undefined;
+              let listeners = live.get(this);
+              if (!listeners) live.set(this, listeners = new Map());
+              if (!listeners.has(listener)) listeners.set(listener, rest);
+              return result;
+            }});
+            Object.defineProperty(proto, 'removeListener', {configurable: true, writable: true, value: function (listener, ...rest) {
+              live.get(this)?.delete(listener);
+              return remove.call(this, listener, ...rest);
+            }});
+            // Trusted only: a page could otherwise cut an extension off with a fake pagehide.
+            globalThis.addEventListener('pagehide', event => {
+              if (!event.isTrusted) return;
+              shown = false;
+              for (const [owner, listeners] of live)
+                for (const listener of listeners.keys()) each(() => remove.call(owner, listener));
+            });
+            globalThis.addEventListener('pageshow', event => {
+              if (!event.isTrusted || !event.persisted || shown) return;
+              shown = true;
+              for (const [owner, listeners] of live)
+                for (const [listener, rest] of listeners) each(() => add.call(owner, listener, ...rest));
+            });
+          };
           for (const api of new Set([globalThis.chrome, globalThis.browser])) {
             try {
               const runtime = api?.runtime;
@@ -131,6 +177,7 @@ import vane
               for (const [key, value] of Object.entries(\#(runtimeConstants)))
                 if (runtime[key] === undefined) Object.defineProperty(runtime, key, {configurable: true, value: Object.freeze(value)});
             } catch (error) { console.error(error); }
+            try { releaseWithPage(api?.runtime?.onMessage); } catch (error) { console.error(error); }
           }
         })();
         """#
