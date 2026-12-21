@@ -7,7 +7,7 @@ import WebKit
 /// shared, with whom, and the controls for them. The capture itself — the page scripts,
 /// the picker, the video and audio pipes — is `TabShareService` in VaneMedia; this is the
 /// part the page card, the sidebar and the suspension rules have to read, so it lives here.
-@MainActor package final class TabShares: ObservableObject {
+@MainActor @Observable package final class TabShares {
     package static let shared = TabShares()
 
     /// One `getDisplayMedia` call answered with a tab.
@@ -30,9 +30,9 @@ import WebKit
         }
     }
 
-    @Published package private(set) var sessions: [Session] = []
+    package private(set) var sessions: [Session] = []
     /// Bars the user put away with Hide, per session and tab.
-    @Published private var hidden: Set<String> = []
+    private var hidden: Set<String> = []
 
     /// Set by `TabShareService.install()`.
     package static var stop: (Session) -> Void = { _ in }
@@ -40,34 +40,48 @@ import WebKit
 
     package func add(_ session: Session) {
         sessions.append(session)
-        session.source?.existingWeb.map(refresh)
+        refresh(session.source?.existingWeb)
     }
 
     package func remove(_ session: Session) {
         guard sessions.contains(where: { $0 === session }) else { return }
         sessions.removeAll { $0 === session }
         hidden = hidden.filter { !$0.hasPrefix(session.id.uuidString) }
-        session.source?.existingWeb.map(refresh)
+        refresh(session.source?.existingWeb)
     }
 
     /// Point a live session at another tab. The old page goes back to being an ordinary
     /// hidden page; the new one keeps drawing while it is out of sight.
     package func retarget(_ session: Session, to tab: Tab) {
         let old = session.source?.existingWeb
-        objectWillChange.send()
         session.source = tab
-        old.map(refresh)
-        tab.existingWeb.map(refresh)
+        // `source` is not observed: publish the change through the list.
+        sessions = sessions
+        refresh(old)
+        refresh(tab.existingWeb)
     }
 
     /// Bring a page up to date with whether it is shared: concealed rather than hidden in
     /// its card, and drawing even in a window that is covered or on another Space — WebKit
     /// stops painting an occluded window's pages otherwise. respondsToSelector-guarded SPI;
     /// without it, a shared tab in a covered window repeats its last frame until uncovered.
-    private func refresh(_ page: WKWebView) {
-        WebHost.refreshConcealment(page)
-        VaneSetBooleanPreference(page, NSSelectorFromString("_setWindowOcclusionDetectionEnabled:"), !paints(page))
+    /// A share whose tab has no page any more still lets go of a parked profile's page.
+    private func refresh(_ page: WKWebView?) {
+        if let page {
+            WebHost.refreshConcealment(page)
+            VaneSetBooleanPreference(page, NSSelectorFromString("_setWindowOcclusionDetectionEnabled:"), !paints(page))
+        }
         BrowserWindowHost.refreshParkedShares()
+    }
+
+    /// The tabs a page may share: its own profile's, private only with private, never one
+    /// behind a lock, and only real pages (no Vane page, easel or empty tab). The picker
+    /// lists these, and "Share this tab instead" offers only these.
+    package static func shareable(_ tab: Tab, for requester: Tab) -> Bool {
+        guard tab.profileID == requester.profileID, tab.isPrivate == requester.isPrivate, !tab.tornDown,
+              tab.easelSession == nil, tab.vanePage == nil, tab.currentURL != nil,
+              let store = TabStore.all.first(where: { $0.everyTab.contains { $0 === tab } }) else { return false }
+        return !store.isTabLocked(tab.id)
     }
 
     /// Being shared or holding a share: never suspended, and kept in the window.
@@ -77,11 +91,6 @@ import WebKit
 
     package func sharing(_ tabID: UUID) -> Session? {
         sessions.last { $0.source?.id == tabID }
-    }
-
-    /// A parked profile holding a shared page keeps drawing (see `BrowserWindowHost`).
-    func holds(_ store: TabStore) -> Bool {
-        sessions.contains { session in session.source.map { tab in store.everyTab.contains { $0 === tab } } == true }
     }
 
     /// Whether this page must keep drawing while it is out of sight. An `isHidden` page
@@ -107,7 +116,6 @@ extension WKWebView {
     /// dialog, a chooser or a sheet over the tab you are actually looking at.
     package var isOutOfSight: Bool {
         isHiddenOrHasHiddenAncestor || (self as? LinkContextWebView)?.concealed == true
-            || BrowserWindowHost.parks(self)
     }
 }
 
@@ -149,7 +157,7 @@ extension WebHost {
 /// other tab, when the site asked for surface switching, "Share this tab instead". One per
 /// pane in a split.
 struct TabShareBar: View {
-    @ObservedObject var shares = TabShares.shared
+    private var shares: TabShares { .shared }
     let tab: Tab
     @ObservedObject private var batterySaver = BatterySaver.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -174,11 +182,9 @@ struct TabShareBar: View {
                     Image(systemName: "rectangle.inset.filled.and.person.filled")
                         .font(Look.caption).foregroundStyle(Color.accentColor)
                         .accessibilityHidden(true)
-                    Text(isSource ? "Sharing this tab to \(session.site)"
-                         : isRequester ? "Sharing “\(source.title)” with this tab"
-                         : "Sharing “\(source.title)” to \(session.site)")
-                        .font(Look.caption).lineLimit(1).truncationMode(.middle)
-                    if !isSource && !isRequester && session.surfaceSwitching {
+                    TabShareBarTitle(source: source, site: session.site, isSource: isSource, isRequester: isRequester)
+                    if !isSource && !isRequester && session.surfaceSwitching,
+                       let requester = session.requester, TabShares.shareable(tab, for: requester) {
                         pillButton("Share this tab instead", help: "Show this tab to \(session.site) instead") {
                             TabShares.shareInstead(session, tab)
                         }
@@ -212,16 +218,34 @@ struct TabShareBar: View {
     }
 }
 
+/// The bar's words. Its own view, watching the shared tab, so a title the page changes
+/// mid-share is the one the bar says.
+private struct TabShareBarTitle: View {
+    @ObservedObject var source: Tab
+    let site: String
+    let isSource: Bool
+    let isRequester: Bool
+
+    var body: some View {
+        Text(isSource ? "Sharing this tab to \(site)"
+             : isRequester ? "Sharing “\(source.title)” with this tab"
+             : "Sharing “\(source.title)” to \(site)")
+            .font(Look.caption).lineLimit(1).truncationMode(.middle)
+    }
+}
+
 /// The sidebar's word for it: a glyph on the row of a tab being shared, beside the speaker.
+/// It is in every row, so it holds no observed object: `TabShares` is `@Observable` and the
+/// body reads only its session list, which changes when a share starts or stops. Reduce
+/// Motion and Battery Saver are read when that happens, which is when they matter.
 struct TabShareRowGlyph: View {
-    @ObservedObject var shares = TabShares.shared
     /// A split's row speaks for every pane in it.
     let tabs: [Tab.ID]
-    @ObservedObject private var batterySaver = BatterySaver.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let session = tabs.lazy.compactMap { shares.sharing($0) }.first
+        let sessions = TabShares.shared.sessions
+        let session = sessions.isEmpty ? nil : tabs.lazy.compactMap { TabShares.shared.sharing($0) }.first
         ZStack {
             if let session {
                 Image(systemName: "rectangle.inset.filled.and.person.filled")
@@ -233,6 +257,75 @@ struct TabShareRowGlyph: View {
                     .transition(.opacity)
             }
         }
-        .animation(reduceMotion || batterySaver.isActive ? nil : Look.appear, value: session?.id)
+        .animation(reduceMotion || BatterySaver.shared.isActive ? nil : Look.appear, value: session?.id)
+    }
+}
+
+// MARK: - A parked profile's shared page
+
+/// Where a shared page waits while its profile is parked behind another in the same window
+/// (`BrowserWindowHost`). A parked profile's interface is hidden, and a hidden page stops
+/// drawing. Unhiding the whole profile would bring its rows' hover, tooltips, key loop and
+/// other pages back with it; so only the shared page moves here, concealed
+/// (`WebHost.conceal`), and goes back to the host it came from when the profile returns or
+/// the share ends — the way `CallPopout` lends a page to its window.
+@MainActor final class SharePark: NSView {
+    private struct Loan {
+        let page: WKWebView
+        weak var origin: WebHost?
+    }
+    private var loans: [Loan] = []
+
+    var pages: [WKWebView] { loans.map(\.page) }
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not in a nib") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func isAccessibilityElement() -> Bool { false }
+    override func accessibilityChildren() -> [Any]? { [] }
+
+    /// Pages here are not the card's to take: see `WebHost.show`.
+    static func holds(_ page: WKWebView) -> Bool { page.superview is SharePark }
+
+    func park(_ page: WKWebView) {
+        guard page.superview !== self else { return }
+        if let window = page.window, let holder = window.firstResponder as? NSView, holder.isDescendant(of: page) {
+            window.makeFirstResponder(nil)
+        }
+        let origin = page.superview as? WebHost
+        let size = page.frame.size
+        // Moving a view does not clear WebHost's strong cache: release the host's hold, as
+        // CallPopout does, and give the page back through `restoreCallPage`.
+        if let origin { origin.remove(page) } else { page.removeFromSuperview() }
+        // Its size stays what it was, so the share's picture does not change shape.
+        page.frame = NSRect(origin: .zero, size: size)
+        page.autoresizingMask = []
+        addSubview(page)
+        WebHost.conceal(page)
+        loans.append(Loan(page: page, origin: origin))
+    }
+
+    /// Give back every page `keep` no longer wants here.
+    func reconcile(keep: (WKWebView) -> Bool) {
+        for loan in loans where !keep(loan.page) { giveBack(loan.page) }
+    }
+
+    func giveBack(_ page: WKWebView) {
+        guard let index = loans.firstIndex(where: { $0.page === page }) else { return }
+        let loan = loans.remove(at: index)
+        // Taken away already: a close or a suspension.
+        guard page.superview === self else { return }
+        page.removeFromSuperview()
+        if let origin = loan.origin, origin.window != nil {
+            origin.restoreCallPage(page)
+        } else {
+            // Its host is gone; the card mounts it again when it next draws the tab.
+            WebHost.reveal(page)
+        }
     }
 }

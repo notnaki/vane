@@ -1,5 +1,5 @@
 // How `vane` reaches tab sharing in VaneMedia; see docs/agents/modules.md.
-import Foundation
+import AppKit
 import WebKit
 
 /// Filled by `TabShareService.install()`. Page loads, tab lifecycle and user actions only.
@@ -13,5 +13,8 @@ import WebKit
     /// The tab let go of its page: a suspension or a close.
     package static var released: (Tab) -> Void = { _ in }
     /// The response for the tab's next main-frame document, for its Permissions Policy.
+    /// Staged here; it applies when that document commits (`documentEnded`).
     package static var mainResponse: (Tab, HTTPURLResponse?) -> Void = { _, _ in }
+    /// The tab-share picker up in a window, so no other site question stacks on it.
+    package static var prompt: (NSWindow) -> SitePermissionPrompt? = { _ in nil }
 }

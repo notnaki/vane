@@ -21,6 +21,9 @@ struct TabSharePicker: View {
     @State private var selection: UUID?
     @State private var audio = true
     @State private var preview: NSImage?
+    /// The tabs listed, kept current while the picker is up (`Request.live`), as Chrome's
+    /// list follows tabs opening and closing; the preview of the picked one refreshes too.
+    @State private var candidates: [Tab]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
@@ -30,9 +33,10 @@ struct TabSharePicker: View {
         self.respond = respond
         _pane = State(initialValue: pane ?? request.pane)
         _selection = State(initialValue: request.preferCurrentTab ? request.candidates.first?.id : nil)
+        _candidates = State(initialValue: request.candidates)
     }
 
-    private var picked: Tab? { selection.flatMap { id in request.candidates.first { $0.id == id } } }
+    private var picked: Tab? { selection.flatMap { id in candidates.first { $0.id == id } } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -77,8 +81,19 @@ struct TabSharePicker: View {
             .font(.system(size: 14, weight: .semibold))
         }
         .padding(12)
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in refresh() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Screen sharing request from \(request.site)")
+    }
+
+    private func refresh() {
+        guard let live = request.live else { return }
+        let now = live()
+        if now.map(\.id) != candidates.map(\.id) {
+            candidates = now
+            if let selection, !now.contains(where: { $0.id == selection }) { self.selection = nil }
+        }
+        if pane == .tab, picked != nil { Task { await loadPreview(keeping: true) } }
     }
 
     private func share() {
@@ -92,7 +107,7 @@ struct TabSharePicker: View {
         HStack(spacing: 12) {
             ScrollView {
                 VStack(spacing: 2) {
-                    ForEach(request.candidates, id: \.id) { tab in
+                    ForEach(candidates, id: \.id) { tab in
                         Button { selection = tab.id } label: { TabShareRow(tab: tab, picked: selection == tab.id) }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(selection == tab.id ? .isSelected : [])
@@ -100,7 +115,7 @@ struct TabSharePicker: View {
                 }
             }
             .overlay {
-                if request.candidates.isEmpty {
+                if candidates.isEmpty {
                     Text("No other tabs to share.").font(Look.caption).foregroundStyle(.secondary)
                 }
             }
@@ -139,15 +154,19 @@ struct TabSharePicker: View {
         .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 6))
     }
 
-    private func loadPreview() async {
-        preview = nil
-        guard let web = picked?.existingWeb, web.window != nil, !web.isOutOfSight else {
-            preview = picked?.windowSnapshot
+    /// A new pick starts from nothing; a refresh keeps the last picture until the next.
+    private func loadPreview(keeping: Bool = false) async {
+        if !keeping { preview = nil }
+        let tab = picked
+        guard let web = tab?.existingWeb, web.window != nil, !web.isOutOfSight else {
+            if let still = tab?.windowSnapshot ?? (keeping ? preview : nil) { preview = still } else { preview = nil }
             return
         }
         let config = WKSnapshotConfiguration()
         config.snapshotWidth = 480
-        preview = try? await web.takeSnapshot(configuration: config)
+        let image = try? await web.takeSnapshot(configuration: config)
+        guard picked === tab else { return }
+        if let image { preview = image }
     }
 }
 

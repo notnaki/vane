@@ -353,7 +353,8 @@ package final class WebHost: NSView {
     /// than anything that would keep a register. Ceiling: a tab closed while the card is not
     /// redrawing keeps its page until the next switch, which is the next thing that happens.
     package func show(_ next: WKWebView, keeping live: [WKWebView] = []) {
-        guard !CallPopout.holds(next) else { return }
+        // A page lent to a call window or to a parked profile's share is not the card's to take.
+        guard !CallPopout.holds(next), !SharePark.holds(next) else { return }
         let outgoing = web
         if outgoing !== next { pageResizeOwnershipWillChange?() }
         if let outgoing, outgoing !== next { Inspector.hideAttached(to: outgoing, in: self) }

@@ -1455,22 +1455,9 @@ private struct SearchGatedHover: ViewModifier {
     }
 }
 
-/// A profile's interface that may be parked behind another and still drawing, for a shared page.
-@MainActor protocol ParkedShareHost: NSView {
-    var store: TabStore? { get }
-    var parkedForShare: Bool { get set }
-}
-
-@MainActor final class BrowserHostingView<Content: View>: NSHostingView<Content>, SearchCoveredHost, ParkedShareHost {
+@MainActor final class BrowserHostingView<Content: View>: NSHostingView<Content>, SearchCoveredHost {
     private var applyingFrame = false
     weak var store: TabStore?
-    /// Parked behind the shown profile but drawing, at zero alpha, because a page in it is
-    /// shared: out of reach of the pointer, the keyboard and VoiceOver.
-    var parkedForShare = false
-
-    override func hitTest(_ point: NSPoint) -> NSView? { parkedForShare ? nil : super.hitTest(point) }
-    override func isAccessibilityElement() -> Bool { !parkedForShare && super.isAccessibilityElement() }
-    override func accessibilityChildren() -> [Any]? { parkedForShare ? [] : super.accessibilityChildren() }
 
     var searchOwnsInput: Bool { store?.palette != nil }
 
@@ -1490,7 +1477,7 @@ private struct SearchGatedHover: ViewModifier {
     /// focusability mid-slide, so answer as the motion began.
     private var focusAnswerDuringMotion: (motion: Int, answer: Bool)?
     override var acceptsFirstResponder: Bool {
-        if searchOwnsInput || parkedForShare { return false }
+        if searchOwnsInput { return false }
         guard let window = window as? VaneWindow, window.isChromeMoving else {
             focusAnswerDuringMotion = nil
             return super.acceptsFirstResponder
@@ -1574,8 +1561,8 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
         var views: [NSView] { [content, palette] }
     }
     private var hosts: [ObjectIdentifier: ProfileHosts] = [:]
-    /// Parked profiles kept drawing because they hold a shared page.
-    private var drawingParked: Set<ObjectIdentifier> = []
+    /// Shared pages of parked profiles, still drawing: see `refreshParked`.
+    private let sharePark = SharePark()
     private let paletteLayer = BrowserPaletteLayer()
     private var current: ObjectIdentifier?
     private var subscription: AnyCancellable?
@@ -1736,31 +1723,30 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
     }
 
     /// A parked profile is hidden, and a hidden page stops drawing, so a tab shared from it
-    /// would freeze on the far end. A parked profile holding a shared page is concealed
-    /// instead: drawn at zero alpha under the shown one, refusing the pointer, the keyboard
-    /// and VoiceOver, until the share ends or the profile comes back.
+    /// would freeze on the far end. The profile stays hidden — its rows, tooltips, key loop
+    /// and VoiceOver tree with it — and only the shared page is lent to `sharePark`, until
+    /// the share ends or the profile comes back.
     func refreshParked() {
-        var drawing = Set<ObjectIdentifier>()
-        for (id, host) in hosts {
-            guard let content = host.content as? any ParkedShareHost else { continue }
-            let keep = id != current && content.store.map(TabShares.shared.holds) == true
-            if keep { drawing.insert(id) }
-            guard keep != content.parkedForShare else { continue }
-            content.parkedForShare = keep
-            content.alphaValue = keep ? 0 : 1
-            if id != current { content.isHidden = !keep }
+        let shared = TabShares.shared.sessions.compactMap(\.source)
+        guard !shared.isEmpty || !sharePark.pages.isEmpty else { return }
+        var wanted: [WKWebView] = []
+        for tab in shared {
+            guard let page = tab.existingWeb, page.window === window || page.superview === sharePark,
+                  let store = TabStore.all.first(where: { $0.everyTab.contains { $0 === tab } }),
+                  ObjectIdentifier(store) != current, hosts[ObjectIdentifier(store)] != nil else { continue }
+            wanted.append(page)
         }
-        drawingParked = drawing
+        sharePark.reconcile { page in wanted.contains { $0 === page } }
+        if !wanted.isEmpty, sharePark.superview !== self {
+            sharePark.frame = bounds
+            sharePark.autoresizingMask = [.width, .height]
+            addSubview(sharePark, positioned: .below, relativeTo: nil)
+        }
+        wanted.forEach(sharePark.park)
     }
 
     static func refreshParkedShares() {
         for window in NSApp.windows { (window.contentView as? BrowserWindowHost)?.refreshParked() }
-    }
-
-    /// Whether `view` is inside a parked profile that is drawing only for a share.
-    static func parks(_ view: NSView) -> Bool {
-        guard let host = view.window?.contentView as? BrowserWindowHost, !host.drawingParked.isEmpty else { return false }
-        return host.hosts.contains { host.drawingParked.contains($0.key) && view.isDescendant(of: $0.value.content) }
     }
 }
 

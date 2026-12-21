@@ -62,15 +62,22 @@ import vane
     /// track's rate. Written once and used two ways: as an AudioWorklet processor, and on
     /// the main thread under a ScriptProcessor when the page's CSP refuses a blob worklet.
     /// Drift between the sender's clock and ours is absorbed by dropping back to 80 ms
-    /// whenever a ring gets more than 250 ms ahead.
-    private static let mixer = #"""
+    /// whenever a ring gets more than 250 ms ahead. At most 16 rings, each half a second
+    /// of its sender's rate (a ring goes 5 s after its last chunk): what a page sends can
+    /// never make the asking page allocate without bound.
+    static let mixer = #"""
     function VaneMix(rate) { this.rings = new Map(); this.rate = rate; this.now = 0; }
     VaneMix.prototype.push = function (m) {
       let s = this.rings.get(m.src);
-      if (!s) { s = { l: new Float32Array(65536), r: new Float32Array(65536), w: 0, rd: 0, live: false }; this.rings.set(m.src, s); }
+      if (!s || s.l.length < m.sr / 2) {
+        if (!s && this.rings.size >= 16) return;
+        let size = 8192; while (size < m.sr / 2) size *= 2;
+        s = { l: new Float32Array(size), r: new Float32Array(size), mask: size - 1, w: 0, rd: 0, live: false };
+        this.rings.set(m.src, s);
+      }
       s.step = m.sr / this.rate; s.at = this.now;
-      const d = m.data, n = d.length >> 1;
-      for (let i = 0; i < n; i++) { s.l[(s.w + i) & 65535] = d[2 * i] / 32768; s.r[(s.w + i) & 65535] = d[2 * i + 1] / 32768; }
+      const d = m.data, n = d.length >> 1, k = s.mask;
+      for (let i = 0; i < n; i++) { s.l[(s.w + i) & k] = d[2 * i] / 32768; s.r[(s.w + i) & k] = d[2 * i + 1] / 32768; }
       s.w += n;
       if (s.w - s.rd > m.sr * 0.25) s.rd = s.w - m.sr * 0.08;
       if (!s.live && s.w - s.rd >= m.sr * 0.04) s.live = true;
@@ -80,9 +87,10 @@ import vane
       for (const [key, s] of this.rings) {
         if (now - s.at > 5) { this.rings.delete(key); continue; }
         if (!s.live) continue;
+        const k = s.mask;
         for (let i = 0; i < L.length; i++) {
           if (s.w - s.rd < 2) { s.live = false; break; }
-          const p = Math.floor(s.rd), f = s.rd - p, a = p & 65535, b = (p + 1) & 65535;
+          const p = Math.floor(s.rd), f = s.rd - p, a = p & k, b = (p + 1) & k;
           L[i] += s.l[a] + (s.l[b] - s.l[a]) * f;
           R[i] += s.r[a] + (s.r[b] - s.r[a]) * f;
           s.rd += s.step;
@@ -303,10 +311,13 @@ import vane
                 if (d && d.video) c.displaySurface = 'browser';
                 return c;
               });
+              // Track by track, as Chrome has it: the share ends when every track and every
+              // clone has stopped; the picture alone stops once its tracks all have.
               replace(T, 'stop', 0, function stop() {
                 const d = dressed.get(this), live = d && this.readyState === 'live';
                 const result = apply(native.stop, this, arguments);
-                if (live && d.share.tracks.every(t => t.readyState !== 'live')) end(d.share.id, true, false);
+                if (live && d.video && d.share.tracks.every(t => !dressed.get(t).video || t.readyState !== 'live')) videoDone(d.share);
+                if (live) settle(d.share);
                 return result;
               });
               replace(T, 'clone', 0, function clone() {
@@ -321,6 +332,13 @@ import vane
             function dress(share, track, video) {
               dressed.set(track, { share, video });
               share.tracks.push(track);
+            }
+            function settle(share) {
+              if (shares.get(share.id) === share && share.tracks.every(t => t.readyState !== 'live')) end(share.id, true, false);
+            }
+            function videoDone(share) {
+              share.videoGone = true;
+              settle(share);
             }
 
             function workerVideo(share) {
@@ -341,7 +359,9 @@ import vane
                     const waits = new Map();
                     worker.onmessage = ({ data }) => {
                       if (data.broken) share.configured = null;
-                      else if (data.gone) end(share.id, true, false);
+                      // The generator's track and its clones were all stopped: the picture
+                      // stops, the sound goes on (see the `stop` patch).
+                      else if (data.gone) videoDone(share);
                       else if (data.drained && waits.has(data.drained)) { waits.get(data.drained)(); waits.delete(data.drained); }
                     };
                     share.video = {
@@ -417,10 +437,10 @@ import vane
 
             // Native answers a pull when it has something, or after a second with nothing.
             async function pumpVideo(share) {
-              while (shares.get(share.id) === share) {
+              while (shares.get(share.id) === share && !share.videoGone) {
                 let reply = null;
                 try { reply = await post({ op: 'pull', id: share.id, kind: 'video' }); } catch (e) {}
-                if (shares.get(share.id) !== share) return;
+                if (shares.get(share.id) !== share || share.videoGone) return;
                 if (!reply || reply.ended) { end(share.id, false, true); return; }
                 const chunks = isArray(reply.chunks) ? reply.chunks : [];
                 for (const c of chunks) { try { feed(share, c); } catch (e) {} }
@@ -440,7 +460,8 @@ import vane
               while (shares.get(share.id) === share) {
                 let reply = null;
                 try { reply = await post({ op: 'pull', id: share.id, kind: 'audio' }); } catch (e) {}
-                if (shares.get(share.id) !== share || !reply || reply.ended) return;
+                if (shares.get(share.id) !== share) return;
+                if (!reply || reply.ended) { end(share.id, false, true); return; }
                 // A context the click made can still start late on a busy Mac, or need the
                 // page's next click: keep asking, so the track is heard once it may run.
                 if (share.context.state === 'suspended') share.context.resume().catch(() => {});
@@ -542,13 +563,16 @@ import vane
             const proto = AudioNode.prototype, nativeConnect = proto.connect, nativeDisconnect = proto.disconnect;
             const RealContext = AudioContext, Destination = AudioDestinationNode, Gain = GainNode, Media = HTMLMediaElement;
             const StreamOut = window.MediaStreamAudioDestinationNode, StreamIn = window.MediaStreamAudioSourceNode;
-            const nativePlay = Media.prototype.play, nativeFetch = window.fetch, WR = window.WeakRef;
-            const toBase64 = Uint8Array.prototype.toBase64;
+            const nativePlay = Media.prototype.play, WR = window.WeakRef;
+            const toBase64 = Uint8Array.prototype.toBase64, entriesByName = Performance.prototype.getEntriesByName;
             const token = Array.from(crypto.getRandomValues(new Uint32Array(2)), n => n.toString(16).padStart(8, '0')).join('');
             // Real AudioContexts only: an OfflineAudioContext renders to a buffer, never the speakers.
             const buses = new WeakMap(), contexts = [], seen = [], seenSet = new WeakSet();
-            const routes = new WeakMap(), routed = [], pageOwned = new WeakSet(), drm = new WeakSet(), probes = new Map();
-            let armed = false, quiet = false, greeted = false, drmFrame = false, mediaContext = null, moduleURL = null, graphs = 0;
+            const routes = new WeakMap(), routed = [], pageOwned = new WeakSet(), drm = new WeakSet(), retrying = new WeakSet();
+            // The mixer on the far end keeps eight graphs per frame apart; a graph holds one of
+            // these numbers only while it is tapped.
+            const slots = [];
+            let armed = false, quiet = false, greeted = false, backoff = 0, drmFrame = false, mediaContext = null, moduleURL = null;
             const tapSource = `registerProcessor('vane-tab-share-tap', class extends AudioWorkletProcessor {
               constructor() { super(); this.l = []; this.r = []; this.n = 0; }
               process([input]) {
@@ -571,24 +595,37 @@ import vane
             }
 
             // Native tells this frame when to tap by answering a waiting message, never by
-            // running script in it.
+            // running script in it. A frame native has let go of — its page put in the
+            // back/forward cache, or the oldest past a page's 64 — says hello again, later
+            // each time, while it still has something to be heard.
             async function greet() {
               if (greeted) return;
               greeted = true;
-              try { if (await post({ op: 'hello', token }) !== true) return; } catch (e) { return; }
-              for (;;) {
+              let hello = false;
+              try { hello = await post({ op: 'hello', token }) === true; } catch (e) {}
+              while (hello) {
                 let reply = null;
                 try { reply = await post({ op: 'wait', token, on: armed, quiet }); } catch (e) {}
-                if (!reply) { arm(false, false); return; }
+                if (!reply) break;
+                backoff = 0;
                 arm(!!reply.on, !!reply.quiet);
               }
+              arm(false, false);
+              greeted = false;
+              backoff = Math.min(60000, (backoff || 500) * 2);
+              later(() => { if (!greeted && (contexts.length || seen.length)) greet(); }, backoff);
             }
+            apply(listen, window, ['pageshow', e => {
+              if (e.persisted && !greeted && (contexts.length || seen.length)) { backoff = 0; greet(); }
+            }]);
             function bus(context) {
               if (!(context instanceof RealContext)) return null;
               let b = buses.get(context);
               if (!b) {
-                b = { gain: new Gain(context), out: context.destination, links: new Map(), tap: null, loading: false, loaded: false,
-                      n: graphs++ & 255 };
+                // Links are weak: a node the page lets go of (a fire-and-forget buffer source)
+                // is collected as it would be without Vane, bus connection and all.
+                b = { gain: new Gain(context), out: context.destination, links: new WeakMap(), nodes: [], listed: new WeakSet(),
+                      tap: null, loading: false, loaded: false, n: -1 };
                 buses.set(context, b);
                 keep(contexts, context);
                 greet();
@@ -598,18 +635,28 @@ import vane
             }
             function link(b, node, output) {
               let outs = b.links.get(node);
-              if (!outs) b.links.set(node, outs = new Set());
+              if (!outs) {
+                b.links.set(node, outs = new Set());
+                if (!b.listed.has(node)) { b.listed.add(node); keep(b.nodes, node); }
+              }
               outs.add(output);
             }
+            function slot(context, b) {
+              for (let i = 0; i < 8; i++) {
+                const other = slots[i] && slots[i].deref(), o = other && buses.get(other);
+                if (!o || o === b || (!o.tap && !o.loading) || other.state === 'closed') { slots[i] = new WR(context); return i; }
+              }
+              return -1;
+            }
             function send(context, left, right) {
-              if (!armed) return;
+              const b = buses.get(context);
+              if (!armed || !b || b.n < 0) return;
               const n = left.length, pcm = new Int16Array(n * 2);
               for (let i = 0; i < n; i++) {
                 pcm[2 * i] = Math.max(-1, Math.min(1, left[i])) * 32767;
                 pcm[2 * i + 1] = Math.max(-1, Math.min(1, right[i])) * 32767;
               }
-              const b = buses.get(context);
-              post({ op: 'pcm', token, ctx: b ? b.n : 0, sr: context.sampleRate, data: toBase64.call(new Uint8Array(pcm.buffer)) }).catch(() => {});
+              post({ op: 'pcm', token, ctx: b.n, sr: context.sampleRate, data: toBase64.call(new Uint8Array(pcm.buffer)) }).catch(() => {});
             }
             function join(parts) {
               let n = 0; for (const p of parts) n += p.length;
@@ -619,6 +666,8 @@ import vane
             }
             function tapInto(context, b) {
               if (b.tap || b.loading || context.state === 'closed') return;
+              // A ninth graph tapped at once in one frame is not heard: the far end keeps eight apart.
+              if ((b.n = slot(context, b)) < 0) return;
               const attach = node => { apply(nativeConnect, b.gain, [node]); b.tap = node; };
               // A page whose CSP refuses blob worklets still gets heard, on the main thread.
               const fallback = () => {
@@ -654,8 +703,10 @@ import vane
               for (const ref of contexts) {
                 const context = ref.deref(), b = context && buses.get(context);
                 if (!b) continue;
-                for (const [node, outs] of b.links) for (const o of outs) {
-                  try { apply(on ? nativeDisconnect : nativeConnect, node, [b.out, o]); } catch (e) {}
+                for (const nodeRef of b.nodes) {
+                  const node = nodeRef.deref(), outs = node && b.links.get(node);
+                  if (!outs) continue;
+                  for (const o of outs) { try { apply(on ? nativeDisconnect : nativeConnect, node, [b.out, o]); } catch (e) {} }
                 }
               }
             }
@@ -719,6 +770,22 @@ import vane
             for (const type of ['encrypted', 'webkitneedkey'])
               apply(listen, document, [type, e => { if (e.target instanceof Media) drm.add(e.target); }, true]);
 
+            // Blob URLs this frame made from a Blob: the only blob: media WebKit hands a graph
+            // samples for. One made for a MediaSource or ManagedMediaSource (YouTube, every
+            // MSE player) plays to the speakers but gives a graph silence — measured — so
+            // routing it would silence it for the user too. A blob URL from anywhere else (a
+            // worker, another frame) is left alone. Kept after a revoke: pages revoke as soon
+            // as the element has the URL. The newest 4096.
+            const fromBlob = new Map(), BlobType = Blob, nativeObjectURL = URL.createObjectURL;
+            replace(URL, 'createObjectURL', 1, function createObjectURL(object) {
+              const url = apply(nativeObjectURL, this, arguments);
+              if (object instanceof BlobType) {
+                fromBlob.set(url, true);
+                if (fromBlob.size > 4096) fromBlob.delete(fromBlob.keys().next().value);
+              }
+              return url;
+            });
+
             const hls = /\.m3u8?$/i, hlsType = /mpegurl/i;
             function clear(el) {
               if (drmFrame || drm.has(el) || pageOwned.has(el) || el.srcObject) return false;
@@ -733,46 +800,52 @@ import vane
               }
               return url;
             }
-            // A same-origin file is in the graph only if it did not redirect elsewhere, which
-            // WebKit would treat as cross-origin and hand the graph silence for.
-            function unredirected(href) {
-              let p = probes.get(href);
-              if (!p) {
-                if (probes.size >= 64) probes.clear();
-                p = apply(nativeFetch, window, [href, { redirect: 'manual', credentials: 'same-origin', cache: 'no-store',
-                                                        headers: { Range: 'bytes=0-0' } }]).then(r => {
-                  const type = r.headers.get('content-type') || '';
-                  try { r.body && r.body.cancel(); } catch (e) {}
-                  return r.type === 'basic' && r.status >= 200 && r.status < 300 && !hlsType.test(type);
-                }, () => false);
-                probes.set(href, p);
-              }
-              return p;
+            // A same-origin file is in the graph only if it did not redirect to another
+            // origin, which WebKit would treat as cross-origin and hand the graph silence for.
+            // The element's own load says so, with no request of ours: its Resource Timing
+            // entries carry their timings only when every hop was same-origin (or allowed by
+            // Timing-Allow-Origin). Undecided (undefined) until it has data; false on doubt.
+            function sameOriginFile(el, url) {
+              if (el.readyState < 2 || el.error) return undefined;
+              let entries = [];
+              try { entries = apply(entriesByName, performance, [url.href]); } catch (e) {}
+              const loads = entries.filter(e => e.initiatorType === 'audio' || e.initiatorType === 'video');
+              if (!loads.length) return false;
+              return loads.every(e => e.requestStart > 0 && e.responseStart > 0);
             }
-            async function allowed(el) {
+            // Whether WebKit hands the graph this element's samples: true, false, or (for a
+            // same-origin file still loading) not yet.
+            function allowed(el) {
               const url = clear(el);
               if (!url) return false;
-              if (url.protocol === 'blob:' || url.protocol === 'data:') return true;
+              if (url.protocol === 'data:') return true;
+              if (url.protocol === 'blob:') return fromBlob.has(el.currentSrc || el.src);
               if (el.crossOrigin !== null && el.readyState > 0 && !el.error) return true;
-              // Only once it is playing from data it has: WebKit decides whether a file is
-              // cross-origin from the load itself, and treats it as such until it knows.
               if ((url.protocol === 'https:' || url.protocol === 'http:') && location.origin !== 'null' && url.origin === location.origin)
-                return el.readyState >= 2 && !el.paused && !el.error && await unredirected(url.href);
+                return sameOriginFile(el, url);
               return false;
             }
             const MES = window.MediaElementAudioSourceNode;
             let nativeSource = null;
             for (let p = RealContext.prototype; p && !nativeSource; p = Object.getPrototypeOf(p))
               if (Object.prototype.hasOwnProperty.call(p, 'createMediaElementSource')) nativeSource = { owner: p, fn: p.createMediaElementSource };
+            // Ours is made only once an element is to be routed, and in the same turn, so a
+            // play() inside a click makes it in that click: one made later may not be let start.
+            function context() {
+              if (!mediaContext) { try { mediaContext = new RealContext(); } catch (e) { return null; } }
+              return mediaContext;
+            }
             async function route(el) {
-              if (routes.has(el) || !armed || !nativeSource || !clear(el)) return;
-              // Made before anything is awaited, so a play() inside a click makes it in that
-              // click: a context made later may not be let start.
-              if (!mediaContext) { try { mediaContext = new RealContext(); } catch (e) { return; } }
-              if (!(await allowed(el))) return;
-              // Routing into a context that is not running would silence the element for the user.
+              if (routes.has(el) || !armed || !nativeSource) return;
+              const verdict = allowed(el);
+              if (verdict === undefined) { retry(el); return; }
+              if (verdict !== true || !context()) return;
+              // Routing into a context that is not running would silence the element for the
+              // user. One that will not start yet (no click, a busy Mac) is tried again when
+              // it changes state or the element plays on, never given up on.
               if (mediaContext.state !== 'running') await within(1000, mediaContext.resume().catch(() => {}));
-              if (mediaContext.state !== 'running' || routes.has(el) || !armed || !clear(el)) return;
+              if (routes.has(el) || !armed || allowed(el) !== true) return;
+              if (mediaContext.state !== 'running') { retry(el); idle(); return; }
               let source;
               try { source = apply(nativeSource.fn, mediaContext, [el]); } catch (e) { return; }
               routes.set(el, { source, handed: false });
@@ -783,6 +856,15 @@ import vane
               link(b, source, 0);
               for (const type of ['play', 'playing']) apply(listen, el, [type, wake]);
               for (const type of ['pause', 'ended', 'emptied']) apply(listen, el, [type, idle]);
+              if (el.paused) idle();
+            }
+            function retry(el) {
+              if (retrying.has(el)) return;
+              retrying.add(el);
+              const again = () => { if (retrying.delete(el)) route(el); };
+              if (mediaContext) apply(listen, mediaContext, ['statechange', again, { once: true }]);
+              apply(listen, el, ['timeupdate', again, { once: true }]);
+              apply(listen, el, ['playing', again, { once: true }]);
             }
             // Our context runs only while something routed through it plays.
             function wake() { if (mediaContext && mediaContext.state === 'suspended') mediaContext.resume().catch(() => {}); }

@@ -244,9 +244,11 @@ import WebKit
             symbol: symbol)
     }
 
-    /// The device choosers (DeviceAccess) and file access questions are these bubbles too, and nothing may stack on them.
+    /// The device choosers (DeviceAccess), file access questions and the tab-share picker are
+    /// these bubbles too, and nothing may stack on them.
     package static func activePrompt(in window: NSWindow) -> SitePermissionPrompt? {
         pending.values.first { $0.window === window }?.presentation ?? DevicesHooks.prompt(window)
+            ?? TabShareHooks.prompt(window)
     }
 
     /// Capture public lifecycle identity synchronously at the delegate boundary. A

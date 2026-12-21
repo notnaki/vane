@@ -703,9 +703,9 @@ package enum MediaTray {
 /// does not stop the media, while taking the view out of the *window* does.
 struct OffscreenPages: View {
     @EnvironmentObject var store: TabStore
+    /// A tab being shared is kept here too, and drawing (see `WebHost.conceal`):
+    /// `keepsRunning` reads `TabShares`, which is `@Observable`, so this body follows it.
     @ObservedObject private var media = MediaState.shared
-    /// A tab being shared is kept here too, and drawing: see `WebHost.conceal`.
-    @ObservedObject private var shares = TabShares.shared
 
     /// Everything already drawn in the card — the active tab, or every pane of its split.
     private var onScreen: Set<UUID> {

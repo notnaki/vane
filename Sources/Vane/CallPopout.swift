@@ -105,8 +105,9 @@ import WebKit
             if let source = session.source, source.window != nil {
                 source.restoreCallPage(session.web)
             } else if let root = session.sourceWindow?.contentView {
-                session.web.isHidden = true
                 root.addSubview(session.web, positioned: .below, relativeTo: nil)
+                // Hidden, or concealed if it is being shared and must keep drawing.
+                WebHost.conceal(session.web)
             } else { session.web.removeFromSuperview() }
         } else { session.web.removeFromSuperview() }
         session.panel.orderOut(nil)
@@ -188,7 +189,8 @@ import WebKit
 
     func mount(_ web: WKWebView) {
         contentView?.layoutSubtreeIfNeeded()
-        web.isHidden = false
+        // A shared page left behind another in its card is concealed, not hidden: show it.
+        WebHost.reveal(web)
         web.frame = page.bounds
         web.autoresizingMask = [.width, .height]
         page.addSubview(web)

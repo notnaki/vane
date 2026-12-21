@@ -21,6 +21,8 @@ import XCTest
     var authPaths: Set<String> = []
     var contentTypes: [String: String] = [:]
     var responseHeaders: [String: [String: String]] = [:]
+    /// Status lines to answer with instead of 200, such as "204 No Content" (sent with no body).
+    var statuses: [String: String] = [:]
     private(set) var connectionCallbacks = 0
     private(set) var listenerCancelled = false
     private var stopped = false
@@ -90,13 +92,15 @@ import XCTest
                     responseBody = "<title>Upload received</title><p>\(body.count) bytes</p>"
                 } else { responseBody = self.pages[path] ?? "<title>Page \(path)</title><p>\(path)</p>" }
                 let destination = self.redirects[path]
-                let status = self.authPaths.contains(path) ? "401 Unauthorized" : (destination == nil ? "200 OK" : "302 Found")
+                let status = self.statuses[path]
+                    ?? (self.authPaths.contains(path) ? "401 Unauthorized" : (destination == nil ? "200 OK" : "302 Found"))
+                let empty = status.hasPrefix("204")
                 let extras = (self.authPaths.contains(path) ? "WWW-Authenticate: Basic realm=\"Navigation fixture\"\r\n" : "")
                     + (self.attachmentPaths.contains(path) ? "Content-Disposition: attachment; filename=fixture.txt\r\n" : "")
                 let customHeaders = (self.responseHeaders[path] ?? [:]).sorted { $0.key < $1.key }
                     .map { "\($0.key): \($0.value)\r\n" }.joined()
                 let contentType = self.contentTypes[path] ?? "text/html; charset=utf-8"
-                let binary = header.hasPrefix("POST ") ? nil : self.binaryPages[path]
+                let binary = header.hasPrefix("POST ") ? nil : empty ? Data() : self.binaryPages[path]
                 let responseLength = (binary?.count ?? responseBody.utf8.count) + (self.interruptedPaths.contains(path) ? 10000 : 0)
                 let location = destination.map { "Location: \($0.absoluteString)\r\n" } ?? ""
                 let head = "HTTP/1.1 \(status)\r\n\(location)\(extras)\(customHeaders)Content-Type: \(contentType)\r\nContent-Length: \(responseLength)\r\nConnection: close\r\n\r\n"

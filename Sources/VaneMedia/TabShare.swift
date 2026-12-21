@@ -31,7 +31,10 @@ import vane
         TabShareHooks.attach = { attach($0, to: $1) }
         TabShareHooks.documentEnded = { documentEnded($0) }
         TabShareHooks.released = { released($0) }
-        TabShareHooks.mainResponse = { tab, response in policies[tab.id] = displayCaptureAllowed(response) ? nil : false }
+        TabShareHooks.mainResponse = { tab, response in
+            staged[tab.id] = (response?.url, displayCaptureAllowed(response, origin: response?.url))
+        }
+        TabShareHooks.prompt = { window in pickers[ObjectIdentifier(window)] }
         TabShares.stop = { stop($0) }
         TabShares.shareInstead = { retarget($0, to: $1) }
     }
@@ -49,7 +52,7 @@ import vane
         func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
             MainActor.assumeIsolated {
                 guard let tab, let web = tab.existingWeb, message.webView === web,
-                      TabShareService.mayAsk(message.frameInfo, in: web) else { return }
+                      TabShareService.mayAsk(message.frameInfo, in: tab) else { return }
                 gestures[tab.id] = .now
             }
         }
@@ -85,13 +88,21 @@ import vane
     static var audioFrames: [UUID: [AudioFrame]] = [:]
     /// Tabs whose page's Permissions Policy refuses `display-capture`.
     private static var policies: [UUID: Bool] = [:]
-    /// Windows with a picker up: one at a time, as with every other site question.
-    private static var choosing: Set<ObjectIdentifier> = []
+    /// Each tab's next document's policy, from its response, until that document commits.
+    private static var staged: [UUID: (url: URL?, allowed: Bool)] = [:]
+    /// Each back/forward entry's policy, for a page that comes back from the back/forward
+    /// cache with no response of its own.
+    private static let entryPolicies = NSMapTable<WKBackForwardListItem, NSNumber>.weakToStrongObjects()
+    /// Windows with a picker up: one at a time, as with every other site question, and
+    /// what `SitePermissions.activePrompt` reports so nothing else stacks on it.
+    private static var pickers: [ObjectIdentifier: SitePermissionPrompt] = [:]
     private static var nextSource = 0
 
     #if DEBUG
+    /// Requests whose answer is still being worked out.
+    static var pendingAsksForTesting = 0
     /// Fixtures answer the picker themselves: no popover, nothing on screen.
-    static var chooserForTesting: ((Request) -> Choice)?
+    static var chooserForTesting: ((Request) async -> Choice)?
     #endif
 
     /// What the page asked for, as the picker needs it.
@@ -105,6 +116,9 @@ import vane
         var pane: TabSharePicker.Pane = .tab
         /// `monitorTypeSurfaces: "exclude"` takes Entire Screen away.
         var screens = true
+        /// The candidates as they are now: the picker's list follows tabs opening, closing and
+        /// changing while it is up.
+        var live: (@MainActor () -> [Tab])?
     }
 
     enum Choice {
@@ -142,37 +156,65 @@ import vane
         a.protocol == b.protocol && a.host == b.host && a.port == b.port
     }
 
-    /// The main frame, or a frame of the same origin, as `display-capture`'s default
-    /// allowlist (`self`) has it.
-    static func mayAsk(_ frame: WKFrameInfo, in web: WKWebView) -> Bool {
+    /// The main frame, or a frame of the same origin as the page on screen — the committed
+    /// document, not WebKit's `url`, which already names a provisional destination — as
+    /// `display-capture`'s default allowlist (`self`) has it.
+    static func mayAsk(_ frame: WKFrameInfo, in tab: Tab) -> Bool {
         if frame.isMainFrame { return true }
-        guard let url = web.url, let scheme = url.scheme?.lowercased(), let host = url.host()?.lowercased() else { return false }
-        let origin = frame.securityOrigin
+        guard let url = tab.currentURL else { return false }
+        return sameOrigin(frame.securityOrigin, url)
+    }
+
+    static func sameOrigin(_ origin: WKSecurityOrigin, _ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host()?.lowercased() else { return false }
         let port = url.port ?? 0
         return origin.protocol.lowercased() == scheme && origin.host.lowercased() == host
-            && (origin.port == port || (origin.port == 0 && port == 0))
+            && (origin.port == port || (origin.port == 0 && port == 0)
+                || (origin.port == 0 && defaultPort(scheme) == port) || (port == 0 && defaultPort(scheme) == origin.port))
+    }
+
+    private static func defaultPort(_ scheme: String?) -> Int? {
+        switch scheme?.lowercased() {
+        case "https", "wss": 443
+        case "http", "ws": 80
+        default: nil
+        }
     }
 
     /// `Permissions-Policy: display-capture=…` (and the older `Feature-Policy`) on the
-    /// page's own response.
-    static func displayCaptureAllowed(_ response: HTTPURLResponse?) -> Bool {
+    /// page's own response, as Chrome reads them: `*`, `self`, the page's own origin, or an
+    /// inner list of those, with any parameters (`;report-to=…`) ignored. `()` and anything
+    /// else that does not name the page refuse it.
+    static func displayCaptureAllowed(_ response: HTTPURLResponse?, origin url: URL?) -> Bool {
         guard let response else { return true }
+        func names(_ item: Substring) -> Bool {
+            let item = item.trimmingCharacters(in: .whitespaces)
+            if item == "*" || item.lowercased() == "self" || item == "'self'" { return true }
+            let quoted = item.count >= 2 && (item.hasPrefix("\"") && item.hasSuffix("\"") || item.hasPrefix("'") && item.hasSuffix("'"))
+            let text = quoted ? String(item.dropFirst().dropLast()) : item
+            guard let url, let them = URL(string: text), them.host() != nil else { return false }
+            return them.scheme?.lowercased() == url.scheme?.lowercased() && them.host()?.lowercased() == url.host()?.lowercased()
+                && (them.port ?? defaultPort(them.scheme)) == (url.port ?? defaultPort(url.scheme))
+        }
         if let header = response.value(forHTTPHeaderField: "Permissions-Policy") {
             for member in header.split(separator: ",") {
-                let parts = member.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                guard parts.count == 2, parts[0].lowercased() == "display-capture" else { continue }
-                let value = parts[1].lowercased()
-                if value == "*" { return true }
-                guard value.hasPrefix("(") else { return false }
-                let items = value.dropFirst().dropLast().split(separator: " ").map(String.init)
-                return items.contains("self") || items.contains("*")
+                let parts = member.split(separator: "=", maxSplits: 1)
+                guard parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "display-capture" else { continue }
+                var value = parts[1].trimmingCharacters(in: .whitespaces)[...]
+                if value.hasPrefix("(") {
+                    guard let close = value.firstIndex(of: ")") else { return false }
+                    value = value[value.index(after: value.startIndex)..<close]
+                    return value.split(separator: " ").contains(where: names)
+                }
+                // A bare item, with its parameters cut off.
+                return names(value.split(separator: ";", maxSplits: 1).first ?? "")
             }
         }
         if let header = response.value(forHTTPHeaderField: "Feature-Policy") {
             for member in header.split(separator: ";") {
-                let words = member.split(separator: " ").map { $0.lowercased() }
-                guard words.first == "display-capture" else { continue }
-                return words.dropFirst().contains { $0 == "'self'" || $0 == "*" }
+                let words = member.split(separator: " ")
+                guard words.first?.lowercased() == "display-capture" else { continue }
+                return words.dropFirst().contains(where: names)
             }
         }
         return true
@@ -181,9 +223,18 @@ import vane
     // MARK: - The request
 
     private static func request(_ op: String, _ body: [String: Any], message: WKScriptMessage, tab: Tab, reply: @escaping Reply) {
-        guard let web = tab.existingWeb, mayAsk(message.frameInfo, in: web) else { reply(nil); return }
+        guard let web = tab.existingWeb, mayAsk(message.frameInfo, in: tab) else { reply(nil); return }
         if op == "request" {
-            Task { @MainActor in reply(await ask(body, message: message, tab: tab, web: web)) }
+            #if DEBUG
+            pendingAsksForTesting += 1
+            #endif
+            Task { @MainActor in
+                let answer = await ask(body, message: message, tab: tab, web: web)
+                #if DEBUG
+                pendingAsksForTesting -= 1
+                #endif
+                reply(answer)
+            }
             return
         }
         // Everything else names a share this very frame asked for.
@@ -195,7 +246,7 @@ import vane
         case "pull": capture.pull(video: body["kind"] as? String != "audio", reply: reply)
         case "stop": end(capture); reply(nil)
         case "keyframe": capture.forceKeyFrame = true; reply(nil)
-        case "focus": capture.focus(body["focus"] as? Bool == true); reply(nil)
+        case "focus": capture.decideFocus(body["focus"] as? Bool == true); reply(nil)
         default: reply(nil)
         }
     }
@@ -209,6 +260,13 @@ import vane
         // Chrome's transient activation.
         guard let gesture = gestures.removeValue(forKey: tab.id), ContinuousClock.now - gesture < .seconds(5) else { return webkit }
         let frame = message.frameInfo
+        // The document that asked: the question goes away with it (`choose`), and nothing is
+        // done for whatever document is in its place once the picker answers.
+        let generation = tab.permissionGeneration
+        let asking = { @MainActor in
+            !tab.tornDown && tab.existingWeb === web && tab.permissionGeneration == generation
+                && mayAsk(frame, in: tab)
+        }
         let origin = frame.securityOrigin
         let local = ["localhost", "127.0.0.1", "::1"].contains(origin.host)
         guard origin.protocol == "https" || local else { return webkit }
@@ -222,13 +280,17 @@ import vane
         var asked = Request(requester: tab, site: site, candidates: candidates(for: tab, includeSelf: includeSelf),
                             wantsAudio: wants(options["audio"]), preferCurrentTab: preferCurrent)
         asked.screens = options["monitorTypeSurfaces"] as? String != "exclude"
+        asked.live = { [weak tab] in tab.map { candidates(for: $0, includeSelf: includeSelf) } ?? [] }
         switch constraint(video?["displaySurface"]) {
         case "window": asked.pane = .window
         case "monitor" where asked.screens: asked.pane = .screen
         default: break
         }
-        let choice = await choose(asked, web: web)
-        guard !tab.tornDown, tab.existingWeb === web else { return ["choice": "cancel"] }
+        let choice = await choose(asked, web: web, frame: frame, asking: asking)
+        // The page may have navigated, or its frame moved on, while the picker was up: the
+        // main frame's document is the tab's (`asking`); a subframe's must be vouched for.
+        let there = asking() ? await stillThere(frame, in: web) : false
+        guard asking(), there != false, frame.isMainFrame || there == true else { return ["choice": "cancel"] }
         switch choice {
         case .cancel: return ["choice": "cancel"]
         case .system:
@@ -245,7 +307,7 @@ import vane
             let fixture = false
             #endif
             guard !source.tornDown, !source.needsRecovery,
-                  fixture || candidates(for: tab, includeSelf: true).contains(where: { $0 === source }) else { return ["choice": "cancel"] }
+                  fixture || source === tab || TabShares.shareable(source, for: tab) else { return ["choice": "cancel"] }
             if source.suspended { source.resume() }
             guard source.existingWeb != nil else { return ["choice": "cancel"] }
             let session = TabShares.Session(source: source, requester: tab, site: site, audio: audio && asked.wantsAudio,
@@ -278,31 +340,29 @@ import vane
         return false
     }
 
-    /// The tabs the page may be shown: this profile's, private only for a private request,
-    /// never a locked folder's, and only real pages. This window's first, in sidebar order.
-    private static func candidates(for requester: Tab, includeSelf: Bool) -> [Tab] {
+    /// The tabs the page may be shown (`TabShares.shareable`), this window's first, in
+    /// sidebar order.
+    static func candidates(for requester: Tab, includeSelf: Bool) -> [Tab] {
         let stores = TabStore.all.filter { $0.profileID == requester.profileID && $0.isPrivate == requester.isPrivate }
         let mine = stores.filter { $0.everyTab.contains { $0 === requester } }
         var seen = Set<UUID>(), out: [Tab] = []
         if includeSelf { out.append(requester); seen.insert(requester.id) }
         for store in mine + stores.filter({ store in !mine.contains { $0 === store } }) {
-            for tab in store.everyTab where !seen.contains(tab.id) && !tab.tornDown && !store.isTabLocked(tab.id)
-                && tab.easelSession == nil && tab.vanePage == nil && tab !== requester && tab.currentURL != nil {
+            for tab in store.everyTab where !seen.contains(tab.id) && tab !== requester && TabShares.shareable(tab, for: requester) {
                 seen.insert(tab.id); out.append(tab)
             }
         }
         return out
     }
 
-    private static func choose(_ request: Request, web: WKWebView) async -> Choice {
+    private static func choose(_ request: Request, web: WKWebView, frame: WKFrameInfo,
+                               asking: @escaping @MainActor () -> Bool) async -> Choice {
         #if DEBUG
-        if let chooserForTesting { return chooserForTesting(request) }
+        if let chooserForTesting { return await chooserForTesting(request) }
         #endif
         guard let window = web.window, window.isVisible, !web.isOutOfSight, window.attachedSheet == nil,
-              SitePermissions.activePrompt(in: window) == nil, !choosing.contains(ObjectIdentifier(window))
+              SitePermissions.activePrompt(in: window) == nil, pickers[ObjectIdentifier(window)] == nil
         else { return .cancel }
-        choosing.insert(ObjectIdentifier(window))
-        defer { choosing.remove(ObjectIdentifier(window)) }
         var choice = Choice.cancel
         let prompt = SitePermissionPrompt(width: 600) { respond in
             AnyView(TabSharePicker(request: request) { picked in
@@ -310,17 +370,74 @@ import vane
                 if case .cancel = picked { respond(.abort) } else { respond(.OK) }
             })
         }
-        // The page that asked has to stay the page on screen for as long as the question is.
+        pickers[ObjectIdentifier(window)] = prompt
+        defer { pickers[ObjectIdentifier(window)] = nil }
+        // The page that asked has to stay the page on screen, and the document that asked
+        // has to stay in its frame, for as long as the question is up. Chrome closes its
+        // picker when the tab navigates.
         let tab = request.requester
         let monitor = Task { @MainActor in
+            var checks = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(150))
-                if tab.existingWeb !== web || web.window !== window || web.isOutOfSight { prompt.finish(.abort) }
+                if tab.existingWeb !== web || web.window !== window || web.isOutOfSight || !asking() {
+                    prompt.finish(.abort); return
+                }
+                checks += 1
+                if !frame.isMainFrame, checks % 4 == 0, await stillThere(frame, in: web) == false {
+                    prompt.finish(.abort); return
+                }
             }
         }
         let response = await prompt.present(in: window, tabID: tab.id)
         monitor.cancel()
         return response == .OK ? choice : .cancel
+    }
+
+    /// Whether `frame`'s document is still the one in that frame: false once it has gone or
+    /// been replaced, nil when WebKit cannot say. `_frames:`, `_handle` and
+    /// `_documentIdentifier` are respondsToSelector-guarded SPI; a WebContent process that
+    /// does not answer within five seconds is "cannot say".
+    static func stillThere(_ frame: WKFrameInfo, in web: WKWebView) async -> Bool? {
+        guard let handle = handle(frame), let document = document(frame) else { return nil }
+        let selector = NSSelectorFromString("_frames:")
+        guard web.responds(to: selector) else { return nil }
+        return await withCheckedContinuation { continuation in
+            let once = FrameTreeReply(continuation)
+            let block: @convention(block) (NSObject?) -> Void = { root in
+                MainActor.assumeIsolated { once.resume(root.flatMap { find(handle, document, in: $0) }) }
+            }
+            web.perform(selector, with: unsafeBitCast(block, to: AnyObject.self))
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(5))
+                once.resume(nil)
+            }
+        }
+    }
+
+    /// Whether the frame tree has `handle` with `document` in it: nil when it cannot say.
+    private static func find(_ handle: AnyHashable, _ document: AnyHashable, in root: NSObject) -> Bool? {
+        func read(_ node: NSObject, _ key: String) -> Any? {
+            node.responds(to: NSSelectorFromString(key)) ? node.value(forKey: key) : nil
+        }
+        var stack = [root]
+        while let node = stack.popLast() {
+            if let info = (node as? WKFrameInfo) ?? read(node, "info") as? WKFrameInfo, self.handle(info) == handle {
+                guard let now = self.document(info) else { return nil }
+                return now == document
+            }
+            stack += read(node, "childFrames") as? [NSObject] ?? []
+        }
+        return false
+    }
+
+    @MainActor private final class FrameTreeReply {
+        private var continuation: CheckedContinuation<Bool?, Never>?
+        init(_ continuation: CheckedContinuation<Bool?, Never>) { self.continuation = continuation }
+        func resume(_ answer: Bool?) {
+            continuation?.resume(returning: answer)
+            continuation = nil
+        }
     }
 
     // MARK: - Ending
@@ -342,6 +459,7 @@ import vane
     /// page that navigates stays shared, as in Chrome; its new document's taps say hello again.
     static func documentEnded(_ tab: Tab) {
         gestures[tab.id] = nil
+        commitPolicy(tab)
         for frame in audioFrames.removeValue(forKey: tab.id) ?? [] { frame.answer(nil) }
         for capture in Array(captures.values) where capture.session.requester === tab { end(capture) }
     }
@@ -350,11 +468,34 @@ import vane
     static func released(_ tab: Tab) {
         documentEnded(tab)
         policies[tab.id] = nil
+        staged[tab.id] = nil
         for capture in Array(captures.values) where capture.session.source === tab { end(capture) }
     }
 
+    /// The policy a document lives under is the one from its own response, applied when it
+    /// commits: a response that turns into a download, or a 204, never reaches the page on
+    /// screen. A page back from the back/forward cache has no response and gets its entry's.
+    private static func commitPolicy(_ tab: Tab) {
+        guard let web = tab.existingWeb, let item = web.backForwardList.currentItem else { return }
+        let allowed: Bool
+        if let next = staged.removeValue(forKey: tab.id), next.url == nil || next.url == web.url {
+            allowed = next.allowed
+            entryPolicies.setObject(NSNumber(value: allowed), forKey: item)
+        } else {
+            allowed = entryPolicies.object(forKey: item)?.boolValue ?? true
+        }
+        policies[tab.id] = allowed ? nil : false
+    }
+
+    #if DEBUG
+    static func policyRefusesForTesting(_ tab: Tab) -> Bool { policies[tab.id] == false }
+    #endif
+
+    /// "Share this tab instead", with the picker's own rules: a tab the picker would not
+    /// list (locked, private across, a Vane page, empty) is not shared.
     static func retarget(_ session: TabShares.Session, to tab: Tab) {
-        guard let capture = captures[session.id], session.source !== tab, !tab.tornDown, !tab.needsRecovery else { return }
+        guard let capture = captures[session.id], session.source !== tab, !tab.tornDown, !tab.needsRecovery,
+              let requester = session.requester, tab !== requester, TabShares.shareable(tab, for: requester) else { return }
         let old = session.source
         if tab.suspended { tab.resume() }
         guard tab.existingWeb != nil else { return }
@@ -374,8 +515,11 @@ import vane
         let main: Bool
         /// Native's number for this graph in the receiving page's mixer: never the page's token.
         let source: Int
-        private var waiting: (reply: Reply, on: Bool, quiet: Bool, id: Int)?
-        private var waits = 0
+        private var waiting: (reply: Reply, on: Bool, quiet: Bool)?
+        /// The one timer behind the held `wait`: a new wait replaces it, an answer cancels it.
+        private var timeout: Task<Void, Never>?
+        /// What this frame sent in the current second, against `admit`'s budget.
+        private var second = ContinuousClock.now, messages = 0, bytes = 0
 
         init(key: AnyHashable, token: String, document: AnyHashable?, main: Bool, source: Int) {
             self.key = key; self.token = token; self.document = document; self.main = main; self.source = source
@@ -385,12 +529,10 @@ import vane
         @MainActor func wait(_ reply: @escaping Reply, on: Bool, quiet: Bool, now: (on: Bool, quiet: Bool)) {
             answer(["on": now.on, "quiet": now.quiet])
             if now.on != on || now.quiet != quiet { reply(["on": now.on, "quiet": now.quiet]); return }
-            waits += 1
-            let id = waits
-            waiting = (reply, on, quiet, id)
-            Task { @MainActor [weak self] in
+            waiting = (reply, on, quiet)
+            timeout = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(60))
-                guard let self, self.waiting?.id == id else { return }
+                guard !Task.isCancelled, let self else { return }
                 self.answer(["on": on, "quiet": quiet])
             }
         }
@@ -401,25 +543,54 @@ import vane
         }
 
         @MainActor func answer(_ value: Any?) {
+            timeout?.cancel()
+            timeout = nil
             guard let waiting else { return }
             self.waiting = nil
             waiting.reply(value)
         }
+
+        /// A frame may send what eight audio graphs at up to 96 kHz send, and no more: a page
+        /// flooding the bridge is cut off for the rest of the second before anything is
+        /// looked at.
+        func admit(_ size: Int) -> Bool {
+            let now = ContinuousClock.now
+            if now - second >= .seconds(1) { second = now; messages = 0; bytes = 0 }
+            messages += 1
+            bytes += size
+            return messages <= TabShareService.graphsPerFrame * 60 && bytes <= 4 << 20
+        }
     }
 
-    private static let tokenPattern = /^[0-9a-f]{1,16}$/
-    /// Strict standard base64: whole quads, padding only at the end.
-    private static let base64Pattern = /^(?:[A-Za-z0-9+\/]{4})*(?:[A-Za-z0-9+\/]{2}==|[A-Za-z0-9+\/]{3}=)?$/
+    /// Audio graphs per frame the mixer keeps apart; the tap numbers its graphs below this.
+    nonisolated static let graphsPerFrame = 8
 
+    /// `^[0-9a-f]{1,16}$`, by hand.
     static func validToken(_ value: Any?) -> String? {
-        guard let token = value as? String, token.wholeMatch(of: tokenPattern) != nil else { return nil }
+        guard let token = value as? String, (1...16).contains(token.utf8.count),
+              token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
         return token
     }
 
+    /// Strict standard base64 — whole quads, padding only at the end — in one pass over the
+    /// bytes, after the length check: a regular expression over a sample took milliseconds.
     static func validBase64(_ value: Any?, limit: Int) -> String? {
-        guard let data = value as? String, data.utf8.count <= limit, data.utf8.count % 4 == 0,
-              data.wholeMatch(of: base64Pattern) != nil else { return nil }
-        return data
+        guard var data = value as? String else { return nil }
+        let count = data.utf8.count
+        guard count <= limit, count % 4 == 0 else { return nil }
+        data.makeContiguousUTF8()
+        let valid = data.utf8.withContiguousStorageIfAvailable { bytes -> Bool in
+            var padding = 0
+            for (index, byte) in bytes.enumerated() {
+                switch byte {
+                case 65...90, 97...122, 48...57, 43, 47: if padding > 0 { return false }
+                case 61: if index < count - 2 { return false }; padding += 1
+                default: return false
+                }
+            }
+            return true
+        } ?? false
+        return valid ? data : nil
     }
 
     private static func frame(for message: WKScriptMessage, token: String, tab: Tab) -> AudioFrame? {
@@ -448,13 +619,17 @@ import vane
             guard let frame = frame(for: message, token: token, tab: tab) else { reply(nil); return }
             frame.wait(reply, on: body["on"] as? Bool == true, quiet: body["quiet"] as? Bool == true, now: arming(tab))
         case "pcm":
-            guard let data = validBase64(body["data"], limit: 128 * 1024),
+            // The cheap questions first: a frame Vane knows, of a tab someone is listening to,
+            // within its budget. Only then is the sample itself looked at.
+            guard let frame = frame(for: message, token: token, tab: tab),
+                  captures.values.contains(where: { $0.session.source === tab && $0.audioLive }),
+                  let raw = body["data"] as? String, frame.admit(raw.utf8.count),
+                  let graph = body["ctx"] as? Int, (0..<graphsPerFrame).contains(graph),
                   let rate = body["sr"] as? Double, (8000...192_000).contains(rate),
-                  let graph = body["ctx"] as? Int, (0..<256).contains(graph),
-                  let frame = frame(for: message, token: token, tab: tab) else { reply(nil); return }
+                  let data = validBase64(raw, limit: 64 * 1024) else { reply(nil); return }
             // One ring in the mixer per audio graph: a frame may have several.
             for capture in captures.values where capture.session.source === tab && capture.audioLive {
-                capture.push(source: frame.source * 256 + graph, rate: Int(rate), base64: data)
+                capture.push(source: frame.source * graphsPerFrame + graph, rate: Int(rate), base64: data)
             }
             reply(nil)
         default: reply(nil)
@@ -492,10 +667,19 @@ import vane
         private var snapping = false, encoding = 0
         private var encoder: Encoder?
         private var generation = 0
+        /// Frames in a row the encoder failed, and sessions in a row it lost: past either
+        /// limit the share ends, as Chrome's does when its capturer fails, rather than
+        /// rebuilding forever in silence.
+        private var failures = 0, rebuilds = 0
         private let clock = ContinuousClock.now
         private var lastFrame: ContinuousClock.Instant?
-        private var lastPull = ContinuousClock.now
+        /// The asking page's last pull of either kind. A suspending clock: a Mac asleep is
+        /// not a page that stopped pulling.
+        private var lastPull = SuspendingClock.now
+        private var checking = false, nextCheck = SuspendingClock.now
         private var focused = false
+        private var focusWindow: Task<Void, Never>?
+        private var activity: NSObjectProtocol?
         private var video: [[String: Any]] = [], audio: [[String: Any]] = []
         private var videoPull: (reply: Reply, id: Int)?, audioPull: (reply: Reply, id: Int)?
         private var pulls = 0
@@ -537,6 +721,17 @@ import vane
             lastPull = .now
             audioLive = audio && session.audio
             if let source = session.source { TabShareService.updateArming(source) }
+            // App Nap would coalesce the frame timer, and throttle the pages, once Vane is
+            // covered: a share is something the user is doing.
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                             reason: "Sharing a tab")
+            // Chrome's focus decision is made within a second of the capture starting: what
+            // the page's CaptureController said by then, else the shared tab comes forward.
+            focusWindow = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, self.started else { return }
+                self.decideFocus(true)
+            }
             let timer = Timer(timeInterval: 1 / Double(fps), repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.tick() }
             }
@@ -548,20 +743,28 @@ import vane
 
         func stop() {
             readyTimeout?.cancel()
+            focusWindow?.cancel()
             timer?.invalidate(); timer = nil
             started = false
             audioLive = false
+            activity.map(ProcessInfo.processInfo.endActivity)
+            activity = nil
             encoder?.invalidate(); encoder = nil
+            generation += 1
+            encoding = 0
             video = []; audio = []
             if let videoPull { self.videoPull = nil; videoPull.reply(["ended": true]) }
             if let audioPull { self.audioPull = nil; audioPull.reply(["ended": true]) }
         }
 
         /// Chrome brings the shared tab forward once, as capture starts, unless the page's
-        /// CaptureController said not to.
-        func focus(_ wanted: Bool) {
-            guard !focused else { return }
+        /// CaptureController said not to. Only the first decision counts, and only within the
+        /// second after the start (`focusWindow`): a page that knows the share's id from its
+        /// track's label cannot raise a window or switch Spaces minutes later.
+        func decideFocus(_ wanted: Bool) {
+            guard started, !focused else { return }
             focused = true
+            focusWindow?.cancel()
             guard wanted, let source = session.source, source !== session.requester,
                   let store = TabStore.all.first(where: { $0.everyTab.contains { $0 === source } }),
                   Windows.reveal(source, in: store), let window = store.window else { return }
@@ -574,8 +777,8 @@ import vane
         /// second. One pull of each kind at a time; the page pulls again only once it has
         /// decoded the last, so a page that falls behind is not sent more.
         func pull(video wantsVideo: Bool, reply: @escaping Reply) {
+            lastPull = .now
             if wantsVideo {
-                lastPull = .now
                 videoPull.map { $0.reply(["chunks": []]) }
                 videoPull = nil
                 if !video.isEmpty { reply(["chunks": video]); video = []; return }
@@ -616,8 +819,7 @@ import vane
         /// chain of frames the decoder needs.
         private func tick() {
             guard started else { return }
-            // An asking page that stopped pulling (closed frame, frozen page) ends the share.
-            if ContinuousClock.now - lastPull > .seconds(10) { TabShareService.end(self); return }
+            watch()
             guard !snapping, encoding + video.count < 2 else { return }
             // Battery Saver: 15 frames a second at most.
             let rate = BatterySaver.shared.isActive ? min(fps, 15) : fps
@@ -641,9 +843,43 @@ import vane
             }
         }
 
+        /// An asking page that has stopped pulling is asked after, not timed out: a page held
+        /// up by an alert or a breakpoint is still the page sharing, as it is in Chrome. The
+        /// share ends once its frame's document is gone (a frame removed, a page frozen into
+        /// the back/forward cache); if WebKit cannot say, after two minutes without a pull.
+        private func watch() {
+            guard videoPull == nil, audioPull == nil, !checking else { return }
+            let now = SuspendingClock.now
+            guard now - lastPull > .seconds(10), now >= nextCheck else { return }
+            checking = true
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let alive = await TabShareService.stillThere(self.frame, in: self.web)
+                self.checking = false
+                self.nextCheck = SuspendingClock.now + .seconds(5)
+                #if DEBUG
+                self.checks += 1
+                #endif
+                guard self.started else { return }
+                if alive == false || (alive == nil && SuspendingClock.now - self.lastPull > .seconds(120)) {
+                    TabShareService.end(self)
+                }
+            }
+        }
+
+        #if DEBUG
+        /// Tests: as if the asking page last pulled `ago`.
+        func pretendLastPull(_ ago: Duration) { lastPull = SuspendingClock.now - ago; nextCheck = .now }
+        var isStarted: Bool { started }
+        var pulling: Bool { videoPull != nil || audioPull != nil }
+        private(set) var checks = 0
+        #endif
+
         private func encode(_ image: CGImage, at timestamp: Int64) {
             if encoder == nil {
                 generation += 1
+                // Frames the old session still owed will never be counted back.
+                encoding = 0
                 encoder = Encoder(width: size.width, height: size.height, fps: fps)
                 forceKeyFrame = true
             }
@@ -654,18 +890,23 @@ import vane
             encoder.encode(image, timestamp: timestamp, keyFrame: key) { [weak self] result in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        guard let self else { return }
+                        guard let self, self.started, generation == self.generation else { return }
                         self.encoding = max(0, self.encoding - 1)
-                        guard self.started, generation == self.generation else { return }
                         switch result {
-                        case .chunk(let chunk): self.deliver(chunk)
+                        case .chunk(let chunk):
+                            self.failures = 0; self.rebuilds = 0
+                            self.deliver(chunk)
                         case .skipped: break
                         case .failed:
                             // A frame missing from the chain: the next has to be a key frame.
                             self.forceKeyFrame = true
+                            self.failures += 1
+                            if self.failures >= 90 { TabShareService.end(self) }
                         case .broken:
                             // A session the system took away: a new one, and its chunks only.
                             self.encoder?.invalidate(); self.encoder = nil
+                            self.rebuilds += 1
+                            if self.rebuilds > 3 { TabShareService.end(self) }
                         }
                     }
                 }
@@ -693,7 +934,7 @@ import vane
         private var valid = true
         private var previous: CVPixelBuffer?
         private var lastSent: Int64 = .min
-        private let queue = DispatchQueue(label: "com.vane.tabshare.encode", qos: .userInteractive)
+        private let queue = DispatchQueue(label: "com.vane.tabshare.encode", qos: .userInitiated)
 
         init(width: Int, height: Int, fps: Int) {
             self.width = width; self.height = height
