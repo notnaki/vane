@@ -103,7 +103,9 @@ struct SidebarSlideDriver: NSViewRepresentable {
             store?.sidebarSlideState.land()
         }
         if !started { state.land() }
-        else if slide == .docked(shown: true) { page.start(in: view, narrowing: pageDelta, over: slide.timing.duration) }
+        else if slide == .docked(shown: true), let moving = store.librarySwipeMonitor.slide.sidebarLayers()?.page {
+            page.start(in: view, narrowing: pageDelta, following: moving)
+        }
     }
 
     private static func releaseRowFocus(in window: NSWindow) {
@@ -138,7 +140,7 @@ extension View {
 /// The page keeps its widest layout until the slide lands (`dockedSliding`), so neither
 /// SwiftUI nor the window lays out mid slide; held there, the page kept its wide layout,
 /// cut at the card, and reflowed only at landing. Instead only the web view's own width
-/// follows the card on the display link, on the render server's curve: one native frame
+/// follows the page layer's on-screen slide on the display link: one native frame
 /// change per frame, which WebKit coalesces into its next geometry update, instead of a
 /// window layout (about 20 ms) per frame. The host keeps its frame; at landing SwiftUI
 /// sizes it to the width the page already has, and the page is handed back to it.
@@ -149,26 +151,19 @@ extension View {
     private weak var host: WebHost?
     private var wide: CGFloat = 0
     private var delta: CGFloat = 0
-    /// When the card started moving, or a little after: a page narrowing ahead of the card
-    /// would bare the host's ground at the card's edge, one lagging is only cut there.
-    private var began: CFTimeInterval?
-    private var duration: TimeInterval = 0
+    /// The page's sliding layer. Its presentation is where the render server shows the
+    /// page now, so the width follows what is on screen rather than a clock of our own:
+    /// one started even a frame early narrowed the page ahead of the card, baring the
+    /// host's ground at the window's edge.
+    private weak var moving: CALayer?
+    private var moved = false
     private var generation = 0
-    /// `LayerSlide.Timing.easeOut`'s curve, which moves the card.
-    private static let curve: UnitCurve = {
-        let function = CAMediaTimingFunction(name: .easeOut)
-        var first: [Float] = [0, 0], second: [Float] = [0, 0]
-        function.getControlPoint(at: 1, values: &first)
-        function.getControlPoint(at: 2, values: &second)
-        return .bezier(startControlPoint: UnitPoint(x: Double(first[0]), y: Double(first[1])),
-                       endControlPoint: UnitPoint(x: Double(second[0]), y: Double(second[1])))
-    }()
 
-    /// The card's model is already at its destination; the render server moves it back
-    /// `delta` points and returns it over `duration`, starting at this turn's commit.
-    func start(in view: NSView, narrowing delta: CGFloat, over duration: TimeInterval) {
+    /// The page layer's model is already at its destination; the render server moves it
+    /// back `delta` points and returns it, starting at this turn's commit.
+    func start(in view: NSView, narrowing delta: CGFloat, following moving: CALayer) {
         stop()
-        guard delta > 0, duration > 0 else { return }
+        guard delta > 0 else { return }
         // Found now, before SwiftUI lays out this update: `wide` is the pre-slide width,
         // so a layout that narrows the host anyway (not held by `dockedSliding`) stops it.
         // One page filling its host; a split's panes would part, so they keep the wide
@@ -177,16 +172,10 @@ extension View {
         self.view = view
         self.host = host
         self.delta = delta
-        self.duration = duration
+        self.moving = moving
+        moved = false
         wide = host.bounds.width
-        began = nil
         PageResizeStyle.prepare(web, nextSize: NSSize(width: wide - delta, height: web.frame.height))
-        let generation = generation
-        // The next turn runs after this one's commit, which starts the card's clock.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.generation == generation else { return }
-            self.began = CACurrentMediaTime()
-        }
         let link = view.displayLink(target: self, selector: #selector(frame(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -216,14 +205,21 @@ extension View {
     }
 
     @objc private func frame(_ link: CADisplayLink) {
-        guard let window = view?.window else { stop(); return }
-        guard let began else { return }
+        guard let window = view?.window, let moving else { stop(); return }
         // A tab switch or a window resize took the page or the host over.
         guard let host, let web = host.web, host.window === window, host.bounds.width == wide,
               web.frame.width <= wide else { stop(); return }
-        let progress = min(1, max(0, (link.targetTimestamp - began) / duration))
+        // How far the page still is from its destination. Until the slide's commit reaches
+        // the render server the presentation sits at the destination too: hold the width.
+        let key = "transform.translation.x"
+        let shown = (moving.presentation()?.value(forKeyPath: key) as? CGFloat) ?? 0
+        let model = (moving.value(forKeyPath: key) as? CGFloat) ?? 0
+        let remaining = min(delta, max(0, model - shown))
+        if remaining > 0.5 { moved = true }
+        guard moved else { return }
+        let progress = 1 - remaining / delta
         let scale = window.backingScaleFactor
-        let width = ((wide - delta * Self.curve.value(at: progress)) * scale).rounded(.up) / scale
+        let width = ((wide - delta + remaining) * scale).rounded(.up) / scale
         host.slidePage(toWidth: width)
         if progress >= 1 { link.invalidate(); self.link = nil }
     }

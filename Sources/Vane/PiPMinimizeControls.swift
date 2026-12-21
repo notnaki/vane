@@ -28,7 +28,6 @@ import WebKit
             self.tab = tab
             sourceWeb = tab.existingWeb
             sourceFrame = tab.pipFrame
-            let controls = ControlsPanel(tab: tab)
             if let parent = direct?.parent ?? window?.contentView,
                let video = direct?.video ?? parent.subviews.first(where: {
                    NSStringFromClass(type(of: $0)) == "WebVideoViewContainer"
@@ -46,12 +45,12 @@ import WebKit
                 window?.orderOut(nil)
                 (panel as? CustomPiPWindow)?.show()
                 nativeSession = session
-                controls.close()
             } else {
                 originalParent = nil
                 originalFrame = nil
                 videoView = nil
-                panel = controls
+                // Only the native player's shell needs these buttons; a custom panel has its own.
+                panel = ControlsPanel(tab: tab)
             }
             tracking = Task { @MainActor [weak self] in
                 while !Task.isCancelled {
