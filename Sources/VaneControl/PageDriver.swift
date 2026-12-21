@@ -46,8 +46,16 @@ import VaneTools
             tab.navigate(to: try ControlMethods.webURL(r.require("url")))
             return nil
         },
-        Method(name: "browse.back", summary: "", .acts) { r in _ = try web(r).goBack(); return nil },
-        Method(name: "browse.forward", summary: "", .acts) { r in _ = try web(r).goForward(); return nil },
+        Method(name: "browse.back", summary: "", .acts) { r in
+            let web = try web(r)
+            try toWeb(web.backForwardList.backItem?.url)
+            _ = web.goBack(); return nil
+        },
+        Method(name: "browse.forward", summary: "", .acts) { r in
+            let web = try web(r)
+            try toWeb(web.backForwardList.forwardItem?.url)
+            _ = web.goForward(); return nil
+        },
         Method(name: "browse.reload", summary: "", .acts) { r in _ = try web(r).reload(); return nil },
         Method(name: "browse.url", summary: "", .reads) { r in try web(r).url?.absoluteString ?? "" },
         Method(name: "browse.title", summary: "", .reads) { r in try web(r).title ?? "" },
@@ -115,6 +123,7 @@ import VaneTools
         },
         Method(name: "browse.pdf", summary: "→ base64 pdf", .reads) { r in
             let web = try web(r)
+            try onWeb(web)
             let data: Data = try await withCheckedThrowingContinuation { c in
                 web.createPDF(configuration: WKPDFConfiguration()) { c.resume(with: $0) }
             }
@@ -252,7 +261,8 @@ import VaneTools
     // MARK: The tab
 
     /// The tab named by `tab`, else the front window's active tab. Never one of Vane's own
-    /// pages (Settings, passwords, extensions…) or an Easel.
+    /// pages (Settings, passwords, extensions…), an Easel, or a page that isn't on the web
+    /// (an extension's own pages, file:, data:…).
     private static func target(_ r: ControlRequest) throws -> (Tab, TabStore) {
         let found: (Tab, TabStore)
         if let name = r.string("tab") {
@@ -267,7 +277,26 @@ import VaneTools
         guard found.0.vanePage == nil, found.0.easelID == nil else {
             throw ControlError.refused("Vane's own pages can't be driven")
         }
+        guard onWeb(found.0.existingWeb?.url ?? found.0.currentURL) else { throw offWeb }
         return found
+    }
+
+    /// http, https, about:blank or nothing yet. Checked again before every script, snapshot
+    /// and native event, since the page can change during a request (`call`, `window(of:)`).
+    nonisolated static func onWeb(_ url: URL?) -> Bool {
+        guard let url else { return true }
+        return ["http", "https"].contains(url.scheme?.lowercased() ?? "") || url.absoluteString == "about:blank"
+    }
+
+    private static func onWeb(_ web: WKWebView) throws { guard onWeb(web.url) else { throw offWeb } }
+
+    /// Back and forward go only to web pages.
+    private static func toWeb(_ url: URL?) throws {
+        guard let url, onWeb(url) else { throw ControlError.refused("that history entry isn't a web page") }
+    }
+
+    private static var offWeb: ControlError {
+        ControlError.refused("only http and https pages can be driven; `vane open` a web address in a new tab")
     }
 
     private static func web(_ r: ControlRequest) throws -> WKWebView { try page(r).0 }
@@ -468,7 +497,12 @@ import VaneTools
                              _ world: WKContentWorld, timeout: Double = 20) async throws -> Any? {
         // Stop cancels the request: a multi-step command ends at its next page call.
         try Task.checkCancellation()
+        try onWeb(web)
+        // Checked again in the document the script runs in, which may have replaced the one
+        // checked above; about:blank counts only when it isn't an extension's or a file's.
         let wrapped = """
+            if (!/^https?:$/.test(location.protocol)
+                && !(location.href === 'about:blank' && /^(null|https?:.*)$/.test(self.origin))) throw new Error('off_web');
             const __out = v => { try { return JSON.stringify(v === undefined ? null : v); } catch (e) { return JSON.stringify(String(v)); } };
             \(source)
             """
@@ -486,6 +520,7 @@ import VaneTools
         let message = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
         if let range = message.range(of: "stale: ") { return ControlError("stale_ref", String(message[range.upperBound...])) }
         let text = message.replacingOccurrences(of: "Error: ", with: "")
+        if text == "off_web" { return offWeb }
         return ControlError(text.hasPrefix("no element matches") ? "no_element" : "page_error", text)
     }
 
@@ -736,20 +771,26 @@ import VaneTools
         } else {
             var last: Int?, quiet = Date.now
             while !web.isLoading, Date.now < start + 1.5 {
-                if let note = waiting(tab) { return note }
+                if let note = waiting(tab) ?? left(web) { return note }
                 let now = try? await js(web, "return V.mutations()", timeout: 0.5, appear: 0) as? Int
                 if now != last { last = now; quiet = .now } else if Date.now >= quiet + 0.15 { break }
                 try await Task.sleep(for: .milliseconds(30))
             }
         }
         while Date.now < start + 10 {
-            if let note = waiting(tab) { return note }
+            if let note = waiting(tab) ?? left(web) { return note }
             if !web.isLoading, (try? await js(web, "return document.readyState", timeout: 0.5, appear: 0)) as? String == "complete" {
                 return nil
             }
             try await Task.sleep(for: .milliseconds(50))
         }
         return nil
+    }
+
+    /// An action that took the tab off the web (a link to an extension's page): the agent is
+    /// told, and shown nothing of it.
+    private static func left(_ web: WKWebView) -> String? {
+        onWeb(web.url) ? nil : "the tab left the web (\(web.url?.scheme ?? "")); only http and https pages can be driven"
     }
 
     /// Reader's extraction, given up after 5 s (it has no timeout of its own) or at Stop.
@@ -839,6 +880,7 @@ import VaneTools
             }
         }
         while true {
+            try onWeb(web)
             // A page mid-navigation throws; that is not yet, not a failure.
             if (try? await check()) == true { return nil }
             guard Date.now < deadline else { throw ControlError("timeout", "wait timed out") }
@@ -862,6 +904,7 @@ import VaneTools
         let (web, tab) = try page(r)
         let image: NSImage
         if r.bool("full") {
+            try onWeb(web)
             image = try await PageCapture.fullPage(in: web)
         } else {
             let configuration = WKSnapshotConfiguration()
@@ -872,6 +915,7 @@ import VaneTools
                 configuration.rect = CGRect(x: box[0] * zoom, y: box[1] * zoom, width: box[2] * zoom, height: box[3] * zoom)
             }
             configuration.afterScreenUpdates = true
+            try onWeb(web)
             image = try await web.takeSnapshot(configuration: configuration)
         }
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
@@ -927,6 +971,7 @@ import VaneTools
         guard let window = web.window, !web.isHiddenOrHasHiddenAncestor else {
             throw ControlError.refused("that tab isn't showing; `vane activate` it first")
         }
+        try onWeb(web)
         return window
     }
 

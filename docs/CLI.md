@@ -10,7 +10,8 @@ page as real, trusted events without moving your mouse or bringing Vane to the f
 ## Turn it on
 
 - **Your own Vane:** Settings → Advanced → Developer → **Allow agents to control Vane**.
-  While it's off there is no socket at all.
+  While it's off there is no socket at all. Only this switch turns it on: the setting is kept
+  with a mark in Vane's own keychain, so `defaults write` alone can't (an unsigned build can't turn it on).
 - **A test copy:** a Vane started with `VANE_DATA_DIR=<empty folder>` always listens. It
   holds none of your data. Point `vane` at it with the same `VANE_DATA_DIR` or `--data-dir`.
 
@@ -252,7 +253,10 @@ see. Turn it on only for agents you trust with your logged-in sites.
   clipboard, opens a private window, closes, clears or archives tabs, turns on developer
   mode or the Web Inspector, or changes settings. It refuses while a private window is in
   front.
-- Vane's own pages (Settings, passwords, extensions) and Easels can't be driven. Private
+- Vane's own pages (Settings, passwords, extensions) and Easels can't be driven, and only
+  http and https pages are: not an extension's own pages, file: or data:. That is checked
+  again before every script, picture and click, so a command stops if the tab leaves the
+  web on the way, and `back`/`forward` refuse a history entry that isn't a web page. Private
   windows aren't listed, and a command that names no tab never falls back to one.
 - Page scripts run in a private content world, `vane-control`, which the page can't see.
   `vane browse eval --page-world` opts into the page's own world.

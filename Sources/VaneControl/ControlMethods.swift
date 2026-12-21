@@ -329,9 +329,14 @@ import vane
 
     // MARK: State
 
+    /// A section's tab titles for `state`. A locked folder's tabs are left out, as from `vane tabs`.
+    static func sidebarTitles(_ store: TabStore, _ kind: TabKind) -> [String] {
+        store.tabs.filter { $0.kind == kind && !store.isTabLocked($0.id) }.map(\.title)
+    }
+
     private static func state(_ part: String?) throws -> [String: Any] {
         guard let store = front() else { throw ControlError.refused("no browser window is open") }
-        func titles(_ kind: TabKind) -> [String] { store.tabs.filter { $0.kind == kind }.map(\.title) }
+        func titles(_ kind: TabKind) -> [String] { sidebarTitles(store, kind) }
         let parts: [String: () -> Any] = [
             "window": {
                 ["id": label(window: store), "key": store.window?.isKeyWindow == true,
