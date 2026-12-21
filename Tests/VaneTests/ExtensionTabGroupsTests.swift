@@ -216,6 +216,28 @@ import XCTest
         XCTAssertThrowsError(try groups.groupable(a, in: store), "moving its tab out would leave the lock behind")
     }
 
+    func testAGroupDissolvesAfterTheTimePickedForItsExtension() throws {
+        let store = browser()
+        let a = store.newBlankTab()
+        var shape = store.todayShape
+        let made = try XCTUnwrap(shape.newFolder(named: "Session", next: a.id.uuidString))
+        shape.edit(folder: made.id) { $0.extensionOwner = "fixture"; $0.groupColor = "grey" }
+        shape.move(a.id.uuidString, into: made.id)
+        store.todayShape = shape
+        store.applyOrder(.today)
+        let key = ExtensionTabGroups.dissolveAfterKey + ".fixture"
+        defer { UserDefaults.vane.removeObject(forKey: key) }
+        let groups = ExtensionTabGroups(profileID: profile)
+        let used: [Tab.ID: (owner: String, at: Date)] = [a.id: (owner: "fixture", at: Date(timeIntervalSinceNow: -5 * 60))]
+        UserDefaults.vane.set(TimeInterval(30 * 60), forKey: key)
+        groups.dissolveIdle(used: used, after: 60, contexts: [])
+        XCTAssertNotNil(store.todayShape.folder(made.id), "5 minutes idle is short of the 30 picked")
+        UserDefaults.vane.set(TimeInterval(60), forKey: key)
+        groups.dissolveIdle(used: used, after: 30 * 60, contexts: [])
+        XCTAssertNil(store.todayShape.folder(made.id), "5 minutes idle is past the 1 picked")
+        XCTAssertTrue(store.tabs.contains { $0.id == a.id }, "its tab stays")
+    }
+
     func testAnExtensionWithoutThePermissionHasNoTabGroups() async throws {
         try Data(#"{"manifest_version":3,"name":"Group Fixture","version":"1.0","optional_permissions":["tabGroups"],"background":{"service_worker":"worker.js"}}"#.utf8)
             .write(to: folder.appendingPathComponent("manifest.json"))
