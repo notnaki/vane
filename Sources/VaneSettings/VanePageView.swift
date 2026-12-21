@@ -147,7 +147,7 @@ struct VanePageView: View {
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(.plain)
+        .buttonStyle(PageHoverStyle(outset: 0, radius: VanePageLayout.chipHeight / 2))
         .fixedSize()
         .accessibilityLabel("Profile: \(profile.name)")
         .help("Show this page for another profile. Only this tab changes.")

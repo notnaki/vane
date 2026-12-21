@@ -144,7 +144,7 @@ private struct SettingsView: View {
                 Button { selection.id = parent } label: {
                     Label("Back to \(tab.title)", systemImage: "chevron.left")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PageHoverStyle())
                 .foregroundStyle(Color.accentColor)
                 .padding(.top, 20)
             }

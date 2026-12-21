@@ -37,7 +37,7 @@ struct AppearancePane: View {
                     }
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PageHoverStyle(outset: 0))
                 .accessibilityLabel("Colors")
                 .accessibilityValue(themes.usesSpaceColors ? "Per Space" : "Global")
                 .help("Customize sidebar, accent, command bar and empty page colors")
@@ -187,7 +187,7 @@ private struct BrowserLookSettings: View {
                     }
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PageHoverStyle(outset: 0))
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
@@ -251,7 +251,7 @@ private struct AppIconSettings: View {
                                             .opacity(selected ? 1 : 0)
                                     }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PageHoverStyle(outset: 0))
                             .help(variant.name)
                             .accessibilityLabel(variant.name)
                             .accessibilityAddTraits(selected ? .isSelected : [])

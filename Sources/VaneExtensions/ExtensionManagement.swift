@@ -197,7 +197,7 @@ struct ExtensionManagementView: View {
                         Text(importError).font(.callout).textSelection(.enabled)
                         Spacer(minLength: 8)
                         Button { self.importError = nil } label: { Image(systemName: "xmark") }
-                            .buttonStyle(.plain).accessibilityLabel("Dismiss installation error")
+                            .buttonStyle(PageHoverStyle()).accessibilityLabel("Dismiss installation error")
                     }.padding(14).background(.quaternary.opacity(0.4))
                     .accessibilityElement(children: .contain)
                 }
@@ -256,7 +256,7 @@ struct ExtensionManagementView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     Button { self.importError = nil } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.plain).accessibilityLabel("Dismiss installation error")
+                        .buttonStyle(PageHoverStyle()).accessibilityLabel("Dismiss installation error")
                 }
                 .padding(VanePageLayout.cardPadding)
                 .background(Color.orange.opacity(0.08), in: .rect(cornerRadius: Look.pageRadius - 2))
@@ -281,7 +281,7 @@ struct ExtensionManagementView: View {
                 Button { Motion.list { selected = nil }; searchFocused = true } label: {
                     Label("All extensions", systemImage: "chevron.left")
                 }
-                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                .buttonStyle(PageHoverStyle()).foregroundStyle(Color.accentColor)
                 .accessibilityLabel("Back to extension list")
                 .keyboardShortcut(.escape, modifiers: [])
                 .vanePageColumn()
@@ -331,11 +331,11 @@ struct ExtensionManagementView: View {
             Button { if let openStore { openStore() } else { host.chooseStoreInstall() } } label: {
                 Text("\(Text("Discover more extensions on the ").foregroundStyle(Look.inkSecondary))\(Text("Chrome Web Store").foregroundStyle(Color.accentColor).underline())")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PageHoverStyle())
             .accessibilityLabel("Open the Chrome Web Store")
             .accessibilityIdentifier("extension-manager.install")
             Button("Install from a folder or Safari app…") { host.chooseAndInstall() }
-                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                .buttonStyle(PageHoverStyle()).foregroundStyle(Color.accentColor)
                 .help("An unpacked extension folder, or a signed Safari extension app.")
             Spacer(minLength: 0)
         }
@@ -383,7 +383,7 @@ struct ExtensionManagementView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Button { Motion.list { selected = nil }; searchFocused = true } label: {
                     Label("All Extensions", systemImage: "chevron.left")
-                }.buttonStyle(.borderless).padding(.horizontal, 22).padding(.vertical, 14)
+                }.buttonStyle(PageHoverStyle()).padding(.horizontal, 22).padding(.vertical, 14)
                     .accessibilityLabel("Back to extension list")
                     .keyboardShortcut(.escape, modifiers: [])
                 Divider()
@@ -412,7 +412,7 @@ struct ExtensionManagementView: View {
                         }.font(.caption).padding(.horizontal, 9).padding(.vertical, 7)
                             .background(filter == choice ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.07),
                                         in: RoundedRectangle(cornerRadius: 7))
-                    }.buttonStyle(.plain).focused($focusedFilter, equals: choice)
+                    }.buttonStyle(PageHoverStyle(outset: 0, radius: 7)).focused($focusedFilter, equals: choice)
                         .overlay {
                             RoundedRectangle(cornerRadius: 7)
                                 .stroke(focusedFilter == choice ? Color.accentColor : Color.clear, lineWidth: 2)
@@ -553,7 +553,7 @@ private struct ExtensionListRow: View {
                 Button { host.togglePin(entry.path) } label: {
                     Image(systemName: host.pins.contains(entry.path) ? "pin.fill" : "pin")
                         .frame(width: 20, height: 20)
-                }.buttonStyle(.borderless)
+                }.buttonStyle(PageHoverStyle())
                     .accessibilityLabel((host.pins.contains(entry.path) ? "Unpin " : "Pin ") + entry.name)
                     .help(host.pins.contains(entry.path) ? "Unpin from the toolbar" : host.canPin ? "Pin to the toolbar" : "Three extensions are already pinned. Unpin one first.")
                     .disabled(entry.busy || (!host.pins.contains(entry.path) && !host.canPin))
@@ -804,7 +804,7 @@ private struct ExtensionDetailView: View {
                 }
                 if let id = entry.storeID, let store = try? ChromeWebStore(input: id) {
                     Link(destination: store.listingURL) { DetailRowLabel("View in Chrome Web Store", symbol: "arrow.up.right.square") }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PageHoverStyle(outset: 0))
                 } else {
                     DetailButton(entry.safariApp ? "Reveal source app" : "Reveal source folder", symbol: "folder") {
                         NSWorkspace.shared.selectFile(entry.sourcePath, inFileViewerRootedAtPath: URL(fileURLWithPath: entry.sourcePath).deletingLastPathComponent().path)
@@ -1091,7 +1091,7 @@ private struct DetailButton: View {
     }
     var body: some View {
         Button(action: action) { DetailRowLabel(title, symbol: symbol, destructive: destructive) }
-            .buttonStyle(.plain)
+            .buttonStyle(PageHoverStyle(outset: 0))
             .accessibilityLabel(title)
     }
 }

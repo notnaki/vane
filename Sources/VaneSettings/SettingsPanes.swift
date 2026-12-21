@@ -376,7 +376,7 @@ struct ProfilesPane: View {
                 }
                 .accessibilityLabel("Rename Profile")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PageHoverStyle())
             .foregroundStyle(.secondary)
             .frame(height: Look.settingsRow)
             .padding(.horizontal, Look.inset)
@@ -469,7 +469,7 @@ struct ProfilesPane: View {
                                 }
                                 .contentShape(.circle)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PageHoverStyle(outset: 0))
                         .accessibilityLabel(Self.colourNames[hex] ?? "Colour \(hex)")
                         .accessibilityAddTraits(hex == profile.colorHex ? [.isSelected] : [])
                     }
@@ -490,7 +490,7 @@ struct ProfilesPane: View {
                             reload(); rebuild()
                         }
                     } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                         .accessibilityLabel("Delete the space \(space.name)")
                 }
             }
@@ -639,7 +639,7 @@ struct DataRow: View {
             .frame(height: Look.linkRow)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PageHoverStyle(outset: 0))
         // The label is an HStack, so VoiceOver would otherwise reach an unnamed button.
         .accessibilityLabel(title)
     }
@@ -762,7 +762,7 @@ struct SearchPane: View {
                             engines = Search.all
                             engineID = Search.current.id
                         } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                             .accessibilityLabel("Remove the engine \(engine.name)")
                     }
                 }
@@ -800,7 +800,7 @@ struct SearchPane: View {
                             Bangs.remove(bang.keyword)
                             bangs = Bangs.custom
                         } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                             .accessibilityLabel("Remove the bang !\(bang.keyword)")
                     }
                 }
@@ -1035,7 +1035,7 @@ struct KeepLoadedRow: View {
                 set: { change(KeepLoadedRule(host: rule.host, subdomains: $0)) }
             )).toggleStyle(.checkbox)
             Button { change(nil) } label: { Image(systemName: "minus.circle") }
-                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                 .accessibilityLabel("Stop keeping \(rule.host) loaded")
         }
         .padding(.horizontal, Look.cardInset)
@@ -1213,7 +1213,7 @@ struct PrivacyPane: View {
                                 SitePermissions.reset(scope: grant.scope)
                                 reload()
                             } label: { Image(systemName: "minus.circle") }
-                                .buttonStyle(.plain).foregroundStyle(.secondary)
+                                .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                                 .accessibilityLabel("Forget \(grant.what.lowercased()) for \(grant.scope.origin)")
                         }
                     }
@@ -1225,7 +1225,7 @@ struct PrivacyPane: View {
                                 entry.forget()
                                 reload()
                             } label: { Image(systemName: "minus.circle") }
-                                .buttonStyle(.plain).foregroundStyle(.secondary)
+                                .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                                 .accessibilityLabel("Forget \(entry.name) for \(entry.origin)")
                         }
                     }
@@ -1237,7 +1237,7 @@ struct PrivacyPane: View {
                                 HTTPSOnly.forget(host: host, profileID: profile.id)
                                 reload()
                             } label: { Image(systemName: "minus.circle") }
-                                .buttonStyle(.plain).foregroundStyle(.secondary)
+                                .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                                 .accessibilityLabel("Stop allowing \(host) without encryption")
                         }
                     }
