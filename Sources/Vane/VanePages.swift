@@ -371,8 +371,8 @@ package struct VanePageOutlineButtonStyle: ButtonStyle {
             .padding(.horizontal, 14)
             .frame(height: 28)
             .modifier(PageHover(pressed: configuration.isPressed) { hovered, pressed in
-                Capsule().fill(Color.accentColor.opacity(pressed ? 0.14 : hovered ? 0.08 : 0))
-                    .overlay { Capsule().strokeBorder(Look.ink(hovered ? 0.28 : 0.18), lineWidth: 1) }
+                Capsule().fill(Color.accentColor.opacity(pressed ? 0.12 : hovered ? 0.05 : 0))
+                    .overlay { Capsule().strokeBorder(Look.ink(hovered ? 0.24 : 0.18), lineWidth: 1) }
             })
             .contentShape(Capsule())
     }
@@ -389,7 +389,7 @@ package struct PageHoverStyle: ButtonStyle {
         configuration.label
             .modifier(PageHover(pressed: configuration.isPressed) { hovered, pressed in
                 RoundedRectangle(cornerRadius: radius)
-                    .fill(Look.ink(pressed ? Look.hoveredAlpha * 1.6 : hovered ? Look.hoveredAlpha : 0))
+                    .fill(Look.ink(pressed ? 0.10 : hovered ? 0.05 : 0))
                     .padding(-outset)
             })
     }
