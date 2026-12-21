@@ -1103,10 +1103,13 @@ struct AdvancedPane: View {
                         Button("Manage Extensions…") {
                             VanePages.open(.extensions, profileID: ProfileManager.shared.active.id)
                         }
-                        Button("Install from Chrome Web Store…") { ExtensionHost.shared.chooseStoreInstall(); rebuild() }
-                        Button("Install Extension…") {
-                            ExtensionHost.shared.chooseAndInstall(); rebuild()
+                        // One menu for both installs, so the row fits the pane without
+                        // squeezing its title into a column.
+                        Menu("Install") {
+                            Button("From Chrome Web Store…") { ExtensionHost.shared.chooseStoreInstall(); rebuild() }
+                            Button("From File…") { ExtensionHost.shared.chooseAndInstall(); rebuild() }
                         }
+                        .fixedSize()
                     }
                     Footnote(Inspector.available
                              ? "Sites that sniff the browser see the user agent instead. Reload the "
