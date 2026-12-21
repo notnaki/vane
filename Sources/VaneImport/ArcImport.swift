@@ -481,7 +481,7 @@ extension ArcImport {
     /// What the import managed to do, for the toast at the end — and what it did not, which
     /// is the half a summary of successes alone cannot say.
     struct Counts: Sendable {
-        var profiles = 0, spaces = 0, spacesSkipped = 0, spacesUpdated = 0
+        var profiles = 0, spaces = 0, spacesSkipped = 0, spacesUpdated = 0, spacesNotReplaced = 0
         var favourites = 0, liveFolders = 0
         var passwords = 0, passwordsAlready = 0, passwordsSkipped = 0, passwordsUpdated = 0
         var cookies = 0, cookiesSkipped = 0, cookiesFailed = 0, history = 0, bookmarks = 0
@@ -734,14 +734,19 @@ extension ArcImport {
     /// The new Space identity, or nil when skipped. Link rules only target Spaces actually
     /// imported by this run, never an unrelated Vane Space sharing the same display name.
     @MainActor private static func write(_ arc: ArcSpace, into profileID: UUID, ignoring placeholder: UUID? = nil,
-                                         update: Bool = false, counts: inout Counts) async throws -> UUID? {
+                                         update: Bool = false, createdThisRun: Set<UUID> = [],
+                                         counts: inout Counts) async throws -> UUID? {
         let before = ProfileManager.shared.spaces(for: profileID)
         var replacing: (id: UUID, index: Int, showing: [TabStore])?
         if let i = before.firstIndex(where: { $0.id != placeholder && $0.name.caseInsensitiveCompare(arc.title) == .orderedSame }) {
+            // Two Arc Spaces sharing a name (untitled ones all read "Space") must not replace
+            // each other: only a Space that was there before this run is replaced.
+            guard update, !createdThisRun.contains(before[i].id) else { counts.spacesSkipped += 1; return nil }
             let old = before[i].id
             let showing = TabStore.all.filter { $0.profileID == profileID && $0.currentSpaceID == old }
-            guard update, await Spaces.deleteAsync(old, in: profileID) else { counts.spacesSkipped += 1; return nil }
-            try Task.checkCancellation()
+            // No cancellation check between the delete and the write below: a delete with
+            // nothing written in its place would lose the Space.
+            guard await Spaces.deleteAsync(old, in: profileID) else { counts.spacesNotReplaced += 1; return nil }
             replacing = (old, i, showing)
         }
 
@@ -800,7 +805,7 @@ extension ArcImport {
         // instead of the page Arc was showing.
         let parked = space.layout != nil ? parkedTitles(in: workspace)
             : pinnedTitles.merging(todayTitles, uniquingKeysWith: { a, _ in a }).mapValues { Parked(title: $0) }
-        try await saveImportedTitles(parked, space: space.id, profileID: profileID, in: Store.directory)
+        // Before the titles' await, which can throw: the Space is already written by now.
         if let replacing {
             counts.spacesUpdated += 1
             // The delete moved these windows off the Space; bring them back to the new one.
@@ -809,6 +814,7 @@ extension ArcImport {
                 store.switchTo(space: space)
             }
         } else { counts.spaces += 1 }
+        try await saveImportedTitles(parked, space: space.id, profileID: profileID, in: Store.directory)
         return space.id
     }
 
@@ -950,8 +956,11 @@ extension ArcImport {
             guard !destination.isRetired else { imported.refused += logins.count; return imported }
             let replace: ((PasswordOrigin, String, String) -> Bool?)? = update ? { origin, account, password in
                 guard !destination.isRetired else { return false }
-                guard (try? Passwords.passwordChecked(origin: origin, account: account, profileID: profileID)) != password
-                else { return nil }
+                // A read that fails is a refusal, not a difference: nothing is overwritten blind.
+                let current: String?
+                do { current = try Passwords.passwordChecked(origin: origin, account: account, profileID: profileID) }
+                catch { return false }
+                guard current != password else { return nil }
                 return Passwords.save(origin: origin, account: account, password: password, profileID: profileID)
             } : nil
             importLogins(logins, existing: Set(Passwords.all(profileID: profileID).map(\.id)), counts: &imported,
@@ -1007,13 +1016,16 @@ extension ArcImport {
             ? emptyPlaceholder(in: ProfileManager.defaultID) : nil
         var gained: Set<UUID> = []
         var spaceIDs: [String: UUID] = [:]
+        var created: Set<UUID> = []
         defer { refreshSpaces(afterImporting: gained) }
         for space in scan.sidebar.spaces {
             try Task.checkCancellation()
             guard let profileID = ids[space.profileDirectory],
                   ProfileManager.shared.profiles.contains(where: { $0.id == profileID }) else { continue }
             let ignoring = profileID == ProfileManager.defaultID ? placeholder : nil
-            if let id = try await write(space, into: profileID, ignoring: ignoring, update: update, counts: &counts) {
+            if let id = try await write(space, into: profileID, ignoring: ignoring, update: update,
+                                        createdThisRun: created, counts: &counts) {
+                created.insert(id)
                 spaceIDs[space.id] = id
                 gained.insert(profileID)
             }
@@ -1238,6 +1250,9 @@ extension ArcImport {
         if c.spacesUpdated > 0 { updated.append("\(c.spacesUpdated) space\(c.spacesUpdated == 1 ? "" : "s")") }
         if c.passwordsUpdated > 0 { updated.append("\(c.passwordsUpdated) password\(c.passwordsUpdated == 1 ? "" : "s")") }
         var tail = c.sidebarWarnings.messages
+        if c.spacesNotReplaced > 0 {
+            tail.append("\(c.spacesNotReplaced) Space\(c.spacesNotReplaced == 1 ? " was" : "s were") not replaced (a locked folder stayed locked, or saving failed); \(c.spacesNotReplaced == 1 ? "it was" : "they were") kept as \(c.spacesNotReplaced == 1 ? "it was" : "they were").")
+        }
         if c.routingRulesSkipped > 0 { tail.append("\(c.routingRulesSkipped) Air Traffic Control rules were skipped (unsupported match or destination, or Space not imported).") }
         if c.routingRulesAlready > 0 { tail.append("\(c.routingRulesAlready) duplicate or existing Air Traffic Control rules were kept.") }
         if c.routingUnavailable { tail.append("Arc's link routing file could not be read; existing link settings were kept.") }

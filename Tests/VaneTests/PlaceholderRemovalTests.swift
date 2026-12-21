@@ -75,6 +75,13 @@ import XCTest
         XCTAssertEqual(AirTraffic.rules.first?.destination, replaced.id.uuidString, "link rules follow the Space")
     }
 
+    func testUpdateNeverReplacesASpaceThisRunCreated() async throws {
+        let counts = try await ArcImport.apply(scan(["Space", "space"]), update: true)
+        XCTAssertEqual(counts.spacesUpdated, 0)
+        XCTAssertEqual(counts.spacesSkipped, 1)
+        XCTAssertEqual(ProfileManager.shared.spaces(for: ProfileManager.defaultID).count, 1)
+    }
+
     func testPlaceholderWithTabsIsKept() async throws {
         let manager = ProfileManager.shared
         var placeholder = manager.createSpace(name: profileName, in: ProfileManager.defaultID)
