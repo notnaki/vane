@@ -307,6 +307,86 @@ import XCTest
         XCTAssertFalse(window.isVisible)
     }
 
+    /// Every picture is out of the asking page's decoder before the next one is sent: a still page
+    /// has no next one to push it out. (WebKit held 14 at this size, one a second.) In a web view
+    /// with no window.
+    func testADecoderHoldsNoPictureBack() async throws {
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        web.loadHTMLString("<title>Decoder</title>", baseURL: URL(string: "https://decoder.invalid/"))
+        try await compatibilityWait { !web.isLoading }
+        _ = try await web.callAsyncJavaScript("""
+            const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+            let out = null, trouble = '';
+            const decoder = new VideoDecoder({ output: f => out(f), error: e => { trouble = String(e); } });
+            window.show = async c => {
+              const came = new Promise(r => { out = r; });
+              if (c.x) decoder.configure({ codec: c.c, description: bytes(c.x), optimizeForLatency: true, codedWidth: c.w, codedHeight: c.h });
+              decoder.decode(new EncodedVideoChunk({ type: c.k ? 'key' : 'delta', timestamp: c.t, data: bytes(c.d) }));
+              const f = await Promise.race([came, new Promise(r => setTimeout(r, 5000))]);
+              if (!f) return 'held ' + trouble;
+              const g = Object.assign(document.createElement('canvas'), { width: 8, height: 8 }).getContext('2d');
+              g.drawImage(f, 0, 0, 8, 8);
+              const [r,, b] = g.getImageData(4, 4, 1, 1).data, shown = r > 180 && b < 80 ? 'red' : b > 180 && r < 80 ? 'blue' : r + ' ' + b;
+              const all = [shown, f.timestamp, f.displayWidth, f.displayHeight].join(' '); f.close(); return all;
+            };
+            return 1;
+            """, contentWorld: .page)
+        func picture(_ width: Int, _ height: Int, red: Bool) throws -> CGImage {
+            let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(CGColor(srgbRed: red ? 1 : 0, green: 0, blue: red ? 0 : 1, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            return try XCTUnwrap(context.makeImage())
+        }
+        var time: Int64 = 0
+        // From one size to the next, as when the shared tab is resized.
+        for (width, height) in [(800, 400), (760, 400), (1920, 1080)] {
+            let encoder = TabShareService.Encoder(width: width, height: height, fps: 60)
+            defer { encoder.invalidate() }
+            for step in 0..<4 {
+                time += 1_000_000
+                let image = try picture(width, height, red: step % 2 == 0)
+                let result = await withCheckedContinuation { done in
+                    encoder.encode(.drawn(image, nil), timestamp: time, keyFrame: step == 0) { done.resume(returning: $0) }
+                }
+                guard case .chunk(let chunk) = result else { return XCTFail("\(result)") }
+                let shown = try await web.callAsyncJavaScript("return await show(c);", arguments: ["c": chunk], contentWorld: .page) as? String
+                XCTAssertEqual(shown, "\(step % 2 == 0 ? "red" : "blue") \(time) \(width) \(height)", "\(width)x\(height), picture \(step)")
+            }
+        }
+    }
+
+    /// The decoder's record is changed only where it says how far frames come out of order; one
+    /// that cannot be read is passed on as it came.
+    func testTheDecodersRecordIsRewrittenOnlyWhenItReads() throws {
+        func bytes(_ hex: String) -> Data {
+            let digits = Array(hex)
+            return Data(stride(from: 0, to: digits.count, by: 2).map { UInt8(String(digits[$0...($0 + 1)]), radix: 16)! })
+        }
+        // VideoToolbox's hardware encoder with and without colours, its software one, and Baseline.
+        for hex in ["0164001fffe1000f2764001fac5680c833a6a02020204001000428ee3cb0fdf8f800",
+                    "0164001fffe1000a2764001fac5680c8339001000428ee3cb0fdf8f800",
+                    "0164001fffe100142764001fac5230320cec05a8080809856bdef80801000428fe09cb",
+                    "0142c01fffe100092742c01fab406419c801000428ce3c80"] {
+            let record = bytes(hex), made = TabShareService.Encoder.prompt(record)
+            XCTAssertNotEqual(made, record, hex)
+            XCTAssertEqual(TabShareService.Encoder.prompt(made), made, "Said once, it stays")
+            XCTAssertEqual(made.prefix(6), record.prefix(6))
+            let pps = 8 + Int(record[7])
+            XCTAssertEqual(made.suffix(record.count - pps), record.suffix(record.count - pps), "What follows the SPS")
+            for length in 0..<record.count {
+                let cut = record.prefix(length)
+                if length < pps { XCTAssertEqual(TabShareService.Encoder.prompt(cut), cut) }
+                // Any bytes at all: no answer is wrong but a crash.
+                var noise = record
+                noise[length] = ~noise[length]
+                _ = TabShareService.Encoder.prompt(noise)
+                noise.replaceSubrange(min(length, 8)..., with: Data(count: record.count - min(length, 8)))
+                _ = TabShareService.Encoder.prompt(noise)
+            }
+        }
+    }
+
     /// The find bar and its kind start below the sharing bar's strip, wherever that is.
     func testFloatingControlsClearTheSharingBar() {
         let profile = UUID()

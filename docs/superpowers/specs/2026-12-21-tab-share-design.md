@@ -109,6 +109,10 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
    - *Pointer.* Composited by ScreenCaptureKit (drawn in for a snapshot) while it is over
      the shared page on screen and moving, and for two seconds after (Chrome's
      `MouseCursorOverlayController`; settings say `cursor: 'motion'`).
+   - *No picture held back.* The `avcC` record sent with a key frame is rewritten to say that
+     no frame comes out of order (`Encoder.prompt`: `max_num_reorder_frames` 0 in the SPS).
+     VideoToolbox does not say it, and WebKit's `VideoDecoder` then holds as many frames as the
+     level allows, `optimizeForLatency` or not: 14 at 800×400, so 14 seconds of a still page.
    - A frame the encoder drops under load is just not sent. A frame waits, or gives way to
      the next, while three are encoding or eight are queued for the page.
 

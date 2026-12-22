@@ -1455,12 +1455,107 @@ import vane
                        let atoms = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any],
                        let avcC = atoms["avcC"] as? Data, avcC.count > 3 {
                         chunk["c"] = String(format: "avc1.%02x%02x%02x", avcC[avcC.startIndex + 1], avcC[avcC.startIndex + 2], avcC[avcC.startIndex + 3])
-                        if isKey { chunk["x"] = avcC.base64EncodedString() }
+                        if isKey { chunk["x"] = Self.prompt(avcC).base64EncodedString() }
                     }
                     done(.chunk(chunk))
                 }
                 if status != noErr { done(status == kVTInvalidSessionErr ? .broken : .failed) }
             }
+        }
+
+        /// The `avcC` record saying that no frame comes out of order, which VideoToolbox leaves out
+        /// (reordering off or not). WebKit's decoder then holds back as many frames as the level
+        /// allows — 14 at 800×400 — and a still page, sent once a second, showed its last change
+        /// that many seconds late. It is said at the end of the SPS (H.264 E.1.1,
+        /// `bitstream_restriction_flag`); libwebrtc rewrites the streams it receives the same way.
+        /// One that does not read as expected is left as it is.
+        static func prompt(_ avcC: Data) -> Data {
+            let record = [UInt8](avcC)
+            guard record.count > 8, record[5] & 31 == 1 else { return avcC }
+            let end = 8 + (Int(record[6]) << 8 | Int(record[7]))
+            guard end > 12, end <= record.count else { return avcC }
+            // The bits, without the 3 that keeps a start code out of them.
+            var bits: [Bool] = [], zeros = 0, at = 0
+            for byte in record[8..<end] {
+                if zeros >= 2, byte == 3 { zeros = 0; continue }
+                zeros = byte == 0 ? zeros + 1 : 0
+                for shift in (0..<8).reversed() { bits.append(byte >> shift & 1 == 1) }
+            }
+            // Past the end every bit is set, so that nothing below runs on.
+            func bit() -> Bool { defer { at += 1 }; return at < bits.count ? bits[at] : true }
+            func number() -> Int {
+                var length = 0
+                while !bit() { length += 1 }
+                return (0..<length).reduce(1) { value, _ in value &<< 1 | (bit() ? 1 : 0) } &- 1
+            }
+            func numbers(_ count: Int) { for _ in 0..<count { _ = number() } }
+            func rates() {
+                let count = number()
+                at += 8
+                for _ in 0...min(max(0, count), 31) { numbers(2); at += 1 }
+                at += 20
+            }
+            at = 32
+            numbers(1)
+            if [100, 110, 122, 244, 44].contains(record[9]) {
+                if number() == 3 { at += 1 }
+                numbers(2)
+                at += 1
+                guard !bit() else { return avcC }   // Scaling lists: VideoToolbox sends none.
+            }
+            numbers(1)
+            switch number() {
+            case 0: numbers(1)
+            case 1: at += 1; numbers(2); numbers(min(max(0, number()), 255))
+            default: break
+            }
+            let references = number()
+            at += 1
+            numbers(2)
+            if !bit() { at += 1 }
+            at += 1
+            if bit() { numbers(4) }
+            let described = at
+            if bit() {
+                if bit() { if (0..<8).reduce(0, { value, _ in value << 1 | (bit() ? 1 : 0) }) == 255 { at += 32 } }
+                if bit() { at += 1 }
+                if bit() { at += 4; if bit() { at += 24 } }
+                if bit() { numbers(2) }
+                if bit() { at += 65 }
+                let nal = bit()
+                if nal { rates() }
+                let vcl = bit()
+                if vcl { rates() }
+                if nal || vcl { at += 1 }
+                at += 1
+            } else {
+                // None at all: one that says nothing else.
+                bits.replaceSubrange(described..., with: [true] + [Bool](repeating: false, count: 8))
+                at = bits.count
+                bits.append(false)
+            }
+            guard at < bits.count, (0...16).contains(references) else { return avcC }
+            func write(_ value: Int) {
+                let length = (value + 1).bitWidth - (value + 1).leadingZeroBitCount
+                bits += [Bool](repeating: false, count: length - 1)
+                bits += (0..<length).reversed().map { (value + 1) >> $0 & 1 == 1 }
+            }
+            bits.removeSubrange(at...)
+            bits += [true, true]
+            // The limits there are when none are said, no frame out of order, and none kept but
+            // those others refer to.
+            for value in [2, 1, 16, 16, 0, references] { write(value) }
+            bits.append(true)
+            while bits.count % 8 != 0 { bits.append(false) }
+            var made: [UInt8] = []
+            zeros = 0
+            for start in stride(from: 0, to: bits.count, by: 8) {
+                let byte = bits[start..<(start + 8)].reduce(UInt8(0)) { $0 << 1 | ($1 ? 1 : 0) }
+                if zeros >= 2, byte <= 3 { made.append(3); zeros = 0 }
+                made.append(byte)
+                zeros = byte == 0 ? zeros + 1 : 0
+            }
+            return Data(record[..<6] + [UInt8(made.count >> 8), UInt8(made.count & 255)] + made + record[end...])
         }
 
         /// The encoder may report a frame both by its status and through its handler.

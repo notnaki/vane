@@ -19,6 +19,7 @@ import XCTest
     override func setUp() async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared
+        SharedPageView.covering = ""   // not what an earlier test last had over a page
         // The user's own pointer is never drawn into a test's frames.
         TabShareService.Capture.pointerForTesting = NSPoint(x: -100_000, y: -100_000)
         server = try NavigationHTTPFixture()
@@ -1295,7 +1296,16 @@ import XCTest
                 guard rgb.count == 3 else { return false }
                 return colour == red ? rgb[0] > 180 && rgb[2] < 80 : rgb[2] > 180 && rgb[0] < 80
             }
-            do { try await until { try await there() } } catch { XCTFail("\(what): \(capture.picture)"); throw error }
+            do { try await until { try await there() } } catch {
+                // Which hop still has the last picture: the page, the capture, or the call.
+                let far = try? await self.js(requester, """
+                    const l = document.getElementById('local'), r = document.getElementById('remote');
+                    return `sent ${l.videoWidth}x${l.videoHeight}, ${localFrames} frames; far end ${r.videoWidth}x${r.videoHeight}, ${remoteFrames} frames, ${sample('remote')}`;
+                    """)
+                let page = try? await source.web.evaluateJavaScript("getComputedStyle(document.body).backgroundColor") as? String
+                XCTFail("\(what), to \(colour): the page is \(page ?? "?"); \(far ?? "?"); \(capture.picture)")
+                throw error
+            }
             // Nor is an older picture sent again after it.
             for _ in 0..<4 {
                 try await Task.sleep(for: .milliseconds(150))
