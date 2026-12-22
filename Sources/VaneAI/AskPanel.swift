@@ -114,8 +114,7 @@ struct AskPanel: View {
         .buttonStyle(CompactControlStyle(bar: true)).font(Look.caption)
         .foregroundStyle(Look.mac ? Color(nsColor: .labelColor) : Look.barText)
         .floatingSurface(.rect(cornerRadius: Look.cardRadius)) {
-            $0.background(chromeTheme.barFill, in: .rect(cornerRadius: Look.cardRadius))
-                .background(Look.barMaterial, in: .rect(cornerRadius: Look.cardRadius))
+            $0.floatingGround(.rect(cornerRadius: Look.cardRadius), fill: chromeTheme.barFill)
                 .hairline(radius: Look.cardRadius)
         }
         .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)

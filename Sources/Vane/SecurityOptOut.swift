@@ -30,21 +30,41 @@ package enum SecurityOptOut {
     }
 }
 
+/// The other way round: a switch that is off unless it was turned on in Vane (agent control).
+/// On needs both the defaults value and a marker in the same keychain, kept under its own
+/// service, so `defaults write` alone can't turn it on. An unsigned build can't turn it on.
+package enum SecurityOptIn {
+    /// Swapped for an in-memory one under test, like `SecurityOptOut.markers`.
+    nonisolated(unsafe) static var markers = SecurityOptOut.Markers.stored(service: "vane.security-opt-in", payload: "on")
+
+    package nonisolated static func isOn(_ key: String) -> Bool {
+        UserDefaults.vane.bool(forKey: key) && markers.has(SecurityOptOut.account(key))
+    }
+
+    package nonisolated static func set(_ key: String, on: Bool) {
+        markers.set(SecurityOptOut.account(key), on)
+        UserDefaults.vane.set(on, forKey: key)
+    }
+}
+
 extension SecurityOptOut.Markers {
-    static let keychain = Self(
+    static let keychain = stored(service: "vane.security-opt-out", payload: "off")
+
+    static func stored(service: String, payload: String) -> Self { Self(
         has: { account in
-            var query = Self.query(account)
+            var query = Self.query(service, account)
             query[kSecReturnAttributes as String] = true
             return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
         },
         set: { account, on in
-            SecItemDelete(Self.query(account) as CFDictionary)
+            SecItemDelete(Self.query(service, account) as CFDictionary)
             guard on else { return }
-            var item = Self.query(account)
-            item[kSecValueData as String] = Data("off".utf8)
+            var item = Self.query(service, account)
+            item[kSecValueData as String] = Data(payload.utf8)
             item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             SecItemAdd(item as CFDictionary, nil)
         })
+    }
 
     static func memory() -> Self {
         final class Box: @unchecked Sendable { var on: Set<String> = [] }
@@ -52,10 +72,10 @@ extension SecurityOptOut.Markers {
         return Self(has: { box.on.contains($0) }, set: { if $1 { box.on.insert($0) } else { box.on.remove($0) } })
     }
 
-    private static func query(_ account: String) -> [String: Any] {
+    private static func query(_ service: String, _ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecUseDataProtectionKeychain as String: true,
-         kSecAttrService as String: "vane.security-opt-out",
+         kSecAttrService as String: service,
          kSecAttrAccount as String: account]
     }
 }

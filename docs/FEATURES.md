@@ -149,6 +149,13 @@ the selected row, and with the window border hidden a hairline separates the pag
 sidebar. Switching between Default and Streamlined updates open windows immediately;
 switching to or from Mac takes effect the next time Vane opens.
 
+**Glass floating surfaces.** This switch in **Settings → Appearance** puts Liquid Glass
+behind menus, the command bar, the tab switcher, the Find bar and Ask panel, toasts, the
+link and agent pills, and password and translation popups, and makes dialogs translucent. It
+is off by default except in Mac style, where the tab switcher, Find bar, Ask panel, toasts,
+and pills are always glass and the switch covers the rest. While it is on, **Transparency**
+sets how much of the page shows through; in Mac style it changes only the popups and dialogs.
+
 **Light and Dark.** At the top of **Settings → Appearance**, choose **System**, **Light**,
 or **Dark** for every window. A Space set to Light or Dark keeps its own appearance.
 
@@ -168,7 +175,7 @@ and size that pages use when they don't name their own.
 
 **App icon.** In **Settings → Appearance → App Icon**, scroll horizontally and click an icon.
 A ring marks the current choice. Options include Normal, Dark, Galaxy, Candy, Neon, Fluted Glass,
-Fluted Glass Dark, Schoolbook, and Luminous. The Dock and Finder update right away. Icon
+Fluted Glass Dark, Schoolbook, Luminous, Coal, Coal Violet, Night Violet, and Frost. The Dock and Finder update right away. Icon
 maintenance is in [AppIcons](../AppIcons/README.md).
 
 Shortcuts are covered in [shortcut settings](BROWSING.md#shortcuts-and-keyboard-navigation).
@@ -198,17 +205,16 @@ popup shows when Battery Saver turns on or off.
 Idle tabs also sleep after five minutes, with the same protections, while open pages use
 more than a quarter of the Mac's memory.
 
-**Settings → Advanced → Performance → Predictive loading (Experimental)** is off by
-default. When on, Vane learns which tabs and Spaces you keep returning to and gets them
+**Settings → Advanced → Performance → Predictive loading (Experimental)** is on by
+default. Vane learns which tabs and Spaces you keep returning to and gets them
 ready before you click:
 
 - Tabs you visit three or more times in eight hours (for at least five seconds each) stay loaded past the idle timeout, and
   so does the tab (and its split) a Space you keep switching to was left on. Swiping
   through a Space doesn't count as a visit.
-- Resting the pointer on a sleeping tab's sidebar row starts waking it.
-- Resting on a link, or selecting a history or bookmark row in the command bar, warms the
-  connection to that site. Only the connection is opened: no page loads, and no request,
-  cookie or path is sent. Only public HTTPS sites on the default port are warmed.
+- Resting on a link, selecting a history or bookmark row in the command bar, or typing an
+  address it completes warms the connection to that site. Only the connection is opened:
+  no page loads, and no request, cookie or path is sent. Only public HTTPS sites on the default port are warmed.
 
 Private windows are never learned from and never warm connections. What it learns stays
 in memory, is never saved or sent anywhere, and starts over at each launch. It pauses with

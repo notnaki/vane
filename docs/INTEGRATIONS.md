@@ -421,7 +421,7 @@ The extension's tabs sit next to Elements and Console.
   Like uBlock Origin, `set-constant` locks its property, so a page script that later
   declares that name (`function x(){}`, `let x`) fails to run.
 - **Settings and system APIs:** `privacy.network.networkPredictionEnabled` controls
-  whether Vane may warm connections or wake sleeping tabs on hover in this profile.
+  whether Vane may warm connections in this profile.
   It cannot enable predictive loading in Settings, override power limits, or control
   WebKit’s own DNS behavior. `fontSettings` covers only the minimum size and the font list. `chrome.proxy` takes a PAC
   script only when it sends each site direct or through one proxy server, and then only the

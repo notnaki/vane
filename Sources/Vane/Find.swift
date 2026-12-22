@@ -349,8 +349,7 @@ private struct FindBarBody: View {
         .buttonStyle(CompactControlStyle(bar: true)).font(Look.caption).foregroundStyle(BarInk.text)
         .padding(.horizontal, Look.rowTrailingInset).padding(.vertical, Look.rowPadding)
         .floatingSurface(.rect(cornerRadius: Look.cardRadius)) {
-            $0.background(chromeTheme.barFill, in: .rect(cornerRadius: Look.cardRadius))
-                .background(Look.barMaterial, in: .rect(cornerRadius: Look.cardRadius))
+            $0.floatingGround(.rect(cornerRadius: Look.cardRadius), fill: chromeTheme.barFill)
                 .hairline(radius: Look.cardRadius)
         }
         .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)

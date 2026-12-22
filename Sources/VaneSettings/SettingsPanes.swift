@@ -1049,6 +1049,11 @@ struct AdvancedPane: View {
     @AppStorage("inspector") private var inspector = true
     @State private var predictive = Prefs.predictiveLoading
     @AppStorage(ControlHooks.allowKey, store: .vane) private var agentControl = false
+    /// Whether the switch is on as Vane reads it (the preference and its keychain marker),
+    /// read on appear and whenever the preference changes rather than on every render.
+    @State private var agentControlOn = false
+    /// The last turn-on didn't hold: this build has no keychain of its own.
+    @State private var agentControlRefused = false
 
     var body: some View {
         Pane(spacing: Look.inset / 2) {
@@ -1078,7 +1083,7 @@ struct AdvancedPane: View {
                         Toggle("Predictive loading", isOn: $predictive).labelsHidden()
                             .onChange(of: predictive) { Prefs.predictiveLoading = predictive }
                     }
-                    Footnote("Learns which tabs and Spaces you keep going back to and keeps them loaded, wakes a sleeping tab when you rest the pointer on it, and opens a secure connection to a link you hover or a site you pick in the command bar before you click. Pages themselves never load early. Uses more memory; pauses with Battery Saver or when memory runs low. Private windows are never learned from, and what it learns stays in memory on this Mac.")
+                    Footnote("Learns which tabs and Spaces you keep going back to and keeps them loaded, and opens a secure connection to a link you hover or a site the command bar shows before you open it. It never loads a page early. Uses more memory; pauses with Battery Saver or when memory runs low. Private windows are never learned from, and what it learns stays in memory on this Mac.")
                 }
                 KeepLoadedCard()
                 SettingsSection("Diagnostics") { PerformanceSettingsCard() }
@@ -1120,8 +1125,20 @@ struct AdvancedPane: View {
                         }
                     }
                     SettingsRow("Allow agents to control Vane", icon: "terminal", tint: .blue) {
-                        Toggle("Allow agents to control Vane", isOn: $agentControl).labelsHidden()
-                            .onChange(of: agentControl) { ControlHooks.setAgentControl(agentControl) }
+                        // Shows the switch as Vane reads it; set only by this toggle, never by the
+                        // stored value changing underneath it.
+                        Toggle("Allow agents to control Vane", isOn: Binding(
+                            get: { agentControl && agentControlOn },
+                            set: {
+                                ControlHooks.setAgentControl($0)
+                                agentControlOn = ControlHooks.agentControlOn
+                                agentControlRefused = $0 && !agentControlOn
+                            })).labelsHidden()
+                            .onAppear { agentControlOn = ControlHooks.agentControlOn }
+                            .onChange(of: agentControl) { agentControlOn = ControlHooks.agentControlOn }
+                    }
+                    if agentControlRefused {
+                        Footnote("This build can't keep agent control on: it is unsigned, so it has no keychain of its own to keep the switch in.")
                     }
                     Footnote("Lets the vane command-line tool (Vane.app/Contents/Helpers/vane) open tabs, read pages, click and type in them for "
                              + "agents running as you on this Mac. Its eval command can read anything a page can, including what you type "

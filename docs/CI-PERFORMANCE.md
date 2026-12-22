@@ -2,42 +2,37 @@
 
 This change builds on [PR #589](https://github.com/notnaki/vane/pull/589), including
 its website/routing fast path. Every existing validation still runs for applicable
-changes. Native tests retain four isolated desktops and sequential execution.
+changes. The workflow has since been reduced to one macOS job; see
+[One macOS job](#one-macos-job--22-december-2026). The measurements below predate that.
 
 ## Workflow operation
 
 `checks.yml` runs on pull requests and pushes to `main`. Its PR concurrency group
 cancels superseded PR runs; every main run has a unique group so a later push cannot
 cancel active or pending main validation. The workflow token has read-only contents
-access; scope detection also receives read-only Actions/PR access for native reuse
-verification. Only the post-validation cache-pruning job receives cache deletion permission.
+access; scope detection also reads Actions runs to find reusable results.
+Only the post-validation cache-pruning job receives cache deletion permission.
 
 1. **Change scope and diff checks** (Ubuntu) fetches history, runs `git diff --check`,
    and conservatively determines `app_required`. PRs compare the base with the tested
    merge revision; pushes compare the previous and current revisions. Missing history,
    empty diffs, app/mixed/unknown paths, and native workflow edits select full checks.
-2. **Shared debug build** fingerprints Swift, Xcode and SDK, restores `.build`, restores
+2. **Build and test** (one macOS runner) fingerprints Swift, Xcode and SDK, restores `.build`, restores
    content-matching input timestamps, and always runs native SwiftPM debug compilation
    with `--build-tests --disable-index-store`. IDE indexing is unnecessary in CI;
    debug symbols and testability remain enabled. It bundles without invoking a second
    SwiftPM build engine. The two standalone XPC helpers compile on a cache miss and
-   reuse only content/arguments/policy/toolchain-matching CI debug products. A gzip level-1 runtime archive
-   contains executable/test/resource products and provenance.
-   Artifact upload uses compression level 0 to avoid recompressing that archive.
-3. **Native regressions (1–2)** and **Packaging and integrations** start after the
-   shared build. Consumers validate revision, toolchain and checkout path before
-   extracting the runtime; none rebuild or restore compiler caches. Each native runner
-   discovers the full test inventory, assigns whole classes using advisory weights,
-   then tests with `--skip-build --jobs 1`.
-   Fatal signals, primary/cleanup failure and missing completions fail the run.
-   Every shard uploads its manifests and logs even on failure. Packaging separately
+   reuse only content/arguments/policy/toolchain-matching CI debug products.
+   On main it then saves the compiler cache. It runs the native suite as two consecutive
+   processes with `--skip-build --jobs 1`, and `scripts/check-native-tests.py` fails the run on a fatal
+   signal, primary/cleanup failure or missing completion. Logs upload even on failure.
+   Packaging then
    validates selfchecks, update-channel policy, native fixture cleanup safety,
    cold WebKit startup, icons, CLI import, cloud transport,
    DMG lifecycle and updater rollback/transport/relaunch/installer behavior.
-4. **checks** (Ubuntu) always evaluates all required results. Intentional app-job
-   skips pass only when scope selected the fast path or native reuse was verified;
-   failures and unexpected skips
-   fail closed. Strict current-base branch protection, including administrators,
+3. **checks** (Ubuntu) always evaluates the required results. The app job may skip only
+   when scope selected the fast path; failures and unexpected skips fail closed. On a
+   passing PR it also marks the tested tree. Branch protection, including administrators,
    remains required. After successful main checks, **prune-caches** retains two
    recent debug caches across cache-key generations.
 
@@ -183,23 +178,17 @@ Required hosted CI and a subsequent warm v3 run must establish the actual result
 
 ## Boundaries and follow-up measurement
 
-Keep the existing single-build artifact fan-out, two native runners (see runner contention below), failure
-artifacts and separate packaging desktop. Increasing shard count or using
-same-desktop parallel tests risks queueing and shared AppKit/WebKit state. Full
-history supports safe scope detection and release version/build numbering. Runtime
-archive compression is already low-cost. Moving platform-sensitive source fixtures
+Same-desktop parallel tests risk shared AppKit/WebKit state. Full
+history supports safe scope detection and release version/build numbering. Moving platform-sensitive source fixtures
 to Linux could drop Darwin-only assertions. Those changes are not justified by the
 critical-path data. Release build caching is excluded by the secret boundary, and
 its notarizations must remain sequential around the stapled app.
 
 After merging, compare build steps on a **warm v3** cache with unchanged bridge/header
 content against the baseline above. Inspect actual compiled targets and cache keys,
-then compare the maximum of all native jobs. Track queue delay separately.
+then compare the job's steps. Track queue delay separately.
 A source-heavy PR or cold/toolchain-mismatched build is not a valid warm-cache
-comparison. Refresh the advisory table periodically using the listed runs' downloadable
-`native-loop-logs-*` artifacts: take the first completion of each selected method before the primary/cleanup
-boundary, sum by class per run, take the median across successful runs, and retain provenance in the JSON. Do not derive
-weights from failed or incomplete suites.
+comparison.
 
 ## Identical-tree native reuse — 7 November 2026
 
@@ -210,45 +199,13 @@ took about 12 minutes, then [main run 42325877540](https://github.com/notnaki/va
 took about 11 minutes. These are observed elapsed times including queue/setup work,
 not a prediction for every change.
 
-PRs still execute all selected checks. Main can reuse the native shards, source fixtures
-and packaging (never the build, which saves the compiler cache) from a fully successful PR run when `scripts/ci-native-reuse.py` verifies:
-
-- The push contains one squash commit whose parent is exactly the previous main.
-- Exactly one associated merged PR targets this repository's main, has that squash
-  SHA, and has a head in the same repository. Forks fall back to normal validation.
-- Across all open/closed PRs, that source branch must have been used by exactly
-  this PR. Its complete timeline must contain no manual or automatic base change,
-  and the source run must have started after the PR was created. This binds the
-  run to the intended PR and target even when GitHub drops closed PRs from a run's
-  `pull_requests` metadata. Reused branches and retargeted PRs run native tests again.
-- The entire PR head tree equals the main tree, including tests, scripts, resources
-  and workflow policy. The previous main is also an ancestor of that PR head, so
-  the tested PR integration had the same tree; stale integrations do not qualify.
-- The latest matching `pull_request` run of this workflow, including its latest
-  attempt, completed successfully before the merge. Both native shards, build,
-  packaging, source, routing, diff checks and aggregate must each occur once and
-  pass in that attempt. All API pages are examined, and current run metadata is
-  rechecked after the job evidence to reject a concurrent rerun.
-
-Missing history, changed trees/bases, multi-commit pushes, unavailable APIs, malformed
-metadata, missing jobs, failed/skipped/cancelled jobs, newer non-passing attempts,
-and other events all retain the full suite. The verifier downloads no
-artifacts and executes no code from earlier runs. Its decision and source-run link
-appear in the Actions summary. Read-only API calls have per-command timeouts.
-
-Main continues its fresh build, packaging and integration
-checks. These cover commit-dependent bundle metadata and keep main's compiler cache
-warm for following PRs. The aggregate permits a native skip only for a verified
-app-required push to main; other selected jobs still must succeed. Main-only cache
-saves/pruning, release eligibility, required `checks` protection and administrator
-enforcement remain in force.
-
-This removes four duplicate macOS jobs per eligible merge and their test stage
-from main's critical path. It does not remove the PR suite or the subsequent main
-build/packaging wait. Actual savings depend on compilation, packaging and runner
-availability; measure the first eligible main run before claiming an end-to-end
-speedup. GitHub's merge queue is not available for this personally owned repository
-([availability](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue)).
+PRs still execute all selected checks. When a PR run passes, `checks` uploads a small
+`tested-tree-<git tree>` artifact naming the tree it tested, which is the PR merged into
+`main`. A push to `main` looks up its own tree by that name. If a successful `pull_request`
+run of `checks.yml` from this repository holds the marker, main skips the tests and
+packaging and only builds, to keep the compiler cache warm. The tree covers every tracked
+file, the workflow included, so nothing else needs to match. Forks, expired markers
+(14 days) and API failures run the full suite.
 
 ## Runner contention — 30 November 2026
 
@@ -260,3 +217,21 @@ runtime restores per run. When main verifies identical-tree reuse, source fixtur
 packaging now skip as well; the build still runs so main keeps saving the compiler cache.
 The iOS workflow no longer re-runs on main pushes. PR runs made with four shards no
 longer qualify for reuse, so main runs the full suite once for those merges.
+
+## One macOS job — 22 December 2026
+
+Each run still queued for four macOS runners to do about 20 minutes of work. Queues grew
+to over an hour, and GitHub cancels a job that waits too long for a runner: four recent
+`main` runs were red only because one starved job was cancelled, with no failing test.
+
+Build, native tests and packaging now share one job. It queues once and drops three runtime
+transfers and the shard planner. The trade-off is that a run which gets runners at once takes
+several minutes longer, and re-running a failure repeats the (cached) build.
+
+The suite still runs as two processes, as the two shards did. In one process,
+`testALocalPageCannotCopyAnotherLocalFileIntoDownloads` timed out loading a local file in
+[run 51000255216](https://github.com/notnaki/vane/actions/runs/51000255216), as it had twice in
+full local suites. Which earlier test causes that is not known.
+
+Main's reuse rule now compares trees directly instead of requiring the PR branch to
+contain the latest `main`. Of 29 recent merges, that adds four to those that could skip.

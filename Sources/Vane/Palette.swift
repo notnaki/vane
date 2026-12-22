@@ -1083,6 +1083,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
 
     @ScreenPref(SidebarToolPreferences.glassKey) private var glassPreference: Bool? = nil
     private var glassMenus: Bool { glassPreference ?? Look.mac }
+    @ScreenPref(SidebarToolPreferences.glassTransparencyKey) private var glassTransparency = SidebarToolPreferences.defaultGlassTransparency
     private var commandFill: Color {
         // Mac style: the system material shows through, as Safari's suggestions do.
         if Look.mac { return MacSurface.fill }
@@ -1556,13 +1557,13 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 }
             }
         }
-        // Arc's bar is one flat surface, not glass: a blur of whatever is behind it,
+        // Arc's bar is one flat surface, not glass unless the user turns it on: a blur of whatever is behind it,
         // tinted to match the window, and a single hairline. No specular edge, no
         // refraction — the shadow is what lifts it off the page.
         .floatingSurface(.rect(cornerRadius: Look.barRadius), macGlass: glassMenus) {
             $0.background {
                 RoundedRectangle(cornerRadius: Look.barRadius)
-                    .fill(glassMenus ? Color.clear : commandFill)
+                    .fill(commandFill.opacity(glassMenus ? 1 - glassTransparency : 1))
                     .transaction(value: commandFill) {
                         // Search sits above the native handoff, so its colour must not
                         // inherit that covered content's animation suppression.
@@ -1572,8 +1573,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             }
             .background {
                 if glassMenus {
-                    Color.clear.glassEffect(.regular.tint(commandFill.opacity(0.12)),
-                                            in: .rect(cornerRadius: Look.barRadius))
+                    Color.clear.glassEffect(.regular, in: .rect(cornerRadius: Look.barRadius))
                 } else {
                     RoundedRectangle(cornerRadius: Look.barRadius).fill(Look.barMaterial)
                 }

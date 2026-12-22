@@ -77,7 +77,7 @@ struct PasswordGenerationCard: View {
                 .help("Fill the new password and its confirmation. The form will not be submitted.")
         }
         .padding(Look.cardInset).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Look.panelFill, in: .rect(cornerRadius: Look.pillRadius))
+        .panelGround(radius: Look.pillRadius)
         .hairline(radius: Look.pillRadius)
         .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
         .accessibilityElement(children: .contain)

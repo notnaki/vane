@@ -8,7 +8,6 @@ struct AppearancePane: View {
     @Environment(\.colorScheme) private var scheme
     @ObservedObject var selection: SettingsSelection
     @AppStorage(SidebarToolPreferences.arrowsKey, store: .vane) private var arrows = false
-    @AppStorage(SidebarToolPreferences.glassKey, store: .vane) private var glass: Bool?
     @AppStorage(MainToolbar.enhancementsKey, store: .vane) private var toolbarEnhancements = false
     @AppStorage(MainToolbar.inlineAddressKey, store: .vane) private var inlineAddress = false
     @AppStorage(PaletteMode.frequentlyVisitedKey, store: .vane) private var frequentlyVisited = false
@@ -50,12 +49,7 @@ struct AppearancePane: View {
                         .onChange(of: interfaceStyle) { Look.interfaceStyle.update(interfaceStyle) }
                         .help("Streamlined uses smaller sidebar text and tighter spacing in the sidebar and command bar. Mac adds Liquid Glass buttons, Finder's folder icon, system colours, and a roomier top row.")
                 }
-                SettingsRow("Glass menus and command bar", icon: "square.on.square", tint: .cyan) {
-                    Toggle("Glass menus", isOn: Binding(
-                        get: { glass ?? (interfaceStyle == "mac") },
-                        set: { glass = $0 }
-                    )).labelsHidden()
-                }
+                GlassSurfaceSettings(mac: interfaceStyle == "mac")
                 SettingsRow("Icon-only command bar actions", icon: "arrow.right.square", tint: .gray) { Toggle("Icon-only actions", isOn: $arrows).labelsHidden() }
                 SettingsRow("Window Border", icon: "rectangle.inset.filled", tint: .blue) {
                     WindowBorderSettings(scheme: palette, themes: themes)
@@ -271,5 +265,40 @@ private struct AppIconSettings: View {
             }
         }
         .padding(.horizontal, Look.cardInset)
+    }
+}
+
+/// The glass switch and, while it is on, how see-through the glass is.
+private struct GlassSurfaceSettings: View {
+    let mac: Bool
+    @AppStorage(SidebarToolPreferences.glassKey, store: .vane) private var stored: Bool?
+    @AppStorage(SidebarToolPreferences.glassTransparencyKey, store: .vane)
+    private var transparency = SidebarToolPreferences.defaultGlassTransparency
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private var on: Bool { stored ?? mac }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SettingsRow("Glass floating surfaces", icon: "square.on.square", tint: .cyan) {
+                Toggle("Glass floating surfaces", isOn: Binding(get: { on }, set: { stored = $0 })).labelsHidden()
+                    .help("Uses Liquid Glass for menus, the command bar, the tab switcher, Find, Ask, toasts, the link and agent pills, password and translation popups, and dialogs. In Mac style, the tab switcher, Find, Ask, toasts, and pills are always glass.")
+            }
+            if on {
+                if reduceTransparency {
+                    Footnote("Glass is paused while Reduce Transparency is on in macOS.")
+                } else {
+                    SettingsRow("Transparency") {
+                        Slider(value: $transparency, in: 0...1) { Text("Glass transparency") }
+                            .labelsHidden().frame(width: 232)
+                            .help(mac ? "Changes password and translation popups, and dialogs. Mac style draws its other glass as macOS does."
+                                      : "Higher values show more of the page and make text harder to read over bright pages.")
+                        Text(transparency, format: .percent.precision(.fractionLength(0)))
+                            .monospacedDigit().frame(width: 42, alignment: .trailing)
+                    }
+                    .padding(.leading, 32)
+                }
+            }
+        }
+        .animation(Motion.reduced ? nil : Look.quick, value: on)
     }
 }

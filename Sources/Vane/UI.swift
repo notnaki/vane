@@ -47,6 +47,8 @@ package struct WebView: NSViewRepresentable {
     var pane = false
     var tab: Tab?
     var store: TabStore?
+    /// What the host shows until the page paints, in place of `Look.pageGround`.
+    var blank: NSColor?
     private var mayMount: Bool {
         if CallPopout.holds(web) { return false }
         guard let tab, let store else { return true }
@@ -56,7 +58,11 @@ package struct WebView: NSViewRepresentable {
             && (!pane || store.activeSplit?.contains(tab.id) == true)
     }
 
-    package func makeNSView(context: Context) -> WebHost { WebHost(mayMount ? web : nil, offscreen: offscreen) }
+    package func makeNSView(context: Context) -> WebHost {
+        let host = WebHost(mayMount ? web : nil, offscreen: offscreen)
+        host.blank = blank
+        return host
+    }
     package func updateNSView(_ host: WebHost, context: Context) {
         if mayMount { host.show(web, keeping: live) } else { host.removePage() }
         host.offscreen = offscreen
@@ -317,8 +323,26 @@ package final class WebHost: NSView {
     /// doing the work alone.
     package override var wantsUpdateLayer: Bool { true }
     package override func updateLayer() {
-        layer?.backgroundColor = Look.pageGround.cgColor
+        layer?.backgroundColor = (blank ?? Look.pageGround).cgColor
         recent.filter { $0.superview === self }.forEach(ground)
+    }
+
+    /// A colour to wear instead of the grey until the page paints: a Peek's card takes the
+    /// page it grew out of (see `pageColour`). The page's own rubber-band keeps the grey.
+    var blank: NSColor? { didSet { needsDisplay = true } }
+
+    /// The background `web`'s page declares, or nil when it is on the other side of light
+    /// and dark from `appearance`, the window it is for: a white card in a dark Space is the
+    /// flash `pageGround` is there to stop. `ground` overrides `underPageBackgroundColor`, and WebKit only answers
+    /// with the page's own colour while nothing does, so the override steps aside to ask.
+    static func pageColour(of web: WKWebView, in appearance: NSAppearance) -> NSColor? {
+        let override = web.underPageBackgroundColor
+        web.underPageBackgroundColor = nil
+        defer { web.underPageBackgroundColor = override }
+        guard let colour = web.underPageBackgroundColor.usingColorSpace(.sRGB), colour.alphaComponent == 1
+        else { return nil }
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return MainToolbarBar.light(colour) == dark ? nil : colour
     }
 
     private func ground(_ web: WKWebView) {
@@ -327,7 +351,7 @@ package final class WebHost: NSView {
             colour = colour.usingColorSpace(.sRGB) ?? colour
         }
         if web.responds(to: Selector(("_setBackgroundColor:"))) {
-            web.perform(Selector(("_setBackgroundColor:")), with: colour)
+            web.perform(Selector(("_setBackgroundColor:")), with: blank ?? colour)
         }
         web.underPageBackgroundColor = colour
     }
@@ -801,7 +825,7 @@ private struct SidebarSurfaceLayout: ViewModifier {
                 ZStack {
                     // Reduce Transparency is the blur view's own job, as it always was.
                     if floating && !store.isPrivate && BrowserThemes.shared.glass {
-                        WindowGlass()
+                        SpaceGlass(gesture: store.spaceGesture)
                     }
                     NativeThemeWashCopy(gesture: store.spaceGesture)
                 }
@@ -923,13 +947,14 @@ private struct SpaceGroundContent: View {
 
     var body: some View {
         let here = gesture.outgoing?.space ?? (store.isLittle ? store.chromeSpace : store.swipeSpace)
-        let systemDark = here?.appearance == nil ? scheme == .dark
+        // Mid-landing the window already has the arriving Space's appearance, not the system's.
+        let systemDark = here?.appearance == nil && !gesture.swiping ? scheme == .dark
             : NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let mine = surface(of: here, systemDark: systemDark)
         let pull = pulled(from: mine, systemDark: systemDark)
         let wash = mine.mixed(towards: pull.surface, fraction: pull.fraction)
         ZStack {
-            if glass { WindowGlass() }
+            if glass { SpaceGlass(gesture: gesture) }
             if store.isPrivate { Color(hex: Profile.incognito.colorHex) }
             NativeThemeWash(wash: wash, reduced: reduceMotion, gesture: gesture,
                             origin: mine, destination: pull.surface, fallback: store.profile,
@@ -5589,7 +5614,6 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
     var hoverLeadingInset: CGFloat = 0
     var hoverHighlight = true
     var trailingInset: CGFloat = Look.rowTrailingInset
-    var hoverChanged: (Bool) -> Void = { _ in }
     let action: () -> Void
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let label: () -> Label
@@ -5604,13 +5628,13 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
                  keyboardEnabled: Bool = true, labelSpacing: CGFloat = Look.rowSpacing,
                  hoverLeadingInset: CGFloat = 0, hoverHighlight: Bool = true,
                  trailingInset: CGFloat = Look.rowTrailingInset,
-                 hoverChanged: @escaping (Bool) -> Void = { _ in }, action: @escaping () -> Void,
+                 action: @escaping () -> Void,
                  @ViewBuilder leading: @escaping () -> Leading, @ViewBuilder label: @escaping () -> Label,
                  @ViewBuilder trailing: @escaping () -> Trailing) {
         self.selected = selected; self.ticked = ticked; self.held = held; self.dimmed = dimmed
         self.keyboardEnabled = keyboardEnabled; self.labelSpacing = labelSpacing
         self.hoverLeadingInset = hoverLeadingInset; self.hoverHighlight = hoverHighlight
-        self.trailingInset = trailingInset; self.hoverChanged = hoverChanged; self.action = action
+        self.trailingInset = trailingInset; self.action = action
         self.leading = leading; self.label = label; self.trailing = trailing
     }
 
@@ -5619,7 +5643,7 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
             surface
                 .modifier(Feel02PressFeedback(enabled: keyboardEnabled && !held, cornerRadius: highlightRadius,
                                               hoverChanged: { next in
-                    if hovering != next { hovering = next; hoverChanged(next) }
+                    if hovering != next { hovering = next }
                 }))
                 .contentShape(.rect)
                 .onGeometryChange(for: CGRect?.self) { [tracksFrame = hovering] in
@@ -6408,7 +6432,6 @@ struct SidebarTabPresentation: View {
                    hoverLeadingInset: returning ? Look.rowInset + Look.rowIcon + Look.returnMarkerWidth : 0,
                    hoverHighlight: !returning || !returnHovering,
                    trailingInset: Look.tabRowTrailingInset,
-                   hoverChanged: { [store, tab] in Predictive.rowHovered(tab, in: store, $0) },
                    action: action) {
             // Match the projected child indent without moving the row highlight.
             if hasBranchDisclosure { Color.clear.frame(width: Look.folderIndent) }

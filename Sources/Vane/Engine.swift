@@ -32,7 +32,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
 @MainActor package final class LinkContextWebView: WKWebView, NSMenuItemValidation {
     /// Public WebKit commands can publish `url` synchronously, before policy callbacks.
     /// Keep every caller (including history menus and site controls) behind the same guard.
-    weak var navigationOwner: Tab?
+    package weak var navigationOwner: Tab?
 
     /// WebKit makes its view first responder whenever page script focuses an element, so
     /// a page could pull the keyboard out of Find or the command bar and wait there for a
@@ -5526,11 +5526,16 @@ package struct Stash {
 
     /// A space can pin its window to light or dark; nil inherits the browser
     /// appearance, which follows the system by default.
-    package func applySpaceAppearance() {
-        switch isPrivate ? "dark" : chromeSpace?.appearance {
-        case "light": window?.appearance = NSAppearance(named: .aqua)
-        case "dark":  window?.appearance = NSAppearance(named: .darkAqua)
-        default:      window?.appearance = nil
+    /// `arriving` is a Space the window is about to show.
+    package func applySpaceAppearance(of arriving: Space? = nil) {
+        window?.appearance = pinnedAppearance(of: arriving ?? chromeSpace)
+    }
+
+    func pinnedAppearance(of space: Space?) -> NSAppearance? {
+        switch isPrivate ? "dark" : space?.appearance {
+        case "light": NSAppearance(named: .aqua)
+        case "dark":  NSAppearance(named: .darkAqua)
+        default:      nil
         }
     }
 

@@ -109,63 +109,119 @@ import vane
         return "if (\(list).includes(location.host)) " + safariFlag
     }
 
+    /// JS function, run before an extension's code in every page, frame and content script.
+    ///
+    /// WebKit never lets go of an extension event's listeners when their page goes away, and
+    /// a listener holds its whole page: every page a tab ever showed, and every popup ever
+    /// opened, stays in memory. Claude's indicator, on every site, grew one GitHub tab past
+    /// 4 GB. Chrome drops them with the page; so does this, and puts them back if the page
+    /// returns from the back-forward cache.
+    ///
+    /// Patched on the events' prototypes (WebKit has a class each for windows, webNavigation
+    /// and webRequest), as WebKit can drop and remake an event's wrapper. An event not found
+    /// under `chrome` is a port's: those go with their port, so they pass straight through.
+    /// Trusted events only: a page could otherwise cut an extension off with a fake pagehide.
+    /// Its source also travels inside `executeScript` functions, so it uses nothing outside itself.
+    // ponytail: a call the worker never answers (`sendMessage`) still holds its page until the
+    // worker's garbage collector drops the reply; only WebKit can let go of it sooner.
+    nonisolated static let releaseWithPage = #"""
+        function () {
+          const key = Symbol.for('vane.releaseWithPage'), apis = [...new Set([globalThis.chrome, globalThis.browser])]
+            .filter(api => api?.runtime?.getManifest); // Never a page's own `chrome`.
+          if (typeof ServiceWorkerGlobalScope === 'function' || typeof globalThis.addEventListener !== 'function'
+              || !apis.length || globalThis[key]) return;
+          Object.defineProperty(globalThis, key, {value: true});
+          const live = new Map();
+          let shown = true, added = [];
+          const each = body => { try { body(); } catch (error) { console.error(error); } };
+          const holds = (owner, event, depth) => {
+            for (const name in owner) {
+              if (name === 'lastError') continue;
+              let value;
+              try { value = owner[name]; } catch { continue; }
+              if (value === event) return true;
+              if (depth && value && typeof value === 'object' && !/^on[A-Z]/.test(name) && holds(value, event, depth - 1)) return true;
+            }
+            return false;
+          };
+          const track = (event, entry, listener, rest) => {
+            live.set(event, entry);
+            if (!entry.listeners.has(listener)) entry.listeners.set(listener, rest);
+          };
+          // Whether an event is a port's takes a search of the whole API, some milliseconds.
+          // It waits until the caller is done: WebKit drops a port's message or disconnect
+          // that comes before its listener, and `connect` has already set both going.
+          const sort = () => {
+            const waiting = added;
+            added = [];
+            const known = new Map();
+            for (const [event, entry, listener, rest] of waiting) {
+              if (!known.has(event)) known.set(event, live.has(event) || apis.some(api => holds(api, event, 2)));
+              if (known.get(event)) track(event, live.get(event) ?? entry, listener, rest);
+            }
+          };
+          const patch = event => {
+            const proto = event && Object.getPrototypeOf(event);
+            if (!proto || Object.hasOwn(proto, key) || !Object.isExtensible(proto)
+                || typeof proto.addListener !== 'function' || typeof proto.removeListener !== 'function') return;
+            const add = proto.addListener, remove = proto.removeListener;
+            Object.defineProperty(proto, key, {value: true});
+            Object.defineProperty(proto, 'addListener', {configurable: true, writable: true, value: function (listener, ...rest) {
+              if (typeof listener !== 'function') return add.call(this, listener, ...rest);
+              const entry = live.get(this) ?? {add, remove, listeners: new Map()};
+              if (!shown && (live.has(this) || apis.some(api => holds(api, this, 2)))) return track(this, entry, listener, rest);
+              const result = add.call(this, listener, ...rest);
+              if (live.has(this)) track(this, entry, listener, rest);
+              else if (shown && added.push([this, entry, listener, rest]) === 1) Promise.resolve().then(sort);
+              return result;
+            }});
+            Object.defineProperty(proto, 'removeListener', {configurable: true, writable: true, value: function (listener, ...rest) {
+              added = added.filter(([event,, waiting]) => event !== this || waiting !== listener);
+              live.get(this)?.listeners.delete(listener);
+              return remove.call(this, listener, ...rest);
+            }});
+          };
+          for (const api of apis)
+            for (const event of [() => api.runtime?.onMessage, () => api.windows?.onCreated,
+                                 () => api.webNavigation?.onCommitted, () => api.webRequest?.onCompleted]) each(() => patch(event()));
+          globalThis.addEventListener('pagehide', event => {
+            if (!event.isTrusted) return;
+            sort();
+            shown = false;
+            for (const [owner, {remove, listeners}] of live)
+              for (const listener of listeners.keys()) each(() => remove.call(owner, listener));
+          });
+          globalThis.addEventListener('pageshow', event => {
+            if (!event.isTrusted || shown) return;
+            shown = true;
+            for (const [owner, {add, listeners}] of live)
+              for (const [listener, rest] of listeners) each(() => add.call(owner, listener, ...rest));
+          });
+        }
+        """#
+
+    /// `releaseWithPage` as an extension resource, for the scripts an extension declares or
+    /// adds at runtime. Never rename or drop it: WebKit saves runtime registrations with
+    /// it, and one missing file makes it discard every script the extension registered.
+    // ponytail: going back to a Vane without this file loses those registrations until
+    // Vane is updated again, and ones saved before it leak until the extension makes them
+    // again. The content world route (`ExtensionUserScripts.needsRelease`) has neither problem,
+    // but costs about 0.2 ms and a few hundred KB per frame for each extension.
+    nonisolated static let releasePath = "__vane_release_with_page.js"
+    nonisolated static let releaseFile = ";(\(releaseWithPage))();\n'\(releasePath)';\n"
+
     /// What a content script sees of the above: `chrome.runtime`'s constants, which
     /// Chrome exposes there too and scripts read at their top level. Run ahead of the
     /// extension's own content scripts by `ExtensionWorkerIdentity.prepare`.
     // ponytail: manifest content scripts of MV3 worker extensions only. Scripts registered
-    // through `scripting.registerContentScripts` or `executeScript` go without; wrap those
-    // calls if an extension needs the constants there.
+    // through `scripting.registerContentScripts` or `executeScript` get `releaseWithPage` only;
+    // send this there too if an extension needs the constants.
     nonisolated static let contentScript = #"""
         ;(() => {
+          (\#(releaseWithPage))();
           \#(disposeSymbols)
           \#(ExtensionIdentityAPI.withLastError)
           \#(managedStorage)
-          // WebKit never lets go of a content script's runtime or storage event listeners when
-          // its page goes away, and a listener holds its script world: every page the tab
-          // ever showed stays in memory. Claude's indicator, on every site, grew one GitHub tab
-          // past 4 GB. Chrome drops them with the page; so does this, and puts them back if the
-          // page returns from the back-forward cache. Patched on the events' shared prototype,
-          // as WebKit can drop and remake an event's wrapper; a port's events pass straight
-          // through, as the port goes with its page.
-          const releaseWithPage = event => {
-            const proto = event && Object.getPrototypeOf(event), key = Symbol.for('vane.releaseWithPage');
-            if (!proto || Object.hasOwn(proto, key) || !Object.isExtensible(proto)
-                || typeof proto.addListener !== 'function' || typeof proto.removeListener !== 'function') return;
-            const add = proto.addListener, remove = proto.removeListener;
-            const released = owner => [globalThis.chrome, globalThis.browser].some(api => [
-              api?.runtime?.onMessage, api?.runtime?.onConnect, api?.storage?.onChanged,
-              api?.storage?.local?.onChanged, api?.storage?.sync?.onChanged, api?.storage?.session?.onChanged
-            ].includes(owner));
-            const live = new Map();
-            let shown = true;
-            const each = body => { try { body(); } catch (error) { console.error(error); } };
-            Object.defineProperty(proto, key, {value: true});
-            Object.defineProperty(proto, 'addListener', {configurable: true, writable: true, value: function (listener, ...rest) {
-              if (typeof listener !== 'function' || !released(this)) return add.call(this, listener, ...rest);
-              const result = shown ? add.call(this, listener, ...rest) : undefined;
-              let listeners = live.get(this);
-              if (!listeners) live.set(this, listeners = new Map());
-              if (!listeners.has(listener)) listeners.set(listener, rest);
-              return result;
-            }});
-            Object.defineProperty(proto, 'removeListener', {configurable: true, writable: true, value: function (listener, ...rest) {
-              live.get(this)?.delete(listener);
-              return remove.call(this, listener, ...rest);
-            }});
-            // Trusted only: a page could otherwise cut an extension off with a fake pagehide.
-            globalThis.addEventListener('pagehide', event => {
-              if (!event.isTrusted) return;
-              shown = false;
-              for (const [owner, listeners] of live)
-                for (const listener of listeners.keys()) each(() => remove.call(owner, listener));
-            });
-            globalThis.addEventListener('pageshow', event => {
-              if (!event.isTrusted || !event.persisted || shown) return;
-              shown = true;
-              for (const [owner, listeners] of live)
-                for (const [listener, rest] of listeners) each(() => add.call(owner, listener, ...rest));
-            });
-          };
           for (const api of new Set([globalThis.chrome, globalThis.browser])) {
             try {
               const runtime = api?.runtime;
@@ -177,13 +233,15 @@ import vane
               for (const [key, value] of Object.entries(\#(runtimeConstants)))
                 if (runtime[key] === undefined) Object.defineProperty(runtime, key, {configurable: true, value: Object.freeze(value)});
             } catch (error) { console.error(error); }
-            try { releaseWithPage(api?.runtime?.onMessage); } catch (error) { console.error(error); }
           }
         })();
         """#
 
     nonisolated static let script = #"""
         ;(() => {
+          // First: the stand-ins below bind the native `addListener`s.
+          const releaseWithPage = \#(releaseWithPage);
+          releaseWithPage();
           \#(ExtensionIdentityAPI.withLastError)
           \#(hideFrameRelay)
           \#(managedStorage)
@@ -728,17 +786,45 @@ import vane
                   if (Array.isArray(adjusted[key])) adjusted[key] = contentPaths(adjusted[key]);
                 return adjusted;
               };
-              if (!safari) for (const key of ['registerContentScripts', 'updateContentScripts']) {
+              // Scripts added at runtime let go of their pages too (`releaseWithPage`). Only an
+              // extension `ExtensionWorkerIdentity.prepare` rebuilt has the resource.
+              const release = '\#(releasePath)';
+              const releases = options => options && typeof options === 'object' && options.world !== 'MAIN'
+                && /__vane_worker_entry_/.test(manifest.background?.service_worker);
+              const releasing = (options, key) => releases(options) && Array.isArray(options[key]) && options[key].length
+                && !options[key].includes(release) ? {...options, [key]: [release, ...options[key]]} : options;
+              const releasingFunction = options => {
+                const key = releases(options) && ['func', 'function'].find(key => typeof options[key] === 'function');
+                if (!key) return options;
+                // WebKit sends the function as its text, which `toString` gives.
+                const source = 'function (...args) { (' + releaseWithPage + ')(); return (' + options[key] + ').apply(this, args); }';
+                return {...options, [key]: Object.defineProperty(() => {}, 'toString', {value: () => source})};
+              };
+              for (const key of ['registerContentScripts', 'updateContentScripts']) {
                 if (typeof api.scripting?.[key] !== 'function') continue;
                 const call = api.scripting[key].bind(api.scripting);
                 Object.defineProperty(api.scripting, key, {configurable: true, value: (scripts, ...rest) =>
-                  call(Array.isArray(scripts) ? scripts.map(script => contentFiles(script, ['js', 'css'])) : scripts, ...rest)});
+                  call(Array.isArray(scripts) ? scripts.map(script => releasing(safari ? script : contentFiles(script, ['js', 'css']), 'js')) : scripts, ...rest)});
               }
-              if (!safari) for (const key of ['executeScript', 'insertCSS', 'removeCSS']) {
-                if (typeof api.scripting?.[key] !== 'function') continue;
+              if (typeof api.scripting?.getRegisteredContentScripts === 'function') {
+                const registered = api.scripting.getRegisteredContentScripts.bind(api.scripting);
+                Object.defineProperty(api.scripting, 'getRegisteredContentScripts', {configurable: true, value: (...args) => {
+                  const callback = typeof args.at(-1) === 'function' ? args.pop() : null;
+                  return answer(registered(...args).then(scripts => scripts.map(script =>
+                    Array.isArray(script.js) ? {...script, js: script.js.filter(path => path !== release)} : script)), callback);
+                }});
+              }
+              for (const key of ['executeScript', 'insertCSS', 'removeCSS']) {
+                if (typeof api.scripting?.[key] !== 'function' || safari && key !== 'executeScript') continue;
                 const call = api.scripting[key].bind(api.scripting);
-                Object.defineProperty(api.scripting, key, {configurable: true, value: (options, ...rest) =>
-                  call(contentFiles(options, ['files']), ...rest)});
+                Object.defineProperty(api.scripting, key, {configurable: true, value: (options, ...rest) => {
+                  const adjusted = safari ? options : contentFiles(options, ['files']);
+                  if (key !== 'executeScript') return call(adjusted, ...rest);
+                  const files = releasing(adjusted, 'files');
+                  if (files === adjusted) return call(releasingFunction(adjusted), ...rest);
+                  // WebKit answers for every file; Vane's own ends in its name.
+                  return answer(call(files).then(results => results.filter(item => item?.result !== release)), rest[0]);
+                }});
               }
               // Only the types WebKit accepts in a listener filter: it refuses webtransport and webbundle.
               define(api.webRequest, 'ResourceType', Object.freeze({MAIN_FRAME: 'main_frame', SUB_FRAME: 'sub_frame', STYLESHEET: 'stylesheet', SCRIPT: 'script', IMAGE: 'image', FONT: 'font', OBJECT: 'object', XMLHTTPREQUEST: 'xmlhttprequest', PING: 'ping', CSP_REPORT: 'csp_report', MEDIA: 'media', WEBSOCKET: 'websocket', OTHER: 'other'}));
@@ -1079,6 +1165,7 @@ import vane
     nonisolated static let frameScript = #"""
         ;(() => {
           if (!/-extension:$/.test(location.protocol)) return;
+          (\#(releaseWithPage))();
           \#(hideFrameRelay)
           const keep = [];
           // WebKit weakly caches nested API wrappers; keep these and their replacements.

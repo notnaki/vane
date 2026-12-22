@@ -358,8 +358,8 @@ struct DeviceChooserList<ID: Hashable>: View {
                             Text(row.label).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 8).padding(.vertical, 6)
-                                .background(.primary.opacity(picked == row.id ? 0.21 : 0.04), in: .rect(cornerRadius: 6))
-                                .contentShape(.rect(cornerRadius: 6))
+                                .background(.primary.opacity(picked == row.id ? 0.21 : 0.04), in: .rect(cornerRadius: 8))
+                                .contentShape(.rect(cornerRadius: 8))
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(picked == row.id ? .isSelected : [])
