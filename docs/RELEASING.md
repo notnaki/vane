@@ -201,6 +201,15 @@ its prepared tag. If publication fails after the tag push, rerun that workflow
 run to retry its reserved version. An existing release's assets are replaced on
 retry. A new manual dispatch is a new run and can allocate another version.
 
+### Homebrew
+
+The [notnaki/homebrew-tap](https://github.com/notnaki/homebrew-tap) cask follows Stable
+releases by itself: its `bump.yml` checks `releases/latest` every six hours and updates the
+version and `Vane.zip` checksum. To update it at once, run
+`gh workflow run bump.yml -R notnaki/homebrew-tap`. Nightlies are not in the tap.
+GitHub turns the schedule off after 60 days without a commit to the tap; if so, first run
+`gh workflow enable bump.yml -R notnaki/homebrew-tap`.
+
 ### Local signing
 
 Local Developer ID builds can use:
