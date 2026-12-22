@@ -315,6 +315,8 @@ html:not(.js) .rise-pin { position: relative; height: auto; min-height: 80vh; pa
 .source-command { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 14px 0 4px; }
 .source-command p { flex-basis: 100%; font-size: 14px; color: var(--muted); }
 .source-command code { padding: 12px 14px; border-radius: 12px; white-space: normal; overflow-wrap: anywhere; }
+.page-head .source-command { justify-content: center; margin-top: 24px; }
+.page-head .copy-status { margin: 0; }
 
 /* Guide and privacy */
 .doc { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: clamp(32px, 6vw, 96px); align-items: start; padding-block: clamp(24px, 4vw, 56px) clamp(56px, 8vw, 112px); }
