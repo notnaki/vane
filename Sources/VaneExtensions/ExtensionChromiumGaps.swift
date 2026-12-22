@@ -1045,7 +1045,7 @@ import vane
                   const regex = rule?.condition?.regexFilter;
                   if (typeof regex !== 'string' || !regex.includes('|') || !splittable(rule.id)) return [rule];
                   // Chrome's RE2 reads `[]a]` and `[[:alpha:]]` as one class; JavaScript does not.
-                  if (/\[\^?\]|\[:/.test(regex)) return [rule];
+                  if (/\[\^?\]|\[:\^?[a-z]+:\]/.test(regex)) return [rule];
                   // Parts that both match would append twice, and dropping a branch renumbers captures.
                   const {requestHeaders, responseHeaders, redirect} = rule.action ?? {};
                   if (redirect?.regexSubstitution !== undefined ||
