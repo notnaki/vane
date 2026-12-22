@@ -4629,18 +4629,28 @@ struct SidebarScrollCutoffs: Equatable {
 /// scroller in a hosted sidebar. This marker owns no input or accessibility node.
 @MainActor struct SidebarSectionsViewport: NSViewRepresentable {
     var tracesLiveInput = false
+    var viewport: SidebarViewportHeight?
     final class Marker: NSView {
         var tracesLiveInput = false { didSet { refreshTrace() } }
+        weak var viewport: SidebarViewportHeight? { didSet { attachViewport() } }
         private var scrollTrace: SidebarScrollTrace?
         private weak var tracedClip: NSClipView?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            attachViewport()
             refreshTrace()
         }
         override func viewDidMoveToSuperview() {
             super.viewDidMoveToSuperview()
+            attachViewport()
             refreshTrace()
+        }
+        /// The layers' scroll clamp must know the height this viewport holds, and the reverse.
+        private func attachViewport() {
+            guard let viewport, let scroll = enclosingScrollView, viewport.scroll !== scroll else { return }
+            viewport.scroll = scroll
+            NativeSidebarFlipFollowers.attach(viewport, to: scroll)
         }
         func refreshTrace() {
             guard SidebarScrollTrace.enabled else { return }
@@ -4666,6 +4676,7 @@ struct SidebarScrollCutoffs: Equatable {
     func makeNSView(context: Context) -> Marker { Marker(frame: .zero) }
     func updateNSView(_ view: Marker, context: Context) {
         view.tracesLiveInput = tracesLiveInput
+        if view.viewport !== viewport { view.viewport = viewport }
         if SidebarScrollTrace.enabled {
             DispatchQueue.main.async { [weak view] in view?.refreshTrace() }
         }
@@ -4693,7 +4704,7 @@ struct SidebarScrollCutoffs: Equatable {
 /// Short content still fills the scroll viewport. Only this frame observes the
 /// viewport's height: as state of the layout it rebuilt the header and every
 /// section on each frame of a vertical window resize.
-final class SidebarViewportHeight: ObservableObject {
+@MainActor final class SidebarViewportHeight: ObservableObject {
     @Published var height: CGFloat = 0
     /// While the pointer is over the sidebar, content keeps the tallest height it has had.
     /// Scrolled to the bottom, a closed tab would otherwise shrink it, the offset would
@@ -4703,6 +4714,7 @@ final class SidebarViewportHeight: ObservableObject {
     @Published var held: CGFloat = 0
     var natural: CGFloat = 0
     var hovering = false
+    weak var scroll: NSScrollView?
 
     func measure(_ height: CGFloat) {
         natural = height
@@ -4712,6 +4724,8 @@ final class SidebarViewportHeight: ObservableObject {
     func hover(_ inside: Bool) {
         hovering = inside
         let next = inside ? natural : 0
+        // Letting the slack go clamps the offset at once; the list slides there instead.
+        if !inside, held > natural, let scroll { NativeSidebarFlipFollowers.release(scroll, to: natural) }
         if held != next { held = next }
     }
 }
@@ -4772,7 +4786,7 @@ package struct SpaceSectionsLayout<Header: View, Rows: View>: View {
                     .background {
                         if allowsWindowDrag { WindowDragArea() }
                     }
-                    .background(SidebarSectionsViewport(tracesLiveInput: tracesLiveInput))
+                    .background(SidebarSectionsViewport(tracesLiveInput: tracesLiveInput, viewport: viewport))
             }
             .scrollIndicators(.never)
             // A list change lands at once; the native sections play its motion on layers.
