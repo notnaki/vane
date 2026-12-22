@@ -1924,7 +1924,7 @@ private struct NavGlyphs: View {
                 Image(systemName: "arrow.left")
                     .modifier(NavigationTarget())
             }
-                .vaneTooltip("Back", hint: "Hold for recent pages", shortcut: "⌘[")
+                .vaneTooltip("Back", hint: "Hold for recent pages", shortcut: Keybindings.binding(for: .back).display)
                 .disabled(!back)
                 .accessibilityLabel("Back")
                 // Arc: hold it, or right-click it, for the pages behind this one.
@@ -1935,7 +1935,7 @@ private struct NavGlyphs: View {
                 Image(systemName: "arrow.right")
                     .modifier(NavigationTarget())
             }
-                .vaneTooltip("Forward", hint: "Hold for recent pages", shortcut: "⌘]")
+                .vaneTooltip("Forward", hint: "Hold for recent pages", shortcut: Keybindings.binding(for: .forward).display)
                 .disabled(!forward)
                 .accessibilityLabel("Forward")
                 .holdMenu(forwardMenu, enabled: forward, named: "Show History") {
@@ -1967,7 +1967,7 @@ private struct NavGlyphs: View {
                         .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: loading)
                         .modifier(NavigationTarget())
                 }
-                .vaneTooltip(loading ? "Stop Loading" : "Reload Page", shortcut: loading ? nil : "⌘R")
+                .vaneTooltip(loading ? "Stop Loading" : "Reload Page", shortcut: loading ? nil : Keybindings.binding(for: .reload).display)
                 .disabled(tab == nil)
                 .accessibilityLabel(loading ? "Stop Loading" : "Reload Page")
                 .transition(.opacity)
@@ -2580,7 +2580,7 @@ private struct PillBody: View {
                 Button(action: close) {
                     Image(systemName: "xmark").frame(width: Look.control, height: Look.control).contentShape(.rect)
                 }
-                .vaneTooltip("Close Tab", shortcut: "⌘W")
+                .vaneTooltip("Close Tab", shortcut: Keybindings.binding(for: .closeTab).display)
                 .accessibilityLabel("Close Tab")
             }
         }
@@ -2630,7 +2630,7 @@ private struct PillBody: View {
                     Button(action: close) {
                         Image(systemName: "xmark").frame(width: Look.control, height: Look.control).contentShape(.rect)
                     }
-                    .vaneTooltip("Close Tab", shortcut: "⌘W")
+                    .vaneTooltip("Close Tab", shortcut: Keybindings.binding(for: .closeTab).display)
                     .accessibilityLabel("Close Tab")
                 }
             }
@@ -3806,7 +3806,7 @@ struct DropLine: View {
     @ObservedObject private var dragging = Dragging.shared
 
     var body: some View {
-        Rectangle().fill(Color.white)
+        Rectangle().fill(Look.marker)
             .frame(width: axis == .horizontal ? Look.dropLine : nil,
                    height: axis == .vertical ? Look.dropLine : nil)
             // Vertical rows contribute their geometry to one persistent sidebar marker.
@@ -4023,7 +4023,7 @@ private struct PanePill: View {
             if closable {
                 SplitCloseButton(size: Look.rowHeight - Look.paneInset * 4) { store.close(tab.id) }
                     .padding(.leading, -Look.paneInset)
-                    .vaneTooltip("Close Pane", shortcut: "⌘W")
+                    .vaneTooltip("Close Pane", shortcut: Keybindings.binding(for: .closeTab).display)
                 .accessibilityLabel("Close pane " + TidyTitles.title(for: tab))
                 .transition(.opacity)
             }
@@ -5322,7 +5322,7 @@ private struct FolderRow: View {
         let failed = folder.live != nil
             && LiveFoldersState.shared(for: store.profileID).failing.contains(folder.id)
         return (folder.live == nil ? "Folder, " : "Live folder, ")
-            + "\(store[keyPath: shape].tabs(in: folder.id).count) tabs, "
+            + "\(counted(store[keyPath: shape].tabs(in: folder.id).count, "tab")), "
             + (locked ? "locked" : (folder.collapsed ? "collapsed" : "expanded"))
             + (showsArrivals ? ", new pull requests shown below" : "")
             + (failed ? ", last refresh failed" : "")
@@ -7382,7 +7382,7 @@ private struct TabRowTrailing: View {
             .onHover { closeHovering = $0 }
             .onDisappear { closeHovering = false }
             .nativeSidebarKeyboardControl()
-            .vaneTooltip(pane ? "Close Pane" : glyph.verb, shortcut: "⌘W")
+            .vaneTooltip(pane ? "Close Pane" : glyph.verb, shortcut: Keybindings.binding(for: .closeTab).display)
             .accessibilityLabel((pane ? "Close pane " : glyph.spoken)
                                 + TidyTitles.title(for: closing))
             // A pinned row's glyph changes under the pointer the moment its page is

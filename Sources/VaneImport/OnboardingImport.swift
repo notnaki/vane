@@ -55,7 +55,7 @@ import vane
         }
         func countLabel(_ section: Section) -> String {
             switch section {
-            case .workspace: "\(spaces) Spaces · \(tabs) tabs"
+            case .workspace: "\(counted(spaces, "Space")) · \(counted(tabs, "tab"))"
             case .bookmarks: bookmarks.formatted()
             case .history: history.formatted()
             case .passwords: passwords.formatted()
@@ -140,14 +140,14 @@ import vane
             case .spaces:
                 guard case .arc(let scan) = payload else { return [] }
                 return scan.sidebar.spaces.map {
-                    ReviewItem(title: $0.title, detail: "\(ArcSidebar.flatten($0.pinned).count + ArcSidebar.flatten($0.today).count) tabs · \($0.profileDirectory)")
+                    ReviewItem(title: $0.title, detail: "\(counted(ArcSidebar.flatten($0.pinned).count + ArcSidebar.flatten($0.today).count, "tab")) · \($0.profileDirectory)")
                 }
             case .tabs:
                 guard case .arc(let scan) = payload else { return [] }
                 let panes = scan.sidebar.spaces.flatMap { ArcSidebar.flatten($0.pinned) + ArcSidebar.flatten($0.today) }
                 return panes.map { ReviewItem(title: $0.customName ?? $0.title, detail: $0.url.absoluteString) }
                     + scan.sidebar.favourites.sorted { $0.key < $1.key }.flatMap { $0.value }.map {
-                        ReviewItem(title: $0.host() ?? "Favorite", detail: $0.absoluteString)
+                        ReviewItem(title: $0.host() ?? "Favourite", detail: $0.absoluteString)
                     }
             case .bookmarks:
                 return libraries.flatMap(\.bookmarks).map { ReviewItem(title: $0.title, detail: $0.url.absoluteString) }

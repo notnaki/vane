@@ -439,13 +439,15 @@ private struct KeyboardAction: ViewModifier {
 /// not ring the row behind it. Mounted only while focused, so other rows never read activation.
 private struct KeyboardFocusOutline: View {
     let radius: CGFloat
-    @Environment(\.controlActiveState) private var activeState
+    /// Read from the window itself: the browser window's hosts ignore activation.
+    @State private var isKey = false
 
     var body: some View {
         RoundedRectangle(cornerRadius: radius)
             .strokeBorder(Color.accentColor, lineWidth: 2)
-            .opacity(activeState == .key ? 1 : 0)
+            .opacity(isKey ? 1 : 0)
             .padding(1)
+            .background { KeyWindowReader(isKey: $isKey) }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

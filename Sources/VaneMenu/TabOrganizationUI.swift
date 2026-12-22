@@ -35,7 +35,7 @@ struct TabOrganizationSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Organize Tabs").font(.title2.weight(.semibold))
-                    Text("\(store.profile.name) · \(model.spaces.count) Spaces")
+                    Text("\(store.profile.name) · \(counted(model.spaces.count, "Space"))")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -53,7 +53,7 @@ struct TabOrganizationSheet: View {
                 Toggle("Duplicates only", isOn: Binding(get: { duplicatesOnly }, set: { value in
                     Motion.list { duplicatesOnly = value; model.selection = [] }
                 })).toggleStyle(.checkbox)
-                Text("\(model.duplicateGroups.count) duplicate groups").font(.callout).foregroundStyle(.secondary)
+                Text("\(counted(model.duplicateGroups.count, "duplicate group"))").font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 if duplicatesOnly {
                     Button("Select Extras") {
@@ -139,6 +139,6 @@ struct TabOrganizationSheet: View {
     private func copyLinks() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(selected.map { $0.url.absoluteString }.joined(separator: "\n"), forType: .string)
-        model.message = "Copied \(selected.count) links."
+        model.message = "Copied \(counted(selected.count, "link"))."
     }
 }

@@ -78,6 +78,8 @@ import SwiftUI
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.title = WindowTitle.current(in: store)
+        // Any narrower and the bar has no room for both the address and "Open in".
+        window.contentMinSize = NSSize(width: 600, height: 380)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         // Same trick as `Windows.open`: an empty compact toolbar gets AppKit's own idea of
@@ -401,7 +403,7 @@ struct LittleArcView: View {
                     // Over the page it needs a ground of its own; above it, the window's shows.
                     .background { if autoHide { SpaceGround() } }
             } page: {
-                WebCard(store: store, gap: 0)
+                WebCard(store: store, gap: 0).modifier(OnePageToasts())
             }
             // Last, so ⌘L's bar composites over the bar as well as the page.
             if let mode = store.palette {
@@ -568,7 +570,8 @@ struct LittleArcAddressLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         let side = max(sizes[0].width, sizes[2].width) + Look.pillGlyphGap
-        let minimum = side * 2 + Look.control
+        // Enough of the host to read; "Open in ⟨Space⟩" truncates before this does.
+        let minimum = side * 2 + 80
         return CGSize(width: max(minimum, proposal.width ?? side * 2 + sizes[1].width),
                       height: sizes.map(\.height).max() ?? 0)
     }
@@ -614,6 +617,7 @@ private struct OpenInButton: View {
                         .padding(.horizontal, Look.captionGap)
                         .padding(.vertical, 2)
                         .background(.white.opacity(0.1), in: .rect(cornerRadius: 4))
+                        .fixedSize()
                         .accessibilityHidden(true)
                 }
                     .padding(.leading, Look.rowInset)

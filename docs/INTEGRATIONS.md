@@ -165,8 +165,12 @@ Site exceptions and the on/off switch apply to scriptlets too.
 
 ## Site permissions
 
-When a site asks for your camera, microphone, location or to show notifications, choose **Allow Once**,
-**Always Allow** or **Don't Allow**. Allow Once lasts until the page navigates or closes.
+When a site asks for your camera, microphone, location or to show notifications, choose **Allow**
+to let it from now on, or **Not Now**. Right-click **Allow** for **Allow Once**, which lasts until
+the page navigates or closes, and **Don't Allow**, which blocks it for good. After **Not Now** to
+location, a site that asks as its pages load stays quiet until Vane restarts; to let it sooner, set
+Location to Allow in **Site Controls** and reload. One that asks when you click can ask again on
+its next page.
 Saved answers belong to that site in that profile; private windows keep them in memory.
 Requests from embedded frames are refused.
 
@@ -272,7 +276,7 @@ With **Settings → Max → Link Previews** on, pausing over a link
 shows its title, screenshot and description. With Max on, a two-sentence summary follows.
 Battery Saver pauses link previews.
 
-With **Rename favorite and pinned tab titles** on, right-click a pinned tab and choose
+With **Rename favourite and pinned tab titles** on, right-click a pinned tab and choose
 **Regenerate Title** for a fresh name. It replaces a manual rename too; if it fails, the
 current name stays.
 

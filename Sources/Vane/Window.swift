@@ -1667,7 +1667,9 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
             .environmentObject(store)
             .environmentObject(ProfileManager.shared)
             .environment(\.spaceFooterPresentation, footerPresentation)
-            .font(Look.text))
+            .font(Look.text)
+            .drawnActive())
+        WindowActivation.ignore(in: content)
         // The outer native container supplies the frame; do not separately
         // measure minimum, ideal and maximum sizes on each resize.
         content.sizingOptions = []
@@ -1753,6 +1755,7 @@ private struct NativeSpacePreview: View {
             .environment(\.spaceChromeTheme, theme)
             .environment(\.colorScheme, preview.colorScheme)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .drawnActive()
     }
 }
 
@@ -1825,6 +1828,8 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
         // probes otherwise lay out the frozen rows again during window layout.
         outgoingHost.sizingOptions = []
         incomingHost.sizingOptions = []
+        WindowActivation.ignore(in: outgoingHost)
+        WindowActivation.ignore(in: incomingHost)
         self.outgoing = outgoingHost
         self.incoming = incomingHost
         self.direction = direction

@@ -71,9 +71,9 @@ struct SidebarDropLineOverlay: View {
                 && dragging.favouriteGhostWidth == nil
             // Arc's marker: a hollow ring where the row starts, and the line from it.
             HStack(spacing: 0) {
-                Circle().strokeBorder(Color.white, lineWidth: Look.dropLine)
+                Circle().strokeBorder(Look.marker, lineWidth: Look.dropLine)
                     .frame(width: Look.dropRing, height: Look.dropRing)
-                Rectangle().fill(Color.white).frame(height: Look.dropLine)
+                Rectangle().fill(Look.marker).frame(height: Look.dropLine)
             }
                 .frame(width: max(rect.width, Look.dropRing), height: Look.dropRing)
                 .position(x: rect.midX, y: rect.midY)

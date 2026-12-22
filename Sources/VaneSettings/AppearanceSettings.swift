@@ -104,7 +104,7 @@ struct AppearancePane: View {
                     }
                     SettingsRow("Show Frequently Visited", icon: "clock", tint: .blue) {
                         Toggle("Show Frequently Visited", isOn: $frequentlyVisited).labelsHidden()
-                            .help("Show Favorites and Frequently Visited before typing in the address editor, wherever it opens.")
+                            .help("Show Favourites and Frequently Visited before typing in the address editor, wherever it opens.")
                             .onChange(of: frequentlyVisited) { _, enabled in
                                 if !enabled { Task { await Store.discardFrequentSiteRankings() } }
                             }

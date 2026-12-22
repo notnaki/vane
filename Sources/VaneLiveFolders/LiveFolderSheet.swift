@@ -50,7 +50,7 @@ struct LiveFolderSheet: View {
             Text(editing == nil ? "New Live Folder" : "Edit Live Folder").font(Look.heading)
             Text("A folder that keeps itself filled with the GitHub pull requests or issues "
                  + "you care about. Rows appear and vanish as they open and close.")
-                .font(Look.footnote).foregroundStyle(Look.inkQuiet)
+                .font(Look.footnote).foregroundStyle(Look.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if login == nil { signIn } else { folder }

@@ -716,7 +716,7 @@ package struct TitleReveal: Equatable, Sendable {
     @Published var certificateTrusted = true
     /// Developer Mode — the bar above the page and the outline round it. Decided by
     /// `DeveloperMode.apply` from where the tab is; never set by hand.
-    @Published var developer = false
+    @Published package var developer = false
     /// Which section of the sidebar this tab is in. The strip is sorted by it.
     ///
     /// The `didSet` is the one place a row's `homeURL` is decided, and it is here rather

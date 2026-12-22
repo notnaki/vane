@@ -85,10 +85,19 @@ anchored below the requesting tab’s address-bar site-controls button (or Page 
 in the compact bar). If that control is hidden or absent, the popover uses the top of
 the requesting window. The bubble names the site (including nondefault ports) and requested device;
 insecure HTTP keeps its scheme, and accessibility help includes the full origin. Not Now
-and Escape deny this request without saving a decision. Allow grants once, until the
-tab navigates or closes. The Allow button’s context menu also offers Allow Once,
+and Escape deny this request without saving a decision. Allow saves the answer for the
+site in that profile (for the private tab in private browsing). The Allow button’s context
+menu also offers Allow Once, until the tab navigates or closes,
 Always Allow (Allow for This Private Tab in private browsing), and Don’t Allow, which
 saves Block. macOS device authorization remains separate.
+
+Search pages ask for location on every load, so a location question left unanswered (Not
+Now, Escape, or navigating past it) is not repeated for that origin and profile until Vane
+quits, unless a trusted click landed in the page in the five seconds before the request.
+WebKit keeps a denial for the document's lifetime, so a click cannot bring the question back
+in a page that already asked as it loaded; set Location to Allow in Site Controls and reload.
+Any answer, or a change or reset in Site Controls, ends that. Camera and microphone ask
+each time.
 
 A pending popover leaves browser navigation available. A busy window rejects a second
 permission prompt; other windows remain usable. While a popover is pending, Vane checks

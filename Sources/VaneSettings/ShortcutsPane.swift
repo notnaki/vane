@@ -149,7 +149,7 @@ import VaneSettingsKit
             VStack(alignment: .leading, spacing: Look.inset) {
                 Text("Custom Shortcuts")
                     .font(Look.Typography.featureHeading.font)
-                Text("Change shortcuts for your favorite actions, and choose whether Vane or a website takes priority.")
+                Text("Change shortcuts for your favourite actions, and choose whether Vane or a website takes priority.")
                     .font(Look.rowTitle)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
