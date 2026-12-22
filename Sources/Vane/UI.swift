@@ -1218,9 +1218,13 @@ struct WebCard: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: store.splitFullNotice)
             .animation(reduceMotion || batterySaver.isActive ? nil : .easeOut(duration: 0.2),
                        value: profileManager.saveFailures)
+            .modifier(BelowTabShareBar(tabs: store.onScreenTabs))
         }
         // An agent driving this window through `vane`: top centre, over the page it acts on.
-        .overlay(alignment: .top) { AgentControlPill(owner: ObjectIdentifier(store)).padding(.top, 10) }
+        .overlay(alignment: .top) {
+            AgentControlPill(owner: ObjectIdentifier(store)).padding(.top, 10)
+                .modifier(BelowTabShareBar(tabs: store.onScreenTabs))
+        }
         // Drag targets stay above the page controls without determining its size.
         .overlay { SplitDropWell() }
         // The status bar: the hovered link's url, bottom-left, inside the card's clip the

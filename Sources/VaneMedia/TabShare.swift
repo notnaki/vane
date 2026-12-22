@@ -778,6 +778,7 @@ import vane
         private var resizing: (size: (width: Int, height: Int), since: ContinuousClock.Instant)?
         private var drawn = false
         private lazy var capturer = TabShareCapture(onFrame: { [weak self] in self?.captured($0) },
+                                                    onGap: { [weak self] in self?.missed() },
                                                     onEnd: { [weak self] in self?.captureEnded(byUser: $0) })
         /// When to try the window server again after it refused or stopped, in host seconds,
         /// and how often it has in a row.
@@ -791,6 +792,8 @@ import vane
         private var corners = CACornerMask()
         /// Since when no captured frame has been the page as it is now. Snapshots fill in.
         private var starved: Double?
+        /// How often the capture may have missed a change (`missed`), and when last.
+        private var gaps = 0, missedAt = 0.0
         private var sentAt = 0.0, housekeeping = 0.0
         private var lastStamp: Int64 = -1
         /// What a snapshot takes, averaged: they are spaced to fill at most a quarter of the
@@ -1007,7 +1010,14 @@ import vane
                 size = want; resizing = nil
             } else if resizing.map({ $0.size != want }) ?? true { resizing = (want, .now) }
             drawn = true
-            SharePump.run(rate, for: self)
+            SharePump.run(capturer.still ? min(rate, SharePump.idle) : rate, for: self)
+            if capturer.stalled {
+                capturer.stop()
+                captureEnded(byUser: false)
+                #if DEBUG
+                stalls += 1
+                #endif
+            }
             #if DEBUG
             if Self.snapshotsOnlyForTesting { retryAt = now + 1; if capturer.stream != nil { capturer.stop() } }
             #endif
@@ -1051,7 +1061,9 @@ import vane
             #endif
             latest = frame; unsent = true
             corners = (page.superview as? WebHost)?.corners ?? []
-            starved = nil; refusals = 0
+            // One shown before the last gap says nothing of what came in it.
+            starved = frame.shown > missedAt ? nil : starved ?? now
+            refusals = 0
             flush(now)
         }
 
@@ -1066,6 +1078,14 @@ import vane
             encode(.captured(latest.buffer, corners, latest.target.rect.size), at: unsent ? latest.shown : now)
             unsent = false
             sentAt = now
+        }
+
+        /// The page may have changed with no frame to show for it, and be still from now on: unless
+        /// one comes, a snapshot taken after this does (`snapshot`'s `settled`).
+        private func missed() {
+            gaps += 1
+            missedAt = CACurrentMediaTime()
+            starved = starved ?? missedAt
         }
 
         /// The capture stopped. macOS's own "Stop Sharing" stops the share, as Chrome's does;
@@ -1092,6 +1112,7 @@ import vane
             // With the capture in place and nothing in its way, whatever changes from here on
             // comes from it: a still page needs this one picture, not one a frame.
             let settled = capturer.applied != nil && now >= retryAt && looks.allSatisfy { $0.at < now - 0.1 || $0.rect == capturer.applied?.target.rect }
+            let gaps = gaps
             let fit = min(Double(size.width) / (page.bounds.width * scale), Double(size.height) / (page.bounds.height * scale))
             let config = WKSnapshotConfiguration()
             config.snapshotWidth = NSNumber(value: Double(page.bounds.width) * min(1, fit))
@@ -1101,11 +1122,11 @@ import vane
                     self.snapping = false
                     let cost = CACurrentMediaTime() - now
                     self.snapCost = self.snapCost == 0 ? cost : self.snapCost * 0.8 + cost * 0.2
-                    // A captured frame has come since: this one is older.
-                    guard self.started, self.latest == nil || self.starved != nil, page === self.session.source?.existingWeb,
+                    // A captured frame has come since (and another gap, maybe): this one is older.
+                    guard self.started, self.latest == nil || self.starved.map({ $0 <= now }) == true, page === self.session.source?.existingWeb,
                           let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
                     self.latest = nil
-                    if settled { self.starved = nil }
+                    if settled, gaps == self.gaps { self.starved = nil }
                     self.sentAt = CACurrentMediaTime()
                     #if DEBUG
                     self.snapshots += 1
@@ -1184,10 +1205,13 @@ import vane
         var diagnostics: String { "audio queued \(audio.count), audio pull held \(audioPull != nil), last pull \(SuspendingClock.now - lastPull) ago, pushed \(pushed)" }
         private(set) var pushed = 0
         /// Frames from the window server sent on and refused, and snapshots sent.
-        private(set) var accepted = 0, refused = 0, snapshots = 0, held = 0, delivered = 0
+        private(set) var accepted = 0, refused = 0, snapshots = 0, held = 0, delivered = 0, stalls = 0
         var target: TabShareCapture.Target? { capturer.applied?.target }
-        var picture: String { "captured \(accepted), refused \(refused), snapshots \(snapshots), held \(held) encoding \(encoding) queued \(video.count) passed on \(delivered), over the page: \(SharedPageView.covering), window server's \(capturer.delivered), trouble \(capturer.trouble), at \(String(describing: target)), last look \(String(describing: looks.last))" }
+        var picture: String { "captured \(accepted), refused \(refused), snapshots \(snapshots), held \(held) encoding \(encoding) queued \(video.count) passed on \(delivered), over the page: \(SharedPageView.covering), window server's \(capturer.delivered), stalls \(stalls), trouble \(capturer.trouble), at \(String(describing: target)), last look \(String(describing: looks.last))" }
         func failCaptureForTesting(byUser: Bool) { capturer.stop(); captureEnded(byUser: byUser) }
+        func silenceCaptureForTesting() { capturer.silenceForTesting() }
+        /// Pictures sent, by way of either.
+        var pictures: Int { accepted + snapshots }
         private(set) var checks = 0
         #endif
 

@@ -25,43 +25,76 @@ extension TabShareScripts {
     const blobSlice = Blob.prototype.slice, blobBytes = Blob.prototype.arrayBuffer, blobSize = getter(Blob.prototype, 'size'), blobType = getter(Blob.prototype, 'type');
     const le16 = (b, i) => b[i] | (b[i + 1] << 8), le32 = (b, i) => (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16)) + b[i + 3] * 16777216;
     const fileItem = { offset: 0, from: -Infinity, to: Infinity };
-    // Files whose read failed once (no CORS, a CSP, a redirect to another origin): not asked for again by
-    // this document. The newest 1024.
-    const refused = new Set();
+    const AbortType = window.AbortController, abortProto = AbortType && AbortType.prototype;
+    const signalOf = getter(abortProto, 'signal'), abortReads = abortProto && abortProto.abort;
+    // The most of a file read whole, from a server without ranges. A bigger one is given up on.
+    const wholeLimit = 32 * 1048576;
+    // Files never read once (no CORS, a CSP, a redirect to another origin), or too big without
+    // ranges: not asked for again by this document. And files that were read, by how: 'ranges'
+    // or 'whole'. One of those that fails later is the network's doing. The newest 1024 of each.
+    const refused = new Set(), known = new Map();
+    function capped(list) { if (list.size > 1024) list.delete(list.keys().next().value); }
 
     // Blob URLs this frame made, for the Blob behind them: pages revoke the URL, and drop the
-    // Blob, as soon as the element has it. A media Blob is held for ten seconds, then only
-    // while an element plays it (`hold`); any other only weakly. The newest 4096.
-    const blobs = new Map(), heldBlob = new WeakMap(), mediaBlob = /^(audio|video)\/|^application\/octet-stream|^$/i;
+    // Blob, as soon as the element has it. A media Blob (by its type) is held for ten seconds,
+    // then only while an element has it for its source (`hold`); any other only weakly. The
+    // newest 4096.
+    const blobs = new Map(), heldBlob = new WeakMap(), mediaBlob = /^(audio|video)\//i;
+    let sweeping = false;
     function noteBlob(url, blob) {
       const now = apply(clock, performance, []);
       let type = '';
       try { type = String(apply(blobType, blob, [])); } catch (e) {}
       blobs.set(url, { strong: mediaBlob.test(type) ? blob : null, weak: new WR(blob), at: now });
       if (blobs.size > 4096) blobs.delete(blobs.keys().next().value);
-      for (const b of blobs.values()) { if (now - b.at < 10000) break; b.strong = null; }
+      if (!sweeping && mediaBlob.test(type)) { sweeping = true; later(sweep, 10000); }
+    }
+    // Lets go of the Blobs held for ten seconds, and comes back for the next one's.
+    function sweep() {
+      const now = apply(clock, performance, []);
+      sweeping = false;
+      for (const b of blobs.values()) {
+        if (!b.strong) continue;
+        const left = b.at + 10000 - now;
+        if (left > 0) { sweeping = true; later(sweep, left); return; }
+        b.strong = null;
+      }
     }
     function blobFor(el, url) {
       const held = heldBlob.get(el);
       if (held && held.url === url) return held.blob;
       const b = blobs.get(url), blob = b && (b.strong || b.weak.deref());
-      if (blob) heldBlob.set(el, { url, blob });
+      if (blob) heldBlob.set(el, { url, blob }); else heldBlob.delete(el);
       return blob || null;
     }
+    // At each change of an element's source: its Blob held, the last one's (and what was read of
+    // it) let go. With no source at all (`networkState` empty) `currentSrc` still names the last.
     function hold(el) {
-      const src = el.currentSrc || el.src;
+      let src = el.networkState ? el.currentSrc || el.src : el.src;
+      try { if (el.srcObject) src = ''; } catch (e) {}
+      const F = files.get(el);
+      if (F && F.src !== src) { retire(F); files.delete(el); }
       if (src && src.startsWith('blob:') && !mediaSourceURLs.has(src)) blobFor(el, src);
+      else heldBlob.delete(el);
     }
 
-    // Byte ranges of one file. A server that ignores Range sends the whole file: one under
-    // 32 MB is kept, a bigger one is read up to what is needed each time.
+    // Byte ranges of one file. A server without ranges sends the whole file: up to 32 MB is
+    // kept, a bigger one given up on. `down`: the last read failed on its way here, not in what
+    // it held. `blocked`: not to be read, now or later.
     function Reader(url, credentials, blob) {
-      this.url = url; this.credentials = credentials; this.blob = blob; this.whole = null; this.ranged = true;
-      this.size = blob ? apply(blobSize, blob, []) : -1;
+      this.url = url; this.credentials = credentials; this.blob = blob; this.whole = null;
+      this.size = blob ? apply(blobSize, blob, []) : -1; this.down = false; this.blocked = false; this.closed = false;
+      this.abort = AbortType && !blob ? new AbortType() : null;
     }
+    // The share is over, or the element plays something else: reads still running stop.
+    Reader.prototype.close = function () {
+      this.closed = true; this.whole = null;
+      try { if (this.abort) apply(abortReads, this.abort, []); } catch (e) {}
+    };
     Reader.prototype.request = function (range) {
       const init = { method: 'GET', mode: 'cors', credentials: this.credentials, cache: 'default', redirect: 'follow' };
       if (range) init.headers = { Range: range };
+      if (this.abort) init.signal = apply(signalOf, this.abort, []);
       return apply(nativeFetch, window, [this.url, init]);
     };
     Reader.prototype.read = async function (a, b) {
@@ -69,49 +102,48 @@ extension TabShareScripts {
       if (!(b > a)) return new Uint8Array(0);
       if (this.blob) return new Uint8Array(await apply(blobBytes, apply(blobSlice, this.blob, [a, b]), []));
       if (this.whole) return this.whole.subarray(a, b);
+      this.down = true;
+      const bytes = await this.load(a, b);
+      this.down = false;
+      return bytes;
+    };
+    Reader.prototype.load = async function (a, b) {
+      const how = known.get(this.url);
       let response;
-      // A cross-origin server that refuses a Range preflight may still serve the file whole.
       try {
-        try { response = await this.request(this.ranged ? 'bytes=' + a + '-' + (b - 1) : null); }
-        catch (e) { if (!this.ranged) throw e; this.ranged = false; response = await this.request(null); }
-      } catch (e) { this.blocked = true; throw e; }
+        try { response = await this.request('bytes=' + a + '-' + (b - 1)); }
+        // A cross-origin server that refuses a Range preflight may still serve the file whole;
+        // one that has answered ranges is only out of reach for now.
+        catch (e) { if (how === 'ranges' || this.closed) throw e; response = await this.request(null); }
+      } catch (e) { this.blocked = !how && !this.closed; throw e; }
       const status = apply(statusOf, response, []), headers = apply(headersOf, response, []);
       if (status === 416) return new Uint8Array(0);
       if (status === 206) {
+        known.set(this.url, 'ranges'); capped(known);
         const m = /^bytes (\d+)-\d+\/(\d+)/.exec(apply(headerGet, headers, ['content-range']) || '');
         if (m && +m[1] !== a) throw new Error('range');
         if (m) this.size = +m[2];
         return new Uint8Array(await apply(bufferOf, response, []));
       }
-      if (status !== 200) throw new Error('status');
-      this.ranged = false;
       const stream = apply(lockStream, apply(bodyOf, response, []), []);
-      const parts = [], kept = [];
-      let got = 0, all = true, done = false;
-      while (!done) {
+      const refuse = why => { apply(cancelStream, stream, []).catch(() => {}); throw new Error(why); };
+      if (status !== 200) refuse('status');
+      // The whole file, from a server that answers ranges: a hiccup, not to be read through.
+      if (how === 'ranges') refuse('range');
+      const tooBig = () => { this.blocked = true; refuse('size'); };
+      if (+apply(headerGet, headers, ['content-length']) > wholeLimit) tooBig();
+      known.set(this.url, 'whole'); capped(known);
+      const parts = [];
+      let got = 0;
+      for (;;) {
         const part = await apply(readStream, stream, []);
-        if (part.done) { done = true; break; }
-        const chunk = part.value, start = got;
-        got += chunk.length;
-        if (all) parts.push(chunk);
-        if (got > 32 * 1048576) all = false;
-        // Past 32 MB only [a, b) is kept.
-        if (got > a && start < b) kept.push(chunk.subarray(Math.max(0, a - start), Math.min(chunk.length, b - start)));
-        if (!all && got >= b) { apply(cancelStream, stream, []).catch(() => {}); break; }
+        if (part.done) break;
+        parts.push(part.value);
+        got += part.value.length;
+        if (got > wholeLimit) tooBig();
       }
-      if (all && done) {
-        const whole = new Uint8Array(got);
-        let o = 0;
-        for (const p of parts) { whole.set(p, o); o += p.length; }
-        this.whole = whole; this.size = got;
-        return whole.subarray(a, b);
-      }
-      let n = 0;
-      for (const k of kept) n += k.length;
-      const out = new Uint8Array(n);
-      n = 0;
-      for (const k of kept) { out.set(k, n); n += k.length; }
-      return out;
+      this.whole = concat(parts); this.size = got;
+      return this.whole.subarray(a, b);
     };
 
     // Every demuxer here: `track`, `locate(t)` → a byte offset to read from for time t,
@@ -504,7 +536,7 @@ extension TabShareScripts {
       if (!src || !nativeFetch || !bufferOf || !lockStream || !readStream) return null;
       let F = files.get(el);
       if (F && F.src === src) return F.failed ? null : F;
-      if (F) F.dead = true;
+      if (F) retire(F);
       files.delete(el);
       let url;
       try { url = new URL(src, location.href); } catch (e) { return null; }
@@ -521,10 +553,13 @@ extension TabShareScripts {
         reader = new Reader(src, same ? 'same-origin' : mode === 'use-credentials' ? 'include' : 'omit', null);
       } else return null;
       F = { file: true, src, reader, el: new WR(el), frames: [], bytes: 0, parser: true, demux: null, pos: 0, edge: -1,
-            jump: -1, target: -1, busy: false, failed: false, dead: false, eof: false, errors: 0 };
+            jump: -1, target: -1, busy: false, failed: false, dead: false, eof: false, errors: 0, retryAt: 0,
+            remote: url.protocol !== 'blob:' && url.protocol !== 'data:' };
       files.set(el, F);
       return F;
     }
+    // Done with: nothing more is read of it, and nothing kept.
+    function retire(F) { F.dead = true; F.frames = []; F.bytes = 0; F.reader.close(); }
     // From the playhead, how far the frames already read run on without a gap: -1 if the
     // playhead itself is not covered.
     function covered(frames, now) {
@@ -534,9 +569,11 @@ extension TabShareScripts {
       for (i++; i < frames.length && frames[i].t <= end + 0.05; i++) end = Math.max(end, frames[i].t + frames[i].d);
       return end;
     }
-    // Keeps three seconds or more read ahead of the element, one read at a time.
+    // Keeps three seconds or more read ahead of the element, one read at a time. A read that
+    // fails is tried again, half a second later and then less and less often, up to every half
+    // minute: for as long as the element plays if this file has been read before, else three times.
     function fill(F, now) {
-      if (F.busy || F.failed || F.dead) return;
+      if (F.busy || F.failed || F.dead || F.retryAt > apply(clock, performance, [])) return;
       const run = F.demux ? covered(F.frames, now) : -1;
       if (run >= now + 3 || (F.eof && run >= 0)) return;
       F.busy = true;
@@ -567,14 +604,16 @@ extension TabShareScripts {
             if (F.dead) return;
             if (!bytes.length) { F.eof = true; return; }
             d.push(bytes, range[0], fr => { store(F, fr, fileItem); F.edge = fr.t + fr.d; });
-            F.pos = range[0] + bytes.length;
+            F.pos = range[0] + bytes.length; F.errors = 0;
             const now = el.currentTime;
             if (F.frames.length && F.frames[0].t + F.frames[0].d < now - 10) drop(F, f => f.t + f.d < now - 10);
             if (F.bytes > 4 * 1048576) drop(F, f => f.t > now + 30 || f.t + f.d < now - 1);
           }
         } catch (e) {
-          if (F.reader.blocked) { refused.add(F.src); if (refused.size > 1024) refused.delete(refused.values().next().value); }
-          if (++F.errors > 2 || !F.demux || F.reader.blocked) F.failed = true;
+          if (F.dead) return;
+          if (F.reader.blocked) { refused.add(F.src); capped(refused); F.failed = true; return; }
+          if (++F.errors > 2 && !(F.reader.down && known.has(F.src))) F.failed = true;
+          F.retryAt = apply(clock, performance, []) + Math.min(30000, 250 * Math.pow(2, Math.min(F.errors, 8)));
         } finally { F.busy = false; }
       })();
     }

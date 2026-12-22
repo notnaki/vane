@@ -1,5 +1,6 @@
-import Foundation
+import AppKit
 import JavaScriptCore
+import WebKit
 import XCTest
 @testable import vane
 @testable import VaneMedia
@@ -110,10 +111,14 @@ import XCTest
 
     /// The tap's MediaSource and file halves, in a bare JavaScript context: no fetch, no
     /// Blob, no WebCodecs — only the parsers.
-    private static let prelude = """
-        const window = {}, apply = Reflect.apply, later = () => 0, replace = () => {}, keep = (l, v) => l.push(v);
+    private static let prelude = prelude(fakes: "const window = {}, Blob = function () {};")
+    /// `fakes`: `window` and `Blob`, and whatever else of a page a test wants there.
+    private static func prelude(fakes: String) -> String { """
+        \(fakes)
+        let time = 0;
+        const apply = Reflect.apply, timers = [], later = f => { timers.push(f); }, replace = () => {}, keep = (l, v) => l.push(v);
         const Media = function () {}, WR = WeakRef, drm = new WeakSet(), pageOwned = new WeakSet(), feedOwners = new WeakSet();
-        const Blob = function () {}, clock = () => 0, performance = {}, corsOf = () => null, location = { origin: 'https://example.com' };
+        const clock = () => time, performance = {}, corsOf = () => null, location = { origin: 'https://example.com' };
         let armed = false, drmFrame = false;
         \(TabShareScripts.mediaSource)
         \(TabShareScripts.mediaFile)
@@ -146,6 +151,178 @@ import XCTest
                    end: +(last.t + last.d).toFixed(2), gaps };
         }
         """
+    }
+
+    /// A page with a network: `serve(range, init)` answers each fetch, with a `reply` or by
+    /// throwing, as an unreachable server does. A WAV of `seconds`, and `play`, the feed's own
+    /// reading of it as the element would play on.
+    private static let network = """
+        class Headers { constructor(o) { this.o = o; } get(n) { return n in this.o ? this.o[n] : null; } }
+        class ReadableStreamDefaultReader { constructor(s) { this.s = s; } async read() { const value = this.s.next(); if (value) read += value.length; return { done: !value, value }; } async cancel() { cancelled++; } }
+        class ReadableStream { constructor(next) { this.next = next; } getReader() { return new ReadableStreamDefaultReader(this); } }
+        class Response { constructor(s, h, b) { this.s = s; this.h = new Headers(h); this.b = b; } get status() { return this.s; } get headers() { return this.h; }
+          get body() { let at = 0; return new ReadableStream(() => { const c = this.b(at, at + 65536); at += c.length; return c.length ? c : null; }); }
+          async arrayBuffer() { const c = this.b(0, Infinity); read += c.length; return c.buffer; } }
+        class AbortController { constructor() { this.g = { aborted: false }; } get signal() { return this.g; } abort() { this.g.aborted = true; } }
+        class URL { constructor(s) { this.protocol = /^[a-z]+:/.exec(s)[0]; this.origin = /^[a-z]+:\\/\\/[^/]+/.exec(s); this.origin = this.origin && this.origin[0]; } }
+        class Blob { constructor(size, type) { this.n = size; this.t = type; } get size() { return this.n; } get type() { return this.t; } slice() {} arrayBuffer() {} }
+        var read = 0, cancelled = 0, asked = [], serve = null;
+        const window = { Headers, ReadableStream, ReadableStreamDefaultReader, Response, AbortController,
+          fetch: async (url, init) => { const m = /bytes=(\\d+)-(\\d+)/.exec(init.headers ? init.headers.Range : ''); asked.push(m ? +m[1] : 'whole'); return serve(m && [+m[1], +m[2] + 1], init); } };
+        function wav(seconds) {
+          const n = seconds * 48000 * 4, b = new Uint8Array(44), v = new DataView(b.buffer);
+          'RIFF'.split('').forEach((c, i) => b[i] = c.charCodeAt(0)); 'WAVEfmt '.split('').forEach((c, i) => b[8 + i] = c.charCodeAt(0));
+          v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true); v.setUint32(24, 48000, true); v.setUint32(28, 192000, true);
+          v.setUint16(32, 4, true); v.setUint16(34, 16, true); 'data'.split('').forEach((c, i) => b[36 + i] = c.charCodeAt(0)); v.setUint32(40, n, true);
+          // Made as it is read: a long file costs the test nothing.
+          return { size: 44 + n, bytes: (a, b2) => { const out = new Uint8Array(Math.max(0, Math.min(44 + n, b2) - a)); for (let i = a; i < 44 && i - a < out.length; i++) out[i - a] = b[i]; return out; } };
+        }
+        const ranged = (f, r) => new Response(206, { 'content-range': `bytes ${r[0]}-${r[1] - 1}/${f.size}` }, (a, b) => f.bytes(r[0] + a, Math.min(r[1], r[0] + b)));
+        const whole = (f, headers) => new Response(200, headers || {}, (a, b) => f.bytes(a, b));
+        const settle = async () => { for (let i = 0; i < 400; i++) await null; };
+        """
+    private static let playing = """
+        const element = (src, more) => Object.assign({ currentSrc: src, src, currentTime: 0, networkState: 1, getAttribute: () => null }, more);
+        async function play(el, seconds) {
+          for (let s = 0; s < seconds; s += 0.5) { const F = fileFor(el); if (F) fill(F, el.currentTime); await settle(); time += 500; el.currentTime += 0.5; }
+          const F = fileFor(el); return !!F && covered(F.frames, el.currentTime - 0.5) >= 0;
+        }
+        """
+
+    /// Runs `body` of an async function in that page, and gives back what it returns.
+    private func inPage(_ body: String) async throws -> String {
+        let context = try XCTUnwrap(JSContext())
+        context.exceptionHandler = { _, error in XCTFail("JS: \(error?.toString() ?? "?")") }
+        context.evaluateScript(Self.prelude(fakes: Self.network))
+        context.evaluateScript(Self.playing)
+        context.evaluateScript("armed = true; var answer = null; (async () => { \(body) })().then(a => answer = JSON.stringify(a), e => answer = 'threw ' + e);")
+        try await compatibilityWait { context.evaluateScript("answer !== null")?.toBool() == true }
+        return context.evaluateScript("answer")?.toString() ?? "nil"
+    }
+
+    /// The network failing for a while does not silence a file that has been read; a file that
+    /// never could be is asked for once.
+    func testAFileIsHeardAgainAfterTheNetworkFails() async throws {
+        let back = try await inPage("""
+            const f = wav(600); let down = false;
+            serve = r => { if (down) throw new TypeError('Load failed'); return ranged(f, r); };
+            const el = element('https://example.com/a.wav'), before = await play(el, 10);
+            // Longer than what is read ahead, several tries over.
+            down = true; const at = asked.length, during = await play(el, 20), tries = asked.length - at;
+            down = false; const after = await play(el, 31);
+            return [before, during, tries > 2 && tries < 12, after, asked.includes('whole')];
+            """)
+        XCTAssertEqual(back, "[true,false,true,true,false]")
+        let refused = try await inPage("""
+            serve = () => { throw new TypeError('Load failed'); };
+            const heard = await play(element('https://other.example/a.wav'), 20);
+            const again = await play(element('https://other.example/a.wav'), 20);
+            return [heard, again, asked];
+            """)
+        XCTAssertEqual(refused, #"[false,false,[0,"whole"]]"#, "Once with a range, once without")
+    }
+
+    /// A big file is read by ranges whatever happens once; without ranges it is not read at all
+    /// past 32 MB, and a smaller one is read once.
+    func testABigFileIsNeverReadThroughAgainAndAgain() async throws {
+        let hiccup = try await inPage("""
+            const f = wav(600); let n = 0;
+            serve = r => { n++; if (n === 4) throw new TypeError('Load failed'); if (n === 6 || !r) return whole(f); return ranged(f, r); };
+            const heard = await play(element('https://example.com/big.wav'), 40);
+            return [f.size > 100e6, heard, asked.includes('whole'), read < 12e6];
+            """)
+        XCTAssertEqual(hiccup, "[true,true,false,true]")
+        let sized = try await inPage("""
+            const f = wav(600); serve = () => whole(f, { 'content-length': String(f.size) });
+            const heard = await play(element('https://example.com/big.wav'), 20);
+            return [heard, read, asked.length, cancelled];
+            """)
+        XCTAssertEqual(sized, "[false,0,1,1]")
+        let unsized = try await inPage("""
+            const f = wav(20); serve = () => whole(f);
+            const heard = await play(element('https://example.com/small.wav'), 10);
+            return [heard, read === f.size, asked.length];
+            """)
+        XCTAssertEqual(unsized, "[true,true,1]")
+    }
+
+    /// What is muted, silent or endless is not read and holds no slot; heard again, it is. The
+    /// end of the share stops what is being read, for good.
+    func testOnlyAnElementThatIsHeardIsRead() async throws {
+        let result = try await inPage("""
+            const f = wav(600), signals = []; serve = (r, init) => { signals.push(init.signal); return ranged(f, r); };
+            const el = Object.assign(new Media(), element('https://example.com/a.wav'),
+              { paused: false, ended: false, readyState: 4, playbackRate: 1, volume: 1, muted: true, duration: 600 });
+            const feed = async more => { Object.assign(el, more); const f0 = { el, ms: new WR(fileFor(el)), n: 3, live: true, pcm: [], to: null, media: 0, wall: 0, restart: true };
+              const at = asked.length; const on = step(f0); if (!on) rest(f0); await settle(); return [on, asked.length > at, f0.n]; };
+            const muted = await feed({}), silent = await feed({ muted: false, volume: 0 }), radio = await feed({ volume: 1, duration: Infinity });
+            const heard = await feed({ duration: 600 });
+            const F = files.get(el), live = signals.some(s => s.aborted);
+            unfeed({ el, ms: new WR(F), pcm: [], decoder: null });
+            return [muted, silent, radio, heard, live, signals.every(s => s.aborted), files.has(el), F.frames.length];
+            """)
+        XCTAssertEqual(result, "[[false,false,-1],[false,false,-1],[false,false,-1],[true,true,3],false,true,false,0]")
+    }
+
+    /// A Blob is held for ten seconds by its media type, then only by the element it is the
+    /// source of, and by nothing of Vane's once that has moved on.
+    func testBlobsAreLetGoOf() async throws {
+        let result = try await inPage("""
+            const held = () => Array.from(blobs.values()).map(b => !!b.strong);
+            noteBlob('blob:a', new Blob(9, 'audio/webm')); noteBlob('blob:b', new Blob(9, 'application/octet-stream')); noteBlob('blob:c', new Blob(9, ''));
+            time = 6000; noteBlob('blob:d', new Blob(9, 'video/mp4'));
+            const first = held(), el = element('blob:a'); hold(el);
+            time = 10000; const due = timers.shift()(); const then = held();
+            time = 16000; timers.shift()(); const last = held(), playing = heldBlob.has(el);
+            // Its source taken away: nothing is loaded, and `currentSrc` still says what was.
+            el.src = ''; el.networkState = 0; hold(el);
+            return [first, then, last, playing, heldBlob.has(el), timers.length];
+            """)
+        XCTAssertEqual(result, "[[true,false,false,true],[false,false,false,true],[false,false,false,false],true,false,0]")
+    }
+
+    /// The window's picture is not taken as the page's while Vane draws in the web view itself.
+    /// The window is never ordered in.
+    func testWhatVaneDrawsInAPageIsNotTakenAsThePage() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let page = WKWebView(frame: NSRect(x: 50, y: 0, width: 350, height: 300))
+        window.contentView?.wantsLayer = true
+        window.contentView?.addSubview(page)
+        let whole = CGRect(x: 50, y: 0, width: 350, height: 300)
+        XCTAssertEqual(SharedPageView.rect(of: page), whole)
+        let arrow = try XCTUnwrap(SwipeArrow.on(page) ?? SwipeArrow.attach(to: page))
+        XCTAssertEqual(SharedPageView.rect(of: page), whole, "The arrow at rest draws nothing")
+        arrow.disc.frame.origin = .zero
+        arrow.disc.isHidden = false
+        // AppKit puts the layers of a window that is never shown together only when asked.
+        window.displayIfNeeded()
+        XCTAssertNotNil(page.layer?.superlayer)
+        XCTAssertNotNil(arrow.disc.layer?.superlayer)
+        XCTAssertNil(SharedPageView.rect(of: page), "The swipe's arrow")
+        arrow.disc.isHidden = true
+        XCTAssertEqual(SharedPageView.rect(of: page), whole)
+        XCTAssertFalse(window.isVisible)
+    }
+
+    /// The find bar and its kind start below the sharing bar's strip, wherever that is.
+    func testFloatingControlsClearTheSharingBar() {
+        let profile = UUID()
+        let source = Tab(profileID: profile), requester = Tab(profileID: profile), stranger = Tab(profileID: UUID())
+        XCTAssertEqual(BelowTabShareBar.clearance(over: [source]), 0)
+        let session = TabShares.Session(source: source, requester: requester, site: "meet.google.com", audio: false)
+        TabShares.shared.add(session)
+        defer { TabShares.shared.remove(session) }
+        XCTAssertEqual(BelowTabShareBar.clearance(over: [requester]), Look.rowHeight)
+        XCTAssertEqual(BelowTabShareBar.clearance(over: [stranger]), 0)
+        XCTAssertEqual(BelowTabShareBar.clearance(over: [requester, source]), Look.rowHeight + TabShareOutline.width)
+        requester.developer = true
+        XCTAssertEqual(BelowTabShareBar.clearance(over: [requester]), 2 * Look.rowHeight)
+        TabShares.shared.hide(session, on: source.id)
+        XCTAssertEqual(BelowTabShareBar.clearance(over: [source]), 0)
+    }
 
     /// Media files, read the way the share reads an element's file: M4A (sample tables, an
     /// edit list), fragmented MP4, ADTS AAC, MP3 (with an ID3 tag and a Xing frame), WAV,

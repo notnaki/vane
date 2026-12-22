@@ -76,19 +76,30 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
      layer tree (command bar, find bar, password list). A captured frame is sent only if
      that rectangle held from a tenth of a second before the window server showed it
      until now; frames of an earlier window or crop are dropped. The strip and the yellow
-     line are beside the page by layout. The card's rounded corners are inside it, so the
+     line are beside the page by layout, and the find bar goes below the strip. What Vane
+     puts in the web view itself (the swipe's arrow, the easel's capture overlay, a window's
+     last frame as it leaves the Dock) counts as over it, told from WebKit's own subviews by
+     the binary its class is from. The card's rounded corners are inside it, so the
      encoder fills them from the page's nearest pixels (`square`).
    - *Snapshots fill in.* When no frame qualifies for a tenth of a second (an overlay, a
      capture that failed to start or stopped), `takeSnapshot` takes over, spaced to a
      quarter of the time, and the capture is tried again after 0.2 s, up to every 5 s. A
-     still page gets one snapshot, not one a frame. `SCStreamError.userStopped` (Stop in
-     macOS's own indicator) ends the share instead.
+     still page gets one snapshot, not one a frame. That one is taken again when the capture
+     may have missed a change around it (`missed`): a frame was dropped, or the stream was
+     being changed to a new place, size, rate or pointer. A page that is still from then on
+     sends no other frame to make up for it. A new rate or pointer drops none: those frames
+     are still the page's. `SCStreamError.userStopped` (Stop in
+     macOS's own indicator) ends the share instead. A capture gone silent, with not even
+     word that nothing changed for two seconds (ten before its first word), is one that stopped:
+     a display unplugged, a sleep.
    - *No drawing.* The NV12 buffers go straight to VideoToolbox (realtime H.264, 709) with
      the window server's own timestamps. A page that does not change sends nothing but a
      repeat a second, or at once when the asking page needs a key frame.
    - *Pump.* The window server composites a window beyond the displays only when something
      on a display changes, so while a tab is shared `SharePump` recolours a one-point,
-     1% opaque, click-through window at the capture's rate.
+     1% opaque, click-through window: at the capture's rate, or ten times a second once the
+     page has not changed for a second, which is then the longest its next change waits. It
+     beats on its own window's display link, made again when the displays change.
    - *Size.* The shared tab's own, within the site's limits (1080p unless it asks for
      more, up to 4K), as Chrome's display capture follows the tab: the first drawable
      frame sets it, and a resize (or a tab shared instead) is followed once it has held
@@ -134,7 +145,8 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
    card is not showing it (another tab, Space or profile, a minimised window, ⌘H) moves
    to `ShareStage`: a borderless window of its own, at the page's size, beyond the
    displays, never key, click-through, out of the Window menu, Mission Control and
-   VoiceOver, and unaffected by ⌘H. Its host takes the page back when it shows it again,
+   VoiceOver, and unaffected by ⌘H. It takes its light or dark from the host the page came
+   from (a Space or a parked profile can pin one). Its host takes the page back when it shows it again,
    and `reconcile` puts right anything that slipped (also once a second). A page whose
    host is gone waits two seconds on the stage for `OffscreenPages`. The call window
    borrows a staged page and returns it the same way. It counts as
@@ -160,12 +172,18 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
      behind the playhead (4 MB at most).
    - Files (`http(s)` the page may read — same origin, or CORS-allowed, with the
      element's credentials mode — `blob:` URLs of a `Blob` this frame made, `data:`):
-     read only while armed, with range requests near the playhead (a server that ignores
-     ranges is read whole up to 32 MB, else from where it is needed); MP4/M4A sample
+     read only while armed, with range requests near the playhead (from a server without
+     ranges, whole, up to 32 MB; a bigger file is given up on). A `Blob` with an audio or video
+     type is held for ten seconds, then only while an element has it for its source. MP4/M4A sample
      tables (`stts`/`stsz`/`stco`/`co64`/`stsc`/`elst`) and fragmented MP4, MP3 (Xing/
      Info table of contents or bitrate for seeking), ADTS AAC, WAV PCM, WebM (Cues) and
-     Ogg Opus; decoded three seconds ahead, ten behind kept. A file that fails to read
-     or demux is left alone for good (that URL), and never affects the element.
+     Ogg Opus; decoded three seconds ahead, ten behind kept. A file that could never be
+     read is not asked for again; one that was read and then fails is the network's doing, and
+     is tried again (half a second later, then up to every 30 s) for as long as it plays, by
+     ranges if it ever answered them. None of it affects the element. Reads stop with the
+     share, or when the element's source changes.
+   - An element that is muted or at no volume has no file read and nothing decoded, and takes
+     none of the eight slots, until it is heard again.
    - Decoding is WebCodecs `AudioDecoder` (PCM directly), half a second ahead of
      `currentTime`; no AudioContext is needed. Never: `srcObject`, native HLS, an element
      the page routes into its own graph (heard through the tap instead), and any element
@@ -201,14 +219,17 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
 - Cross-origin media without CORS, and DRM (EME) media, aren't captured in tab audio;
   neither are `srcObject` elements, native HLS, Ogg Vorbis/FLAC files and raw FLAC/ALAC
   files (WebKit's `AudioDecoder` takes no Vorbis or FLAC without a description).
+- Nor are `http(s)` files that do not end, or do not say so (web radio: a duration of
+  `Infinity`), or files over 32 MB from a server without range requests.
 - Element audio is Vane's own decode of the file: its reads show up in the page's
   Resource Timing, its service worker and CSP reports while the tab is shared; a VBR MP3
   without a table of contents seeks approximately; a far seek in a WebM without Cues,
   or in an Ogg file, reads forward from the last place it knows.
 - WebKit can freeze a looping element at its restart while its time is read every few
   milliseconds. Not Vane's doing: a plain `WKWebView` that nothing shares does the same.
-- While something of Vane's lies over the shared page (command bar, find bar when it is
-  over the page, password list, tab switcher, sidebar peeking in, link preview) the
+- While something of Vane's lies over the shared page (command bar, find bar,
+  password list, tab switcher, sidebar peeking in, link preview, an agent's pill, the swipe's
+  arrow, the easel's capture overlay) the
   picture comes from snapshots: still only the page, but slower on a heavy one, with
   3D flattened and `backdrop-filter` missing. The same while the page slides or resizes,
   and whenever the window server refuses a capture.
@@ -217,6 +238,8 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
 - The call window's rounded corners show in the picture of a page popped out into it.
 - The encoder takes about half a second to reach full rate after a start or a new size.
 - macOS shows its screen sharing indicator while a tab is shared.
+- The first change of a page that has been still for a second, behind another tab, is seen up
+  to a tenth of a second late.
 - The pointer is drawn only where the shared page is the topmost window under it.
 - With the asking page hidden (the shared tab brought forward) what it sends over WebRTC
   drops on a loaded Mac (measured 38–57 fps of 57 captured), and WebKit slows its own

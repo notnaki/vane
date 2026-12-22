@@ -981,8 +981,9 @@ import VaneTools
     }
 
     /// A view outside a window takes no events: only a tab that is showing can be clicked.
+    /// One being shared from behind another tab has a window, but is not showing (`isOutOfSight`).
     private static func window(of web: WKWebView) throws -> NSWindow {
-        guard let window = web.window, !web.isHiddenOrHasHiddenAncestor else {
+        guard let window = web.window, !web.isOutOfSight else {
             throw ControlError.refused("that tab isn't showing; `vane activate` it first")
         }
         try onWeb(web)

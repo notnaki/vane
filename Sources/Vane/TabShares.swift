@@ -184,7 +184,9 @@ extension WebHost {
     private static var missing = Set<ObjectIdentifier>()
 
     package let page: WKWebView
-    private weak var origin: WebHost?
+    /// Its light or dark is the page's here too (a Space can pin one, and a parked profile keeps
+    /// its own): a window takes the app's otherwise.
+    private weak var origin: WebHost? { didSet { appearanceSource = origin } }
     /// The origin was showing it: it takes the page back as soon as it is on screen again.
     /// Otherwise the page waits for its tab to be selected (`WebHost.show`).
     private var showing: Bool
@@ -230,7 +232,11 @@ extension WebHost {
             guard page.window === stage else { stage.end(); continue }   // taken: a card, a call window, a close
             if !TabShares.shared.paints(page) { stage.giveBack() }
             else if stage.showing, let origin = stage.origin, origin.onScreen { origin.show(page) }
-            else { stage.place() }
+            else {
+                // Shared again while it waited here, hidden, for its last share's end (`giveBack`).
+                WebHost.reveal(page)
+                stage.place()
+            }
         }
         var seen = Set<ObjectIdentifier>()
         for page in TabShares.shared.sessions.compactMap({ $0.source?.existingWeb }) where !holds(page) {
@@ -279,6 +285,7 @@ extension WebHost {
         let root = NSView(frame: NSRect(origin: .zero, size: size))
         root.wantsLayer = true
         contentView = root
+        appearanceSource = origin
         place()
     }
 
@@ -377,6 +384,29 @@ struct TabShareBar: View {
             .contentShape(.capsule)
             .fixedSize()
             .help(help)
+    }
+}
+
+/// What floats at the top of the card — the find bar, an agent's pill — goes below the sharing
+/// bar, not over its buttons.
+struct BelowTabShareBar: ViewModifier {
+    let tabs: [Tab]
+
+    /// How far down the bars of the tabs on screen reach, under a developer bar and inside the
+    /// yellow line where there are those.
+    // ponytail: in a split every pane's bar counts, though one may be clear of the floating
+    // controls, and a developer bar turned on mid-find is seen at the card's next update.
+    static func clearance(over tabs: [Tab]) -> CGFloat {
+        let shares = TabShares.shared
+        return tabs.filter { shares.bar(on: $0) != nil }.map {
+            Look.rowHeight * ($0.developer ? 2 : 1) + (shares.sharing($0.id) == nil ? 0 : TabShareOutline.width)
+        }.max() ?? 0
+    }
+
+    func body(content: Content) -> some View {
+        let clearance = Self.clearance(over: tabs)
+        content.padding(.top, clearance)
+            .animation(Motion.reduced ? nil : Look.quick, value: clearance)
     }
 }
 

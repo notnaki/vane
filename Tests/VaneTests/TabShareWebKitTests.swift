@@ -1,5 +1,6 @@
 import AppKit
 import ExtensionResourceBridge
+import ScreenCaptureKit
 import WebKit
 import XCTest
 @testable import vane
@@ -120,6 +121,40 @@ import XCTest
         window.contentView = nil
         window.close()
         server.stop()
+    }
+
+    /// Why ScreenCaptureKit gives this Mac no picture of the fixture's window, or nil when it
+    /// does: asked of the system directly, with nothing of the share's, so a share that gets no
+    /// frames where the system has them still fails. A CI machine may have none to give (no
+    /// display to composite, a service that will not start); snapshots carry the share there.
+    private static var askedWindowServer: String??
+    private func noWindowServerPicture() async -> String? {
+        if let asked = Self.askedWindowServer { return asked }
+        final class First: NSObject, SCStreamOutput, @unchecked Sendable {
+            private let lock = NSLock()
+            private var came = false
+            var picture: Bool { lock.withLock { came } }
+            func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+                if sample.imageBuffer != nil { lock.withLock { came = true } }
+            }
+        }
+        var why: String?
+        do {
+            let number = CGWindowID(window.windowNumber)
+            guard let found = try await SCShareableContent.currentProcess.windows.first(where: { $0.windowID == number }) else { throw CocoaError(.fileNoSuchFile) }
+            let config = SCStreamConfiguration(), first = First()
+            config.width = 64; config.height = 64
+            let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: found), configuration: config, delegate: nil)
+            try stream.addStreamOutput(first, type: .screen, sampleHandlerQueue: .global())
+            try await stream.startCapture()
+            let deadline = ContinuousClock.now + .seconds(10)
+            while !first.picture, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+            if !first.picture { why = "it started, and sent no picture in ten seconds" }
+            try? await stream.stopCapture()
+        } catch { why = "\(error)" }
+        if let why { print("TabShare: ScreenCaptureKit is unavailable here: \(why)") }
+        Self.askedWindowServer = .some(why)
+        return why
     }
 
     // MARK: - Fixture
@@ -603,6 +638,13 @@ import XCTest
         XCTAssertTrue(source.web.isHidden)
         XCTAssertNotNil(source.web.window, "Still in a window: its media plays on")
         XCTAssertFalse(WebHost.cardHolds(source.web), "OffscreenPages may mount it")
+        // Shared again before then, it draws again; and is as it was once that is over.
+        let again = TabShares.Session(source: source, requester: requester, site: "again.example", audio: false)
+        TabShares.shared.add(again)
+        XCTAssertTrue(ShareStage.holds(source.web))
+        XCTAssertFalse(source.web.isHidden, "Shared again while it waited, it is drawing")
+        TabShares.shared.remove(again)
+        XCTAssertTrue(source.web.isHidden)
         try await until { source.web.window == nil }
     }
 
@@ -625,8 +667,9 @@ import XCTest
         </script>
         """
 
-    /// Sixty frames a second, as Chrome's capture: of a page that is hard to draw, on screen
-    /// and behind another tab. Asserted well under what a quiet Mac does.
+    /// A page that is hard to draw goes on arriving, on screen and behind another tab. With
+    /// VANE_TAB_SHARE_PERFORMANCE=1 it is measured, and held to 40 frames a second: well under
+    /// what a quiet Mac does, and more than a busy CI machine can be asked for.
     func testAHeavyPageIsSharedSmoothlyOnScreenAndBehindAnotherTab() async throws {
         server.pages["/heavy"] = Self.heavyPage
         window.setContentSize(NSSize(width: 1840, height: 800))
@@ -637,11 +680,13 @@ import XCTest
         pick(source)
         _ = try await js(requester, "return await share(false);")
         let capture = try XCTUnwrap(TabShareService.captures.values.first)
+        let measured = ProcessInfo.processInfo.environment["VANE_TAB_SHARE_PERFORMANCE"] == "1"
         for place in ["on screen", "behind another tab", "with the asking tab hidden too"] {
             if place != "on screen" { host.show(other.web, keeping: tabs.compactMap(\.existingWeb)) }
             if place.hasPrefix("with") { requester.web.isHidden = true }
             let before = capture.delivered
-            do { try await until { capture.delivered > before + 60 } } catch { print("TabShare \(place):", capture.picture); throw error }
+            do { try await until { capture.delivered > before + (measured ? 60 : 5) } } catch { print("TabShare \(place):", capture.picture); throw error }
+            guard measured else { continue }
             let pids = [("app", getpid()), ("page", pid(source.web, "_webProcessIdentifier")), ("gpu", pid(source.web, "_gpuProcessIdentifier"))]
             let cpu = pids.map { Self.cpu($0.1) }
             func numbers() async throws -> [Double] {
@@ -1159,10 +1204,12 @@ import XCTest
         let centre = source.web.convert(NSPoint(x: source.web.bounds.midX, y: source.web.bounds.midY), to: nil)
         // The window server draws the real pointer, which no test moves: only that it is asked to.
         let capture = try XCTUnwrap(TabShareService.captures.values.first)
-        try await until { capture.target?.cursor == false }
-        TabShareService.Capture.pointerForTesting = window.convertPoint(toScreen: centre)
-        try await until { capture.target?.cursor == true }
-        try await until { capture.target?.cursor == false }
+        if await noWindowServerPicture() == nil {
+            try await until { capture.target?.cursor == false }
+            TabShareService.Capture.pointerForTesting = window.convertPoint(toScreen: centre)
+            try await until { capture.target?.cursor == true }
+            try await until { capture.target?.cursor == false }
+        }
         // Into a snapshot Vane draws it itself.
         TabShareService.Capture.snapshotsOnlyForTesting = true
         try await until { capture.target == nil }
@@ -1187,10 +1234,15 @@ import XCTest
         let cover = NSView(frame: NSRect(x: 600, y: 100, width: 200, height: 200))
         cover.wantsLayer = true
         cover.layer?.backgroundColor = NSColor.red.cgColor
+        // One of Vane's own in the web view itself, as the swipe's arrow is.
+        let inside = InPage(frame: NSRect(x: 100, y: 100, width: 200, height: 200))
+        inside.wantsLayer = true
+        inside.layer?.backgroundColor = NSColor.red.cgColor
+        let live = await noWindowServerPicture() == nil
         pick(source)
         _ = try await js(requester, "return await share(false);")
         let capture = try XCTUnwrap(TabShareService.captures.values.first)
-        try await until { capture.accepted > 0 }
+        try await until { live ? capture.accepted > 0 : capture.snapshots > 0 }
         _ = try await js(requester, """
             const v = document.getElementById('remote'), c = Object.assign(document.createElement('canvas'), { width: 100, height: 50 }), g = c.getContext('2d', { willReadFrequently: true });
             window.looked = 0; window.strays = 0;
@@ -1205,12 +1257,13 @@ import XCTest
         for step in 0..<60 {
             host.frame.origin.x = step % 6 < 3 ? 400 : 440
             if step % 10 == 5 { content.addSubview(cover) } else if step % 10 == 8 { cover.removeFromSuperview() }
+            if step % 10 == 1 { source.web.addSubview(inside) } else if step % 10 == 4 { inside.removeFromSuperview() }
             try await Task.sleep(for: .milliseconds(60))
         }
         cover.removeFromSuperview()
-        let frames = capture.accepted
+        let (frames, pictures) = (capture.accepted, capture.pictures)
         host.frame.origin.x = 420
-        do { try await until { capture.accepted > frames } } catch { XCTFail(capture.picture); throw error }
+        do { try await until { live ? capture.accepted > frames : capture.pictures > pictures } } catch { XCTFail(capture.picture); throw error }
         try await Task.sleep(for: .milliseconds(500))
         let seen = try await js(requester, "return looked + ' ' + strays;")
         print("TabShare moving page: looked at and stray", seen ?? "", capture.picture)
@@ -1218,8 +1271,68 @@ import XCTest
         XCTAssertGreaterThan(capture.refused + capture.snapshots, 0)
     }
 
-    /// When the window server refuses or stops a capture, snapshots carry the picture at once
-    /// and the capture comes back by itself. "Stop Sharing" in macOS's own sharing menu ends
+    private final class InPage: NSView {}
+
+    /// A page that is still but for one change now and then: each change gets there, and stays,
+    /// whatever the capture was being changed to as it came — the pointer starting or stopping,
+    /// a new size, a place in the window — on screen and on its stage. No other frame follows to
+    /// make up for a lost one. (An animating page hides it.)
+    func testAStillPagesLastChangeAlwaysArrives() async throws {
+        server.pages["/slides"] = """
+            <title>Slides</title><body style='margin:0;background:rgb(255,0,0)'>
+            <script>window.show = c => { document.body.style.background = c; return 'shown'; };</script></body>
+            """
+        let other = try await load("/blue", inHost: true)
+        let source = try await load("/slides", inHost: true)
+        let requester = try await load("/meet", inHost: false)
+        pick(source)
+        _ = try await js(requester, "return await share(false);")
+        let capture = try XCTUnwrap(TabShareService.captures.values.first)
+        let red = "rgb(255,0,0)", blue = "rgb(0,0,255)"
+        func arrives(_ colour: String, _ what: String) async throws {
+            func there() async throws -> Bool {
+                let rgb = (try await self.js(requester, "return sample('remote');") ?? "").split(separator: ",").compactMap { Int($0) }
+                guard rgb.count == 3 else { return false }
+                return colour == red ? rgb[0] > 180 && rgb[2] < 80 : rgb[2] > 180 && rgb[0] < 80
+            }
+            do { try await until { try await there() } } catch { XCTFail("\(what): \(capture.picture)"); throw error }
+            // Nor is an older picture sent again after it.
+            for _ in 0..<4 {
+                try await Task.sleep(for: .milliseconds(150))
+                let stays = try await there()
+                XCTAssertTrue(stays, "\(what), then lost: \(capture.picture)")
+            }
+        }
+        try await arrives(red, "The first slide")
+        let window = try XCTUnwrap(source.web.window)
+        var next = blue
+        for step in 0..<12 {
+            let centre = source.web.convert(NSPoint(x: source.web.bounds.midX + CGFloat(step), y: source.web.bounds.midY), to: nil)
+            let what = ["The pointer", "A new size", "A new place"][step % 3] + ", step \(step)"
+            switch step % 3 {
+            case 0: TabShareService.Capture.pointerForTesting = window.convertPoint(toScreen: centre)
+            case 1: host.frame.size.width = step % 2 == 0 ? 800 : 760
+            default: host.frame.origin.x = step % 2 == 0 ? 400 : 420
+            }
+            // From before the capture has taken it up to after: the change comes in between.
+            try await Task.sleep(for: .milliseconds(step * 6))
+            _ = try await source.web.evaluateJavaScript("show('\(next)')")
+            try await arrives(next, what)
+            next = next == red ? blue : red
+        }
+        // Behind another tab, still long enough for the pump to have slowed down.
+        host.show(other.web, keeping: tabs.compactMap(\.existingWeb))
+        for step in 0..<3 {
+            try await Task.sleep(for: .seconds(step == 0 ? 2.5 : 1.5))
+            _ = try await source.web.evaluateJavaScript("show('\(next)')")
+            try await arrives(next, "On its stage, step \(step)")
+            next = next == red ? blue : red
+        }
+        XCTAssertEqual(capture.stalls, 0, "A still page is not taken for a dead capture: \(capture.picture)")
+    }
+
+    /// When the window server refuses or stops a capture, or goes silent, snapshots carry the picture
+    /// at once and the capture comes back by itself. "Stop Sharing" in macOS's own sharing menu ends
     /// the share, as Chrome's does.
     func testAStoppedCaptureFallsBackToSnapshotsAndComesBack() async throws {
         let source = try await load("/source", inHost: true)
@@ -1227,7 +1340,7 @@ import XCTest
         pick(source)
         _ = try await js(requester, "return await share(false);")
         let capture = try XCTUnwrap(TabShareService.captures.values.first)
-        try await until { capture.accepted > 0 }
+        try await until { capture.pictures > 0 }
         TabShareService.Capture.snapshotsOnlyForTesting = true
         let drawn = capture.snapshots
         try await until { capture.snapshots > drawn + 5 }
@@ -1235,12 +1348,19 @@ import XCTest
         let state = try await requester.web.evaluateJavaScript("video.readyState + ',' + ended") as? String
         XCTAssertEqual(state, "live,0")
         TabShareService.Capture.snapshotsOnlyForTesting = false
+        if let why = await noWindowServerPicture() { throw XCTSkip("Snapshots carried the share; no ScreenCaptureKit here to come back: \(why)") }
         let captured = capture.accepted
         try await until { capture.accepted > captured + 5 }
         try await pictureChanges(requester)
         capture.failCaptureForTesting(byUser: false)
         let again = capture.accepted
         try await until { capture.accepted > again + 5 }
+        // Silent, with no error to say so: a display unplugged, a sleep.
+        let stalls = capture.stalls
+        capture.silenceCaptureForTesting()
+        try await until { capture.stalls > stalls }
+        let after = capture.accepted
+        try await until { capture.accepted > after + 5 }
         capture.failCaptureForTesting(byUser: true)
         try await until { try await requester.web.evaluateJavaScript("video.readyState + ',' + ended") as? String == "ended,1" }
         XCTAssertTrue(TabShares.shared.sessions.isEmpty)
@@ -1477,7 +1597,8 @@ import XCTest
         _ = try await js(requester, "return await share(false);")
         try await pictureChanges(requester)
         let capture = try XCTUnwrap(TabShareService.captures.values.first)
-        do { try await until { browser.layoutSubtreeIfNeeded(); return capture.accepted > 30 } } catch { XCTFail(capture.picture); throw error }
+        let live = await noWindowServerPicture() == nil
+        do { try await until { browser.layoutSubtreeIfNeeded(); return live ? capture.accepted > 30 : capture.snapshots > 2 } } catch { XCTFail(capture.picture); throw error }
 
         // The yellow line, the bar and the card's round corners are all beside the picture: of
         // a blue page, the far end sees blue and nothing else, to the last pixel.
@@ -1497,14 +1618,14 @@ import XCTest
         }
         try await onlyBlue("On screen")
         // The command bar lies over the page: it is never in the picture, coming, there or going.
-        let (snapshots, frames) = (capture.snapshots, capture.accepted)
+        let (snapshots, frames, pictures) = (capture.snapshots, capture.accepted, capture.pictures)
         home.palette = .newTab
         try await onlyBlue("Command bar open")
         XCTAssertGreaterThan(capture.snapshots, snapshots, capture.picture)
         home.palette = nil
         try await onlyBlue("Command bar closed")
         source.navigate(to: url)
-        try await until { browser.layoutSubtreeIfNeeded(); return source.web.url == url && !source.web.isLoading && capture.accepted > frames + 10 }
+        try await until { browser.layoutSubtreeIfNeeded(); return source.web.url == url && !source.web.isLoading && (live ? capture.accepted > frames + 10 : capture.pictures > pictures + 2) }
 
         shown.store = other
         XCTAssertTrue(ShareStage.holds(source.web), "On its stage")

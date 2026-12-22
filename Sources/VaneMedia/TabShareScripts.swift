@@ -690,11 +690,14 @@ import vane
         feedOf.set(el, f);
         keep(feeding, f);
         for (const type of ['seeking', 'pause', 'emptied', 'ratechange', 'ended']) apply(listen, el, [type, () => { f.restart = true; }]);
+        // Unmuted, turned up, or its length known: `step` looks at it again.
+        for (const type of ['volumechange', 'durationchange']) apply(listen, el, [type, wake]);
       }
       f.ms = new WR(source);
       f.restart = true;
-      if (!ticking) { ticking = true; later(tick, 20); }
+      wake();
     }
+    function wake() { if (armed && !ticking) { ticking = true; later(tick, 20); } }
     function tick() {
       let busy = false;
       for (const ref of feeding) {
@@ -714,14 +717,18 @@ import vane
       try { if (f.decoder && f.decoder.state !== 'closed') f.decoder.close(); } catch (e) {}
       f.decoder = null; f.track = null; f.buffer = null;
       const F = f.ms && f.ms.deref();
-      if (F && F.file) { F.dead = true; F.frames = []; F.bytes = 0; if (files.get(f.el) === F) files.delete(f.el); }
+      if (F && F.file) { retire(F); if (files.get(f.el) === F) files.delete(f.el); }
       f.ms = null;
     }
     function step(f) {
       const el = f.el, ms = f.ms && f.ms.deref();
       if (!armed || !ms || el.paused || el.ended || el.readyState < 2 || sourceOf(el) !== ms || pageOwned.has(el) || drm.has(el)) return false;
       const now = el.currentTime, rate = el.playbackRate, wall = apply(clock, performance, []) / 1000;
-      if (!(rate > 0)) return false;
+      // Nothing to hear of one that is muted or turned right down: its file is not read, and
+      // its number goes to another, until `wake`.
+      if (!(rate > 0) || el.muted || !(el.volume > 0)) return false;
+      // A stream with no end (web radio) is never read: it cannot be read near a playhead.
+      if (ms.file && (ms.failed || (ms.remote && el.duration === Infinity))) return false;
       if (ms.file) fill(ms, now);
       const list = ms.file ? [ms] : sourceBuffers.get(ms);
       let buffer = null;
@@ -796,7 +803,7 @@ import vane
       });
     }
     function emit(f, until, rate) {
-      const el = f.el, gain = el.muted ? 0 : el.volume;
+      const gain = f.el.volume;
       for (let sent = 0; f.to < until && f.pcm.length && sent < 8;) {
         const seg = f.pcm[0], end = seg.t + seg.n / seg.rate;
         if (end <= f.to + 1e-4) { f.pcm.shift(); continue; }
@@ -1539,7 +1546,8 @@ import vane
               } catch (e) {}
               return url;
             });
-            apply(listen, document, ['loadstart', e => { if (e.target instanceof Media) hold(e.target); }, true]);
+            for (const type of ['loadstart', 'emptied'])
+              apply(listen, document, [type, e => { if (e.target instanceof Media) hold(e.target); }, true]);
 
             // The page routing an element into a graph of its own: that graph's connection to
             // the speakers is tapped, so the element is not decoded as well.
@@ -1581,7 +1589,7 @@ import vane
                 // has usually just been asked for (the src set in this same task), so its
                 // loadstart is still to come.
                 apply(listen, el, ['playing', () => remember(el)]);
-                apply(listen, el, ['loadstart', () => hold(el)]);
+                for (const type of ['loadstart', 'emptied']) apply(listen, el, [type, () => hold(el)]);
               }
               hold(el);
               greet();
