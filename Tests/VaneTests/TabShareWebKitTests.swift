@@ -169,6 +169,9 @@ import XCTest
             window.contentView!.addSubview(tab.web)
         }
         awake(tab, true)
+        // The far end of the call is in the same page. WebKit names addresses by mDNS, which
+        // Xcode Cloud's machines cannot look up; plain ones connect anywhere.
+        VaneSetBooleanPreference(tab.web, NSSelectorFromString("_setICECandidateFilteringEnabled:"), false)
         let url = try server.url(path)
         tab.navigate(to: url)
         try await until { tab.web.url == url && !tab.web.isLoading }
