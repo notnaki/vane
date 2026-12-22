@@ -958,6 +958,7 @@ package struct TitleReveal: Equatable, Sendable {
         // Every frame, page world: it does nothing unless the page's UA already says Chrome.
         c.addUserScript(WKUserScript(source: ActAsChrome.script, injectionTime: .atDocumentStart,
                                     forMainFrameOnly: false, in: .page))
+        PasskeyRequests.install(on: c)
         c.addUserScript(WKUserScript(source: SitePermissionDocument.script, injectionTime: .atDocumentStart,
                                     forMainFrameOnly: true, in: SitePermissionDocument.world))
         DevicesHooks.install(c)

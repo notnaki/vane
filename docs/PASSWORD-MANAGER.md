@@ -222,7 +222,10 @@ plaintext-export action. No strength or reused-password analysis is added.
 Passkeys are WebKit's own: Apple approved Vane's managed browser passkey entitlement
 (2026-10-06), and builds signed with the provisioning profile that carries it (releases from
 0.2.4) hand WebAuthn requests to the macOS passkey sheet. Ad-hoc and unprovisioned builds lack
-it, and Settings says so. Vane does not store or simulate passkeys itself.
+it, and Settings says so. Vane does not store or simulate passkeys itself. A page's
+background request for username-field suggestions (`mediation: 'conditional'`) stays pending
+without reaching WebKit: its Mac web view cannot show those suggestions, and with several web
+views in one window the request could block the passkey sheet (`PasskeyRequests.swift`).
 
 ## Apple Passwords and iCloud Keychain
 
