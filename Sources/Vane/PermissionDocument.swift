@@ -8,7 +8,9 @@ import WebKit
     static let script = """
     (() => {
       const fresh = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join('-');
-      const state = { token: fresh(), alive: true };
+      let click = -Infinity;
+      addEventListener('click', e => { if (e.isTrusted) click = performance.now(); }, true);
+      const state = { token: fresh(), alive: true, get clicked() { return performance.now() - click < 5000; } };
       globalThis.__vanePermissionDocument = state;
       addEventListener('pagehide', () => { state.alive = false; });
       addEventListener('pageshow', e => { if (e.persisted) { state.token = fresh(); state.alive = true; } });
@@ -22,11 +24,14 @@ import WebKit
     private let generation: UInt
     private let token: String
     let scope: SitePermissions.Scope
+    /// The user clicked in the page just before it asked. `navigator.userActivation` can't
+    /// say so here: `evaluateJavaScript` runs as a user gesture itself.
+    let clicked: Bool
 
     private init(tab: Tab, web: WKWebView, window: NSWindow, frame: WKFrameInfo,
-                 scope: SitePermissions.Scope, generation: UInt, token: String) {
+                 scope: SitePermissions.Scope, generation: UInt, token: String, clicked: Bool) {
         self.tab = tab; self.web = web; self.window = window; self.frame = frame
-        self.scope = scope; self.generation = generation; self.token = token
+        self.scope = scope; self.generation = generation; self.token = token; self.clicked = clicked
     }
 
     static func capture(tab: Tab, web: WKWebView, topOrigin: WKSecurityOrigin,
@@ -38,7 +43,8 @@ import WebKit
               let snapshot = await snapshot(web, frame: frame), snapshot.alive,
               URL(string: snapshot.href) == frame.request.url else { return nil }
         let document = SitePermissionDocument(tab: tab, web: web, window: window, frame: frame,
-                                              scope: requesting, generation: generation, token: snapshot.token)
+                                              scope: requesting, generation: generation, token: snapshot.token,
+                                              clicked: snapshot.clicked)
         return document.ownerIsCurrent ? document : nil
     }
 
@@ -58,7 +64,7 @@ import WebKit
         return ownerIsCurrent && value.alive && value.token == token
     }
 
-    private struct Snapshot: Decodable { let token: String; let href: String; let alive: Bool }
+    private struct Snapshot: Decodable { let token: String; let href: String; let alive: Bool; let clicked: Bool }
     private static func snapshot(_ web: WKWebView, frame: WKFrameInfo) async -> Snapshot? {
         let value: String? = await withCheckedContinuation { continuation in
             web.evaluateJavaScript("JSON.stringify({...globalThis.__vanePermissionDocument, href: location.href})",
