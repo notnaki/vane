@@ -259,6 +259,18 @@ extension NSAppearance {
         dark.layer?.add(animation, forKey: "opacity")
     }
 
+    /// A blur mounted part-way through a blend joins it where it is.
+    func copyBlend(to other: SpaceGlassSurface) {
+        guard let source = dark.layer, let layer = other.dark.layer,
+              let installed = source.animation(forKey: "opacity"),
+              let animation = installed.copy() as? CAAnimation else { return }
+        animation.beginTime = layer.convertTime(source.convertTime(installed.beginTime, to: nil), from: nil)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak other] in MainActor.assumeIsolated { other?.settle() } }
+        other.join(animation)
+        CATransaction.commit()
+    }
+
     /// At rest only one of the two full-window blurs is drawn.
     func settle() {
         guard dark.layer?.animation(forKey: "opacity") == nil else { return }
@@ -337,17 +349,15 @@ private final class ThemeGrainFadeCompletion: NSObject, CAAnimationDelegate {
 
     func addGlass(_ glass: SpaceGlassSurface) {
         guard !glasses.contains(glass) else { return }
+        let shown = glasses.allObjects.first
         glasses.add(glass)
         if let target { glass.show(target.dark) }
+        shown?.copyBlend(to: glass)
     }
 
     private func copyInstalledAnimations(to copy: ThemeWashSurface) {
-        if let source = glasses.allObjects.first?.dark.layer, let installed = source.animation(forKey: "opacity") {
-            for glass in copy.glasses.allObjects {
-                guard let layer = glass.dark.layer, let animation = installed.copy() as? CAAnimation else { continue }
-                animation.beginTime = layer.convertTime(source.convertTime(installed.beginTime, to: nil), from: nil)
-                glass.join(animation)
-            }
+        if let shown = glasses.allObjects.first {
+            for glass in copy.glasses.allObjects { shown.copyBlend(to: glass) }
         }
         // A newly mounted copy can join a transition already on the compositor.
         for (source, destination) in zip([base, overlay, tint, grain.layer],

@@ -33,6 +33,10 @@ import XCTest
         XCTAssertEqual(fade?.duration, 0.3)
         XCTAssertFalse(glass.light.isHidden)
 
+        let late = SpaceGlassSurface()
+        surface.addGlass(late)
+        XCTAssertNotNil(late.dark.layer?.animation(forKey: "opacity"))
+
         surface.finishNative(token: token, wash: dark)
         XCTAssertNil(glass.dark.layer?.animation(forKey: "opacity"))
         XCTAssertEqual(glass.dark.alphaValue, 1)

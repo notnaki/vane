@@ -1867,6 +1867,8 @@ private struct SpaceSwipe: ViewModifier {
             landing = true
             let window = store.window
             Motion.spaceHandoff { store.switchTo(space: target) }
+            // A refused hop (the Space went away mid-swipe) keeps this window; a real one took it.
+            store.applySpaceAppearance()
             landing = false
             landingFrom = nil
             Motion.spaceHandoff {
