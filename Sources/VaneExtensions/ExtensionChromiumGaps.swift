@@ -130,7 +130,10 @@ import vane
             .filter(api => api?.runtime?.getManifest); // Never a page's own `chrome`.
           if (typeof ServiceWorkerGlobalScope === 'function' || typeof globalThis.addEventListener !== 'function'
               || !apis.length || globalThis[key]) return;
-          Object.defineProperty(globalThis, key, {value: true});
+          // WebKit holds a prototype no object uses only weakly: kept here, or a collection before
+          // the first listener would remake it without the patch.
+          const patched = [];
+          Object.defineProperty(globalThis, key, {value: patched});
           const live = new Map();
           let shown = true, added = [];
           const each = body => { try { body(); } catch (error) { console.error(error); } };
@@ -166,6 +169,7 @@ import vane
                 || typeof proto.addListener !== 'function' || typeof proto.removeListener !== 'function') return;
             const add = proto.addListener, remove = proto.removeListener;
             Object.defineProperty(proto, key, {value: true});
+            patched.push(proto);
             Object.defineProperty(proto, 'addListener', {configurable: true, writable: true, value: function (listener, ...rest) {
               if (typeof listener !== 'function') return add.call(this, listener, ...rest);
               const entry = live.get(this) ?? {add, remove, listeners: new Map()};
