@@ -49,7 +49,8 @@ extension URLHandling {
     /// macOS 12+ API, so no LSSetDefaultHandlerForURLScheme fallback is reachable at our
     /// 26.0 deployment target. macOS puts up its own "Use Vane as your default browser?"
     /// confirmation; a refusal there comes back as an error, not a silent no-op.
-    package static func makeDefaultBrowser() {
+    /// `answered` runs once macOS has the user's answer, whatever it was.
+    package static func makeDefaultBrowser(answered: @escaping @MainActor () -> Void = {}) {
         let me = Bundle.main.bundleURL
         // https alone is what puts up macOS's one "default web browser?" question. Asking
         // for http in the same breath made a second request race that dialog and fail at
@@ -63,6 +64,7 @@ extension URLHandling {
                 $0.domain == NSCocoaErrorDomain && $0.code == NSUserCancelledError
             } ?? false
             Task { @MainActor in
+                answered()
                 if reason == nil || isDefaultBrowser {
                     NSWorkspace.shared.setDefaultApplication(at: me, toOpenURLsWithScheme: "http") { _ in }
                     return

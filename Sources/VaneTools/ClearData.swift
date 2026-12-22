@@ -197,7 +197,7 @@ struct ClearDataSheet: View {
         VStack(alignment: .leading, spacing: Look.inset * 1.5) {
             Text("Clear Browsing Data").font(Look.heading)
             Text("From “\(profileName)”. Other profiles are not touched.")
-                .font(Look.footnote).foregroundStyle(Look.inkQuiet)
+                .font(Look.footnote).foregroundStyle(Look.inkSecondary)
 
             SettingsCard {
                 SettingsRow("Time range") {

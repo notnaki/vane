@@ -359,7 +359,7 @@ import vane
         Self.saved[profileID] = UndoRecord(before: before.filter { affected.contains($0.space.id) },
             after: Dictionary(uniqueKeysWithValues: capture().filter { affected.contains($0.space.id) }.map { ($0.space.id, $0.mark) }),
             previousArchive: [], addedArchive: [])
-        finished("Moved \(moved.count) tabs to \(after[target].space.name)")
+        finished("Moved \(counted(moved.count, "tab")) to \(after[target].space.name)")
         return true
     }
 
@@ -595,7 +595,7 @@ import vane
         Self.saved[profileID] = UndoRecord(before: before.filter { affected.contains($0.space.id) },
             after: published,
             previousArchive: [], addedArchive: [])
-        finished("Moved \(moved.count) tabs to \(after[target].space.name)")
+        finished("Moved \(counted(moved.count, "tab")) to \(after[target].space.name)")
         return true
     }
 

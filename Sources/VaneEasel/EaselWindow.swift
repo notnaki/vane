@@ -826,6 +826,7 @@ struct GlobalEaselsPane: View {
 }
 
 private struct EaselLibraryContent: View {
+    @Environment(\.spaceChromeTheme) private var chromeTheme
     @EnvironmentObject private var store: TabStore
     let entries: [EaselLibraryEntry]
     let failures: [GlobalEaselLibrary.RepositoryFailure]
@@ -842,11 +843,11 @@ private struct EaselLibraryContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Look.inkTertiary)
+                Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(Look.inkTertiary)
                 TextField("Search Easels…", text: $library.query).textFieldStyle(.plain)
-                    .font(.system(size: 15, weight: .medium)).focused($searchFocused)
-            }.padding(.horizontal, 14).frame(height: 42)
-                .background(Look.controlFill, in: .rect(cornerRadius: 18))
+                    .font(Look.libraryControlText.font).focused($searchFocused)
+            }.padding(.horizontal, 14).frame(height: Look.libraryField)
+                .background(chromeTheme.controlFill, in: .rect(cornerRadius: Look.pillRadius))
             ScrollView {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     ForEach(matching) { entry in
@@ -855,9 +856,12 @@ private struct EaselLibraryContent: View {
                     }
                 }.padding(4)
                     .animation(Motion.reduced ? nil : Look.list, value: matching.map(\.id))
+            }
+            // Centred in the column, as every other Library section's empty line is.
+            .overlay {
                 if matching.isEmpty {
                     Text(entries.isEmpty ? "Your Easels will appear here." : "No Easels match your search.")
-                        .font(.callout).foregroundStyle(.secondary).padding(.top, 32)
+                        .font(Look.small).foregroundStyle(Look.inkSecondary)
                 }
             }
             HStack {
@@ -866,7 +870,7 @@ private struct EaselLibraryContent: View {
                 Menu {
                     Button("Import Easel…") { importBoard() }
                 } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .menuStyle(.borderlessButton).tint(Look.inkSecondary).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel("More Easel actions")
             }.buttonStyle(.plain).font(.callout).padding(.horizontal, 4).padding(.bottom, 8)
             ForEach(failures) { failure in

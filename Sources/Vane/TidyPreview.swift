@@ -53,7 +53,7 @@ package func applyTidyGroups(_ groups: [TidyTabs.Group], to store: TabStore) -> 
     let count = TidyTabs.apply(groups, to: store)
     guard count > 0 else { return 0 }
     rebuild()
-    Toasts.show("Tidied into \(count) folders", icon: .symbol("folder"), action: ("Undo", { [weak store] in
+    Toasts.show("Tidied into \(counted(count, "folder"))", icon: .symbol("folder"), action: ("Undo", { [weak store] in
         guard let store else { return }
         TidyTabs.undo(store)
         rebuild()

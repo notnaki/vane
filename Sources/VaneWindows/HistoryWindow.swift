@@ -79,6 +79,8 @@ private struct HistoryView: View {
     @State private var searching = true
     @State private var selection: Visit.ID?
     @State private var hovered: Visit.ID?
+    /// Only the arrow keys scroll the list: a clicked row is already on screen.
+    @State private var keyboardRevision = 0
     /// Which half of the window the keyboard is talking to: typing goes to the field, ⌫
     /// to the list. Clicking a row moves it, so a row you just clicked can be forgotten
     /// with the next keystroke.
@@ -196,9 +198,9 @@ private struct HistoryView: View {
                 .fixedSize()
             }
             Spacer()
-            Text(searching ? "Updating history…" : "\(visits.count)\(visits.count == Self.limit ? "+" : "") visits")
+            Text(searching ? "Updating history…" : visits.count == Self.limit ? "\(visits.count)+ visits" : counted(visits.count, "visit"))
                 .font(Look.caption).monospacedDigit().foregroundStyle(Look.inkSecondary)
-                .accessibilityLabel(searching ? "Updating history" : "Showing \(visits.count) visits")
+                .accessibilityLabel(searching ? "Updating history" : "Showing \(counted(visits.count, "visit"))")
         }
     }
 
@@ -233,10 +235,12 @@ private struct HistoryView: View {
 
     private var empty: some View {
         SecondaryWindowEmptyState(
-            title: searching ? "Searching history…" : query.isEmpty ? "No history yet" : "No matching pages",
+            title: searching ? "Searching history…" : !query.isEmpty ? "No matching pages"
+                : period == .all ? "No history yet" : "No visits in this period",
             subtitle: profileID == Profile.incognito.id ? "Pages visited in private browsing are not saved."
-                : query.isEmpty ? "Pages you visit will appear here, grouped by day."
-                : "Try a different title or address.",
+                : !query.isEmpty ? "Try a different title or address."
+                : period == .all ? "Pages you visit will appear here, grouped by day."
+                : "Choose a longer date range to see older pages.",
             icon: "clock.arrow.circlepath")
     }
 
@@ -277,7 +281,7 @@ private struct HistoryView: View {
                 open(visit)
                 return .handled
             }
-            .onChange(of: selection) {
+            .onChange(of: keyboardRevision) {
                 guard let selection else { return }
                 withAnimation(reduceMotion || batterySaver.isActive ? nil : Look.quick) {
                     proxy.scrollTo(selection, anchor: .center)
@@ -366,6 +370,7 @@ private struct HistoryView: View {
         let current = visits.firstIndex { $0.id == selection } ?? (delta > 0 ? -1 : visits.count)
         let next = max(0, min(visits.count - 1, current + delta))
         selection = visits[next].id
+        keyboardRevision += 1
         axAnnounce(visits[next].display)
     }
 

@@ -158,7 +158,7 @@ struct PasswordChooserCard: View {
         .accessibilityLabel("Saved logins for \(choice.host)")
         // It appears under the field with no focus change, so say so — and say only the
         // usernames, which is all this view ever knows.
-        .onAppear { axAnnounce("\(choice.accounts.count) saved logins for \(choice.host). "
+        .onAppear { axAnnounce("\(counted(choice.accounts.count, "saved login")) for \(choice.host). "
                               + "Up and Down to choose, Return to fill, Escape to dismiss.") }
     }
 }
@@ -254,6 +254,7 @@ extension PasswordChooser {
         case 36, 76:
             // Swallowed, not passed on: the page focused its login for this very key.
             if tab.passwordChoice?.armed() == true { tab.fillSelected() }
+        case 53: return false // `dismiss`, from the window's own Escape order
         default:
             tab.closeChooser(.input)
             return false // let the original key reach the field

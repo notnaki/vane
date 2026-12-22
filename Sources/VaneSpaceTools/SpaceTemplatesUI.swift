@@ -62,7 +62,7 @@ struct SpaceTemplatesSheet: View {
                         }
                         WorkspaceContentsPreview(layout: layout, unlocked: model.unlocked, canPreview: model.canPreview)
                         if layout.omitted > 0 {
-                            Text("\(layout.omitted) blank, file, or local document tab(s) are excluded.")
+                            Text("\(counted(layout.omitted, "blank, file, or local document tab")) \(layout.omitted == 1 ? "is" : "are") excluded.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         if model.saving && replacing {
@@ -147,13 +147,13 @@ struct SpaceTemplatesSheet: View {
                         Button { replacing = false; model.select(template) } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(template.name).lineLimit(2)
-                                Text("\(template.layout.tabs.count) tabs · \(template.layout.splits.count) splits")
+                                Text("\(counted(template.layout.tabs.count, "tab")) · \(counted(template.layout.splits.count, "split"))")
                                     .font(.caption).foregroundStyle(.secondary)
                             }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
                                 .background(!model.saving && model.selection == template.id ? chromeTheme.selected : chromeTheme.controlFill,
                                             in: .rect(cornerRadius: Look.pillRadius))
                         }.buttonStyle(TactileButtonStyle(scales: false)).disabled(model.busy)
-                            .accessibilityLabel("Template \(template.name), \(template.layout.tabs.count) tabs")
+                            .accessibilityLabel("Template \(template.name), \(counted(template.layout.tabs.count, "tab"))")
                     }
                     if model.templates.isEmpty {
                         Text("No saved templates yet.").foregroundStyle(.secondary).font(.callout).padding(.top, 12)

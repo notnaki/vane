@@ -343,11 +343,26 @@ private struct ToastSlot: View {
     }
 }
 
+/// The toasts of a one-page window, which has no sidebar for them to sit in. Bottom right:
+/// the hovered link's address and Little Vane's downloads use the left corner.
+struct OnePageToasts: ViewModifier {
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .bottomTrailing) {
+            ToastHost(ownOnly: true, alignment: .trailing)
+                .frame(width: Look.sidebarWidth, alignment: .trailing)
+                .padding(.trailing, 16 - Look.inset).padding(.bottom, 16)
+        }
+    }
+}
+
 /// The pills, drawn once in their owning window. The presentation follows the sidebar
 /// or Library footer when visible, and the page corner when all chrome is hidden.
 /// Dark whatever the appearance, like the command bar, with the space's colour washed over it.
 struct ToastHost: View {
     var stickyOnly = false
+    /// A Little Vane or a Peek: only its own page's news. News about the app itself is
+    /// already on the browser window.
+    var ownOnly = false
     /// Over the sidebar or Library a short pill centres under a full-width update card
     /// rather than hugging its left edge; at the page corner it keeps to the corner.
     var alignment: HorizontalAlignment = .leading
@@ -388,7 +403,7 @@ struct ToastHost: View {
     /// itself, which have no window of their own.
     private var mine: [Toasts.Toast] {
         toasts.showing.filter {
-            (!stickyOnly || $0.sticky) && ($0.owner == nil || $0.owner == ObjectIdentifier(store))
+            (!stickyOnly || $0.sticky) && ($0.owner == nil ? !ownOnly : $0.owner == ObjectIdentifier(store))
         }
     }
 

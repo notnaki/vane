@@ -83,6 +83,21 @@ import vane
     }
 
 
+    /// Settings' Remove on an imported list. The saved name goes before the file, so a
+    /// compile that starts in between never looks for a missing one.
+    package static func removeImportedList(_ name: String) {
+        guard name == URL(fileURLWithPath: name).lastPathComponent, name.hasSuffix(".txt") else { return }
+        let defaults = UserDefaults.vane
+        let lists = defaults.stringArray(forKey: "blockerImportedLists") ?? []
+        guard lists.contains(name) else { return }
+        defaults.set(lists.filter { $0 != name }, forKey: "blockerImportedLists")
+        var titles = defaults.dictionary(forKey: "blockerImportedNames") as? [String: String] ?? [:]
+        titles[name] = nil
+        defaults.set(titles, forKey: "blockerImportedNames")
+        try? FileManager.default.removeItem(at: importedDirectory.appendingPathComponent(name))
+        refresh()
+    }
+
     /// Add a filter list from disk. Anything in EasyList syntax works — uBlock/AdGuard
     /// subscription files, a hand-written list, whatever the user already has.
     static func addListFromDisk() {

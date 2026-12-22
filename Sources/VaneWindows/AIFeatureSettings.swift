@@ -36,8 +36,8 @@ struct AIFeatureSettings: View {
             SettingsRow("Rename messy downloads", icon: "arrow.down.doc.fill", tint: .purple) {
                 Toggle("Rename messy downloads", isOn: $downloads).labelsHidden().disabled(unavailable(.downloads))
             }
-            SettingsRow("Rename favorite and pinned tab titles", icon: "textformat", tint: .purple) {
-                Toggle("Rename favorite and pinned tab titles", isOn: $titles).labelsHidden().disabled(unavailable(.tabTitles))
+            SettingsRow("Rename favourite and pinned tab titles", icon: "textformat", tint: .purple) {
+                Toggle("Rename favourite and pinned tab titles", isOn: $titles).labelsHidden().disabled(unavailable(.tabTitles))
             }
             Footnote(!enabled ? "AI is off. Browsing works without it."
                 : "Each feature uses its selected AI connection. Grouping runs when you choose Tidy Tabs.")

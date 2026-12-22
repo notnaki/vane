@@ -55,8 +55,7 @@ struct GeneralPane: View {
             SettingsCard {
                 SettingsRow("Default browser", icon: "globe", tint: .blue) {
                     Button(isDefault ? "Vane is your default browser" : "Make Vane Default…") {
-                        URLHandling.makeDefaultBrowser()
-                        isDefault = URLHandling.isDefaultBrowser
+                        URLHandling.makeDefaultBrowser { isDefault = URLHandling.isDefaultBrowser }
                     }
                     .disabled(isDefault)
                 }
@@ -865,7 +864,7 @@ struct UIAnimationsPane: View {
                     .help("Restore every animation speed, including hidden search results")
             }
             Text("Below 1× is slower; above 1× is faster. Changes apply to the next animation.")
-                .font(Look.footnote).foregroundStyle(Look.inkQuiet)
+                .font(Look.footnote).foregroundStyle(Look.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 let matches = UIAnimation.search(query)
@@ -884,7 +883,7 @@ struct UIAnimationsPane: View {
             .frame(maxHeight: .infinity)
             .animation(Motion.reduced ? nil : Look.quick, value: UIAnimation.search(query))
             Text("System Reduce Motion and Battery Saver still take priority. These settings affect Vane’s interface, not animations on websites.")
-                .font(Look.footnote).foregroundStyle(Look.inkQuiet)
+                .font(Look.footnote).foregroundStyle(Look.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.top, Look.inset * 2)
@@ -906,7 +905,7 @@ struct UIAnimationSpeedRow: View {
         HStack(spacing: Look.inset * 2) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(animation.title).font(Look.text).foregroundStyle(Look.inkPrimary)
-                Text(animation.detail).font(Look.footnote).foregroundStyle(Look.inkQuiet)
+                Text(animation.detail).font(Look.footnote).foregroundStyle(Look.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

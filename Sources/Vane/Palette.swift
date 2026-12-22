@@ -1593,7 +1593,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    siteSection("Favorites", indices: favorites)
+                    siteSection("Favourites", indices: favorites)
                     siteSection("Frequently Visited", indices: frequent)
                 }
                 .padding(16)

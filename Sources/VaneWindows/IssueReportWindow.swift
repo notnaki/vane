@@ -166,7 +166,7 @@ private struct IssueReportView: View {
                                 }
                             }
                             .fixedSize()
-                            Text("\(session.draft.selectedEvents.count) events · Snapshot at \(session.draft.snapshot.capturedAt.formatted(date: .omitted, time: .standard))")
+                            Text("\(counted(session.draft.selectedEvents.count, "event")) · Snapshot at \(session.draft.snapshot.capturedAt.formatted(date: .omitted, time: .standard))")
                                 .font(Look.footnote).foregroundStyle(Look.inkSecondary)
                             Text("Keeps at most 2,000 events from the last 5 minutes in memory. Reopen this window for a fresh snapshot.")
                                 .font(Look.caption).foregroundStyle(Look.inkSecondary)

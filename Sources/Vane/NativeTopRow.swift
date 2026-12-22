@@ -246,10 +246,10 @@ struct NativeTopRow: NSViewRepresentable {
                                     theme: theme, inSidebar: inSidebar)
         }
         set(toggle, "Toggle Sidebar", shortcut: Keybindings.binding(for: .toggleSidebar).display)
-        set(back, "Back", hint: "Hold for recent pages", shortcut: "⌘[")
-        set(forward, "Forward", hint: "Hold for recent pages", shortcut: "⌘]")
+        set(back, "Back", hint: "Hold for recent pages", shortcut: Keybindings.binding(for: .back).display)
+        set(forward, "Forward", hint: "Hold for recent pages", shortcut: Keybindings.binding(for: .forward).display)
         set(overflow, "Navigation Actions", hint: "Reload and toggle sidebar")
-        set(reload, loading ? "Stop Loading" : "Reload Page", shortcut: loading ? nil : "⌘R")
+        set(reload, loading ? "Stop Loading" : "Reload Page", shortcut: loading ? nil : Keybindings.binding(for: .reload).display)
         reload.label = loading ? "Stop Loading" : "Reload Page"
     }
 

@@ -291,7 +291,7 @@ private struct ICloudRemovalReview: View {
                         .font(Look.footnote).foregroundStyle(.secondary)
                 }
             }.frame(height: 300)
-            Text("Selected: \(selected.count) categories").font(Look.footnote)
+            Text("Selected: \(counted(selected.count, "category", "categories"))").font(Look.footnote)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)

@@ -109,7 +109,7 @@ package struct WebsiteDataSheet: View {
                         } label: {
                             VStack(alignment: .leading, spacing: Look.rowGap) {
                                 Text(entry.name).lineLimit(2).foregroundStyle(Look.inkPrimary)
-                                Text("\(entry.types.count) data categories · Usage unavailable")
+                                Text("\(counted(entry.types.count, "data category", "data categories")) · Usage unavailable")
                                     .font(Look.footnote).foregroundStyle(Look.inkSecondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading).padding(Look.rowInset)
