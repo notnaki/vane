@@ -96,6 +96,20 @@ extension View {
     }
 }
 
+/// Liquid Glass under a wash of the surface's own fill, as strong as the Transparency setting
+/// leaves it. A wash rather than a glass tint: over a white page a tint alone leaves mid-grey,
+/// where white ink and blue verbs disappear.
+struct GlassGround<S: Shape>: View {
+    let shape: S
+    let fill: Color
+    @ScreenPref(SidebarToolPreferences.glassTransparencyKey) var transparency = SidebarToolPreferences.defaultGlassTransparency
+
+    var body: some View {
+        shape.fill(fill.opacity(1 - transparency))
+            .background { Color.clear.glassEffect(.regular, in: shape) }
+    }
+}
+
 /// The ground of a floating surface outside Mac style: flat, or Liquid Glass when the glass
 /// preference is on. Only the ground branches, so switching
 /// live keeps the surface's own state: a find bar's query and focus.
@@ -109,11 +123,7 @@ private struct FloatingGround<S: Shape>: ViewModifier {
         content.background {
             if glass ?? false {
                 // The ink on these surfaces is white in every appearance, so the glass stays dark.
-                // A wash rather than a glass tint: over a white page a tint alone leaves mid-grey,
-                // where the white ink and the blue verbs disappear.
-                shape.fill(fill.opacity(0.65))
-                    .background { Color.clear.glassEffect(.regular, in: shape) }
-                    .environment(\.colorScheme, .dark)
+                GlassGround(shape: shape, fill: fill).environment(\.colorScheme, .dark)
             } else {
                 ZStack {
                     shape.fill(Look.barMaterial)
@@ -132,7 +142,7 @@ extension View {
     }
 
     /// A popup card over the page: `Look.panelFill`, or glass when the glass preference is on.
-    /// The wash is heavy because these hold small text and logins; the ink follows appearance.
+    /// The ink on these follows the appearance.
     func panelGround(radius: CGFloat) -> some View { modifier(PanelGround(radius: radius)) }
 }
 
@@ -143,8 +153,7 @@ private struct PanelGround: ViewModifier {
     func body(content: Content) -> some View {
         content.background {
             if glass ?? Look.mac {
-                RoundedRectangle(cornerRadius: radius).fill(Look.panelFill.opacity(0.65))
-                    .background { Color.clear.glassEffect(.regular, in: .rect(cornerRadius: radius)) }
+                GlassGround(shape: .rect(cornerRadius: radius), fill: Look.panelFill)
             } else {
                 RoundedRectangle(cornerRadius: radius).fill(Look.panelFill)
             }

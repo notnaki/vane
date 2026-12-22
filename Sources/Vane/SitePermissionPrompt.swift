@@ -68,7 +68,7 @@ import SwiftUI
             messageText, informativeText, persistentAllowTitle, symbol, respond))
             .frame(width: min(width, max(180, content.bounds.width - 24)))
             // The popover's own material lets a pale page wash out the question.
-            .background { Look.panelFill.opacity(0.6).ignoresSafeArea() }
+            .background(PopoverGround())
         let controller = NSHostingController(rootView: view)
         popover.contentViewController = controller
         popover.contentSize = controller.view.fittingSize
@@ -96,6 +96,33 @@ import SwiftUI
     }
 
     package func popoverDidClose(_ notification: Notification) { finish(.abort) }
+}
+
+/// A wash over a popover's whole bubble. A background on the content stops short of the arrow,
+/// so this one sits in the popover's frame view, which clips it to the bubble's outline.
+private struct PopoverGround: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Anchor() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Wash: NSView {
+        override var wantsUpdateLayer: Bool { true }
+        override func updateLayer() {
+            layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.6).cgColor
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    private final class Anchor: NSView {
+        private let wash = Wash()
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            wash.removeFromSuperview()
+            guard let content = window?.contentView, let frame = content.superview else { return }
+            wash.frame = frame.bounds
+            wash.autoresizingMask = [.width, .height]
+            frame.addSubview(wash, positioned: .below, relativeTo: content)
+        }
+    }
 }
 
 package struct PermissionButtonStyle: ButtonStyle {

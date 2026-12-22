@@ -100,11 +100,13 @@ import SwiftUI
         pressed = answer
         // Translucent when the user asks for glass surfaces, like the popovers.
         let glass = UserDefaults.vane.object(forKey: SidebarToolPreferences.glassKey) as? Bool ?? Look.mac
+        let transparency = UserDefaults.vane.object(forKey: SidebarToolPreferences.glassTransparencyKey) as? Double
+            ?? SidebarToolPreferences.defaultGlassTransparency
         window.isOpaque = !glass
         window.backgroundColor = glass ? .clear : .windowBackgroundColor
         let host = NSHostingView(rootView: content(respond: answer)
             .background {
-                if glass { WindowGlass(material: .popover).overlay(Look.panelFill.opacity(0.4)) }
+                if glass { WindowGlass(material: .popover).overlay(Look.panelFill.opacity(1 - transparency)) }
             })
         // The hidden titlebar is still a safe area; without this every card gets ~28 pt of
         // empty space above its title on top of the 18 pt padding.
