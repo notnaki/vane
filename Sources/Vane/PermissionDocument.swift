@@ -37,7 +37,7 @@ import WebKit
     static func capture(tab: Tab, web: WKWebView, topOrigin: WKSecurityOrigin,
                         frame: WKFrameInfo, generation: UInt, window: NSWindow) async -> SitePermissionDocument? {
         guard frame.isMainFrame, frame.webView === web, tab.existingWeb === web,
-              tab.permissionGeneration == generation, web.window === window, window.isVisible, !web.isHiddenOrHasHiddenAncestor,
+              tab.permissionGeneration == generation, web.window === window, window.isVisible, !web.isOutOfSight,
               let top = scope(topOrigin, tab: tab), top == SitePermissions.scope(for: tab),
               let requesting = scope(frame.securityOrigin, tab: tab), requesting == top,
               let snapshot = await snapshot(web, frame: frame), snapshot.alive,
@@ -56,7 +56,7 @@ import WebKit
     var ownerIsCurrent: Bool {
         guard let tab, let web, let window else { return false }
         return tab.existingWeb === web && tab.permissionGeneration == generation
-            && web.window === window && window.isVisible && !web.isHiddenOrHasHiddenAncestor
+            && web.window === window && window.isVisible && !web.isOutOfSight
     }
 
     func isCurrent() async -> Bool {
@@ -82,6 +82,7 @@ extension Tab {
     func endPermissionDocument(navigationStarted: Bool = false) {
         ExternalApps.dismiss(for: self)
         DevicesHooks.endDocument(id, navigationStarted)
+        if !navigationStarted { TabShareHooks.documentEnded(self) }
         permissionGeneration &+= 1
         SitePermissions.endDocument(tabID: id, preservingLocation: navigationStarted)
         existingWeb?.setCameraCaptureState(.none, completionHandler: nil)

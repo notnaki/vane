@@ -387,7 +387,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// left while previews are on; dropped when the tab sleeps (`suspended`) and when
     /// previews are turned off (`TabPreviewCard.settingWatch`), so no card-sized image
     /// (~0.5 MB) outlives its page or the feature.
-    var previewSnapshot: NSImage?
+    package var previewSnapshot: NSImage?
     var presentationGeneration = 0
     package var permissionGeneration: UInt = 0
     let draftProtection = DraftProtection()
@@ -406,7 +406,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// Starts at once, so a tab being left is captured before its page leaves the window.
     func refreshPreviewSnapshot(then done: (@MainActor () -> Void)? = nil) {
         TabPreviewCard.settingWatch.activate()
-        guard TabPreviewCard.enabled, !suspended, let web = existingWeb, web.window != nil, !web.isHiddenOrHasHiddenAncestor else { return }
+        guard TabPreviewCard.enabled, !suspended, let web = existingWeb, web.window != nil, !web.isOutOfSight else { return }
         let configuration = WKSnapshotConfiguration()
         configuration.snapshotWidth = TabPreviewCard.width as NSNumber
         configuration.afterScreenUpdates = false
@@ -961,6 +961,7 @@ package struct TitleReveal: Equatable, Sendable {
         c.addUserScript(WKUserScript(source: SitePermissionDocument.script, injectionTime: .atDocumentStart,
                                     forMainFrameOnly: true, in: SitePermissionDocument.world))
         DevicesHooks.install(c)
+        TabShareHooks.install(c)
         c.addUserScript(
             WKUserScript(source: Autofill.script, injectionTime: .atDocumentEnd,
                          forMainFrameOnly: false, in: Autofill.world))
@@ -1024,6 +1025,7 @@ package struct TitleReveal: Equatable, Sendable {
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: SiteBoostScripts.world, name: SiteBoostScripts.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: ChromeWebStorePage.world, name: ChromeWebStorePage.messageName)
         DevicesHooks.attach(self, web)
+        TabShareHooks.attach(self, web)
         NativePiPHostBridge.register(tab: self, web: web)
         WebNotifications.attach(self, web)
         if let linkView = web as? LinkContextWebView {
@@ -1545,6 +1547,7 @@ package struct TitleReveal: Equatable, Sendable {
         certificateNavigation = nil
         MediaState.shared.forget(id)
         NativePiPHostBridge.unregister(id)
+        TabShareHooks.released(self)
         guard let old = existingWeb else { return }
         FullscreenNotice.hide(over: old, immediately: true)
         titleSettleTask?.cancel()
@@ -2377,6 +2380,7 @@ package struct TitleReveal: Equatable, Sendable {
         // load fails after its replacement was allowed.
         guard ownsNavigation(navigation, in: w) else { return }
         DiagnosticLog.shared.record(.provisionalNavigationFailed, code: (error as NSError).code, isPrivate: isPrivate)
+        TabShareHooks.responseAbandoned(self)
         #if DEBUG
         recordNavigationStage("provisional-failure-accepted", navigation: navigation)
         #endif
@@ -2868,6 +2872,7 @@ package struct TitleReveal: Equatable, Sendable {
         #endif
         if navigationResponse.isForMainFrame { navigationState.receivedResponse = true }
         let http = navigationResponse.response as? HTTPURLResponse
+        if navigationResponse.isForMainFrame { TabShareHooks.mainResponse(self, http) }
         // Private browsing leaves no trace, HSTS included. The exception scan runs only
         // when the stored entry would change (see `noteHSTS`).
         if !isPrivate, let http, let url = http.url, let host = url.host() {
@@ -2904,7 +2909,7 @@ package struct TitleReveal: Equatable, Sendable {
         guard w === existingWeb, !tornDown, !suspended else { Task { _ = await download.cancel() }; return }
         TidyHooks.rememberDownload(download, w.title)   // the page title only exists here
         Downloads.manager(for: profileID).attach(download, from: w)
-        if navigationResponse.isForMainFrame { dismissDownloadTabIfBlank(w) }
+        if navigationResponse.isForMainFrame { TabShareHooks.responseAbandoned(self); dismissDownloadTabIfBlank(w) }
     }
 
     /// WebKit delivers native context-menu downloads through this delegate selector
@@ -4626,7 +4631,7 @@ package struct Stash {
         // site to remember an answer for gets the news and no button.
         t.onPopupBlocked = { [weak self, weak t] url, scope in
             // A hidden tab (playing media stays in the window) doesn't raise one over the tab on screen.
-            guard let self, let t, t.existingWeb?.isHiddenOrHasHiddenAncestor != true else { return }
+            guard let self, let t, t.existingWeb?.isOutOfSight != true else { return }
             let site = scope.flatMap { Files.pillLabel(URL(string: $0.origin)) } ?? "this page"
             var action: (title: String, run: @MainActor () -> Void)?
             if let url, ["http", "https"].contains(url.scheme?.lowercased()) {

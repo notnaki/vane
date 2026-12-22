@@ -25,7 +25,7 @@ import SwiftUI
     package static func available(_ tab: Tab?) -> Bool {
         guard let tab, tab.easelID == nil, !tab.needsRecovery,
               let web = tab.existingWeb else { return false }
-        return web.window != nil && !web.isHiddenOrHasHiddenAncestor
+        return web.window != nil && !web.isOutOfSight
             && !web.isLoading && web.url != nil && !web.bounds.isEmpty
     }
 }

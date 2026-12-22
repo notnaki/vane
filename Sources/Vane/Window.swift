@@ -1725,6 +1725,9 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
         host.views.forEach { $0.isHidden = false }
         current = id
         pinParkedProfiles()
+        // A hidden page stops drawing: a parked profile's shared one goes to its stage, and
+        // comes back with the profile.
+        ShareStage.reconcile()
     }
 
     /// A parked page that followed the window into another profile's light or dark would

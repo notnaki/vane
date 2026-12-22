@@ -11,6 +11,10 @@ import XCTest
     var connections: [NWConnection] = []
     var submissions: [Data] = []
     var pages: [String: String] = [:]
+    /// Bodies that are not text, such as audio. A `Range: bytes=a-b` request gets a 206 with
+    /// that slice, unless the path is in `wholeOnly` (a server that ignores ranges).
+    var binaryPages: [String: Data] = [:]
+    var wholeOnly: Set<String> = []
     var redirects: [String: URL] = [:]
     var requests: [String] = []
     var heldPaths: Set<String> = []
@@ -19,6 +23,8 @@ import XCTest
     var authPaths: Set<String> = []
     var contentTypes: [String: String] = [:]
     var responseHeaders: [String: [String: String]] = [:]
+    /// Status lines to answer with instead of 200, such as "204 No Content" (sent with no body).
+    var statuses: [String: String] = [:]
     private(set) var connectionCallbacks = 0
     private(set) var listenerCancelled = false
     private var stopped = false
@@ -88,16 +94,35 @@ import XCTest
                     responseBody = "<title>Upload received</title><p>\(body.count) bytes</p>"
                 } else { responseBody = self.pages[path] ?? "<title>Page \(path)</title><p>\(path)</p>" }
                 let destination = self.redirects[path]
-                let status = self.authPaths.contains(path) ? "401 Unauthorized" : (destination == nil ? "200 OK" : "302 Found")
+                var status = self.statuses[path]
+                    ?? (self.authPaths.contains(path) ? "401 Unauthorized" : (destination == nil ? "200 OK" : "302 Found"))
+                let empty = status.hasPrefix("204")
                 let extras = (self.authPaths.contains(path) ? "WWW-Authenticate: Basic realm=\"Navigation fixture\"\r\n" : "")
                     + (self.attachmentPaths.contains(path) ? "Content-Disposition: attachment; filename=fixture.txt\r\n" : "")
                 let customHeaders = (self.responseHeaders[path] ?? [:]).sorted { $0.key < $1.key }
                     .map { "\($0.key): \($0.value)\r\n" }.joined()
                 let contentType = self.contentTypes[path] ?? "text/html; charset=utf-8"
-                let responseLength = responseBody.utf8.count + (self.interruptedPaths.contains(path) ? 10000 : 0)
+                var binary = header.hasPrefix("POST ") ? nil : empty ? Data() : self.binaryPages[path]
+                var rangeHeader = ""
+                if let whole = binary, header.hasPrefix("GET "), !self.wholeOnly.contains(path), status.hasPrefix("200"),
+                   let line = header.components(separatedBy: "\r\n").first(where: { $0.lowercased().hasPrefix("range: bytes=") }) {
+                    let spec = line.dropFirst("range: bytes=".count).split(separator: "-", omittingEmptySubsequences: false)
+                    if let from = spec.first.flatMap({ Int($0) }), from < whole.count {
+                        let to = min(whole.count - 1, spec.count > 1 ? Int(spec[1]) ?? whole.count - 1 : whole.count - 1)
+                        binary = whole.subdata(in: from..<(to + 1))
+                        status = "206 Partial Content"
+                        rangeHeader = "Content-Range: bytes \(from)-\(to)/\(whole.count)\r\nAccept-Ranges: bytes\r\n"
+                    } else if spec.first.flatMap({ Int($0) }) != nil {
+                        binary = Data()
+                        status = "416 Range Not Satisfiable"
+                        rangeHeader = "Content-Range: bytes */\(whole.count)\r\n"
+                    }
+                }
+                let responseLength = (binary?.count ?? responseBody.utf8.count) + (self.interruptedPaths.contains(path) ? 10000 : 0)
                 let location = destination.map { "Location: \($0.absoluteString)\r\n" } ?? ""
-                let response = "HTTP/1.1 \(status)\r\n\(location)\(extras)\(customHeaders)Content-Type: \(contentType)\r\nContent-Length: \(responseLength)\r\nConnection: close\r\n\r\n" + responseBody
-                connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
+                let head = "HTTP/1.1 \(status)\r\n\(location)\(extras)\(rangeHeader)\(customHeaders)Content-Type: \(contentType)\r\nContent-Length: \(responseLength)\r\nConnection: close\r\n\r\n"
+                let response = Data(head.utf8) + (binary ?? Data(responseBody.utf8))
+                connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
             }
         }
     }

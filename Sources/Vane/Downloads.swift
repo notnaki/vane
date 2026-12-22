@@ -1326,14 +1326,14 @@ extension Downloads {
         let document = tab.readingDocumentGeneration
         let stamp = input(lastInput, to: lastInputWindow.map(ObjectIdentifier.init),
                           page: web.window.map(ObjectIdentifier.init),
-                          hidden: web.isHiddenOrHasHiddenAncestor, previous: tab.autoDownloads?.input)
+                          hidden: web.isOutOfSight, previous: tab.autoDownloads?.input)
         switch decide(&tab.autoDownloads, input: stamp, document: document) {
         case .allow: done(true)
         case .refuse: done(false)
         case .ask:
             // A hidden tab (a playing media tab stays in the window) can't raise the sheet over
             // the one on screen: its extra download is refused rather than asked.
-            guard let window = web.window, window.isVisible, !web.isHiddenOrHasHiddenAncestor,
+            guard let window = web.window, window.isVisible, !web.isOutOfSight,
                   window.attachedSheet == nil else { tab.autoDownloads?.asking = false; done(false); return }
             let alert = NSAlert()
             // The page on screen, not WebKit's url, which names a pending load's destination.

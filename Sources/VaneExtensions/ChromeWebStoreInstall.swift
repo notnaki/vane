@@ -15,7 +15,7 @@ extension ChromeWebStorePage {
 
     static func canReview(tab: Tab, web: WKWebView, document: URL?) -> Bool {
         tab.existingWeb === web && !tab.isPrivate && !tab.suspended && web.url == document
-            && web.window?.isKeyWindow == true && !web.isHiddenOrHasHiddenAncestor
+            && web.window?.isKeyWindow == true && !web.isOutOfSight
             && TabStore.all.contains { $0.active === tab && $0.profileVisible }
     }
 

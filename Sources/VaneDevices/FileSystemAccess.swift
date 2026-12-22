@@ -758,7 +758,7 @@ import vane
     /// is asking there. It names the origin that asked, so that has to be the one in the address bar.
     private static func usableWindow(_ session: Session, _ tab: Tab, _ web: WKWebView) -> NSWindow? {
         guard session.scope == SitePermissions.scope(for: tab), let window = web.window, window.isVisible,
-              !web.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil,
+              !web.isOutOfSight, window.attachedSheet == nil,
               SitePermissions.activePrompt(in: window) == nil else { return nil }
         return window
     }
@@ -898,7 +898,7 @@ import vane
         let monitor = Task { @MainActor in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(150))
-                if tab.existingWeb !== web || web.window !== window || web.isHiddenOrHasHiddenAncestor { prompt.finish(.abort) }
+                if tab.existingWeb !== web || web.window !== window || web.isOutOfSight { prompt.finish(.abort) }
             }
         }
         let bar = TabStore.all.first { $0.isLittle && $0.window === window }

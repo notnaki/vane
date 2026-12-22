@@ -227,7 +227,7 @@ typealias Tab = vane.Tab
                        content: @escaping (_ site: String, _ respond: @escaping (Bool) -> Void) -> AnyView) async -> Bool {
         // The bubble names the origin that asked; that has to be the one in the address bar.
         guard scope == SitePermissions.scope(for: tab), !busy,
-              let window = web.window, window.isVisible, !web.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil,
+              let window = web.window, window.isVisible, !web.isOutOfSight, window.attachedSheet == nil,
               SitePermissions.activePrompt(in: window) == nil else { return false }
         let site = scope.scheme == "https" ? String(scope.origin.dropFirst("https://".count)) : scope.origin
         let prompt = SitePermissionPrompt(width: width) { respond in
@@ -237,7 +237,7 @@ typealias Tab = vane.Tab
         let monitor = Task { @MainActor in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(150))
-                if tab.existingWeb !== web || web.window !== window || web.isHiddenOrHasHiddenAncestor { prompt.finish(.abort) }
+                if tab.existingWeb !== web || web.window !== window || web.isOutOfSight { prompt.finish(.abort) }
             }
         }
         let response = await prompt.present(in: window, tabID: tab.id)

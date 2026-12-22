@@ -45,6 +45,8 @@ package struct WebView: NSViewRepresentable {
     /// off screen (see `OffscreenPages`) must not be Tab-able to or readable by VoiceOver.
     var offscreen = false
     var pane = false
+    /// The page's own corners while it is outlined as shared (`TabShareOutline`).
+    var corners = CACornerMask()
     var tab: Tab?
     var store: TabStore?
     /// What the host shows until the page paints, in place of `Look.pageGround`.
@@ -66,6 +68,7 @@ package struct WebView: NSViewRepresentable {
     package func updateNSView(_ host: WebHost, context: Context) {
         if mayMount { host.show(web, keeping: live) } else { host.removePage() }
         host.offscreen = offscreen
+        host.corners = corners
         host.showsDebuggerPill = tab != nil && !offscreen
         host.libraryNavigationPaintOwner = libraryPaintOwner
         host.resizeLayout = resizeLayout
@@ -115,6 +118,16 @@ package final class WebHost: NSView {
     private(set) var resizeLayoutRevision: UInt = 0
     private var resizeLayoutAckScheduled = false
 
+    /// The corners rounded to the inner edge of the line round a shared page.
+    package var corners = CACornerMask() {
+        didSet {
+            guard corners != oldValue else { return }
+            layer?.maskedCorners = corners
+            layer?.cornerRadius = corners.isEmpty ? 0 : TabShareOutline.pageRadius
+            layer?.masksToBounds = !corners.isEmpty
+        }
+    }
+
     /// Same-size SwiftUI updates need an acknowledgment after native layout too.
     /// Schedule only this host's normal layout; never force the containing tree.
     func didUpdateResizeLayout() {
@@ -139,13 +152,22 @@ package final class WebHost: NSView {
     /// neither Tab-able nor readable by VoiceOver, and it costs no compositing either.
     /// Measured: it does *not* stop the page's media, unlike taking the view out of the
     /// window, which is what the mini audio player is up against in the first place.
+    ///
+    /// A page being shared is the exception: hidden, it would stop drawing, so it goes to a
+    /// stage of its own instead (`ShareStage`).
     var offscreen = false {
         didSet {
             if offscreen != oldValue {
                 if offscreen { pageResizeOwnershipWillChange?() }
-                isHidden = offscreen
+                applyOffscreen()
             }
         }
+    }
+
+    func applyOffscreen() {
+        if offscreen, let web, web.superview === self, TabShares.shared.paints(web) { ShareStage.lend(web) }
+        isHidden = offscreen
+        if let web, web.superview === self { WebHost.reveal(web) }
     }
 
     /// `offscreen` at init and not only through the property, so a host is what it is from
@@ -158,6 +180,7 @@ package final class WebHost: NSView {
         self.offscreen = offscreen
         isHidden = offscreen
         if let web { show(web) }
+        applyOffscreen()
     }
 
     package override func viewDidMoveToWindow() {
@@ -211,7 +234,7 @@ package final class WebHost: NSView {
         // automatic hints before ordinary autoresizing, including after a window
         // drag cleared them. Prepared pages have their native mask suspended.
         if !wasEmpty, !offscreen, window != nil, let web, web.superview === self,
-           !web.isHiddenOrHasHiddenAncestor,
+           !web.isOutOfSight,
            (newSize.width != previous.width && web.autoresizingMask.contains(.width)
             || newSize.height != previous.height && web.autoresizingMask.contains(.height)) {
             let mask = web.autoresizingMask
@@ -272,12 +295,18 @@ package final class WebHost: NSView {
 
     package func removePage() {
         pageResizeOwnershipWillChange?()
-        for page in recent {
-            Inspector.hideAttached(to: page, in: self)
-            if page.superview === self { page.removeFromSuperview() }
-        }
+        for page in recent { letGo(page) }
         web = nil
         recent.removeAll()
+    }
+
+    /// Out of this host, for good or until its tab is shown again. A page being shared goes
+    /// on drawing on its stage.
+    private func letGo(_ page: WKWebView) {
+        Inspector.hideAttached(to: page, in: self)
+        guard page.superview === self else { return }
+        if TabShares.shared.paints(page) { ShareStage.lend(page) }
+        if page.superview === self { page.removeFromSuperview() }
     }
 
     /// Release both ownership edges immediately when a tab closes or suspends.
@@ -294,6 +323,8 @@ package final class WebHost: NSView {
     /// page in the window has to ask first: see `OffscreenPages`. A page in some host that is
     /// not the card's, or in no host at all, is free.
     static func cardHolds(_ web: WKWebView) -> Bool {
+        // On its stage, it is the stage's until its share is over.
+        if ShareStage.holds(web) { return TabShares.shared.paints(web) }
         guard let host = web.superview as? WebHost else { return web.superview != nil }
         return !host.offscreen
     }
@@ -385,23 +416,31 @@ package final class WebHost: NSView {
     /// than anything that would keep a register. Ceiling: a tab closed while the card is not
     /// redrawing keeps its page until the next switch, which is the next thing that happens.
     package func show(_ next: WKWebView, keeping live: [WKWebView] = []) {
+        // A page lent to a call window is not the card's to take; nor is one on its stage,
+        // unless this card is on screen. The stage hands it over once it is.
         guard !CallPopout.holds(next) else { return }
+        if ShareStage.holds(next), TabShares.shared.paints(next), !onScreen {
+            if !offscreen { ShareStage.shown(next, by: self) }
+            return
+        }
         let outgoing = web
         if outgoing !== next { pageResizeOwnershipWillChange?() }
         if let outgoing, outgoing !== next { Inspector.hideAttached(to: outgoing, in: self) }
         if next.superview !== self {
             if let previousHost = next.superview {
                 Inspector.hideAttached(to: next, in: previousHost)
-                // Retire the previous host's resize owner before destination geometry.
-                next.removeFromSuperview()
+                // Retire the previous host's resize owner before destination geometry. A
+                // stage has none: its page moves straight here, so its media plays on.
+                if !ShareStage.holds(next) { next.removeFromSuperview() }
             }
             next.frame = bounds
             next.autoresizingMask = [.width, .height]
             addSubview(next)
             ground(next)
         }
-        next.isHidden = false
+        WebHost.reveal(next)
         web = next
+        ShareStage.shown(next, by: self)
         if outgoing !== next { PageResizeStyle.warm(next) }
         recent.removeAll { $0 === next }
         recent.insert(next, at: 0)
@@ -426,18 +465,15 @@ package final class WebHost: NSView {
            let holder = window.firstResponder as? NSView, holder.isDescendant(of: outgoing) {
             window.makeFirstResponder(nil)
             DispatchQueue.main.async { [weak self, weak next] in
-                guard let self, let next, self.web === next, !next.isHidden,
+                guard let self, let next, self.web === next, !next.isOutOfSight,
                       next.window === window else { return }
                 window.makeFirstResponder(next)
             }
         }
         for page in held where page !== next {
-            if going.contains(ObjectIdentifier(page)) {
-                Inspector.hideAttached(to: page, in: self)
-                page.removeFromSuperview()
-            }
-            else { page.isHidden = true }
+            if going.contains(ObjectIdentifier(page)) { letGo(page) } else { WebHost.conceal(page) }
         }
+        if offscreen { applyOffscreen() }
         // A page let go of here, and a page some other host or a suspension took out from
         // under this one, must not be kept alive by the order alone.
         recent.removeAll { $0.superview !== self }
@@ -446,10 +482,11 @@ package final class WebHost: NSView {
     /// Put a floating call back without replacing the newer tab this host now shows.
     func restoreCallPage(_ page: WKWebView) {
         if web == nil || web === page { show(page); return }
+        if TabShares.shared.paints(page) { ShareStage.lend(page, origin: self); return }
         if page.superview !== self { page.removeFromSuperview() }
         page.frame = bounds
         page.autoresizingMask = [.width, .height]
-        page.isHidden = true
+        WebHost.conceal(page)
         addSubview(page, positioned: .below, relativeTo: nil)
         ground(page)
         if !recent.contains(where: { $0 === page }) { recent.append(page) }
@@ -475,6 +512,15 @@ struct TabPage: View {
     var keepPages = false
     var pane = false
 
+    /// Shown to a site: outlined, and inset by the outline.
+    private var shared: Bool { !offscreen && TabShares.shared.sharing(tab.id) != nil }
+    /// Square under a bar, round where the outline turns.
+    private var corners: CACornerMask {
+        guard shared else { return [] }
+        let bottom: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        return tab.developer || TabShares.shared.bar(on: tab) != nil ? bottom : [bottom, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+    }
+
     var body: some View {
         if tab.tornDown || store.isTabLocked(tab.id) {
             Color.clear.accessibilityHidden(true)
@@ -489,6 +535,10 @@ struct TabPage: View {
                 VanePageHost(session: page, store: store, tab: tab.id, pane: pane).id(tab.id)
             } else {
                 DeveloperFrame(tab: tab) {
+                    // A tab share, at the top of the page as Chrome has its sharing bar, under
+                    // a local site's dev bar. In the page's frame, so each pane of a split
+                    // carries its own.
+                    if !offscreen { TabShareBar(tab: tab) }
                     // SwiftUI may evaluate an already-mounted child's content closure
                     // once more while removing it after a close, unload or termination
                     // publication. Retired pages must never create a replacement view.
@@ -497,16 +547,16 @@ struct TabPage: View {
                             live: keepPages ? store.everyTab.filter {
                                 $0.existingWeb != nil && store.ownsPage($0) && !store.isTabLocked($0.id)
                             }.compactMap(\.existingWeb) : [],
-                            offscreen: offscreen, pane: pane, tab: tab, store: store)
+                            offscreen: offscreen, pane: pane, corners: corners, tab: tab, store: store)
                         .overlay {
                             if !offscreen { LinkPreviewOverlay(tab: tab) }
                         }
                     }
                 }
+                .modifier(TabShareOutline(on: shared))
                 .overlay(alignment: .topLeading) { PasswordChooser(tab: tab) }
                 // An extension driving this page through `chrome.debugger`, and the way to
-                // stop it. On the page, so each pane of a split carries its own. At the
-                // foot: the top belongs to the find bar and a local site's dev bar.
+                // stop it. At the foot: the top belongs to the find bar and a local site's dev bar.
                 .overlay(alignment: .bottom) {
                     if !offscreen {
                         ExtensionDebuggerBanner(debugger: store.extensions.debugger, host: store.extensions, tab: tab.id)
@@ -1168,9 +1218,13 @@ struct WebCard: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: store.splitFullNotice)
             .animation(reduceMotion || batterySaver.isActive ? nil : .easeOut(duration: 0.2),
                        value: profileManager.saveFailures)
+            .modifier(BelowTabShareBar(tabs: store.onScreenTabs))
         }
         // An agent driving this window through `vane`: top centre, over the page it acts on.
-        .overlay(alignment: .top) { AgentControlPill(owner: ObjectIdentifier(store)).padding(.top, 10) }
+        .overlay(alignment: .top) {
+            AgentControlPill(owner: ObjectIdentifier(store)).padding(.top, 10)
+                .modifier(BelowTabShareBar(tabs: store.onScreenTabs))
+        }
         // Drag targets stay above the page controls without determining its size.
         .overlay { SplitDropWell() }
         // The status bar: the hovered link's url, bottom-left, inside the card's clip the
@@ -3456,6 +3510,7 @@ private struct FavoriteTile: View {
         }
     }
     if tab.inMeetCall { bits.append("in a Google Meet call") }
+    if TabShares.shared.sharing(tab.id) != nil { bits.append("being shared") }
     if TabAudio.isMuted(tab) { bits.append("muted") } else if tab.audible { bits.append("playing audio") }
     if store.extensions.debugger.session(on: tab.id) != nil { bits.append("controlled by an extension") }
     if tab.agentUse != nil { bits.append("in use by an agent") }
@@ -3865,6 +3920,7 @@ struct PaneStrip: View {
     @ViewBuilder private func trailing(hover: Bool) -> some View {
         HStack(spacing: 0) {
             ExtensionDebuggerRowGlyph(debugger: store.extensions.debugger, tabs: panes.map(\.id))
+            TabShareRowGlyph(tabs: panes.map(\.id))
             if let voice = panes.first(where: { $0.audible || TabAudio.isMuted($0) }) {
                 Button { TabAudio.toggleMute(voice) } label: {
                     Image(systemName: TabAudio.isMuted(voice) ? "speaker.slash.fill" : "speaker.wave.2.fill")
@@ -7250,7 +7306,10 @@ private struct TabRowTrailing: View {
     }
 
     private var debuggerGlyph: some View {
-        ExtensionDebuggerRowGlyph(debugger: store.extensions.debugger, tabs: driven ?? [tab.id])
+        HStack(spacing: 0) {
+            ExtensionDebuggerRowGlyph(debugger: store.extensions.debugger, tabs: driven ?? [tab.id])
+            TabShareRowGlyph(tabs: driven ?? [tab.id])
+        }
     }
 
     private var audioGlyph: some View {

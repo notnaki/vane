@@ -202,7 +202,8 @@ struct StatusBarView: View {
 
     private func schedule(_ link: StatusBar.Hover?) {
         pending?.cancel()
-        guard let link else { shown = nil; return }
+        // The bar of a tab being shared says it: this would lie over the shared page.
+        guard let link, TabShares.shared.bar(on: tab)?.source !== tab else { shown = nil; return }
         if shown != nil || hint(for: link) != nil { shown = link; return }
         pending = Task {
             try? await Task.sleep(for: .seconds(Look.statusDelay))

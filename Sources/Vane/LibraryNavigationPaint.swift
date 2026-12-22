@@ -227,7 +227,7 @@ extension EnvironmentValues {
             if let host = view as? WebHost {
                 guard host.libraryNavigationPaintOwner == owner, !host.offscreen else { return }
                 if host.pageResizeOwnershipWillChange != nil { resizeOwned = true }
-                if let web = host.web, web.superview === host, !web.isHiddenOrHasHiddenAncestor,
+                if let web = host.web, web.superview === host, !web.isOutOfSight,
                    web.bounds.width > 0, web.bounds.height > 0,
                    web.responds(to: NSSelectorFromString("_doAfterNextPresentationUpdate:")) {
                     pages.append(web)
@@ -267,7 +267,7 @@ extension EnvironmentValues {
                     guard let web, web.window === window, web.frame == frame,
                           let host = web.superview as? WebHost,
                           host.libraryNavigationPaintOwner == self.owner, !host.offscreen,
-                          !web.isHiddenOrHasHiddenAncestor,
+                          !web.isOutOfSight,
                           host.pageResizeOwnershipWillChange == nil else {
                         self.retirePaint()
                         self.schedule()

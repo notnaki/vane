@@ -508,6 +508,7 @@ package enum MediaTray {
     func keepsRunning(_ tab: Tab) -> Bool {
         // The in-memory sets first; the tab's own published flags cost a key-path read each.
         isPlaying(tab) || asking.contains(tab.id) || held.contains(tab.id) || tab.inMeetCall || tab.pictureInPicture
+            || TabShares.shared.busy(tab.id)
     }
 
     func handle(_ body: Any, for tab: Tab, from frame: WKFrameInfo) {
@@ -706,6 +707,8 @@ package enum MediaTray {
 /// does not stop the media, while taking the view out of the *window* does.
 struct OffscreenPages: View {
     @EnvironmentObject var store: TabStore
+    /// A tab that asked for a share is kept here too (one being shared is on its stage):
+    /// `keepsRunning` reads `TabShares`, which is `@Observable`, so this body follows it.
     @ObservedObject private var media = MediaState.shared
 
     /// Everything already drawn in the card — the active tab, or every pane of its split.
