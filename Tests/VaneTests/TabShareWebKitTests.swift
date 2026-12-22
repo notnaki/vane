@@ -265,7 +265,8 @@ import XCTest
           }
           const s = video.getSettings();
           return JSON.stringify({ surface: s.displaySurface, label: video.label.split('://')[0],
-                                  kinds: stream.getTracks().map(t => t.kind) });
+                                  // getTracks() order is WebKit's hash order, not insertion order.
+                                  kinds: [...stream.getVideoTracks(), ...stream.getAudioTracks()].map(t => t.kind) });
         };
         // A video element counting the frames a track presents.
         window.watch = (track, id) => {
