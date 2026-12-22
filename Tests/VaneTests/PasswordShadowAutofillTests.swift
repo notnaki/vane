@@ -260,6 +260,18 @@ import XCTest
         try await wait { capture.messages.count > count }
     }
 
+    /// A sign-in page that fades in on load changes only a style, which nothing observes.
+    func testFocusedUsernameRevealedByLoadIsAnnounced() async throws {
+        let form = "<form><input id=username autocomplete=username></form><script>username.focus()</script>"
+        for body in [form, "<iframe srcdoc='\(form)'></iframe>"] {
+            let (web, capture) = try await fixture("<style>body{opacity:0}</style>" + body)
+            try await Task.sleep(for: .milliseconds(1500))   // past the paced first pass
+            XCTAssertFalse(capture.messages.contains { $0["focus"] != nil })
+            _ = try await js(web, "document.body.style.opacity=1; dispatchEvent(new PageTransitionEvent('pageshow'))")
+            try await wait { capture.messages.contains { $0["focus"] != nil } }
+        }
+    }
+
     func testDeepFocusedUnrelatedInputRefusesCachedShadowLogin() async throws {
         let (web, _) = try await fixture(shadow(login + "<input id=search autocomplete=one-time-code>"))
         _ = try await js(web, "password.focus()")

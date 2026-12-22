@@ -122,6 +122,32 @@ the page's own load event. It now admits only the frame that loaded; frames nest
 in it are found by that frame's own context. Leaving autofill out entirely still
 saves about 20 ms on this same-origin worst case; cross-origin frames skip it.
 
+## Load cost on large pages — 2026-12-22
+
+A removed probe loaded pages into an off-screen `WKWebView` with
+`Tab.contentController`'s scripts, second load in a warm process, medians of 12
+interleaved runs on an M1 Max with other work running (rough diagnostic). CPU is the
+WebContent process from navigation until 1.8 s after load.
+
+| Page | | Bare WebKit | Vane before | Vane after |
+| --- | --- | ---: | ---: | ---: |
+| 12,000 elements | `loadEventStart` | 18 ms | 53 ms | 21 ms |
+| | CPU | 44 ms | 96 ms | 73 ms |
+| 30 same-origin iframes | `loadEventStart` | 12 ms | 65 ms | 49 ms |
+| | CPU | 23 ms | 144 ms | 109 ms |
+
+Two scripts visited every element from JavaScript while the page was being built. Draft
+protection's observer received a record per parsed node; it now only learns that something
+changed, switches off, and lets one native selector query per 50 ms find the controls (and
+one full walk a second, for shadow roots). An observer left on from document start cost
+almost as much as before even with its records unread. Autofill walked at document end and
+again at the first `pageshow`; without a password field its one pass now runs from the
+paced timer, 80 ms later.
+
+Rejected: WebKit's process cache and automatic prewarming (`_WKProcessPoolConfiguration`)
+made no difference across 40 cross-site navigations; a new process costs about 17 ms.
+What remains with many same-origin iframes is mostly autofill's per-document setup.
+
 ## Repeat and validate
 
 Focused correctness checks:

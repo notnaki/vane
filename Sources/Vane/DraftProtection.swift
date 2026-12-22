@@ -146,179 +146,159 @@ import WebKit
         return false
     }
 
+    /// Runs in every frame of every page, so nothing here visits each element while a page
+    /// is being built. `check()` walks the document when a tab is about to sleep; until then
+    /// a control only needs its baseline taken before the user's work reaches it.
     static let script = #"""
     (() => {
       if (globalThis.__vaneDraft) return;
       const token = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join('-');
-      const originals = new Map();
-      const observed = new Set();
-      const pendingRoots = new Set();
-      let pendingTimer = null;
+      // Element -> {kind, initial}. Weak: a control the page removes is let go.
+      const baselines = new WeakMap();
+      // Only what an edit event reached is held, so removing it does not lose the work. A
+      // page's own writes into a control it then removed are not the user's.
+      const edited = new Set();
       let last = null;
       let alive = true;
       const ignored = new Set(['hidden','submit','button','reset','image']);
-      function kind(e, edited) {
+      function kind(e, editing) {
         if (e.tagName === 'TEXTAREA') return 'value';
         if (e.tagName === 'INPUT' && !ignored.has(e.type)) {
           if (e.type === 'checkbox' || e.type === 'radio') return 'checked';
           return 'value';
         }
         // isContentEditable computes style. Only an attribute or designMode can start an
-        // editing host, so plain added elements never pay for it. A host made editable by
+        // editing host, so plain elements never pay for it. A host made editable by
         // -webkit-user-modify alone is admitted by its first edit (beforeinput), instead.
-        if ((edited || e.hasAttribute('contenteditable') || document.designMode === 'on') &&
+        if ((editing || e.hasAttribute('contenteditable') || document.designMode === 'on') &&
             e.isContentEditable && !e.parentElement?.isContentEditable) return 'html';
         return null;
       }
       const value = (e, k) => k === 'html' ? e.innerHTML : k === 'checked' ? e.checked : e.value;
-      function remember(e, edited) {
-        const k = kind(e, edited);
-        if (!k || originals.has(e)) return;
-        // Standard controls expose their initial state even after script-driven edits.
+      function remember(e, editing) {
+        const known = baselines.get(e);
+        if (known) return known;
+        const k = kind(e, editing);
+        if (!k) return null;
+        // Standard controls expose their initial state even after script-driven edits. It
+        // is copied, not read later: React moves defaultValue along with every keystroke.
         const initial = k === 'html' ? e.innerHTML : k === 'checked' ? e.defaultChecked : e.defaultValue;
-        originals.set(e, {kind:k, initial, edited:false});
+        const baseline = {kind:k, initial};
+        baselines.set(e, baseline);
+        return baseline;
       }
-      function discover(root) {
-        if (root instanceof Element) {
-          remember(root);
-          if (root.shadowRoot) scan(root.shadowRoot);
-        }
-        for (const e of root.childElementCount ? root.querySelectorAll('*') : []) {
-          remember(e);
-          if (e.shadowRoot) scan(e.shadowRoot);
-        }
-      }
-      function scan(root) {
-        if (!observed.has(root)) {
-          observed.add(root);
-          observe(root);
-          root.addEventListener('beforeinput', before, true);
-          root.addEventListener('input', send, true);
-          root.addEventListener('change', send, true);
-        }
-        discover(root);
-      }
-      function markRich(event, beforeEdit) {
-        for (const e of event.composedPath()) if (e instanceof Element) {
-          remember(e, true);
-          const original = originals.get(e);
-          if (!original || original.edited) continue;
-          // Editor frameworks hydrate saved content asynchronously. Freeze the
-          // markup at the first editing intent, before the browser changes it.
-          if (original.kind === 'html' && beforeEdit) original.initial = e.innerHTML;
-          original.edited = true;
+      function mark(event, beforeEdit) {
+        for (const e of event.composedPath()) if (e instanceof Element && !edited.has(e)) {
+          const known = baselines.has(e), baseline = remember(e, true);
+          if (!baseline) continue;
+          if (baseline.kind === 'html') {
+            // Editor frameworks hydrate saved content asynchronously. Freeze the
+            // markup at the first editing intent, before the browser changes it.
+            if (beforeEdit) baseline.initial = e.innerHTML;
+            // Already changed and never seen before: nothing to compare with, so it is work.
+            else if (!known) baseline.initial = null;
+          }
+          edited.add(e);
         }
       }
-      function before(event) {
-        if (!alive) return;
-        flushDiscovery(); markRich(event, true);
-      }
+      const changed = (e, b) => value(e, b.kind) !== b.initial;
       // Edits report a held state: an edited editor counts as dirty without re-serialising
-      // it every frame. Only check(), at navigation or close, compares its markup.
+      // it on every key. Only check(), before the tab sleeps, compares its markup.
       function dirty(full) {
         let result = false;
-        for (const [e, original] of originals) {
-          // A removed control keeps its whole detached tree alive. Keep it only for an
-          // edit that reached it as an event: a page's own writes into a control it
-          // then removed (SPA navigations swap whole bodies) are not the user's work.
-          if (!e.isConnected && !original.edited) { originals.delete(e); continue; }
-          if (original.kind === 'html') {
-            if (!original.edited) continue;
-            if (!full) { result = true; continue; }
-          }
-          if (value(e, original.kind) !== original.initial) result = true;
-          else if (!e.isConnected) originals.delete(e);
+        for (const e of edited) {
+          const b = baselines.get(e);
+          if ((!full && b.kind === 'html') || changed(e, b)) result = true;
+          else if (!e.isConnected) edited.delete(e);
         }
         return result;
       }
       function send(event) {
         if (!alive) return;
-        flushDiscovery();
-        if (event?.type === 'input' || event?.type === 'change') markRich(event, false);
+        if (event?.type === 'input' || event?.type === 'change') mark(event, false);
         const current = dirty();
         if (current === last) return;
         last = current;
         webkit.messageHandlers.vanedraft.postMessage({token, dirty:current});
       }
-      function collect(records) {
-        for (const record of records) {
-          if (record.type === 'attributes') remember(record.target);
-          // Keep only added subtrees; an existing parent can contain thousands of
-          // unrelated nodes. Detached additions are discovered too, and dirty()
-          // then keeps only those an edit event reached.
-          for (const node of record.addedNodes) if (node.nodeType === Node.ELEMENT_NODE) pendingRoots.add(node);
+      function scan(root) {
+        let result = false;
+        for (const e of root.childElementCount ? root.querySelectorAll('*') : []) {
+          if (e.shadowRoot && scan(e.shadowRoot)) result = true;
+          if (edited.has(e)) continue;
+          const b = remember(e);
+          // An untouched editor may still be hydrating: its baseline follows it.
+          if (b?.kind === 'html') b.initial = e.innerHTML;
+          else if (b && changed(e, b)) result = true;
+        }
+        return result;
+      }
+      const before = event => { if (alive) mark(event, true); };
+      // Capture on the window, from document start: ahead of the page's own handlers.
+      // Adding a listener twice does nothing; document.open() removes them all.
+      function edits(target) {
+        target.addEventListener('beforeinput', before, true);
+        target.addEventListener('input', send, true);
+        target.addEventListener('change', send, true);
+      }
+      function listen() {
+        edits(window);
+        document.addEventListener('reset', reset, true);
+        addEventListener('pagehide', hide);
+        addEventListener('pageshow', show);
+      }
+      // A page can fill a control with no edit event (a date picker, an emoji button) and
+      // move its default too, so baselines are taken soon after controls appear. WebKit
+      // finds them. Delivering a record per parsed node is itself most of the cost, so the
+      // observer only says that something changed, then stays off until the next capture.
+      let soon = null, later = null;
+      function capture(root, deep) {
+        observer.observe(root, {subtree:true, childList:true, attributes:true, attributeFilter:['contenteditable']});
+        for (const e of root.querySelectorAll('input,textarea,[contenteditable]')) remember(e);
+        if (!deep) return;
+        for (const e of root.querySelectorAll('*')) if (e.shadowRoot) {
+          edits(e.shadowRoot);   // an event a component dispatches may not be composed
+          capture(e.shadowRoot, true);
         }
       }
-      function flushDiscovery() {
-        if (pendingTimer !== null) clearTimeout(pendingTimer);
-        pendingTimer = null;
-        collect(observer.takeRecords());
-        for (const root of pendingRoots) {
-          let covered = false;
-          for (let parent = root.parentNode; parent; parent = parent.parentNode) {
-            if (pendingRoots.has(parent)) { covered = true; break; }
-          }
-          if (!covered) discover(root);
-        }
-        pendingRoots.clear();
-        // A detached shadow host no longer needs observer or event subscriptions.
-        let detached = false;
-        for (const root of observed) if (root !== document && !root.host?.isConnected) {
-          unlisten(root); observed.delete(root); detached = true;
-        }
-        if (detached) {
-          observer.disconnect();
-          for (const root of observed) observe(root);
-        }
+      function plan() {
+        if (!alive) return;
+        // Timers, not frames: a hidden page gets no frames.
+        soon ??= setTimeout(() => { soon = null; listen(); capture(document, false); }, 50);
+        // ponytail: no selector finds a shadow host, so this one visits every element, at
+        // most once a second. A shadow control filled sooner than that by script is missed.
+        later ??= setTimeout(() => { later = null; capture(document, true); }, 1000);
       }
-      function observe(root) {
-        observer.observe(root, {subtree:true, childList:true, characterData:true, attributes:true, attributeFilter:['contenteditable']});
-      }
-      function unlisten(root) {
-        root.removeEventListener('beforeinput', before, true);
-        root.removeEventListener('input', send, true);
-        root.removeEventListener('change', send, true);
-      }
-      const observer = new MutationObserver(records => {
-        collect(records);
-        if (!alive || pendingTimer !== null) return;
-        // A timer, not a frame: hidden pages get no frames, and pendingRoots would hold
-        // every added subtree (removed ones too) until the tab is shown again.
-        pendingTimer = setTimeout(() => { pendingTimer = null; send(); }, 50);
-      });
+      const observer = new MutationObserver(() => { observer.disconnect(); plan(); });
       // Reset is explicit abandonment. A submit event alone does not establish
       // remote save success; completed navigation gets a fresh document/baseline.
-      document.addEventListener('reset', event => {
+      function reset(event) {
         queueMicrotask(() => {
           if (event.isTrusted && !event.defaultPrevented) {
-            for (const [e, original] of originals) if (e.form === event.target) {
-              original.initial = value(e, original.kind);
+            for (const e of [...document.querySelectorAll('input,textarea'), ...edited]) {
+              if (e.form !== event.target) continue;
+              const b = remember(e);
+              if (b) b.initial = value(e, b.kind);
             }
           }
           send();
         });
-      }, true);
-      addEventListener('pagehide', () => {
+      }
+      function hide() {
         alive = false;
+        clearTimeout(soon); clearTimeout(later);
+        soon = later = null;
         observer.disconnect();
-        if (pendingTimer !== null) clearTimeout(pendingTimer);
-        pendingTimer = null; pendingRoots.clear();
-        for (const root of observed) unlisten(root);
-        observed.clear();
         webkit.messageHandlers.vanedraft.postMessage({token, gone:true});
-      });
-      addEventListener('pageshow', () => { alive = true; last = null; scan(document); send(); });
+      }
+      function show() { alive = true; last = null; plan(); send(); }
       globalThis.__vaneDraft = {check:() => {
         if (!alive) throw new Error('retired document');
-        flushDiscovery(); scan(document);
-        // Hydration advances baselines only at a query boundary, not during
-        // mutation delivery before an input-only editor emits its editing event.
-        for (const [e, original] of originals) {
-          if (original.kind === 'html' && !original.edited) original.initial = e.innerHTML;
-        }
-        return {token, dirty:dirty(true), children:window.length};
-      }, held:() => pendingRoots.size + originals.size};
-      scan(document);
+        const page = scan(document), held = dirty(true);
+        return {token, dirty:page || held, children:window.length};
+      }, held:() => edited.size};
+      listen();
+      plan();
       send();
     })();
     """#
