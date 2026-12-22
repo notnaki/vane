@@ -60,6 +60,52 @@ import XCTest
         XCTAssertEqual(tab.address, location)
     }
 
+    /// Under memory pressure WebKit stops a site's service worker as soon as its last page
+    /// goes, which a cross-site redirect does mid-load: the load fails with an error that
+    /// names no URL. That left a blank tab with an empty address and nothing to reload.
+    func testARedirectThatKillsItsServiceWorkerStillLoads() async throws {
+        // What memory pressure does, without having to create any.
+        let type = try XCTUnwrap(NSClassFromString("_WKWebsiteDataStoreConfiguration") as? NSObject.Type)
+        let settings = try XCTUnwrap(type.init().perform(NSSelectorFromString("initNonPersistentConfiguration"))?
+            .takeUnretainedValue() as? NSObject)
+        try XCTSkipUnless(settings.responds(to: NSSelectorFromString("setServiceWorkerProcessTerminationDelayEnabled:")))
+        settings.setValue(false, forKey: "serviceWorkerProcessTerminationDelayEnabled")
+        let raw = (WKWebsiteDataStore.self as AnyObject).perform(NSSelectorFromString("alloc"))?.takeUnretainedValue()
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = try XCTUnwrap(raw?.perform(NSSelectorFromString("_initWithConfiguration:"), with: settings)?
+            .takeUnretainedValue() as? WKWebsiteDataStore)
+        tab.tearDown()
+        tab = Tab(popup: config, isPrivate: false, profileID: UUID())
+        nativeFixtureProfiles.insert(tab.profileID)
+
+        server.contentTypes["/sw.js"] = "text/javascript"
+        server.pages["/sw.js"] = """
+        addEventListener('install', () => skipWaiting());
+        addEventListener('activate', e => e.waitUntil(clients.claim()));
+        addEventListener('fetch', e => e.respondWith(fetch(e.request)));
+        """
+        server.pages["/register"] = """
+        <title>Registering</title><script>navigator.serviceWorker.register('/sw.js')
+          .then(() => navigator.serviceWorker.ready).then(() => document.title = 'Ready')</script>
+        """
+        server.pages["/landed"] = "<title>Landed</title>"
+        let landed = try server.url("/landed")
+        server.redirects["/start"] = landed
+        tab.go(try server.url("/register", host: "localhost"))
+        try await compatibilityWait { self.tab.title == "Ready" && !self.tab.loading }
+        // A new tab, so the worker's only page is the one being redirected away from it.
+        let fresh = WKWebViewConfiguration()
+        fresh.websiteDataStore = config.websiteDataStore
+        tab.tearDown()
+        tab = Tab(popup: fresh, isPrivate: false, profileID: UUID())
+        nativeFixtureProfiles.insert(tab.profileID)
+
+        tab.go(try server.url("/start", host: "localhost"))
+        try await compatibilityWait { self.tab.title == "Landed" && !self.tab.loading }
+        XCTAssertEqual(tab.address, landed.absoluteString)
+        XCTAssertFalse(tab.displayingNavigationError)
+    }
+
     func testSimulatedHTTPSFailureNeverClaimsSecureConnection() async throws {
         let failed = URL(string: "https://unreachable.invalid/page")!
         tab.show(URLError(.cannotConnectToHost, userInfo: [NSURLErrorFailingURLErrorKey: failed]), in: tab.web)
