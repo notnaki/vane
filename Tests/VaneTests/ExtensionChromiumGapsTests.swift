@@ -365,7 +365,8 @@ import XCTest
             const same = examples.every(url => new RegExp(bounded).test(url) === new RegExp(boundedResult).test(url));
             const other = [String.raw`^a[{}]$`, String.raw`^a[0-9]{2,4}?$`,
                            String.raw`^a([0-9]){2}$`, String.raw`^(\(?:\?.*|#.*|$)`]
-              .every(pattern => rules.updateSessionRules({addRules:[{...rule, condition:{regexFilter:pattern}}]})
+              .every(pattern => rules.updateSessionRules({addRules:[{...rule, condition:{regexFilter:pattern},
+                action: {type: 'redirect', redirect: {regexSubstitution: '/a'}}}]})
                 .addRules[0].condition.regexFilter === pattern);
             JSON.stringify([normalized, ...urls.map(url => new RegExp(original).test(url) === new RegExp(normalized).test(url)),
                             JSON.stringify(dynamic) === JSON.stringify(session), rule.condition.regexFilter === original,
@@ -373,6 +374,61 @@ import XCTest
                             boundedResult, same, other]);
             """#)?.toString()
         XCTAssertEqual(matches, #"["/file\\.js(?:[?#].*)?$",true,true,true,true,true,true,true,9,"/replacement.js","^https://[a-z][a-z][a-z]?\\.test/[0-9][0-9]$",true,true]"#)
+    }
+
+    func testDNRAlternationSplitsIntoRulesTheExtensionNeverSees() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            let stored = [], found = {};
+            const store = {
+              updateSessionRules: ({removeRuleIds = [], addRules = []}) => {
+                stored = stored.filter(rule => !removeRuleIds.includes(rule.id)).concat(addRules);
+              },
+              getSessionRules: async () => stored
+            };
+            globalThis.chrome = {runtime: {getManifest: () => ({manifest_version: 3})}, declarativeNetRequest: store};
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        let split = js.evaluateScript(#"""
+            const parts = (regexFilter, action = {type: 'block'}) => {
+              chrome.declarativeNetRequest.updateSessionRules({removeRuleIds: [7], addRules: [{id: 7, action, condition: {regexFilter}}]});
+              return stored.map(rule => rule.condition.regexFilter);
+            };
+            const header = operation => ({type: 'modifyHeaders', requestHeaders: [{header: 'cookie', operation, value: 'a'}]});
+            JSON.stringify([
+              parts('/(get|check)captcha|%(?:5f|2d)'), parts(String.raw`a\|[|(]b`), parts('(a|b)+c'), parts('(?=a|b)c'),
+              parts('(a|b|c)(d|e|f)'), parts('[]|a]b'), parts('[_[:alnum:]|-]b'), parts('(a|b)[:/]'), parts('a|b', header('append')), parts('a|b', header('set')),
+              parts('(a)|b', {type: 'redirect', redirect: {regexSubstitution: String.raw`\1`}})
+            ]);
+            """#)?.toString()
+        XCTAssertEqual(split, #"[["/(get)captcha","/(check)captcha","%(?:5f)","%(?:2d)"],["a\\|[|(]b"],["(a|b)+c"],["(?=a|b)c"],"#
+            + #"["(a|b|c)(d|e|f)"],["[]|a]b"],["[_[:alnum:]|-]b"],["(a)[:/]","(b)[:/]"],["a|b"],["a","b"],["(a)|b"]]"#)
+        js.evaluateScript("""
+            parts('(x|y)[0-9]{2}');
+            const count = stored.length, ids = new Set(stored.map(rule => rule.id)).size;
+            chrome.declarativeNetRequest.getSessionRules().then(rules => {
+              found.rules = JSON.stringify(rules);
+              chrome.declarativeNetRequest.updateSessionRules({removeRuleIds: [7]});
+              found.left = stored.length;
+            });
+            """)
+        XCTAssertEqual(js.evaluateScript("JSON.stringify([count, ids, found.left])")?.toString(), "[2,2,0]")
+        // Rewritten without a split: the original still reads back.
+        js.evaluateScript("""
+            const originals = [{regexFilter: 'a[0-9]{2}'}, {regexFilter: 'b', resourceTypes: ['script', 'object']}]
+              .map((condition, i) => ({id: i + 1, action: {type: 'block'}, condition}));
+            chrome.declarativeNetRequest.updateSessionRules({addRules: originals});
+            found.sent = JSON.stringify(stored.map(rule => rule.condition));
+            chrome.declarativeNetRequest.getSessionRules().then(rules => {
+              found.same = JSON.stringify(rules) === JSON.stringify(originals);
+            });
+            """)
+        XCTAssertEqual(js.evaluateScript("found.sent")?.toString(),
+                       #"[{"regexFilter":"a[0-9][0-9]"},{"regexFilter":"b","resourceTypes":["script"]}]"#)
+        XCTAssertEqual(js.evaluateScript("found.same")?.toBool(), true)
+        XCTAssertEqual(js.evaluateScript("found.rules")?.toString(),
+                       #"[{"id":7,"action":{"type":"block"},"condition":{"regexFilter":"(x|y)[0-9]{2}"}}]"#)
     }
 
     func testDNRResourceTypesKeepRulesWebKitCanMatchWithoutBroadeningThem() throws {
@@ -402,10 +458,10 @@ import XCTest
             const rules = chrome.declarativeNetRequest;
             const result = rules.updateSessionRules(request);
             const callbackResult = rules.updateDynamicRules(request, options => options);
-            JSON.stringify([result.addRules.map(r => [r.id, r.condition]), result.removeRuleIds,
+            JSON.stringify([result.addRules.map(r => [r.id, r.condition]), result.removeRuleIds.slice(0, 1),
                             request.addRules.length, JSON.stringify(result) === JSON.stringify(callbackResult)]);
             """)?.toString()
-        XCTAssertEqual(result, #"[[[2,{"resourceTypes":["object","script"]}],[3,{"excludedResourceTypes":["object"]}],[4,{"resourceTypes":[]}],[5,{"resourceTypes":["invalid_type"]}],[6,{"resourceTypes":["object"]}],[7,{"resourceTypes":["object"],"excludedResourceTypes":["image"]}]],[9],7,true]"#)
+        XCTAssertEqual(result, #"[[[2,{"resourceTypes":["script"]}],[3,{"excludedResourceTypes":["object"]}],[4,{"resourceTypes":[]}],[5,{"resourceTypes":["invalid_type"]}],[6,{"resourceTypes":["object"]}],[7,{"resourceTypes":["object"],"excludedResourceTypes":["image"]}]],[9],7,true]"#)
     }
 
     func testStartupObservesChainedRuleUpdatesWithoutReplacingPromises() throws {

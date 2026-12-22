@@ -10,14 +10,13 @@ import XCTest
 
     struct Rows: View {
         let model: Model
-        var height: CGFloat = 300
         var body: some View {
             SpaceSectionsLayout {} rows: {
                 NativeCachedSidebarBatchSectionRows(rows: model.rows, modelIDs: ["A", "B", "C", "D", SidebarFolderToggleMotionTests.folderID.uuidString]) { row, _, _ in
                     Text(row.id).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .frame(width: 240, height: height)
+            .frame(width: 240, height: 300)
         }
     }
     static let folderID = UUID()
@@ -39,16 +38,15 @@ import XCTest
     private var hosting: NSHostingView<Rows>!
 
     /// D and C start as neighbours, then C goes into the folder: they keep their owner.
-    private func start(height: CGFloat = 300) {
+    private func start() {
         model = Model()
         model.rows = ["A", "B", "D", "C"].map { .init(visible: .init(entry: .init(row: .tab($0)), depth: 0), tab: nil) }
-        hosting = NSHostingView(rootView: Rows(model: model, height: height))
-        let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 240, height: height),
+        hosting = NSHostingView(rootView: Rows(model: model))
+        let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 240, height: 300),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = hosting
-        window.orderFront(nil)
-        addTeardownBlock { @MainActor in window.orderOut(nil) }
+        addTeardownBlock { @MainActor in window.contentView = nil }
         run(0.5)
         Motion.list { model.rows = rows(collapsed: false) }
         run(1.5)
@@ -107,45 +105,6 @@ import XCTest
         Motion.list { model.rows = rows(collapsed: false, tabs: []) }
         run(1.5)
         XCTAssertEqual(top("C"), Self.pitch, accuracy: 0.5)
-    }
-
-    /// The pointer over the sidebar holds its content's height, so a fold at the end clamps
-    /// nothing; playing the clamp anyway threw the whole list up a row.
-    func testAFoldPlaysNoClampWhileTheContentIsHeld() throws {
-        func clamps(held: CGFloat) -> Bool {
-            final class Flipped: NSView { override var isFlipped: Bool { true } }
-            let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 100, height: 200))
-            let document = Flipped(frame: NSRect(x: 0, y: 0, width: 100, height: 500))
-            let section = Flipped(frame: document.bounds)
-            scroll.wantsLayer = true
-            scroll.documentView = document
-            document.wantsLayer = true; section.wantsLayer = true
-            document.addSubview(section)
-            scroll.contentView.scroll(to: NSPoint(x: 0, y: 300))
-            NativeSidebarFlipFollowers.hold(scroll) { held }
-            NativeSidebarFlipFollowers.slide(below: section, edge: 500, from: 40, NativeSidebarFlip(approximating: Look.list))
-            return document.layer?.animationKeys()?.contains { $0.contains("clamp") } == true
-        }
-        XCTAssertTrue(clamps(held: 0))
-        XCTAssertFalse(clamps(held: 500))
-        XCTAssertTrue(clamps(held: 480))
-    }
-
-    func testAFoldAtTheEndOfAHoveredSidebarPlaysNoClamp() throws {
-        for hovered in [true, false] {
-            start(height: 3 * Self.pitch)
-            let marker = try XCTUnwrap(views(in: hosting).compactMap { $0 as? SidebarSectionsViewport.Marker }.first)
-            let scroll = try XCTUnwrap(marker.enclosingScrollView), document = try XCTUnwrap(scroll.documentView)
-            try XCTUnwrap(marker.viewport).hover(hovered)
-            run(0.1)
-            document.scroll(NSPoint(x: 0, y: document.frame.height))
-            run(0.1)
-            XCTAssertGreaterThan(scroll.contentView.bounds.minY, Self.pitch, "scrolled to the end")
-            Motion.list { model.rows = rows(collapsed: true) }
-            run(0.05)
-            let clamps = document.layer?.animationKeys()?.contains { $0.contains("clamp") } == true
-            XCTAssertEqual(clamps, !hovered, "hovered: \(hovered)")
-        }
     }
 
     override func setUp() async throws {

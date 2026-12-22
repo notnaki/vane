@@ -960,14 +960,19 @@ extension Color {
 package struct WindowGlass: NSViewRepresentable {
     var material: NSVisualEffectView.Material = .fullScreenUI
     package init(material: NSVisualEffectView.Material = .fullScreenUI) { self.material = material }
-    package func makeNSView(context: Context) -> NSVisualEffectView {
+    package func makeNSView(context: Context) -> NSVisualEffectView { Self.surface(material: material) }
+    package func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }
+
+    /// `appearance` pins it light or dark; nil follows the window.
+    static func surface(_ appearance: NSAppearance.Name? = nil,
+                        material: NSVisualEffectView.Material = .fullScreenUI) -> NSVisualEffectView {
         let v = NSVisualEffectView()
         v.material = material
         v.blendingMode = .behindWindow
         v.state = .active
+        v.appearance = appearance.flatMap(NSAppearance.init(named:))
         return v
     }
-    package func updateNSView(_ v: NSVisualEffectView, context: Context) { v.material = material }
 }
 
 /// A one-pixel horizontal rule in the hairline colour. `Divider()` picks its own colour
