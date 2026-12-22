@@ -263,12 +263,13 @@ private struct ChromeMenuSurface: View {
     private var surfaceTheme: SpaceChromeTheme { theme.floating }
 
     var body: some View {
-        // Mac style: the pointer's glass and the menu's merge into one piece.
-        GlassEffectContainer(spacing: 0) {
-            VStack(spacing: 0) {
-                if pointerX != nil && !pointerBelow { pointer }
-                surface
-                if pointerX != nil && pointerBelow { pointer }
+        Group {
+            if Look.mac {
+                // The pointer's glass and the menu's merge into one piece.
+                GlassEffectContainer(spacing: 0) { pieces }
+            } else {
+                // No container: it lifts glass used as a background over the rows it sits behind.
+                pieces
             }
         }
         .barColorScheme()
@@ -285,13 +286,22 @@ private struct ChromeMenuSurface: View {
         .vaneMotionPolicy()
     }
 
+    private var pieces: some View {
+        VStack(spacing: 0) {
+            if pointerX != nil && !pointerBelow { pointer }
+            surface
+            if pointerX != nil && pointerBelow { pointer }
+        }
+    }
+
     private var pointer: some View {
         let shape = ChromeMenuPointer(x: pointerX ?? 0, below: pointerBelow)
-        return shape.fill(Look.mac && glassMenus ? .clear : surfaceTheme.bubble)
+        return shape.fill(glassMenus ? .clear : surfaceTheme.bubble)
             .frame(height: ChromeMenuLayout.pointerHeight)
             .floatingSurface(shape, macGlass: glassMenus) { content in
                 content.background {
-                    if Look.mac { shape.fill(Look.barMaterial) }
+                    if glassMenus { GlassGround(shape: shape, fill: surfaceTheme.bubble) }
+                    else if Look.mac { shape.fill(Look.barMaterial) }
                 }
             }
             .accessibilityHidden(true)
@@ -334,8 +344,7 @@ private struct ChromeMenuSurface: View {
         .floatingSurface(.rect(cornerRadius: 10), macGlass: glassMenus) { content in
             content.background {
                 if glassMenus {
-                    Color.clear.glassEffect(.regular.tint(surfaceTheme.bubble.opacity(0.12)),
-                                            in: .rect(cornerRadius: 10))
+                    GlassGround(shape: .rect(cornerRadius: 10), fill: surfaceTheme.bubble)
                 } else {
                     RoundedRectangle(cornerRadius: 10).fill(surfaceTheme.bubble)
                 }
