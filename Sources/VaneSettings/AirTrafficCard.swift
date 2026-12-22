@@ -44,7 +44,7 @@ package struct AirTrafficCard: View {
                     Label("Add a Rule", systemImage: "plus")
                         .font(Look.text)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PageHoverStyle())
                 .foregroundStyle(Color.accentColor)
                 .accessibilityHint("Adds a rule to the bottom of the list.")
                 Spacer(minLength: Look.inset)
@@ -120,7 +120,7 @@ private struct RuleRow: View {
             .labelsHidden().fixedSize()
             .accessibilityLabel("Where a matching link opens")
             Button(action: remove) { Image(systemName: "minus.circle") }
-                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                 .accessibilityLabel("Remove this rule")
         }
         .padding(.horizontal, Look.cardInset)

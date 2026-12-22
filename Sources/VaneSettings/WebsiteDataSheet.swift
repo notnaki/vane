@@ -116,7 +116,7 @@ package struct WebsiteDataSheet: View {
                             .background(model.selectedName == entry.name ? chromeTheme.accentSelected : .clear,
                                         in: .rect(cornerRadius: Look.chipRadius))
                         }
-                        .buttonStyle(.plain).disabled(model.isBusy)
+                        .buttonStyle(PageHoverStyle(outset: 0)).disabled(model.isBusy)
                         .accessibilityAddTraits(model.selectedName == entry.name ? [.isSelected] : [])
                     }
                 }
