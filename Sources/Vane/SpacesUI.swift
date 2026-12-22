@@ -1966,7 +1966,13 @@ private struct SpaceSwipe: ViewModifier {
             guard !FirstLaunch.isPresenting, let self, let store else { return event }
             // This runs before actions and Library routing. Extend the deadline on
             // every input packet without discarding valid first-swipe surfaces.
-            if event.window === store.window {
+            // Not a swipe's own momentum tail: it is swallowed below and moves nothing, but
+            // it runs on long after the slide has landed, and each packet held the next
+            // slide off again. A second swipe then built both sidebars in its first event.
+            let spentTail = event.type == .scrollWheel && !event.momentumPhase.isEmpty && (event.window.map {
+                Self.committedSwipes.contains($0) || Self.claimedTails.contains($0)
+            } ?? false)
+            if event.window === store.window, !spentTail {
                 self.postponePreparation(in: store, by: Self.preparationQuietInterval,
                                          preservingSurfaces: true)
             }
@@ -2519,17 +2525,8 @@ private struct SpaceSwipe: ViewModifier {
         }
         travelled.h += abs(event.scrollingDeltaX)
         travelled.v += abs(event.scrollingDeltaY)
-        // A gesture that has gone this far down is a scroll, whatever it does next: a flick
-        // down a long tab list wanders sideways as the fingers roll, and a monitor that
-        // re-asks on every frame will eventually catch one of those wobbles and eat the rest
-        // of the flick.
-        if travelled.v >= Self.verticalVeto { claim = .theirs; return false }
-        // Undecided until there is enough travel to have a direction at all — the opening
-        // frames of any two-finger gesture are a pixel of noise in both axes.
-        guard travelled.h + travelled.v >= Self.lockDistance else { return false }
-        // 1.5, not 1: even a deliberate sideways swipe drifts down a little, and at parity
-        // that drift is enough to lose the toss.
-        claim = travelled.h > travelled.v * 1.5 ? .mine : .theirs
+        guard let sideways = Spaces.Swipe.sideways(horizontal: travelled.h, vertical: travelled.v) else { return false }
+        claim = sideways ? .mine : .theirs
         guard claim == .mine else { return false }
         Self.claimedTails.add(window)
         NativeSidebarLiveScroll.end(in: window)
@@ -2573,12 +2570,6 @@ private struct SpaceSwipe: ViewModifier {
                       width: SidebarWidth.inWindow(store),
                       height: max(0, bounds.height - 2 * inset)).contains(event.locationInWindow)
     }
-
-    /// Points of travel, in both axes together, before the gesture is given a direction.
-    private static let lockDistance: CGFloat = 10
-    /// …and points *down* after which it can never be a Space swipe, however far it then
-    /// wanders sideways.
-    private static let verticalVeto: CGFloat = 6
 }
 
 @MainActor final class SpaceLandingFrame: NSObject {

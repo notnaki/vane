@@ -246,6 +246,19 @@ extension Spaces {
             }
             return (last, commits)
         }
+        // Which way a gesture is going, asked before any of it reaches the strip.
+        assert("a pixel of noise has no direction yet",
+               Swipe.sideways(horizontal: 4, vertical: 3) == nil)
+        assert("a scroll down the list is never a swipe",
+               Swipe.sideways(horizontal: 3, vertical: 6) == false
+                   && Swipe.sideways(horizontal: 9, vertical: 6) == false
+                   && Swipe.sideways(horizontal: 20, vertical: 60) == false)
+        assert("a sideways flick is a swipe",
+               Swipe.sideways(horizontal: 12, vertical: 3) == true)
+        // A busy main thread gets the flick's first frames merged into one event.
+        assert("a flick whose first event is already long keeps its direction, drift and all",
+               Swipe.sideways(horizontal: 60, vertical: 8) == true)
+
         // Slow, so the flick rule never fires and the distance rule is what is being tested.
         func slow(_ total: CGFloat, steps: Int = 20) -> [(CGFloat, Swipe.Phase)] {
             [(0, .began)] + (0..<steps).map { _ in (total / CGFloat(steps), Swipe.Phase.changed) }
