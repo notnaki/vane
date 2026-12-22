@@ -15,6 +15,8 @@ import AppKit
         ("Fluted Glass", "AppIcon-FlutedGlass"), ("Fluted Glass Dark", "AppIcon-FlutedGlassDark"),
         ("Schoolbook", "AppIcon-Schoolbook"),
         ("Luminous", "AppIcon-Luminous"),
+        ("Coal", "AppIcon-Coal"), ("Coal Violet", "AppIcon-CoalViolet"),
+        ("Night Violet", "AppIcon-NightViolet"), ("Frost", "AppIcon-Frost"),
     ]
 
     /// Use the black finish for new installs and unavailable assets.

@@ -242,8 +242,7 @@ struct AgentControlPill: View {
         .padding(.vertical, Look.inset / 2)
         .frame(minHeight: Look.toastHeight)
         .floatingSurface(Self.surface) {
-            $0.background(chromeTheme.barFill, in: Self.surface)
-                .background(Look.barMaterial, in: Self.surface)
+            $0.floatingGround(Self.surface, fill: chromeTheme.barFill)
                 .overlay {
                     Self.surface.strokeBorder(Look.barStroke, lineWidth: 1)
                         .allowsHitTesting(false)

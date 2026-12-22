@@ -88,9 +88,7 @@ local validation. Required PR CI still applies before merging.
 CI checks the diff in a Linux job and selects the checks to run. The root `.gitignore`, root Markdown files, Markdown under `docs/`,
 Markdown issue/PR templates, and website HTML, CSS, JavaScript, images, and fonts
 under `docs/` take this fast path and the final `checks` gate, without macOS builds
-or native tests. Edits to `checks.yml` qualify only when the job inventory and all
-jobs except change detection and the final gate, plus workflow-wide settings, are unchanged; edits to native
-build/test jobs still require the full path. Changes combining only these files
+or native tests. Changes combining only these files
 also take the fast path. Any other path (including nested `.gitignore` files),
 empty diffs, or missing comparison history requires the full path. The classifier
 is [`scripts/ci-change-scope.py`](../scripts/ci-change-scope.py). The same routing
@@ -98,19 +96,16 @@ runs on PRs and pushes to `main`, so a website-only merge produces a passing req
 `checks` result while native jobs intentionally skip.
 
 For app changes, one debug build compiles the app and test bundle and assembles
-`Vane.app`. Four native runners and a separate packaging runner reuse a runtime-only
-artifact, verifying its revision, checkout path, and Swift toolchain before execution.
-Object files and compiler caches are excluded from that transfer. Native-specific
-source fixtures and shared runtime checks each run once; separate desktops keep packaging work away
-from native UI tests. The required `checks` gate requires every applicable required
-job to succeed. Worker navigator identity is blocking coverage in the normal
-native shards. Jobs intentionally skipped for fast-path changes are handled by
+`Vane.app`, then the same runner runs the native tests and the packaging checks. The required
+`checks` gate requires that job to succeed. Worker navigator identity is blocking coverage.
+Jobs intentionally skipped for fast-path changes are handled by
 the gate's fast path.
 
 Main requires GitHub Actions' `checks` status, including for administrators, but
 not an up-to-date branch, so one merge does not force every open PR to rerun.
-Every merge runs full CI on main, which is where a bad combination of two
+Every merge runs CI on main, which is where a bad combination of two
 independently green PRs shows up; fix main forward before merging anything else.
+Main skips the tests when a PR run already passed on the identical tree.
 Update a PR only for conflicts or when main changed something it depends on.
 
 Use a small, focused CI preflight before spending time on the full suite for
@@ -130,7 +125,7 @@ a repair. Separate pre-test runner outages from actual assertion failures. Compa
 the tested source tree, runner image, macOS/WebKit and toolchain when investigating
 branch/main differences; the branch name alone is not the cause.
 
-Only the build job restores the Swift debug cache; successful `main` builds save it.
+The app job restores the Swift debug cache; `main` builds save it.
 The cache is keyed by macOS architecture, Swift/Xcode/SDK versions, and package/source
 hashes (all files under `Sources/` and `Tests/`, including native bridges and resources).
 The v3 key also includes the timestamp, bundling and workflow policies; v2 caches remain a migration
@@ -150,20 +145,15 @@ Use the wrapper for full native validation on a logged-in macOS desktop:
 python3 scripts/run-native-tests.py --jobs 1
 ```
 
-CI runs four groups on separate macOS runners, keeping each test class together
-and each runner's UI tests sequential. `swift test list --skip-build` supplies the
-complete inventory; `scripts/native-test-shards.py` balances classes using advisory
-durations in `scripts/native-test-durations.json`, assigns new classes automatically,
-and verifies every selected required test completed. The worker navigator identity
-probe is included, and missing required identity coverage fails planning. Each group runs its own startup
-preflight and cleanup, and all four must pass the required `checks` gate.
-PR native shards cancel their remaining siblings after a failure to free runners;
-`main` runs retain every shard's outcome.
+CI runs the suite on one macOS runner as two processes, one after the other, because a
+local file load has timed out when the whole suite shared one process. `swift test list --skip-build`
+supplies the inventory, and `scripts/check-native-tests.py` verifies that every listed test
+completed and that the worker navigator identity probe is present.
 The preflight's outer 90-second process limit includes SwiftPM planning before
 XCTest starts; the owned AppKit loop retains its separate 12-second lifecycle
 watchdogs. A slow CLI launch must not be mistaken for a failed native loop.
 Same-desktop `--parallel` execution remains unsupported because UI fixtures share
-focus and application state. Duration estimates affect balancing only, never coverage.
+focus and application state.
 
 The wrapper passes its arguments to the complete `swift test` command; focused runs
 can add `--filter 'PasswordAutofillTests|SavedReaderTests'`. After the test host exits,
@@ -224,7 +214,7 @@ continue to export only allowlisted domain/code metadata, excluding the runtime 
 
 ### Routine CI commands
 
-The MV3 navigator override is covered by the normal required native shards,
+The MV3 navigator override is covered by the normal required native tests,
 including first-instruction classic/module identity, lifecycle, storage and ownership
 assertions. No advisory worker-UA job or current-failure classification exemption
 remains. Historical bare-engine failure fixtures are replayed only to preserve the
@@ -288,8 +278,7 @@ Opt-in performance measurements and their scripts:
   Build first and use a quiet profiling window.
 - [UI responsiveness](UI-RESPONSIVENESS.md) (`scripts/ui-responsiveness-fixture.py`).
 - [Injected page scripts](PAGE-SCRIPT-PERFORMANCE.md).
-- [CI performance](CI-PERFORMANCE.md): shard balancing and native build reuse
-  (`scripts/ci-native-reuse.py`).
+- [CI performance](CI-PERFORMANCE.md): job layout and identical-tree reuse.
 
 For site-permission lifecycle fixtures and a fake display-capture check, see
 [Site permissions on macOS 26 and later](SITE-PERMISSIONS.md#validation-and-remaining-platform-coverage).

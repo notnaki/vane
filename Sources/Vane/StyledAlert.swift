@@ -98,7 +98,16 @@ import SwiftUI
             respond(response)
         }
         pressed = answer
-        let host = NSHostingView(rootView: content(respond: answer))
+        // Translucent when the user asks for glass surfaces, like the popovers.
+        let glass = UserDefaults.vane.object(forKey: SidebarToolPreferences.glassKey) as? Bool ?? Look.mac
+        let transparency = UserDefaults.vane.object(forKey: SidebarToolPreferences.glassTransparencyKey) as? Double
+            ?? SidebarToolPreferences.defaultGlassTransparency
+        window.isOpaque = !glass
+        window.backgroundColor = glass ? .clear : .windowBackgroundColor
+        let host = NSHostingView(rootView: content(respond: answer)
+            .background {
+                if glass { WindowGlass(material: .popover).overlay(Look.panelFill.opacity(1 - transparency)) }
+            })
         // The hidden titlebar is still a safe area; without this every card gets ~28 pt of
         // empty space above its title on top of the 18 pt padding.
         host.safeAreaRegions = []
@@ -277,7 +286,7 @@ package struct StyledAlertRows: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, 8).padding(.vertical, 6)
-                .background(.primary.opacity(0.04), in: .rect(cornerRadius: 6))
+                .background(.primary.opacity(0.04), in: .rect(cornerRadius: 8))
             }
         }
     }
@@ -318,8 +327,8 @@ package struct StyledAlertPicker: View {
                         }
                         .frame(maxWidth: .infinity, minHeight: rowHeight - 2, alignment: .leading)
                         .padding(.horizontal, 8)
-                        .background(.primary.opacity(selection.index == index ? 0.21 : 0.04), in: .rect(cornerRadius: 6))
-                        .contentShape(.rect(cornerRadius: 6))
+                        .background(.primary.opacity(selection.index == index ? 0.21 : 0.04), in: .rect(cornerRadius: 8))
+                        .contentShape(.rect(cornerRadius: 8))
                         .animation(Motion.reduced ? nil : Look.feedback, value: selection.index)
                     }
                     .buttonStyle(.plain)
@@ -386,6 +395,6 @@ extension View {
     /// A list row's background, as in the device chooser; orange for a warning.
     package func styledAlertRow(warning: Bool = false) -> some View {
         background(warning ? AnyShapeStyle(.orange.opacity(0.1)) : AnyShapeStyle(.primary.opacity(0.04)),
-                   in: .rect(cornerRadius: 6))
+                   in: .rect(cornerRadius: 8))
     }
 }

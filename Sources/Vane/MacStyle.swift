@@ -96,6 +96,72 @@ extension View {
     }
 }
 
+/// Liquid Glass under a wash of the surface's own fill, as strong as the Transparency setting
+/// leaves it. A wash rather than a glass tint: over a white page a tint alone leaves mid-grey,
+/// where white ink and blue verbs disappear.
+struct GlassGround<S: Shape>: View {
+    let shape: S
+    let fill: Color
+    @ScreenPref(SidebarToolPreferences.glassTransparencyKey) var transparency = SidebarToolPreferences.defaultGlassTransparency
+
+    var body: some View {
+        // Never quite clear: SwiftUI lets clicks through a clear fill, onto the page.
+        shape.fill(fill.opacity(max(1 - transparency, 0.01)))
+            .background { Color.clear.glassEffect(.regular, in: shape) }
+    }
+}
+
+/// The ground of a floating surface outside Mac style: flat, or Liquid Glass when the glass
+/// preference is on. Only the ground branches, so switching
+/// live keeps the surface's own state: a find bar's query and focus.
+private struct FloatingGround<S: Shape>: ViewModifier {
+    let shape: S
+    let fill: Color
+    let tint: Color
+    @ScreenPref(SidebarToolPreferences.glassKey) var glass: Bool? = nil
+
+    func body(content: Content) -> some View {
+        content.background {
+            if glass ?? false {
+                // The ink on these surfaces is white in every appearance, so the glass stays dark.
+                GlassGround(shape: shape, fill: fill).environment(\.colorScheme, .dark)
+            } else {
+                ZStack {
+                    shape.fill(Look.barMaterial)
+                    shape.fill(tint)
+                    shape.fill(fill)
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// For `floatingSurface`'s `arc` closure. `tint` washes the flat ground only.
+    package func floatingGround<S: Shape>(_ shape: S, fill: Color, tint: Color = .clear) -> some View {
+        modifier(FloatingGround(shape: shape, fill: fill, tint: tint))
+    }
+
+    /// A popup card over the page: `Look.panelFill`, or glass when the glass preference is on.
+    /// The ink on these follows the appearance.
+    func panelGround(radius: CGFloat) -> some View { modifier(PanelGround(radius: radius)) }
+}
+
+private struct PanelGround: ViewModifier {
+    let radius: CGFloat
+    @ScreenPref(SidebarToolPreferences.glassKey) var glass: Bool? = nil
+
+    func body(content: Content) -> some View {
+        content.background {
+            if glass ?? Look.mac {
+                GlassGround(shape: .rect(cornerRadius: radius), fill: Look.panelFill)
+            } else {
+                RoundedRectangle(cornerRadius: radius).fill(Look.panelFill)
+            }
+        }
+    }
+}
+
 /// Mac style's command bar and chrome menus: the system's popover material and label
 /// colours, which follow Light and Dark Mode, with the accent colour for the selected row,
 /// as Safari's address suggestions and AppKit's menus draw theirs.
