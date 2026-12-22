@@ -519,14 +519,13 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 
 /// Arc's Archive menu opens the Library at a section, and each row means a different one.
 @MainActor private func showLibrary(_ section: LibrarySection) {
-    guard let store = Windows.main else { return }
-    Library.open(section, in: store)
+    Library.open(section, in: Windows.current)
 }
 
 /// ⇧⌘L, which is a toggle in Arc: the keystroke that opened the Library closes it again.
 /// It reopens on whichever section was last looked at.
 @MainActor private func toggleLibrary() {
-    Library.toggle(Library.shared.section, in: Windows.main)
+    Library.toggle(Library.shared.section, in: Windows.current)
 }
 
 /// ⇧⌘C. Arc's, and the one browser shortcut everybody misses when it is missing.

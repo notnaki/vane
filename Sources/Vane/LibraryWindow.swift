@@ -151,8 +151,10 @@ package enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         // the same profile and privacy, made if need be.
         if store.isLittle {
             // A Peek's own window first: another of the same profile may have opened later.
-            let parent = Peek.live?.store === store ? Peek.live?.parent : nil
-            if parent != nil { Peek.close() }
+            // Unless that window has since moved to another profile, which parks this parent.
+            let peek = Peek.live?.store === store ? Peek.live : nil
+            let parent = peek?.parent.window == nil ? nil : peek?.parent
+            if peek != nil { Peek.close() }
             let host = parent ?? Windows.current(in: store.profileID, isPrivate: store.isPrivate)
                 ?? Windows.open(isPrivate: store.isPrivate, profile: store.profile)
             host.window?.makeKeyAndOrderFront(nil)
