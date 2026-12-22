@@ -259,7 +259,8 @@ private struct SidebarFolderRolloutRow<Content: View>: View {
                 // nothing of this row, was the one to unfold it.
                 guard !closing, requested == nil, let geometry, geometry.closing else { return }
                 geometry.start.withdraw(geometry.id)
-                Motion.instant { self.geometry = nil; requestID = nil; progress = 1 }
+                // The geometry stays: dropping it would rebuild the row a park keeps warm.
+                Motion.instant { requestID = nil; progress = 1 }
             }
             .onChange(of: reduceMotion || saver.isActive) { _, reduced in
                 if reduced {
