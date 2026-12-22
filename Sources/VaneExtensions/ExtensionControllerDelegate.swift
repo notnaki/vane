@@ -60,7 +60,9 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
                                                              configuration.window as? ExtWindow, context)
         }
         if let request = ExtensionDebuggerAPI.Request(configuration.url, base: context.baseURL) {
-            defer { sweepIdleGroups() }
+            // Only a request that drives a tab restarts the clock: an attached extension's
+            // event poll comes back every 25 s and would otherwise keep it from ever running out.
+            defer { if request.operation == "attach" || request.operation == "sendCommand" { sweepIdleGroups(of: context) } }
             return try await debugger.handle(request, tab: configuration.parentTab as? ExtTab, panels: sidePanels, for: context)
         }
         if let url = configuration.url, ExternalApps.isOwn(url.scheme) {
@@ -596,11 +598,14 @@ extension ExtensionHost {
         catch { return "reject " + error.localizedDescription }
     }
 
-    /// Checks for finished sessions' groups once the debugger has been quiet for `groupIdle`.
-    func sweepIdleGroups() {
-        idleSweep?.cancel()
-        idleSweep = Task { @MainActor [weak self] in
-            guard let idle = self?.groupIdle, (try? await Task.sleep(for: .seconds(idle + 1))) != nil, let self else { return }
+    /// Checks for finished groups once `context` has left its tabs alone for its idle time.
+    /// Each folder is held to its own extension's time, so one sweep may take others' too.
+    func sweepIdleGroups(of context: WKWebExtensionContext) {
+        let owner = context.baseURL.host ?? ""
+        let idle = ExtensionTabGroups.dissolveAfter(owner, fallback: groupIdle)
+        idleSweeps[owner]?.cancel()
+        idleSweeps[owner] = Task { @MainActor [weak self] in
+            guard (try? await Task.sleep(for: .seconds(idle + 1))) != nil, let self else { return }
             tabGroups.dissolveIdle(used: debugger.used, after: groupIdle, contexts: installed)
         }
     }

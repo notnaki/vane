@@ -705,7 +705,7 @@ private struct ExtensionDetailView: View {
             accessSection("Optional permissions", sitesTitle: "Optional website access", access: entry.optionalAccess,
                           footnote: "Declared by the extension, but not automatically approved. It must request additional access when needed.")
             runtimeAccess
-            if let context = entry.context { ExtensionTabOptions(context: context, name: entry.name) }
+            if let context = entry.context { ExtensionTabOptions(host: host, context: context, name: entry.name) }
             ExtensionUserScriptsOption(host: host, entry: entry)
             if let context = entry.context { commands(context) }
             compatibility
@@ -1098,6 +1098,7 @@ private struct DetailButton: View {
 
 /// The two choices about tabs Vane leaves to the user, for an extension that can use them.
 private struct ExtensionTabOptions: View {
+    let host: ExtensionHost
     let context: WKWebExtensionContext
     let name: String
     /// Bumped to redraw: the choices live in `UserDefaults.vane` under keys per extension.
@@ -1130,14 +1131,38 @@ private struct ExtensionTabOptions: View {
                                              set: { UserDefaults.vane.set($0, forKey: ExtensionDebuggerAPI.backgroundKey + "." + owner); changed += 1 }))
                         if groups {
                             option("Dissolve its groups when it is done",
-                                   detail: "A group whose tabs it has not controlled for 10 minutes goes; its tabs stay as ordinary tabs.",
+                                   detail: "A group whose tabs it has not controlled for a while goes; its tabs stay as ordinary tabs.",
                                    isOn: Binding(get: { _ = changed; return ExtensionTabGroups.dissolves(owner) },
-                                                 set: { UserDefaults.vane.set($0, forKey: ExtensionTabGroups.dissolvesKey + "." + owner); changed += 1 }))
+                                                 set: { value in Motion.list { UserDefaults.vane.set(value, forKey: ExtensionTabGroups.dissolvesKey + "." + owner); changed += 1 } }))
+                            if dissolving { dissolveAfter }
                         }
                     }
                 }
             }
         }
+    }
+
+    private var dissolving: Bool { _ = changed; return ExtensionTabGroups.dissolves(owner) }
+
+    /// How long a group sits untouched before it dissolves.
+    private var dissolveAfter: some View {
+        HStack(spacing: Look.inset) {
+            Text("Dissolve after").font(Look.text).foregroundStyle(Look.inkPrimary)
+            Spacer(minLength: Look.inset)
+            Picker("Dissolve after", selection: Binding(
+                get: { _ = changed; return ExtensionTabGroups.dissolveAfter(owner) },
+                set: {
+                    UserDefaults.vane.set($0, forKey: ExtensionTabGroups.dissolveAfterKey + "." + owner); changed += 1
+                    // The pending sweep slept the old time; a later one would never come.
+                    host.sweepIdleGroups(of: context)
+                })) {
+                ForEach([1, 5, 10, 30, 60], id: \.self) { minutes in
+                    Text(minutes == 60 ? "1 hour" : "\(minutes) minute\(minutes == 1 ? "" : "s")").tag(TimeInterval(minutes * 60))
+                }
+            }
+            .labelsHidden().fixedSize()
+        }
+        .detailRowPadding()
     }
 
     private func option(_ title: String, detail: String, isOn: Binding<Bool>) -> some View {
