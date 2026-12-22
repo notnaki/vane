@@ -398,12 +398,12 @@ import XCTest
             const header = operation => ({type: 'modifyHeaders', requestHeaders: [{header: 'cookie', operation, value: 'a'}]});
             JSON.stringify([
               parts('/(get|check)captcha|%(?:5f|2d)'), parts(String.raw`a\|[|(]b`), parts('(a|b)+c'), parts('(?=a|b)c'),
-              parts('(a|b|c)(d|e|f)'), parts('[]|a]b'), parts('a|b', header('append')), parts('a|b', header('set')),
+              parts('(a|b|c)(d|e|f)'), parts('[]|a]b'), parts('[_[:alnum:]|-]b'), parts('a|b', header('append')), parts('a|b', header('set')),
               parts('(a)|b', {type: 'redirect', redirect: {regexSubstitution: String.raw`\1`}})
             ]);
             """#)?.toString()
         XCTAssertEqual(split, #"[["/(get)captcha","/(check)captcha","%(?:5f)","%(?:2d)"],["a\\|[|(]b"],["(a|b)+c"],["(?=a|b)c"],"#
-            + #"["(a|b|c)(d|e|f)"],["[]|a]b"],["a|b"],["a","b"],["(a)|b"]]"#)
+            + #"["(a|b|c)(d|e|f)"],["[]|a]b"],["[_[:alnum:]|-]b"],["a|b"],["a","b"],["(a)|b"]]"#)
         js.evaluateScript("""
             parts('(x|y)[0-9]{2}');
             const count = stored.length, ids = new Set(stored.map(rule => rule.id)).size;
@@ -414,6 +414,19 @@ import XCTest
             });
             """)
         XCTAssertEqual(js.evaluateScript("JSON.stringify([count, ids, found.left])")?.toString(), "[2,2,0]")
+        // Rewritten without a split: the original still reads back.
+        js.evaluateScript("""
+            const originals = [{regexFilter: 'a[0-9]{2}'}, {regexFilter: 'b', resourceTypes: ['script', 'object']}]
+              .map((condition, i) => ({id: i + 1, action: {type: 'block'}, condition}));
+            chrome.declarativeNetRequest.updateSessionRules({addRules: originals});
+            found.sent = JSON.stringify(stored.map(rule => rule.condition));
+            chrome.declarativeNetRequest.getSessionRules().then(rules => {
+              found.same = JSON.stringify(rules) === JSON.stringify(originals);
+            });
+            """)
+        XCTAssertEqual(js.evaluateScript("found.sent")?.toString(),
+                       #"[{"regexFilter":"a[0-9][0-9]"},{"regexFilter":"b","resourceTypes":["script"]}]"#)
+        XCTAssertEqual(js.evaluateScript("found.same")?.toBool(), true)
         XCTAssertEqual(js.evaluateScript("found.rules")?.toString(),
                        #"[{"id":7,"action":{"type":"block"},"condition":{"regexFilter":"(x|y)[0-9]{2}"}}]"#)
     }
