@@ -105,7 +105,8 @@ struct GlassGround<S: Shape>: View {
     @ScreenPref(SidebarToolPreferences.glassTransparencyKey) var transparency = SidebarToolPreferences.defaultGlassTransparency
 
     var body: some View {
-        shape.fill(fill.opacity(1 - transparency))
+        // Never quite clear: SwiftUI lets clicks through a clear fill, onto the page.
+        shape.fill(fill.opacity(max(1 - transparency, 0.01)))
             .background { Color.clear.glassEffect(.regular, in: shape) }
     }
 }
