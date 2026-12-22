@@ -28,7 +28,7 @@ The unmodified Bitwarden Chrome 2026.10.0 package is an opt-in local startup che
 
 ## Blocking regression coverage
 
-`ExtensionUserAgentTests.testServiceWorkerNavigatorIdentityAcrossSelections` is required native coverage. All discovered tests, including that former advisory, run in the normal four CI shards. Planning fails if the required identity probe disappears. There is no worker-UA advisory job, classifier exemption, weakened comparison or skipped replacement.
+`ExtensionUserAgentTests.testServiceWorkerNavigatorIdentityAcrossSelections` is required native coverage. All discovered tests, including that former advisory, run in the normal CI native suite. CI fails if the required identity probe disappears. There is no worker-UA advisory job, classifier exemption, weakened comparison or skipped replacement.
 
 Controlled native cases deliberately give the real background WebView a wrong native UA, then capture the selected navigator value at the first classic instruction or module dependency. Additional cases cover generated workers, strict/hashbang semantics, module cycles, canonical dependency updates, nested imports, shared page resources, same-context worker recreation, host restoration, changed and overlapping selections, cancellation, storage and controller/profile ownership. A signed MV3 fixture also checks exact-seal tampering rejection and unchanged accepted bytes. Pure fixtures preserve historical evidence parsing and exercise the complete required-check gate.
 
