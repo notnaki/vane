@@ -1009,8 +1009,8 @@ import vane
                   return result === regex ? rule : {...rule, condition: {...rule.condition, regexFilter: result}};
                 };
                 // WebKit refuses alternation, and one refused rule rejects the whole update. A rule
-                // with `a|b` is stored as one rule per alternative: the first keeps the rule's ID and
-                // carries the original condition, the others are tagged and take IDs from 2^30 up
+                // with `a|b` is stored as one rule per alternative: the first keeps the rule's ID,
+                // the others are tagged and take IDs from 2^30 up
                 // (WebKit stores 32-bit IDs, so there is no range Chrome extensions cannot use).
                 // ponytail: at most 8 parts, no quantified group and no rule ID from 2^27 up; past
                 // that WebKit still refuses it. An extension's own ID could meet a part's only above 2^30.
@@ -1044,6 +1044,8 @@ import vane
                 const splitRule = rule => {
                   const regex = rule?.condition?.regexFilter;
                   if (typeof regex !== 'string' || !regex.includes('|') || !splittable(rule.id)) return [rule];
+                  // Chrome's RE2 reads `[]a]` and `[[:alpha:]]` as one class; JavaScript does not.
+                  if (/\[\^?\]|\[\[:/.test(regex)) return [rule];
                   // Parts that both match would append twice, and dropping a branch renumbers captures.
                   const {requestHeaders, responseHeaders, redirect} = rule.action ?? {};
                   if (redirect?.regexSubstitution !== undefined ||
@@ -1053,8 +1055,11 @@ import vane
                   const parts = alternatives(regex);
                   if (parts.length < 2) return [rule];
                   return parts.map((regexFilter, part) => ({...rule, id: part ? partID(rule.id, part) : rule.id,
-                    condition: {...rule.condition, regexFilter}, ...(part ? {vaneRulePart: true} : {vaneCondition: rule.vaneCondition ?? rule.condition})}));
+                    condition: {...rule.condition, regexFilter}, ...(part ? {vaneRulePart: true} : {})}));
                 };
+                // The rules WebKit gets for one of the extension's. Any change keeps the original to read back.
+                const webKitRules = original => splitRule(matchableTypes(webKitRule(original))).map(rule =>
+                  rule?.vaneRulePart || rule?.condition === original?.condition ? rule : {...rule, vaneCondition: original.condition});
                 const joinRules = list => list.filter(rule => !rule.vaneRulePart).map(rule => {
                   const {vaneCondition: condition, ...stored} = rule;
                   return condition === undefined ? rule : {...stored, condition};
@@ -1078,7 +1083,7 @@ import vane
                   if (condition?.excludedResourceTypes !== undefined || !Array.isArray(types)) return rule;
                   const resourceTypes = types.filter(type => !unmatchedResourceTypes.has(type));
                   return !resourceTypes.length || resourceTypes.length === types.length ? rule
-                    : {...rule, condition: {...condition, resourceTypes}, vaneCondition: condition};
+                    : {...rule, condition: {...condition, resourceTypes}};
                 };
                 // WebKit can return every rule when none of the requested IDs
                 // exist. Never report unrelated rules as matches in either store.
@@ -1101,7 +1106,7 @@ import vane
                   const update = rules[key].bind(rules);
                   Object.defineProperty(rules, key, {configurable: true, value: (...args) => {
                     if (Array.isArray(args[0]?.addRules)) {
-                      args[0] = {...args[0], addRules: args[0].addRules.filter(canMatch).map(webKitRule).map(matchableTypes).flatMap(splitRule)};
+                      args[0] = {...args[0], addRules: args[0].addRules.filter(canMatch).flatMap(webKitRules)};
                     }
                     if (Array.isArray(args[0]?.removeRuleIds)) args[0] = {...args[0], removeRuleIds: withParts(args[0].removeRuleIds)};
                     return trackUpdate(update(...args));

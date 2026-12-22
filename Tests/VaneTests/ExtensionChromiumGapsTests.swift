@@ -398,14 +398,14 @@ import XCTest
             const header = operation => ({type: 'modifyHeaders', requestHeaders: [{header: 'cookie', operation, value: 'a'}]});
             JSON.stringify([
               parts('/(get|check)captcha|%(?:5f|2d)'), parts(String.raw`a\|[|(]b`), parts('(a|b)+c'), parts('(?=a|b)c'),
-              parts('(a|b|c)(d|e|f)'), parts('a|b', header('append')), parts('a|b', header('set')),
+              parts('(a|b|c)(d|e|f)'), parts('[]|a]b'), parts('a|b', header('append')), parts('a|b', header('set')),
               parts('(a)|b', {type: 'redirect', redirect: {regexSubstitution: String.raw`\1`}})
             ]);
             """#)?.toString()
         XCTAssertEqual(split, #"[["/(get)captcha","/(check)captcha","%(?:5f)","%(?:2d)"],["a\\|[|(]b"],["(a|b)+c"],["(?=a|b)c"],"#
-            + #"["(a|b|c)(d|e|f)"],["a|b"],["a","b"],["(a)|b"]]"#)
+            + #"["(a|b|c)(d|e|f)"],["[]|a]b"],["a|b"],["a","b"],["(a)|b"]]"#)
         js.evaluateScript("""
-            parts('x|y');
+            parts('(x|y)[0-9]{2}');
             const count = stored.length, ids = new Set(stored.map(rule => rule.id)).size;
             chrome.declarativeNetRequest.getSessionRules().then(rules => {
               found.rules = JSON.stringify(rules);
@@ -415,7 +415,7 @@ import XCTest
             """)
         XCTAssertEqual(js.evaluateScript("JSON.stringify([count, ids, found.left])")?.toString(), "[2,2,0]")
         XCTAssertEqual(js.evaluateScript("found.rules")?.toString(),
-                       #"[{"id":7,"action":{"type":"block"},"condition":{"regexFilter":"x|y"}}]"#)
+                       #"[{"id":7,"action":{"type":"block"},"condition":{"regexFilter":"(x|y)[0-9]{2}"}}]"#)
     }
 
     func testDNRResourceTypesKeepRulesWebKitCanMatchWithoutBroadeningThem() throws {
