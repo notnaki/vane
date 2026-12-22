@@ -168,7 +168,7 @@ and size that pages use when they don't name their own.
 
 **App icon.** In **Settings → Appearance → App Icon**, scroll horizontally and click an icon.
 A ring marks the current choice. Options include Normal, Dark, Galaxy, Candy, Neon, Fluted Glass,
-Fluted Glass Dark, Schoolbook, and Luminous. The Dock and Finder update right away. Icon
+Fluted Glass Dark, Schoolbook, Luminous, Coal, Coal Violet, Night Violet, and Frost. The Dock and Finder update right away. Icon
 maintenance is in [AppIcons](../AppIcons/README.md).
 
 Shortcuts are covered in [shortcut settings](BROWSING.md#shortcuts-and-keyboard-navigation).
