@@ -230,4 +230,26 @@ extension WKWebView {
         try await openFrames("frame.html", in: page)
         try await expectFramesFreed("extension page", in: page)
     }
+
+    /// WebKit keeps an event's prototype only weakly: a collection before the extension's first
+    /// listener once took the patch on it away, and every page it happened to leaked.
+    func testPagesThatListenAfterACollectionReleaseThemselves() async throws {
+        let page = try await open(
+            ["permissions": ["storage", "tabs", "webNavigation", "webRequest"], "background": ["service_worker": "worker.js"]],
+            ["worker.js": "", "frame.html": "<!doctype html><script src=frame.js></script>", "frame.js": """
+                globalThis.listen = () => {
+                  \(Self.listen)
+                  chrome.windows.onFocusChanged.addListener(() => {});
+                  chrome.webNavigation.onCommitted.addListener(() => {});
+                  chrome.webRequest.onCompleted.addListener(() => {}, {urls: ['<all_urls>']});
+                };
+                """])
+        try await openFrames("frame.html", in: page)
+        for _ in 0..<3 {
+            try page.collectGarbage()
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        _ = try await call(page, "for (const frame of frames_) frame.contentWindow.listen();")
+        try await expectFramesFreed("listening after a collection", in: page)
+    }
 }
