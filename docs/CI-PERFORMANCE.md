@@ -23,8 +23,8 @@ Only the post-validation cache-pruning job receives cache deletion permission.
    debug symbols and testability remain enabled. It bundles without invoking a second
    SwiftPM build engine. The two standalone XPC helpers compile on a cache miss and
    reuse only content/arguments/policy/toolchain-matching CI debug products.
-   On main it then saves the compiler cache. It runs the whole native suite with
-   `--skip-build --jobs 1`, and `scripts/check-native-tests.py` fails the run on a fatal
+   On main it then saves the compiler cache. It runs the native suite as two consecutive
+   processes with `--skip-build --jobs 1`, and `scripts/check-native-tests.py` fails the run on a fatal
    signal, primary/cleanup failure or missing completion. Logs upload even on failure.
    Packaging then
    validates selfchecks, update-channel policy, native fixture cleanup safety,
@@ -227,6 +227,11 @@ to over an hour, and GitHub cancels a job that waits too long for a runner: four
 Build, native tests and packaging now share one job. It queues once and drops three runtime
 transfers and the shard planner. The trade-off is that a run which gets runners at once takes
 several minutes longer, and re-running a failure repeats the (cached) build.
+
+The suite still runs as two processes, as the two shards did. In one process,
+`testALocalPageCannotCopyAnotherLocalFileIntoDownloads` timed out loading a local file in
+[run 51000255216](https://github.com/notnaki/vane/actions/runs/51000255216), as it had twice in
+full local suites. Which earlier test causes that is not known.
 
 Main's reuse rule now compares trees directly instead of requiring the PR branch to
 contain the latest `main`. Of 29 recent merges, that adds four to those that could skip.

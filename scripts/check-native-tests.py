@@ -21,7 +21,8 @@ def check(inventory, log):
         raise ValueError("required worker identity probe missing from inventory")
     if re.search(r"^\*\*\* Signal [0-9]+: Backtracing", log, re.MULTILINE):
         raise ValueError("fatal Swift signal during native tests")
-    if "Native suite primary status=0; cleanup status=0" not in log.splitlines():
+    statuses = {line for line in log.splitlines() if line.startswith("Native suite primary status=")}
+    if statuses != {"Native suite primary status=0; cleanup status=0"}:
         raise ValueError("native primary and cleanup did not both succeed")
     results = [(f"{match[1]}/{match[2]}", match[3]) for match in COMPLETED.finditer(log)]
     failed = sorted(test for test, result in results if result == "failed")
