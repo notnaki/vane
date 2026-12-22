@@ -332,16 +332,16 @@ package final class WebHost: NSView {
     var blank: NSColor? { didSet { needsDisplay = true } }
 
     /// The background `web`'s page declares, or nil when it is on the other side of light
-    /// and dark from the window: a white card in a dark Space is the flash `pageGround` is
-    /// there to stop. `ground` overrides `underPageBackgroundColor`, and WebKit only answers
+    /// and dark from `appearance`, the window it is for: a white card in a dark Space is the
+    /// flash `pageGround` is there to stop. `ground` overrides `underPageBackgroundColor`, and WebKit only answers
     /// with the page's own colour while nothing does, so the override steps aside to ask.
-    static func pageColour(of web: WKWebView) -> NSColor? {
+    static func pageColour(of web: WKWebView, in appearance: NSAppearance) -> NSColor? {
         let override = web.underPageBackgroundColor
         web.underPageBackgroundColor = nil
         defer { web.underPageBackgroundColor = override }
         guard let colour = web.underPageBackgroundColor.usingColorSpace(.sRGB), colour.alphaComponent == 1
         else { return nil }
-        let dark = web.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         return MainToolbarBar.light(colour) == dark ? nil : colour
     }
 

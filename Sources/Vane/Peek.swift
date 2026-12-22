@@ -283,7 +283,11 @@ import WebKit
         window.animationBehavior = .none            // the spring below is the animation
 
         let session = Session(store: store, parent: parent, source: source.id, window: window)
-        session.shown.blank = source.existingWeb.flatMap(WebHost.pageColour)
+        store.window = window
+        store.applySpaceAppearance()                // before the colour is judged against it
+        session.shown.blank = source.existingWeb.flatMap {
+            WebHost.pageColour(of: $0, in: window.effectiveAppearance)
+        }
         // ponytail: the pointer stands in for the link's rect — the click that routed here
         // just happened, so it is on the link. Set before the first frame is drawn, or the
         // spring starts from the centre. The Peek window covers `host.frame` exactly, so
@@ -300,7 +304,6 @@ import WebKit
             .vaneMotionPolicy()
             .environmentObject(store)
             .environmentObject(ProfileManager.shared))
-        store.window = window
         // The window tears its own page down when it closes, whoever closed it — so a Peek
         // taken away by AppKit (the parent going, the app quitting) leaves no WebContent
         // process and no stray store behind.
