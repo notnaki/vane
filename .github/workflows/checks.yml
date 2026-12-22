@@ -159,7 +159,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
-      checks: read
+      statuses: read
     steps:
       - name: Wait for the Mac CI workflow
         env:
@@ -167,14 +167,15 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          # Only Apple's GitHub App can create checks with this slug.
+          # Xcode Cloud reports commit statuses, newest first. Anyone with write access can
+          # set a status, so accept only its app's own.
           while :; do
-            runs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?per_page=100" --jq \
-              '.check_runs[] | select(.app.slug == "xcode-cloud" and (.name | contains("Mac CI")))
-                | "\(.status) \(.conclusion) \(.details_url)"') || runs=
-            if [ -n "$runs" ] && ! grep -qv '^completed ' <<< "$runs"; then
-              echo "$runs"
-              if grep -qv '^completed success ' <<< "$runs"; then
+            states=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" --jq \
+              '[.[] | select(.creator.login == "xcode-cloud[bot]" and (.context | contains("Mac CI")))]
+                | group_by(.context)[] | max_by(.id) | "\(.state) \(.target_url)"') || states=
+            if [ -n "$states" ] && ! grep -q '^pending ' <<< "$states"; then
+              echo "$states"
+              if grep -qv '^success ' <<< "$states"; then
                 echo '::error::Xcode Cloud Mac CI did not pass.'; exit 1
               fi
               exit 0
