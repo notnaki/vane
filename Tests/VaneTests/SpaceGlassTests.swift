@@ -63,6 +63,16 @@ import XCTest
         XCTAssertTrue(page.isHidden)
         XCTAssertTrue(page.effectiveAppearance.isDark)
 
+        // A parked Space that follows the system keeps following it.
+        dark.appearance = nil
+        manager.updateSpace(dark)
+        let system = NSApp.appearance
+        defer { NSApp.appearance = system }
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            NSApp.appearance = NSAppearance(named: name)
+            XCTAssertEqual(page.effectiveAppearance.isDark, name == .darkAqua)
+        }
+
         XCTAssertTrue(Windows.hop(other, to: dark) === origin)
         XCTAssertFalse(page.isHidden)
         XCTAssertNil(page.appearance)
