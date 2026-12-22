@@ -2,6 +2,7 @@ import WebKit
 import XCTest
 @testable import vane
 import VaneCore
+@testable import VaneExtensions
 
 /// Windowless. The page's native `get` is replaced by a recorder, so no real passkey
 /// request is ever made.
@@ -41,11 +42,14 @@ import VaneCore
 
     /// A password extension keeps the `get` it finds, so Vane's scripts must stay ahead of it.
     func testRemovingAScriptKeepsTheOthersAheadOfExtensions() async throws {
+        // Kept in the DOM, which every content world shares.
+        let mark = "(n => { const e = document.documentElement; e.dataset.order = (e.dataset.order || '') + n + ' '; })"
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        try Data("(window.order ??= []).push('extension');".utf8).write(to: folder.appendingPathComponent("a.js"))
-        try Data(#"{"manifest_version":3,"name":"t","version":"1","description":"t","content_scripts":[{"matches":["*://*/*"],"js":["a.js"],"run_at":"document_start","world":"MAIN"}],"host_permissions":["*://*/*"]}"#.utf8)
+        try Data((mark + "('extension');").utf8).write(to: folder.appendingPathComponent("a.js"))
+        try Data((mark + "('isolated');").utf8).write(to: folder.appendingPathComponent("b.js"))
+        try Data(#"{"manifest_version":3,"name":"t","version":"1","description":"t","content_scripts":[{"matches":["*://*/*"],"js":["a.js"],"run_at":"document_start","world":"MAIN"},{"matches":["*://*/*"],"js":["b.js"],"run_at":"document_start"}],"host_permissions":["*://*/*"]}"#.utf8)
             .write(to: folder.appendingPathComponent("manifest.json"))
         let ext = try await WKWebExtension(resourceBaseURL: folder)
         let context = WKWebExtensionContext(for: ext)
@@ -54,8 +58,8 @@ import VaneCore
         let extensions = WKWebExtensionController(configuration: .nonPersistent())
         try extensions.load(context)
 
-        func script(_ name: String) -> WKUserScript {
-            WKUserScript(source: "(window.order ??= []).push('\(name)');", injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
+        func script(_ name: String, in world: WKContentWorld = .page) -> WKUserScript {
+            WKUserScript(source: mark + "('\(name)');", injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)
         }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
@@ -63,13 +67,27 @@ import VaneCore
         let controller = configuration.userContentController, old = script("old")
         [script("vane"), old].forEach(controller.addUserScript)
         let web = WKWebView(frame: .init(x: 0, y: 0, width: 300, height: 200), configuration: configuration)
-        await load(web)
-        let before = try await web.evaluateJavaScript("order") as? [String]
-        XCTAssertEqual(before, ["vane", "old", "extension"])
+        /// The page's scripts, then the extension world's: only order within a world matters.
+        func order() async throws -> [[String]] {
+            await load(web)
+            let order = try await web.evaluateJavaScript("document.documentElement.dataset.order") as? String
+            let names = (order ?? "").split(separator: " ").map(String.init), isolated = ["release", "isolated"]
+            return [names.filter { !isolated.contains($0) }, names.filter(isolated.contains)]
+        }
+        let before = try await order()
+        XCTAssertEqual(before, [["vane", "old", "extension"], ["isolated"]])
+
         controller.removeScripts([old])
-        await load(web)
-        let after = try await web.evaluateJavaScript("order") as? [String]
-        XCTAssertEqual(after, ["vane", "extension"])
+        let removed = try await order()
+        XCTAssertEqual(removed, [["vane", "extension"], ["isolated"]])
+
+        // What a change to the extensions does to an open tab: twice, the second replacing the first.
+        let world = WKContentWorld.world(name: "WebExtension-" + context.uniqueIdentifier)
+        let first = script("release", in: world), second = script("release", in: world), user = script("user")
+        ExtensionUserScripts.replace([], releases: [(first, world)], scripts: [], on: controller)
+        ExtensionUserScripts.replace([first], releases: [(second, world)], scripts: [user], on: controller)
+        let replaced = try await order()
+        XCTAssertEqual(replaced, [["vane", "extension", "user"], ["release", "isolated"]])
     }
 
     private func load(_ web: WKWebView) async {

@@ -242,14 +242,23 @@ extension ExtensionUserScripts {
         signature = next
         let scripts = makers.flatMap { $0() }
         for controller in controllers.allObjects {
-            controller.removeScripts(installed)
-            // Ahead of the extension's own scripts. WebKit has already added those to an open
-            // tab, and removing Vane's leaves them in place.
-            let clear = NSSelectorFromString("_removeAllUserScriptsAssociatedWithContentWorld:")
-            if controller.responds(to: clear) { releases.forEach { controller.perform(clear, with: $0.world) } }
-            (releases.map(\.script) + scripts).forEach(controller.addUserScript)
+            Self.replace(installed, releases: releases, scripts: scripts, on: controller)
         }
         installed = releases.map(\.script) + scripts
+    }
+
+    static func replace(_ old: [WKUserScript], releases: [(script: WKUserScript, world: WKContentWorld)],
+                        scripts: [WKUserScript], on controller: WKUserContentController) {
+        controller.removeScripts(old)
+        // The releases go ahead of the extensions' own scripts, which WebKit has already added
+        // to an open tab: clear those worlds, then put back what that took. The `map` copies;
+        // `userScripts` itself is a live view that would empty along with the controller.
+        let before = controller.userScripts.map { $0 }
+        let clear = NSSelectorFromString("_removeAllUserScriptsAssociatedWithContentWorld:")
+        if controller.responds(to: clear) { releases.forEach { controller.perform(clear, with: $0.world) } }
+        let kept = Set(controller.userScripts.map(ObjectIdentifier.init))
+        let cleared = before.filter { !kept.contains(ObjectIdentifier($0)) }
+        (releases.map(\.script) + cleared + scripts).forEach(controller.addUserScript)
     }
 
     /// Only extensions that run scripts in pages: the world costs every frame a little.
