@@ -16,10 +16,13 @@ let library: [SwiftSetting] = [.unsafeFlags(["-cross-module-optimization"], .whe
 let package = Package(
     name: "Vane",
     platforms: [.macOS("26.0")],
-    products: [.executable(name: "vane", targets: ["VaneApp"])],
+    // `vane-cli` ships as Vane.app/Contents/Helpers/vane (make-app.sh); see docs/CLI.md.
+    products: [.executable(name: "vane", targets: ["VaneApp"]), .executable(name: "vane-cli", targets: ["VaneCLI"])],
     targets: [
         // The binary keeps the name `vane`; its target is only main.swift.
-        .executableTarget(name: "VaneApp", dependencies: ["vane", "VaneAI", "VaneChecks", "VaneDevices", "VaneEasel", "VaneImport", "VanePasswords", "VaneSync", "VaneUpdater", "VaneExtensions", "VaneSettings", "VaneLiveFolders", "VaneWindows", "VaneTools", "VaneReader", "VaneBlocker", "VaneLockedFolders", "VaneTranslation", "VaneDownloads", "VaneProfiles", "VaneMenu", "VaneSpaceTools", "VaneCommands", "VaneLibrary", "VaneMedia", "VaneLinks", "VaneSettingsKit"], path: "Sources/VaneApp"),
+        .executableTarget(name: "VaneApp", dependencies: ["vane", "VaneAI", "VaneChecks", "VaneDevices", "VaneEasel", "VaneImport", "VanePasswords", "VaneSync", "VaneUpdater", "VaneExtensions", "VaneSettings", "VaneLiveFolders", "VaneWindows", "VaneTools", "VaneReader", "VaneBlocker", "VaneLockedFolders", "VaneTranslation", "VaneDownloads", "VaneProfiles", "VaneMenu", "VaneSpaceTools", "VaneCommands", "VaneLibrary", "VaneMedia", "VaneLinks", "VaneSettingsKit", "VaneControl"], path: "Sources/VaneApp"),
+        // The shell client: Foundation only, no `vane` import, so it starts instantly.
+        .executableTarget(name: "VaneCLI", path: "Sources/VaneCLI"),
         .target(
             name: "vane",
             dependencies: ["ExtensionResourceBridge", "VaneCore"],
@@ -36,6 +39,7 @@ let package = Package(
         .target(name: "VaneSettingsKit", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneCommands", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneSettings", dependencies: ["vane", "VaneCore", "VaneTools", "VaneUpdater", "VaneBlocker", "VaneCommands", "VaneLinks", "VaneSettingsKit", "VaneReader"]),
+        .target(name: "VaneControl", dependencies: ["vane", "VaneCore", "VaneTools"]),
         .target(name: "VaneLibrary", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneDownloads", dependencies: ["vane", "VaneCore"]),
         .target(name: "VaneProfiles", dependencies: ["vane", "VaneCore", "VanePasswords"]),
@@ -68,6 +72,6 @@ let package = Package(
             publicHeadersPath: "include",
             linkerSettings: [.linkedFramework("AppKit")]
         ),
-        .testTarget(name: "VaneTests", dependencies: ["VaneApp", "vane", "VaneCore", "VaneAI", "VaneChecks", "VaneDevices", "VaneEasel", "VaneImport", "VanePasswords", "VaneSync", "VaneUpdater", "VaneExtensions", "VaneSettings", "VaneLiveFolders", "VaneWindows", "VaneTools", "VaneReader", "VaneBlocker", "VaneLockedFolders", "VaneTranslation", "VaneDownloads", "VaneProfiles", "VaneMenu", "VaneSpaceTools", "VaneCommands", "VaneLibrary", "VaneMedia", "VaneLinks", "VaneSettingsKit", "NativeTestHostBootstrap"])
+        .testTarget(name: "VaneTests", dependencies: ["VaneApp", "vane", "VaneCore", "VaneAI", "VaneChecks", "VaneDevices", "VaneEasel", "VaneImport", "VanePasswords", "VaneSync", "VaneUpdater", "VaneExtensions", "VaneSettings", "VaneLiveFolders", "VaneWindows", "VaneTools", "VaneReader", "VaneBlocker", "VaneLockedFolders", "VaneTranslation", "VaneDownloads", "VaneProfiles", "VaneMenu", "VaneSpaceTools", "VaneCommands", "VaneLibrary", "VaneMedia", "VaneLinks", "VaneSettingsKit", "VaneControl", "VaneCLI", "NativeTestHostBootstrap"])
     ]
 )

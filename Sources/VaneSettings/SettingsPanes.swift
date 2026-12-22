@@ -1049,6 +1049,7 @@ struct AdvancedPane: View {
     @AppStorage("userAgent") private var userAgent = ""
     @AppStorage("inspector") private var inspector = true
     @State private var predictive = Prefs.predictiveLoading
+    @AppStorage(ControlHooks.allowKey, store: .vane) private var agentControl = false
 
     var body: some View {
         Pane(spacing: Look.inset / 2) {
@@ -1083,7 +1084,7 @@ struct AdvancedPane: View {
                 KeepLoadedCard()
                 SettingsSection("Diagnostics") { PerformanceSettingsCard() }
             }
-            SettingsDisclosure("Developer", summary: "Browser identity, Web Inspector, and extensions",
+            SettingsDisclosure("Developer", summary: "Browser identity, Web Inspector, extensions, and agent control",
                                icon: "chevron.left.forwardslash.chevron.right", tint: .blue) {
                 SettingsCard {
                     SettingsRow("User agent", icon: "globe", tint: .blue) {
@@ -1099,21 +1100,34 @@ struct AdvancedPane: View {
                         Toggle("", isOn: $inspector).labelsHidden()
                             .onChange(of: inspector) { Settings.apply(); rebuild() }
                     }
-                    SettingsRow("Extensions", icon: "puzzlepiece.extension.fill", tint: .blue) {
-                        Button("Manage Extensions…") {
-                            VanePages.open(.extensions, profileID: ProfileManager.shared.active.id)
-                        }
-                        Button("Install from Chrome Web Store…") { ExtensionHost.shared.chooseStoreInstall(); rebuild() }
-                        Button("Install Extension…") {
-                            ExtensionHost.shared.chooseAndInstall(); rebuild()
-                        }
-                    }
                     Footnote(Inspector.available
                              ? "Sites that sniff the browser see the user agent instead. Reload the "
                              + "page to apply it."
                              : "Sites that sniff the browser see the user agent instead. Reload the "
                              + "page to apply it. The in-app inspector is unavailable on this "
                              + "macOS — right-click → Inspect Element still works.")
+                    SettingsRow("Extensions", icon: "puzzlepiece.extension.fill", tint: .blue) {
+                        // Two controls on one line: the install sources share a menu, so the
+                        // title keeps its width and the row its height.
+                        HStack(spacing: Look.inset / 2) {
+                            Menu("Install") {
+                                Button("From Chrome Web Store…") { ExtensionHost.shared.chooseStoreInstall(); rebuild() }
+                                Button("From a Folder or Safari Extension…") { ExtensionHost.shared.chooseAndInstall(); rebuild() }
+                            }
+                            .fixedSize()
+                            Button("Manage…") {
+                                VanePages.open(.extensions, profileID: ProfileManager.shared.active.id)
+                            }
+                        }
+                    }
+                    SettingsRow("Allow agents to control Vane", icon: "terminal", tint: .blue) {
+                        Toggle("Allow agents to control Vane", isOn: $agentControl).labelsHidden()
+                            .onChange(of: agentControl) { ControlHooks.setAgentControl(agentControl) }
+                    }
+                    Footnote("Lets the vane command-line tool (Vane.app/Contents/Helpers/vane) open tabs, read pages, click and type in them for "
+                             + "agents running as you on this Mac. Its eval command can read anything a page can, including what you type "
+                             + "into password fields, which is why this is off by default. It can't quit Vane, delete data, install "
+                             + "extensions or change privacy and security settings; it may change a few others, like Battery Saver. Stop on the pill that shows while an agent works turns this off.")
                 }
             }
 

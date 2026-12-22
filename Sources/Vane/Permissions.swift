@@ -123,6 +123,11 @@ import WebKit
 
     private static func label(_ type: Kind) -> String { type.rawValue }
 
+    /// The question waiting in `tabID`'s window, for an agent told it must wait for the user.
+    package static func waiting(tabID: UUID) -> String? {
+        pending[tabID].map { "\($0.scope.host) asks to \(phrase($0.type))" }
+    }
+
     private static func phrase(_ type: Kind) -> String {
         switch type {
         case .camera: "use your camera"
