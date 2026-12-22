@@ -47,6 +47,8 @@ package struct WebView: NSViewRepresentable {
     var pane = false
     var tab: Tab?
     var store: TabStore?
+    /// What the host shows until the page paints, in place of `Look.pageGround`.
+    var blank: NSColor?
     private var mayMount: Bool {
         if CallPopout.holds(web) { return false }
         guard let tab, let store else { return true }
@@ -56,7 +58,11 @@ package struct WebView: NSViewRepresentable {
             && (!pane || store.activeSplit?.contains(tab.id) == true)
     }
 
-    package func makeNSView(context: Context) -> WebHost { WebHost(mayMount ? web : nil, offscreen: offscreen) }
+    package func makeNSView(context: Context) -> WebHost {
+        let host = WebHost(mayMount ? web : nil, offscreen: offscreen)
+        host.blank = blank
+        return host
+    }
     package func updateNSView(_ host: WebHost, context: Context) {
         if mayMount { host.show(web, keeping: live) } else { host.removePage() }
         host.offscreen = offscreen
@@ -317,8 +323,26 @@ package final class WebHost: NSView {
     /// doing the work alone.
     package override var wantsUpdateLayer: Bool { true }
     package override func updateLayer() {
-        layer?.backgroundColor = Look.pageGround.cgColor
+        layer?.backgroundColor = (blank ?? Look.pageGround).cgColor
         recent.filter { $0.superview === self }.forEach(ground)
+    }
+
+    /// A colour to wear instead of the grey until the page paints: a Peek's card takes the
+    /// page it grew out of (see `pageColour`). The page's own rubber-band keeps the grey.
+    var blank: NSColor? { didSet { needsDisplay = true } }
+
+    /// The background `web`'s page declares, or nil when it is on the other side of light
+    /// and dark from `appearance`, the window it is for: a white card in a dark Space is the
+    /// flash `pageGround` is there to stop. `ground` overrides `underPageBackgroundColor`, and WebKit only answers
+    /// with the page's own colour while nothing does, so the override steps aside to ask.
+    static func pageColour(of web: WKWebView, in appearance: NSAppearance) -> NSColor? {
+        let override = web.underPageBackgroundColor
+        web.underPageBackgroundColor = nil
+        defer { web.underPageBackgroundColor = override }
+        guard let colour = web.underPageBackgroundColor.usingColorSpace(.sRGB), colour.alphaComponent == 1
+        else { return nil }
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return MainToolbarBar.light(colour) == dark ? nil : colour
     }
 
     private func ground(_ web: WKWebView) {
@@ -327,7 +351,7 @@ package final class WebHost: NSView {
             colour = colour.usingColorSpace(.sRGB) ?? colour
         }
         if web.responds(to: Selector(("_setBackgroundColor:"))) {
-            web.perform(Selector(("_setBackgroundColor:")), with: colour)
+            web.perform(Selector(("_setBackgroundColor:")), with: blank ?? colour)
         }
         web.underPageBackgroundColor = colour
     }
