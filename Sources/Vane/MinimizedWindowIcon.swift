@@ -123,6 +123,8 @@ import WebKit
     private static func capturePages(in view: NSView, root: NSView, window: NSWindow, preview: Preview) {
         guard !view.isHidden else { return }
         if let web = view as? WKWebView {
+            // A shared page concealed behind the tab on screen is not in the picture.
+            guard !web.isOutOfSight else { return }
             let rect = root.convert(web.visibleRect, from: web).intersection(root.bounds)
             guard !rect.isEmpty else { return }
             let pageRect = web.convert(rect, from: root)
@@ -153,7 +155,7 @@ import WebKit
             CATransaction.commit()
         }
         for page in entry.pages.values {
-            guard let web = page.web, web.window === window, !web.isHidden else { continue }
+            guard let web = page.web, web.window === window, !web.isOutOfSight else { continue }
             let substitute = NSImageView(frame: page.rect)
             substitute.image = page.image
             substitute.imageScaling = .scaleAxesIndependently

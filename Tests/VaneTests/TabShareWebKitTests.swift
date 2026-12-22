@@ -24,8 +24,15 @@ import XCTest
         server.pages["/blue"] = "<title>Blue</title><body style='margin:0;background:#0000ff'></body>"
         server.binaryPages["/tone.wav"] = Self.tone()
         server.contentTypes["/tone.wav"] = "audio/wav"
+        server.binaryPages["/short.wav"] = Self.tone(seconds: 0.5)
+        server.contentTypes["/short.wav"] = "audio/wav"
         server.pages["/offline"] = "<title>Offline</title>"
         server.redirects["/moved.wav"] = try server.url("/tone.wav", host: "localhost")
+        // Timing-Allow-Origin lets a cross-origin hop's timings through: still not routed.
+        server.binaryPages["/tao.wav"] = Self.tone()
+        server.contentTypes["/tao.wav"] = "audio/wav"
+        server.responseHeaders["/tao.wav"] = ["Timing-Allow-Origin": "*"]
+        server.redirects["/moved-tao.wav"] = try server.url("/tao.wav", host: "localhost")
         // A real fragmented MP4 stream: appended by an MSE player, and listed by an HLS playlist.
         let media = try await Self.media()
         server.binaryPages["/tone.mp4"] = media.stream
@@ -38,6 +45,9 @@ import XCTest
         }
         server.pages["/hls/live.m3u8"] = media.playlist
         server.contentTypes["/hls/live.m3u8"] = "application/vnd.apple.mpegurl"
+        // The same playlist at a URL that does not say what it is.
+        server.pages["/hls/stream"] = media.playlist
+        server.contentTypes["/hls/stream"] = "application/vnd.apple.mpegurl"
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 400), styleMask: .borderless,
                           backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -93,6 +103,9 @@ import XCTest
         let url = try server.url(path)
         tab.navigate(to: url)
         try await until { tab.web.url == url && !tab.web.isLoading }
+        // Nothing reaches the speakers: the page is muted as the user mutes a tab. WebKit
+        // mutes its output only, so a share still hears it, as Chrome's does.
+        if !TabAudio.isMuted(tab) { TabAudio.toggleMute(tab) }
         return tab
     }
 
@@ -145,6 +158,7 @@ import XCTest
         <video id=local muted playsinline></video><video id=remote muted playsinline></video>
         <script>
         window.remoteFrames = 0; window.ended = 0;
+        window.rejections = 0; addEventListener('unhandledrejection', () => rejections++);
         window.share = async (audio) => {
           // Made inside the click: the fixture's own listener must not start suspended.
           window.listening = new AudioContext();
@@ -199,10 +213,17 @@ import XCTest
           while (performance.now() - t < ms) { v = Math.max(v, rms()); await new Promise(r => setTimeout(r, 40)); }
           return v;
         };
-        window.loudFor = async ms => {
-          let loud = 0, all = 0; const t = performance.now();
-          while (performance.now() - t < ms) { all++; if (rms() > 0.003) loud++; await new Promise(r => setTimeout(r, 40)); }
-          return loud / all;
+        // Of `n` windows of `ms` each, how many heard sound. Each is longer than the most the
+        // receiving mixer holds back (a quarter second), so sound in every one means sound
+        // kept arriving.
+        window.loudWindows = async (n, ms) => {
+          let heard = 0;
+          for (let k = 0; k < n; k++) {
+            let v = 0; const t = performance.now();
+            while (performance.now() - t < ms) { v = Math.max(v, rms()); await new Promise(r => setTimeout(r, 30)); }
+            if (v > 0.003) heard++;
+          }
+          return heard;
         };
         // Without a click: the isolated world does not vouch, so native answers 'webkit'.
         window.forged = 'pending';
@@ -219,7 +240,11 @@ import XCTest
         <body style="margin:0"><div id=n style="font:80px sans-serif">0</div>
         <audio id=same loop></audio><audio id=cross loop></audio><audio id=file loop></audio>
         <audio id=moved loop></audio><audio id=hls loop></audio><audio id=drm loop></audio><audio id=mse></audio>
+        <audio id=tao loop></audio><audio id=stream loop></audio><audio id=short loop></audio><audio id=unlock loop></audio>
+        <audio id=late loop></audio>
         <script>
+        window.rejections = 0; addEventListener('unhandledrejection', () => rejections++);
+        \(TabShareWebM.muxer)
         let n = 0;
         (function frame() {
           n++; document.body.style.background = `rgb(${n % 256},${(n * 7) % 256},${(n * 13) % 256})`;
@@ -233,17 +258,42 @@ import XCTest
         window.play = async (id, src) => {
           const a = document.getElementById(id); a.volume = 0.1; a.src = src; await a.play(); return 'playing';
         };
-        // An MSE player, as YouTube is one: the fixture's fragmented MP4 through a MediaSource
-        // (or WebKit's ManagedMediaSource) on a blob URL.
-        window.mse = async (kind) => {
+        // An MSE player, as YouTube is one, looping: the fixture's fragmented MP4 (AAC), or the
+        // WebM (Opus) `makeOpus` made, through a MediaSource (or WebKit's ManagedMediaSource)
+        // on a blob URL.
+        window.mse = async (kind, codec) => {
           const MS = window[kind]; if (!MS) return 'missing';
-          const ms = new MS(), a = document.getElementById('mse'); a.disableRemotePlayback = true; a.volume = 0.1;
+          const ms = new MS(), a = document.getElementById('mse'); a.disableRemotePlayback = true; a.volume = 0.1; a.loop = true;
+          const bytes = codec === 'opus' ? window.opus : await (await fetch('/tone.mp4')).arrayBuffer();
           a.src = URL.createObjectURL(ms);
           await new Promise(r => ms.addEventListener('sourceopen', r, { once: true }));
-          const sb = ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"');
-          sb.appendBuffer(await (await fetch('/tone.mp4')).arrayBuffer());
+          const sb = ms.addSourceBuffer(codec === 'opus' ? 'audio/webm; codecs="opus"' : 'audio/mp4; codecs="mp4a.40.2"');
+          sb.appendBuffer(bytes);
           await new Promise(r => sb.addEventListener('updateend', r, { once: true }));
+          ms.endOfStream();
           await a.play(); return 'playing';
+        };
+        // Four seconds of a 440 Hz tone, encoded to Opus with WebCodecs and muxed into WebM.
+        window.makeOpus = async () => {
+          const packets = []; let head = null;
+          const encoder = new AudioEncoder({
+            output: (chunk, meta) => {
+              const data = new Uint8Array(chunk.byteLength); chunk.copyTo(data); packets.push({ t: chunk.timestamp, data });
+              const d = meta && meta.decoderConfig && meta.decoderConfig.description;
+              if (d && !head) head = new Uint8Array(d.buffer ? d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) : d);
+            },
+            error: () => {},
+          });
+          encoder.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 64000 });
+          for (let k = 0; k < 200; k++) {
+            const data = new Float32Array(1920);
+            for (let i = 0; i < 960; i++) data[i] = data[960 + i] = Math.sin((k * 960 + i) * 2 * Math.PI * 440 / 48000) * 0.37;
+            encoder.encode(new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: 960, numberOfChannels: 2, timestamp: k * 20000, data }));
+          }
+          await encoder.flush(); encoder.close();
+          if (!head || head[0] !== 79) head = new Uint8Array([79, 112, 117, 115, 72, 101, 97, 100, 1, 2, 56, 1, 128, 187, 0, 0, 0, 0, 0]);
+          window.opus = vaneWebM(head, packets, Infinity);
+          return String(packets.length);
         };
         // The page routing an element itself: an element Vane routed comes back as a working
         // node fed from Vane's source; any other is the page's own from then on.
@@ -273,9 +323,9 @@ import XCTest
         };
         """
 
-    /// One second of a 440 Hz tone, as 16-bit mono WAV.
-    private static func tone() -> Data {
-        let rate = 48_000, count = rate
+    /// A 440 Hz tone, two seconds unless asked, as 16-bit mono WAV.
+    private static func tone(seconds: Double = 2) -> Data {
+        let rate = 48_000, count = Int(Double(rate) * seconds)
         var data = Data()
         func put<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
         data.append(contentsOf: Array("RIFF".utf8)); put(UInt32(36 + count * 2))
@@ -339,6 +389,11 @@ import XCTest
         try await quiet(requester)
         let untouched = try await js(source, "return routed('cross');")
         XCTAssertEqual(untouched, "untouched")
+        // Nothing of Vane's ever surfaces as an unhandled rejection in either page.
+        let rejections = try await requester.web.evaluateJavaScript("rejections") as? Int
+        let shownRejections = try await source.web.evaluateJavaScript("rejections") as? Int
+        XCTAssertEqual(rejections, 0)
+        XCTAssertEqual(shownRejections, 0)
     }
 
     /// A strict CSP refuses the blob worker and worklets: the picture then comes through a
@@ -401,9 +456,10 @@ import XCTest
     }
 
     func testASharedTabInTheBackgroundKeepsDrawing() async throws {
-        let source = try await load("/source", inHost: true)
         let other = try await load("/blue", inHost: true)
+        let source = try await load("/source", inHost: true)
         let requester = try await load("/meet", inHost: false)
+        // The source is above the other page in the host, as the last page shown is.
         host.show(source.web, keeping: tabs.compactMap(\.existingWeb))
         pick(source)
         _ = try await js(requester, "return await share(false);")
@@ -418,6 +474,11 @@ import XCTest
         XCTAssertNil(source.web.hitTest(NSPoint(x: 10, y: 10)))
         XCTAssertFalse(host.accessibilityChildren()?.contains { ($0 as AnyObject) === source.web } ?? false,
                        "VoiceOver does not find the concealed page")
+        // Behind the page on screen, with no tooltips or drop target of its own.
+        let order = host.subviews
+        XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: source.web)), try XCTUnwrap(order.firstIndex(of: other.web)))
+        XCTAssertTrue(source.web.registeredDraggedTypes.isEmpty)
+        XCTAssertFalse(other.web.registeredDraggedTypes.isEmpty)
         // Its tracking areas would still hand it hover and the cursor: WebKit ignores them.
         XCTAssertEqual(flag(source.web, "_ignoresAllEvents"), true)
         try await pictureChanges(requester)
@@ -427,6 +488,7 @@ import XCTest
         XCTAssertEqual(source.web.alphaValue, 1)
         XCTAssertEqual(flag(source.web, "_windowOcclusionDetectionEnabled"), true)
         XCTAssertEqual(flag(source.web, "_ignoresAllEvents"), false)
+        XCTAssertFalse(source.web.registeredDraggedTypes.isEmpty, "Its drop target is back")
     }
 
     /// A shared tab in no card is mounted by `OffscreenPages` in a host of its own, which
@@ -504,14 +566,20 @@ import XCTest
             const c = await h.postMessage({ op: 'pcm', token: 'abcdef', ctx: 0, sr: 48000, data: evil });
             const d = await h.postMessage({ op: 'pcm', token: evil, ctx: 0, sr: 48000, data: 'AAAA' });
             const e = await h.postMessage({ op: 'wait', token: evil });
-            // Then real samples under the frame's own token, until the far end hears them.
+            // Then well-formed samples under the frame's own token, for a graph it says it
+            // uses — from a page that is playing nothing, so nothing the user heard.
+            const f = await h.postMessage({ op: 'graph', token: 'abcdef', ctx: 0 });
             const loud = new Int16Array(1920);
             for (let i = 0; i < loud.length; i++) loud[i] = (i & 32) ? 12000 : -12000;
             const data = new Uint8Array(loud.buffer).toBase64();
             setInterval(() => h.postMessage({ op: 'pcm', token: 'abcdef', ctx: 0, sr: 48000, data }), 20);
-            return JSON.stringify([a, b, c, d, e]);
+            return JSON.stringify([a, b, c, d, e, f]);
             """)
-        XCTAssertEqual(replies, "[null,true,null,null,null]")
+        XCTAssertEqual(replies, "[null,true,null,null,null,null]")
+        try await quiet(requester)
+        XCTAssertNil(TabShareService.pcmForTesting[source.id], "Samples of a silent page are not forwarded")
+        // Sound the page plays is heard.
+        _ = try await js(source, "return osc();")
         try await heard(requester)
         let asking = try await requester.web.evaluateJavaScript("typeof pwned") as? String
         let shared = try await source.web.evaluateJavaScript("typeof pwned") as? String
@@ -552,11 +620,46 @@ import XCTest
         let moved = try await js(source, "return routed('moved');")
         XCTAssertEqual(moved, "untouched")
 
-        // Native HLS — a real stream, playing — is left alone.
+        // So is one that redirects elsewhere with Timing-Allow-Origin, which lets the other
+        // origin's timings through.
+        _ = try await js(source, "return await play('tao', '/moved-tao.wav');")
+        try await playedOn(source, "tao")
+        let tao = try await js(source, "return routed('tao');")
+        XCTAssertEqual(tao, "untouched")
+
+        // Native HLS — a real stream, playing — is left alone, whether its URL says so or not.
         _ = try await js(source, "return await play('hls', '/hls/live.m3u8');")
         try await playedOn(source, "hls")
         let hls = try await js(source, "return routed('hls');")
         XCTAssertEqual(hls, "untouched")
+        _ = try await js(source, "return await play('stream', '/hls/stream');")
+        try await playedOn(source, "stream")
+        let stream = try await js(source, "return routed('stream');")
+        XCTAssertEqual(stream, "untouched")
+
+        // An autoplay unlock — a data: URL, or any clip under a second — is left alone, and so
+        // is the element once it moves on to its real source: routing is for good.
+        let unlock = "data:audio/wav;base64," + Self.tone(seconds: 0.4).base64EncodedString()
+        _ = try await js(source, "return await play('unlock', '\(unlock)');")
+        _ = try await js(source, "return await play('short', '/short.wav');")
+        try await playedFor(source, ["unlock", "short"])
+        _ = try await js(source, "return await play('unlock', '/tone.wav');")
+        try await playedOn(source, "unlock")
+        for id in ["short", "unlock"] {
+            let left = try await js(source, "return routed('\(id)');")
+            XCTAssertEqual(left, "untouched", id)
+        }
+
+        // CORS asked for only after the load began does not make it a CORS load.
+        let late = try server.url("/tone.wav", host: "localhost").absoluteString
+        _ = try await js(source, """
+            const a = document.getElementById('late'); a.volume = 0.1;
+            a.addEventListener('loadstart', () => { a.crossOrigin = 'anonymous'; }, { once: true });
+            a.src = '\(late)'; await a.play(); return 'playing';
+            """)
+        try await playedOn(source, "late")
+        let lateCORS = try await js(source, "return routed('late');")
+        XCTAssertEqual(lateCORS, "untouched")
 
         // So is anything that has shown signs of DRM.
         _ = try await js(source, """
@@ -568,32 +671,74 @@ import XCTest
     }
 
     /// WebKit hands a Web Audio graph silence for a MediaSource element (measured), so an
-    /// MSE player — YouTube — routed into the share would go silent for the user too, for
-    /// good. Neither kind of MediaSource is touched; a page-made Blob URL still is.
-    func testMediaSourcePlayersAreNeverRouted() async throws {
+    /// MSE player — YouTube — is never routed: its sound is decoded from what it appends,
+    /// and follows the element — its pauses, seeks, loop and volume — while the user goes on
+    /// hearing it as before. Both kinds of MediaSource; AAC in fragmented MP4.
+    func testMediaSourcePlayersAreHeardFromWhatTheyAppend() async throws {
         let source = try await load("/source", inHost: true)
         let requester = try await load("/meet", inHost: false)
         pick(source, audio: true)
         _ = try await js(requester, "return await share(true);")
+        let element = "document.getElementById('mse')"
         var tried = 0
         for kind in ["ManagedMediaSource", "MediaSource"] {
-            let started = try await js(source, "return await mse('\(kind)');")
+            let started = try await js(source, "return await mse('\(kind)', 'aac');")
             guard started == "playing" else { continue }
             tried += 1
-            try await playedOn(source, "mse")
-            let mse = try await js(source, "return routed('mse');")
-            XCTAssertEqual(mse, "untouched", kind)
-            _ = try await js(source, "const a = document.getElementById('mse'); a.pause(); a.replaceWith(Object.assign(document.createElement('audio'), { id: 'mse' })); return 'reset';")
+            try await heard(requester)
+            try await until { self.flag(source.web, "_isPlayingAudio") == true }
+            // Paused, nothing more comes; playing again, it does.
+            _ = try await js(source, "\(element).pause(); return 'paused';")
+            try await quiet(requester)
+            _ = try await js(source, "await \(element).play(); return 'playing';")
+            try await heard(requester)
+            // A seek, then the loop's own jump back to the start, each picked up in step.
+            _ = try await js(source, "\(element).currentTime = 2.5; return 'seeked';")
+            try await heardSteadily(requester)
+            // The share hears it after its volume, as Chrome's does: muted, nothing.
+            _ = try await js(source, "\(element).muted = true; return 'muted';")
+            try await quiet(requester)
+            _ = try await js(source, "\(element).muted = false; return 'unmuted';")
+            try await heard(requester)
+            let routed = try await js(source, "return routed('mse');")
+            XCTAssertEqual(routed, "untouched", kind)
+            _ = try await js(source, "const a = \(element); a.pause(); a.replaceWith(Object.assign(document.createElement('audio'), { id: 'mse' })); return 'reset';")
+            try await quiet(requester)
         }
         XCTAssertGreaterThan(tried, 0, "This WebKit has a MediaSource")
-        let blob = """
-            const r = await fetch('/tone.wav'); const url = URL.createObjectURL(await r.blob());
-            return await play('same', url);
-            """
-        _ = try await js(source, blob)
-        try await heard(requester)
-        let same = try await js(source, "return routed('same');")
-        XCTAssertEqual(same, "routed")
+    }
+
+    /// Opus in WebM, YouTube's audio, encoded on the spot with WebCodecs.
+    func testAWebMOpusMediaSourcePlayerIsHeard() async throws {
+        let source = try await load("/source", inHost: true)
+        let requester = try await load("/meet", inHost: false)
+        let packets = try await js(source, "return await makeOpus();")
+        XCTAssertGreaterThan(Int(packets ?? "") ?? 0, 150)
+        pick(source, audio: true)
+        _ = try await js(requester, "return await share(true);")
+        let started = try await js(source, "return await mse('MediaSource', 'opus');")
+        XCTAssertEqual(started, "playing")
+        try await heardSteadily(requester)
+        let advancing = try await js(source, """
+            const a = document.getElementById('mse'), t = a.currentTime;
+            await new Promise(r => setTimeout(r, 500)); return String(a.currentTime !== t && !a.paused);
+            """)
+        XCTAssertEqual(advancing, "true", "The user's own playback carries on")
+    }
+
+    /// An MSE player already playing when the share starts is heard from then on: what it
+    /// appended before is kept. Unshared, nothing of its sound is ever sent.
+    func testAMediaSourcePlayerPlayingBeforeTheShareIsHeard() async throws {
+        let source = try await load("/source", inHost: true)
+        let requester = try await load("/meet", inHost: false)
+        let started = try await js(source, "return await mse('MediaSource', 'aac');")
+        XCTAssertEqual(started, "playing")
+        try await playedOn(source, "mse")
+        _ = try await js(source, "await new Promise(r => setTimeout(r, 600)); return 'later';")
+        XCTAssertNil(TabShareService.pcmForTesting[source.id], "Unshared, nothing is sent")
+        pick(source, audio: true)
+        _ = try await js(requester, "return await share(true);")
+        try await heardSteadily(requester)
     }
 
     /// suppressLocalAudioPlayback: the share hears the page and the user does not. WebKit
@@ -657,7 +802,10 @@ import XCTest
         _ = try await js(requester, "return await share(true);")
         let replies = try await js(source, """
             const h = webkit.messageHandlers.\(TabShareScripts.tapName);
-            await h.postMessage({ op: 'hello', token: 'abcdef' });
+            // A frame saying hello again and again is no way around its budget: four a second.
+            const hellos = [];
+            for (let i = 0; i < 7; i++) hellos.push(await h.postMessage({ op: 'hello', token: 'abcdef' }));
+            await h.postMessage({ op: 'graph', token: 'abcdef', ctx: 0 });
             const huge = 'A'.repeat(1 << 20);
             const a = await h.postMessage({ op: 'pcm', token: 'abcdef', ctx: 0, sr: 48000, data: huge });
             const b = await h.postMessage({ op: 'pcm', token: 'abcdef', ctx: 8, sr: 48000, data: 'AAAA' });
@@ -665,9 +813,9 @@ import XCTest
             const flood = [];
             for (let i = 0; i < 3000; i++) flood.push(h.postMessage({ op: 'pcm', token: 'abcdef', ctx: 0, sr: 48000, data: 'AAAAAAAA' }));
             await Promise.all(flood);
-            return JSON.stringify([a, b, c]);
+            return JSON.stringify([hellos, a, b, c]);
             """)
-        XCTAssertEqual(replies, "[null,null,null]")
+        XCTAssertEqual(replies, "[[true,true,true,true,true,null,null],null,null,null]")
         _ = try await js(source, "return osc();")
         try await heard(requester)
     }
@@ -712,6 +860,27 @@ import XCTest
         try await until { TabShares.shared.sessions.isEmpty }
     }
 
+    /// A video track the page hands to a worker reads `ended` in the page, but its frames
+    /// still flow there: stopping the sound does not end the share. (The worker stopping it
+    /// is not seen: the share then lasts until the page leaves or the user stops it.)
+    func testAVideoTrackInAWorkerKeepsTheShare() async throws {
+        let source = try await load("/source", inHost: true)
+        let requester = try await load("/meet", inHost: false)
+        pick(source, audio: true)
+        _ = try await js(requester, "return await share(true);")
+        let moved = try await js(requester, """
+            const code = "onmessage = e => { if (e.data && e.data.track) self.t = e.data.track; else if (e.data === 'stop') self.t.stop(); };";
+            window.mover = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+            try { mover.postMessage({ track: video }, [video]); } catch (e) { return 'refused ' + e.name; }
+            return 'moved';
+            """)
+        guard moved == "moved" else { throw XCTSkip("This WebKit cannot transfer a track: \(moved ?? "?")") }
+        _ = try await js(requester, "stream.getAudioTracks()[0].stop(); return 'stopped';")
+        _ = try await js(requester, "await new Promise(r => setTimeout(r, 1500)); return 'waited';")
+        XCTAssertEqual(TabShares.shared.sessions.count, 1, "The worker's track still holds the share")
+        try await pictureChanges(requester, element: "remote")
+    }
+
     /// A page held up (an alert, a breakpoint) stops pulling but is still sharing: the
     /// watchdog asks WebKit whether its document is still there rather than timing it out.
     func testABlockedPageKeepsItsShare() async throws {
@@ -724,9 +893,17 @@ import XCTest
         let alive = await TabShareService.stillThere(frame, in: requester.web)
         XCTAssertNotEqual(alive, false)
         let busy = Task { @MainActor in
-            _ = try? await requester.web.evaluateJavaScript("{ const t = Date.now(); while (Date.now() - t < 4000) {} } 1")
+            _ = try? await requester.web.evaluateJavaScript("{ const t = Date.now(); while (Date.now() - t < 6000) {} } 1")
         }
-        try await until { !capture.pulling }
+        // Blocked: no pull held for longer than native ever holds one (a second), not merely
+        // between two pulls.
+        var idleSince: ContinuousClock.Instant?
+        try await until {
+            guard !capture.pulling else { idleSince = nil; return false }
+            let since = idleSince ?? .now
+            idleSince = since
+            return ContinuousClock.now - since > .seconds(1.2)
+        }
         let checks = capture.checks
         capture.pretendLastPull(.seconds(30))
         try await until { capture.checks > checks }
@@ -762,7 +939,8 @@ import XCTest
 
         server.pages["/policy"] = requesterPage
         server.responseHeaders["/policy"] = ["Permissions-Policy": "display-capture=();report-to=x"]
-        let policy = try server.url("/policy")
+        // With a fragment, which the response's URL never carries.
+        let policy = try XCTUnwrap(URL(string: try server.url("/policy").absoluteString + "#call"))
         requester.navigate(to: policy)
         try await until { requester.web.url == policy && !requester.web.isLoading }
         XCTAssertTrue(TabShareService.policyRefusesForTesting(requester))
@@ -853,8 +1031,25 @@ import XCTest
         XCTAssertTrue(source.web.superview === park)
         try await pictureChanges(requester)
 
+        // A card on screen — the same tab shown in another window — takes it, and the loan ends.
+        let shown = WebHost(nil)
+        shown.frame = NSRect(x: 400, y: 0, width: 800, height: 400)
+        window.contentView!.addSubview(shown)
+        defer { shown.removeFromSuperview() }
+        shown.show(source.web)
+        XCTAssertTrue(source.web.superview === shown)
+        XCTAssertTrue(park.pages.isEmpty)
+        XCTAssertEqual(source.web.alphaValue, 1)
+        try await pictureChanges(requester)
+        // Parked again, then its window closing: the park lets go, and holds nothing any more.
+        park.park(source.web)
+        XCTAssertTrue(SharePark.holds(source.web))
+        park.releaseAll()
+        XCTAssertNil(source.web.superview)
+        XCTAssertFalse(WebHost.cardHolds(source.web), "OffscreenPages may mount it again")
+
+        card.show(source.web)
         TabShares.stop(try XCTUnwrap(TabShares.shared.sessions.first))
-        park.reconcile { _ in false }
         XCTAssertTrue(source.web.superview === card)
         XCTAssertTrue(card.web === source.web)
         XCTAssertEqual(source.web.alphaValue, 1)
@@ -884,6 +1079,16 @@ import XCTest
         XCTAssertEqual(source.web.alphaValue, 0, "Back behind the tab on screen, concealed and still drawing")
         XCTAssertFalse(source.web.isHidden)
         XCTAssertTrue(source.web.isOutOfSight)
+        // Put back in the window's root view, as a dismissed call window does when its tab has
+        // no card: concealed while shared, hidden once the share ends — not left drawing.
+        host.remove(source.web)
+        window.contentView!.addSubview(source.web, positioned: .below, relativeTo: nil)
+        WebHost.conceal(source.web)
+        XCTAssertEqual(source.web.alphaValue, 0)
+        TabShares.stop(try XCTUnwrap(TabShares.shared.sessions.first))
+        XCTAssertTrue(source.web.isHidden)
+        XCTAssertEqual(source.web.alphaValue, 1)
+        XCTAssertEqual(flag(source.web, "_ignoresAllEvents"), false)
     }
 
     // MARK: - Helpers
@@ -901,11 +1106,18 @@ import XCTest
         }
     }
 
-    /// Loud for most of a second and a half: more than the most the receiving mixer ever
-    /// holds back (a quarter second) could fill, so the sound is still coming. A busy Mac's
-    /// dropouts only lower the share, never to half.
+    /// Elements too short for `playedOn` have been playing (looping) for a second and a half.
+    private func playedFor(_ tab: Tab, _ ids: [String]) async throws {
+        let all = ids.map { "document.getElementById('\($0)')" }.joined(separator: ", ")
+        let playing = try await js(tab, "await new Promise(r => setTimeout(r, 1500)); return String([\(all)].every(a => !a.paused && a.readyState > 1));")
+        XCTAssertEqual(playing, "true")
+    }
+
+    /// Heard in each of five windows of 350 ms in a row: each longer than the most the
+    /// receiving mixer ever holds back (a quarter second), so the sound kept coming. A busy
+    /// Mac's dropout costs a retry, not a duty cycle it cannot meet.
     private func heardSteadily(_ requester: Tab) async throws {
-        try await until { try await self.js(requester, "return String(await loudFor(1500));").flatMap(Double.init) ?? 0 > 0.5 }
+        try await until { try await self.js(requester, "return String(await loudWindows(5, 350));") == "5" }
     }
 
     /// Quiet over 600 ms: whatever was buffered has drained, and nothing new comes.

@@ -78,11 +78,27 @@ import WebKit
     /// behind a lock, and only real pages (no Vane page, easel or empty tab). The picker
     /// lists these, and "Share this tab instead" offers only these.
     package static func shareable(_ tab: Tab, for requester: Tab) -> Bool {
-        guard tab.profileID == requester.profileID, tab.isPrivate == requester.isPrivate, !tab.tornDown,
-              tab.easelSession == nil, tab.vanePage == nil, tab.currentURL != nil,
-              let store = TabStore.all.first(where: { $0.everyTab.contains { $0 === tab } }) else { return false }
+        guard shareableShape(tab, for: requester),
+              let store = TabStore.all.first(where: { store in
+                  store.tabs.contains { $0 === tab } || store.stashes.values.contains { $0.tabs.contains { $0 === tab } }
+              }) else { return false }
         return !store.isTabLocked(tab.id)
     }
+
+    /// `shareable` for a tab already known to be in `store`: the picker walks every store's
+    /// tabs once per refresh rather than looking each one's store up.
+    package static func shareable(_ tab: Tab, for requester: Tab, in store: TabStore) -> Bool {
+        shareableShape(tab, for: requester) && !store.isTabLocked(tab.id)
+    }
+
+    private static func shareableShape(_ tab: Tab, for requester: Tab) -> Bool {
+        tab.profileID == requester.profileID && tab.isPrivate == requester.isPrivate && !tab.tornDown
+            && tab.easelSession == nil && tab.vanePage == nil && tab.currentURL != nil
+    }
+
+    /// Republishes the session list, for views that must look again though no share changed:
+    /// a parked page let go of when its window closed is `OffscreenPages`' to mount.
+    func touch() { sessions = sessions }
 
     /// Being shared or holding a share: never suspended, and kept in the window.
     package func busy(_ tabID: UUID) -> Bool {
@@ -127,24 +143,47 @@ extension WebHost {
     /// (`LinkContextWebView.concealed`). Measured on macOS 27: a hidden web view, or one in
     /// an ordered-out window, stops rendering altogether, while one at zero alpha under the
     /// page on screen keeps its full frame rate.
+    ///
+    /// A concealed page is kept behind everything it shares a host with, so nothing that goes
+    /// by the order of views (a drag's destination, legacy tooltips) finds it over the page on
+    /// screen; see also `LinkContextWebView.concealed`.
     static func conceal(_ page: WKWebView) {
         let paints = TabShares.shared.paints(page)
         (page as? LinkContextWebView)?.concealed = paints
-        page.alphaValue = paints ? 0 : 1
-        page.isHidden = !paints
+        let alpha: CGFloat = paints ? 0 : 1
+        if page.alphaValue != alpha { page.alphaValue = alpha }
+        if page.isHidden == paints { page.isHidden = !paints }
+        if paints { sendBack(page) }
     }
 
     /// Put a page on screen.
     static func reveal(_ page: WKWebView) {
         (page as? LinkContextWebView)?.concealed = false
-        page.alphaValue = 1
-        page.isHidden = false
+        if page.alphaValue != 1 { page.alphaValue = 1 }
+        if page.isHidden { page.isHidden = false }
+    }
+
+    /// Concealed pages first (at the back), everything else in its own order. Through the
+    /// `subviews` setter, which reorders views it keeps without taking them out of the window
+    /// (a web view out of its window stops its media).
+    private static func sendBack(_ page: WKWebView) {
+        guard let host = page.superview, let index = host.subviews.firstIndex(of: page) else { return }
+        let concealed = { (view: NSView) in (view as? LinkContextWebView)?.concealed == true }
+        guard host.subviews[..<index].contains(where: { !concealed($0) && !$0.isHidden }) else { return }
+        let views = host.subviews
+        host.subviews = views.filter(concealed) + views.filter { !concealed($0) }
     }
 
     /// A share started or stopped: bring the page's concealment up to date wherever it is.
-    /// A page in no host at all is `OffscreenPages`' to mount.
+    /// A page in no host at all is `OffscreenPages`' to mount; one in a parked profile's
+    /// `SharePark` is the park's. One left behind elsewhere (a call window's page put back in
+    /// the window's root view after its panel went) is concealed while shared, hidden after.
     static func refreshConcealment(_ page: WKWebView) {
-        guard let host = page.superview as? WebHost else { return }
+        guard let host = page.superview as? WebHost else {
+            if page.superview != nil, !(page.superview is SharePark),
+               (page as? LinkContextWebView)?.concealed == true || page.alphaValue == 0 { conceal(page) }
+            return
+        }
         if host.offscreen { host.applyOffscreen() }
         else if host.web !== page { conceal(page) }
     }
@@ -270,11 +309,11 @@ struct TabShareRowGlyph: View {
 /// (`WebHost.conceal`), and goes back to the host it came from when the profile returns or
 /// the share ends — the way `CallPopout` lends a page to its window.
 @MainActor final class SharePark: NSView {
-    private struct Loan {
+    fileprivate struct Loan {
         let page: WKWebView
         weak var origin: WebHost?
     }
-    private var loans: [Loan] = []
+    fileprivate var loans: [Loan] = []
 
     var pages: [WKWebView] { loans.map(\.page) }
 
@@ -289,8 +328,25 @@ struct TabShareRowGlyph: View {
     override func isAccessibilityElement() -> Bool { false }
     override func accessibilityChildren() -> [Any]? { [] }
 
-    /// Pages here are not the card's to take: see `WebHost.show`.
-    static func holds(_ page: WKWebView) -> Bool { page.superview is SharePark }
+    /// Pages here are not a hidden card's to take: see `WebHost.show`. A park whose window
+    /// has gone holds nothing.
+    static func holds(_ page: WKWebView) -> Bool { (page.superview as? SharePark)?.window != nil }
+
+    /// A card on screen — the tab's other window (SharedTabs) — takes the page: the loan is
+    /// forgotten, and the page goes where that card puts it.
+    static func release(_ page: WKWebView) {
+        guard let park = page.superview as? SharePark else { return }
+        park.loans.removeAll { $0.page === page }
+    }
+
+    /// The window is closing: every page goes, to be mounted by whichever window still has
+    /// its tab.
+    func releaseAll() {
+        let pages = loans.map(\.page)
+        loans = []
+        for page in pages where page.superview === self { page.removeFromSuperview() }
+        if !pages.isEmpty { TabShares.shared.touch() }
+    }
 
     func park(_ page: WKWebView) {
         guard page.superview !== self else { return }

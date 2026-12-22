@@ -280,6 +280,7 @@ package final class WebHost: NSView {
     /// page in the window has to ask first: see `OffscreenPages`. A page in some host that is
     /// not the card's, or in no host at all, is free.
     static func cardHolds(_ web: WKWebView) -> Bool {
+        if web.superview is SharePark { return SharePark.holds(web) }
         guard let host = web.superview as? WebHost else { return web.superview != nil }
         return !host.offscreen
     }
@@ -353,8 +354,14 @@ package final class WebHost: NSView {
     /// than anything that would keep a register. Ceiling: a tab closed while the card is not
     /// redrawing keeps its page until the next switch, which is the next thing that happens.
     package func show(_ next: WKWebView, keeping live: [WKWebView] = []) {
-        // A page lent to a call window or to a parked profile's share is not the card's to take.
-        guard !CallPopout.holds(next), !SharePark.holds(next) else { return }
+        // A page lent to a call window is not the card's to take; nor is one lent to a parked
+        // profile's share, unless this card is on screen (the tab's other window): then the
+        // loan ends here.
+        guard !CallPopout.holds(next) else { return }
+        if SharePark.holds(next) {
+            guard window != nil, !offscreen, !isHiddenOrHasHiddenAncestor else { return }
+            SharePark.release(next)
+        }
         let outgoing = web
         if outgoing !== next { pageResizeOwnershipWillChange?() }
         if let outgoing, outgoing !== next { Inspector.hideAttached(to: outgoing, in: self) }

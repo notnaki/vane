@@ -1567,6 +1567,8 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
     private var current: ObjectIdentifier?
     private var subscription: AnyCancellable?
     nonisolated(unsafe) private var styleObserver: (any NSObjectProtocol)?
+    /// The window's close, once it has parked a shared page: see `refreshParked`.
+    nonisolated(unsafe) private var closing: (any NSObjectProtocol)?
     private(set) var spaceSlide: ProfileSpaceSlide?
     private var queuedSpaceSelection: (slide: ProfileSpaceSlide, target: Space)?
     private var queueRevision = UUID()
@@ -1647,7 +1649,10 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
         }
     }
 
-    deinit { styleObserver.map(NotificationCenter.default.removeObserver) }
+    deinit {
+        styleObserver.map(NotificationCenter.default.removeObserver)
+        closing.map(NotificationCenter.default.removeObserver)
+    }
 
     /// SwiftUI follows Mac style on its own and the native footer reconfigures from SwiftUI;
     /// hidden Space-swipe previews were drawn in the old style, so drop them. The window's
@@ -1731,9 +1736,15 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
         guard !shared.isEmpty || !sharePark.pages.isEmpty else { return }
         var wanted: [WKWebView] = []
         for tab in shared {
-            guard let page = tab.existingWeb, page.window === window || page.superview === sharePark,
-                  let store = TabStore.all.first(where: { $0.everyTab.contains { $0 === tab } }),
-                  ObjectIdentifier(store) != current, hosts[ObjectIdentifier(store)] != nil else { continue }
+            // Only a page in this window: one another window shows (the same tab in two
+            // windows, SharedTabs) is that window's.
+            guard let page = tab.existingWeb, page.window === window || page.superview === sharePark else { continue }
+            // Parked only if a profile of this window has it and the profile on show does not.
+            let here = TabStore.all.filter { store in
+                hosts[ObjectIdentifier(store)] != nil
+                    && (store.tabs.contains { $0 === tab } || store.stashes.values.contains { $0.tabs.contains { $0 === tab } })
+            }
+            guard !here.isEmpty, !here.contains(where: { ObjectIdentifier($0) == current }) else { continue }
             wanted.append(page)
         }
         sharePark.reconcile { page in wanted.contains { $0 === page } }
@@ -1741,6 +1752,13 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
             sharePark.frame = bounds
             sharePark.autoresizingMask = [.width, .height]
             addSubview(sharePark, positioned: .below, relativeTo: nil)
+        }
+        if !wanted.isEmpty, closing == nil, let window {
+            // A closing window lets its parked pages go, for the window that still has the tab.
+            closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
+                                                             queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.sharePark.releaseAll() }
+            }
         }
         wanted.forEach(sharePark.park)
     }

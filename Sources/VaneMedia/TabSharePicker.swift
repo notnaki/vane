@@ -81,7 +81,13 @@ struct TabSharePicker: View {
             .font(.system(size: 14, weight: .semibold))
         }
         .padding(12)
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in refresh() }
+        // Once a second while up; one task for the picker's life, not a publisher per body.
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                refresh()
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Screen sharing request from \(request.site)")
     }
@@ -158,8 +164,11 @@ struct TabSharePicker: View {
     private func loadPreview(keeping: Bool = false) async {
         if !keeping { preview = nil }
         let tab = picked
-        guard let web = tab?.existingWeb, web.window != nil, !web.isOutOfSight else {
-            if let still = tab?.windowSnapshot ?? (keeping ? preview : nil) { preview = still } else { preview = nil }
+        // Live from a page that is drawing (on screen, or a shared one concealed behind it);
+        // otherwise the tab's last picture: the one its hover card keeps, or its window's.
+        let drawing = tab?.existingWeb.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor } ?? false
+        guard drawing, let web = tab?.existingWeb else {
+            if let still = tab?.previewSnapshot ?? tab?.windowSnapshot ?? (keeping ? preview : nil) { preview = still } else { preview = nil }
             return
         }
         let config = WKSnapshotConfiguration()

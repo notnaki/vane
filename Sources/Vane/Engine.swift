@@ -50,9 +50,21 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         didSet {
             if concealed != oldValue {
                 VaneSetBooleanPreference(self, NSSelectorFromString("_setIgnoresAllEvents:"), concealed)
+                // Tooltips and drag destinations do not go through `hitTest`: legacy tooltip
+                // rects outlive `_setIgnoresAllEvents:`, and a drag would find the page by its
+                // registered types. Both are taken away while concealed, and given back after.
+                if concealed {
+                    removeAllToolTips()
+                    draggedTypesWhileShown = registeredDraggedTypes
+                    unregisterDraggedTypes()
+                } else if !draggedTypesWhileShown.isEmpty {
+                    registerForDraggedTypes(draggedTypesWhileShown)
+                    draggedTypesWhileShown = []
+                }
             }
         }
     }
+    private var draggedTypesWhileShown: [NSPasteboard.PasteboardType] = []
     package override func hitTest(_ point: NSPoint) -> NSView? { concealed ? nil : super.hitTest(point) }
     package override var acceptsFirstResponder: Bool { !concealed && super.acceptsFirstResponder }
     package override var canBecomeKeyView: Bool { !concealed && super.canBecomeKeyView }
@@ -395,7 +407,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// left while previews are on; dropped when the tab sleeps (`suspended`) and when
     /// previews are turned off (`TabPreviewCard.settingWatch`), so no card-sized image
     /// (~0.5 MB) outlives its page or the feature.
-    var previewSnapshot: NSImage?
+    package var previewSnapshot: NSImage?
     var presentationGeneration = 0
     package var permissionGeneration: UInt = 0
     let draftProtection = DraftProtection()
@@ -2373,6 +2385,7 @@ package struct TitleReveal: Equatable, Sendable {
         // load fails after its replacement was allowed.
         guard ownsNavigation(navigation, in: w) else { return }
         DiagnosticLog.shared.record(.provisionalNavigationFailed, code: (error as NSError).code, isPrivate: isPrivate)
+        TabShareHooks.responseAbandoned(self)
         #if DEBUG
         recordNavigationStage("provisional-failure-accepted", navigation: navigation)
         #endif
@@ -2901,7 +2914,7 @@ package struct TitleReveal: Equatable, Sendable {
         guard w === existingWeb, !tornDown, !suspended else { Task { _ = await download.cancel() }; return }
         TidyHooks.rememberDownload(download, w.title)   // the page title only exists here
         Downloads.manager(for: profileID).attach(download, from: w)
-        if navigationResponse.isForMainFrame { dismissDownloadTabIfBlank(w) }
+        if navigationResponse.isForMainFrame { TabShareHooks.responseAbandoned(self); dismissDownloadTabIfBlank(w) }
     }
 
     /// WebKit delivers native context-menu downloads through this delegate selector

@@ -34,6 +34,7 @@ import vane
         TabShareHooks.mainResponse = { tab, response in
             staged[tab.id] = (response?.url, displayCaptureAllowed(response, origin: response?.url))
         }
+        TabShareHooks.responseAbandoned = { staged[$0.id] = nil }
         TabShareHooks.prompt = { window in pickers[ObjectIdentifier(window)] }
         TabShares.stop = { stop($0) }
         TabShares.shareInstead = { retarget($0, to: $1) }
@@ -197,18 +198,22 @@ import vane
                 && (them.port ?? defaultPort(them.scheme)) == (url.port ?? defaultPort(url.scheme))
         }
         if let header = response.value(forHTTPHeaderField: "Permissions-Policy") {
+            // A structured-field dictionary: a key given twice means its last value.
+            var verdict: Bool?
             for member in header.split(separator: ",") {
                 let parts = member.split(separator: "=", maxSplits: 1)
                 guard parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "display-capture" else { continue }
                 var value = parts[1].trimmingCharacters(in: .whitespaces)[...]
                 if value.hasPrefix("(") {
-                    guard let close = value.firstIndex(of: ")") else { return false }
+                    guard let close = value.firstIndex(of: ")") else { verdict = false; continue }
                     value = value[value.index(after: value.startIndex)..<close]
-                    return value.split(separator: " ").contains(where: names)
+                    verdict = value.split(separator: " ").contains(where: names)
+                } else {
+                    // A bare item, with its parameters cut off.
+                    verdict = names(value.split(separator: ";", maxSplits: 1).first ?? "")
                 }
-                // A bare item, with its parameters cut off.
-                return names(value.split(separator: ";", maxSplits: 1).first ?? "")
             }
+            if let verdict { return verdict }
         }
         if let header = response.value(forHTTPHeaderField: "Feature-Policy") {
             for member in header.split(separator: ";") {
@@ -268,8 +273,7 @@ import vane
                 && mayAsk(frame, in: tab)
         }
         let origin = frame.securityOrigin
-        let local = ["localhost", "127.0.0.1", "::1"].contains(origin.host)
-        guard origin.protocol == "https" || local else { return webkit }
+        guard trustworthy(origin) else { return webkit }
         // A page whose policy refuses display capture is refused, as WebKit would.
         if policies[tab.id] == false { return ["choice": "cancel"] }
         let options = body["options"] as? [String: Any] ?? [:]
@@ -295,9 +299,15 @@ import vane
         case .cancel: return ["choice": "cancel"]
         case .system:
             // Inside the evaluation's user gesture: the page's own click was spent on the
-            // picker. The entry point's name is this web view's own, never the page's word.
-            let made = try? await web.callAsyncJavaScript("return window[k].system(r)", arguments: ["k": key, "r": request],
-                                                          in: frame, contentWorld: .page) as? Bool
+            // picker. The entry point's name is this web view's own, never the page's word,
+            // and it is reached only in a document of the asking origin: another origin's
+            // document committing in that frame since could have put its own function there.
+            // A file: document's origin reads "null" to itself, so its scheme is what is checked.
+            let made = try? await web.callAsyncJavaScript(
+                "if (o === 'file:' ? location.protocol !== o : location.origin !== o) return false; return window[k].system(r)",
+                arguments: ["k": key, "r": request,
+                            "o": origin.protocol.lowercased() == "file" ? "file:" : originString(origin)],
+                in: frame, contentWorld: .page) as? Bool
             return ["choice": made == true ? "system" : "cancel"]
         case .tab(let source, let audio):
             // The picker was up a while: the tab may have closed, locked or crashed since.
@@ -322,6 +332,30 @@ import vane
         }
     }
 
+    /// WebKit's potentially trustworthy origins, the secure contexts the page script runs its
+    /// request half in: https and wss, file, and http(s) on localhost, a `.localhost` name,
+    /// 127.0.0.0/8 or ::1. Narrower than WebKit, a secure local page would be answered
+    /// 'webkit' after the await, outside its click, and lose WebKit's own picker too.
+    static func trustworthy(_ origin: WKSecurityOrigin) -> Bool { trustworthy(scheme: origin.protocol, host: origin.host) }
+
+    static func trustworthy(scheme: String, host: String) -> Bool {
+        let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        switch scheme.lowercased() {
+        case "https", "wss", "file": return true
+        case "http", "ws":
+            if host == "localhost" || host.hasSuffix(".localhost") || host == "::1" { return true }
+            let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+            return parts.count == 4 && parts[0] == "127" && parts.allSatisfy { UInt8($0) != nil }
+        default: return false
+        }
+    }
+
+    /// `location.origin` of a document of this origin, as the page itself would read it.
+    static func originString(_ origin: WKSecurityOrigin) -> String {
+        let host = origin.host.contains(":") ? "[\(origin.host)]" : origin.host
+        return origin.port == 0 ? "\(origin.protocol)://\(host)" : "\(origin.protocol)://\(host):\(origin.port)"
+    }
+
     private static func wants(_ audio: Any?) -> Bool {
         if let flag = audio as? Bool { return flag }
         return audio is [String: Any]
@@ -343,12 +377,16 @@ import vane
     /// The tabs the page may be shown (`TabShares.shareable`), this window's first, in
     /// sidebar order.
     static func candidates(for requester: Tab, includeSelf: Bool) -> [Tab] {
+        // Each store's tabs are listed once, and each tab is weighed against the store it was
+        // found in: no per-tab search of every store.
         let stores = TabStore.all.filter { $0.profileID == requester.profileID && $0.isPrivate == requester.isPrivate }
-        let mine = stores.filter { $0.everyTab.contains { $0 === requester } }
+            .map { (store: $0, tabs: $0.everyTab) }
+        let mine = stores.filter { $0.tabs.contains { $0 === requester } }
         var seen = Set<UUID>(), out: [Tab] = []
         if includeSelf { out.append(requester); seen.insert(requester.id) }
-        for store in mine + stores.filter({ store in !mine.contains { $0 === store } }) {
-            for tab in store.everyTab where !seen.contains(tab.id) && tab !== requester && TabShares.shareable(tab, for: requester) {
+        for entry in mine + stores.filter({ entry in !mine.contains { $0.store === entry.store } }) {
+            for tab in entry.tabs where !seen.contains(tab.id) && tab !== requester
+                && TabShares.shareable(tab, for: requester, in: entry.store) {
                 seen.insert(tab.id); out.append(tab)
             }
         }
@@ -376,13 +414,16 @@ import vane
         // has to stay in its frame, for as long as the question is up. Chrome closes its
         // picker when the tab navigates.
         let tab = request.requester
+        // Like Chrome's tab-scoped picker, it goes while the user is on another tab and comes
+        // back with the tab.
         let monitor = Task { @MainActor in
             var checks = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(150))
-                if tab.existingWeb !== web || web.window !== window || web.isOutOfSight || !asking() {
+                if tab.existingWeb !== web || web.window !== window || !asking() {
                     prompt.finish(.abort); return
                 }
+                if web.isOutOfSight { prompt.setAway(true) } else if prompt.isAway { prompt.setAway(false) }
                 checks += 1
                 if !frame.isMainFrame, checks % 4 == 0, await stillThere(frame, in: web) == false {
                     prompt.finish(.abort); return
@@ -478,13 +519,22 @@ import vane
     private static func commitPolicy(_ tab: Tab) {
         guard let web = tab.existingWeb, let item = web.backForwardList.currentItem else { return }
         let allowed: Bool
-        if let next = staged.removeValue(forKey: tab.id), next.url == nil || next.url == web.url {
+        // The response's URL never carries the fragment the committed URL may; a stage with no
+        // URL names no document.
+        if let next = staged.removeValue(forKey: tab.id), let url = next.url, let now = web.url,
+           withoutFragment(url) == withoutFragment(now) {
             allowed = next.allowed
             entryPolicies.setObject(NSNumber(value: allowed), forKey: item)
         } else {
             allowed = entryPolicies.object(forKey: item)?.boolValue ?? true
         }
         policies[tab.id] = allowed ? nil : false
+    }
+
+    static func withoutFragment(_ url: URL) -> URL {
+        guard url.fragment(percentEncoded: true) != nil, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        parts.fragment = nil
+        return parts.url ?? url
     }
 
     #if DEBUG
@@ -513,16 +563,34 @@ import vane
         let token: String
         let document: AnyHashable?
         let main: Bool
-        /// Native's number for this graph in the receiving page's mixer: never the page's token.
+        /// Native's number for this frame in the receiving page's mixer: never the page's token.
+        /// A frame keeps it across documents, so a hello is no way to get a fresh ring.
         let source: Int
+        /// The graph numbers this document said it is using (`graph`): samples for any other
+        /// are not forwarded.
+        var graphs = Set<Int>()
         private var waiting: (reply: Reply, on: Bool, quiet: Bool)?
         /// The one timer behind the held `wait`: a new wait replaces it, an answer cancels it.
         private var timeout: Task<Void, Never>?
-        /// What this frame sent in the current second, against `admit`'s budget.
-        private var second = ContinuousClock.now, messages = 0, bytes = 0
+        /// What this frame sent in the current second, against `admit`'s budget, and its
+        /// hellos. Both carry over to the frame's next entry: saying hello again resets neither.
+        private var second = ContinuousClock.now, messages = 0, bytes = 0, hellos = 0
 
-        init(key: AnyHashable, token: String, document: AnyHashable?, main: Bool, source: Int) {
+        init(key: AnyHashable, token: String, document: AnyHashable?, main: Bool, source: Int, after previous: AudioFrame? = nil) {
             self.key = key; self.token = token; self.document = document; self.main = main; self.source = source
+            if let previous {
+                second = previous.second; messages = previous.messages; bytes = previous.bytes; hellos = previous.hellos
+                // The same document greeting again (after a back/forward restore) keeps its graphs.
+                if previous.token == token { graphs = previous.graphs }
+            }
+        }
+
+        /// Four hellos a second per frame: a frame's new document, or a page back from the
+        /// cache, says hello once.
+        func greets() -> Bool {
+            guard admit(0) else { return false }
+            hellos += 1
+            return hellos <= 4
         }
 
         /// Held until the tab's arming differs from what the frame last heard, or a minute.
@@ -555,7 +623,7 @@ import vane
         /// looked at.
         func admit(_ size: Int) -> Bool {
             let now = ContinuousClock.now
-            if now - second >= .seconds(1) { second = now; messages = 0; bytes = 0 }
+            if now - second >= .seconds(1) { second = now; messages = 0; bytes = 0; hellos = 0 }
             messages += 1
             bytes += size
             return messages <= TabShareService.graphsPerFrame * 60 && bytes <= 4 << 20
@@ -607,10 +675,14 @@ import vane
             let info = message.frameInfo
             let key = handle(info) ?? AnyHashable("token:" + token)
             var frames = audioFrames[tab.id] ?? []
-            // One entry per frame: a frame's new document replaces its last.
-            if let index = frames.firstIndex(where: { $0.key == key }) { frames.remove(at: index).answer(nil) }
-            nextSource += 1
-            frames.append(AudioFrame(key: key, token: token, document: document(info), main: info.isMainFrame, source: nextSource))
+            // One entry per frame: a frame's new document replaces its last, and inherits its
+            // budget and its mixer number.
+            let previous = frames.firstIndex(where: { $0.key == key }).map { frames[$0] }
+            guard previous?.greets() ?? true else { reply(nil); return }
+            if let previous { frames.removeAll { $0 === previous }; previous.answer(nil) }
+            let source = previous?.source ?? { nextSource += 1; return nextSource }()
+            frames.append(AudioFrame(key: key, token: token, document: document(info), main: info.isMainFrame,
+                                     source: source, after: previous))
             // Ceiling: 64 per page, oldest first, never the main frame.
             while frames.count > 64, let index = frames.firstIndex(where: { !$0.main }) { frames.remove(at: index).answer(nil) }
             audioFrames[tab.id] = frames
@@ -618,15 +690,24 @@ import vane
         case "wait":
             guard let frame = frame(for: message, token: token, tab: tab) else { reply(nil); return }
             frame.wait(reply, on: body["on"] as? Bool == true, quiet: body["quiet"] as? Bool == true, now: arming(tab))
+        case "graph":
+            guard let frame = frame(for: message, token: token, tab: tab), frame.admit(0),
+                  let graph = body["ctx"] as? Int, (0..<graphsPerFrame).contains(graph) else { reply(nil); return }
+            frame.graphs.insert(graph)
+            reply(nil)
         case "pcm":
             // The cheap questions first: a frame Vane knows, of a tab someone is listening to,
-            // within its budget. Only then is the sample itself looked at.
+            // within its budget, for a graph it said it uses. Only then is the sample looked at.
             guard let frame = frame(for: message, token: token, tab: tab),
                   captures.values.contains(where: { $0.session.source === tab && $0.audioLive }),
                   let raw = body["data"] as? String, frame.admit(raw.utf8.count),
-                  let graph = body["ctx"] as? Int, (0..<graphsPerFrame).contains(graph),
+                  let graph = body["ctx"] as? Int, frame.graphs.contains(graph),
                   let rate = body["sr"] as? Double, (8000...192_000).contains(rate),
+                  heard(tab),
                   let data = validBase64(raw, limit: 64 * 1024) else { reply(nil); return }
+            #if DEBUG
+            pcmForTesting[tab.id, default: 0] += 1
+            #endif
             // One ring in the mixer per audio graph: a frame may have several.
             for capture in captures.values where capture.session.source === tab && capture.audioLive {
                 capture.push(source: frame.source * graphsPerFrame + graph, rate: Int(rate), base64: data)
@@ -635,6 +716,22 @@ import vane
         default: reply(nil)
         }
     }
+
+    /// Only what the user could hear is shared: samples are forwarded while WebKit says the
+    /// page is playing sound (`_isPlayingAudio`, respondsToSelector-guarded SPI; it ignores
+    /// the user's mute, as Chrome's capture does), or while the share keeps it off the
+    /// speakers (`suppressLocalAudioPlayback`). Residual: a page that is playing something can
+    /// send other samples than it plays — its tap is page script like any other.
+    private static func heard(_ tab: Tab) -> Bool {
+        if arming(tab).quiet { return true }
+        guard let web = tab.existingWeb, web.responds(to: NSSelectorFromString("_isPlayingAudio")) else { return true }
+        return web.value(forKey: "_isPlayingAudio") as? Bool ?? true
+    }
+
+    #if DEBUG
+    /// Samples forwarded per tab.
+    static var pcmForTesting: [UUID: Int] = [:]
+    #endif
 
     private static func arming(_ tab: Tab) -> (on: Bool, quiet: Bool) {
         let live = captures.values.filter { $0.session.source === tab && $0.audioLive }
@@ -765,8 +862,10 @@ import vane
             guard started, !focused else { return }
             focused = true
             focusWindow?.cancel()
-            guard wanted, let source = session.source, source !== session.requester,
-                  let store = TabStore.all.first(where: { $0.everyTab.contains { $0 === source } }),
+            // A tab in two windows (SharedTabs) is brought forward in the window showing its page.
+            guard wanted, let source = session.source, source !== session.requester else { return }
+            let holding = TabStore.all.filter { $0.everyTab.contains { $0 === source } }
+            guard let store = holding.first(where: { $0.window != nil && $0.window === source.existingWeb?.window }) ?? holding.first,
                   Windows.reveal(source, in: store), let window = store.window else { return }
             if window !== web.window { window.makeKeyAndOrderFront(nil) }
         }

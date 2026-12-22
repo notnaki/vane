@@ -16,6 +16,10 @@ import SwiftUI
     /// Cancelled before the bubble was up (during the wait for an auto-hidden bar).
     private var aborted = false
     private var shownAt: ContinuousClock.Instant?
+    /// Put away while its tab is not the one on screen (`setAway`), still unanswered.
+    package private(set) var isAway = false
+    private weak var shownIn: NSWindow?
+    private var shownFor: UUID?
 
     /// A page can open the bubble under a double-click it asked for, so a grant that lands
     /// sooner than this after it appears is ignored. Chrome waits about as long.
@@ -52,14 +56,9 @@ import SwiftUI
             content = now
             anchor = SitePermissionAnchor.find(tabID: tabID, in: content)
         }
-        let positioningView = anchor ?? content
-        let bounds = positioningView.bounds
-        // A collapsed sidebar or a script-created window may have no address control.
-        // Keep the bubble in the requester's chrome instead of pointing into page content.
-        let rect = anchor != nil ? bounds : NSRect(
-            x: bounds.minX + min(150, bounds.width / 2),
-            y: positioningView.isFlipped ? bounds.minY : bounds.maxY - 1,
-            width: 1, height: 1)
+        let (positioningView, rect) = Self.position(anchor: anchor, in: content)
+        shownIn = window
+        shownFor = tabID
         let respond: (NSApplication.ModalResponse) -> Void = { [weak self] in
             guard let self, Self.accepts($0, shownAt: shownAt) else { return }
             finish($0)
@@ -85,6 +84,39 @@ import SwiftUI
         }
     }
 
+    /// A collapsed sidebar or a script-created window may have no address control.
+    /// Keep the bubble in the requester's chrome instead of pointing into page content.
+    private static func position(anchor: NSView?, in content: NSView) -> (NSView, NSRect) {
+        let positioningView = anchor ?? content
+        let bounds = positioningView.bounds
+        let rect = anchor != nil ? bounds : NSRect(
+            x: bounds.minX + min(150, bounds.width / 2),
+            y: positioningView.isFlipped ? bounds.minY : bounds.maxY - 1,
+            width: 1, height: 1)
+        return (positioningView, rect)
+    }
+
+    /// Takes the bubble away while its tab is not on screen, unanswered, and puts it back
+    /// when it is — Chrome's tab-scoped dialogs do the same. Back, it is armed afresh
+    /// (`armDelay`), so a click aimed at the page as it reappears cannot answer it.
+    package func setAway(_ away: Bool) {
+        guard continuation != nil, away != isAway else { return }
+        isAway = away
+        if away {
+            popover.animates = false
+            popover.close()
+            return
+        }
+        guard let window = shownIn, window.isVisible, let content = window.contentView, let tabID = shownFor else {
+            finish(.abort); return
+        }
+        let (view, rect) = Self.position(anchor: SitePermissionAnchor.find(tabID: tabID, in: content), in: content)
+        popover.animates = !Motion.reduced
+        shownAt = .now
+        popover.show(relativeTo: rect, of: view, preferredEdge: .minY)
+        if !popover.isShown { finish(.abort) }
+    }
+
     package func finish(_ response: NSApplication.ModalResponse) {
         guard let continuation else { aborted = true; return }
         self.continuation = nil
@@ -93,7 +125,10 @@ import SwiftUI
         continuation.resume(returning: response)
     }
 
-    package func popoverDidClose(_ notification: Notification) { finish(.abort) }
+    package func popoverDidClose(_ notification: Notification) {
+        if isAway { return }
+        finish(.abort)
+    }
 }
 
 package struct PermissionButtonStyle: ButtonStyle {

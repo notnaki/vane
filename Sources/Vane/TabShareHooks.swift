@@ -15,6 +15,8 @@ import WebKit
     /// The response for the tab's next main-frame document, for its Permissions Policy.
     /// Staged here; it applies when that document commits (`documentEnded`).
     package static var mainResponse: (Tab, HTTPURLResponse?) -> Void = { _, _ in }
+    /// That response will commit no document: its navigation failed, or became a download.
+    package static var responseAbandoned: (Tab) -> Void = { _ in }
     /// The tab-share picker up in a window, so no other site question stacks on it.
     package static var prompt: (NSWindow) -> SitePermissionPrompt? = { _ in nil }
 }
