@@ -150,7 +150,12 @@ import WebKit
     (() => {
       if (globalThis.__vaneDraft) return;
       const token = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join('-');
-      const originals = new Map();
+      // The baseline of each control, found by the control or walked. `pin` holds a control
+      // until it has been compared after its removal; from then on only the page keeps it, or
+      // every composer a mail tab ever sent from would stay with its whole detached tree.
+      const originals = new WeakMap(), records = new Set();
+      // An edited, removed control the page has let go of: still the user's work.
+      let lost = false;
       const observed = new Set();
       const pendingRoots = new Set();
       let pendingTimer = null;
@@ -176,7 +181,9 @@ import WebKit
         if (!k || originals.has(e)) return;
         // Standard controls expose their initial state even after script-driven edits.
         const initial = k === 'html' ? e.innerHTML : k === 'checked' ? e.defaultChecked : e.defaultValue;
-        originals.set(e, {kind:k, initial, edited:false});
+        const record = {ref:new WeakRef(e), pin:e, kind:k, initial, edited:false};
+        originals.set(e, record);
+        records.add(record);
       }
       function discover(root) {
         if (root instanceof Element) {
@@ -213,23 +220,28 @@ import WebKit
         if (!alive) return;
         flushDiscovery(); markRich(event, true);
       }
+      function forget(e, record) { originals.delete(e); records.delete(record); }
       // Edits report a held state: an edited editor counts as dirty without re-serialising
       // it every frame. Only check(), at navigation or close, compares its markup.
       function dirty(full) {
         let result = false;
-        for (const [e, original] of originals) {
+        for (const original of records) {
+          const e = original.ref.deref();
+          if (!e) { records.delete(original); lost = true; continue; }
+          const removed = !e.isConnected;
+          if (!removed) original.pin = e;
           // A removed control keeps its whole detached tree alive. Keep it only for an
           // edit that reached it as an event: a page's own writes into a control it
           // then removed (SPA navigations swap whole bodies) are not the user's work.
-          if (!e.isConnected && !original.edited) { originals.delete(e); continue; }
+          if (removed && !original.edited) { forget(e, original); continue; }
           if (original.kind === 'html') {
             if (!original.edited) continue;
-            if (!full) { result = true; continue; }
+            if (!full && !(removed && original.pin)) { result = true; continue; }
           }
-          if (value(e, original.kind) !== original.initial) result = true;
-          else if (!e.isConnected) originals.delete(e);
+          if (value(e, original.kind) !== original.initial) { result = true; if (removed) original.pin = null; }
+          else if (removed) forget(e, original);
         }
-        return result;
+        return result || lost;
       }
       function send(event) {
         if (!alive) return;
@@ -291,8 +303,9 @@ import WebKit
       document.addEventListener('reset', event => {
         queueMicrotask(() => {
           if (event.isTrusted && !event.defaultPrevented) {
-            for (const [e, original] of originals) if (e.form === event.target) {
-              original.initial = value(e, original.kind);
+            for (const original of records) {
+              const e = original.ref.deref();
+              if (e?.form === event.target) original.initial = value(e, original.kind);
             }
           }
           send();
@@ -313,11 +326,11 @@ import WebKit
         flushDiscovery(); scan(document);
         // Hydration advances baselines only at a query boundary, not during
         // mutation delivery before an input-only editor emits its editing event.
-        for (const [e, original] of originals) {
-          if (original.kind === 'html' && !original.edited) original.initial = e.innerHTML;
+        for (const original of records) {
+          if (original.kind === 'html' && !original.edited) original.initial = original.pin.innerHTML;
         }
         return {token, dirty:dirty(true), children:window.length};
-      }, held:() => pendingRoots.size + originals.size};
+      }, held:() => pendingRoots.size + [...records].filter(record => record.pin).length};
       scan(document);
       send();
     })();

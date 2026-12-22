@@ -24,7 +24,8 @@ including a cancelled submit common in single-page applications, does not prove
 that a server accepted the draft. A completed submission navigation receives a
 fresh document and baseline. SPA URL changes retain the current document's state.
 Removed controls with outstanding edits are conservatively retained in the
-detector until reset, reversion or document replacement.
+detector until reset, reversion or document replacement. The detector remembers that
+such an edit happened, not the control: once the page drops a removed control, its memory is freed.
 
 Missing scripts, inaccessible/unregistered frames, a failed or timed-out query,
 and document changes during a query defer that suspension attempt. Subsequent
