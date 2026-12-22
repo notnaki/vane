@@ -84,4 +84,26 @@ final class ExtensionContentScriptLeakTests: XCTestCase {
         context.evaluateScript("fire('pageshow', {persisted: false}); fire('pageshow', {persisted: true})")
         XCTAssertEqual(counts(context), [1, 1, 1, 1, 1])
     }
+
+    /// WebKit drops a port's disconnect that comes before its listener. Searching the API for
+    /// the event's owner first took long enough to lose it, and a framed page then waited forever.
+    func testAPortsListenersAreAddedBeforeTheAPIIsSearched() throws {
+        let context = try prelude()
+        context.evaluateScript("""
+            let searched = false;
+            Object.defineProperty(chrome, 'probe', {enumerable: true, get() { searched = true; return {}; }});
+            const late = new Event('late');
+            late.addListener(listener); late.addListener(() => {});
+            const early = !searched && count('late') === 2;
+            """)
+        XCTAssertEqual(context.evaluateScript("early")?.toBool(), true)
+        XCTAssertEqual(context.evaluateScript("searched")?.toBool(), true)
+        // Added and gone within one turn: the page's return must not bring it back.
+        context.evaluateScript("const brief = () => {}; chrome.runtime.onMessage.addListener(brief); chrome.runtime.onMessage.removeListener(brief)")
+        // Added in the turn the page leaves: still let go.
+        context.evaluateScript("chrome.runtime.onConnect.addListener(() => {}); fire('pagehide')")
+        XCTAssertEqual(counts(context), [0, 0, 0, 0, 1])
+        context.evaluateScript("fire('pageshow', {persisted: true})")
+        XCTAssertEqual(counts(context), [1, 2, 1, 1, 1])
+    }
 }

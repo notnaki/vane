@@ -952,7 +952,8 @@ extension Color {
 /// Behind-window blur for the window and floating sidebar — the desktop shows through
 /// either sidebar presentation. This is the only blur treatment in the window chrome:
 /// every control on top of it is a flat fill from `Look`, the way Arc's are. Floating
-/// surfaces add `Look.barMaterial` under `Look.barFill`, never Liquid Glass.
+/// surfaces add `Look.barMaterial` under `Look.barFill`, or Liquid Glass when the user asks
+/// for it (`SidebarToolPreferences.glassKey`).
 /// `.fullScreenUI` because it is the most transparent material AppKit has (44 % opaque in a
 /// probe over white and black; `.underWindowBackground` read as good as opaque), and the
 /// whole point is the wallpaper reading through the Space's ground on top of it.
