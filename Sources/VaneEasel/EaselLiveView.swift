@@ -16,6 +16,7 @@ struct EaselLiveView: NSViewRepresentable {
         configuration.websiteDataStore = ProfileManager.dataStore(for: profileID)
         configuration.mediaTypesRequiringUserActionForPlayback = .all
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        PasskeyRequests.install(on: configuration.userContentController)
         Blocker.apply(to: configuration, profileID: profileID)
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = context.coordinator

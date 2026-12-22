@@ -87,11 +87,8 @@ import VaneCore
         next?.forEach(controller.add)
         let script = on ? scriptletScript(for: profileID) : nil
         if script !== previous?.script {
-            // No public API removes one user script. Keep the others and their order, and put
-            // the scriptlets last so Vane's own page-world scripts start with unpatched globals.
-            let others = controller.userScripts.filter { $0 !== previous?.script }
-            controller.removeAllUserScripts()
-            others.forEach(controller.addUserScript)
+            // The scriptlets go last so Vane's own page-world scripts start with unpatched globals.
+            if let old = previous?.script { controller.removeScripts([old]) }
             if let script { controller.addUserScript(script) }
         }
         controllers.setObject(Attachment(profileID: profileID, list: next, script: script), forKey: controller)

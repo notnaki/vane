@@ -958,9 +958,7 @@ package struct TitleReveal: Equatable, Sendable {
         // Every frame, page world: it does nothing unless the page's UA already says Chrome.
         c.addUserScript(WKUserScript(source: ActAsChrome.script, injectionTime: .atDocumentStart,
                                     forMainFrameOnly: false, in: .page))
-        // Every frame: sign-in forms are often in an iframe (App Store Connect's is).
-        c.addUserScript(WKUserScript(source: PasskeyRequests.script, injectionTime: .atDocumentStart,
-                                    forMainFrameOnly: false, in: .page))
+        PasskeyRequests.install(on: c)
         c.addUserScript(WKUserScript(source: SitePermissionDocument.script, injectionTime: .atDocumentStart,
                                     forMainFrameOnly: true, in: SitePermissionDocument.world))
         DevicesHooks.install(c)
