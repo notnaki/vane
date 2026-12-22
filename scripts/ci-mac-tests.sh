@@ -5,6 +5,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 LOGS="$1"
 step() { echo "=== $1"; }
+# Xcode Cloud's log page stops at about 2,000 lines, so show only suites and failures there.
+brief() {
+  if [ -z "${CI_XCODE_CLOUD:-}" ]; then cat; return; fi
+  awk '/^Test Suite .* started|^NATIVE TEST|: error:|[Ff]atal error|[Cc]rash|^Test Case .* failed/ { print substr($0, 1, 400); fflush() }'
+}
 
 step 'List native tests'
 swift test list --skip-build > "$LOGS/vane-native-tests.txt"
@@ -18,7 +23,8 @@ for part in '--filter ^VaneTests\.[A-L]' '--filter ^VaneTests\.[M-S]' '--skip ^V
   VANE_NATIVE_FIXTURE_PRIMARY_TIMEOUT=600 \
   SWIFT_BACKTRACE=enable=yes,interactive=no,color=no,threads=crashed,registers=none,images=none,limit=48,top=0,sanitize=yes,output-to=stderr,timeout=10s,warnings=suppressed \
     python3 scripts/run-native-tests.py --skip-build --jobs 1 "${part%% *}" "${part#* }" \
-    2>&1 | tee -a "$LOGS/vane-swift-tests.log"
+    2>&1 | tee -a "$LOGS/vane-swift-tests.log" \
+    | brief || { [ -z "${CI_XCODE_CLOUD:-}" ] || tail -n 200 "$LOGS/vane-swift-tests.log"; exit 1; }
 done
 
 step 'Verify every native test completed'

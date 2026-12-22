@@ -22,6 +22,15 @@ if [ -n "$base" ]; then
 fi
 
 swift --version
-swift build -c debug --build-tests --disable-index-store
+# The log page stops at about 2,000 lines, so leave out build progress.
+swift build -c debug --build-tests --disable-index-store | awk '!/^\[/ { print; fflush() }'
 ./make-app.sh debug --skip-app-build
-scripts/ci-mac-tests.sh "$(mktemp -d)"
+
+# If the machine dies mid-test, the last of these lines says where.
+logs=$(mktemp -d)
+while sleep 20; do
+  echo "[$(date +%T)] free memory $(memory_pressure | awk '/free percentage/ { print $NF }'), disk $(df -h . | awk 'END { print $4 }'):" \
+    "$(tail -n 1 "$logs/vane-swift-tests.log" 2>/dev/null | cut -c1-200)"
+done &
+trap 'kill %1' EXIT
+scripts/ci-mac-tests.sh "$logs"
