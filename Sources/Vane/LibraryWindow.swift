@@ -150,8 +150,10 @@ package enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
         // A Little Vane or a Peek has no Library to slide in: it opens in a browser window of
         // the same profile and privacy, made if need be.
         if store.isLittle {
-            if Peek.owns(store) { Peek.close() }
-            let host = Windows.current(in: store.profileID, isPrivate: store.isPrivate)
+            // A Peek's own window first: another of the same profile may have opened later.
+            let parent = Peek.live?.store === store ? Peek.live?.parent : nil
+            if parent != nil { Peek.close() }
+            let host = parent ?? Windows.current(in: store.profileID, isPrivate: store.isPrivate)
                 ?? Windows.open(isPrivate: store.isPrivate, profile: store.profile)
             host.window?.makeKeyAndOrderFront(nil)
             open(requested, in: host)

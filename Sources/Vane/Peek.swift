@@ -514,8 +514,8 @@ import WebKit
                 session.store.focusPage()
                 return true
             }
-            // Escape out of the save offer's fields drops the offer, not the page under it.
-            if offer, !onPage {
+            // The save offer goes before the page under it does.
+            if offer {
                 session.store.active?.pendingSave = nil
                 session.store.focusPage()
                 return true
