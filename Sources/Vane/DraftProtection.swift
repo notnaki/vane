@@ -229,6 +229,7 @@ import WebKit
           const e = original.ref.deref();
           if (!e) { records.delete(original); lost = true; continue; }
           const removed = !e.isConnected;
+          if (!removed) original.pin = e;
           // A removed control keeps its whole detached tree alive. Keep it only for an
           // edit that reached it as an event: a page's own writes into a control it
           // then removed (SPA navigations swap whole bodies) are not the user's work.
@@ -237,7 +238,7 @@ import WebKit
             if (!original.edited) continue;
             if (!full && !(removed && original.pin)) { result = true; continue; }
           }
-          if (value(e, original.kind) !== original.initial) { result = true; original.pin = removed ? null : e; }
+          if (value(e, original.kind) !== original.initial) { result = true; if (removed) original.pin = null; }
           else if (removed) forget(e, original);
         }
         return result || lost;

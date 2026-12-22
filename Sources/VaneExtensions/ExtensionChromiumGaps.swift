@@ -126,7 +126,8 @@ import vane
     // worker's garbage collector drops the reply; only WebKit can let go of it sooner.
     nonisolated static let releaseWithPage = #"""
         function () {
-          const key = Symbol.for('vane.releaseWithPage'), apis = [...new Set([globalThis.chrome, globalThis.browser])].filter(Boolean);
+          const key = Symbol.for('vane.releaseWithPage'), apis = [...new Set([globalThis.chrome, globalThis.browser])]
+            .filter(api => api?.runtime?.getManifest); // Never a page's own `chrome`.
           if (typeof ServiceWorkerGlobalScope === 'function' || typeof globalThis.addEventListener !== 'function'
               || !apis.length || globalThis[key]) return;
           Object.defineProperty(globalThis, key, {value: true});
@@ -172,7 +173,7 @@ import vane
               for (const listener of listeners.keys()) each(() => remove.call(owner, listener));
           });
           globalThis.addEventListener('pageshow', event => {
-            if (!event.isTrusted || !event.persisted || shown) return;
+            if (!event.isTrusted || shown) return;
             shown = true;
             for (const [owner, {add, listeners}] of live)
               for (const [listener, rest] of listeners) each(() => add.call(owner, listener, ...rest));
@@ -181,7 +182,12 @@ import vane
         """#
 
     /// `releaseWithPage` as an extension resource, for the scripts an extension declares or
-    /// adds at runtime. The name never changes: WebKit saves runtime registrations with it.
+    /// adds at runtime. Never rename or drop it: WebKit saves runtime registrations with
+    /// it, and one missing file makes it discard every script the extension registered.
+    // ponytail: going back to a Vane without this file loses those registrations until
+    // Vane is updated again, and ones saved before it leak until the extension makes them
+    // again. The content world route (`ExtensionUserScripts.needsRelease`) has neither problem,
+    // but costs about 0.2 ms and a few hundred KB per frame for each extension.
     nonisolated static let releasePath = "__vane_release_with_page.js"
     nonisolated static let releaseFile = ";(\(releaseWithPage))();\n'\(releasePath)';\n"
 

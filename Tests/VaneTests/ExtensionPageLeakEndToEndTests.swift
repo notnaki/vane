@@ -37,6 +37,7 @@ extension WKWebView {
               audio.loop = audio.muted = true;
               document.body.append(video, audio);
               await Promise.race([audio.play(), new Promise(resolve => setTimeout(resolve, 500))]);
+              if (i % 2) Object.defineProperty(video, 'webkitPresentationMode', {value: 'picture-in-picture'});
               video.dispatchEvent(new Event('webkitpresentationmodechanged', {bubbles: true}));
               await new Promise(resolve => setTimeout(resolve, 50));
               audio.pause();

@@ -247,7 +247,7 @@ package enum MediaTray {
       // seconds, and a feed's muted video starting in that window is still an ad.
       var prompted = new WeakSet(), heard = new WeakSet();
       function counts(el) {
-        if (el === pipMedia) { return true; }
+        if (pipMedia && el === pipMedia.deref()) { return true; }
         if (el.tagName !== 'AUDIO') { return !el.muted || heard.has(el); }
         return el.loop || el.duration >= \(Int(notificationLength)) || prompted.has(el);
       }
@@ -280,7 +280,8 @@ package enum MediaTray {
       // The element the tray's play/pause drives: whatever is running, or failing that the
       // first one on the page, which is what a paused player is.
       function media() {
-        if (pipMedia && pipMedia.isConnected) { return pipMedia; }
+        var floating = pipMedia && pipMedia.deref();
+        if (floating && floating.isConnected) { return floating; }
         var first = null, running = null;
         function earlier(a, b) {
           return !a || (b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING) ? b : a;
@@ -325,7 +326,7 @@ package enum MediaTray {
       }
       document.addEventListener('webkitpresentationmodechanged', function (e) {
         if (e.target && e.target.webkitPresentationMode === 'picture-in-picture') {
-          pipMedia = e.target;
+          pipMedia = new WeakRef(e.target);
           report();
         }
       }, true);
