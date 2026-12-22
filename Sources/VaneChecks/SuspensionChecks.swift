@@ -331,6 +331,12 @@ extension SnapshotPersistence {
         assert("the toggle round-trips on", Prefs.suspendTabs == true)
         Prefs.suspendAfter = 90
         assert("the interval round-trips", Prefs.suspendAfter == 90)
+        let hadPredictive = defaults.object(forKey: "predictiveLoading")
+        defer { defaults.set(hadPredictive, forKey: "predictiveLoading") }
+        defaults.removeObject(forKey: "predictiveLoading")
+        assert("predictive loading is on out of the box", Prefs.predictiveLoading)
+        Prefs.predictiveLoading = false
+        assert("turning predictive loading off sticks", !Prefs.predictiveLoading)
         defaults.set(0, forKey: "suspendAfter")
         assert("a zero interval in defaults falls back to the default, not to instant",
                Prefs.suspendAfter == 30 * 60)
