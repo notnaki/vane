@@ -81,7 +81,10 @@ import VaneTools
             let (web, tab) = try page(r)
             if let waiting = waiting(tab) { throw ControlError.refused(waiting) }
             let title = web.title ?? ""
-            if let article = try await extract(web), Reader.isEnough(words: article.words) {
+            try onWeb(web)
+            let extracted = try await extract(web)
+            try onWeb(web)   // the tab may have moved on while it was read
+            if let article = extracted, Reader.isEnough(words: article.words) {
                 return ControlMarkdown.render(title: article.title.isEmpty ? title : article.title, nodes: article.nodes,
                                               page: web.url, fullURLs: r.bool("urls"))
             }
@@ -127,6 +130,7 @@ import VaneTools
             let data: Data = try await withCheckedThrowingContinuation { c in
                 web.createPDF(configuration: WKPDFConfiguration()) { c.resume(with: $0) }
             }
+            try onWeb(web)
             return ["pdf": data.base64EncodedString()]
         },
         // Actions
@@ -277,7 +281,7 @@ import VaneTools
         guard found.0.vanePage == nil, found.0.easelID == nil else {
             throw ControlError.refused("Vane's own pages can't be driven")
         }
-        guard onWeb(found.0.existingWeb?.url ?? found.0.currentURL) else { throw offWeb }
+        guard onWeb(found.0.currentURL), found.0.existingWeb.map(isOnWeb) ?? true else { throw offWeb }
         return found
     }
 
@@ -288,7 +292,13 @@ import VaneTools
         return ["http", "https"].contains(url.scheme?.lowercased() ?? "") || url.absoluteString == "about:blank"
     }
 
-    private static func onWeb(_ web: WKWebView) throws { guard onWeb(web.url) else { throw offWeb } }
+    /// `url` names a load's destination while the page before it is still on screen, so the
+    /// page showing (`Tab.currentURL`) has to be on the web too.
+    private static func isOnWeb(_ web: WKWebView) -> Bool {
+        onWeb(web.url) && onWeb((web as? LinkContextWebView)?.navigationOwner?.currentURL)
+    }
+
+    private static func onWeb(_ web: WKWebView) throws { guard isOnWeb(web) else { throw offWeb } }
 
     /// Back and forward go only to web pages.
     private static func toWeb(_ url: URL?) throws {
@@ -499,10 +509,11 @@ import VaneTools
         try Task.checkCancellation()
         try onWeb(web)
         // Checked again in the document the script runs in, which may have replaced the one
-        // checked above; about:blank counts only when it isn't an extension's or a file's.
+        // checked above; about:blank counts only when it isn't an extension's. A thrown string,
+        // not an Error: the source below shares this function and could declare its own `Error`.
         let wrapped = """
             if (!/^https?:$/.test(location.protocol)
-                && !(location.href === 'about:blank' && /^(null|https?:.*)$/.test(self.origin))) throw new Error('off_web');
+                && !(location.href === 'about:blank' && /^(null|https?:.*)$/.test(self.origin))) throw 'off_web';
             const __out = v => { try { return JSON.stringify(v === undefined ? null : v); } catch (e) { return JSON.stringify(String(v)); } };
             \(source)
             """
@@ -790,7 +801,7 @@ import VaneTools
     /// An action that took the tab off the web (a link to an extension's page): the agent is
     /// told, and shown nothing of it.
     private static func left(_ web: WKWebView) -> String? {
-        onWeb(web.url) ? nil : "the tab left the web (\(web.url?.scheme ?? "")); only http and https pages can be driven"
+        isOnWeb(web) ? nil : "the tab left the web; only http and https pages can be driven"
     }
 
     /// Reader's extraction, given up after 5 s (it has no timeout of its own) or at Stop.
@@ -918,6 +929,7 @@ import VaneTools
             try onWeb(web)
             image = try await web.takeSnapshot(configuration: configuration)
         }
+        try onWeb(web)   // the tab may have moved on while the picture was taken
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
             throw ControlError("failed", "could not encode the screenshot")
