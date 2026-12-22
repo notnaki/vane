@@ -184,6 +184,35 @@ import XCTest
         await expectDraft(tab, true)
     }
 
+    /// A mail tab removes a composer for every message sent. Each stays the user's work, but
+    /// not in memory once the page itself has let go of it.
+    func testRemovedDraftIsRememberedButNotKept() async throws {
+        let tab = try await fixture("<title>Draft fixture</title><div id=box></div>")
+        try await edit(tab, """
+            for (let i = 0; i < 5; i++) {
+              box.innerHTML = '<div><textarea></textarea><div contenteditable></div></div>';
+              for (const field of [box.querySelector('textarea'), box.querySelector('[contenteditable]')]) {
+                field.dispatchEvent(new InputEvent('beforeinput', {bubbles: true}));
+                if ('value' in field) field.value = 'draft'; else field.textContent = 'draft';
+                field.dispatchEvent(new Event('input', {bubbles: true}));
+              }
+              (window.gone ??= []).push(new WeakRef(box.firstChild));
+              box.replaceChildren();
+            }
+            0
+            """)
+        await expectDraft(tab, true)
+        var left = 5
+        for _ in 0..<50 where left > 1 {
+            try tab.web.collectGarbage()
+            try await Task.sleep(for: .milliseconds(100))
+            left = try await tab.web.evaluateJavaScript("gone.filter(node => node.deref()).length") as? Int ?? 5
+        }
+        // The collector scans the stack loosely, which can hold one by chance.
+        XCTAssertLessThanOrEqual(left, 1)
+        await expectDraft(tab, true)
+    }
+
     func testDetectionFailureDefersSuspensionAndNextSuccessfulProbeCanSleep() async throws {
         let (_, tab) = try await backgroundFixture()
         await isolated(tab.web, "globalThis.__fixtureDraft=globalThis.__vaneDraft; globalThis.__vaneDraft=null")

@@ -200,7 +200,16 @@ extension ExtensionUserScripts {
         let host = ExtensionHost.host(for: profileID)
         // Built only after the signature changes, so `deferred` secrets are fresh per install
         // while an unchanged set of scripts is not reinstalled.
-        var makers: [() -> [WKUserScript]] = [], keys: [String] = []
+        var makers: [() -> [WKUserScript]] = [], keys: [String] = [], releases: [(script: WKUserScript, world: WKContentWorld)] = []
+        // An extension with a worker carries `releaseWithPage` in its own resources
+        // (`ExtensionWorkerIdentity.prepare`); the others, loaded as they came, get it here,
+        // in the content world WebKit names after them.
+        for (_, context) in host.loaded where Self.needsRelease(context.webExtension) {
+            keys.append("release " + context.uniqueIdentifier)
+            let world = WKContentWorld.world(name: "WebExtension-" + context.uniqueIdentifier)
+            releases.append((WKUserScript(source: ExtensionChromiumGaps.releaseFile, injectionTime: .atDocumentStart,
+                                          forMainFrameOnly: false, in: world), world))
+        }
         for (path, context) in host.loaded where ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID)
             && ExtensionUserScriptsAPI.declared(context.webExtension.manifest) && !host.isSafari(context) {
             let sites = ExtensionUserScriptsAPI.sites(of: context)
@@ -236,9 +245,19 @@ extension ExtensionUserScripts {
         for controller in controllers.allObjects {
             let others = controller.userScripts.filter { !old.contains(ObjectIdentifier($0)) }
             controller.removeAllUserScripts()
-            (others + scripts).forEach(controller.addUserScript)
+            // Ahead of the extension's own scripts. WebKit has already added those to an open
+            // tab, and `removeAllUserScripts` leaves them in place.
+            let clear = NSSelectorFromString("_removeAllUserScriptsAssociatedWithContentWorld:")
+            if controller.responds(to: clear) { releases.forEach { controller.perform(clear, with: $0.world) } }
+            (releases.map(\.script) + others + scripts).forEach(controller.addUserScript)
         }
-        installed = scripts
+        installed = releases.map(\.script) + scripts
+    }
+
+    /// Only extensions that run scripts in pages: the world costs every frame a little.
+    static func needsRelease(_ ext: WKWebExtension) -> Bool {
+        !ExtensionWorkerIdentity.usesWorker(ext) && (ext.hasInjectedContent || ext.manifestVersion == 2
+            || ext.requestedPermissions.contains(.scripting) || ext.optionalPermissions.contains(.scripting))
     }
 }
 

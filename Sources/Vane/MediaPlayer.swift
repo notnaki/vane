@@ -292,16 +292,19 @@ package enum MediaTray {
           }
         }
         if (running) {
-          if (running !== lastMedia) { prevMedia = lastMedia; lastMedia = running; }
+          // Weakly held: a player the page removed would otherwise keep its media and its
+          // whole detached tree until two more have played.
+          if (!lastMedia || running !== lastMedia.deref()) { prevMedia = lastMedia; lastMedia = new WeakRef(running); }
           return running;
         }
         // When the latest player ended over one that is only paused (a ringtone over a
         // paused song), the paused one is still the player; otherwise the ended one is
         // reported as ended. Elements that never played never take over.
-        if (lastMedia && (lastMedia.ended || !lastMedia.isConnected) && prevMedia && prevMedia.isConnected && !prevMedia.ended) {
-          return prevMedia;
+        var latest = lastMedia && lastMedia.deref(), before = prevMedia && prevMedia.deref();
+        if (lastMedia && (!latest || latest.ended || !latest.isConnected) && before && before.isConnected && !before.ended) {
+          return before;
         }
-        if (lastMedia && lastMedia.isConnected) { return lastMedia; }
+        if (latest && latest.isConnected) { return latest; }
         return first;
       }
       function report() {

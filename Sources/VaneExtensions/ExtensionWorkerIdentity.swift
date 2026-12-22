@@ -131,6 +131,16 @@ import vane
         func isolated(_ group: [String: Any]) -> Bool {
             (group["world"] as? String)?.uppercased() != "MAIN" && !((group["js"] as? [String])?.isEmpty ?? true)
         }
+        guard resources[ExtensionChromiumGaps.releasePath] == nil else {
+            throw ExtensionHost.Failure("The extension conflicts with its worker identity resources.")
+        }
+        resources[ExtensionChromiumGaps.releasePath] = Data(ExtensionChromiumGaps.releaseFile.utf8)
+        if safari, var groups = manifest["content_scripts"] as? [[String: Any]] {
+            for index in groups.indices where isolated(groups[index]) {
+                groups[index]["js"] = [ExtensionChromiumGaps.releasePath] + (groups[index]["js"] as? [String] ?? [])
+            }
+            runtimeManifest["content_scripts"] = groups
+        }
         if !safari, var groups = manifest["content_scripts"] as? [[String: Any]] {
             let gapsPath = "__vane_content_gaps_" + token + ".js"
             if groups.contains(where: isolated) {
