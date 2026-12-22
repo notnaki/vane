@@ -32,7 +32,11 @@ import XCTest
     }
 
     private func expectDraft(_ tab: Tab, _ expected: Bool, file: StaticString = #filePath, line: UInt = #line) async {
-        let actual = await tab.hasUnsubmittedInput()
+        var actual = await tab.hasUnsubmittedInput()
+        // A page's report landing mid-check answers "draft" on purpose, and the app asks
+        // again on its next sweep. Timers up to a second after a control appears send one if
+        // the page's state changed since the last. A real draft answers the same every time.
+        for _ in 0..<2 where actual && !expected { actual = await tab.hasUnsubmittedInput() }
         XCTAssertEqual(actual, expected, file: file, line: line)
     }
 
