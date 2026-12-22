@@ -215,11 +215,19 @@ import XCTest
 
     /// A component's own `input` event need not cross its shadow root.
     func testShadowEditorReportingOnlyInsideItsRootIsWork() async throws {
-        let tab = try await fixture("<title>Draft fixture</title><div id=host></div>")
-        try await edit(tab, "host.attachShadow({mode:'open'}).innerHTML='<div contenteditable>saved</div>'")
-        try await Task.sleep(for: .milliseconds(2500))
-        try await edit(tab, "const e = host.shadowRoot.firstChild; e.textContent='draft'; e.dispatchEvent(new Event('input',{bubbles:true}))")
-        await expectDraft(tab, true)
+        // Found by the paced capture after a page change, or by a check when nothing changed.
+        for checked in [false, true] {
+            let tab = try await fixture("<title>Draft fixture</title><div id=host></div>")
+            if checked { try await Task.sleep(for: .milliseconds(2500)) }
+            try await edit(tab, "host.attachShadow({mode:'open'}).innerHTML='<div contenteditable>saved</div>'")
+            if checked { await expectDraft(tab, false) }
+            else {
+                try await edit(tab, "document.body.append(document.createElement('p'))")
+                try await Task.sleep(for: .milliseconds(2500))
+            }
+            try await edit(tab, "const e = host.shadowRoot.firstChild; e.textContent='draft'; e.dispatchEvent(new Event('input',{bubbles:true}))")
+            await expectDraft(tab, true)
+        }
     }
 
     /// document.open() removes every listener, ours included.

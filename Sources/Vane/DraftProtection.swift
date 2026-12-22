@@ -224,7 +224,10 @@ import WebKit
       function scan(root) {
         let result = false;
         for (const e of root.childElementCount ? root.querySelectorAll('*') : []) {
-          if (e.shadowRoot && scan(e.shadowRoot)) result = true;
+          if (e.shadowRoot) {
+            watch(e.shadowRoot);   // attached since the last capture, with nothing to report it
+            if (scan(e.shadowRoot)) result = true;
+          }
           if (edited.has(e)) continue;
           const b = remember(e);
           // An untouched editor may still be hydrating: its baseline follows it.
@@ -252,14 +255,16 @@ import WebKit
       // finds them. Delivering a record per parsed node is itself most of the cost, so the
       // observer only says that something changed, then stays off until the next capture.
       let soon = null, later = null;
-      function capture(root, deep) {
+      function watch(root) {
+        // Its own listeners too: an event a component dispatches may not leave its root.
+        if (root !== document) edits(root);
         observer.observe(root, {subtree:true, childList:true, attributes:true, attributeFilter:['contenteditable']});
+      }
+      function capture(root, deep) {
+        watch(root);
         for (const e of root.querySelectorAll('input,textarea,[contenteditable]')) remember(e);
         if (!deep) return;
-        for (const e of root.querySelectorAll('*')) if (e.shadowRoot) {
-          edits(e.shadowRoot);   // an event a component dispatches may not be composed
-          capture(e.shadowRoot, true);
-        }
+        for (const e of root.querySelectorAll('*')) if (e.shadowRoot) capture(e.shadowRoot, true);
       }
       function plan() {
         if (!alive) return;
