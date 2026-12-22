@@ -43,4 +43,29 @@ import XCTest
         XCTAssertTrue(glass.light.isHidden)
         XCTAssertFalse(glass.dark.isHidden)
     }
+
+    /// A parked page that followed the window showed its light version for a moment on return.
+    func testAParkedProfileKeepsItsOwnLightOrDark() throws {
+        TestEnvironment.prepare()
+        let manager = ProfileManager.shared, previous = manager.active
+        let first = manager.create(name: "Dark"), second = manager.create(name: "Light")
+        var dark = manager.createSpace(name: "Dark", in: first.id), light = manager.createSpace(name: "Light", in: second.id)
+        dark.appearance = "dark"; light.appearance = "light"
+        manager.updateSpace(dark); manager.updateSpace(light)
+        let origin = Windows.open(profile: first, space: dark, focus: false)
+        let window = try XCTUnwrap(origin.window)
+        defer { window.close(); _ = manager.delete(first.id); _ = manager.delete(second.id); manager.active = previous }
+        let page = try XCTUnwrap(window.contentView?.subviews.first { !$0.isHidden && $0 is any SearchCoveredHost })
+        XCTAssertTrue(page.effectiveAppearance.isDark)
+
+        let other = try XCTUnwrap(Windows.hop(origin, to: light))
+        XCTAssertFalse(window.effectiveAppearance.isDark)
+        XCTAssertTrue(page.isHidden)
+        XCTAssertTrue(page.effectiveAppearance.isDark)
+
+        XCTAssertTrue(Windows.hop(other, to: dark) === origin)
+        XCTAssertFalse(page.isHidden)
+        XCTAssertNil(page.appearance)
+        XCTAssertTrue(page.effectiveAppearance.isDark)
+    }
 }

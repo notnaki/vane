@@ -5528,10 +5528,14 @@ package struct Stash {
     /// appearance, which follows the system by default.
     /// `arriving` is a Space the window is about to show.
     package func applySpaceAppearance(of arriving: Space? = nil) {
-        switch isPrivate ? "dark" : (arriving ?? chromeSpace)?.appearance {
-        case "light": window?.appearance = NSAppearance(named: .aqua)
-        case "dark":  window?.appearance = NSAppearance(named: .darkAqua)
-        default:      window?.appearance = nil
+        window?.appearance = pinnedAppearance(of: arriving ?? chromeSpace)
+    }
+
+    func pinnedAppearance(of space: Space?) -> NSAppearance? {
+        switch isPrivate ? "dark" : space?.appearance {
+        case "light": NSAppearance(named: .aqua)
+        case "dark":  NSAppearance(named: .darkAqua)
+        default:      nil
         }
     }
 

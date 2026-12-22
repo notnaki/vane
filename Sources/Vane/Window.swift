@@ -1715,6 +1715,12 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
             window?.makeFirstResponder(nil)
         }
         departing?.views.forEach { $0.isHidden = true }
+        // A parked page that followed the window into another profile's light or dark would
+        // come back in the wrong one and correct itself a few frames after it is shown.
+        if let departing, let parked = departing.palette.store {
+            departing.content.appearance = parked.pinnedAppearance(of: parked.chromeSpace) ?? NSApp.effectiveAppearance
+        }
+        host.content.appearance = nil
         host.views.forEach { $0.isHidden = false }
         current = id
     }
