@@ -123,7 +123,7 @@ import WebKit
     private static func capturePages(in view: NSView, root: NSView, window: NSWindow, preview: Preview) {
         guard !view.isHidden else { return }
         if let web = view as? WKWebView {
-            // A shared page concealed behind the tab on screen is not in the picture.
+            // A page hidden with its host is not in the picture.
             guard !web.isOutOfSight else { return }
             let rect = root.convert(web.visibleRect, from: web).intersection(root.bounds)
             guard !rect.isEmpty else { return }

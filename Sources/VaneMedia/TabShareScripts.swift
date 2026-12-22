@@ -1078,7 +1078,8 @@ import vane
                       // The generator's track and its clones were all stopped: the picture
                       // stops, the sound goes on (see the `stop` patch).
                       else if (data.gone) videoDone(share);
-                      else if (data.drained && waits.has(data.drained)) { waits.get(data.drained)(); waits.delete(data.drained); }
+                      // The worker answers the last it was asked; the earlier ones are drained too.
+                      else if (data.drained) for (const [n, done] of waits) if (n <= data.drained) { done(); waits.delete(n); }
                     };
                     share.video = {
                       configure: config => worker.postMessage({ config }),
@@ -1158,7 +1159,10 @@ import vane
             }
 
             // Native answers a pull when it has something, or after a second with nothing.
+            // The next pull goes out while the last frames are still being decoded, and no sooner:
+            // at sixty a second there is no time to wait for each before asking for the next.
             async function pumpVideo(share) {
+              let decoding = null;
               while (shares.get(share.id) === share && !share.videoGone) {
                 let reply = null;
                 try { reply = await post({ op: 'pull', id: share.id, kind: 'video' }); } catch (e) {}
@@ -1166,7 +1170,9 @@ import vane
                 if (!reply || reply.ended) { end(share.id, false, true); return; }
                 const chunks = isArray(reply.chunks) ? reply.chunks : [];
                 for (const c of chunks) { try { feed(share, c); } catch (e) {} }
-                if (chunks.length) await share.video.drained();
+                const before = decoding;
+                if (chunks.length) decoding = share.video.drained();
+                await before;
               }
             }
             function feed(share, c) {
@@ -1187,7 +1193,7 @@ import vane
                 if (!reply || reply.ended) { end(share.id, false, true); return; }
                 // A context the click made can still start late on a busy Mac, or need the
                 // page's next click: keep asking, so the track is heard once it may run.
-                if (share.context.state === 'suspended') share.context.resume().catch(() => {});
+                if (share.context.state !== 'running') share.context.resume().catch(() => {});
                 for (const c of isArray(reply.chunks) ? reply.chunks : []) {
                   try {
                     const bytes = fromBase64.call(Uint8Array, c.d);
@@ -1232,9 +1238,13 @@ import vane
               // now, so nothing waits on native to say so.
               if (!activated) return apply(original, self, [options]);
               // Made now, inside the click: an AudioContext made after the picker answers would
-              // be a context with no user activation, which may never start.
+              // be a context with no user activation, which may never start. Told to start, too: made
+              // in a click, WebKit now and then leaves one suspended (measured), and by the time
+              // the picker answers only another click could start it.
               let context = null;
-              if (activated && options && options.audio) { try { context = new AudioContext({ sampleRate: 48000 }); } catch (e) {} }
+              if (activated && options && options.audio) {
+                try { context = new AudioContext({ sampleRate: 48000 }); context.resume().catch(() => {}); } catch (e) {}
+              }
               const r = ++requests;
               pending[r] = bare(options, 0) || create(null);
               let reply = null;

@@ -11,8 +11,8 @@ import WebKit
         let panel: CallPopoutWindow
         init(web: WKWebView, panel: CallPopoutWindow) {
             self.web = web; self.panel = panel
-            source = web.superview as? WebHost
-            sourceWindow = web.window
+            source = web.superview as? WebHost ?? ShareStage.origin(of: web)
+            sourceWindow = source?.window ?? web.window
         }
     }
     private static var sessions: [UUID: Session] = [:]
@@ -86,6 +86,7 @@ import WebKit
         // Moving a view does not clear WebHost's strong cache. Release the old host's
         // ownership after mounting, so closing this detached tab releases its page.
         session.source?.remove(web)
+        ShareStage.reconcile()
         tab.callPoppedOut = true
         panel.show()
     }
@@ -106,7 +107,7 @@ import WebKit
                 source.restoreCallPage(session.web)
             } else if let root = session.sourceWindow?.contentView {
                 root.addSubview(session.web, positioned: .below, relativeTo: nil)
-                // Hidden, or concealed if it is being shared and must keep drawing.
+                // Hidden, or on its stage if it is being shared and must keep drawing.
                 WebHost.conceal(session.web)
             } else { session.web.removeFromSuperview() }
         } else { session.web.removeFromSuperview() }
@@ -189,7 +190,6 @@ import WebKit
 
     func mount(_ web: WKWebView) {
         contentView?.layoutSubtreeIfNeeded()
-        // A shared page left behind another in its card is concealed, not hidden: show it.
         WebHost.reveal(web)
         web.frame = page.bounds
         web.autoresizingMask = [.width, .height]

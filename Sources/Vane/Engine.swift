@@ -40,37 +40,6 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     /// page. When nobody holds it, a page that focuses its own field still may take it.
     private var keyboardWatch: NSKeyValueObservation?
 
-    /// Out of sight but still drawing, because the tab is being shared (`WebHost.conceal`).
-    /// It is at zero alpha rather than hidden, so everything `isHidden` gave for free is
-    /// refused here by hand: the pointer, the keyboard and VoiceOver. Hover too: its tracking
-    /// areas would still hand it mouse moves and set the cursor, so WebKit is told to ignore
-    /// every event (`_setIgnoresAllEvents:`, respondsToSelector-guarded SPI, which also
-    /// takes its tracking area away).
-    var concealed = false {
-        didSet {
-            if concealed != oldValue {
-                VaneSetBooleanPreference(self, NSSelectorFromString("_setIgnoresAllEvents:"), concealed)
-                // Tooltips and drag destinations do not go through `hitTest`: legacy tooltip
-                // rects outlive `_setIgnoresAllEvents:`, and a drag would find the page by its
-                // registered types. Both are taken away while concealed, and given back after.
-                if concealed {
-                    removeAllToolTips()
-                    draggedTypesWhileShown = registeredDraggedTypes
-                    unregisterDraggedTypes()
-                } else if !draggedTypesWhileShown.isEmpty {
-                    registerForDraggedTypes(draggedTypesWhileShown)
-                    draggedTypesWhileShown = []
-                }
-            }
-        }
-    }
-    private var draggedTypesWhileShown: [NSPasteboard.PasteboardType] = []
-    package override func hitTest(_ point: NSPoint) -> NSView? { concealed ? nil : super.hitTest(point) }
-    package override var acceptsFirstResponder: Bool { !concealed && super.acceptsFirstResponder }
-    package override var canBecomeKeyView: Bool { !concealed && super.canBecomeKeyView }
-    package override func isAccessibilityElement() -> Bool { !concealed && super.isAccessibilityElement() }
-    package override func accessibilityChildren() -> [Any]? { concealed ? [] : super.accessibilityChildren() }
-
     package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         keyboardWatch = window?.observe(\.firstResponder, options: [.initial]) { [weak self] _, _ in

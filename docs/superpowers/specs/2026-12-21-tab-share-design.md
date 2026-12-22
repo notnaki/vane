@@ -19,8 +19,9 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
   `getDisplayMedia` (macOS system picker).
 - Tab capture: real `MediaStreamTrack`s. The video keeps running while the shared tab is
   in the background. Audio, when chosen, is only the shared page's sound.
-- Sharing UI like Chrome: a bar at the top of the page on the shared tab ("Sharing this
-  tab to meet.google.com · Stop sharing"), "Share this tab instead" on other tabs when the
+- Sharing UI like Chrome: a strip above the page that pushes it down, as Chrome's infobar
+  does ("Sharing this tab to meet.google.com · Stop sharing · Hide"), a yellow line around
+  the shared tab's card, "Share this tab instead" on other tabs when the
   site asked for `surfaceSwitching: "include"` (swaps the source with no new track, as
   Chrome does), and an indicator on the shared tab's sidebar row.
 - Track behaves like Chrome's: `getSettings().displaySurface === "browser"`, `ended`
@@ -40,7 +41,9 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
 
 ## Non-goals / anti-goals
 
-- No Screen Recording (TCC) permission for tab sharing. Chrome needs none.
+- No Screen Recording (TCC) permission for tab sharing. Chrome needs none. (macOS shows its
+  own sharing indicator while the window server is the source; accepted by the owner.)
+- Nothing but the page in the picture: no bar, line, corner, menu or other tab, ever.
 - Never break playback for the user to capture it (see the audio rules).
 - Never hand a page a user gesture or activation it did not get from the user.
 - No WebKit fork.
@@ -63,31 +66,53 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
    that document and the asking frame still holds it (`_frames:`, `_documentIdentifier`).
    The tab list and the preview stay live while it is up, and the bubble steps aside
    while its tab is out of sight (another tab, another Space), coming back with it.
-2. **Video.** `WKWebView.takeSnapshot` gives fresh frames at the page's rate while WebKit
-   treats the view as visible: about 2.3 ms on a simple page, 5–100 ms on heavy ones, so
-   frames are spaced to keep snapshots to a quarter of the time (a running average of
-   what each took), and a heavy page gets fewer frames rather than being held up.
-   VideoToolbox encodes realtime H.264 at the shared tab's own size, within the site's
-   limits (1080p unless it asks for more, up to 4K), as Chrome's display capture follows
-   the tab: the first drawable frame sets the size, a resize (or a tab shared instead) is
-   followed once it has held for 300 ms — a new encoder, made on the encoder's queue —
-   and is letterboxed into the old size only until then; the track's settings report the
-   size of the frames arriving. `applyConstraints` sends width, height and frame rate to
-   native, which applies them; `getConstraints` returns what was given. The pointer is
-   drawn into the picture where it is over the shared page on screen, while it moves and
-   for two seconds after (Chrome's `MouseCursorOverlayController`; settings say
-   `cursor: 'motion'`). Drawing, an unchanged-frame check (a frame a second when nothing
-   changes), encoding and base64 run on the encoder's queue; a frame the encoder drops
-   under load is just not sent (no key frame, not a failure); timestamps come from the
-   clock. Battery Saver caps the rate at 15 fps.
+2. **Video.** ScreenCaptureKit captures the Vane window the page is in, cropped to the
+   page (`TabShareCapture`; `SCShareableContent.currentProcess` needs no permission). The
+   window server has composited the page already, so a heavy page costs it nothing, and
+   3D and `backdrop-filter` are as on screen. 60 fps unless the site asks for less;
+   Battery Saver caps it at 15.
+   - *Only the page.* `SharedPageView` gives the page's rectangle, or nil while the page
+     moves, fades, is clipped by its card, or has anything drawn over it in the window's
+     layer tree (command bar, find bar, password list). A captured frame is sent only if
+     that rectangle held from a tenth of a second before the window server showed it
+     until now; frames of an earlier window or crop are dropped. The strip and the yellow
+     line are beside the page by layout. The card's rounded corners are inside it, so the
+     encoder fills them from the page's nearest pixels (`square`).
+   - *Snapshots fill in.* When no frame qualifies for a tenth of a second (an overlay, a
+     capture that failed to start or stopped), `takeSnapshot` takes over, spaced to a
+     quarter of the time, and the capture is tried again after 0.2 s, up to every 5 s. A
+     still page gets one snapshot, not one a frame. `SCStreamError.userStopped` (Stop in
+     macOS's own indicator) ends the share instead.
+   - *No drawing.* The NV12 buffers go straight to VideoToolbox (realtime H.264, 709) with
+     the window server's own timestamps. A page that does not change sends nothing but a
+     repeat a second, or at once when the asking page needs a key frame.
+   - *Pump.* The window server composites a window beyond the displays only when something
+     on a display changes, so while a tab is shared `SharePump` recolours a one-point,
+     1% opaque, click-through window at the capture's rate.
+   - *Size.* The shared tab's own, within the site's limits (1080p unless it asks for
+     more, up to 4K), as Chrome's display capture follows the tab: the first drawable
+     frame sets it, and a resize (or a tab shared instead) is followed once it has held
+     for 300 ms, letterboxed into the old size until then. The track's settings report
+     the size of the frames arriving. `applyConstraints` sends width, height and frame
+     rate to native, which applies them; `getConstraints` returns what was given.
+   - *Pointer.* Composited by ScreenCaptureKit (drawn in for a snapshot) while it is over
+     the shared page on screen and moving, and for two seconds after (Chrome's
+     `MouseCursorOverlayController`; settings say `cursor: 'motion'`).
+   - A frame the encoder drops under load is just not sent. A frame waits, or gives way to
+     the next, while three are encoding or eight are queued for the page.
+
+   Measured on an M1 Max (load 7–17) with a 1440×800 page of 900 animated gradient and
+   shadow elements, `backdrop-filter` and 3D: 56–58 fps captured and 55–57 shown by the
+   asking page, on screen and behind another tab alike; the app at 16–24% of one core,
+   the shared page 7–8%, the GPU 20–27%.
 3. **Delivery: pull, never push.** Every frame, every audio chunk and every state change
    is the reply to a message the page sent: the asking page pulls video and audio
    (`pull`, answered at once or held up to a second), each tapping frame waits to be told
    to tap (`wait`). `evaluateJavaScript` runs as a user gesture, so pushing through it
    would hand the page — and every frame of the shared one — a live activation ~30
    times a second. The page pulls the next video batch only once its decoder and the
-   `VideoTrackGenerator` writer have caught up (real backpressure); native skips a
-   snapshot while two chunks are queued or encoding. A page that stops pulling is asked
+   `VideoTrackGenerator` writer have caught up with the one before last (real backpressure,
+   without a round trip's pause between batches). A page that stops pulling is asked
    after, not timed out: after 10 s without a pull (a suspending clock, so sleep does not
    count) native asks WebKit whether the asking frame's document is still there, every
    5 s, and ends the share only once it is gone (or, where WebKit cannot say, after two
@@ -96,8 +121,7 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
    in a row, rather than rebuilding forever. A share holds a user-initiated process
    activity that also keeps the display awake (Chrome's `kPreventDisplaySleep`), so App
    Nap does not coalesce its timer while Vane is covered. The chunks go to a dedicated Worker (WebCodecs `VideoDecoder`, then
-   `VideoTrackGenerator`), which transfers the track to the page. Measured: 30 fps,
-   1080p, about 5% host CPU. Fallback when the generator or a blob worker is refused:
+   `VideoTrackGenerator`), which transfers the track to the page. Fallback when the generator or a blob worker is refused:
    `canvas.captureStream(0)`, a frame requested as each is drawn (WebKit slows a hidden
    page's rendering, and the asking page is usually hidden behind the shared tab).
    `stream.clone()` is made of the share's own track clones.
@@ -106,21 +130,18 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
    reaches a non-configurable entry point named by the web view's own key (never the
    page's word), runs only builtins captured at document start on prototype-less copies
    of the options, so no page code runs inside that gesture.
-5. **Background shared tab.** An `isHidden` web view stops painting, so a shared tab is
-   never hidden. It sits behind the visible page at zero alpha, or in its own offscreen
-   host when it is in no card (`OffscreenPages`). It counts as
-   `MediaState.keepsRunning`, the same way a call does. While shared, WebKit's window
-   occlusion detection is off for it (`_setWindowOcclusionDetectionEnabled:`), so a
-   covered window or another Space keeps drawing, and a concealed page ignores every
-   event (`_setIgnoresAllEvents:`, which drops its tracking area: no hover, no cursor),
-   refuses the keyboard, and is left out of VoiceOver at the `WebHost`. A profile parked
-   behind another in the same window stays hidden — its rows, tooltips and key loop with
-   it — and only its shared page is lent to the window's `SharePark`, concealed, and
-   given back to its host when the profile returns, the share ends or the window closes
-   (a visible host that shows the page takes it back at once), the way
-   `CallPopout` lends a page; `WebHost.show` never takes a lent page. The call window
-   shows a concealed page it pops out, and puts it back concealed. All SPI is
-   respondsToSelector-guarded.
+5. **Background shared tab.** An `isHidden` web view stops painting, so a shared page whose
+   card is not showing it (another tab, Space or profile, a minimised window, ⌘H) moves
+   to `ShareStage`: a borderless window of its own, at the page's size, beyond the
+   displays, never key, click-through, out of the Window menu, Mission Control and
+   VoiceOver, and unaffected by ⌘H. Its host takes the page back when it shows it again,
+   and `reconcile` puts right anything that slipped (also once a second). A page whose
+   host is gone waits two seconds on the stage for `OffscreenPages`. The call window
+   borrows a staged page and returns it the same way. It counts as
+   `MediaState.keepsRunning`, as a call does. While shared, WebKit's window occlusion
+   detection is off for it (`_setWindowOcclusionDetectionEnabled:`, followed by an
+   occlusion notification: WebKit does not look again by itself, so a window covered
+   before the share would stay stopped). All SPI is respondsToSelector-guarded.
 6. **Audio.** A page-world hook, installed at document start in every frame, mirrors
    each connection to a real `AudioContext`'s destination onto a silent bus, plus an
    AudioWorklet tap while sharing (ScriptProcessor without one: see below).
@@ -166,8 +187,10 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
    let go of (a page restored from the back/forward cache, the oldest past 64) says
    hello again, backing off up to a minute. The receiving page mixes them in a playback
    worklet feeding `MediaStreamAudioDestinationNode` — at most 16 rings, each half a
-   second of its sender's rate — on a context made inside the page's click; one that
-   starts late (a busy Mac) or needs another click is asked again on every audio pull.
+   second of its sender's rate — on a context made and resumed inside the page's click (WebKit now and then
+   leaves one suspended without the `resume()`: the silent shares seen before were the
+   test page's own listening context in that state, 18 of 60 runs, and 0 of 60 since);
+   one that starts late (a busy Mac) or needs another click is asked again on every audio pull.
 7. **Fingerprinting.** Replaced builtins keep their names and lengths and read as native
    code through `Function.prototype.toString`; tracks are dressed on the prototype, not
    with own properties; the tap leaves no globals. The request script's one global is
@@ -182,15 +205,22 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
   Resource Timing, its service worker and CSP reports while the tab is shared; a VBR MP3
   without a table of contents seeks approximately; a far seek in a WebM without Cues,
   or in an Ogg file, reads forward from the last place it knows.
-- WebKit can freeze a looping element at its restart while its tab is snapshotted and
-  the element's time is read every few milliseconds (seen with a page's own polling and
-  no tab audio at all, so it is the snapshot, not Vane's decoding). Not seen on
-  non-looping media.
-- 3D-transformed content is drawn flattened and `backdrop-filter` is missing from the
-  picture (`takeSnapshot` limits).
+- WebKit can freeze a looping element at its restart while its time is read every few
+  milliseconds. Not Vane's doing: a plain `WKWebView` that nothing shares does the same.
+- While something of Vane's lies over the shared page (command bar, find bar when it is
+  over the page, password list, tab switcher, sidebar peeking in, link preview) the
+  picture comes from snapshots: still only the page, but slower on a heavy one, with
+  3D flattened and `backdrop-filter` missing. The same while the page slides or resizes,
+  and whenever the window server refuses a capture.
+- A shared page on its stage keeps the size it had until its card shows it again, as in
+  Chrome. Coming back from the Dock, its card is empty until the animation ends.
+- The call window's rounded corners show in the picture of a page popped out into it.
+- The encoder takes about half a second to reach full rate after a start or a new size.
+- macOS shows its screen sharing indicator while a tab is shared.
 - The pointer is drawn only where the shared page is the topmost window under it.
-- With the asking page hidden (the shared tab brought forward) it receives somewhat
-  fewer frames on a loaded Mac (measured 23–26 fps hidden, 28 visible).
+- With the asking page hidden (the shared tab brought forward) what it sends over WebRTC
+  drops on a loaded Mac (measured 38–57 fps of 57 captured), and WebKit slows its own
+  `<video>` to 25–33.
 - `applyConstraints` applies to the share, so every clone of its video track follows the
   latest call (Chrome adapts each track separately).
 - A frame with an audio graph can tell, from its `wait` replies, that its tab is being
@@ -198,9 +228,6 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
   violation report per share from the tap's first attempt.
 - A track transferred to a worker loses the `browser` settings dressing there.
 - `<iframe allow="display-capture 'none'">` on a same-origin frame is not seen.
-- A tab whose whole window is minimised, or Vane hidden with ⌘H, stops painting (its
-  window is out of the window server's list). Frames then repeat until it is back;
-  Chrome keeps capturing.
 - MediaSource audio is Vane's own decode of what the page appended, so it can differ
   from what plays: sequence-mode buffers are placed approximately, muxed audio+video
   `SourceBuffer`s and MediaSource in workers are not heard, AAC priming shifts it about
@@ -219,6 +246,6 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
 ## Placement
 
 Feature code goes in `VaneMedia` (cold path): `TabShare.swift`, `TabShareScripts.swift`,
-`TabSharePicker.swift`. `vane` gets the hook (`TabShareHooks.swift`), the session model
-and bar (`TabShares.swift`), the never-hidden host rule, the `keepsRunning` term, the
-parked profile's `SharePark` and the sidebar indicator.
+`TabShareCapture.swift` (capture, overlay guard, pump), `TabSharePicker.swift`. `vane` gets the hook (`TabShareHooks.swift`), the session
+model, bar, yellow line and `ShareStage` (`TabShares.swift`), the `keepsRunning` term and the
+sidebar indicator.

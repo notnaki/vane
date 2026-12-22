@@ -1561,14 +1561,10 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
         var views: [NSView] { [content, palette] }
     }
     private var hosts: [ObjectIdentifier: ProfileHosts] = [:]
-    /// Shared pages of parked profiles, still drawing: see `refreshParked`.
-    private let sharePark = SharePark()
     private let paletteLayer = BrowserPaletteLayer()
     private var current: ObjectIdentifier?
     private var subscription: AnyCancellable?
     nonisolated(unsafe) private var styleObserver: (any NSObjectProtocol)?
-    /// The window's close, once it has parked a shared page: see `refreshParked`.
-    nonisolated(unsafe) private var closing: (any NSObjectProtocol)?
     private(set) var spaceSlide: ProfileSpaceSlide?
     private var queuedSpaceSelection: (slide: ProfileSpaceSlide, target: Space)?
     private var queueRevision = UUID()
@@ -1651,7 +1647,6 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
 
     deinit {
         styleObserver.map(NotificationCenter.default.removeObserver)
-        closing.map(NotificationCenter.default.removeObserver)
     }
 
     /// SwiftUI follows Mac style on its own and the native footer reconfigures from SwiftUI;
@@ -1724,47 +1719,9 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
         departing?.views.forEach { $0.isHidden = true }
         host.views.forEach { $0.isHidden = false }
         current = id
-        refreshParked()
-    }
-
-    /// A parked profile is hidden, and a hidden page stops drawing, so a tab shared from it
-    /// would freeze on the far end. The profile stays hidden — its rows, tooltips, key loop
-    /// and VoiceOver tree with it — and only the shared page is lent to `sharePark`, until
-    /// the share ends or the profile comes back.
-    func refreshParked() {
-        let shared = TabShares.shared.sessions.compactMap(\.source)
-        guard !shared.isEmpty || !sharePark.pages.isEmpty else { return }
-        var wanted: [WKWebView] = []
-        for tab in shared {
-            // Only a page in this window: one another window shows (the same tab in two
-            // windows, SharedTabs) is that window's.
-            guard let page = tab.existingWeb, page.window === window || page.superview === sharePark else { continue }
-            // Parked only if a profile of this window has it and the profile on show does not.
-            let here = TabStore.all.filter { store in
-                hosts[ObjectIdentifier(store)] != nil
-                    && (store.tabs.contains { $0 === tab } || store.stashes.values.contains { $0.tabs.contains { $0 === tab } })
-            }
-            guard !here.isEmpty, !here.contains(where: { ObjectIdentifier($0) == current }) else { continue }
-            wanted.append(page)
-        }
-        sharePark.reconcile { page in wanted.contains { $0 === page } }
-        if !wanted.isEmpty, sharePark.superview !== self {
-            sharePark.frame = bounds
-            sharePark.autoresizingMask = [.width, .height]
-            addSubview(sharePark, positioned: .below, relativeTo: nil)
-        }
-        if !wanted.isEmpty, closing == nil, let window {
-            // A closing window lets its parked pages go, for the window that still has the tab.
-            closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
-                                                             queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sharePark.releaseAll() }
-            }
-        }
-        wanted.forEach(sharePark.park)
-    }
-
-    static func refreshParkedShares() {
-        for window in NSApp.windows { (window.contentView as? BrowserWindowHost)?.refreshParked() }
+        // A hidden page stops drawing: a parked profile's shared one goes to its stage, and
+        // comes back with the profile.
+        ShareStage.reconcile()
     }
 }
 

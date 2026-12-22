@@ -9,20 +9,21 @@ import vane
 /// picker with Tab, Window and Entire Screen; a tab's picture that keeps coming while you
 /// use other tabs; and, when asked for, only that page's sound.
 ///
-/// The picture is `WKWebView.takeSnapshot` — measured on macOS 27 at about 2.3 ms for a
-/// 1440-point page, with fresh frames at the page's own rate — encoded to H.264 on the
-/// hardware encoder and handed to the asking page as base64, where WebCodecs decodes it
-/// into a `VideoTrackGenerator` track (`TabShareScripts`). No Screen Recording permission is
-/// involved, as there is none in Chrome. The sound is the shared page's own audio graph,
-/// copied off by the tap half of `TabShareScripts`, relayed through here.
+/// The picture is the window server's own, of the window the page is in, cropped to the page
+/// (`TabShareCapture`), at 60 frames a second unless the site asks for fewer. Where that
+/// would show anything but the page, or cannot run, it is `WKWebView.takeSnapshot` instead.
+/// Either is encoded to H.264 on the hardware encoder and handed to the asking page as
+/// base64, where WebCodecs decodes it into a `VideoTrackGenerator` track (`TabShareScripts`).
+/// No Screen Recording permission is involved, as there is none in Chrome. The sound is the
+/// shared page's own audio graph, copied off by the tap half of `TabShareScripts`, relayed
+/// through here.
 ///
 /// Everything reaches a page as the reply to a message it sent: the asking page pulls video
 /// and sound (`pull`), each tapping frame waits to be told to tap (`wait`). Nothing is ever
 /// evaluated in a page to feed it, so no page is handed a user gesture by a share.
 ///
-/// A shared tab out of sight must keep drawing, which a hidden web view does not: the page
-/// card conceals it instead (`WebHost.conceal`), and `TabShares.busy` keeps it out of
-/// suspension and in the window.
+/// A shared tab out of sight must keep drawing, which a hidden web view does not: it goes to
+/// a stage of its own instead (`ShareStage`), and `TabShares.busy` keeps it out of suspension.
 @MainActor enum TabShareService {
     // MARK: - Wiring
 
@@ -553,7 +554,7 @@ import vane
         if tab.suspended { tab.resume() }
         guard tab.existingWeb != nil else { return }
         TabShares.shared.retarget(session, to: tab)
-        capture.forceKeyFrame = true
+        capture.retargeted()
         old.map(updateArming)
         updateArming(tab)
     }
@@ -765,9 +766,9 @@ import vane
         /// The asking page's web view, and the frame in it that asked.
         let web: WKWebView
         let frame: WKFrameInfo
-        /// The frame rate and the most the site takes (its constraints; 1080p unless it asks
-        /// for more, up to 4K), until it applies others.
-        private(set) var fps = 30
+        /// The frame rate and the most the site takes (its constraints; 60 frames of 1080p
+        /// unless it asks for fewer, or for more up to 4K), until it applies others.
+        private(set) var fps = 60
         private var limits = (width: 1920, height: 1080)
         /// The size frames are encoded at: the shared page's own, within the limits — Chrome's
         /// display capture follows the tab. The first drawable frame sets it; a page that
@@ -776,8 +777,24 @@ import vane
         private(set) var size = (width: 1280, height: 720)
         private var resizing: (size: (width: Int, height: Int), since: ContinuousClock.Instant)?
         private var drawn = false
-        /// What a snapshot takes, averaged: frames are spaced so snapshots fill at most a
-        /// quarter of the time, and a heavy page is never held up by its share.
+        private lazy var capturer = TabShareCapture(onFrame: { [weak self] in self?.captured($0) },
+                                                    onEnd: { [weak self] in self?.captureEnded(byUser: $0) })
+        /// When to try the window server again after it refused or stopped, in host seconds,
+        /// and how often it has in a row.
+        private var retryAt = 0.0, refusals = 0
+        /// Where the page was at each look in the last half second: nil while a capture of its
+        /// window would have shown anything else (`SharedPageView`).
+        private var looks: [(at: Double, rect: CGRect?)] = []
+        /// The last captured frame, kept to send again; `unsent` until it has gone once.
+        private var latest: TabShareCapture.Frame?
+        private var unsent = false
+        private var corners = CACornerMask()
+        /// Since when no captured frame has been the page as it is now. Snapshots fill in.
+        private var starved: Double?
+        private var sentAt = 0.0, housekeeping = 0.0
+        private var lastStamp: Int64 = -1
+        /// What a snapshot takes, averaged: they are spaced to fill at most a quarter of the
+        /// time, so a heavy page is not held up by its share.
         private var snapCost = 0.0
         /// The pointer as last seen, and when it last moved (Chrome draws it while it moves).
         private var pointer: (at: NSPoint, moved: ContinuousClock.Instant)?
@@ -793,8 +810,9 @@ import vane
         /// limit the share ends, as Chrome's does when its capturer fails, rather than
         /// rebuilding forever in silence.
         private var failures = 0, rebuilds = 0
-        private let clock = ContinuousClock.now
-        private var lastFrame: ContinuousClock.Instant?
+        /// Host seconds, the window server's clock, at the start.
+        private let clock = CACurrentMediaTime()
+        private var lastSnap = 0.0
         /// The asking page's last pull of either kind. A suspending clock: a Mac asleep is
         /// not a page that stopped pulling.
         private var lastPull = SuspendingClock.now
@@ -819,13 +837,13 @@ import vane
                 guard let c = video?[name] as? [String: Any] else { return nil }
                 return [c["max"], c["exact"], c["ideal"]].compactMap { $0 as? Double }.min()
             }
-            let rate = Int(min(60, max(1, number("frameRate") ?? 30)))
+            let rate = Int(min(60, max(1, number("frameRate") ?? 60)))
             limits = (Int(min(3840, max(16, number("width") ?? 1920))), Int(min(2160, max(16, number("height") ?? 1080))))
             let page = session.source?.existingWeb
             let width = page.map { $0.bounds.width * ($0.window?.backingScaleFactor ?? 2) } ?? 0
             let height = page.map { $0.bounds.height * ($0.window?.backingScaleFactor ?? 2) } ?? 0
             let want = fitted(width >= 4 && height >= 4 ? (width, height) : (1280, 720))
-            if want != size { size = want; resizing = nil; encoder?.invalidate(); encoder = nil }
+            if want != size { size = want; resizing = nil }
             if rate != fps {
                 fps = rate
                 if timer != nil { timer?.invalidate(); startTimer() }
@@ -873,6 +891,7 @@ import vane
                 guard !Task.isCancelled, let self, self.started else { return }
                 self.decideFocus(true)
             }
+            starved = CACurrentMediaTime()
             startTimer()
             tick()
             return true
@@ -882,6 +901,9 @@ import vane
             readyTimeout?.cancel()
             focusWindow?.cancel()
             timer?.invalidate(); timer = nil
+            capturer.stop()
+            SharePump.run(nil, for: self)
+            latest = nil
             started = false
             audioLive = false
             activity.map(ProcessInfo.processInfo.endActivity)
@@ -938,6 +960,9 @@ import vane
         }
 
         private func deliver(_ chunk: [String: Any]) {
+            #if DEBUG
+            delivered += 1
+            #endif
             if let videoPull { self.videoPull = nil; videoPull.reply(["chunks": [chunk]]); return }
             video.append(chunk)
         }
@@ -956,29 +981,117 @@ import vane
 
         // MARK: Frames
 
-        /// One frame: a snapshot, unless the asking page is still busy with the last ones —
-        /// then this tick is skipped rather than encoded and dropped, which would break the
-        /// chain of frames the decoder needs.
+        /// The asking page is an eighth of a second behind (it takes all there is at each pull),
+        /// or the encoder three frames: a new one waits, or gives way to the next, rather than
+        /// being encoded and dropped, which would break the chain of frames the decoder needs.
+        private var full: Bool { encoding >= 3 || video.count >= 8 }
+        /// Battery Saver: 15 frames a second at most.
+        private var rate: Int { BatterySaver.shared.isActive ? min(fps, 15) : fps }
+
+        /// Once a frame: keep the capture on the page, wherever it is now, and see that the
+        /// asking page has its picture.
         private func tick() {
             guard started else { return }
             watch()
-            guard !snapping, encoding + video.count < 2 else { return }
-            // Battery Saver: 15 frames a second at most.
-            let rate = BatterySaver.shared.isActive ? min(fps, 15) : fps
-            let now = ContinuousClock.now
-            if let lastFrame, now - lastFrame < .seconds(max(0.9 / Double(rate), snapCost * 4)) { return }
+            let now = CACurrentMediaTime()
+            if now - housekeeping >= 1 {
+                housekeeping = now
+                ShareStage.reconcile(patient: true)
+            }
             guard let page = session.source?.existingWeb, let window = page.window,
-                  page.bounds.width >= 2, page.bounds.height >= 2 else { return }
+                  page.bounds.width >= 2, page.bounds.height >= 2 else { starved = starved ?? now; return }
             let scale = window.backingScaleFactor
             let want = fitted((page.bounds.width * scale, page.bounds.height * scale))
             if want == size { resizing = nil }
-            else if !drawn || (resizing.map { $0.size == want && now - $0.since >= .milliseconds(300) } ?? false) {
+            else if !drawn || (resizing.map { $0.size == want && ContinuousClock.now - $0.since >= .milliseconds(300) } ?? false) {
                 size = want; resizing = nil
-                encoder?.invalidate(); encoder = nil
-            } else if resizing.map({ $0.size != want }) ?? true { resizing = (want, now) }
-            lastFrame = now
-            snapping = true
+            } else if resizing.map({ $0.size != want }) ?? true { resizing = (want, .now) }
             drawn = true
+            SharePump.run(rate, for: self)
+            #if DEBUG
+            if Self.snapshotsOnlyForTesting { retryAt = now + 1; if capturer.stream != nil { capturer.stop() } }
+            #endif
+            if let rect = look(at: page, now), now >= retryAt {
+                capturer.show(.init(window: CGWindowID(window.windowNumber), rect: rect, width: size.width, height: size.height,
+                                    fps: rate, cursor: pointing(at: page)))
+            } else { starved = starved ?? now }
+            // A page that is not changing is sent again once a second, and whenever the asking
+            // page needs a whole picture.
+            if latest != nil, unsent || forceKeyFrame || now - sentAt >= 1 { flush(now) }
+            if starved.map({ now - $0 > 0.1 }) ?? (latest == nil && (forceKeyFrame || now - sentAt >= 1)), now - lastSnap >= max(0.9 / Double(rate), snapCost * 4) { snapshot(page, scale, now) }
+        }
+
+        private func look(at page: WKWebView, _ now: Double) -> CGRect? {
+            let rect = SharedPageView.rect(of: page)
+            looks.removeAll { $0.at < now - 0.5 }
+            looks.append((now, rect))
+            return rect
+        }
+
+        /// A frame of the window: sent only if the page was all it can have shown, by where
+        /// the page has been since just before the window server drew it.
+        private func captured(_ frame: TabShareCapture.Frame) {
+            let now = CACurrentMediaTime()
+            guard started, let page = session.source?.existingWeb, let window = page.window else { return }
+            _ = look(at: page, now)
+            let clean = CGWindowID(window.windowNumber) == frame.target.window && looks.allSatisfy { look in
+                look.at < frame.shown - 0.1 || look.rect.map {
+                    $0.insetBy(dx: -0.5, dy: -0.5).contains(frame.target.rect)
+                } == true
+            }
+            guard clean else {
+                #if DEBUG
+                refused += 1
+                #endif
+                starved = starved ?? now
+                return
+            }
+            #if DEBUG
+            accepted += 1
+            #endif
+            latest = frame; unsent = true
+            corners = (page.superview as? WebHost)?.corners ?? []
+            starved = nil; refusals = 0
+            flush(now)
+        }
+
+        private func flush(_ now: Double) {
+            guard let latest else { return }
+            guard !full else {
+                #if DEBUG
+                held += 1
+                #endif
+                return
+            }
+            encode(.captured(latest.buffer, corners, latest.target.rect.size), at: unsent ? latest.shown : now)
+            unsent = false
+            sentAt = now
+        }
+
+        /// The capture stopped. macOS's own "Stop Sharing" stops the share, as Chrome's does;
+        /// anything else is tried again, and snapshots carry on meanwhile.
+        private func captureEnded(byUser: Bool) {
+            if byUser { TabShareService.end(self); return }
+            let now = CACurrentMediaTime()
+            starved = starved ?? now
+            refusals += 1
+            retryAt = now + min(5, 0.1 * pow(2, Double(refusals)))
+        }
+
+        /// "Share this tab instead": nothing of the last tab is sent again.
+        func retargeted() {
+            latest = nil; unsent = false; looks = []
+            starved = CACurrentMediaTime()
+            forceKeyFrame = true
+        }
+
+        private func snapshot(_ page: WKWebView, _ scale: Double, _ now: Double) {
+            guard !snapping, !full else { return }
+            lastSnap = now
+            snapping = true
+            // With the capture in place and nothing in its way, whatever changes from here on
+            // comes from it: a still page needs this one picture, not one a frame.
+            let settled = capturer.applied != nil && now >= retryAt && looks.allSatisfy { $0.at < now - 0.1 || $0.rect == capturer.applied?.target.rect }
             let fit = min(Double(size.width) / (page.bounds.width * scale), Double(size.height) / (page.bounds.height * scale))
             let config = WKSnapshotConfiguration()
             config.snapshotWidth = NSNumber(value: Double(page.bounds.width) * min(1, fit))
@@ -986,11 +1099,18 @@ import vane
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.snapping = false
-                    let cost = Double((ContinuousClock.now - now) / .microseconds(1)) / 1e6
+                    let cost = CACurrentMediaTime() - now
                     self.snapCost = self.snapCost == 0 ? cost : self.snapCost * 0.8 + cost * 0.2
-                    guard self.started, let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
-                    self.encode(cg, cursor: self.cursor(over: page, in: CGSize(width: cg.width, height: cg.height)),
-                                at: Int64((ContinuousClock.now - self.clock) / .microseconds(1)))
+                    // A captured frame has come since: this one is older.
+                    guard self.started, self.latest == nil || self.starved != nil, page === self.session.source?.existingWeb,
+                          let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+                    self.latest = nil
+                    if settled { self.starved = nil }
+                    self.sentAt = CACurrentMediaTime()
+                    #if DEBUG
+                    self.snapshots += 1
+                    #endif
+                    self.encode(.drawn(cg, self.cursor(over: page, in: CGSize(width: cg.width, height: cg.height))), at: CACurrentMediaTime())
                 }
             }
         }
@@ -998,12 +1118,13 @@ import vane
         #if DEBUG
         /// Tests: where the pointer is, in screen coordinates, in place of the real one.
         static var pointerForTesting: NSPoint?
+        /// Tests: as if the window server refused every capture.
+        static var snapshotsOnlyForTesting = false
         #endif
 
-        /// The system cursor where the pointer is over the shared page on screen, in the
-        /// snapshot's pixels (origin top left), while it moves and for two seconds after —
-        /// Chrome's tab capture draws it the same way (MouseCursorOverlayController).
-        private func cursor(over page: WKWebView, in pixels: CGSize) -> Encoder.Cursor? {
+        /// Whether the pointer is over the shared page on screen, and moving or still for less
+        /// than two seconds — when Chrome's tab capture draws it (MouseCursorOverlayController).
+        private func pointing(at page: WKWebView) -> Bool {
             #if DEBUG
             // A test's window is never on top of the user's own: whether it is, is not asked.
             let location = Self.pointerForTesting ?? NSEvent.mouseLocation, onTop = Self.pointerForTesting != nil
@@ -1012,12 +1133,17 @@ import vane
             #endif
             let now = ContinuousClock.now
             if pointer?.at != location { pointer = (location, now) }
-            guard let pointer, now - pointer.moved < .seconds(2), let window = page.window, window.isVisible,
-                  !page.isOutOfSight, onTop || NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: 0) == window.windowNumber
-            else { return nil }
-            let point = page.convert(window.convertPoint(fromScreen: location), from: nil)
-            guard page.bounds.contains(point), let current = NSCursor.currentSystem,
+            guard let pointer, now - pointer.moved < .seconds(2), let window = page.window, window.isVisible, !page.isOutOfSight,
+                  page.bounds.contains(page.convert(window.convertPoint(fromScreen: location), from: nil)) else { return false }
+            return onTop || NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: 0) == window.windowNumber
+        }
+
+        /// The system cursor for a snapshot, in its pixels (origin top left). The window server
+        /// draws it into a captured frame itself.
+        private func cursor(over page: WKWebView, in pixels: CGSize) -> Encoder.Cursor? {
+            guard pointing(at: page), let location = pointer?.at, let window = page.window, let current = NSCursor.currentSystem,
                   let image = current.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+            let point = page.convert(window.convertPoint(fromScreen: location), from: nil)
             let scale = pixels.width / page.bounds.width
             let y = page.isFlipped ? point.y : page.bounds.height - point.y
             let size = current.image.size
@@ -1057,10 +1183,22 @@ import vane
         var pulling: Bool { videoPull != nil || audioPull != nil }
         var diagnostics: String { "audio queued \(audio.count), audio pull held \(audioPull != nil), last pull \(SuspendingClock.now - lastPull) ago, pushed \(pushed)" }
         private(set) var pushed = 0
+        /// Frames from the window server sent on and refused, and snapshots sent.
+        private(set) var accepted = 0, refused = 0, snapshots = 0, held = 0, delivered = 0
+        var target: TabShareCapture.Target? { capturer.applied?.target }
+        var picture: String { "captured \(accepted), refused \(refused), snapshots \(snapshots), held \(held) encoding \(encoding) queued \(video.count) passed on \(delivered), over the page: \(SharedPageView.covering), window server's \(capturer.delivered), trouble \(capturer.trouble), at \(String(describing: target)), last look \(String(describing: looks.last))" }
+        func failCaptureForTesting(byUser: Bool) { capturer.stop(); captureEnded(byUser: byUser) }
         private(set) var checks = 0
         #endif
 
-        private func encode(_ image: CGImage, cursor: Encoder.Cursor?, at timestamp: Int64) {
+        private func encode(_ picture: Encoder.Picture, at time: Double) {
+            let size: (width: Int, height: Int) = if case .captured(let buffer, _, _) = picture {
+                (CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer))
+            } else { self.size }
+            if let encoder, encoder.width != size.width || encoder.height != size.height { encoder.invalidate(); self.encoder = nil }
+            // Always onwards: a snapshot's time and the window server's are not one series.
+            let timestamp = max(lastStamp + 1, Int64((time - clock) * 1e6))
+            lastStamp = timestamp
             if encoder == nil {
                 generation += 1
                 // Frames the old session still owed will never be counted back.
@@ -1072,7 +1210,7 @@ import vane
             let key = forceKeyFrame, generation = self.generation
             forceKeyFrame = false
             encoding += 1
-            encoder.encode(image, cursor: cursor, timestamp: timestamp, keyFrame: key) { [weak self] result in
+            encoder.encode(picture, timestamp: timestamp, keyFrame: key) { [weak self] result in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         guard let self, self.started, generation == self.generation else { return }
@@ -1107,8 +1245,9 @@ import vane
 
     /// Realtime H.264 on the hardware encoder, at one size (a new encoder for a new size): no
     /// reordering, a key frame at least every two seconds, and the `avcC` record with every
-    /// key frame, which is what WebCodecs takes as its decoder description. Drawing,
-    /// comparing, encoding and base64 all happen on its own queue.
+    /// key frame, which is what WebCodecs takes as its decoder description. A captured frame
+    /// goes to the encoder as it is; a snapshot is drawn into a buffer first. All of it, and
+    /// base64, happens on its own queue.
     final class Encoder: @unchecked Sendable {
         enum Result: @unchecked Sendable {
             case chunk([String: Any])
@@ -1119,7 +1258,13 @@ import vane
             case failed
             case broken
         }
-        /// The pointer to draw over a frame: its image, where it goes in the snapshot's pixels
+        enum Picture: @unchecked Sendable {
+            /// A frame from the window server, with the corners the page's card rounds off, and
+            /// the page's size in points.
+            case captured(CVPixelBuffer, CACornerMask, CGSize)
+            case drawn(CGImage, Cursor?)
+        }
+        /// The pointer to draw over a snapshot: its image, where it goes in the snapshot's pixels
         /// (origin top left), and the snapshot's size.
         struct Cursor: @unchecked Sendable {
             let image: CGImage, rect: CGRect, source: CGSize
@@ -1128,7 +1273,9 @@ import vane
         /// Made on `queue`, off the main thread. Only read and written on `queue`.
         private var session: VTCompressionSession?
         private var valid = true
+        /// The last snapshot sent, and where they are drawn.
         private var previous: CVPixelBuffer?
+        private var pool: CVPixelBufferPool?
         private var lastSent: Int64 = .min
         private let queue = DispatchQueue(label: "com.vane.tabshare.encode", qos: .userInitiated)
 
@@ -1141,8 +1288,7 @@ import vane
             var made: VTCompressionSession?
             VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height),
                                        codecType: kCMVideoCodecType_H264, encoderSpecification: nil,
-                                       imageBufferAttributes: [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
-                                                               kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary,
+                                       imageBufferAttributes: nil,
                                        compressedDataAllocator: nil, outputCallback: nil, refcon: nil,
                                        compressionSessionOut: &made)
             session = made
@@ -1154,6 +1300,10 @@ import vane
             VTSessionSetProperty(made, key: kVTCompressionPropertyKey_AverageBitRate, value: bits as CFNumber)
             VTSessionSetProperty(made, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: 2 as CFNumber)
             VTSessionSetProperty(made, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
+            // The colours the window server's frames are in, for the drawn ones too.
+            VTSessionSetProperty(made, key: kVTCompressionPropertyKey_ColorPrimaries, value: kCVImageBufferColorPrimaries_ITU_R_709_2)
+            VTSessionSetProperty(made, key: kVTCompressionPropertyKey_TransferFunction, value: kCVImageBufferTransferFunction_ITU_R_709_2)
+            VTSessionSetProperty(made, key: kVTCompressionPropertyKey_YCbCrMatrix, value: kCVImageBufferYCbCrMatrix_ITU_R_709_2)
             VTCompressionSessionPrepareToEncodeFrames(made)
         }
 
@@ -1165,45 +1315,96 @@ import vane
             }
         }
 
-        /// Drawn letterboxed into the share's size, centred on black. `done` is called exactly once.
-        func encode(_ image: CGImage, cursor: Cursor?, timestamp: Int64, keyFrame: Bool, done finish: @escaping @Sendable (Result) -> Void) {
+        /// A snapshot, letterboxed into the share's size on black.
+        private func draw(_ image: CGImage, _ cursor: Cursor?) -> CVPixelBuffer? {
+            if pool == nil {
+                CVPixelBufferPoolCreate(nil, nil, [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+                                                   kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height,
+                                                   kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pool)
+            }
+            var made: CVPixelBuffer?
+            guard let pool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == kCVReturnSuccess, let buffer = made else { return nil }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+            let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height,
+                                    bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+            context?.setFillColor(CGColor(gray: 0, alpha: 1))
+            context?.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            let frame = Self.fit(CGSize(width: image.width, height: image.height), in: CGSize(width: width, height: height))
+            context?.interpolationQuality = .medium
+            context?.draw(image, in: frame)
+            if let cursor {
+                // Scaled as the page is; CoreGraphics counts from the bottom.
+                let k = frame.width / cursor.source.width
+                context?.draw(cursor.image, in: CGRect(x: frame.minX + cursor.rect.minX * k,
+                                                       y: frame.maxY - (cursor.rect.minY + cursor.rect.height) * k,
+                                                       width: cursor.rect.width * k, height: cursor.rect.height * k))
+            }
+            return buffer
+        }
+
+        private static func fit(_ size: CGSize, in room: CGSize) -> CGRect {
+            let k = min(room.width / size.width, room.height / size.height)
+            let drawn = CGSize(width: size.width * k, height: size.height * k)
+            return CGRect(x: (room.width - drawn.width) / 2, y: (room.height - drawn.height) / 2, width: drawn.width, height: drawn.height)
+        }
+
+        /// The card rounds the shared page's corners, and the line round it shows there. Each
+        /// row's cut-off end takes the colour of the page beside it, as if the page were square.
+        private static func square(_ buffer: CVPixelBuffer, _ corners: CACornerMask, page: CGSize, radius: CGFloat) {
+            guard !corners.isEmpty, CVPixelBufferGetPlaneCount(buffer) == 2,
+                  CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else { return }
+            defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+            for (plane, unit) in [(0, 1), (1, 2)] {
+                guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, plane) else { continue }
+                let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane)
+                let width = CVPixelBufferGetWidthOfPlane(buffer, plane), height = CVPixelBufferGetHeightOfPlane(buffer, plane)
+                let area = fit(page, in: CGSize(width: width, height: height))
+                let r = Double(radius * area.width / page.width)
+                let left = Int(area.minX), right = min(width, Int(area.maxX.rounded(.up))) - 1
+                let top = Int(area.minY), bottom = min(height, Int(area.maxY.rounded(.up))) - 1
+                let rows = Int(r.rounded(.up))
+                guard rows > 0, right - left > 4 * rows, bottom - top > 4 * rows else { continue }
+                for k in 0..<rows {
+                    let dy = max(0, r - Double(k)), cut = min(rows + 1, Int((r - (r * r - dy * dy).squareRoot()).rounded(.up)) + 1)
+                    for (y, isTop) in [(top + k, true), (bottom - k, false)] {
+                        let row = base + y * stride
+                        // Core Animation counts from the bottom.
+                        if corners.contains(isTop ? .layerMinXMaxYCorner : .layerMinXMinYCorner) {
+                            for x in left..<(left + cut) { memcpy(row + x * unit, row + (left + cut) * unit, unit) }
+                        }
+                        if corners.contains(isTop ? .layerMaxXMaxYCorner : .layerMaxXMinYCorner) {
+                            for x in (right - cut + 1)...right { memcpy(row + x * unit, row + (right - cut) * unit, unit) }
+                        }
+                    }
+                }
+            }
+        }
+
+        /// `done` is called exactly once.
+        func encode(_ picture: Picture, timestamp: Int64, keyFrame: Bool, done finish: @escaping @Sendable (Result) -> Void) {
             let once = Once()
             let done: @Sendable (Result) -> Void = { result in if once.claim() { finish(result) } }
             queue.async { [self] in
                 guard valid, let session else { done(.broken); return }
-                guard let pool = VTCompressionSessionGetPixelBufferPool(session) else { done(.broken); return }
-                var made: CVPixelBuffer?
-                CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
-                guard let buffer = made else { done(.failed); return }
-                CVPixelBufferLockBaseAddress(buffer, [])
-                let rowBytes = CVPixelBufferGetBytesPerRow(buffer)
-                let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height,
-                                        bitsPerComponent: 8, bytesPerRow: rowBytes,
-                                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-                context?.setFillColor(CGColor(gray: 0, alpha: 1))
-                context?.fill(CGRect(x: 0, y: 0, width: width, height: height))
-                let fit = min(Double(width) / Double(image.width), Double(height) / Double(image.height))
-                let drawn = CGSize(width: Double(image.width) * fit, height: Double(image.height) * fit)
-                context?.interpolationQuality = .medium
-                let frame = CGRect(x: (Double(width) - drawn.width) / 2, y: (Double(height) - drawn.height) / 2,
-                                   width: drawn.width, height: drawn.height)
-                context?.draw(image, in: frame)
-                if let cursor {
-                    // Scaled as the page is; CoreGraphics counts from the bottom.
-                    let k = frame.width / cursor.source.width
-                    context?.draw(cursor.image, in: CGRect(x: frame.minX + cursor.rect.minX * k,
-                                                           y: frame.maxY - (cursor.rect.minY + cursor.rect.height) * k,
-                                                           width: cursor.rect.width * k, height: cursor.rect.height * k))
+                nonisolated(unsafe) let buffer: CVPixelBuffer
+                switch picture {
+                case .captured(let frame, let corners, let page):
+                    Self.square(frame, corners, page: page, radius: TabShareOutline.pageRadius)
+                    buffer = frame
+                    previous = nil
+                case .drawn(let image, let cursor):
+                    guard let made = draw(image, cursor) else { done(.failed); return }
+                    // A page that is not changing is not sent again, but for a frame a second.
+                    if !keyFrame, let previous, timestamp - lastSent < 1_000_000, Self.same(made, previous, rows: height) {
+                        done(.skipped)
+                        return
+                    }
+                    buffer = made
+                    previous = made
                 }
-                // A page that is not changing is not sent again, but for a frame a second.
-                if !keyFrame, let previous, timestamp - lastSent < 1_000_000, Self.same(buffer, previous, rows: height) {
-                    CVPixelBufferUnlockBaseAddress(buffer, [])
-                    done(.skipped)
-                    return
-                }
-                CVPixelBufferUnlockBaseAddress(buffer, [])
-                previous = buffer
                 lastSent = timestamp
                 let (width, height) = (self.width, self.height)
                 let properties = keyFrame ? [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary : nil
@@ -1246,8 +1447,8 @@ import vane
         }
 
         private static func same(_ a: CVPixelBuffer, _ b: CVPixelBuffer, rows: Int) -> Bool {
-            CVPixelBufferLockBaseAddress(b, .readOnly)
-            defer { CVPixelBufferUnlockBaseAddress(b, .readOnly) }
+            CVPixelBufferLockBaseAddress(a, .readOnly); CVPixelBufferLockBaseAddress(b, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(a, .readOnly); CVPixelBufferUnlockBaseAddress(b, .readOnly) }
             guard CVPixelBufferGetBytesPerRow(a) == CVPixelBufferGetBytesPerRow(b),
                   let x = CVPixelBufferGetBaseAddress(a), let y = CVPixelBufferGetBaseAddress(b) else { return false }
             return memcmp(x, y, CVPixelBufferGetBytesPerRow(a) * rows) == 0

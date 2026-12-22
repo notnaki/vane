@@ -1,12 +1,13 @@
 import AppKit
+import ExtensionResourceBridge
 import WebKit
 import XCTest
 @testable import vane
 @testable import VaneMedia
 
 /// Tab sharing as a real page sees it: `getDisplayMedia` in one tab, answered with another
-/// tab by the fixture's own picker. Everything sits in a transparent, click-through window
-/// that is never key: nothing is shown and nothing takes focus.
+/// tab by the fixture's own picker. Everything sits in a click-through window beyond the
+/// displays that is never key: nothing is shown and nothing takes focus.
 @MainActor final class TabShareWebKitTests: XCTestCase {
     private var server: NavigationHTTPFixture!
     private var window: NSWindow!
@@ -63,16 +64,22 @@ import XCTest
         // The same playlist at a URL that does not say what it is.
         server.pages["/hls/stream"] = media.playlist
         server.contentTypes["/hls/stream"] = "application/vnd.apple.mpegurl"
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 400), styleMask: .borderless,
-                          backing: .buffered, defer: false)
+        window = AwayWindow(contentRect: NSRect(x: -9000, y: 0, width: 1200, height: 400), styleMask: .borderless,
+                            backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.alphaValue = 0
         window.ignoresMouseEvents = true
         window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 1200, height: 400))
         host = WebHost(nil)
         host.frame = NSRect(x: 400, y: 0, width: 800, height: 400)
         window.contentView!.addSubview(host)
         window.orderFrontRegardless()
+    }
+
+    /// A window AppKit leaves where it is put: off every display.
+    private final class AwayWindow: NSWindow {
+        override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
+        override var canBecomeKey: Bool { false }
+        override var canBecomeMain: Bool { false }
     }
 
     private static var madeFile: (m4a: Data, adts: Data)?
@@ -106,6 +113,7 @@ import XCTest
         for session in TabShares.shared.sessions { TabShares.stop(session) }
         TabShareService.chooserForTesting = nil
         TabShareService.Capture.pointerForTesting = nil
+        TabShareService.Capture.snapshotsOnlyForTesting = false
         tabs.forEach { $0.tearDown() }
         tabs = []
         window.orderOut(nil)
@@ -124,6 +132,7 @@ import XCTest
             tab.web.frame = NSRect(x: 0, y: 0, width: 400, height: 400)
             window.contentView!.addSubview(tab.web)
         }
+        awake(tab, true)
         let url = try server.url(path)
         tab.navigate(to: url)
         try await until { tab.web.url == url && !tab.web.isLoading }
@@ -131,6 +140,13 @@ import XCTest
         // mutes its output only, so a share still hears it, as Chrome's does.
         if !TabAudio.isMuted(tab) { TabAudio.toggleMute(tab) }
         return tab
+    }
+
+    /// Beyond the displays WebKit counts the fixture's window as covered, and stops its pages'
+    /// drawing. On screen they would draw.
+    private func awake(_ tab: Tab, _ on: Bool) {
+        VaneSetBooleanPreference(tab.web, NSSelectorFromString("_setWindowOcclusionDetectionEnabled:"), !on)
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: tab.web.window)
     }
 
     /// A profile's store, for what only tabs in a store can do (Share this tab instead,
@@ -184,9 +200,10 @@ import XCTest
         window.remoteFrames = 0; window.ended = 0;
         window.rejections = 0; addEventListener('unhandledrejection', () => rejections++);
         window.share = async (audio) => {
-          // Made inside the click: the fixture's own listener must not start suspended.
-          window.listening = new AudioContext();
-          window.stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio });
+          // Made and started inside the click: WebKit left this listener suspended in 18 of 60
+          // runs when only made there, and the share, sound and all, went unheard.
+          window.listening = new AudioContext(); listening.resume();
+          window.stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio });
           stream.getTracks().forEach(t => t.addEventListener('ended', () => window.ended++));
           window.video = stream.getVideoTracks()[0];
           const local = document.getElementById('local'); local.srcObject = stream; await local.play().catch(() => {});
@@ -289,8 +306,8 @@ import XCTest
           o.connect(g); g.connect(ctx.destination); o.start(); return ctx.state;
         };
         // An element (made if the page has none by that id), at a tenth of full volume unless asked.
-        // Thirty-second files, not looped: WebKit can freeze a looping element at its restart
-        // while the tab is snapshotted and its time read often (see the spec's known limits).
+        // Thirty-second files, not looped: WebKit now and then freezes a looping element at its
+        // restart, in any web view, shared or not (measured in a plain one).
         window.play = async (id, src, volume) => {
           let a = document.getElementById(id);
           if (!a) { a = document.createElement('audio'); a.id = id; document.body.append(a); }
@@ -411,7 +428,7 @@ import XCTest
         XCTAssertEqual(shared, #"{"surface":"browser","label":"web-contents-media-stream","kinds":["video","audio"]}"#)
 
         _ = try await js(source, "return osc();")
-        try await heard(requester)
+        try await heardAt(requester, Self.tenth)
         _ = try await js(source, "await ctx.close(); return 'closed';")
         try await quiet(requester)
         let blob = """
@@ -451,7 +468,7 @@ import XCTest
         XCTAssertEqual(shared, #"{"surface":"browser","label":"web-contents-media-stream","kinds":["video","audio"]}"#)
         try await pictureChanges(requester)
         _ = try await js(source, "return osc();")
-        try await heard(requester)
+        try await heardAt(requester, Self.tenth)
     }
 
     /// An http page has no AudioWorklet (secure contexts only): its sound comes through a
@@ -473,7 +490,7 @@ import XCTest
         _ = try await js(source, "return osc();")
         pick(source, audio: true)
         _ = try await js(requester, "return await share(true);")
-        try await heard(requester)
+        try await heardAt(requester, Self.tenth)
         let bad = try await js(source, "return JSON.stringify(bad);")
         XCTAssertEqual(bad, "[]")
     }
@@ -527,54 +544,145 @@ import XCTest
         let requester = try await load("/meet", inHost: false)
         // The source is above the other page in the host, as the last page shown is.
         host.show(source.web, keeping: tabs.compactMap(\.existingWeb))
+        // Its window covered by another app's from before the share: WebKit has stopped it.
+        awake(source, false)
+        try await until { try await source.web.evaluateJavaScript("document.visibilityState") as? String == "hidden" }
         pick(source)
         _ = try await js(requester, "return await share(false);")
-
-        XCTAssertEqual(flag(source.web, "_windowOcclusionDetectionEnabled"), false, "A shared page draws even in a covered window")
-        XCTAssertEqual(flag(source.web, "_ignoresAllEvents"), false, "On screen, it takes the pointer as ever")
-
-        host.show(other.web, keeping: tabs.compactMap(\.existingWeb))
-        XCTAssertFalse(source.web.isHidden, "A hidden page stops drawing")
-        XCTAssertEqual(source.web.alphaValue, 0)
-        XCTAssertTrue(source.web.isOutOfSight, "…but to Vane it is out of sight: no dialogs or choosers over the tab on screen")
-        XCTAssertNil(source.web.hitTest(NSPoint(x: 10, y: 10)))
-        XCTAssertFalse(host.accessibilityChildren()?.contains { ($0 as AnyObject) === source.web } ?? false,
-                       "VoiceOver does not find the concealed page")
-        // Behind the page on screen, with no tooltips or drop target of its own.
-        let order = host.subviews
-        XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: source.web)), try XCTUnwrap(order.firstIndex(of: other.web)))
-        XCTAssertTrue(source.web.registeredDraggedTypes.isEmpty)
-        XCTAssertFalse(other.web.registeredDraggedTypes.isEmpty)
-        // Its tracking areas would still hand it hover and the cursor: WebKit ignores them.
-        XCTAssertEqual(flag(source.web, "_ignoresAllEvents"), true)
         try await pictureChanges(requester)
 
+        XCTAssertEqual(flag(source.web, "_windowOcclusionDetectionEnabled"), false, "A shared page draws even in a covered window")
+        XCTAssertFalse(ShareStage.holds(source.web), "On screen, it stays where it is")
+        let size = source.web.frame.size
+
+        host.show(other.web, keeping: tabs.compactMap(\.existingWeb))
+        XCTAssertTrue(ShareStage.holds(source.web), "Behind another tab, it has a stage of its own")
+        XCTAssertFalse(source.web.isHidden, "A hidden page stops drawing")
+        XCTAssertEqual(source.web.frame.size, size, "The picture does not change shape")
+        XCTAssertTrue(source.web.isOutOfSight, "To Vane it is out of sight: no dialogs or choosers over the tab on screen")
+        let stage = try XCTUnwrap(source.web.window)
+        XCTAssertTrue(stage.ignoresMouseEvents)
+        XCTAssertFalse(stage.canBecomeKey || stage.canBecomeMain || stage.isAccessibilityElement() || stage.canHide)
+        XCTAssertTrue(stage.accessibilityChildren()?.isEmpty ?? true, "VoiceOver does not find it")
+        XCTAssertFalse(NSScreen.screens.contains { $0.frame.intersects(stage.frame) }, "Off every display")
+        try await pictureChanges(requester)
+
+        // Selected again, it is back in its card and the stage is gone.
+        host.show(source.web, keeping: tabs.compactMap(\.existingWeb))
+        XCTAssertTrue(source.web.superview === host)
+        XCTAssertFalse(source.web.isOutOfSight)
+        XCTAssertFalse(stage.isVisible)
+        try await pictureChanges(requester)
+
+        host.show(other.web, keeping: tabs.compactMap(\.existingWeb))
         TabShares.stop(try XCTUnwrap(TabShares.shared.sessions.first))
+        XCTAssertTrue(source.web.superview === host)
         XCTAssertTrue(source.web.isHidden, "Unshared, it is an ordinary hidden page again")
-        XCTAssertEqual(source.web.alphaValue, 1)
         XCTAssertEqual(flag(source.web, "_windowOcclusionDetectionEnabled"), true)
-        XCTAssertEqual(flag(source.web, "_ignoresAllEvents"), false)
-        XCTAssertFalse(source.web.registeredDraggedTypes.isEmpty, "Its drop target is back")
     }
 
-    /// A shared tab in no card is mounted by `OffscreenPages` in a host of its own, which
-    /// must stay unhidden and keep it drawing.
+    /// A tab in no card that starts being shared — one playing on in `OffscreenPages`' hidden
+    /// host — goes to a stage, and waits there, hidden, to be mounted again when that host has
+    /// gone by the end of the share.
     func testASharedTabInAnOffscreenHostKeepsDrawing() async throws {
         let source = try await load("/source", inHost: true)
         let requester = try await load("/meet", inHost: false)
         let offscreen = WebHost(source.web, offscreen: true)
         offscreen.frame = NSRect(x: 400, y: 0, width: 800, height: 400)
         window.contentView!.addSubview(offscreen, positioned: .below, relativeTo: host)
-        defer { offscreen.removeFromSuperview() }
         XCTAssertTrue(offscreen.isHidden, "An unshared page in no card is hidden")
         pick(source)
         _ = try await js(requester, "return await share(false);")
-        XCTAssertFalse(offscreen.isHidden)
+        XCTAssertTrue(ShareStage.holds(source.web))
+        XCTAssertTrue(WebHost.cardHolds(source.web), "Not for OffscreenPages to mount")
         XCTAssertFalse(source.web.isHidden)
-        XCTAssertTrue(source.web.isOutOfSight)
+        offscreen.removePage()
+        offscreen.removeFromSuperview()
         try await pictureChanges(requester)
         TabShares.stop(try XCTUnwrap(TabShares.shared.sessions.first))
-        XCTAssertTrue(offscreen.isHidden)
+        XCTAssertTrue(source.web.isHidden)
+        XCTAssertNotNil(source.web.window, "Still in a window: its media plays on")
+        XCTAssertFalse(WebHost.cardHolds(source.web), "OffscreenPages may mount it")
+        try await until { source.web.window == nil }
+    }
+
+    /// A page that is hard work to draw: 900 cells of gradient and shadow, a backdrop blur over
+    /// them and a turning 3D box. A snapshot of it takes most of a tenth of a second.
+    private static let heavyPage = """
+        <title>Heavy</title><style>
+        body { margin: 0; background: #123; color: #fff; font: 14px sans-serif; }
+        #grid { display: grid; grid-template-columns: repeat(30, 1fr); gap: 4px; }
+        .c { height: 24px; border-radius: 6px; background: linear-gradient(45deg, #f06, #48f); box-shadow: 0 4px 16px rgba(0,0,0,.6); }
+        #glass { position: fixed; inset: 60px 200px; backdrop-filter: blur(24px); background: rgba(255,255,255,.1); }
+        #box { position: fixed; left: 40%; top: 30%; width: 120px; height: 120px; background: linear-gradient(#ff0, #0af);
+               transform-style: preserve-3d; animation: turn 3s linear infinite; }
+        @keyframes turn { to { transform: perspective(600px) rotateY(360deg) rotateX(360deg); } }
+        #tick { position: fixed; left: 0; top: 0; width: 64px; height: 64px; }
+        </style><div id=grid></div><div id=glass></div><div id=box></div><canvas id=tick width=64 height=64></canvas><script>
+        for (let i = 0; i < 900; i++) document.getElementById('grid').append(Object.assign(document.createElement('div'), { className: 'c' }));
+        window.n = 0; const g = document.getElementById('tick').getContext('2d');
+        (function frame() { n++; g.fillStyle = `rgb(${n % 256},${(n * 7) % 256},${(n * 13) % 256})`; g.fillRect(0, 0, 64, 64); requestAnimationFrame(frame); })();
+        </script>
+        """
+
+    /// Sixty frames a second, as Chrome's capture: of a page that is hard to draw, on screen
+    /// and behind another tab. Asserted well under what a quiet Mac does.
+    func testAHeavyPageIsSharedSmoothlyOnScreenAndBehindAnotherTab() async throws {
+        server.pages["/heavy"] = Self.heavyPage
+        window.setContentSize(NSSize(width: 1840, height: 800))
+        host.frame = NSRect(x: 400, y: 0, width: 1440, height: 800)
+        let other = try await load("/blue", inHost: true)
+        let source = try await load("/heavy", inHost: true)
+        let requester = try await load("/meet", inHost: false)
+        pick(source)
+        _ = try await js(requester, "return await share(false);")
+        let capture = try XCTUnwrap(TabShareService.captures.values.first)
+        for place in ["on screen", "behind another tab", "with the asking tab hidden too"] {
+            if place != "on screen" { host.show(other.web, keeping: tabs.compactMap(\.existingWeb)) }
+            if place.hasPrefix("with") { requester.web.isHidden = true }
+            let before = capture.delivered
+            do { try await until { capture.delivered > before + 60 } } catch { print("TabShare \(place):", capture.picture); throw error }
+            let pids = [("app", getpid()), ("page", pid(source.web, "_webProcessIdentifier")), ("gpu", pid(source.web, "_gpuProcessIdentifier"))]
+            let cpu = pids.map { Self.cpu($0.1) }
+            func numbers() async throws -> [Double] {
+                let text = try await self.js(requester, """
+                    let sent = 0; (await pc1.getStats()).forEach(r => { if (r.type === 'outbound-rtp') sent = r.framesEncoded; });
+                    return JSON.stringify([localFrames, sent, performance.now()]);
+                    """)
+                return (try JSONSerialization.jsonObject(with: Data((text ?? "[]").utf8)) as? [Double]) ?? []
+            }
+            let drawn = try await source.web.evaluateJavaScript("n") as? Double ?? 0
+            let (a, frames, passed, start) = (try await numbers(), capture.accepted, capture.delivered, CACurrentMediaTime())
+            try await Task.sleep(for: .seconds(4))
+            let (b, seconds) = (try await numbers(), CACurrentMediaTime() - start)
+            let passedOn = Double(capture.delivered - passed) / seconds
+            let page = (try await source.web.evaluateJavaScript("n") as? Double ?? 0) - drawn
+            let captured = Double(capture.accepted - frames) / seconds
+            let shown = (b[0] - a[0]) / ((b[2] - a[2]) / 1000)
+            let sent = (b[1] - a[1]) / ((b[2] - a[2]) / 1000)
+            let used = zip(pids, cpu).map { "\($0.0) \(Int(((Self.cpu($0.1) - $1) / seconds * 100).rounded()))%" }.joined(separator: ", ")
+            var load = [0.0, 0, 0]; getloadavg(&load, 3)
+            print(String(format: "TabShare heavy page %@: page %.1f, captured %.1f, passed on %.1f, shown to the site %.1f, sent over WebRTC %.1f fps; CPU %@; load %.1f; %@",
+                         place, page / seconds, captured, passedOn, shown, sent, used, load[0], capture.picture))
+            XCTAssertGreaterThanOrEqual(captured, 40, place)
+            // A hidden page's own video element presents less, and WebKit's encoder there gives
+            // way to a busy Mac; what it sends still counts.
+            XCTAssertGreaterThanOrEqual(place.hasPrefix("with") ? sent : shown, place.hasPrefix("with") ? 25 : 40, place)
+        }
+    }
+
+    private func pid(_ web: WKWebView, _ name: String) -> pid_t {
+        web.responds(to: NSSelectorFromString(name)) ? (web.value(forKey: name) as? NSNumber)?.int32Value ?? 0 : 0
+    }
+
+    /// Seconds of processor time a process has used.
+    private static func cpu(_ pid: pid_t) -> Double {
+        var info = rusage_info_current()
+        let ok = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_CURRENT, $0) }
+        }
+        var base = mach_timebase_info(); mach_timebase_info(&base)
+        return ok == 0 ? Double(info.ri_user_time + info.ri_system_time) * Double(base.numer) / Double(base.denom) / 1e9 : 0
     }
 
     /// Waits for the asking page to hear the share; on a timeout, says which end was quiet.
@@ -770,13 +878,13 @@ import XCTest
             let started = try await js(source, "return await mse('\(kind)', 'aac');")
             guard started == "playing" else { continue }
             tried += 1
-            try await heard(requester)
+            try await heardAt(requester, Self.aacTenth)
             try await until { self.flag(source.web, "_isPlayingAudio") == true }
             // Paused, nothing more comes; playing again, it does.
             _ = try await js(source, "\(element).pause(); return 'paused';")
             try await quiet(requester)
             _ = try await js(source, "await \(element).play(); return 'playing';")
-            try await heard(requester)
+            try await heardAt(requester, Self.aacTenth)
             // A seek, then the loop's own jump back to the start, each picked up in step.
             _ = try await js(source, "\(element).currentTime = 2.5; return 'seeked';")
             try await heardSteadily(requester)
@@ -784,7 +892,9 @@ import XCTest
             _ = try await js(source, "\(element).muted = true; return 'muted';")
             try await quiet(requester)
             _ = try await js(source, "\(element).muted = false; return 'unmuted';")
-            try await heard(requester)
+            try await heardAt(requester, Self.aacTenth)
+            _ = try await js(source, "\(element).volume = 0.3; return 'louder';")
+            try await heardAt(requester, 0.05...0.11)
             _ = try await js(source, "const a = \(element); a.pause(); a.replaceWith(Object.assign(document.createElement('audio'), { id: 'mse' })); return 'reset';")
             try await quiet(requester)
         }
@@ -801,6 +911,7 @@ import XCTest
         _ = try await js(requester, "return await share(true);")
         let started = try await js(source, "return await mse('MediaSource', 'opus');")
         XCTAssertEqual(started, "playing")
+        try await heardAt(requester, Self.aacTenth)
         try await heardSteadily(requester)
         let advancing = try await js(source, """
             const a = document.getElementById('mse'), t = a.currentTime;
@@ -821,6 +932,7 @@ import XCTest
         XCTAssertNil(TabShareService.pcmForTesting[source.id], "Unshared, nothing is sent")
         pick(source, audio: true)
         _ = try await js(requester, "return await share(true);")
+        try await heardAt(requester, Self.aacTenth)
         try await heardSteadily(requester)
     }
 
@@ -844,7 +956,7 @@ import XCTest
             return XCTFail("The suppressed tab is not muted: nothing is played")
         }
         _ = try await js(source, "return osc();")
-        try await heard(requester)
+        try await heardAt(requester, Self.tenth)
         _ = try await js(source, "return await play('file', '/tone.wav');")
         try await heardSteadily(requester)
         XCTAssertFalse(TabAudio.isAudible(source))
@@ -984,8 +1096,8 @@ import XCTest
             const s = video.getSettings(), v = document.getElementById('local');
             return [s.width, s.height, s.frameRate, v.videoWidth, v.videoHeight, s.cursor, s.deviceId.split('://')[0], JSON.stringify(video.getConstraints())].join(' ');
             """
-        let tail = #"motion web-contents-media-stream {"frameRate":30}"#
-        try await until { try await self.js(requester, read) == "\(800 * scale) \(400 * scale) 30 \(800 * scale) \(400 * scale) \(tail)" }
+        let tail = "motion web-contents-media-stream {}"
+        try await until { try await self.js(requester, read) == "\(800 * scale) \(400 * scale) 60 \(800 * scale) \(400 * scale) \(tail)" }
         try await until {
             let before = try await requester.web.evaluateJavaScript("localFrames") as? Int ?? 0
             try await Task.sleep(for: .seconds(3))
@@ -994,7 +1106,7 @@ import XCTest
         }
         // The tab resized: the track follows once the size holds.
         host.frame.size = NSSize(width: 600, height: 300)
-        try await until { try await self.js(requester, read) == "\(600 * scale) \(300 * scale) 30 \(600 * scale) \(300 * scale) \(tail)" }
+        try await until { try await self.js(requester, read) == "\(600 * scale) \(300 * scale) 60 \(600 * scale) \(300 * scale) \(tail)" }
         let applied = try await js(requester, "await video.applyConstraints({ width: 400, height: 400, frameRate: 10 }); return 'applied';")
         XCTAssertEqual(applied, "applied")
         try await until { try await self.js(requester, read) == #"400 200 10 400 200 motion web-contents-media-stream {"width":400,"height":400,"frameRate":10}"# }
@@ -1045,9 +1157,93 @@ import XCTest
         try await until { try await requester.web.evaluateJavaScript("notBlue()") as? Int == 0 }
         let window = try XCTUnwrap(source.web.window)
         let centre = source.web.convert(NSPoint(x: source.web.bounds.midX, y: source.web.bounds.midY), to: nil)
+        // The window server draws the real pointer, which no test moves: only that it is asked to.
+        let capture = try XCTUnwrap(TabShareService.captures.values.first)
+        try await until { capture.target?.cursor == false }
         TabShareService.Capture.pointerForTesting = window.convertPoint(toScreen: centre)
+        try await until { capture.target?.cursor == true }
+        try await until { capture.target?.cursor == false }
+        // Into a snapshot Vane draws it itself.
+        TabShareService.Capture.snapshotsOnlyForTesting = true
+        try await until { capture.target == nil }
+        TabShareService.Capture.pointerForTesting = window.convertPoint(toScreen: NSPoint(x: centre.x + 5, y: centre.y))
         try await until { try await requester.web.evaluateJavaScript("notBlue()") as? Int ?? 0 > 20 }
         try await until { try await requester.web.evaluateJavaScript("notBlue()") as? Int == 0 }
+    }
+
+    /// The window server's crop is always a moment behind the page: while the page moves in
+    /// its window, or something comes to lie over it, no frame shows what is beside or above.
+    func testNothingBesideOrOverAMovingPageIsEverInItsPicture() async throws {
+        server.pages["/shimmer"] = """
+            <title>Shimmer</title><body style='margin:0;background:#0000ff'><script>let n = 0;
+            (function f() { n++; document.body.style.background = `rgb(0,${n % 40},255)`; requestAnimationFrame(f); })();</script></body>
+            """
+        let source = try await load("/shimmer", inHost: true)
+        let requester = try await load("/meet", inHost: false)
+        window.setContentSize(NSSize(width: 1300, height: 400))
+        let content = try XCTUnwrap(window.contentView)
+        content.wantsLayer = true
+        content.layer?.backgroundColor = NSColor.red.cgColor
+        let cover = NSView(frame: NSRect(x: 600, y: 100, width: 200, height: 200))
+        cover.wantsLayer = true
+        cover.layer?.backgroundColor = NSColor.red.cgColor
+        pick(source)
+        _ = try await js(requester, "return await share(false);")
+        let capture = try XCTUnwrap(TabShareService.captures.values.first)
+        try await until { capture.accepted > 0 }
+        _ = try await js(requester, """
+            const v = document.getElementById('remote'), c = Object.assign(document.createElement('canvas'), { width: 100, height: 50 }), g = c.getContext('2d', { willReadFrequently: true });
+            window.looked = 0; window.strays = 0;
+            const look = () => {
+              g.drawImage(v, 0, 0, 100, 50); const d = g.getImageData(0, 0, 100, 50).data; looked++;
+              for (let i = 0; i < d.length; i += 4) if (d[i] > 60) { strays++; break; }
+              v.requestVideoFrameCallback(look);
+            };
+            v.requestVideoFrameCallback(look); return 'looking';
+            """)
+        try await until { try await requester.web.evaluateJavaScript("looked") as? Int ?? 0 > 2 }
+        for step in 0..<60 {
+            host.frame.origin.x = step % 6 < 3 ? 400 : 440
+            if step % 10 == 5 { content.addSubview(cover) } else if step % 10 == 8 { cover.removeFromSuperview() }
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        cover.removeFromSuperview()
+        let frames = capture.accepted
+        host.frame.origin.x = 420
+        do { try await until { capture.accepted > frames } } catch { XCTFail(capture.picture); throw error }
+        try await Task.sleep(for: .milliseconds(500))
+        let seen = try await js(requester, "return looked + ' ' + strays;")
+        print("TabShare moving page: looked at and stray", seen ?? "", capture.picture)
+        XCTAssertEqual(seen?.split(separator: " ").last, "0", capture.picture)
+        XCTAssertGreaterThan(capture.refused + capture.snapshots, 0)
+    }
+
+    /// When the window server refuses or stops a capture, snapshots carry the picture at once
+    /// and the capture comes back by itself. "Stop Sharing" in macOS's own sharing menu ends
+    /// the share, as Chrome's does.
+    func testAStoppedCaptureFallsBackToSnapshotsAndComesBack() async throws {
+        let source = try await load("/source", inHost: true)
+        let requester = try await load("/meet", inHost: false)
+        pick(source)
+        _ = try await js(requester, "return await share(false);")
+        let capture = try XCTUnwrap(TabShareService.captures.values.first)
+        try await until { capture.accepted > 0 }
+        TabShareService.Capture.snapshotsOnlyForTesting = true
+        let drawn = capture.snapshots
+        try await until { capture.snapshots > drawn + 5 }
+        try await pictureChanges(requester)
+        let state = try await requester.web.evaluateJavaScript("video.readyState + ',' + ended") as? String
+        XCTAssertEqual(state, "live,0")
+        TabShareService.Capture.snapshotsOnlyForTesting = false
+        let captured = capture.accepted
+        try await until { capture.accepted > captured + 5 }
+        try await pictureChanges(requester)
+        capture.failCaptureForTesting(byUser: false)
+        let again = capture.accepted
+        try await until { capture.accepted > again + 5 }
+        capture.failCaptureForTesting(byUser: true)
+        try await until { try await requester.web.evaluateJavaScript("video.readyState + ',' + ended") as? String == "ended,1" }
+        XCTAssertTrue(TabShares.shared.sessions.isEmpty)
     }
 
     /// A video track the page hands to a worker reads `ended` in the page, but its frames
@@ -1149,7 +1345,7 @@ import XCTest
         pick(source)
         _ = try await js(requester, "return await share(false);")
         let session = try XCTUnwrap(TabShares.shared.sessions.first)
-        XCTAssertEqual(source.web.alphaValue, 0)
+        XCTAssertTrue(ShareStage.holds(source.web))
         XCTAssertEqual(flag(source.web, "_windowOcclusionDetectionEnabled"), false)
 
         // A tab of another profile, and the asking tab itself, are not offered.
@@ -1161,9 +1357,8 @@ import XCTest
         TabShares.shareInstead(session, blue)
         XCTAssertTrue(session.source === blue)
         XCTAssertTrue(source.web.isHidden, "The old tab is an ordinary hidden page again")
-        XCTAssertEqual(source.web.alphaValue, 1)
+        XCTAssertTrue(source.web.superview === host)
         XCTAssertEqual(flag(source.web, "_windowOcclusionDetectionEnabled"), true)
-        XCTAssertEqual(flag(source.web, "_ignoresAllEvents"), false)
         XCTAssertTrue(source.web.isOutOfSight, "…and still out of sight")
         let state = try await requester.web.evaluateJavaScript("video.readyState + ',' + ended") as? String
         XCTAssertEqual(state, "live,0")
@@ -1186,135 +1381,200 @@ import XCTest
         try await until { try await requester.web.evaluateJavaScript("video.readyState + ',' + ended") as? String == "ended,1" }
     }
 
-    /// A parked profile stays hidden — its rows, tooltips and key loop with it — and only its
-    /// shared page is lent to the window's park, where it keeps drawing, concealed, and is
-    /// given back to its own host afterwards.
-    func testAParkedProfilesSharedPageAloneKeepsDrawing() async throws {
-        let source = try await load("/source", inHost: false)
-        let requester = try await load("/meet", inHost: false)
-        let parked = NSView(frame: NSRect(x: 400, y: 0, width: 800, height: 400))
-        let card = WebHost(nil)
-        card.frame = parked.bounds
-        parked.addSubview(card)
-        window.contentView!.addSubview(parked)
-        defer { parked.removeFromSuperview() }
-        card.show(source.web)
-        pick(source)
-        _ = try await js(requester, "return await share(false);")
-        parked.isHidden = true
-
-        let park = SharePark()
-        park.frame = window.contentView!.bounds
-        window.contentView!.addSubview(park, positioned: .below, relativeTo: nil)
-        defer { park.removeFromSuperview() }
-        park.park(source.web)
-        XCTAssertTrue(source.web.superview === park)
-        XCTAssertTrue(parked.isHidden, "The profile itself stays hidden")
-        XCTAssertNil(card.web)
-        XCTAssertFalse(source.web.isHidden)
-        XCTAssertEqual(source.web.alphaValue, 0)
-        XCTAssertTrue(source.web.isOutOfSight)
-        XCTAssertNil(park.hitTest(NSPoint(x: 10, y: 10)))
-        XCTAssertEqual(flag(source.web, "_ignoresAllEvents"), true)
-        // The card does not take back a page it lent.
-        card.show(source.web)
-        XCTAssertTrue(source.web.superview === park)
-        try await pictureChanges(requester)
-
-        // A card on screen — the same tab shown in another window — takes it, and the loan ends.
-        let shown = WebHost(nil)
-        shown.frame = NSRect(x: 400, y: 0, width: 800, height: 400)
-        window.contentView!.addSubview(shown)
-        defer { shown.removeFromSuperview() }
-        shown.show(source.web)
-        XCTAssertTrue(source.web.superview === shown)
-        XCTAssertTrue(park.pages.isEmpty)
-        XCTAssertEqual(source.web.alphaValue, 1)
-        try await pictureChanges(requester)
-        // Parked again, then its window closing: the park lets go, and holds nothing any more.
-        park.park(source.web)
-        XCTAssertTrue(SharePark.holds(source.web))
-        park.releaseAll()
-        XCTAssertNil(source.web.superview)
-        XCTAssertFalse(WebHost.cardHolds(source.web), "OffscreenPages may mount it again")
-
-        card.show(source.web)
-        TabShares.stop(try XCTUnwrap(TabShares.shared.sessions.first))
-        XCTAssertTrue(source.web.superview === card)
-        XCTAssertTrue(card.web === source.web)
-        XCTAssertEqual(source.web.alphaValue, 1)
-        XCTAssertEqual(flag(source.web, "_ignoresAllEvents"), false)
-    }
-
-    /// The window's own parking (`BrowserWindowHost.refreshParked`): switching the window to
-    /// another profile parks the shared page of the one left, which keeps drawing; back on
-    /// that profile, the page is its card's again.
-    func testSwitchingTheWindowsProfileParksItsSharedPage() async throws {
-        let home = store(), other = store()
-        home.window = window; other.window = window
-        let shown = ShownStore(home)
-        let browser = BrowserWindowHost(shown: shown)
-        // The window's own root, as in Vane; the asking page sits on top of it.
+    /// Vane's own window contents, a profile's, showing `path` in its one tab. The asking page
+    /// is in a window of its own.
+    private func browserWindow(_ path: String) async throws -> (TabStore, ShownStore, BrowserWindowHost, Tab, Tab) {
+        let home = store()
+        home.window = window
+        window.setContentSize(NSSize(width: 1200, height: 800))
+        let shown = ShownStore(home), browser = BrowserWindowHost(shown: shown)
         window.contentView = browser
-        defer { home.window = nil; other.window = nil }
         let source = home.newBlankTab(focus: true, as: .today)
         tabs.append(source)
-        let url = try server.url("/source")
+        let url = try server.url(path)
         source.navigate(to: url)
         try await until {
             browser.layoutSubtreeIfNeeded()
             return source.web.url == url && !source.web.isLoading && source.web.window === self.window
         }
         if !TabAudio.isMuted(source) { TabAudio.toggleMute(source) }
-        let requester = try await load("/meet", inHost: false)
+        home.palette = nil
+        let away = AwayWindow(contentRect: NSRect(x: -9000, y: 900, width: 400, height: 400), styleMask: .borderless, backing: .buffered, defer: false)
+        away.isReleasedWhenClosed = false
+        away.ignoresMouseEvents = true
+        away.orderFrontRegardless()
+        addTeardownBlock { @MainActor in home.window = nil; away.close() }
+        let requester = Tab(profileID: home.profileID)
+        tabs.append(requester)
+        requester.web.frame = NSRect(x: 0, y: 0, width: 400, height: 400)
+        away.contentView!.addSubview(requester.web)
+        requester.navigate(to: try server.url("/meet"))
+        try await until { requester.web.title == "Meet" && !requester.web.isLoading }
+        return (home, shown, browser, source, requester)
+    }
+
+    /// Pictures of the window with a tab being shared, as the window server draws it, for a
+    /// look at the bar and the yellow line. Beyond the displays, like everything here. Runs
+    /// only when VANE_TAB_SHARE_SNAPSHOT_DIR names a folder.
+    func testSharedTabSnapshots() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["VANE_TAB_SHARE_SNAPSHOT_DIR"] else {
+            throw XCTSkip("Set VANE_TAB_SHARE_SNAPSHOT_DIR to render the snapshots")
+        }
+        server.pages["/roadmap"] = """
+            <title>Quarterly roadmap</title><style>:root { color-scheme: light dark } body { margin: 0; font: 16px -apple-system; background: Canvas }
+            header { background: #3b6fe0; color: #fff; padding: 40px 56px; font-size: 30px; font-weight: 700 } section { padding: 32px 56px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px }
+            div { border-radius: 12px; padding: 22px; height: 110px; background: color-mix(in srgb, #3b6fe0 12%, Canvas) }</style>
+            <header>Quarterly roadmap</header><section><div>Tab sharing</div><div>Sync</div><div>Reader</div><div>Passkeys</div><div>Profiles</div><div>Extensions</div></section>
+            """
+        let (home, _, browser, source, requester) = try await browserWindow("/roadmap")
+        pick(source)
+        _ = try await js(requester, "return await share(false);")
+        let session = try XCTUnwrap(TabShares.shared.sessions.first)
+        func snap(_ name: String) async throws {
+            for (mode, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                window.appearance = NSAppearance(named: appearance)
+                for _ in 0..<20 { browser.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(50)) }
+                var shot: CVPixelBuffer?
+                let whole = TabShareCapture(onFrame: { shot = $0.buffer }, onEnd: { _ in })
+                whole.show(.init(window: CGWindowID(window.windowNumber), rect: CGRect(origin: .zero, size: window.frame.size),
+                                 width: Int(window.frame.width) * 2, height: Int(window.frame.height) * 2, fps: 30, cursor: false))
+                try await until { browser.needsDisplay = true; return shot != nil }
+                whole.stop()
+                let picture = CIImage(cvPixelBuffer: try XCTUnwrap(shot))
+                let image = try XCTUnwrap(CIContext().createCGImage(picture, from: picture.extent))
+                try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: "\(folder)/\(name)-\(mode).png"))
+            }
+        }
+        try await snap("window-shared-tab")
+        let sent = try await js(requester, """
+            const v = document.getElementById('remote'), c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+            c.getContext('2d').drawImage(v, 0, 0); return c.toDataURL('image/png').split(',')[1];
+            """)
+        try XCTUnwrap(Data(base64Encoded: sent ?? "")).write(to: URL(fileURLWithPath: "\(folder)/what-the-site-gets.png"))
+        TabShares.shared.hide(session, on: source.id)
+        try await snap("window-shared-tab-bar-hidden")
+        let other = home.newBlankTab(focus: true, as: .today)
+        tabs.append(other)
+        other.navigate(to: try server.url("/blue"))
+        home.palette = nil
+        try await until { browser.layoutSubtreeIfNeeded(); return other.web.title == "Blue" && other.web.window === self.window }
+        try await snap("window-other-tab")
+    }
+
+    /// The window's own parking: switching the window to another profile puts the shared page
+    /// of the one left on a stage, where it keeps drawing, and leaves the rest of the profile
+    /// hidden; back on that profile, the page is its card's again. The same for a window
+    /// that is minimised or goes with ⌘H, as far as a test can say so. The real window's
+    /// chrome lies over none of the page, so its frames are the window server's.
+    func testAWindowThatStopsShowingTheTabPutsItOnAStage() async throws {
+        let other = store()
+        other.window = window
+        defer { other.window = nil }
+        let (home, shown, browser, source, requester) = try await browserWindow("/source")
+        let url = try server.url("/source")
         pick(source)
         _ = try await js(requester, "return await share(false);")
         try await pictureChanges(requester)
+        let capture = try XCTUnwrap(TabShareService.captures.values.first)
+        do { try await until { browser.layoutSubtreeIfNeeded(); return capture.accepted > 30 } } catch { XCTFail(capture.picture); throw error }
+
+        // The yellow line, the bar and the card's round corners are all beside the picture: of
+        // a blue page, the far end sees blue and nothing else, to the last pixel.
+        XCTAssertFalse((source.web.superview as? WebHost)?.corners.isEmpty ?? true)
+        source.navigate(to: try server.url("/blue"))
+        try await until { source.web.title == "Blue" }
+        func onlyBlue(_ what: String) async throws {
+            do { try await until { browser.layoutSubtreeIfNeeded(); return try await self.js(requester, "return String(notBlue());") == "0" } }
+            catch { XCTFail("\(what): \(try await js(requester, "return String(notBlue());") ?? "?") pixels are not the page's; \(capture.picture)"); throw error }
+            for _ in 0..<20 {
+                // Beyond the displays AppKit does not lay the window out by itself.
+                browser.layoutSubtreeIfNeeded()
+                let stray = try await js(requester, "return String(notBlue());")
+                XCTAssertEqual(stray, "0", "\(what): \(capture.picture)")
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        try await onlyBlue("On screen")
+        // The command bar lies over the page: it is never in the picture, coming, there or going.
+        let (snapshots, frames) = (capture.snapshots, capture.accepted)
+        home.palette = .newTab
+        try await onlyBlue("Command bar open")
+        XCTAssertGreaterThan(capture.snapshots, snapshots, capture.picture)
+        home.palette = nil
+        try await onlyBlue("Command bar closed")
+        source.navigate(to: url)
+        try await until { browser.layoutSubtreeIfNeeded(); return source.web.url == url && !source.web.isLoading && capture.accepted > frames + 10 }
 
         shown.store = other
-        XCTAssertTrue(source.web.superview is SharePark, "Lent to the window's park")
+        XCTAssertTrue(ShareStage.holds(source.web), "On its stage")
         XCTAssertTrue(source.web.isOutOfSight)
         try await pictureChanges(requester)
         shown.store = home
-        XCTAssertFalse(source.web.superview is SharePark, "Its profile on show again, its card has it")
-        XCTAssertEqual(source.web.alphaValue, 1)
+        XCTAssertTrue(source.web.window === window, "Its profile on show again, its card has it")
+        XCTAssertFalse(source.web.isOutOfSight)
+        try await pictureChanges(requester)
+
+        NotificationCenter.default.post(name: NSApplication.willHideNotification, object: NSApp)
+        XCTAssertTrue(ShareStage.holds(source.web), "Vane hidden, the share goes on")
+        browser.layoutSubtreeIfNeeded()
+        XCTAssertTrue(ShareStage.holds(source.web), "…and the hidden window does not take it back")
+        try await pictureChanges(requester)
+        NotificationCenter.default.post(name: NSApplication.willUnhideNotification, object: NSApp)
+        XCTAssertTrue(source.web.window === window)
         try await pictureChanges(requester)
         TabShares.stop(try XCTUnwrap(TabShares.shared.sessions.first))
     }
 
-    /// A shared Meet page concealed behind another tab, popped out into the call window, is
-    /// shown there (not left at zero alpha ignoring every event), and goes back concealed.
-    /// The panel is never ordered in.
-    func testACallWindowShowsAConcealedSharedPage() async throws {
+    /// The same tab shown by another window's card while its own profile is parked: that card
+    /// takes the page off its stage, and it never goes back to the hidden one.
+    func testACardOnScreenTakesTheSharedPageOffItsStage() async throws {
+        let source = try await load("/source", inHost: false)
+        let requester = try await load("/meet", inHost: false)
+        let parked = NSView(frame: NSRect(x: 400, y: 0, width: 800, height: 400)), card = WebHost(nil), shown = WebHost(nil)
+        card.frame = parked.bounds; shown.frame = parked.frame
+        parked.addSubview(card)
+        window.contentView!.addSubview(parked)
+        card.show(source.web)
+        pick(source)
+        _ = try await js(requester, "return await share(false);")
+        parked.isHidden = true
+        // Nothing said so: the share notices for itself.
+        try await until { ShareStage.holds(source.web) }
+        XCTAssertNil(card.web)
+        card.show(source.web)
+        XCTAssertTrue(ShareStage.holds(source.web), "A hidden card does not take it back")
+        window.contentView!.addSubview(shown)
+        shown.show(source.web)
+        XCTAssertTrue(source.web.superview === shown)
+        ShareStage.reconcile()
+        XCTAssertTrue(source.web.superview === shown)
+        try await pictureChanges(requester)
+        TabShares.stop(try XCTUnwrap(TabShares.shared.sessions.first))
+        XCTAssertTrue(source.web.superview === shown)
+        XCTAssertFalse(source.web.isHidden)
+    }
+
+    /// A shared Meet page behind another tab, popped out into the call window, is shown
+    /// there, and goes back to a stage. The panel is never ordered in.
+    func testACallWindowShowsAStagedSharedPage() async throws {
         let source = try await load("/source", inHost: true)
         let other = try await load("/blue", inHost: true)
         let requester = try await load("/meet", inHost: false)
         pick(source)
         _ = try await js(requester, "return await share(false);")
         host.show(other.web, keeping: tabs.compactMap(\.existingWeb))
-        XCTAssertEqual(source.web.alphaValue, 0)
+        XCTAssertTrue(ShareStage.origin(of: source.web) === host)
         let panel = CallPopoutWindow(frame: NSRect(x: 0, y: 0, width: 420, height: 320), back: {}, dismiss: {})
         defer { panel.close() }
-        host.remove(source.web)
         panel.mount(source.web)
-        XCTAssertEqual(source.web.alphaValue, 1)
+        XCTAssertTrue(source.web.window === panel)
         XCTAssertFalse(source.web.isOutOfSight)
-        XCTAssertEqual(flag(source.web, "_ignoresAllEvents"), false)
         host.restoreCallPage(source.web)
-        XCTAssertTrue(source.web.superview === host)
-        XCTAssertEqual(source.web.alphaValue, 0, "Back behind the tab on screen, concealed and still drawing")
-        XCTAssertFalse(source.web.isHidden)
-        XCTAssertTrue(source.web.isOutOfSight)
-        // Put back in the window's root view, as a dismissed call window does when its tab has
-        // no card: concealed while shared, hidden once the share ends — not left drawing.
-        host.remove(source.web)
-        window.contentView!.addSubview(source.web, positioned: .below, relativeTo: nil)
-        WebHost.conceal(source.web)
-        XCTAssertEqual(source.web.alphaValue, 0)
+        XCTAssertTrue(ShareStage.holds(source.web), "Behind the tab on screen again, and still drawing")
         TabShares.stop(try XCTUnwrap(TabShares.shared.sessions.first))
+        XCTAssertTrue(source.web.superview === host)
         XCTAssertTrue(source.web.isHidden)
-        XCTAssertEqual(source.web.alphaValue, 1)
-        XCTAssertEqual(flag(source.web, "_ignoresAllEvents"), false)
     }
 
     // MARK: - Helpers
@@ -1331,7 +1591,7 @@ import XCTest
     }
 
     /// The level the far end hears, as the RMS of its analyser, for the fixtures' tones: the
-    /// WAV's 0.49 sine is 0.035 at a tenth of full volume and 0.007 at 0.02; the AAC's 0.37
+    /// WAV's 0.49 sine is 0.035 at a tenth of full volume (as is the oscillator's 0.05) and 0.007 at 0.02; the AAC's 0.37
     /// is 0.026 at a tenth. Wide enough for a resampler and a busy Mac; narrow enough that a
     /// sound heard twice, or not after its volume, is out.
     static let tenth = 0.022...0.05, fiftieth = 0.0035...0.012, aacTenth = 0.015...0.04
