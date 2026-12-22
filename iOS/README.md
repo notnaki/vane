@@ -12,6 +12,7 @@ Spaces, favourites, pinned tabs and folders into the same records (`MacBackup.sw
 cd iOS && xcodegen && open Vane.xcodeproj
 ```
 
+Edit `project.yml`, not the project, and commit the regenerated project with it (Xcode Cloud needs it).
 Build with Xcode 27.1 or later (iOS 27.1 SDK, iPhone Duo layout).
 
 ## Before the first App Store submission

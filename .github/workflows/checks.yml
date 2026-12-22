@@ -24,6 +24,7 @@ jobs:
       app_required: ${{ steps.scope.outputs.app_required }}
       tests_reused: ${{ steps.reuse.outputs.tests_reused || 'false' }}
       tree: ${{ steps.tree.outputs.tree }}
+      xcode_cloud: ${{ vars.PR_CI == 'xcode-cloud' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -73,7 +74,7 @@ jobs:
     # too long, and each extra job queues again and restores the build again.
     name: Build and test
     needs: [changes]
-    if: needs.changes.outputs.app_required == 'true'
+    if: needs.changes.outputs.app_required == 'true' && needs.changes.outputs.xcode_cloud != 'true'
     runs-on: macos-26
     # Build 2-10 minutes, tests 8-10, packaging 3; the test step has its own 24-minute limit.
     timeout-minutes: 60
@@ -129,32 +130,11 @@ jobs:
           path: .build
           key: ${{ steps.swift-cache.outputs.cache-primary-key }}
 
-      - name: List native tests
+      # Shared with Xcode Cloud (iOS/ci_scripts/ci_post_clone.sh), so both run the same checks.
+      - name: Tests and packaging checks
         if: env.TESTS_REUSED != 'true'
-        run: swift test list --skip-build > "$RUNNER_TEMP/vane-native-tests.txt"
-
-      - name: Native regression tests
-        if: env.TESTS_REUSED != 'true'
-        timeout-minutes: 24
-        env:
-          VANE_NATIVE_FIXTURE_PRIMARY_TIMEOUT: '600'
-          # Capture the original process/order, even when no ReportCrash file appears.
-          SWIFT_BACKTRACE: enable=yes,interactive=no,color=no,threads=crashed,registers=none,images=none,limit=48,top=0,sanitize=yes,output-to=stderr,timeout=10s,warnings=suppressed
-        run: |
-          set -euo pipefail
-          # Three processes, one after the other: a local file load has timed out late in
-          # whole-suite single-process runs, and each process has its own 600 s budget.
-          # The last --skip takes whatever the filters did not.
-          set -f # the patterns are regexes, not globs
-          for part in "--filter ^VaneTests\.[A-L]" "--filter ^VaneTests\.[M-S]" "--skip ^VaneTests\.[A-S]"; do
-            # shellcheck disable=SC2086 # the flag and its pattern are two words
-            python3 scripts/run-native-tests.py --skip-build --jobs 1 $part \
-              2>&1 | tee -a "$RUNNER_TEMP/vane-swift-tests.log"
-          done
-
-      - name: Verify every native test completed
-        if: env.TESTS_REUSED != 'true'
-        run: python3 scripts/check-native-tests.py "$RUNNER_TEMP/vane-native-tests.txt" "$RUNNER_TEMP/vane-swift-tests.log"
+        timeout-minutes: 40
+        run: scripts/ci-mac-tests.sh "$RUNNER_TEMP"
 
       - name: Preserve native loop failure evidence
         if: ${{ always() && env.TESTS_REUSED != 'true' }}
@@ -170,60 +150,42 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Checks
-        if: env.TESTS_REUSED != 'true'
-        run: ./.build/debug/vane selfcheck --pure
-
-      - name: Update channel policy
-        if: env.TESTS_REUSED != 'true'
-        run: python3 scripts/test-update-channel.py
-
-      - name: Native fixture runner safety
-        if: env.TESTS_REUSED != 'true'
-        run: python3 scripts/test-native-fixture-runner.py
-
-      - name: Cold WebKit registry startup
-        if: env.TESTS_REUSED != 'true'
-        run: scripts/check-webkit-startup.sh
-
-      - name: App icon migration and bundled selections
-        if: env.TESTS_REUSED != 'true'
-        run: scripts/check-app-icons.sh
-
-      - name: CLI password import errors
-        if: env.TESTS_REUSED != 'true'
-        run: bash scripts/test-cli-import.sh .build/debug/vane
-
-      - name: Cloud AI transport and privacy checks
-        if: env.TESTS_REUSED != 'true'
+  xcode-cloud:
+    # While the repository variable PR_CI is `xcode-cloud`, PRs from this repository build
+    # there instead of on hosted macOS runners. See docs/agents/validation.md.
+    name: Wait for Xcode Cloud
+    needs: [changes]
+    if: needs.changes.outputs.app_required == 'true' && needs.changes.outputs.xcode_cloud == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      checks: read
+    steps:
+      - name: Wait for the Mac CI workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          scripts/check-cloud-ai.sh
-          scripts/check-ai-connections.sh
-          scripts/check-ai-routing.sh
-          scripts/check-chatgpt.sh
-          scripts/check-chatgpt-session.sh
-
-      - name: DMG package
-        if: env.TESTS_REUSED != 'true'
-        run: ./scripts/test-build-dmg.sh
-
-      - name: Updater interruption, rollback, transport and relaunch recovery
-        if: env.TESTS_REUSED != 'true'
-        run: |
-          scripts/test-updater-recovery.sh
-          bash scripts/test-update-launch-ownership.sh
-          python3 scripts/test-updater-transport.py
-          python3 scripts/test-updater-archive.py
-          scripts/test-updater-relaunch.sh
-
-      - name: Update installer rejection and quarantine cleanup
-        if: env.TESTS_REUSED != 'true'
-        run: bash scripts/test-update-installer.sh Vane.app --unsigned
+          set -euo pipefail
+          # Only Apple's GitHub App can create checks with this slug.
+          while :; do
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?per_page=100" --jq \
+              '.check_runs[] | select(.app.slug == "xcode-cloud" and (.name | contains("Mac CI")))
+                | "\(.status) \(.conclusion) \(.details_url)"') || runs=
+            if [ -n "$runs" ] && ! grep -qv '^completed ' <<< "$runs"; then
+              echo "$runs"
+              if grep -qv '^completed success ' <<< "$runs"; then
+                echo '::error::Xcode Cloud Mac CI did not pass.'; exit 1
+              fi
+              exit 0
+            fi
+            sleep 30
+          done
 
   checks:
     # The one required status. Only cheap scopes permit skipping the app job.
     if: ${{ always() }}
-    needs: [changes, app]
+    needs: [changes, app, xcode-cloud]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -231,7 +193,7 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           APP_REQUIRED: ${{ needs.changes.outputs.app_required }}
-          APP_RESULT: ${{ needs.app.result }}
+          APP_RESULT: ${{ needs.changes.outputs.xcode_cloud == 'true' && needs.xcode-cloud.result || needs.app.result }}
         run: |
           set -euo pipefail
           [ "$CHANGES_RESULT" = success ] || { echo '::error::Change detection failed.'; exit 1; }
@@ -243,9 +205,10 @@ jobs:
           [ "$APP_RESULT" = "$expected" ] || { echo "::error::Build and test did not match the plan (result=$APP_RESULT, expected=$expected)."; exit 1; }
           echo passed > tested-tree
 
-      # Lets main skip tests when the merge produces this same tree.
+      # Lets main skip tests when the merge produces this same tree. Xcode Cloud makes its
+      # own merge with main, which may be newer than this tree, so it never marks one.
       - name: Mark this tree as tested
-        if: github.event_name == 'pull_request' && needs.changes.outputs.app_required == 'true'
+        if: github.event_name == 'pull_request' && needs.changes.outputs.app_required == 'true' && needs.changes.outputs.xcode_cloud != 'true'
         continue-on-error: true
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

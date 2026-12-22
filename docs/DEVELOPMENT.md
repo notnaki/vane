@@ -96,7 +96,8 @@ runs on PRs and pushes to `main`, so a website-only merge produces a passing req
 `checks` result while native jobs intentionally skip.
 
 For app changes, one debug build compiles the app and test bundle and assembles
-`Vane.app`, then the same runner runs the native tests and the packaging checks. The required
+`Vane.app`, then the same runner runs the native tests and the packaging checks
+([`scripts/ci-mac-tests.sh`](../scripts/ci-mac-tests.sh)). The required
 `checks` gate requires that job to succeed. Worker navigator identity is blocking coverage.
 Jobs intentionally skipped for fast-path changes are handled by
 the gate's fast path.

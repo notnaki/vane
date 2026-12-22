@@ -1,4 +1,5 @@
-# Generate Vane.xcodeproj with `xcodegen` in this folder. The project file is not committed.
+# Generate Vane.xcodeproj with `xcodegen` in this folder. The project is committed because Xcode
+# Cloud needs it to be present; its post-clone script regenerates it, so a stale copy is harmless.
 name: Vane
 options:
   bundleIdPrefix: io.github.notnaki
@@ -145,7 +146,18 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: io.github.notnaki.vane.iphone.tests
+# Builds nothing. Xcode Cloud's "Mac CI" workflow must build some scheme after
+# ci_scripts/ci_post_clone.sh, which is where the Mac app's checks run.
+aggregateTargets:
+  MacCI:
+    settings:
+      SUPPORTED_PLATFORMS: iphoneos iphonesimulator
+      SDKROOT: iphoneos
 schemes:
+  MacCI:
+    build:
+      targets:
+        MacCI: all
   Vane:
     build:
       targets:
