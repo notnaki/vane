@@ -12,10 +12,12 @@ if [ "$CI_WORKFLOW" != 'Mac CI' ]; then
   exit 0
 fi
 
-# Docs- and iOS-only PRs skip the Mac checks, as on GitHub. Any doubt runs them.
-if [ -n "${CI_PULL_REQUEST_TARGET_COMMIT:-}" ]; then
-  scope=$(python3 scripts/ci-change-scope.py --base "$CI_PULL_REQUEST_TARGET_COMMIT" \
-    --head "$CI_PULL_REQUEST_SOURCE_COMMIT") || scope=app_required=true
+# Docs- and iOS-only changes skip the Mac checks, as on GitHub. Any doubt runs them.
+base="${CI_PULL_REQUEST_TARGET_COMMIT:-}" head="${CI_PULL_REQUEST_SOURCE_COMMIT:-}"
+# main only takes squash merges, so one push is one commit.
+if [ "${CI_BRANCH:-}" = main ]; then base='HEAD^' head=HEAD; fi
+if [ -n "$base" ]; then
+  scope=$(python3 scripts/ci-change-scope.py --base "$base" --head "$head") || scope=app_required=true
   if [ "$scope" = app_required=false ]; then echo 'No Mac checks needed.'; exit 0; fi
 fi
 

@@ -23,8 +23,8 @@ concurrency:
 jobs:
   ios:
     name: iOS build and tests
-    # Xcode Cloud's "iOS" workflow does this while PR_CI is `xcode-cloud`.
-    if: vars.PR_CI != 'xcode-cloud' || github.event.pull_request.head.repo.full_name != github.repository
+    # Xcode Cloud's "iOS" workflow does this while MAC_CI is `xcode-cloud`.
+    if: vars.MAC_CI != 'xcode-cloud' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: xcode-27
     timeout-minutes: 30
     steps:

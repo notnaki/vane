@@ -24,7 +24,7 @@ jobs:
       app_required: ${{ steps.scope.outputs.app_required }}
       tests_reused: ${{ steps.reuse.outputs.tests_reused || 'false' }}
       tree: ${{ steps.tree.outputs.tree }}
-      xcode_cloud: ${{ vars.PR_CI == 'xcode-cloud' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+      xcode_cloud: ${{ vars.MAC_CI == 'xcode-cloud' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -151,8 +151,8 @@ jobs:
           retention-days: 7
 
   xcode-cloud:
-    # While the repository variable PR_CI is `xcode-cloud`, PRs from this repository build
-    # there instead of on hosted macOS runners. See docs/agents/validation.md.
+    # While the repository variable MAC_CI is `xcode-cloud`, main and PRs from this repository
+    # build there instead of on hosted macOS runners. See docs/agents/validation.md.
     name: Wait for Xcode Cloud
     needs: [changes]
     if: needs.changes.outputs.app_required == 'true' && needs.changes.outputs.xcode_cloud == 'true'
@@ -164,7 +164,7 @@ jobs:
       - name: Wait for the Mac CI workflow
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.pull_request.head.sha }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           # Xcode Cloud reports commit statuses, newest first. Anyone with write access can
