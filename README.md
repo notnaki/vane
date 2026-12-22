@@ -53,8 +53,14 @@ collecting, and reshaping the web.
 2. Open it and drag Vane to Applications.
 3. Open Vane. You can skip the welcome, or use it to import from another browser.
 
-Vane updates itself. Choose **Vane → Check for Updates…** to check now. To try early
-builds, switch **Settings → General → Update channel** to **Nightly**; switching back
+Or install it with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask notnaki/tap/vane
+```
+
+Vane updates itself, however you installed it. Choose **Vane → Check for Updates…** to
+check now. To try early builds, switch **Settings → General → Update channel** to **Nightly**; switching back
 to **Stable** waits for the next stable release rather than downgrading.
 [How releases work](docs/RELEASING.md#release-cadence).
 
