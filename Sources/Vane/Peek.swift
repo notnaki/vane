@@ -229,6 +229,9 @@ import WebKit
         /// Where the click was, in the window's flipped coordinates: Arc grows the card out
         /// of the link and shrinks it back there. Nil (keyboard, Reopen) scales from centre.
         var origin: CGPoint?
+        /// The colour of the page the link is on, worn by the card until its own page paints,
+        /// so it does not grow out of a dark site as a grey slab.
+        var blank: NSColor?
     }
 
     /// Bounds measured from the page card, in the full-window SwiftUI coordinate space.
@@ -280,6 +283,7 @@ import WebKit
         window.animationBehavior = .none            // the spring below is the animation
 
         let session = Session(store: store, parent: parent, source: source.id, window: window)
+        session.shown.blank = source.existingWeb.flatMap(WebHost.pageColour)
         // ponytail: the pointer stands in for the link's rect — the click that routed here
         // just happened, so it is on the link. Set before the first frame is drawn, or the
         // spring starts from the centre. The Peek window covers `host.frame` exactly, so
@@ -610,7 +614,7 @@ private struct PeekView: View {
             // Arc's Peek is the page and nothing else: no strip above it. Where it is
             // stays one hover away on the Close button, and in Site Controls once ⌘O'd.
             if let tab = store.active {
-                WebView(web: tab.web).id(tab.id)
+                WebView(web: tab.web, blank: shown.blank).id(tab.id)
             } else {
                 Color.clear
             }
