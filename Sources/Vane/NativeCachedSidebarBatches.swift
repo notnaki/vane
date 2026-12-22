@@ -494,6 +494,7 @@ private struct NativeSidebarBatchRoot<Content: View>: View {
         // policy on hover, disclosure and control feedback inside the cached root.
         .animation(placement, value: slots.map(\.id))
         .animation(placement, value: slots.map(\.index))
+        .drawnActive()
     }
     private func slotContent(_ slot: NativeSidebarOwnedSlot) -> some View {
         content(slot.row, slot.index, total)
@@ -1763,6 +1764,7 @@ private final class NativeBatchMouseObservation {
                 // Rows take no safe area. A host that tracks the window's recomputes its
                 // whole root each time a disclosure or slide moves it within the window.
                 host.safeAreaRegions = []
+                WindowActivation.ignore(in: host)
                 entry = Entry(key: key, host: host, generation: generation, carrier: NativeSidebarBatchCarrier(frame: .zero))
                 cache[key] = entry
                 batchCounts.coldGraphCreates += 1
@@ -1919,6 +1921,7 @@ private final class NativeBatchMouseObservation {
         let host = NativeSidebarBatchHostingView(rootView: makeRoot(slots: [], parked: slots))
         host.sizingOptions = []
         host.safeAreaRegions = []
+        WindowActivation.ignore(in: host)
         let entry = Entry(key: key, host: host, generation: generation, carrier: NativeSidebarBatchCarrier(frame: .zero))
         cache[key] = entry
         parked[key] = slots
