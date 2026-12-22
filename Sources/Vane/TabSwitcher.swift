@@ -185,8 +185,7 @@ struct TabSwitcherOverlay: View {
             }
             .padding(Look.inset)
             .floatingSurface(.rect(cornerRadius: Look.barRadius)) {
-                $0.background(chromeTheme.barFill, in: .rect(cornerRadius: Look.barRadius))
-                    .background(Look.barMaterial, in: .rect(cornerRadius: Look.barRadius))
+                $0.floatingGround(.rect(cornerRadius: Look.barRadius), fill: chromeTheme.barFill)
                     .hairline(radius: Look.barRadius, Look.barStroke)
             }
             .shadow(color: BarInk.shadow, radius: Look.barShadowRadius, y: Look.barShadowY)
@@ -203,6 +202,11 @@ private struct SwitcherCard: View {
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @ObservedObject var tab: Tab
     let highlighted: Bool
+    @ScreenPref(SidebarToolPreferences.glassKey) private var glass: Bool? = nil
+    /// A solid grey can match what shows through the glass; a lighter step never does.
+    private var highlight: Color {
+        glass == true && !Look.mac ? .white.opacity(0.18) : chromeTheme.floating.barHighlight
+    }
 
     var body: some View {
         VStack(spacing: Look.inset) {
@@ -215,7 +219,7 @@ private struct SwitcherCard: View {
         }
         .padding(.horizontal, Look.inset)
         .frame(width: Look.switcherCard, height: Look.switcherCardHeight)
-        .background(highlighted ? chromeTheme.floating.barHighlight : .clear, in: .rect(cornerRadius: Look.pillRadius))
+        .background(highlighted ? highlight : .clear, in: .rect(cornerRadius: Look.pillRadius))
         .animation(Motion.reduced ? nil : Look.quick, value: highlighted)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(TidyTitles.title(for: tab))

@@ -67,6 +67,8 @@ import SwiftUI
         let view = (self.content?(respond) ?? PermissionsHooks.promptContent(
             messageText, informativeText, persistentAllowTitle, symbol, respond))
             .frame(width: min(width, max(180, content.bounds.width - 24)))
+            // The popover's own material lets a pale page wash out the question.
+            .background { Look.panelFill.opacity(0.6).ignoresSafeArea() }
         let controller = NSHostingController(rootView: view)
         popover.contentViewController = controller
         popover.contentSize = controller.view.fittingSize
@@ -118,18 +120,16 @@ package struct PermissionButtonStyle: ButtonStyle {
         var body: some View {
             label
                 .frame(maxWidth: .infinity, minHeight: 32)
-                .background(.primary.opacity(pressed ? 0.3 : hovering ? 0.24 : emphasized ? 0.21 : 0.04),
-                            in: .rect(cornerRadius: 6))
+                .background(.primary.opacity(pressed ? 0.3 : hovering ? 0.24 : emphasized ? 0.21 : 0.08),
+                            in: .capsule)
                 .overlay {
                     if focused {
-                        RoundedRectangle(cornerRadius: 8)
+                        Capsule()
                             .strokeBorder(Color.accentColor, lineWidth: 2)
                             .padding(-3)
-                    } else if emphasized {
-                        RoundedRectangle(cornerRadius: 6).strokeBorder(.black.opacity(0.5), lineWidth: 0.5)
                     }
                 }
-                .contentShape(.rect(cornerRadius: 6))
+                .contentShape(.capsule)
                 .onHover { hovering = $0 }
                 .animation(reduced ? nil : Look.feedback, value: hovering)
                 .animation(reduced ? nil : .easeOut(duration: UIAnimation.feedback.duration(0.08)), value: pressed)

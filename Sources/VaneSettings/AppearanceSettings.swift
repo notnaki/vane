@@ -50,11 +50,12 @@ struct AppearancePane: View {
                         .onChange(of: interfaceStyle) { Look.interfaceStyle.update(interfaceStyle) }
                         .help("Streamlined uses smaller sidebar text and tighter spacing in the sidebar and command bar. Mac adds Liquid Glass buttons, Finder's folder icon, system colours, and a roomier top row.")
                 }
-                SettingsRow("Glass menus and command bar", icon: "square.on.square", tint: .cyan) {
-                    Toggle("Glass menus", isOn: Binding(
+                SettingsRow("Glass floating surfaces", icon: "square.on.square", tint: .cyan) {
+                    Toggle("Glass floating surfaces", isOn: Binding(
                         get: { glass ?? (interfaceStyle == "mac") },
                         set: { glass = $0 }
                     )).labelsHidden()
+                        .help("Uses Liquid Glass for menus, the command bar, the tab switcher, Find, Ask, toasts, the link and agent pills, password and translation popups, and dialogs. In Mac style, the tab switcher, Find, Ask, toasts, and pills are always glass.")
                 }
                 SettingsRow("Icon-only command bar actions", icon: "arrow.right.square", tint: .gray) { Toggle("Icon-only actions", isOn: $arrows).labelsHidden() }
                 SettingsRow("Window Border", icon: "rectangle.inset.filled", tint: .blue) {

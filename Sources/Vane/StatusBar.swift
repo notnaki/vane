@@ -171,8 +171,7 @@ struct StatusBarView: View {
                 .frame(height: Look.statusHeight)
                 // Mac style: Liquid Glass and the system's ink.
                 .floatingSurface(.capsule) {
-                    $0.background(chromeTheme.bubble, in: .capsule)
-                        .background(Look.barMaterial, in: .capsule)
+                    $0.floatingGround(.capsule, fill: chromeTheme.bubble)
                         .overlay { Capsule().strokeBorder(Look.barStroke, lineWidth: 1) }
                 }
                 .transition(.opacity.combined(with: .scale(0.94, anchor: .bottomLeading))
