@@ -458,6 +458,22 @@ package enum Spaces {
             self.travel = travel
         }
 
+        /// Whether a gesture is sideways, from its travel so far in each axis; nil until it has
+        /// gone far enough to say. The opening frames of any two-finger gesture are a pixel
+        /// of noise in both axes, so it takes 10 points, or 6 of them vertical: a scroll down
+        /// a long tab list wanders sideways later, and must not become a swipe then. Asked
+        /// once, and the answer stands.
+        ///
+        /// Those 6 points settle when to ask, not the answer. A busy main thread gets a
+        /// flick's first frames merged into one event, whose ordinary drift is already past
+        /// them, and calling that a scroll dropped the whole swipe.
+        package static func sideways(horizontal: CGFloat, vertical: CGFloat) -> Bool? {
+            guard vertical >= 6 || horizontal + vertical >= 10 else { return nil }
+            // 1.5, not 1: even a deliberate sideways swipe drifts down a little, and at
+            // parity that drift is enough to lose the toss.
+            return horizontal > vertical * 1.5
+        }
+
         /// Feeds one scroll event. `offset` is where the strip should sit right now, or nil
         /// for "leave it where it is" — an event that is not the fingers moving must never
         /// stomp on a spring that is already running. `commit` is +1 for "next Space", -1

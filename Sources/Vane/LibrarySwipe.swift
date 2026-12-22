@@ -733,9 +733,9 @@ private struct LibrarySwipe: ViewModifier {
         if claim == .undecided {
             // Match the sidebar's axis lock: a vertical scroll cannot later become
             // navigation as the fingers drift sideways.
-            if travel.vertical >= 6 { claim = .theirs; return event }
-            guard travel.horizontal + travel.vertical >= 10 else { return event }
-            guard travel.horizontal > travel.vertical * 1.5 else { claim = .theirs; return event }
+            guard let sideways = Spaces.Swipe.sideways(horizontal: travel.horizontal,
+                                                       vertical: travel.vertical) else { return event }
+            guard sideways else { claim = .theirs; return event }
             switch action {
             case .close: claim = travel.x < 0 ? .mine : .theirs
             case .open(let space):
