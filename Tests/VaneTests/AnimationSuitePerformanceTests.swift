@@ -348,6 +348,13 @@ import os
         }
         store.cycleSpace(1)
         try await Task.sleep(for: .milliseconds(900))
+        // Switching to and from the app. SwiftUI does the work on the news alone, so the
+        // headless window need not really be key.
+        try await measure("activation") { i in
+            NotificationCenter.default.post(name: i.isMultiple(of: 2) ? NSWindow.didBecomeKeyNotification
+                : NSWindow.didResignKeyNotification, object: window)
+            host.perform(NSSelectorFromString("_windowChangedKeyState"))  // AppKit's half, down the view tree
+        }
         try await measure("space-cycle", repeats: 9, motion: 500) { _ in store.cycleSpace(1) }
         try await measure("library-toggle", motion: 500) { _ in Library.toggle(.archived, in: store) }
         if store.libraryOpen { Library.close(store) }
