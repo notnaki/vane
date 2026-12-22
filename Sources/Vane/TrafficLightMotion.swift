@@ -147,7 +147,7 @@ final class TrafficLightPlacementView: NSView {
     private var placedOffset: CGPoint?
     /// Measured on Arc: its Library lights sit 4pt right of the sidebar's and centred on
     /// the Library's search field.
-    static let libraryLift = CGPoint(x: 4, y: Look.libraryHead + Look.libraryField / 2 - Look.lightsCentre)
+    static var libraryLift: CGPoint { CGPoint(x: 4, y: Look.libraryHead + Look.libraryField / 2 - Look.lightsCentre) }
     private var fullScreenObservers: [NSObjectProtocol] = []
 
     override func viewDidMoveToWindow() {
@@ -160,6 +160,11 @@ final class TrafficLightPlacementView: NSView {
             .map { NotificationCenter.default.addObserver(forName: $0, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.place() }
             } }
+        // Mac style moves the top row; a Library lift is measured from it.
+        fullScreenObservers.append(NotificationCenter.default.addObserver(
+            forName: Look.macStyleChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.place() }
+        })
         place()
     }
 

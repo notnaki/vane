@@ -21,6 +21,9 @@ struct NativeBottomRow: NSViewRepresentable {
     let preparePreview: () -> Bool
     /// Mac style's footer: the Spaces alone in a glass dock, `+` up beside the address.
     var macDock = false
+    /// Mac style sizes the strip (item width, footer height) even without the dock, as with
+    /// the toolbar shown. Read where the parent's body builds this, so a switch re-runs it.
+    var macStyle = Look.mac
     @Environment(\.spaceFooterPresentation) private var presentation
     @Environment(\.spaceChromeTheme) private var theme
     @Environment(\.colorScheme) private var colorScheme
@@ -37,7 +40,8 @@ struct NativeBottomRow: NSViewRepresentable {
                        preparePreview: preparePreview, presentation: presentation,
                        environment: .init(theme: theme, colorScheme: colorScheme, inSidebar: inSidebar,
                                           enabled: enabled, reduceMotion: reduceMotion,
-                                          retainsControls: retainsControls, pressFeedback: pressFeedback),
+                                          retainsControls: retainsControls, pressFeedback: pressFeedback,
+                                          mac: macStyle),
                        macDock: macDock)
     }
 
@@ -60,6 +64,8 @@ struct NativeFooterEnvironment: Equatable {
     var reduceMotion = false
     var retainsControls = false
     var pressFeedback = true
+    /// Interface style › Mac: a change re-lays the row and refreshes the strip.
+    var mac = false
 
     /// The strip animates except with reduced motion or Battery Saver.
     @MainActor var animates: Bool { !reduceMotion && !BatterySaver.shared.isActive }
@@ -115,6 +121,7 @@ struct NativeFooterEnvironment: Equatable {
         if self.macDock != macDock || (macDock && storeChanged) { setDock(macDock, store: store) }
         self.hover = hover
         self.hasPreviewItems = hasPreviewItems
+        if self.environment.mac != environment.mac { needsLayout = true }
         self.environment = environment
         // A private window has no Spaces — Arc's incognito has none either — so there is
         // nothing to draw dots for and nothing a `+` could make. The row keeps its height
@@ -1006,7 +1013,15 @@ extension View {
             return CGRect(x: x, y: pixel((size.height - side) / 2),
                           width: pixel(minX + side) - slot.minX - x, height: side)
         }
-        let button = centred(layout.buttonSize)
+        // Mac style's dock: the hover and press take the current Space's bubble shape, not
+        // the flat strip's rounded square, which ran into the capsule's top and bottom.
+        let docked = strip?.docked == true
+        ground.circular = docked
+        pressGround.circular = docked
+        focusRing.circular = docked
+        let button = docked
+            ? CGRect(origin: .zero, size: size).insetBy(dx: MacSpaceBubbleView.inset, dy: MacSpaceBubbleView.inset)
+            : centred(layout.buttonSize)
         for view in [ground, pressGround, pressAnchor] as [NSView] where view.frame != button { view.frame = button }
         let icon = centred(layout.iconSize)
         if marker.frame != icon {
@@ -1488,7 +1503,7 @@ extension View {
 /// accent's, faded by its view's opacity.
 @MainActor final class NativeFooterShapeView: NSView {
     var radius: CGFloat = 0 { didSet { needsDisplay = true } }
-    var circular = false { didSet { needsDisplay = true } }
+    var circular = false { didSet { if circular != oldValue { needsDisplay = true } } }
     /// A border this wide instead of a fill.
     var borderWidth: CGFloat = 0 { didSet { needsDisplay = true } }
     var alpha = 1.0 { didSet { if alpha != oldValue { needsDisplay = true } } }
@@ -1504,7 +1519,8 @@ extension View {
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
         guard let layer else { return }
-        layer.cornerRadius = circular ? bounds.width / 2 : radius
+        // A circle, or a capsule when wider than tall.
+        layer.cornerRadius = circular ? min(bounds.width, bounds.height) / 2 : radius
         layer.cornerCurve = circular ? .circular : .continuous
         var color: CGColor?
         NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {

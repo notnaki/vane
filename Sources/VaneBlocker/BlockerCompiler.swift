@@ -64,9 +64,9 @@ import vane
                     if lastFailure != detail {
                         lastFailure = detail
                         NSLog("[vane] content blocker update failed: %@", detail)
-                        Toasts.show(compiled == nil
-                            ? "Content blocking couldn’t start. " + detail
-                            : "Filter update failed; previous blocking rules remain active. " + detail)
+                        Toasts.show(compiled == nil ? "Content blocking couldn’t start" : "Filter update failed",
+                                    kind: .error,
+                                    detail: compiled == nil ? detail : "Previous blocking rules still apply.")
                     }
                 }
             }

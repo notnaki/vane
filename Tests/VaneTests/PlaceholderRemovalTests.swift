@@ -46,6 +46,42 @@ import XCTest
                        "Arc's Space with the placeholder's name was skipped")
     }
 
+    func testUpdateReplacesTheSameNamedSpaceInPlace() async throws {
+        let manager = ProfileManager.shared
+        let first = manager.createSpace(name: "First", in: ProfileManager.defaultID)
+        var work = manager.createSpace(name: "work", in: ProfileManager.defaultID)
+        work.tabURLs = [try XCTUnwrap(URL(string: "https://example.test/old"))]
+        XCTAssertTrue(manager.updateSpace(work))
+        _ = manager.createSpace(name: "Last", in: ProfileManager.defaultID)
+        let rule = AirTraffic.Rule(pattern: "example.test", destination: work.id.uuidString)
+        let rules = AirTraffic.rules
+        AirTraffic.rules = [rule]
+        defer { AirTraffic.rules = rules }
+
+        let skipped = try await ArcImport.apply(scan(["Work"]))
+        XCTAssertEqual(skipped.spacesSkipped, 1, "a plain import still leaves it alone")
+
+        let counts = try await ArcImport.apply(scan(["Work"]), update: true)
+
+        let spaces = manager.spaces(for: ProfileManager.defaultID)
+        XCTAssertEqual(counts.spacesUpdated, 1)
+        XCTAssertEqual(counts.spaces, 0)
+        XCTAssertEqual(spaces.map(\.name), ["First", "Work", "Last"], "replaced where it stood")
+        XCTAssertEqual(spaces.first?.id, first.id)
+        let replaced = spaces[1]
+        XCTAssertNotEqual(replaced.id, work.id)
+        XCTAssertEqual(replaced.tabURLs.map(\.path).count, 1)
+        XCTAssertNotEqual(replaced.tabURLs.first?.path, "/old", "Arc's tabs, not Vane's")
+        XCTAssertEqual(AirTraffic.rules.first?.destination, replaced.id.uuidString, "link rules follow the Space")
+    }
+
+    func testUpdateNeverReplacesASpaceThisRunCreated() async throws {
+        let counts = try await ArcImport.apply(scan(["Space", "space"]), update: true)
+        XCTAssertEqual(counts.spacesUpdated, 0)
+        XCTAssertEqual(counts.spacesSkipped, 1)
+        XCTAssertEqual(ProfileManager.shared.spaces(for: ProfileManager.defaultID).count, 1)
+    }
+
     func testPlaceholderWithTabsIsKept() async throws {
         let manager = ProfileManager.shared
         var placeholder = manager.createSpace(name: profileName, in: ProfileManager.defaultID)

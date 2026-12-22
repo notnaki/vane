@@ -258,13 +258,18 @@ private struct ChromeMenuSurface: View {
 
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
     /// Mac style draws the menu in system material and colours; see `SpaceChromeTheme.floating`.
+    @ScreenPref(SidebarToolPreferences.glassKey) private var glassPreference: Bool? = nil
+    private var glassMenus: Bool { glassPreference ?? Look.mac }
     private var surfaceTheme: SpaceChromeTheme { theme.floating }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if pointerX != nil && !pointerBelow { pointer }
-            surface
-            if pointerX != nil && pointerBelow { pointer }
+        // Mac style: the pointer's glass and the menu's merge into one piece.
+        GlassEffectContainer(spacing: 0) {
+            VStack(spacing: 0) {
+                if pointerX != nil && !pointerBelow { pointer }
+                surface
+                if pointerX != nil && pointerBelow { pointer }
+            }
         }
         .barColorScheme()
         .animation(reduced ? nil : Look.quick, value: theme)
@@ -281,10 +286,14 @@ private struct ChromeMenuSurface: View {
     }
 
     private var pointer: some View {
-        ChromeMenuPointer(x: pointerX ?? 0, below: pointerBelow)
-            .fill(surfaceTheme.bubble)
-            .background { if Look.mac { ChromeMenuPointer(x: pointerX ?? 0, below: pointerBelow).fill(Look.barMaterial) } }
+        let shape = ChromeMenuPointer(x: pointerX ?? 0, below: pointerBelow)
+        return shape.fill(Look.mac && glassMenus ? .clear : surfaceTheme.bubble)
             .frame(height: ChromeMenuLayout.pointerHeight)
+            .floatingSurface(shape, macGlass: glassMenus) { content in
+                content.background {
+                    if Look.mac { shape.fill(Look.barMaterial) }
+                }
+            }
             .accessibilityHidden(true)
     }
 
@@ -322,8 +331,19 @@ private struct ChromeMenuSurface: View {
             }
         }
         .padding(ChromeMenuLayout.inset)
-        .background(surfaceTheme.bubble, in: .rect(cornerRadius: 10))
-        .background { if Look.mac { Rectangle().fill(Look.barMaterial) } }
+        .floatingSurface(.rect(cornerRadius: 10), macGlass: glassMenus) { content in
+            content.background {
+                if glassMenus {
+                    Color.clear.glassEffect(.regular.tint(surfaceTheme.bubble.opacity(0.12)),
+                                            in: .rect(cornerRadius: 10))
+                } else {
+                    RoundedRectangle(cornerRadius: 10).fill(surfaceTheme.bubble)
+                }
+            }
+            .background {
+                if Look.mac { RoundedRectangle(cornerRadius: 10).fill(Look.barMaterial) }
+            }
+        }
         .clipShape(.rect(cornerRadius: 10))
     }
 

@@ -230,6 +230,21 @@ import XCTest
         XCTAssertTrue(sidebar.favourites.isEmpty)
     }
 
+    func testActionPopupOpensBelowButtonAndStaysOnItsDisplay() {
+        let screen = CGRect(x: -1440, y: 30, width: 1440, height: 870)
+        let button = CGRect(x: -710, y: 820, width: 28, height: 28)
+        for size in [CGSize(width: 400, height: 500), CGSize(width: 240, height: 190)] {
+            let frame = ExtensionWindowPresentation.actionFrame(size: size, below: button, visible: screen)
+            XCTAssertEqual(frame.midX, button.midX)
+            XCTAssertEqual(frame.maxY, button.minY - 6)
+            XCTAssertEqual(frame.size, size)
+            for x in [screen.minX, screen.maxX - button.width] {
+                let edge = CGRect(x: x, y: 70, width: button.width, height: button.height)
+                XCTAssertTrue(screen.contains(ExtensionWindowPresentation.actionFrame(size: size, below: edge, visible: screen)))
+            }
+        }
+    }
+
     /// AppKit throws, ending the app, on a non-finite or huge window frame; an extension's
     /// chrome.windows.update frame is made finite and kept on screen first.
     func testExtensionWindowFramesAreFiniteAndOnScreen() {

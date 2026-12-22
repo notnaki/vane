@@ -60,7 +60,9 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
                                                              configuration.window as? ExtWindow, context)
         }
         if let request = ExtensionDebuggerAPI.Request(configuration.url, base: context.baseURL) {
-            defer { sweepIdleGroups() }
+            // Only a request that drives a tab restarts the clock: an attached extension's
+            // event poll comes back every 25 s and would otherwise keep it from ever running out.
+            defer { if request.operation == "attach" || request.operation == "sendCommand" { sweepIdleGroups(of: context) } }
             return try await debugger.handle(request, tab: configuration.parentTab as? ExtTab, panels: sidePanels, for: context)
         }
         if let url = configuration.url, ExternalApps.isOwn(url.scheme) {
@@ -172,19 +174,29 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
 
     package func webExtensionController(_ controller: WKWebExtensionController,
                                 presentActionPopup action: WKWebExtension.Action,
-                                for context: WKWebExtensionContext) async throws {
+                                for context: WKWebExtensionContext,
+                                completionHandler: @escaping ((any Error)?) -> Void) {
+        // Consume readiness synchronously: an async hop could run after closePopup()
+        // and reading action.popupWebView then would create a new page.
+        do {
+            try popupReady(action, context: context)
+            completionHandler(nil)
+        } catch { completionHandler(error) }
+    }
+
+    private func popupReady(_ action: WKWebExtension.Action, context: WKWebExtensionContext) throws {
         // Taken first, whatever happens next: an anchor left in the table would come up
         // under the *next* popup, on a button nobody pressed.
         try requireActive(context)
         let tab = subject(of: action)
         let key = ActionKey(context, tab)
-        let anchor = anchors.removeValue(forKey: key)?.view
+        let anchor = anchors.removeValue(forKey: key)
         let name = context.webExtension.displayName ?? "An extension"
         guard let web = popupWebView(for: action) else {
             throw Failure("“\(name)” has no popup to show.")
         }
         let parent = tab.flatMap { store(holding: $0) }
-            ?? myStores.first { $0.window === anchor?.window } ?? frontmostStore
+            ?? myStores.first { $0.window === anchor?.owner } ?? frontmostStore
         guard let parent else {
             throw Failure("There is no window open to show “\(name)”'s popup in.")
         }
@@ -201,7 +213,8 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         }
         hold(true)
         let presentation = ExtensionWindowPresentation(web: web, context: context, action: action,
-            parentStore: parent, parentTab: tab, title: name) { [weak self] closed in
+            parentStore: parent, parentTab: tab, title: name,
+            anchor: anchor?.owner === parent.window ? anchor : nil) { [weak self] closed in
                 hold(false)
                 if self?.actionWindows[key] === closed { self?.actionWindows[key] = nil }
             }
@@ -210,7 +223,8 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         // exist. The unused SDK popover is not this view's presentation owner.
         configurePageUI(web, context: context, window: presentation.window)
         presentation.focusChanged = { [weak self, weak presentation] in
-            self?.sync()
+            if presentation?.usesActionAnchor == true { self?.setNeedsSync() }
+            else { self?.sync() }
             hold(presentation?.window.isKeyWindow == true)
         }
         presentation.show()
@@ -584,11 +598,14 @@ extension ExtensionHost {
         catch { return "reject " + error.localizedDescription }
     }
 
-    /// Checks for finished sessions' groups once the debugger has been quiet for `groupIdle`.
-    func sweepIdleGroups() {
-        idleSweep?.cancel()
-        idleSweep = Task { @MainActor [weak self] in
-            guard let idle = self?.groupIdle, (try? await Task.sleep(for: .seconds(idle + 1))) != nil, let self else { return }
+    /// Checks for finished groups once `context` has left its tabs alone for its idle time.
+    /// Each folder is held to its own extension's time, so one sweep may take others' too.
+    func sweepIdleGroups(of context: WKWebExtensionContext) {
+        let owner = context.baseURL.host ?? ""
+        let idle = ExtensionTabGroups.dissolveAfter(owner, fallback: groupIdle)
+        idleSweeps[owner]?.cancel()
+        idleSweeps[owner] = Task { @MainActor [weak self] in
+            guard (try? await Task.sleep(for: .seconds(idle + 1))) != nil, let self else { return }
             tabGroups.dissolveIdle(used: debugger.used, after: groupIdle, contexts: installed)
         }
     }

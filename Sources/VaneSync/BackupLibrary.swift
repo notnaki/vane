@@ -51,6 +51,8 @@ package struct BackupLibrary: @unchecked Sendable {
         // Turning password authentication off asks for it first; a restored file must not
         // do it without asking. Dropped, so the restore leaves it on (the default).
         if key == PasswordFillGate.requiredKey || key == PasswordsHooks.paneLockRequiredKey { return true }
+        // Agent control is turned on by hand on this Mac only; dropped, so a restore leaves it off.
+        if key == ControlHooks.allowKey { return true }
         return [HTTPSOnly.exceptionsKey, ExtensionConsent.baseKey].contains { isProfileKey(key, base: $0) }
     }
     /// Per-profile key for `base`: the base itself, or the base with a profile's suffix.

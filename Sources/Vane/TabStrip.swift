@@ -24,7 +24,8 @@ import SwiftUI
     /// Focus mode: the bar hides until the pointer reaches the window's top edge.
     package static let focusKey = "tabStripFocus"
     /// How far the lights rise from the sidebar's row to the bar's centre line.
-    static let lightsLift: CGFloat = Look.lightsCentre - height / 2
+    /// Computed: Mac style moves the sidebar's row while the app runs.
+    static var lightsLift: CGFloat { Look.lightsCentre - height / 2 }
 
     package static var enabled: Bool { UserDefaults.vane.bool(forKey: prefKey) }
     /// The page's margin with the sidebar away: the bar's when it is on, else the window frame's.

@@ -363,6 +363,20 @@ struct BottomBar: View {
                     .frame(width: 72, height: 34).glassEffect(.clear.interactive(), in: Capsule()).contentShape(Capsule())
             }
             .accessibilityLabel("New Search")
+            // Held: tabs closed lately, newest first, as Safari's + does.
+            .contextMenu {
+                if !browser.closed.isEmpty {
+                    Section("Recently Closed") {
+                        ForEach(browser.closed.suffix(8).reversed(), id: \.saved.id) { item in
+                            Button(item.saved.title.isEmpty ? URL.shownHost(item.saved.url.host() ?? "") : item.saved.title) {
+                                withAnimation(.smooth(duration: 0.3)) { browser.reopenClosed(item.saved.id) }
+                            }
+                        }
+                    }
+                }
+                Button("New Incognito Tab", systemImage: "eyeglasses") { browser.switchSpace(SpaceRow.incognito.id); browser.editing = .newTab }
+            }
+            .accessibilityAction(named: "Reopen Closed Tab") { browser.reopenClosed() }
             Spacer()
             Group {
                 if tab != nil {
@@ -543,11 +557,15 @@ struct PageMenu: View {
     static func confirm() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
     /// Safari's aA: smaller and larger by steps, remembered for the site.
     @State private var zoom: CGFloat?
+    /// Reader's own size, for every article, as in Safari; the menu sets it while Reader is on.
+    @AppStorage("readerSize") private var readerSize = 1.0
     private var textSize: some View {
-        let current = zoom ?? tab.zoom ?? SitePrefs.zoom(tab.url)
+        let reading = tab.reading != nil
+        let current = reading ? readerSize : zoom ?? tab.zoom ?? SitePrefs.zoom(tab.url)
         let index = SitePrefs.zoomSteps.firstIndex { $0 >= current - 0.001 } ?? 3
         func step(_ by: Int) {
             let next = SitePrefs.zoomSteps[max(0, min(SitePrefs.zoomSteps.count - 1, index + by))]
+            if reading { return withAnimation(.smooth(duration: 0.2)) { readerSize = next } }
             zoom = next; SitePrefs.applyZoom(next, to: tab.webView)
             if tab.isPrivate { tab.zoom = next } else { SitePrefs.setZoom(next, for: tab.url) }
         }
@@ -897,6 +915,8 @@ struct SearchSheet: View {
     @State private var selection: TextSelection?
     @FocusState private var focused: Bool
     @State private var scanning = false
+    /// The engine's completions for what's typed (Settings → Search Suggestions).
+    @State private var completions: [String] = []
     private var text: String { browser.query }
 
     var body: some View {
@@ -965,6 +985,21 @@ struct SearchSheet: View {
         .padding(.top, browser.selected == nil ? 110 : 70)
         .onAppear(perform: begin)
         .onChange(of: browser.editing) { begin() }
+        // Taking focus puts the caret at the end, undoing the select-all set before it: select the
+        // address again once the field has focus, or typing a new one tacked it onto the old.
+        .onChange(of: focused) {
+            guard focused, browser.editing == .current, let address = browser.selected?.url.absoluteString, browser.query == address else { return }
+            Task { selection = TextSelection(range: address.startIndex..<address.endIndex) }
+        }
+        // A new keystroke cancels the last one's wait, so a fast typist's middle letters never leave the phone.
+        .task(id: text) {
+            guard SearchEngine.suggests, space?.isIncognito != true, !idle, SearchEngine.mayAsk(text) else { completions = []; return }
+            try? await Task.sleep(for: .milliseconds(150))
+            // Switched to Incognito (or suggestions off) during the wait: nothing leaves.
+            guard !Task.isCancelled, SearchEngine.suggests, browser.spaceID != SpaceRow.incognito.id else { return }
+            let found = await browser.engine.suggestions(for: text)
+            if !Task.isCancelled { completions = found }
+        }
     }
 
     private func begin() {
@@ -1042,13 +1077,23 @@ struct SearchSheet: View {
         Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 4).padding(.top, 14)
     }
 
-    /// While typing: the search (or address) first, then history matches.
+    /// While typing: the search (or address) first, the engine's completions when they're on, then history matches.
     private var matches: some View {
         VStack(spacing: 2) {
             if let destination = browser.destination(for: text) {
                 let search = destination.absoluteString.contains("?q=")
                 Row(title: search ? "Search for \u{201C}\(text)\u{201D}" : destination.absoluteString,
                     icon: AnyView(Image(systemName: search ? "magnifyingglass" : "arrow.up.right"))) { browser.go(typed: text) }
+            }
+            ForEach(completions.filter { $0.caseInsensitiveCompare(text) != .orderedSame }, id: \.self) { phrase in
+                Row(title: phrase, icon: AnyView(Image(systemName: "magnifyingglass").opacity(0.5))) { browser.go(typed: phrase) } trailing: {
+                    // Safari's arrow: the phrase into the field, to keep typing from it.
+                    Button { browser.query = phrase + " "; selection = nil } label: {
+                        Image(systemName: "arrow.up.left").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                            .frame(width: 36, height: 36).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Use \(phrase)")
+                }
             }
             ForEach(browser.suggestions(for: text), id: \.self) { visit in
                 Row(title: visit.title, icon: AnyView(SiteIcon(url: visit.url, size: 18))) { browser.go(visit.url) } trailing: {
@@ -1082,7 +1127,7 @@ struct MacView: View {
                                     SiteIcon(url: tab.url, size: 20)
                                     VStack(alignment: .leading) {
                                         Text(tab.title.isEmpty ? tab.url.absoluteString : tab.title).lineLimit(1)
-                                        Text(tab.url.host() ?? "").font(.caption).foregroundStyle(.secondary)
+                                        Text(URL.shownHost(tab.url.host() ?? "")).font(.caption).foregroundStyle(.secondary)
                                     }
                                 }
                             }
@@ -1123,7 +1168,7 @@ struct ArchiveView: View {
                                     SiteIcon(url: item.url, size: 20)
                                     VStack(alignment: .leading) {
                                         Text(item.title).lineLimit(1)
-                                        Text(item.url.host() ?? "").font(.caption).foregroundStyle(.secondary)
+                                        Text(URL.shownHost(item.url.host() ?? "")).font(.caption).foregroundStyle(.secondary)
                                     }
                                 }
                             }
@@ -1263,22 +1308,42 @@ struct FolderView: View {
 
 struct ReaderView: View {
     let article: Article
+    @AppStorage("readerSize") private var size = 1.0
+    /// Body text a little larger than the system's, as a book sets it; follows Dynamic Type.
+    @ScaledMetric(relativeTo: .body) private var bodySize = 19
+    @ScaledMetric(relativeTo: .title2) private var headingSize = 24
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 32
     var body: some View {
+        let words = article.blocks.reduce(0) { $0 + $1.text.split(whereSeparator: \.isWhitespace).count }
         ScrollView {
             // Lazy: an article can run to thousands of blocks. Selection is per block either way.
-            LazyVStack(alignment: .leading, spacing: 16) {
-                Text(article.site).font(.subheadline).foregroundStyle(.secondary)
-                Text(article.title).font(.system(.largeTitle, design: .serif).bold())
-                ForEach(Array(article.blocks.enumerated()), id: \.offset) { _, block in
+            LazyVStack(alignment: .leading, spacing: 16 * size) {
+                HStack(spacing: 6) {
+                    SiteIcon(url: URL(string: "https://" + article.site) ?? URL(string: "https://example.com")!, size: 14)
+                    Text(URL.shownHost(article.site))
+                    Text("·")
+                    // ponytail: 230 words a minute, an adult's usual pace.
+                    Text("\(max(1, words / 230)) min read")
+                }
+                .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                .padding(.top, 8)
+                Text(article.title).font(.system(size: titleSize * size, weight: .bold, design: .serif))
+                    .lineSpacing(2).padding(.bottom, 6)
+                // The page's own h1 is usually the title again; it shows once.
+                let blocks = article.blocks.first.map { $0.heading && $0.text == article.title } == true ? Array(article.blocks.dropFirst()) : article.blocks
+                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                     Text(block.text)
-                        .font(block.heading ? .system(.title2, design: .serif).bold() : .system(.body, design: .serif))
-                        .lineSpacing(5).textSelection(.enabled)
-                        .padding(.top, block.heading ? 10 : 0)
+                        .font(block.heading ? .system(size: headingSize * size, weight: .semibold, design: .serif) : .system(size: bodySize * size, design: .serif))
+                        .lineSpacing(block.heading ? 2 : 7 * size).textSelection(.enabled)
+                        .padding(.top, block.heading ? 14 : 0)
+                        .accessibilityAddTraits(block.heading ? .isHeader : [])
                 }
             }
             .padding(.horizontal, 24).padding(.top, 12).padding(.bottom, Look.barHeight + 40)
             .frame(maxWidth: 680, alignment: .leading).frame(maxWidth: .infinity)
         }
+        // Text scrolls away under an opaque strip instead of running through the clock.
+        .scrollEdgeEffectStyle(.hard, for: .top)
         .background(Color(.systemBackground).ignoresSafeArea())
     }
 }
@@ -1295,11 +1360,15 @@ struct BookmarksView: View {
                     Section(group.folder ?? "Bookmarks") {
                         ForEach(group.links) { link in
                             Button { browser.open(link.url); onOpen() } label: {
-                                VStack(alignment: .leading) {
-                                    Text(link.title).lineLimit(1)
-                                    Text(link.url.host() ?? "").font(.caption).foregroundStyle(.secondary)
+                                HStack(spacing: 12) {
+                                    SiteIcon(url: link.url, size: 20)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(link.title).lineLimit(1)
+                                        Text(URL.shownHost(link.url.host() ?? "")).font(.caption).foregroundStyle(.secondary)
+                                    }
                                 }
                             }
+                            .foregroundStyle(.primary)
                             .swipeActions { Button("Delete", role: .destructive) { library.remove(link.id) } }
                         }
                     }
@@ -1417,6 +1486,7 @@ struct SettingsView: View {
     @State private var confirmClear = false
     @State private var styleChanged = false
     @State private var appIcon = UIApplication.shared.alternateIconName
+    @AppStorage("searchSuggestions") private var suggestions = false
     /// A row with its glyph on a coloured tile, as in the Settings app.
     private static func row(_ title: String, _ symbol: String, _ color: Color) -> some View {
         Label(title, systemImage: symbol).labelStyle(Glyph(color: color))
@@ -1467,8 +1537,13 @@ struct SettingsView: View {
                 } header: { Text("Look") } footer: {
                     Text(styleChanged ? "Streamlined applies the next time Vane opens." : "Denser rows and tiles, as on the Mac. Each Space's colours and icon are set from its ••• menu.")
                 }
-                Section("Browsing") {
+                Section {
                     Picker(selection: $browser.engine) { ForEach(SearchEngine.allCases) { Text($0.name).tag($0) } } label: { Self.row("Search Engine", "magnifyingglass", .green) }
+                    Toggle(isOn: $suggestions) { Self.row("Search Suggestions", "text.bubble.fill", .blue) }
+                } header: { Text("Search") } footer: {
+                    Text("Suggestions send what you type to \(browser.engine.name) as you type. Never in Incognito, and never for addresses.")
+                }
+                Section("Browsing") {
                     ArchivePicker(value: $browser.archiveAfter, glyph: .brown)
                     Toggle(isOn: $browser.blocksAds) { Self.row("Block Ads and Trackers", "shield.lefthalf.filled", .mint) }
                     Button {
@@ -1515,18 +1590,38 @@ struct SettingsView: View {
 
 struct HistoryView: View {
     @Environment(Browser.self) private var browser
+    @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     var body: some View {
-        List(query.isEmpty ? Array(browser.allHistory.prefix(500)) : browser.suggestions(for: query), id: \.self) { visit in
-            Button { browser.open(visit.url); dismiss() } label: {
-                VStack(alignment: .leading) {
-                    Text(visit.title).lineLimit(1)
-                    Text(visit.url.host() ?? "").font(.caption).foregroundStyle(.secondary)
+        let visits = query.isEmpty ? Array(browser.allHistory.prefix(500)) : browser.suggestions(for: query, limit: 200)
+        // By day, newest first, as Safari lists it.
+        // Only this device's own visits can go one by one; synced ones clear from Settings.
+        // With history sync on, a page deleted here would stay on the other devices: Clear History covers those.
+        let own = library.syncHistory ? [] : Set(browser.history)
+        let days = Dictionary(grouping: visits) { Calendar.current.startOfDay(for: $0.at) }.sorted { $0.key > $1.key }
+        List {
+            ForEach(days, id: \.key) { day, visits in
+                Section(Calendar.current.isDateInToday(day) ? "Today" : Calendar.current.isDateInYesterday(day) ? "Yesterday"
+                        : day.formatted(.dateTime.weekday(.wide).day().month(.wide))) {
+                    ForEach(visits, id: \.self) { visit in
+                        Button { browser.open(visit.url); dismiss() } label: {
+                            HStack(spacing: 12) {
+                                SiteIcon(url: visit.url, size: 20)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(visit.title.isEmpty ? visit.url.absoluteString : visit.title).lineLimit(1)
+                                    Text(URL.shownHost(visit.url.host() ?? "")).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(visit.at.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.tertiary)
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                        .swipeActions { if own.contains(visit) { Button("Delete", role: .destructive) { browser.forget(visit) } } }
+                    }
                 }
             }
         }
-
         .searchable(text: $query)
         .overlay { if browser.allHistory.isEmpty { ContentUnavailableView("No History", systemImage: "clock") } }
         .navigationTitle("History")

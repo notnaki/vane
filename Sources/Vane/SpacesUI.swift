@@ -159,10 +159,34 @@ extension Look {
     /// Returning from a canceled drag keeps its gentler timing.
     static let spaceReturn = Animation.spring(response: 0.16, dampingFraction: 0.9)
     /// A footer-height target leaves room for a rounded hover fill around the glyph.
-    package static let spaceDotHit: CGFloat = Look.footer
+    package static var spaceDotHit: CGFloat { Look.footer }
 }
 
 // MARK: - The Space's name
+
+/// Keep the Space icon outside this fit decision and the rename field out of it.
+struct SpaceHeadingText: View {
+    let name: String
+    let count: SpaceTabCount?
+
+    var body: some View {
+        HStack(spacing: Look.rowSpacing) {
+            Text(verbatim: name).font(Look.spaceTitle).lineLimit(1).layoutPriority(1)
+            Spacer(minLength: 0)
+            if let count {
+                ViewThatFits(in: .horizontal) {
+                    Text(verbatim: count.label).fixedSize()
+                    Text(verbatim: String(count.value)).fixedSize()
+                    Color.clear.frame(width: 0)
+                }
+                .font(Look.caption.weight(.medium)).monospacedDigit()
+                .foregroundStyle(Look.inkSecondary)
+                .accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
 
 /// The space's name in the sidebar header, which is a label until it is being renamed and a
 /// field while it is. Arc renames in place; an OS alert for two words is a modal dialog for
@@ -172,6 +196,7 @@ struct SpaceName: View {
     package let space: Space?
     /// What a window outside any Space shows instead — the profile's name.
     let fallback: String
+    let count: SpaceTabCount?
     @State private var draft = ""
     @FocusState private var focused: Bool
 
@@ -192,6 +217,8 @@ struct SpaceName: View {
                 // alternative is a field the user has to press Return in to be rid of.
                 .onChange(of: focused) { _, now in if !now { commit(space) } }
                 .accessibilityLabel("Space name")
+        } else if let count {
+            SpaceHeadingText(name: space?.name ?? fallback, count: count)
         } else {
             Text(space?.name ?? fallback).font(Look.spaceTitle)
         }
@@ -225,6 +252,9 @@ struct NewSpaceButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var menuAnchor = ChromeMenuAnchor()
     @ObservedObject private var batterySaver = BatterySaver.shared
+    @Environment(\.spaceChromeTheme) private var chromeTheme
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
 
     /// The footer sets its own font; the top row's glyphs share theirs.
     @ViewBuilder private var glyph: some View {
@@ -258,6 +288,12 @@ struct NewSpaceButton: View {
                 .frame(width: Look.footerControl, height: Look.footerControl).contentShape(.rect)
         }
             .buttonStyle(TactileButtonStyle())
+            // In the top row's capsule it has no glass of its own, so it lights a circle
+            // under the pointer, as the sidebar toggle beside it does.
+            .background(placement == .toolbar && enabled && hovering ? chromeTheme.hovered : .clear,
+                        in: ChromeGlassHoverShape(round: true))
+            .searchGatedHover($hovering, enabled: placement == .toolbar)
+            .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: enabled && hovering)
             .chromeGlass(placement == .toolbar ? .none : .circle)
             .vaneMotionPolicy()
             .background(ChromeMenuAnchorView(anchor: menuAnchor))
@@ -565,11 +601,12 @@ private struct SpaceStripReadiness: View {
     @Environment(\.nativeCachedSidebarBatches) private var nativeCachedBatches
     @State private var pinnedRows = Feel02SidebarRowsCache()
     @State private var todayRows = Feel02SidebarRowsCache()
+    @ScreenPref(TabBranches.preference) private var tabTrees = false
 
     private func declareNativePopulation() -> [String: [String]]? {
         guard nativeCachedBatches || NativeCachedSidebarBatchesExperiment.enabled else { return nil }
         let pinned = pinnedRows.resolve(in: store, shape: store.pins).rows
-        let today = todayRows.resolve(in: store, shape: store.todayShape).rows
+        let today = todayRows.resolve(in: store, shape: store.todayShape, tabTrees: tabTrees).rows
         let sections = ["today": today.map(\.id),
                         "pinned": store.pinnedSectionCollapsed ? [] : pinned.map(\.id)]
         SidebarNativeReadinessCoordinator.shared.expectPopulation(scope, sections: sections, populationOwnerID: ownerID)
@@ -1108,8 +1145,7 @@ package struct SpacePreviewList: View, Equatable {
                 CachedFavicon(cache: Favicons.cache(for: space.profileID),
                               url: fixedIcon == nil && page?.isFileURL != true ? page : nil) { cached in
                     SidebarPageIcon(icon: fixedIcon ?? cached, easel: page.flatMap(EaselAddress.boardID) != nil,
-                                    pr: row.pr, rounded: page?.isFileURL != true,
-                                    size: Look.rowIcon, faviconScale: pinned ? 1 : Look.sidebarFaviconScale)
+                                    pr: row.pr, rounded: page?.isFileURL != true, size: Look.rowIcon)
                 }
                 .frame(width: Look.rowIcon, height: Look.rowIcon)
                 if returning {
@@ -1616,6 +1652,10 @@ private struct SpaceSwipe: ViewModifier {
     /// A committed finger gesture belongs to its window even if a profile hop replaces
     /// the monitor. Consume its finger and momentum tail until the next beginning.
     private static let committedSwipes = NSHashTable<NSWindow>.weakObjects()
+    /// Any claimed gesture's momentum tail, committed or sprung back home: `Swipe.feed`
+    /// moves nothing on momentum. Handed to the tab list, its vertical drift dragged the
+    /// hidden list past its edge, and it showed rubber-banded once the swipe was over.
+    private static let claimedTails = NSHashTable<NSWindow>.weakObjects()
     private var monitor: Any?
     /// Weak, and kept, so `abort` has something to put back when the gesture is taken away
     /// rather than finished.
@@ -1937,7 +1977,11 @@ private struct SpaceSwipe: ViewModifier {
             if event.hasPreciseScrollingDeltas, let window = event.window, window === store.window {
                 if event.phase.contains(.began) {
                     Self.committedSwipes.remove(window)
+                    Self.claimedTails.remove(window)
                 } else if Self.committedSwipes.contains(window) {
+                    self.forget()
+                    return nil
+                } else if !event.momentumPhase.isEmpty, Self.claimedTails.contains(window) {
                     self.forget()
                     return nil
                 }
@@ -2468,6 +2512,7 @@ private struct SpaceSwipe: ViewModifier {
         // that drift is enough to lose the toss.
         claim = travelled.h > travelled.v * 1.5 ? .mine : .theirs
         guard claim == .mine else { return false }
+        Self.claimedTails.add(window)
         NativeSidebarLiveScroll.end(in: window)
         // A momentum tail is claimed only to be consumed: no fingers are down to carry a
         // caught slide on. Catching the return of a short flick with it stopped that

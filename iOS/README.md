@@ -21,5 +21,5 @@ Build with Xcode 27.1 or later (iOS 27.1 SDK, iPhone Duo layout).
 - Create the app in App Store Connect. Privacy Policy URL: the repository's `PRIVACY.md`.
   App Privacy: "Data Not Collected". Age rating: answer "Unrestricted Web Access" (rates 18+).
 - Product → Archive, then Distribute App → App Store Connect.
-- Being offered as the default browser needs Apple's separate
-  `com.apple.developer.web-browser` entitlement request; the app works without it.
+- The App ID has Apple's `com.apple.developer.web-browser` (Default Web Browser) capability. It must stay
+  ticked under the App ID's Capabilities, or signing fails.

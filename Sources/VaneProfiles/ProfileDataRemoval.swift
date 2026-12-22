@@ -32,7 +32,7 @@ import VanePasswords
         Downloads.forget(id, in: manager.directory)
         EaselStore.forget(id, directory: manager.directory)
         do { try ReadingQueueStore.forget(profileID: id, directory: manager.directory) }
-        catch { Toasts.show("Could not remove offline articles: \(error.localizedDescription)") }
+        catch { Toasts.show("Couldn’t remove offline articles", kind: .error, detail: error.localizedDescription) }
         if !manager.sandboxed {
             EaselWindow.forget(id)
             // Every recovery point holds this profile's history and Easels too.

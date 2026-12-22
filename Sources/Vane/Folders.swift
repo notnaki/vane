@@ -122,6 +122,11 @@ package struct Folder: Identifiable, Codable, Equatable, Sendable {
         let rest = String(name.dropFirst()).trimmingCharacters(in: .whitespaces)
         return rest.isEmpty ? name : rest
     }
+    /// The stored name for a rename typed over `shownName`: the status stays at its head,
+    /// so a rename can neither show nor delete it.
+    package func named(_ shown: String) -> String {
+        extensionStatus.map { "\(Character($0.rawValue)) \(shown)" } ?? shown
+    }
 }
 
 /// The whole shape of a sidebar section: folders, the tabs in them, and the order they are
@@ -161,6 +166,16 @@ package struct Pins: Codable, Equatable, Sendable {
         /// duplicate URLs keep their own arrival state through save and restoration.
         /// Optional keeps shapes saved before arrival previews decodable.
         var liveArrival: Bool? = nil
+        // Independent of tab IDs: shape persistence rewrites those as (possibly duplicate) URLs.
+        var branch: UUID?
+        var openedFrom: UUID?
+        var folded: Bool?
+        /// Projection-only: invalidate cached parent rows when hidden descendants change.
+        var hiddenTabCount = 0
+
+        private enum CodingKeys: String, CodingKey {
+            case row, parent, liveArrival, branch, openedFrom, folded
+        }
 
         package init(row: Row, parent: UUID? = nil, liveArrival: Bool? = nil) {
             self.row = row; self.parent = parent; self.liveArrival = liveArrival
@@ -409,6 +424,7 @@ package struct Pins: Codable, Equatable, Sendable {
         }
 
         var moved = Array(entries[range])
+        moved[0].openedFrom = nil
         if moved[0].parent != parent { moved[0].liveArrival = nil }
         moved[0].parent = parent       // the rows under it still point at folders inside it
         entries.removeSubrange(range)
@@ -471,7 +487,7 @@ package struct Pins: Codable, Equatable, Sendable {
     }
 
     /// A tab that stopped being pinned. Tabs have nothing under them, so this is one line.
-    package mutating func remove(tab id: String) { entries.removeAll { $0.id == id } }
+    package mutating func remove(tab id: String) { removeTabs { $0 == id } }
 
     /// A folder and everything under it, taken out of the section — half of dragging one
     /// across the divider. The rows keep their order and their nesting, and the folder itself
@@ -569,7 +585,7 @@ package struct Pins: Codable, Equatable, Sendable {
     /// at the end, which is where `TabStore.move` drops one.
     package mutating func sync(tabs live: [String]) {
         let known = Set(live)
-        entries.removeAll { entry in entry.tab.map { !known.contains($0) } ?? false }
+        removeTabs { !known.contains($0) }
         let have = Set(tabs)
         for id in live where !have.contains(id) {
             entries.append(Entry(row: .tab(id), parent: nil))
@@ -720,7 +736,17 @@ extension TabStore {
         switch TabStore.rowBeside(openerKind: tabs.first { $0.id == opener }?.kind) {
         case .leaveIt: break
         case .headOfToday: todayShape.insert(id.uuidString, after: nil)
-        case .afterOpener: todayShape.insert(id.uuidString, after: opener?.uuidString)
+        case .afterOpener:
+            guard let opener else { return }
+            if TabBranches.enabled,
+               split(containing: opener) == nil, !isTabLocked(opener) {
+                todayShape.insert(id.uuidString, after: opener.uuidString)
+                todayShape.attachLink(id.uuidString, to: opener.uuidString)
+            } else {
+                let anchor = ungroupedAnchor(for: opener)
+                todayShape.insert(id.uuidString, after: anchor)
+                if anchor != opener.uuidString { applyOrder(.today) }
+            }
         }
     }
 
@@ -760,7 +786,13 @@ extension TabStore {
                                   at spot: Pins.Spot) -> (from: Pins, to: Pins)? {
         guard !source.holdsLive(id) else { return nil }
         var from = source, to = dest
-        let rows = from.lift(folder: id)
+        var rows = from.lift(folder: id)
+        // Pinned has no tree controls. Preserve the folder, not hidden Today rows.
+        for i in rows.indices {
+            rows[i].branch = nil
+            rows[i].openedFrom = nil
+            rows[i].folded = nil
+        }
         guard !rows.isEmpty else { return nil }
         to.entries += rows              // at the end, at the top level; the `put` places it
         to.put(id.uuidString, at: spot)
@@ -808,7 +840,9 @@ extension TabStore {
         }
         savePins()
         guard saying else { return true }
-        Toasts.show((want == .pinned ? "Pinned " : "Unpinned ") + name,
+        Toasts.show(want == .pinned ? "Folder pinned" : "Folder unpinned",
+                    icon: .symbol(want == .pinned ? "pin" : "pin.slash"),
+                    spoken: (want == .pinned ? "Pinned " : "Unpinned ") + name,
                     action: ("Undo", { [weak self] in
                         guard let self, let back else { return }
                         self.move(folder: id, from: dest, to: source,
@@ -961,7 +995,7 @@ extension TabStore {
             unlockFolder(id) { [weak self] success in
                 guard let self else { return }
                 guard success, let currentShape = holder(of: id) else {
-                    Toasts.show("Folder remains locked.", in: self); return
+                    Toasts.show("Folder still locked", icon: .symbol("lock"), kind: .error, in: self); return
                 }
                 postponeFolderPreparation()
                 Motion.list { self[keyPath: currentShape].edit(folder: id) { $0.collapsed = false } }
@@ -1166,7 +1200,7 @@ extension TabStore {
         let named = shape.mapped { byID[$0].flatMap { TabStore.pinURL($0.pinnedURL) } }
         // Nothing but loose tabs is nothing worth writing: an empty shape is what a fresh
         // profile has, and leaving the key absent keeps `savedShape` honest about that.
-        guard named.entries.contains(where: { $0.folder != nil }) else {
+        guard named.entries.contains(where: { $0.folder != nil || $0.openedFrom != nil }) else {
             UserDefaults.vaneState.removeObject(forKey: key)
             return
         }
@@ -1289,7 +1323,7 @@ struct FolderNameField: View {
             .focused($focused)
             .onSubmit { commit() }
             .onExitCommand { cancel() }
-            .onAppear { draft = folder.name }
+            .onAppear { draft = folder.shownName }
             // Focus on the *next* turn, not inside `onAppear`. A click on a folder row also
             // folds it, so the rename starts while the list animation that click began is
             // still running — and a focus request made in that frame is dropped, leaving a
@@ -1308,8 +1342,8 @@ struct FolderNameField: View {
         guard !done else { return }
         done = true
         defer { if store.renamingFolder == folder.id { store.renamingFolder = nil } }
-        guard let name = TabActions.cleanName(draft), name != folder.name else { return }
-        store[keyPath: shape].edit(folder: folder.id) { $0.name = name }
+        guard let name = TabActions.cleanName(draft), name != folder.shownName else { return }
+        store[keyPath: shape].edit(folder: folder.id) { $0.name = folder.named(name) }
         store.savePins()
         axAnnounce("Renamed to \(name).")
     }

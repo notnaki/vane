@@ -1,5 +1,6 @@
 import Observation
 import SwiftUI
+import WebKit
 
 /// A sidebar show/hide (⌘S) or edge peek that plays on the render server.
 ///
@@ -46,7 +47,8 @@ extension Transaction {
     /// render server has moved it there, rather than hiding it at the first frame.
     var holdingOut = false
     /// A docked show/hide is moving the page card: it keeps the page laid out at its
-    /// widest edge, cut at the card's trailing edge, until the slide lands.
+    /// widest edge, cut at the card's trailing edge, until the slide lands. An opening
+    /// narrows the web view inside it with the card (`SidebarOpeningPage`).
     var dockedSliding = false
     /// Sliding in: the sidebar is inert until it lands. Its rows' enabled state flips
     /// once the motion is over, not in the update that starts it: `.disabled` walks
@@ -66,8 +68,9 @@ struct SidebarSlideDriver: NSViewRepresentable {
     let shown: Bool
     let peeking: Bool
 
-    final class Coordinator {
+    @MainActor final class Coordinator {
         var last: (shown: Bool, peeking: Bool)?
+        let page = SidebarOpeningPage()
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -77,6 +80,8 @@ struct SidebarSlideDriver: NSViewRepresentable {
         let now = (shown: shown, peeking: peeking)
         defer { context.coordinator.last = now }
         guard let last = context.coordinator.last, last != now else { return }
+        // Whatever comes next lays the page out itself.
+        context.coordinator.page.stop()
         // Hidden, the rows are not disabled (`LibrarySidebarCover`), and a row that has
         // the keyboard would keep it offscreen: a rename field still typing, say. Take it
         // out of them, as an opening Library does.
@@ -91,11 +96,18 @@ struct SidebarSlideDriver: NSViewRepresentable {
         let width = SidebarWidth.inWindow(store)
         let scale = view.window?.backingScaleFactor ?? 2
         let pageDelta = ((width - TabStrip.hiddenGap(store)) * scale).rounded() / scale
+        let page = context.coordinator.page
         let started = store.librarySwipeMonitor.slide.slideSidebar(slide,
-            distance: width + 2 * Look.floatingSidebarGap, pageDelta: pageDelta) { [weak store] in
+            distance: width + 2 * Look.floatingSidebarGap, pageDelta: pageDelta) { [weak store, weak page] in
+            page?.land()
             store?.sidebarSlideState.land()
         }
         if !started { state.land() }
+        else if slide == .docked(shown: true), let layer = store.librarySwipeMonitor.slide.sidebarLayers()?.page {
+            // The mask carries only this opening's counter-slide; the page layer also nets
+            // any leftover of a close still landing, which would leave a strip at the cut.
+            page.start(in: view, narrowing: pageDelta, following: layer.mask ?? layer)
+        }
     }
 
     private static func releaseRowFocus(in window: NSWindow) {
@@ -122,5 +134,114 @@ extension View {
             transaction.animation = nil
             transaction.sidebarServerSlide = slide
         }
+    }
+}
+
+/// A docked sidebar opening narrows the page with the card's visible edge, frame by frame.
+///
+/// The page keeps its widest layout until the slide lands (`dockedSliding`), so neither
+/// SwiftUI nor the window lays out mid slide; held there, the page kept its wide layout,
+/// cut at the card, and reflowed only at landing. Instead only the web view's own width
+/// follows the page layer's on-screen slide on the display link: one native frame
+/// change per frame, which WebKit coalesces into its next geometry update, instead of a
+/// window layout (about 20 ms) per frame. The host keeps its frame; at landing SwiftUI
+/// sizes it to the width the page already has, and the page is handed back to it.
+/// Closing needs none of this: its wider paint is prepared before it moves.
+@MainActor final class SidebarOpeningPage: NSObject {
+    private var link: CADisplayLink?
+    private weak var view: NSView?
+    private weak var host: WebHost?
+    private var wide: CGFloat = 0
+    private var delta: CGFloat = 0
+    /// The page's sliding layer. Its presentation is where the render server shows the
+    /// page now, so the width follows what is on screen rather than a clock of our own:
+    /// one started even a frame early narrowed the page ahead of the card, baring the
+    /// host's ground at the window's edge.
+    private weak var moving: CALayer?
+    private var moved = false
+    private var generation = 0
+
+    /// The page layer's model is already at its destination; the render server moves it
+    /// back `delta` points and returns it, starting at this turn's commit.
+    func start(in view: NSView, narrowing delta: CGFloat, following moving: CALayer) {
+        stop()
+        guard delta > 0 else { return }
+        // Found now, before SwiftUI lays out this update: `wide` is the pre-slide width,
+        // so a layout that narrows the host anyway (not held by `dockedSliding`) stops it.
+        // One page filling its host; a split's panes would part, so they keep the wide
+        // layout until landing as before.
+        guard let host = Self.onlyPage(in: view.window?.contentView), let web = host.web else { return }
+        self.view = view
+        self.host = host
+        self.delta = delta
+        self.moving = moving
+        moved = false
+        wide = host.bounds.width
+        PageResizeStyle.prepare(web, nextSize: NSSize(width: wide - delta, height: web.frame.height))
+        let link = view.displayLink(target: self, selector: #selector(frame(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    /// The slide landed: the page takes its final width now, and goes back to the host
+    /// as SwiftUI resizes it, or shortly after should no resize come.
+    func land() {
+        link?.invalidate()
+        link = nil
+        // A host resized since the last frame owns the page already.
+        guard let host, host.bounds.width == wide else { stop(); return }
+        host.slidePage(toWidth: wide - delta)
+        let generation = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.generation == generation else { return }
+            self.stop()
+        }
+    }
+
+    func stop() {
+        generation &+= 1
+        link?.invalidate()
+        link = nil
+        host?.endPageSlide()
+        host = nil
+    }
+
+    @objc private func frame(_ link: CADisplayLink) {
+        guard let window = view?.window, let moving else { stop(); return }
+        // A tab switch or a window resize took the page or the host over.
+        guard let host, let web = host.web, host.window === window, host.bounds.width == wide,
+              web.frame.width <= wide else { stop(); return }
+        // How far the page still is from its destination. Until the slide's commit reaches
+        // the render server the presentation sits at the destination too: hold the width.
+        let key = "transform.translation.x"
+        let shown = (moving.presentation()?.value(forKeyPath: key) as? CGFloat) ?? 0
+        let model = (moving.value(forKeyPath: key) as? CGFloat) ?? 0
+        let remaining = min(delta, abs(shown - model))
+        if remaining > 0.5 { moved = true }
+        guard moved else { return }
+        let progress = 1 - remaining / delta
+        let scale = window.backingScaleFactor
+        let width = ((wide - delta + remaining) * scale).rounded(.up) / scale
+        host.slidePage(toWidth: width)
+        if progress >= 1 { link.invalidate(); self.link = nil }
+    }
+
+    private static func onlyPage(in root: NSView?) -> WebHost? {
+        var found: [WebHost] = []
+        func visit(_ view: NSView) {
+            guard found.count < 2, !view.isHidden else { return }
+            if let host = view as? WebHost {
+                if !host.offscreen { found.append(host) }
+                return
+            }
+            view.subviews.forEach(visit)
+        }
+        root.map(visit)
+        guard found.count == 1, let host = found.first, let web = host.web, web.superview === host,
+              !web.isHidden, web.frame == host.bounds, web.autoresizingMask.contains(.width),
+              host.resizeFraction.width == 1,
+              host.subviews.allSatisfy({ $0 === web || !($0 is WKWebView) || $0.isHidden })
+        else { return nil }
+        return host
     }
 }

@@ -8,7 +8,7 @@ of these need a Vane account.
 
 ## Extensions
 
-Open **Extensions → Manage Extensions…**, **Settings → Advanced → Developer → Manage Extensions…**, or type
+Open **Extensions → Manage Extensions…**, **Settings → Advanced → Developer → Extensions → Manage…**, or type
 **Manage Extensions** in the command bar. The Extensions page opens as a
 [settings tab](BROWSING.md#settings-pages-in-a-tab); its profile menu picks whose
 extensions you see. Each profile has its own extensions. Private windows run none.
@@ -297,6 +297,15 @@ Xcode's `appintentsmetadataprocessor` to write `Metadata.appintents` into the ap
 macOS lists the actions of ad-hoc signed builds but rejects some of their App Intents
 requests, since they have no team ID, so try them in a build signed with your team.
 
+## Agents and the `vane` CLI
+
+With Settings → Advanced → Developer → **Allow agents to control Vane** on, agents running
+as you can drive Vane from a terminal with `Vane.app/Contents/Helpers/vane`: open tabs,
+read pages, click, type and take screenshots. A pill with **Stop** shows at the top of the page while an agent
+uses a page or a tab. It can't quit Vane, delete data, install extensions or change privacy
+and security settings, but its `eval` command can read anything a page can, passwords typed into it
+included, which is why the switch is off by default. See [the `vane` CLI](CLI.md).
+
 ## Live Folders
 
 A Live Folder is a pinned folder that fills itself. Choose **New Live Folder** from a
@@ -382,8 +391,12 @@ The extension's tabs sit next to Elements and Console.
 - **Apple's iCloud Passwords extension** can't run: macOS only starts its helper for
   Apple-approved browsers. See [Password manager](PASSWORD-MANAGER.md) and the
   [investigation](EXTENSION-VALIDATION.md#icloud-passwords-investigation--2026-11-22).
-- **Claude in Chrome** hasn't been tried with a real account. It can't drive background
-  tabs, read console or network events, or answer page dialogs.
+- **Claude in Chrome** hasn't been tried with a real account. It can't read console or
+  network events or answer page dialogs. Controlling background tabs, several at once, is a
+  permission: Vane asks the first time it reaches for a tab you aren't looking at, remembers
+  the answer, and shows it as **Control background tabs** on its page in Extensions. A driven
+  tab's sidebar row shows it, and it isn't suspended while driven. Without the permission, a
+  command on a background tab fails with a message telling the agent why and not to retry.
 - **`chrome.debugger`** supports evaluating script, screenshots, mouse, keys and
   navigation; other protocol commands fail. **`chrome.tabGroups`** colours aren't shown,
   groups stay in one window, and `tabs.onUpdated` doesn't report group changes.

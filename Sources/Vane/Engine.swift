@@ -187,8 +187,19 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         super.mouseDown(with: event)
     }
 
+    /// An agent's right click (`vane browse click --right`) still reaches the page as a
+    /// contextmenu event, but opens no native menu, whose tracking would wait for a person.
+    /// A deadline (system uptime), so a page that prevents its menu can't eat the user's next one.
+    package var suppressMenusUntil: TimeInterval = 0
+
     package override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
+        if ProcessInfo.processInfo.systemUptime < suppressMenusUntil {
+            suppressMenusUntil = 0
+            menu.removeAllItems()
+            DispatchQueue.main.async { menu.cancelTrackingWithoutAnimation() }
+            return
+        }
         if activeMenu !== menu {
             originalItems = menu.items.map { ($0, $0.title) }
             pageContextMenu = nil
@@ -678,6 +689,9 @@ package struct TitleReveal: Equatable, Sendable {
     var pipFrame: WKFrameInfo?
     /// Making noise the user can hear. Muting the tab clears it.
     @Published var audible = false
+    /// An agent driving Vane through the `vane` CLI is using this tab: the sidebar row's
+    /// glyph. Set and cleared by `AgentControlActivity`.
+    @Published package var agentUse: AgentUse?
     @Published package var favicon: NSImage?
     /// The link under the pointer, for the status bar. nil when nothing is hovered. Only
     /// the status bar reads it, so crossing links redraws nothing else; see `progress`.
@@ -764,8 +778,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// are, and both are written down so they come back after a relaunch. Almost everything
     /// that used to ask "is this pinned?" means this.
     package var stays: Bool { kind != .today }
-    /// True while this tab has no live page — see `suspend()`. Published so anything that
-    /// wants to badge the strip can, but nothing does: suspension is meant to be invisible.
+    /// True while this tab has no live page. Sidebar rows observe this without waking it.
     @Published package private(set) var suspended = false {
         didSet { if suspended { previewSnapshot = nil } }
     }
@@ -1471,6 +1484,17 @@ package struct TitleReveal: Equatable, Sendable {
         release()
     }
 
+    /// Rebuild a page whose content process stopped answering, in place: the same
+    /// back/forward list and scroll position, on a new process. Parked first and woken a
+    /// turn later, so SwiftUI sees the old view go and mounts the new one rather than
+    /// holding on to the view `release` just took down.
+    package func revive() {
+        guard !tornDown, !suspended, easelSession == nil, vanePage == nil, existingWeb != nil else { return }
+        suspend()
+        guard suspended else { return }
+        Task { @MainActor [weak self] in self?.resume() }
+    }
+
     /// A lock also parks pages still loading their first URL and removes cached pixels.
     func suspendForFolderLock() {
         if let url = currentURL ?? homeURL {
@@ -1596,6 +1620,7 @@ package struct TitleReveal: Equatable, Sendable {
         SiteBoosts.forget(tab: self)
         endPermissionDocument()
         WebNotifications.drop(tabID: id)
+        ControlHooks.tabClosed(id)
         presentationGeneration += 1
         windowSnapshot = nil
         easelSession?.liveItems.removeAll()
@@ -1978,7 +2003,7 @@ package struct TitleReveal: Equatable, Sendable {
                       self.readingDocumentGeneration == document, self.passwordOriginCurrent(origin, frame: frame),
                       self.passwordReadRequest == request else { return }
                 self.passwordSaveProblem = error.localizedDescription
-                if announcing { Toasts.show(error.localizedDescription); axAnnounce(error.localizedDescription) }
+                if announcing { Toasts.show("Couldn’t read saved passwords", kind: .error, detail: error.localizedDescription); axAnnounce(error.localizedDescription) }
             }
         }
     }
@@ -2118,7 +2143,7 @@ package struct TitleReveal: Equatable, Sendable {
                       self.readingDocumentGeneration == document, self.passwordOriginCurrent(login.origin, frame: frame),
                       self.passwordReadRequest == request else { return }
                 self.passwordSaveProblem = error.localizedDescription
-                if !automatic { Toasts.show(error.localizedDescription); axAnnounce(error.localizedDescription) }
+                if !automatic { Toasts.show("Couldn’t fill password", kind: .error, detail: error.localizedDescription); axAnnounce(error.localizedDescription) }
             }
         }
     }
@@ -3622,7 +3647,20 @@ package struct Stash {
     /// same value rather than a section field on every row, so a tab in a folder here stays
     /// an ordinary Today tab: it keeps auto-archiving, ⌘W archives it, and Clear takes it.
     /// See `TabStore.shape(of:)`, which is what tells the shared rows which one they are on.
-    @Published package var todayShape = Pins() { didSet { SharedTabs.schedule(from: self); outlineChanged() } }
+    @Published package var todayShape = Pins() {
+        didSet {
+            foldedBranches = nil
+            SharedTabs.schedule(from: self)
+            outlineChanged()
+        }
+    }
+    private var foldedBranches: Bool?
+    private var hasFoldedBranches: Bool {
+        if let foldedBranches { return foldedBranches }
+        let present = todayShape.entries.contains { $0.folded == true }
+        foldedBranches = present
+        return present
+    }
     /// What every mounted row's accessibility value looks up on each sidebar update, a tab
     /// switch included: built once per change to the tabs or a shape, not once per row.
     struct RowLookup {
@@ -3720,6 +3758,9 @@ package struct Stash {
             // All selection paths enforce the same boundary, before resume or auto PiP.
             if let id = current, isTabLocked(id) {
                 return
+            }
+            if let current, current != oldValue, hasFoldedBranches {
+                revealBranch(current)
             }
             if lockedFolderBackdrop != nil, lockedPageFolder == nil { lockedFolderBackdrop = nil }
             let selectedTab = tabs.first { $0.id == current }
@@ -3866,6 +3907,7 @@ package struct Stash {
     }
     var addressFocusRequest: AddressFocusRequest?
     /// The actual mounted address control; cached/profile roots never retain it here.
+    let toolbarAddress = ToolbarAddressAnchor()
     weak var mountedAddressEndpoint: MountedAddressButton?
     /// Presentation only, per Space and window: hiding pins never changes their contents.
     @Published private(set) var collapsedPinnedSpaces: Set<UUID> = []
@@ -4600,7 +4642,7 @@ package struct Stash {
                     SiteChanges.shared.bump()
                 })
             }
-            Toasts.show("Blocked a pop-up from \(site)", action: action, in: self, replacingCurrent: false, raisedByPage: true)
+            Toasts.show("Pop-up blocked", icon: .symbol("nosign"), spoken: "Blocked a pop-up from \(site)", action: action, in: self, replacingCurrent: false, raisedByPage: true)
         }
         // `window.close()`. Deferred a turn: WebKit is inside this web view's own delegate
         // call, and closing the tab drops the view — freeing it under the frame that is
@@ -4760,8 +4802,8 @@ package struct Stash {
         // and then reassigned `current` to the most recently used Today tab, and `current`'s
         // didSet *resumes* whatever it lands on — so one click on a pinned row's × swapped
         // the window's web view, woke a suspended tab and reloaded its page, all on the main
-        // actor before the click returned. Clearing the closed page's selection wakes
-        // nothing.
+        // actor before the click returned. Handing over only to a page that is already open
+        // wakes nothing.
         //
         // `tab.suspended` alone, and not "or it has no url": `resume` hands the web view a
         // load and clears `parkedURL` before `WKWebView.url` has caught up with it, so for
@@ -4783,9 +4825,10 @@ package struct Stash {
             if tab.stays, !asPaneClose, !sendHome(tab),
                !TabStore.all.contains(where: { $0 !== self && $0.onScreenTabs.contains { $0.id == id } }) { tab.suspend() }
         case .unload:
-            // Both parking in place and sending home close the page being shown. Leave
-            // the content column bare without selecting (and waking) another tab.
-            defer { if current == id { current = nil } }
+            // Both parking in place and sending home close the page being shown. Hand over
+            // to the most recent tab whose page is still up: nothing is woken, and the
+            // column is bare only when no other page is open.
+            defer { if current == id { current = openHandover(excluding: id) } }
             // Arc's rule: a pinned row remembers the url it was pinned at, and this press
             // puts it back there. It is the middle step of three — page → home → unpin.
             if sendHome(tab) { return }
@@ -4877,13 +4920,27 @@ package struct Stash {
     /// and nil leaves the column bare.
     var openPinHandover: Tab.ID? {
         TabStore.recentOpenPin(kinds: tabs.map(\.kind), lastActive: tabs.map(\.lastActive),
-                               open: tabs.map { !$0.suspended && !isTabLocked($0.id)
-                                   && ($0.existingWeb != nil || $0.easelSession != nil || $0.vanePage != nil) })
-            .map { tabs[$0].id }
+                               open: tabs.map(hasOpenPage)).map { tabs[$0].id }
+    }
+
+    /// What a window shows once the pinned page it was showing is unloaded: the most
+    /// recently used tab, of any section, whose page is still up. Never wakes one.
+    func openHandover(excluding id: Tab.ID) -> Tab.ID? {
+        TabStore.recentOpen(lastActive: tabs.map(\.lastActive),
+                            open: tabs.map { $0.id != id && hasOpenPage($0) }).map { tabs[$0].id }
+    }
+
+    private func hasOpenPage(_ tab: Tab) -> Bool {
+        !tab.suspended && !isTabLocked(tab.id)
+            && (tab.existingWeb != nil || tab.easelSession != nil || tab.vanePage != nil)
     }
 
     nonisolated static func recentOpenPin(kinds: [TabKind], lastActive: [Date], open: [Bool]) -> Int? {
-        kinds.indices.filter { kinds[$0] == .pinned && open[$0] }.max { lastActive[$0] < lastActive[$1] }
+        recentOpen(lastActive: lastActive, open: kinds.indices.map { kinds[$0] == .pinned && open[$0] })
+    }
+
+    nonisolated static func recentOpen(lastActive: [Date], open: [Bool]) -> Int? {
+        open.indices.filter { open[$0] }.max { lastActive[$0] < lastActive[$1] }
     }
 
     package func cycle(_ delta: Int) {
@@ -4991,7 +5048,7 @@ package struct Stash {
         // disk. An undo undoes the thing it is offered for and nothing else.
         let spot = pins.spot(of: id.uuidString), order = tabs.map(\.id)
         togglePinned(id)
-        Toasts.show("Unpinned", action: ("Undo", { [weak self] in
+        Toasts.show("Unpinned", icon: .symbol("pin.slash"), action: ("Undo", { [weak self] in
             self?.repin(id, spot: spot, order: order)
         }), in: self)
     }
@@ -5440,7 +5497,7 @@ package struct Stash {
         rememberSpace()
         // After the switch, and not always in `self`: a hop parks this store and the toast
         // belongs in the sidebar the user is now looking at.
-        Toasts.show("New Space created", in: Windows.current ?? self)
+        Toasts.show("Space created", icon: .symbol("plus.square"), in: Windows.current ?? self)
     }
 
     /// Same thing a `spaceRevision` bump does, for the code outside `update(space:)` that
@@ -5908,7 +5965,7 @@ package struct Stash {
             if let selected = loose.current, tabs.contains(where: { $0.id == selected }) { current = selected }
             normaliseSections()
             syncShapes()
-            if !saveCurrentSpace() { Toasts.show("Could not save Space", in: self) }
+            if !saveCurrentSpace() { Toasts.show("Couldn’t save Space", kind: .error, in: self) }
         }
         // Only when the landing found nothing at all. A Space of pinned rows and no Today
         // tabs lands on a row, and the command bar over the page it just opened would be a
@@ -6045,7 +6102,7 @@ package struct Stash {
         palette = nil                      // the editor is the thing to look at, not the bar
         rememberSpace()
         editingSpace = space.id            // opens the inline name/icon/colour editor
-        Toasts.show("New Space created", in: self)
+        Toasts.show("Space created", icon: .symbol("plus.square"), in: self)
         return spaces.first { $0.id == space.id } ?? space
     }
 }

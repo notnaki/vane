@@ -201,9 +201,9 @@ extension ExtensionTabGroupsAPI {
 }
 
 extension ExtensionTabGroups {
-    /// An extension's group whose tabs it has not driven for `idle` is a session it has
-    /// finished. Claude's own clean-up for that waits on a flag Anthropic sets per account,
-    /// so Vane does it too. The folder goes, its tabs stay, out of the shared folder too.
+    /// An extension's group whose tabs it has not driven for its idle time (`idle` unless the
+    /// user picked one) is a session it has finished. Claude's own clean-up for that waits on
+    /// a flag Anthropic sets per account, so Vane does it too. The folder goes, its tabs stay, out of the shared folder too.
     // ponytail: idle time is the only signal; an extension that says it is done would be better.
     func dissolveIdle(used: [Tab.ID: (owner: String, at: Date)], after idle: TimeInterval, contexts: [WKWebExtensionContext]) {
         let now = Date()
@@ -216,7 +216,7 @@ extension ExtensionTabGroups {
                 guard let owner = folder.extensionOwner, Self.dissolves(owner),
                       let last = shape.tabs(in: folder.id).compactMap({ UUID(uuidString: $0).flatMap { used[$0] } })
                           .filter({ $0.owner == owner }).map(\.at).max(),
-                      now.timeIntervalSince(last) >= idle, let i = shape.index(of: folder.id) else { continue }
+                      now.timeIntervalSince(last) >= Self.dissolveAfter(owner, fallback: idle), let i = shape.index(of: folder.id) else { continue }
                 let parent = shape.entries[i].parent
                 let rows = shape.entries.filter { $0.parent == folder.id }.map(\.id)
                 shape.remove(folder: folder.id)

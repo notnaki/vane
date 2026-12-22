@@ -89,7 +89,7 @@ import SwiftUI
                            width: max(width, (accessoryView?.frame.width ?? 0)))
     }
 
-    private func prepare(_ respond: @escaping (NSApplication.ModalResponse) -> Void) {
+    func prepare(_ respond: @escaping (NSApplication.ModalResponse) -> Void) {
         // The alert pop, unless the user asked for less motion (Reduce Motion or Battery Saver).
         window.animationBehavior = Motion.reduced ? .none : .alertPanel
         if buttons.isEmpty { addButton(withTitle: "OK") }
@@ -99,6 +99,9 @@ import SwiftUI
         }
         pressed = answer
         let host = NSHostingView(rootView: content(respond: answer))
+        // The hidden titlebar is still a safe area; without this every card gets ~28 pt of
+        // empty space above its title on top of the 18 pt padding.
+        host.safeAreaRegions = []
         window.contentView = host
         window.setContentSize(host.fittingSize)
     }

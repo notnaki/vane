@@ -97,11 +97,33 @@ struct NativeSidebarStructuralKey: Equatable {
     private var withdrawn: Set<UUID> = []
     private var scheduled = false
     private var started = false
+    private var lastEnqueue = 0
+    /// How long the barrier waits after the last row enqueued before starting with the rows
+    /// that came. A row that never enqueued (its owner hidden, not removed, so it never
+    /// withdrew) otherwise held the whole strip folded beneath its header, its slots empty,
+    /// until the next fold. Counted from each enqueue, so owners still mounting on a busy
+    /// main thread keep the strip together. Rows enqueued after the start land at rest, as a
+    /// late owner already does.
+    static var deadline: Duration = .milliseconds(200)
     init(animation: Animation) { self.animation = animation }
     func admit(_ ids: Set<UUID>) {
         guard !started else { return }
+        // Only the first admission arms it: every reconcile admits again, and a busy
+        // section reconciling within each deadline would otherwise postpone it for good.
+        let first = expected == nil
         expected = ids.subtracting(withdrawn)
+        if first && !pending.isEmpty { armDeadline() }
         scheduleIfReady()
+    }
+    private func armDeadline() {
+        lastEnqueue &+= 1
+        let mark = lastEnqueue
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.deadline)
+            guard let self, mark == self.lastEnqueue, !self.started, self.expected != nil,
+                  !self.pending.isEmpty else { return }
+            self.start()
+        }
     }
     func enqueue(_ id: UUID, apply: @escaping () -> Void, completed: @escaping () -> Void) {
         guard !started else {
@@ -113,6 +135,7 @@ struct NativeSidebarStructuralKey: Equatable {
         }
         withdrawn.remove(id)
         pending[id] = Request(apply: apply, completed: completed)
+        armDeadline()
         scheduleIfReady()
     }
     func withdraw(_ id: UUID) {
@@ -130,14 +153,17 @@ struct NativeSidebarStructuralKey: Equatable {
             self.scheduled = false
             guard !self.started, let expected = self.expected, !expected.isEmpty,
                   expected.isSubset(of: Set(self.pending.keys)) else { return }
-            self.started = true
-            let requests = Array(self.pending.values)
-            self.pending.removeAll()
-            withAnimation(self.animation, completionCriteria: .removed) {
-                requests.forEach { $0.apply() }
-            } completion: {
-                requests.forEach { $0.completed() }
-            }
+            self.start()
+        }
+    }
+    private func start() {
+        started = true
+        let requests = Array(pending.values)
+        pending.removeAll()
+        withAnimation(animation, completionCriteria: .removed) {
+            requests.forEach { $0.apply() }
+        } completion: {
+            requests.forEach { $0.completed() }
         }
     }
 }
@@ -1199,7 +1225,9 @@ private final class NativeBatchMouseObservation {
 
         // Rows arriving under a folder that opens roll out beneath its header as one strip.
         var rollouts: [Int: SidebarFolderRolloutGeometry] = [:]
-        var folderAncestors: [(depth: Int, index: Int, id: String, distance: CGFloat, start: NativeSidebarRolloutStart)] = []
+        // `edge`: the first index below the folder's rows that were already showing — its
+        // header, or a collapsed live folder's arrivals. The strip rolls out from under it.
+        var folderAncestors: [(depth: Int, index: Int, id: String, distance: CGFloat, start: NativeSidebarRolloutStart, edge: Int)] = []
         for (index, row) in rows.enumerated() {
             folderAncestors.removeAll { $0.depth >= row.visible.depth }
             let ancestor = folderAncestors.last { $0.distance > 0 }
@@ -1210,7 +1238,11 @@ private final class NativeBatchMouseObservation {
                                                     width: bounds.width, height: Look.rowHeight + ancestor.distance)) {
                 rollouts[index] = SidebarFolderRolloutGeometry(distance: ancestor.distance,
                     headerID: ancestor.id, animation: motion.animation,
-                    clipTop: CGFloat(ancestor.index + 1 - index) * pitch, start: ancestor.start)
+                    clipTop: CGFloat(ancestor.edge - index) * pitch, start: ancestor.start)
+            }
+            // Clipped at the header alone, the strip rolled down over the arrivals.
+            if previousRows[row.id] != nil {
+                for i in folderAncestors.indices { folderAncestors[i].edge = index + 1 }
             }
             if let folder = row.visible.entry.folder {
                 let opening = animatesDisclosure && !folder.collapsed
@@ -1224,7 +1256,7 @@ private final class NativeBatchMouseObservation {
                 let visibleTravel = max(pitch, disclosureViewport.maxY - CGFloat(index + 1) * pitch)
                 folderAncestors.append((row.visible.depth, index, row.id,
                     min(CGFloat(revealedCount) * pitch, visibleTravel),
-                    NativeSidebarRolloutStart(animation: motion?.animation ?? Look.quick)))
+                    NativeSidebarRolloutStart(animation: motion?.animation ?? Look.quick), index + 1))
             }
         }
         func travel(_ index: Int) -> Travel {
@@ -2155,8 +2187,9 @@ struct NativeCachedSidebarBatchSectionRows<Content: View>: View {
             contentKey: stability?.pullRequests, content: content)
             .equatable()
             // Only the native section caches positions and hit regions at a fixed pitch.
-            // Replace those caches on density changes, not the scroll view or browser.
-            .id(Look.streamlined)
+            // Replace those caches on density changes, not the scroll view or browser. The
+            // pitch differs in every interface style, Mac included.
+            .id(Look.rowHeight)
             .frame(height: max(0, CGFloat(rows.count) * (Look.rowHeight + Look.rowGap) - Look.rowGap))
             .vaneMotionPolicy()
     }

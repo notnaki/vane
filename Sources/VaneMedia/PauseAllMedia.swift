@@ -32,7 +32,7 @@ import vane
         func finish() {
             guard !state.done else { return }
             state.done = true
-            Toasts.show(summary(paused: state.paused, still: stillPlaying().subtracting(calls)))
+            Toasts.show(summary(paused: state.paused, still: stillPlaying().subtracting(calls)), icon: .symbol("pause.circle"))
         }
         guard !frames.isEmpty else { finish(); return }
         for (tab, frame) in frames {

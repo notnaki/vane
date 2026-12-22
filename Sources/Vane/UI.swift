@@ -214,11 +214,38 @@ package final class WebHost: NSView {
             PageResizeStyle.prepare(web, nextSize: next)
         }
         super.setFrameSize(newSize)
+        // The landing layout (or anything else) resized the host: it owns the page again.
+        if previous != newSize { endPageSlide() }
         if previous != newSize {
             resizeLayoutAckScheduled = false
             pageLayoutDidResize?()
         }
         if wasEmpty, !offscreen, let web { PageResizeStyle.warm(web) }
+    }
+
+    /// The page a sidebar opening is sizing directly (`SidebarOpeningPage`), with its
+    /// autoresizing mask, suspended so the host's resize at landing cannot apply twice.
+    private var slidingPage: (web: WKWebView, mask: NSView.AutoresizingMask)?
+
+    /// Sizes the shown page `width` wide at the host's origin, leaving the host as it is.
+    func slidePage(toWidth width: CGFloat) {
+        guard let web, web.superview === self else { return }
+        if slidingPage?.web !== web {
+            endPageSlide()
+            slidingPage = (web, web.autoresizingMask)
+            web.autoresizingMask = []
+        }
+        if web.frame.width != width { web.setFrameSize(NSSize(width: width, height: web.frame.height)) }
+    }
+
+    /// Hands the page back to autoresizing, filling the host.
+    func endPageSlide() {
+        guard let (page, mask) = slidingPage else { return }
+        slidingPage = nil
+        // A page moved to another host belongs to that host's resize owner now.
+        guard page.superview === self else { return }
+        page.autoresizingMask = mask
+        if page.frame != bounds { page.frame = bounds }
     }
 
     /// A resize owner handing the page back to autoresizing absorbs sub-point edge error.
@@ -747,7 +774,7 @@ private struct BrowserWindowContent: View {
                 .frame(width: 6)
                 .frame(maxHeight: .infinity)
                 .contentShape(.rect)
-                .onHover { if $0 { peekTask?.cancel(); peeking = true } }
+                .onHover { if $0 { peeking = true; endPeek() } }
                 .accessibilityHidden(true)      // ⌘S is the accessible route back
         }
     }
@@ -777,14 +804,13 @@ private struct BrowserWindowContent: View {
             }
             // Above the page during edge reveal and dismissal; below the resize handle.
             .zIndex(1)
-            .onHover { hovering in
-                guard visible, !store.sidebarShown else { return }
-                hovering ? peekTask?.cancel() : endPeek()
-            }
     }
 
     /// Like Arc, leaving the panel doesn't close it: it stays out until the pointer is
     /// `Look.peekReleaseDistance` past its right edge, so overshooting it is harmless.
+    /// Polled from the moment the peek opens, not armed by a hover exit: the sidebar takes
+    /// no hits while it slides in, and a window in front swallows the exit, so a quick
+    /// flick out or a trip to another window left it stuck open.
     /// A held bar (Site Controls open) keeps it out too: leaving the sidebar for its
     /// popover would otherwise slide the anchor away and disable the popover's controls.
     private func endPeek() {
@@ -793,7 +819,9 @@ private struct BrowserWindowContent: View {
             // ponytail: polls the pointer every 30ms, the page's WKWebView swallows hover;
             // an event monitor if this ever shows up in a profile.
             repeat { try? await Task.sleep(for: .milliseconds(30)) }
-            while !Task.isCancelled && (store.barHeld > 0 || !pointerPastPeek)
+            // Event tracking: a menu from the sidebar is open, and the panel stays under it.
+            while !Task.isCancelled && (store.barHeld > 0 || RunLoop.main.currentMode == .eventTracking
+                                        || !pointerPastPeek)
             guard !Task.isCancelled else { return }
             peeking = false
         }
@@ -1199,6 +1227,8 @@ struct WebCard: View {
             .animation(reduceMotion || batterySaver.isActive ? nil : .easeOut(duration: 0.2),
                        value: profileManager.saveFailures)
         }
+        // An agent driving this window through `vane`: top centre, over the page it acts on.
+        .overlay(alignment: .top) { AgentControlPill(owner: ObjectIdentifier(store)).padding(.top, 10) }
         // Drag targets stay above the page controls without determining its size.
         .overlay { SplitDropWell() }
         // The status bar: the hovered link's url, bottom-left, inside the card's clip the
@@ -1985,8 +2015,27 @@ private struct NavigationTarget: ViewModifier {
 /// Peek keep their own bar.
 @MainActor package enum MainToolbar {
     static let prefKey = "mainWindowShowsToolbar"
+    package static let enhancementsKey = "mainToolbarEnhancements"
+    package static let inlineAddressKey = "mainToolbarInlineAddress"
+    static var inlineAddress: Bool {
+        shown && (ScreenPrefs.shared.value(for: inlineAddressKey, in: .vane) as? Bool ?? false)
+    }
+
+    static var expanded: Bool {
+        usesEnhancements(toolbarShown: shown,
+                         optedIn: ScreenPrefs.shared.value(for: enhancementsKey, in: .vane) as? Bool ?? false)
+    }
+
+    static func usesEnhancements(toolbarShown: Bool, optedIn: Bool) -> Bool { toolbarShown && optedIn }
+
     /// The strip's height, which is also how far the page's top edge moves.
-    static let height = Look.pillHeight
+    // Match the sidebar light centre and give the glass room for its edge and shadow.
+    static var height: CGFloat { height(macStyle: Look.mac, expanded: expanded) }
+
+    static func height(macStyle: Bool, expanded: Bool) -> CGFloat {
+        macStyle && expanded ? 2 * Look.lightsCentre : Look.pillHeight
+    }
+    static var groupHeight: CGFloat { Look.mac ? Look.headerControl : 28 }
     /// With the sidebar away the lights step into the strip: in by the card's margin, and
     /// down onto the strip's centre line.
     static func lightsShift(pageGap: CGFloat) -> CGSize {
@@ -2020,6 +2069,12 @@ private struct NavigationTarget: ViewModifier {
     }
 }
 
+// The palette and page are sibling, window-sized hosting views. Share only
+// the active field's rect, not the toolbar or its navigation state.
+@MainActor @Observable final class ToolbarAddressAnchor {
+    var frame: CGRect = .zero
+}
+
 /// The strip itself: the sidebar's own buttons, then the host centred as plain text, and
 /// the pill's page actions at the trailing edge. With the sidebar away the strip in the
 /// window's top-leading corner leads with the lights and the sidebar toggle, the sidebar's
@@ -2046,9 +2101,20 @@ struct MainToolbarBar: View {
     /// that names none, which leaves the card's ground.
     @State private var theme: NSColor?
     @AppStorage(TabStrip.prefKey, store: .vane) private var tabStrip = false
+    @State private var toolsFit = false
+    @State private var density = ToolbarDensity.full
+    @State private var spaceSize = ToolbarSpaceSize.hidden
 
     var body: some View {
-        MainToolbarRow(spacing: Look.inset) {
+        if MainToolbar.expanded {
+            enhancedRow
+        } else {
+            stockRow
+        }
+    }
+
+    private var stockRow: some View {
+        MainToolbarRow(spacing: Look.inset, stock: true) {
             HStack(spacing: Look.inset) {
                 // Under tabs across the top, the bar holds the lights.
                 if leads && !store.sidebarShown && !store.libraryOpen && !tabStrip {
@@ -2064,7 +2130,7 @@ struct MainToolbarBar: View {
         .padding(.horizontal, Look.inset)
         .font(Look.icon)
         .foregroundStyle(Look.inkSecondary)
-        .frame(height: MainToolbar.height)
+        .frame(height: Look.pillHeight)
         // Controls come and go with a fade, never a cut: on hover and as focus moves.
         .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: trimmed)
         .onHover { hovering = $0 }
@@ -2076,6 +2142,72 @@ struct MainToolbarBar: View {
         // Opaque on purpose: a window-glass strip per pane put live blur under the
         // floating sidebar and made its slide stutter.
         .background(Color(nsColor: theme ?? Look.pageGround))
+        .onReceive(themes) { theme = $0 }
+        .overlay(alignment: .bottom) { Rectangle().fill(Look.hairline).frame(height: 1) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Toolbar")
+    }
+
+    @ViewBuilder private var enhancedRow: some View {
+        // Under tabs across the top, the bar holds the lights.
+        let lights = leads && !store.sidebarShown && !store.libraryOpen && !tabStrip
+        let placement = ToolbarSpacePlacement(leads: leads, peeking: store.sidebarPeeking,
+                                              library: store.libraryOpen)
+        MainToolbarRow(spacing: Look.inset, fillsAddress: Look.mac) {
+            HStack(spacing: Look.inset) {
+                if lights {
+                    TopRow(showsNavigation: false).fixedSize().transition(.opacity)
+                }
+                if placement != .absent, spaceSize != .hidden {
+                    ToolbarSpaceMenu(store: store, size: spaceSize, visible: placement == .visible)
+                        .transition(.opacity)
+                }
+                if density == .full {
+                    NavButtons(tab: tab, spacing: Look.mac ? 0 : 6, reloads: !trimmed)
+                        .chromeGlass(.capsule)
+                }
+            }
+            // The host, then its page actions: two of the row's three parts.
+            AddressPill(store: store, tab: tab, plain: true, actions: !trimmed,
+                        close: pane ? { [weak store] in if let id = tab?.id { store?.archive(id) } } : nil)
+        }
+        .padding(.horizontal, Look.inset)
+        .font(Look.headerIcon)
+        .foregroundStyle(MacSurface.controlInk)
+        .frame(height: MainToolbar.height)
+        .environment(\.extensionPlacement, .below)
+        .environment(\.toolbarPinsFit, toolsFit)
+        .environment(\.toolbarDensity, density)
+        .onGeometryChange(for: ToolbarDensity.self) { [lights] proxy in
+            ToolbarDensity(width: proxy.size.width, lights: lights)
+        } action: { density = $0 }
+        .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: density)
+        .environment(\.popoverScheme, colorScheme)
+        .onGeometryChange(for: Bool.self) { [lights] proxy in
+            proxy.size.width >= (Look.mac && lights ? 840 : 720)
+        } action: { toolsFit = $0 }
+        .onGeometryChange(for: ToolbarSpaceSize.self) { [lights] in
+            ToolbarSpaceSize(width: $0.size.width, lights: lights)
+        } action: { spaceSize = $0 }
+        .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: spaceSize)
+        // Controls come and go with a fade, never a cut: on hover and as focus moves.
+        .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: trimmed)
+        .onHover { hovering = $0 }
+        .background { if !pane { WindowDragArea() } }
+        .modifier(PaneStripDrag(tab: pane ? tab : nil))
+        // Glass follows the window, not the site's (occasionally neon) theme.
+        .environment(\.colorScheme, Look.mac ? colorScheme : (theme.map { Self.light($0) ? .light : .dark } ?? colorScheme))
+        // The page's colour, as Arc's strip wears it, else the card's own opaque ground.
+        // Opaque on purpose: a window-glass strip per pane put live blur under the
+        // floating sidebar and made its slide stutter.
+        .background {
+            if Look.mac {
+                Color(nsColor: Look.pageGround)
+                    .overlay { if let theme { Color(nsColor: theme).opacity(0.10) } }
+            } else {
+                Color(nsColor: theme ?? Look.pageGround)
+            }
+        }
         .onReceive(themes) { theme = $0 }
         .overlay(alignment: .bottom) { Rectangle().fill(Look.hairline).frame(height: 1) }
         .accessibilityElement(children: .contain)
@@ -2194,11 +2326,28 @@ private struct PaneStripDrag: ViewModifier {
     }
 }
 
-/// Leading group, centred host, trailing group. The host gets only the room between the
-/// wider side and its mirror, so it stays centred and truncates rather than running under
-/// a button. ponytail: a narrow window can still squeeze the host to nothing.
+/// Keep the address centred until that would squeeze it below a readable width.
+/// Then move it just enough to use the gap between the actual controls.
 struct MainToolbarRow: Layout {
     var spacing: CGFloat
+    var fillsAddress = false
+    var stock = false
+
+    func addressSlot(width: CGFloat, lead: CGFloat, trail: CGFloat) -> CGRect {
+        if stock {
+            let room = max(0, width - 2 * (max(lead, trail) + spacing))
+            return CGRect(x: (width - room) / 2, y: 0, width: room, height: 0)
+        }
+        let start = lead + spacing
+        let end = width - trail - spacing
+        if fillsAddress {
+            return CGRect(x: start, y: 0, width: max(0, end - start), height: 0)
+        }
+        let centred = width - 2 * (max(lead, trail) + spacing)
+        let room = min(max(0, end - start), max(140, centred))
+        let x = max(start, min((width - room) / 2, end - room))
+        return CGRect(x: x, y: 0, width: room, height: 0)
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         CGSize(width: proposal.width ?? 0,
@@ -2210,10 +2359,10 @@ struct MainToolbarRow: Layout {
         let lead = first.sizeThatFits(.unspecified).width, trail = last.sizeThatFits(.unspecified).width
         first.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
         last.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
-        let room = max(0, bounds.width - 2 * (max(lead, trail) + spacing))
+        let slot = addressSlot(width: bounds.width, lead: lead, trail: trail)
         for middle in subviews.dropFirst().dropLast() {
-            middle.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
-                         proposal: ProposedViewSize(width: room, height: bounds.height))
+            middle.place(at: CGPoint(x: bounds.minX + slot.midX, y: bounds.midY), anchor: .center,
+                         proposal: ProposedViewSize(width: slot.width, height: bounds.height))
         }
     }
 }
@@ -2273,6 +2422,7 @@ package struct AddressPill: View {
 }
 
 private struct PillBody: View {
+    @Environment(\.toolbarDensity) private var density
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @Environment(\.sidebarDropMarker) private var dropMarker
     /// Not `@EnvironmentObject`: that re-ran the pill, about 5 ms, for every publication
@@ -2306,14 +2456,16 @@ private struct PillBody: View {
 
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
 
+    private var stockToolbar: Bool { plain && !MainToolbar.expanded }
+
     private var field: some View {
         content
         .buttonStyle(TactileButtonStyle())
         .font(Look.pillGlyph)
-        .foregroundStyle(showsProfile ? Color.white.opacity(0.95) : Look.inkSecondary)
+        .foregroundStyle(showsProfile ? Color.white.opacity(0.95) : (plain && !stockToolbar ? MacSurface.controlInk : Look.inkSecondary))
         .padding(.horizontal, plain ? Look.inset : Look.pillInset)
-        .frame(height: plain ? Look.control : Look.pillHeight)
-        .frame(maxWidth: plain ? nil : .infinity, alignment: .leading)
+        .frame(height: plain ? (stockToolbar ? Look.control : Look.headerControl) : Look.pillHeight)
+        .frame(maxWidth: stockToolbar ? nil : .infinity, alignment: plain && !stockToolbar ? .center : .leading)
         // A step up under the pointer, the way a row does: the pill is a button, and a
         // button that does not react reads as a label.
         .background {
@@ -2324,6 +2476,9 @@ private struct PillBody: View {
                         RoundedRectangle(cornerRadius: Look.pillRadius)
                             .fill(.white.opacity(hovering ? 0.08 : 0))
                     }
+            } else if plain && Look.mac && !stockToolbar {
+                // The toolbar wraps the page menu and field in one shared surface.
+                Color.clear
             } else if plain {
                 RoundedRectangle(cornerRadius: Look.cardRadius)
                     .fill(hovering ? Look.hairline : .clear)
@@ -2339,12 +2494,43 @@ private struct PillBody: View {
 
     /// Plain, the field and its actions are two separate parts of the toolbar's row.
     @ViewBuilder var body: some View {
-        pill
-        if plain { plainActions }
+        if stockToolbar {
+            pill
+            stockActions
+        } else if plain && density == .menuOnly {
+            // Reserve the middle slot without squeezing a noncompressible Page Menu
+            // between the traffic lights and the trailing controls of a tiny split.
+            Color.clear.frame(width: 0, height: 0)
+            overflowMenu
+                .frame(width: Look.headerControl, height: Look.headerControl)
+                .chromeGlass(.circle)
+                .onGeometryChange(for: CGRect?.self) { [active = MainToolbar.inlineAddress && tab === store.active] proxy in
+                    active ? proxy.frame(in: .global) : nil
+                } action: { frame in
+                    if let frame { store.toolbarAddress.frame = frame }
+                }
+        } else if plain {
+            HStack(spacing: 2) {
+                if actions, let tab, let url = tab.currentURL, SiteBoosts.origin(url) != nil {
+                    ToolbarPageMenu(store: store, tab: tab, url: url)
+                        .padding(.leading, Look.mac ? 5 : 0)
+                }
+                pill
+            }
+            .background { if Look.mac { MacAddressFill(hovering: hovering) } }
+            plainActions
+        } else {
+            pill
+        }
     }
 
     private var pill: some View {
         return field
+        .onGeometryChange(for: CGRect?.self) { [active = plain && MainToolbar.inlineAddress && tab === store.active] proxy in
+            active ? proxy.frame(in: .global) : nil
+        } action: { frame in
+            if let frame { store.toolbarAddress.frame = frame }
+        }
         .animation(reduced ? nil : Look.quick, value: hovering)
         .animation(reduced ? nil : Look.quick, value: compact)
         .vaneMotionPolicy()
@@ -2372,6 +2558,9 @@ private struct PillBody: View {
         .accessibilityElement(children: .contain)
         .onChange(of: tab?.id) { showingSiteControls = false }
         .onChange(of: address) { showingSiteControls = false }
+        .onChange(of: plain && MainToolbar.expanded && store.palette != nil) { _, opened in
+            if opened { showingSiteControls = false }
+        }
         // A peeking sidebar stays out while its Site Controls popover is open.
         .onChange(of: showingSiteControls) { _, on in holdBar(on) }
         .onDisappear { holdBar(false) }
@@ -2384,7 +2573,7 @@ private struct PillBody: View {
     }
 
     /// The pill's own page actions, out in the open at the toolbar's trailing edge.
-    private var plainActions: some View {
+    private var stockActions: some View {
         // Always present, even empty: the toolbar's row places three parts.
         HStack(spacing: Look.pillGlyphGap) {
             if actions {
@@ -2421,13 +2610,53 @@ private struct PillBody: View {
             overflowMenu.frame(width: Look.control, height: Look.control)
     }
 
+    private var plainActions: some View {
+        // Always present, even empty: the toolbar's row places three parts.
+        HStack(spacing: Look.pillGlyphGap) {
+            if actions && density == .full {
+                if let zoom, let tab { ZoomChip(label: zoom, tab: tab) }
+                if !address.isEmpty, let tab, tab.easelID == nil {
+                    ToolbarLinkPill(store: store, tab: tab, copied: store.feedback.copiedURL == address,
+                                    copyLink: copyLink)
+                        .transition(.opacity)
+                }
+            }
+            HStack(spacing: Look.pillGlyphGap) {
+                if actions {
+                    HStack(spacing: Look.mac ? 0 : Look.pillGlyphGap) {
+                        ToolbarExtensions(store: store, tab: tab)
+                        overflowMenu.frame(width: Look.headerControl, height: Look.headerControl)
+                    }
+                    .transition(.opacity)
+                }
+                // A split pane's own menu, as Arc's ⊟ — on the pane you are in.
+                if close != nil, actions, let tab, let split = store.split(containing: tab.id) {
+                    PaneSplitMenu(store: store, tab: tab, split: split).transition(.opacity)
+                }
+                if let close {
+                    Button(action: close) {
+                        Image(systemName: "xmark").frame(width: Look.control, height: Look.control).contentShape(.rect)
+                    }
+                    .vaneTooltip("Close Tab", shortcut: "⌘W")
+                    .accessibilityLabel("Close Tab")
+                }
+            }
+            .chromeGlass(.capsule)
+        }
+        .buttonStyle(TactileButtonStyle())
+        .font(Look.mac ? Look.headerIcon : Look.pillGlyph)
+        .foregroundStyle(MacSurface.controlInk)
+        .frame(height: Look.mac ? MainToolbar.groupHeight : nil)
+    }
+
     @ViewBuilder private var content: some View {
         if showsProfile {
             profileContent
         } else if plain {
             HStack(spacing: Look.pillGlyphGap) {
-                Image(systemName: address.isEmpty ? "magnifyingglass"
-                      : site.insecure ? "exclamationmark.triangle" : "link")
+                if address.isEmpty || site.insecure || stockToolbar {
+                    Image(systemName: address.isEmpty ? "magnifyingglass" : site.insecure ? "exclamationmark.triangle" : "link")
+                }
                 Text(address.isEmpty ? "Search or Enter URL…" : host)
                     .font(Look.text).lineLimit(1).truncationMode(.head)
             }
@@ -2503,7 +2732,7 @@ private struct PillBody: View {
     private var overflowMenu: some View {
         PillOverflowMenu(store: store, tab: tab, address: address, zoom: zoom, showsProfile: showsProfile,
                          profileVisible: store.profileVisible, showingSiteControls: $showingSiteControls,
-                         copyLink: copyLink)
+                         copyLink: copyLink, toolbar: plain && !stockToolbar, editAddress: open, closePane: close)
     }
 
     private var revealed: Bool { hovering || pillFocused || sidebarPointer?.inside == true }
@@ -2550,7 +2779,7 @@ private struct PillBody: View {
     private func open() {
         // A split pane's own toolbar points the bar at that pane first.
         if let tab, tab !== store.active { store.focusPane(tab.id) }
-        store.palette = tab == nil ? .newTab : .address
+        store.palette = tab == nil && !(plain && MainToolbar.inlineAddress) ? .newTab : .address
     }
 
     private func copyLink() {
@@ -2558,7 +2787,7 @@ private struct PillBody: View {
         CleanLink.copy(u)
         store.feedback.copied(u)
         axAnnounce("Link copied.")
-        Toasts.show("Copied URL", in: store)
+        Toasts.show("Copied URL", icon: .symbol("link"), in: store)
     }
 }
 
@@ -2674,32 +2903,88 @@ struct PillOverflowMenu: View {
     let profileVisible: Bool
     @Binding var showingSiteControls: Bool
     let copyLink: () -> Void
+    var toolbar = false
+    var editAddress: (() -> Void)? = nil
+    var closePane: (() -> Void)? = nil
+    @Environment(\.toolbarDensity) private var density
     @StateObject private var overflowAnchor = ActionAnchor()
 
     var body: some View {
         Menu {
-            Button("Copy Link", action: copyLink).disabled(tab == nil)
-            Button("Browser Settings") { SettingsWindow.show() }
-            if let tab, tab.easelID == nil, !address.isEmpty {
-                Button("Site Controls") { showingSiteControls = true }
-                if tab.readerAvailable || Reader.isOn(tab) {
-                    Button(Reader.isOn(tab) ? "Exit Reader" : "Enter Reader") { Reader.toggle(tab) }
-                    ReaderPreferencesMenu(tab: tab)
+            if toolbar {
+                if density == .menuOnly {
+                    if let editAddress { Button("Edit Address", systemImage: "pencil", action: editAddress) }
+                    if let tab, let split = store.split(containing: tab.id) {
+                        PaneSplitMenu(store: store, tab: tab, split: split)
+                    }
+                    if let closePane { Button("Close Tab", systemImage: "xmark", action: closePane) }
+                    Divider()
                 }
-                Button(PageTranslation.title(for: tab)) { PageTranslation.toggle(tab, in: store) }
-                Button(store.isPrivate ? "Save for Offline (Unavailable in Private Browsing)" : "Save for Offline") {
-                    Task { await ReaderHooks.saveForOffline(tab, store) }
-                }.disabled(!Reader.canSaveForOffline(tab: tab, in: store))
-                if !store.isPrivate { Button("Reading Queue") { Library.open(.readingQueue, in: store) } }
+                if density != .full, let tab {
+                    Button("Back", systemImage: "arrow.left") { tab.back() }.disabled(!tab.canGoBack)
+                    Button("Forward", systemImage: "arrow.right") { tab.forward() }.disabled(!tab.canGoForward)
+                    Button(tab.loading ? "Stop Loading" : "Reload Page", systemImage: tab.loading ? "xmark" : "arrow.clockwise") {
+                        if tab.loading { tab.stop() } else { tab.reload() }
+                    }
+                    Divider()
+                }
+                if density != .full, let tab, tab.easelID == nil, let url = tab.currentURL {
+                    ShareLink(item: CleanLink.shareURL(for: url)) { Label("Share…", systemImage: "square.and.arrow.up") }
+                }
+                Button("Copy Link", systemImage: "link", action: copyLink).disabled(tab == nil)
+                if density != .full, !store.isPrivate, let tab, tab.easelID == nil, !address.isEmpty {
+                    Button(tab.kind == .favourite ? "Unfavourite Tab" : "Favourite Tab", systemImage: tab.kind == .favourite ? "star.fill" : "star") {
+                        store.toggleFavourite(tab.id)
+                    }
+                    .disabled(store.isTabLocked(tab.id))
+                }
+                if let tab, tab.easelID == nil, !address.isEmpty {
+                    Divider()
+                    Button("Site Controls", systemImage: "slider.horizontal.3") { showingSiteControls = true }
+                    if tab.readerAvailable || Reader.isOn(tab) {
+                        Button(Reader.isOn(tab) ? "Exit Reader" : "Enter Reader", systemImage: "doc.plaintext") { Reader.toggle(tab) }
+                        ReaderPreferencesMenu(tab: tab)
+                    }
+                    Button(PageTranslation.title(for: tab), systemImage: "translate") { PageTranslation.toggle(tab, in: store) }
+                    Divider()
+                    Button(store.isPrivate ? "Save for Offline (Unavailable in Private Browsing)" : "Save for Offline", systemImage: "arrow.down.circle") {
+                        Task { await ReaderHooks.saveForOffline(tab, store) }
+                    }.disabled(!Reader.canSaveForOffline(tab: tab, in: store))
+                    if !store.isPrivate { Button("Reading Queue", systemImage: "books.vertical") { Library.open(.readingQueue, in: store) } }
+                }
+                if let zoom, let tab {
+                    Button("Actual Size (\(zoom))", systemImage: "textformat.size") { Zoom.reset(tab) }
+                }
+                PinnedExtensionMenu(store: store, tab: tab, anchor: overflowAnchor)
+                Divider()
+                Button("Browser Settings", systemImage: "gearshape") { SettingsWindow.show() }
+            } else {
+                Button("Copy Link", action: copyLink).disabled(tab == nil)
+                Button("Browser Settings") { SettingsWindow.show() }
+                if let tab, tab.easelID == nil, !address.isEmpty {
+                    Button("Site Controls") { showingSiteControls = true }
+                    if tab.readerAvailable || Reader.isOn(tab) {
+                        Button(Reader.isOn(tab) ? "Exit Reader" : "Enter Reader") { Reader.toggle(tab) }
+                        ReaderPreferencesMenu(tab: tab)
+                    }
+                    Button(PageTranslation.title(for: tab)) { PageTranslation.toggle(tab, in: store) }
+                    Button(store.isPrivate ? "Save for Offline (Unavailable in Private Browsing)" : "Save for Offline") {
+                        Task { await ReaderHooks.saveForOffline(tab, store) }
+                    }.disabled(!Reader.canSaveForOffline(tab: tab, in: store))
+                    if !store.isPrivate { Button("Reading Queue") { Library.open(.readingQueue, in: store) } }
+                }
+                if let zoom, let tab {
+                    Button("Actual Size (\(zoom))") { Zoom.reset(tab) }
+                }
+                PinnedExtensionMenu(store: store, tab: tab, anchor: overflowAnchor)
             }
-            if let zoom, let tab {
-                Button("Actual Size (\(zoom))") { Zoom.reset(tab) }
-            }
-            PinnedExtensionMenu(store: store, tab: tab, anchor: overflowAnchor)
         } label: {
             Image(systemName: "ellipsis")
+                .frame(width: toolbar && Look.mac ? Look.headerControl : nil,
+                       height: toolbar && Look.mac ? Look.headerControl : nil)
+                .contentShape(.rect)
         }
-        .menuStyle(.borderlessButton).tint(showsProfile ? .white : Look.inkSecondary)
+        .menuStyle(.borderlessButton).tint(showsProfile ? .white : (toolbar ? MacSurface.controlInk : Look.inkSecondary))
         .menuIndicator(.hidden)
         .fixedSize()
         .actionAnchor(overflowAnchor)
@@ -2707,7 +2992,10 @@ struct PillOverflowMenu: View {
         .vaneTooltip("Page Actions", hint: "Copy, reader, site controls, and extensions")
         .accessibilityLabel("Page Actions")
         .popover(isPresented: $showingSiteControls.presented(when: profileVisible), arrowEdge: .bottom) {
-            if let tab { SpaceToolsHooks.siteControls(tab) }
+            if let tab {
+                if toolbar { SpaceToolsHooks.siteControls(tab).toolbarPopoverSurface() }
+                else { SpaceToolsHooks.siteControls(tab) }
+            }
         }
     }
 }
@@ -2829,12 +3117,14 @@ private struct PinnedExtensionMenu: View {
 /// One pinned extension's action, as a glyph in the pill: its icon, its badge, and a click
 /// that runs it — opening its popup against this pill, so a Little Vane and a private
 /// window each get their own.
-private struct ExtensionGlyph: View {
+struct ExtensionGlyph: View {
     let host: ExtensionHost
     let tab: Tab?
     let context: WKWebExtensionContext
     var revealed = true
     var reduced = false
+    var target: CGFloat? = nil
+    @Environment(\.extensionPlacement) private var placement
     @StateObject private var anchor = ActionAnchor()
     @FocusState private var focused: Bool
     /// Like Site Controls: keyboard focus or its own open popup keeps it up. The popup is
@@ -2878,7 +3168,8 @@ private struct ExtensionGlyph: View {
     /// the click and does nothing with it.
     private func glyph(badge: String?, live: Bool) -> some View {
         Button(action: press) {
-            ActionIcon(host: host, context: context, tab: tab, badge: badge).contentShape(.rect)
+            ActionIcon(host: host, context: context, tab: tab, badge: badge)
+                .frame(width: target, height: target).contentShape(.rect)
         }
         .buttonStyle(TactileButtonStyle())
         .focused($focused)
@@ -2898,6 +3189,10 @@ private struct ExtensionGlyph: View {
 
     private func press() {
         guard let tab, state.note == nil else { return }
+        if placement != .standard, host.actionPopupWindow(context, for: tab) != nil {
+            host.closeActionPopup(context, for: tab)
+            return
+        }
         host.run(context, for: tab, from: anchor.view)
     }
 
@@ -3224,7 +3519,10 @@ private struct FavoriteTile: View {
     if tab.inMeetCall { bits.append("in a Google Meet call") }
     if TabAudio.isMuted(tab) { bits.append("muted") } else if tab.audible { bits.append("playing audio") }
     if store.extensions.debugger.session(on: tab.id) != nil { bits.append("controlled by an extension") }
-    bits.append(tab.needsRecovery ? "paused after an unexpected stop, select to recover" : (tab.loading ? "loading" : "loaded"))
+    if tab.agentUse != nil { bits.append("in use by an agent") }
+    if tab.needsRecovery { bits.append("paused after an unexpected stop, select to recover") }
+    else if tab.sidebarSleeping { bits.append("sleeping") }
+    else { bits.append(tab.loading ? "loading" : "loaded") }
     return bits.joined(separator: ", ")
 }
 
@@ -3599,7 +3897,11 @@ struct PaneStrip: View {
         }
         .padding(Look.paneInset)
         .frame(height: morph?.height ?? Look.rowHeight)
-        .background(fill.opacity(fade), in: .rect(cornerRadius: Look.pillRadius))
+        .background(fill.opacity(fade), in: .rect(cornerRadius: Look.rowRadius))
+        .background {
+            // Mac style: the selected row is a Liquid Glass capsule, as `SidebarRow`'s is.
+            if Look.mac, selected || ticked { MacRowGlass(radius: Look.rowRadius).opacity(fade) }
+        }
         .background {
             if let morph {
                 FavoriteTileBackground(selected: selected, hovering: true,
@@ -3607,7 +3909,7 @@ struct PaneStrip: View {
                     .opacity(morph.progress)
             }
         }
-        .hairline(radius: Look.pillRadius, ticked && selected
+        .hairline(radius: Look.rowRadius, ticked && selected
                   ? chromeTheme.selectedEdge.opacity(fade) : .clear)
         // Hover fades; selection does not. The row's highlight lands with the page, and
         // pills that eased in after it read as the row lagging the switch.
@@ -3658,7 +3960,8 @@ struct PaneStrip: View {
 
     /// The container wears the row's own states, exactly as `SidebarRow` does.
     private var fill: Color {
-        selected || ticked ? chromeTheme.selected : (held || hovering ? chromeTheme.hovered : .clear)
+        if Look.mac, selected || ticked { return .clear }
+        return selected || ticked ? chromeTheme.selected : (held || hovering ? chromeTheme.hovered : .clear)
     }
 }
 
@@ -4051,6 +4354,7 @@ private struct SpaceRow: View {
     @FocusState private var optionsFocused: Bool
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
     private func shown(_ space: Space) -> Bool { store.profileVisible && openedOn == space.id }
+    @ScreenPref(SidebarToolPreferences.countKey) private var showCount = false
 
     var body: some View {
         if let space = store.currentSpace {
@@ -4090,6 +4394,7 @@ private struct SpaceRow: View {
 
     private func row(_ icon: String, _ space: Space?, _ name: String) -> some View {
         let highlighted = space.map { hovered || optionsFocused || ((icons || theme) && openedOn == $0.id) } ?? false
+        let count = showCount ? SpaceTabCount(store: store) : nil
         return HStack(spacing: 0) {
             HStack(spacing: Look.rowSpacing) {
                 ZStack {
@@ -4110,10 +4415,10 @@ private struct SpaceRow: View {
                 .accessibilityHidden(true)
                 // Its own identity per Space: a rename in progress ends with its Space,
                 // uncommitted, as it did when the whole row was rebuilt.
-                SpaceName(store: store, space: space, fallback: name)
+                SpaceName(store: store, space: space, fallback: name, count: count)
                     .lineLimit(1)
                     .id(space?.id)
-                Spacer(minLength: 0)
+                if count == nil { Spacer(minLength: 0) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(.rect)
@@ -4131,7 +4436,7 @@ private struct SpaceRow: View {
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(space == nil ? [] : .isButton)
             .accessibilityLabel(space == nil ? name : "Space")
-            .accessibilityValue(space == nil ? name : "\(name), \(store.pinnedSectionCollapsed ? "collapsed" : "expanded")")
+            .accessibilityValue(space == nil ? name : "\(name), \(count.map { $0.label + ", " } ?? "")\(store.pinnedSectionCollapsed ? "collapsed" : "expanded")")
             .accessibilityHint(space == nil ? "" : "Click to collapse or expand pinned tabs, double-click to rename this Space.")
             .accessibilityAction {
                 if space != nil { store.togglePinnedSection() }
@@ -4163,12 +4468,12 @@ private struct SpaceRow: View {
         .padding(.trailing, space == nil ? Look.rowInset : Look.rowInset / 2)
         .frame(height: Look.rowHeight)
         .background {
-            RoundedRectangle(cornerRadius: Look.pillRadius)
+            RoundedRectangle(cornerRadius: Look.rowRadius)
                 .fill(highlighted ? chromeTheme.hovered : .clear)
                 .animation(reduced ? nil : Look.quick, value: highlighted)
                 .id(reduced)
         }
-        .contentShape(.rect(cornerRadius: Look.pillRadius))
+        .contentShape(.rect(cornerRadius: Look.rowRadius))
         .onHover { hovered = $0 }
         .padding(.bottom, store.pinnedSectionCollapsed || store.pins.visible.isEmpty
                  ? 0 : Look.sectionGap / 2 - Look.rowGap)
@@ -4820,6 +5125,7 @@ private struct ShapeRow: View {
             if let folder = row.entry.folder {
                 FolderRow(store: store, folder: folder, shape: shape)
             } else if let tab {
+                let folded = shape == \TabStore.todayShape ? row.entry.folded : nil
                 // StripRow, not TabRow: a tab that is a pane of a split is drawn as the
                 // split's one row, at its lead pane's place. Which split, if any, is worked
                 // out here: this view hears every outline publication, and the row's drop
@@ -4827,6 +5133,15 @@ private struct ShapeRow: View {
                 let split = store.split(containing: tab.id)
                 StripRow(store: store, tab: tab, split: split,
                          lead: split.map { store.leadPane($0) == tab.id } ?? false)
+                    .environment(\.hasBranchDisclosure, folded != nil)
+                    .environment(\.hiddenBranchTabs, row.entry.hiddenTabCount)
+                    // Keep the disclosure above the row's selection and drag gestures.
+                    .overlay(alignment: .leading) {
+                        if let folded {
+                            BranchDisclosure(store: store, root: tab.id, folded: folded,
+                                             hiddenTabCount: row.entry.hiddenTabCount)
+                        }
+                    }
             }
         }
         .padding(.leading, CGFloat(row.depth) * Look.folderIndent)
@@ -4932,9 +5247,9 @@ private struct FolderRow: View {
         // A drop *into* the folder fills the whole row; a drop beside it draws a line at the
         // edge it will land on. Behind `SidebarRow`, whose own fill is clear at rest.
         .background(receiving ? chromeTheme.selected : .clear,
-                    in: .rect(cornerRadius: Look.pillRadius))
+                    in: .rect(cornerRadius: Look.rowRadius))
         .overlay {
-            RoundedRectangle(cornerRadius: Look.pillRadius)
+            RoundedRectangle(cornerRadius: Look.rowRadius)
                 .strokeBorder(.tint.opacity(receiving ? 0.6 : 0), lineWidth: 1.5)
                 .allowsHitTesting(false)
         }
@@ -5388,7 +5703,8 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
     package var body: some View {
         if interactiveSurface {
             surface
-                .modifier(Feel02PressFeedback(enabled: keyboardEnabled && !held, hoverChanged: { next in
+                .modifier(Feel02PressFeedback(enabled: keyboardEnabled && !held, cornerRadius: highlightRadius,
+                                              hoverChanged: { next in
                     if hovering != next { hovering = next; hoverChanged(next) }
                 }))
                 .contentShape(.rect)
@@ -5404,7 +5720,7 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
                 .onDisappear { hovering = false }
                 .onChange(of: isEnabled) { _, enabled in if !enabled { hovering = false } }
                 .onTapGesture { InteractionSounds.play(.press); action() }
-                .vaneKeyboardAction(enabled: keyboardEnabled && !held, action: action)
+                .vaneKeyboardAction(enabled: keyboardEnabled && !held, radius: highlightRadius, action: action)
                 .environment(\.rowHovering, isEnabled && (held || hovering))
         } else {
             // Frozen swipe surfaces share the pixels, without installing focus,
@@ -5506,6 +5822,8 @@ private struct LivePRKey: EnvironmentKey { static let defaultValue: GitHub.Row? 
 /// Library's rows are not in it.
 private struct StripKey: EnvironmentKey { static let defaultValue: Namespace.ID? = nil }
 extension EnvironmentValues {
+    @Entry fileprivate var hasBranchDisclosure = false
+    @Entry fileprivate var hiddenBranchTabs = 0
     fileprivate var rowHovering: Bool {
         get { self[RowHoveringKey.self] }
         set { self[RowHoveringKey.self] = newValue }
@@ -5789,9 +6107,10 @@ private struct OpenTabs: View {
     /// Today's folders are in `todayShape`, which this still hears in full.
     @SidebarMembershipObserved var store: TabStore
     @State private var rowsCache = Feel02SidebarRowsCache()
+    @ScreenPref(TabBranches.preference) private var tabTrees = false
 
     var body: some View {
-        let snapshot = rowsCache.resolve(in: store, shape: store.todayShape)
+        let snapshot = rowsCache.resolve(in: store, shape: store.todayShape, tabTrees: tabTrees)
         // Drawn from `store.todayShape`, exactly as Pinned is drawn from `store.pins`: a
         // tidy's folders live here now, and a folder is not a tab. Only the entries that
         // actually draw a row are counted — a pane that is not its split's lead, and an
@@ -5876,9 +6195,9 @@ private struct StripRow: View {
                 .overlay(alignment: half == .trailing ? .trailing : .leading) {
                     Rectangle().fill(chromeTheme.dropHalf).frame(width: width / 2)
                 }
-                .clipShape(.rect(cornerRadius: Look.pillRadius))
+                .clipShape(.rect(cornerRadius: Look.rowRadius))
                 .overlay {
-                    RoundedRectangle(cornerRadius: Look.pillRadius)
+                    RoundedRectangle(cornerRadius: Look.rowRadius)
                         .strokeBorder(.tint, lineWidth: Look.dropLine)
                 }
                 .opacity(side == .onto ? 1 : 0)
@@ -6161,6 +6480,7 @@ struct SidebarTabPresentation: View {
     let renaming: Bool
     /// Compared, not read: a change here is what redraws this row. See `SidebarTabFacts`.
     var facts: SidebarTabFacts? = nil
+    @Environment(\.hasBranchDisclosure) private var hasBranchDisclosure
     @Environment(\.ghostTileMorph) private var morph
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
@@ -6176,6 +6496,8 @@ struct SidebarTabPresentation: View {
                    trailingInset: Look.tabRowTrailingInset,
                    hoverChanged: { [store, tab] in Predictive.rowHovered(tab, in: store, $0) },
                    action: action) {
+            // Match the projected child indent without moving the row highlight.
+            if hasBranchDisclosure { Color.clear.frame(width: Look.folderIndent) }
             if tab.inMeetCall {
                 MeetCallIndicator(animate: !previewing && !held)
             } else {
@@ -6499,6 +6821,8 @@ package struct TabMenu: View {
             .disabled(tab.currentURL == nil)
         // Arc's own two, in Arc's order. Rename is also a double-click on the row; Duplicate
         // has no gesture at all, which is exactly why it has to be here.
+        ReopenMenu(store: store, tab: tab)
+        if tab.kind == .today { BranchMenu(store: store, tab: tab) }
         Button("Rename…") { store.renamingTab = tab.id }
         if TabActions.rename(tab) != nil {
             Button("Use the Page’s Own Title") { TidyTitles.rename(tab, to: nil) }
@@ -6897,6 +7221,12 @@ package enum TabRowGlyph: Equatable, Sendable, CaseIterable {
     }
 }
 
+extension Tab {
+    /// Recovery also parks a page, but requires an explicit recovery action.
+    var sidebarSleeping: Bool { suspended && !needsRecovery && SidebarToolPreferences.sleeping }
+    var sleepHint: String? { sidebarSleeping ? "Sleeping — saving memory and battery." : nil }
+}
+
 /// The speaker and the close button. Split out only because one expression with both of
 /// them plus the row's own modifiers stopped type-checking in reasonable time.
 ///
@@ -6905,6 +7235,7 @@ package enum TabRowGlyph: Equatable, Sendable, CaseIterable {
 /// `@Published` on the store — so one `current` write invalidated two views per row instead
 /// of one. Nothing here reads the store except the click.
 private struct TabRowTrailing: View {
+    @Environment(\.hiddenBranchTabs) private var hiddenTabs
     @Environment(\.spaceChromeTheme) private var chromeTheme
     @Environment(\.feel02PressFeedbackEnabled) private var interactiveSurface
     let store: TabStore
@@ -6935,10 +7266,36 @@ private struct TabRowTrailing: View {
             // Do not construct that button's focus/tooltip graph in every preview.
             HStack(spacing: 0) {
                 debuggerGlyph
+                AgentTabGlyph(use: tab.agentUse)
                 if tab.audible || TabAudio.isMuted(tab) { audioGlyph }
+                branchCount
+                if tab.sidebarSleeping { moon }
             }
             .foregroundStyle(Look.inkSecondary)
         }
+    }
+
+    @ViewBuilder private var branchCount: some View {
+        if hiddenTabs > 0 {
+            Text(verbatim: String(hiddenTabs))
+                .font(Look.caption.weight(.semibold)).monospacedDigit()
+                .foregroundStyle(Look.inkTertiary)
+                .fixedSize()
+                .frame(minWidth: Look.rowTarget)
+                .contentTransition(.numericText())
+                .animation(reduced ? nil : Look.quick, value: hiddenTabs)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true) // Announced by the disclosure.
+        }
+    }
+
+    private var moon: some View {
+        Image(systemName: "moon.fill")
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(Look.inkTertiary)
+            .rowTarget()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private var debuggerGlyph: some View {
@@ -6961,6 +7318,7 @@ private struct TabRowTrailing: View {
         // belongs to the row's own tap and so *shows* the tab from between its two glyphs.
         HStack(spacing: 0) {
             debuggerGlyph
+            AgentTabGlyph(use: tab.agentUse)
             if tab.audible || TabAudio.isMuted(tab) {
                 Button { TabAudio.toggleMute(tab) } label: {
                     audioGlyph
@@ -6969,24 +7327,27 @@ private struct TabRowTrailing: View {
                 .vaneTooltip(TabAudio.isMuted(tab) ? "Unmute Tab" : "Mute Tab")
                 .accessibilityLabel(TabAudio.isMuted(tab) ? "Unmute \(tab.title)" : "Mute \(tab.title)")
             }
+            branchCount
             // On a split's row the glyph is about the *pane*, which is closed whatever
             // section its tab is in — a pane is not a pin. The table knows that; it is
             // an input to it rather than a special case around it, so `TabStore.close`
             // reaches the same answer for the same row.
+            // The sleeping badge shares the close slot so hovering doesn't shift the title.
             ZStack(alignment: .trailing) {
+                if tab.sidebarSleeping && !hovering { moon.transition(.opacity) }
                 if hovering || closeBuilt {
-                    // On the button, so the other rows on screen start no task.
-                    closeButton(closing).task(id: hovering) {
-                        guard !hovering, (try? await Task.sleep(for: .seconds(1))) != nil, !hovering else { return }
-                        closeBuilt = false
-                    }
+                    closeButton(closing)
+                        .opacity(hovering ? 1 : 0)
+                        .task(id: hovering) {
+                            guard !hovering, (try? await Task.sleep(for: .seconds(1))) != nil, !hovering else { return }
+                            closeBuilt = false
+                        }
                 }
             }
-            // Hidden, the × gives its width back to the title; under the pointer it takes
-            // it again and the title shortens beside it.
-            .frame(width: hovering ? Look.rowTarget : 0, height: Look.rowTarget, alignment: .trailing)
+            .frame(width: hovering || tab.sidebarSleeping ? Look.rowTarget : 0,
+                   height: Look.rowTarget, alignment: .trailing)
             .clipped()
-            .opacity(hovering ? 1 : 0)
+            .animation(reduced ? nil : Look.quick, value: tab.sidebarSleeping)
             .onChange(of: hovering) { _, inside in
                 if inside { closeBuilt = true } else { closeHovering = false }
             }
@@ -7022,7 +7383,7 @@ private struct TabRowTrailing: View {
             .allowsHitTesting(hovering)
             .disabled(!hovering)
             .accessibilityHidden(!hovering)
-            // The frame around it already fades; a second fade would square the opacity.
+            // Visibility is driven by the opacity in the shared slot.
             .transition(.identity)
     }
 }
@@ -7060,8 +7421,7 @@ private struct TabHomeIcon: View {
             // frame is a layout box, not a clip — which is what `rowTarget` is for.
             GoHomeGlyph(store: store, tab: tab).frame(width: size, height: size)
         } else {
-            TabIcon(tab: tab, size: size,
-                    faviconScale: tab.kind == .pinned ? 1 : Look.sidebarFaviconScale)
+            TabIcon(tab: tab, size: size)
         }
     }
 }
@@ -7089,7 +7449,7 @@ private struct GoHomeGlyph: View {
             store.goHome(tab.id, separating: tiled && NSEvent.modifierFlags.contains(.command))
         } label: {
             if tiled {
-                TabIcon(tab: tab, size: Look.rowIcon, faviconScale: 1)
+                TabIcon(tab: tab, size: Look.rowIcon)
                     .frame(width: Look.returnTileSize, height: Look.returnTileSize)
                     .overlay(alignment: .trailing) {
                     Text("/")
@@ -7226,7 +7586,6 @@ struct SidebarPageIcon: View {
     var pr: GitHub.Row? = nil
     var rounded = true
     var size: CGFloat = Look.rowIcon
-    var faviconScale: CGFloat = Look.sidebarFaviconScale
 
     private var hasMark: Bool { pr?.checks != nil || pr?.state == .merged || pr?.state == .closed }
 
@@ -7235,9 +7594,7 @@ struct SidebarPageIcon: View {
             if let pr, !pr.feed { GitHubMark().fill(Look.inkPrimary) }
             else if easel { EaselIcon().frame(width: 16, height: 16) }
             else if let icon {
-                SiteIcon(icon: icon,
-                         size: rounded ? size * faviconScale : size,
-                         rounded: rounded)
+                SiteIcon(icon: icon, size: size, rounded: rounded)
             }
             else { FaviconPlaceholder(size: size) }
         }
@@ -7306,7 +7663,6 @@ extension GitHub.Checks {
 struct TabIcon: View {
     @ObservedObject var tab: Tab
     var size: CGFloat = 16
-    var faviconScale: CGFloat = Look.sidebarFaviconScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     /// Set only on the rows a live folder owns — see `PinnedRow`. Every other row in the app
@@ -7315,7 +7671,7 @@ struct TabIcon: View {
 
     var body: some View {
         SidebarPageIcon(icon: tab.favicon, easel: tab.easelID != nil, pr: pr,
-                        rounded: tab.currentURL?.isFileURL != true, size: size, faviconScale: faviconScale)
+                        rounded: tab.currentURL?.isFileURL != true, size: size)
         .overlay(alignment: .bottomTrailing) {
             if tab.needsRecovery {
                 Image(systemName: "exclamationmark.circle.fill")

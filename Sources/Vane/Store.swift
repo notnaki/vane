@@ -118,6 +118,10 @@ package struct BookmarkImportResult: Equatable, Sendable {
         let fresh = Store(path: profileID == Profile.incognito.id ? ":memory:"
                           : ProfileManager.dbURL(for: profileID, in: directory).path, profileID: profileID)
         cache[profileID] = fresh
+        // A profile unused when the preference was disabled had no history writes to tax.
+        if !UserDefaults.vane.bool(forKey: PaletteMode.frequentlyVisitedKey), fresh.connection.hasVisitRank {
+            Task { await fresh.discardFrequentSiteRankingIfDisabled() }
+        }
         return fresh
     }
 
@@ -138,6 +142,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         old.lifetime.cancel()
         old.pending.removeAll()
         for cancellation in old.activeImports.values { cancellation.cancel() }
+        old.rankBuild?.cancel()
         guard waiting else { old.connection.close(); removeFiles(profileID); return }
         // Synchronous compatibility never blocks the event loop on an active worker.
         retirements[profileID] = Task {
@@ -152,7 +157,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
     }
 
     private static func retire(_ old: Store, profileID: UUID) async {
-        await old.waitForImports()
+        await old.waitForWorkerWrites()
         while old.replaying { await withCheckedContinuation { old.replayWaiters.append($0) } }
         // The worker owns only operation-scoped handles, all closed before its result.
         old.connection.close()
@@ -203,18 +208,23 @@ package struct BookmarkImportResult: Equatable, Sendable {
     private let connection: StoreConnection
     private let writer: StoreBulkWriter
     private let suggestionReader: LocalSuggestionReader
+    // Never queue keystroke suggestions behind a cold history aggregation.
+    private let frequentReader: LocalSuggestionReader
     private let historyReader: LocalSuggestionReader
     private let bookmarkReader: LocalSuggestionReader?
-    private var imports = 0
+    private var workerWrites = 0
     private var iCloudApplies = 0
     private var discarding = false
     private nonisolated let lifetime = StoreImportCancellation()
     package nonisolated var isRetired: Bool { lifetime.isCancelled }
     private var activeImports: [UUID: StoreImportCancellation] = [:]
+    /// The Frequently Visited build in flight. A removal cancels it so the removal, queued
+    /// behind it, lands at once instead of after a seconds-long scan of a large history.
+    private var rankBuild: StoreImportCancellation?
     private var pending: [StorePendingWrite] = []
     private var replaying = false
     private var replayWaiters: [CheckedContinuation<Void, Never>] = []
-    private var importWaiters: [CheckedContinuation<Void, Never>] = []
+    private var workerWaiters: [CheckedContinuation<Void, Never>] = []
     private var bookmarkOverrides: [Int64: Bookmark] = [:]
     private var committedBookmarkAliases: [Int64: Int64] = [:]
     private var bookmarkProjectionVersions: [Int64: UInt64] = [:]
@@ -242,6 +252,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         connection = StoreConnection(path: path)
         writer = StoreBulkWriter(path: path)
         suggestionReader = LocalSuggestionReader(path: path)
+        frequentReader = LocalSuggestionReader(path: path)
         historyReader = LocalSuggestionReader(path: path)
         bookmarkReader = requested == ":memory:" ? nil : LocalSuggestionReader(path: path)
         if retired {
@@ -251,7 +262,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         }
     }
 
-    private var gated: Bool { Self.admissionPaused || imports > 0 || replaying || !pending.isEmpty }
+    private var gated: Bool { Self.admissionPaused || workerWrites > 0 || replaying || !pending.isEmpty }
 
     private func publish() {
         NotificationCenter.default.post(name: Self.wrote, object: self)
@@ -309,7 +320,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
                     + (rejected.isEmpty ? "" : " " + rejected.joined(separator: " "))
                 NSLog("Vane queued history write failed: %@", lastHistoryError!)
                 if let owner = historyFeedbackOwner {
-                    Toasts.show("Browsing changes are waiting to be saved", action: ("Retry", { [weak self] in
+                    Toasts.show("Changes not saved yet", kind: .error, action: ("Retry", { [weak self] in
                         Task { _ = await self?.flushPendingWrites() }
                     }), in: owner)
                 }
@@ -327,16 +338,24 @@ package struct BookmarkImportResult: Equatable, Sendable {
         if !rejected.isEmpty {
             NotificationCenter.default.post(name: Self.historyChanged, object: self)
             if let owner = historyFeedbackOwner {
-                Toasts.show("A bookmark change could not be applied: " + rejected[0], in: owner)
+                Toasts.show("Bookmark change not applied", kind: .error, detail: rejected[0], in: owner)
             }
         }
         return true
     }
 
-    package var hasPendingWrites: Bool { imports > 0 || replaying || !pending.isEmpty }
+    package var hasPendingWrites: Bool { workerWrites > 0 || replaying || !pending.isEmpty }
 
-    private func waitForImports() async {
-        while imports > 0 { await withCheckedContinuation { importWaiters.append($0) } }
+    private func waitForWorkerWrites() async {
+        while workerWrites > 0 { await withCheckedContinuation { workerWaiters.append($0) } }
+    }
+
+    private func finishWorkerWrite() {
+        workerWrites -= 1
+        if workerWrites == 0 {
+            let waiters = workerWaiters; workerWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+        }
     }
 
     /// Quit and backup must await the import plus the replay log, then refuse to proceed
@@ -347,7 +366,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
             for retirement in Array(retirements.values) { await retirement.value }
             let stores = Array(cache.values)
             for store in stores {
-                await store.waitForImports()
+                await store.waitForWorkerWrites()
                 guard await store.flushPendingWrites() else {
                     throw BrowserImport.Failure(store.lastHistoryError ?? "Browsing changes could not be saved.")
                 }
@@ -367,7 +386,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         guard !Self.admissionPaused || ImportOperations.isActive(admission) else {
             throw BrowserImport.Failure("Imports are paused while Vane prepares to quit or restore a backup. Try again when that operation finishes.")
         }
-        imports += 1
+        workerWrites += 1
         let identity = UUID()
         let cancellation = StoreImportCancellation()
         activeImports[identity] = cancellation
@@ -376,12 +395,8 @@ package struct BookmarkImportResult: Equatable, Sendable {
         } onCancel: { cancellation.cancel() }
         // Replay is required on both success and rollback, even if the caller cancelled.
         _ = await flushPendingWrites()
-        imports -= 1
         activeImports[identity] = nil
-        if imports == 0 {
-            let waiters = importWaiters; importWaiters.removeAll()
-            for waiter in waiters { waiter.resume() }
-        }
+        finishWorkerWrite()
         if let value = result.value {
             if value.bookmarks.imported > 0, let profileID { BookmarkManager.refresh(profileID: profileID) }
             if value.history > 0 { NotificationCenter.default.post(name: Self.historyChanged, object: self) }
@@ -422,7 +437,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         NotificationCenter.default.post(name: Self.historySaveStateChanged, object: self)
         if !navigationSaveNoticeShown, let owner = historyFeedbackOwner {
             navigationSaveNoticeShown = true
-            Toasts.show("Browsing history is waiting to be saved", action: ("Retry Save", { [weak self] in
+            Toasts.show("History not saved yet", kind: .error, action: ("Retry", { [weak self] in
                 Task { _ = await self?.flushPendingWrites() }
             }), in: owner)
         }
@@ -456,6 +471,8 @@ package struct BookmarkImportResult: Equatable, Sendable {
     }
     /// `urls` nil: everything went.
     private func removing(_ urls: [String]?, _ done: Bool) -> Bool {
+        // Readers would show removed visits until the build ends and the queue replays.
+        rankBuild?.cancel()
         if done, urls?.isEmpty != true {
             NotificationCenter.default.post(name: Self.visitsRemoved, object: self, userInfo: urls.map { ["urls": $0] } ?? ["all": true])
         }
@@ -714,6 +731,46 @@ package struct BookmarkImportResult: Equatable, Sendable {
     package func visits(after id: Int64) -> [Visit] { connection.visits("id > ?1 ORDER BY id LIMIT 500", [id]) }
     package func mostVisited(limit: Int) -> [Suggestion] { connection.mostVisited(limit: limit) }
     package func lastVisitID() -> Int64 { connection.visits("1 ORDER BY id DESC LIMIT 1", []).first?.id ?? 0 }
+    package static func discardFrequentSiteRankings() async {
+        for store in Array(cache.values) { await store.discardFrequentSiteRankingIfDisabled() }
+    }
+
+    private func discardFrequentSiteRankingIfDisabled() async {
+        guard !discarding, !Self.admissionPaused,
+              !UserDefaults.vane.bool(forKey: PaletteMode.frequentlyVisitedKey) else { return }
+        // A cold build may still be in flight, so do not check for the table yet.
+        if workerWrites == 0, !connection.hasVisitRank { return }
+        rankBuild?.cancel()
+        await updateVisitRank(build: false)
+    }
+
+    private func updateVisitRank(build: Bool) async {
+        // Keep the foreground connection off the SQLite write lock; the same
+        // ordered replay used by imports saves mutations arriving during setup.
+        workerWrites += 1
+        defer { finishWorkerWrite() }
+        let cancellation = StoreImportCancellation()
+        if build { rankBuild = cancellation }
+        await writer.updateVisitRank(build: build, cancellation: cancellation)
+        if rankBuild === cancellation { rankBuild = nil }
+        if !pending.isEmpty { _ = await flushPendingWrites() }
+    }
+
+    func frequentSites(limit: Int) async -> [Suggestion] {
+        guard limit > 0, !discarding, !Self.admissionPaused else { return [] }
+        await waitForWorkerWrites()
+        // A queued history deletion may not be visible on the reader connection yet.
+        guard !Task.isCancelled, !discarding, !gated, frequentSitesEnabled else { return [] }
+        if !connection.hasVisitRank { await updateVisitRank(build: true) }
+        guard !Task.isCancelled, !discarding, !hasPendingWrites, frequentSitesEnabled else { return [] }
+        let sites = await frequentReader.frequentSites(limit: limit)
+        return discarding || hasPendingWrites || !frequentSitesEnabled ? [] : sites
+    }
+
+    private var frequentSitesEnabled: Bool {
+        profileID == nil || UserDefaults.vane.bool(forKey: PaletteMode.frequentlyVisitedKey)
+    }
+
     func suggestAsync(_ query: String, limit: Int = 8, scopedTo engine: SearchEngine? = nil) async -> [Suggestion] {
         await suggestionReader.suggest(query, limit: limit, scopedTo: engine)
     }
@@ -912,6 +969,7 @@ package final class StoreConnection {
         let rows = visits.filter { $0.url.scheme == "http" || $0.url.scheme == "https" }
         guard !rows.isEmpty else { return 0 }
         guard exec("BEGIN IMMEDIATE") else { historyFailure(); return nil }
+        guard prepareVisitBatch(rows.count) else { historyFailure(rollingBack: true); return nil }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, "INSERT INTO visits (url, title, at) VALUES (?, ?, ?)",
                                  -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -962,14 +1020,99 @@ package final class StoreConnection {
     /// or the suggestion comes straight back. Bookmarks are untouched — deleting a
     /// suggestion is not the same as unbookmarking, and the bar does not offer it on one.
     @discardableResult func forget(url: String) -> Bool {
-        historyWritten { run("DELETE FROM visits WHERE url = ?", [url]) }
+        deleteMatchingVisits("url = ?", [url])
+    }
+
+    // Bulk changes can touch thousands of ranking keys. Discard the derived
+    // index inside the caller's transaction and let the next toolbar read seed
+    // it once. Rollback restores both the history and its triggers.
+    private static let rankBatchThreshold = 8192
+
+    package func prepareVisitBatch(_ count: Int) -> Bool {
+        count < Self.rankBatchThreshold || discardVisitRank()
+    }
+
+    var hasVisitRank: Bool {
+        var ranked = false
+        run("SELECT 1 FROM sqlite_schema WHERE name='visit_rank' AND type='table'", [],
+            { _ in ranked = true })
+        return ranked
+    }
+
+    func prepareVisitRank(cancellation: StoreImportCancellation = StoreImportCancellation()) -> Bool {
+        guard !hasVisitRank else { return true }
+        guard !Task.isCancelled, !cancellation.isCancelled, exec("BEGIN IMMEDIATE") else { return false }
+        let context = Unmanaged.passUnretained(cancellation)
+        sqlite3_progress_handler(db, 1000, { context in
+            guard !Task.isCancelled, let context else { return 1 }
+            return Unmanaged<StoreImportCancellation>.fromOpaque(context).takeUnretainedValue().isCancelled ? 1 : 0
+        }, context.toOpaque())
+        let add = """
+            INSERT INTO visit_rank(url,hits,latest)
+            SELECT NEW.url,1,NEW.at WHERE NEW.url LIKE 'https://%' OR NEW.url LIKE 'http://%'
+            ON CONFLICT(url) DO UPDATE SET hits=hits+1, latest=max(latest,NEW.at);
+            """
+        let remove = """
+            DELETE FROM visit_rank WHERE url=OLD.url AND hits=1;
+            UPDATE visit_rank SET hits=hits-1,
+                latest=CASE WHEN OLD.at=latest THEN
+                    (SELECT MAX(at) FROM visits WHERE url=OLD.url)
+                ELSE latest END
+            WHERE url=OLD.url;
+            """
+        let setup = """
+            CREATE TABLE visit_rank(url TEXT PRIMARY KEY, hits INTEGER NOT NULL, latest REAL NOT NULL) WITHOUT ROWID;
+            INSERT INTO visit_rank \(LocalSuggestionReader.frequentSiteAggregates);
+            CREATE INDEX visit_rank_order ON visit_rank(hits DESC, latest DESC, url);
+            CREATE TRIGGER visit_rank_add AFTER INSERT ON visits BEGIN
+                \(add)
+            END;
+            CREATE TRIGGER visit_rank_remove AFTER DELETE ON visits BEGIN
+                \(remove)
+            END;
+            CREATE TRIGGER visit_rank_move AFTER UPDATE OF url,at ON visits
+            WHEN OLD.url <> NEW.url OR OLD.at <> NEW.at BEGIN
+                \(remove)
+                \(add)
+            END;
+            """
+        let success = exec(setup)
+        sqlite3_progress_handler(db, 0, nil, nil)
+        if success, !Task.isCancelled, !cancellation.isCancelled, exec("COMMIT") { return true }
+        exec("ROLLBACK")
+        return false
+    }
+
+    func discardVisitRank() -> Bool {
+        exec("""
+            DROP TRIGGER IF EXISTS visit_rank_add;
+            DROP TRIGGER IF EXISTS visit_rank_remove;
+            DROP TRIGGER IF EXISTS visit_rank_move;
+            DROP TABLE IF EXISTS visit_rank;
+            """)
+    }
+
+    private func deleteMatchingVisits(_ predicate: String, _ binds: [Any]) -> Bool {
+        historyWritten {
+            var ranked = false
+            guard run("SELECT 1 FROM sqlite_schema WHERE name='visit_rank' AND type='table'", [],
+                      { _ in ranked = true }) else { return false }
+            if ranked {
+                var bulk = false
+                guard run("SELECT 1 FROM visits WHERE \(predicate) LIMIT 1 OFFSET \(Self.rankBatchThreshold - 1)",
+                          binds, { _ in bulk = true }), !bulk || discardVisitRank() else { return false }
+            }
+            return run("DELETE FROM visits WHERE \(predicate)", binds)
+        }
     }
 
     /// `since: nil` is "all time", which is a DELETE with no WHERE rather than a very old
     /// date — a stored visit with a broken timestamp must not survive "clear everything".
     @discardableResult func clearHistory(since: Date? = nil) -> Bool {
         guard let since else {
-            guard historyWritten({ exec("DELETE FROM visits") }) else { return false }
+            // All-time erasure can discard the derived ranking as a unit. Keep
+            // DELETE last for sqlite3_changes and roll back schema and rows together.
+            guard historyWritten({ discardVisitRank() && exec("DELETE FROM visits") }) else { return false }
             // DELETE scrubs current pages; old WAL frames still hold earlier copies.
             // The C API reports SQLITE_BUSY when a reader prevents truncation, unlike
             // sqlite3_exec on the checkpoint PRAGMA, which can succeed with a busy row.
@@ -981,19 +1124,22 @@ package final class StoreConnection {
             }
             return true
         }
-        return historyWritten { run("DELETE FROM visits WHERE at >= ?", [since.timeIntervalSince1970]) }
+        return deleteMatchingVisits("at >= ?", [since.timeIntervalSince1970])
     }
 
     @discardableResult func deleteVisits(_ range: [Any]) -> Bool {
-        historyWritten { run("DELETE FROM visits WHERE at >= ? AND at < ?", range) }
+        deleteMatchingVisits("at >= ? AND at < ?", range)
     }
 
     /// The pages a delete matching `condition` (over `visits v`) leaves with no visit at all.
     func urlsLeaving(_ condition: String, _ binds: [Any]) -> [String] {
         var out: [String] = []
         run("""
-            SELECT DISTINCT v.url FROM visits v WHERE \(condition)
-            AND NOT EXISTS (SELECT 1 FROM visits o WHERE o.url = v.url AND o.id NOT IN (SELECT v.id FROM visits v WHERE \(condition)))
+            SELECT candidates.url
+            FROM (SELECT DISTINCT v.url FROM visits v WHERE \(condition)) AS candidates
+            WHERE NOT EXISTS (
+                SELECT 1 FROM visits v WHERE v.url = candidates.url AND NOT (\(condition))
+            )
             """, binds) { out.append(self.text($0, 0)) }
         return out
     }
@@ -1312,6 +1458,18 @@ private actor StoreBulkWriter {
         return ImportResult(value: result, error: db.lastHistoryError)
     }
 
+    func updateVisitRank(build: Bool, cancellation: StoreImportCancellation) {
+        let connection = StoreConnection(path: path, initialize: false)
+        if build {
+            _ = connection.prepareVisitRank(cancellation: cancellation)
+        } else if connection.hasVisitRank {
+            if connection.exec("BEGIN IMMEDIATE") {
+                if connection.discardVisitRank(), connection.exec("COMMIT") { return }
+                connection.exec("ROLLBACK")
+            }
+        }
+    }
+
     struct ReplayResult: Sendable {
         let completed: Int
         let changed: Bool
@@ -1467,10 +1625,10 @@ extension Store {
     /// and writes nothing (`ICloudApplyContext.identitiesOnly`).
     package func captureICloud(_ enabled: Set<ICloudCategory>, profile: UUID, namespace: String = "",
                        identitiesOnly: Bool = false) async throws -> [ICloudItem] {
-        await waitForImports()
+        await waitForWorkerWrites()
         guard await flushPendingWrites(), !discarding else { throw CocoaError(.fileWriteUnknown) }
-        imports += 1
-        defer { finishICloudOperation() }
+        workerWrites += 1
+        defer { finishWorkerWrite() }
         do {
             let result = try await writer.captureICloud(enabled, profile: profile, namespace: namespace, identitiesOnly: identitiesOnly)
             guard await flushPendingWrites(), !discarding else { throw CocoaError(.fileWriteUnknown) }
@@ -1485,12 +1643,13 @@ extension Store {
         let admission = ICloudApplyContext.admission
         let baseline = ICloudApplyContext.baseline
         try ICloudApplyContext.check()
-        await waitForImports()
+        if deleting { rankBuild?.cancel() }
+        await waitForWorkerWrites()
         try ICloudApplyContext.check()
         guard await flushPendingWrites(), !discarding, !Self.admissionPaused else { throw CocoaError(.fileWriteUnknown) }
         try ICloudApplyContext.check()
-        imports += 1; iCloudApplies += 1
-        defer { iCloudApplies -= 1; finishICloudOperation() }
+        workerWrites += 1; iCloudApplies += 1
+        defer { iCloudApplies -= 1; finishWorkerWrite() }
         do {
             try await writer.applyICloud(item, deleting: deleting, namespace: namespace, admission: admission, baseline: baseline, lifetime: lifetime)
             guard await flushPendingWrites(), !discarding else { throw CocoaError(.fileWriteUnknown) }
@@ -1502,13 +1661,6 @@ extension Store {
         if let profileID, item.category == .bookmarks { BookmarkManager.refresh(profileID: profileID) }
     }
 
-    private func finishICloudOperation() {
-        imports -= 1
-        if imports == 0 {
-            let waiting = importWaiters; importWaiters.removeAll()
-            for waiter in waiting { waiter.resume() }
-        }
-    }
 }
 
 private extension StoreConnection {

@@ -145,8 +145,9 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
         let sliding = layerSliding || !serverSlide
         let leading = pageLeading(at: progress, sidebar: sidebarLeading)
         // A sidebar show/hide slides the page the same way: laid out at its widest
-        // (the hidden sidebar's edge) and moved by `offset`, so the web view resizes
-        // once as an open lands, not every frame. A close's wide paint is prepared first.
+        // (the hidden sidebar's edge) and moved by `offset`, so SwiftUI and the window
+        // lay it out once, as it lands. An opening narrows only the web view with the
+        // card meanwhile (`SidebarOpeningPage`); a close's wide paint is prepared first.
         // Only with the Library fully closed: a Library phase in flight (⌘S or F6 closing
         // it with the sidebar) keeps its own layout and waits for its paint.
         // On the render server (`SidebarServerSlide`) SwiftUI lays out the destination at

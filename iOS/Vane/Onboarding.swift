@@ -220,6 +220,14 @@ private struct Ink: ButtonStyle {
             .foregroundStyle(primary ? paper : ink)
             .background((primary ? ink : surface).opacity(configuration.isPressed ? 0.8 : 1), in: Capsule())
             .overlay(Capsule().strokeBorder(primary ? .clear : selected ? ink.opacity(0.6) : line, lineWidth: selected ? 1.4 : 1))
+            // The choice reads at a glance, not only by its slightly darker outline.
+            .overlay(alignment: .trailing) {
+                if selected {
+                    Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(ink)
+                        .padding(.trailing, 18).transition(.scale(scale: 0.5).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy(duration: 0.2), value: selected)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }

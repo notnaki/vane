@@ -62,7 +62,7 @@ extension TabStore {
             focusPage()
             return tab
         } catch {
-            Toasts.show(error.localizedDescription)
+            Toasts.show("Couldn’t open Easel", kind: .error, detail: error.localizedDescription)
             return nil
         }
     }
@@ -93,7 +93,7 @@ extension TabStore {
             else { id = try await repository.createAsync().id }
             guard !isPrivate, !isLittle else { return nil }
             return openEasel(id)
-        } catch { Toasts.show(error.localizedDescription); return nil }
+        } catch { Toasts.show("Couldn’t open Easel", kind: .error, detail: error.localizedDescription); return nil }
     }
 
     /// Local canvases use AppKit's native responder chain, not a dummy WKWebView.

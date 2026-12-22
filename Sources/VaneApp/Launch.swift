@@ -11,6 +11,7 @@ import VaneUpdater
 import VaneExtensions
 import VaneMenu
 import VaneLinks
+import VaneControl
 import SwiftUI
 
 // ponytail: no AppDelegate, no @main App struct — plain bootstrap, same shape as Vesta.
@@ -29,6 +30,7 @@ app.delegate = AppLifecycle.shared
 if args.first == "drmcheck"  { DRMCheck.run(url: args.dropFirst().first) }
 if args.first == "browsercheck" { BrowserChecks.run() }
 if args.first == "browsercheck-cleanup" { BrowserChecks.cleanupStore() }
+if args.first == "controlcheck" { ControlChecks.run() }
 if args.first == "extensioncheck" { ExtensionAppChecks.run() }
 // Only from a terminal: another app launching Vane with `--args import` must not be able
 // to add saved passwords without the user seeing it.
@@ -99,6 +101,7 @@ if args.first == "import" {
     DeveloperMode.clearPrivateState()
     WebNotifications.clearAtLaunch()
     FirstLaunch.prepare()
+    Favicons.resetAfter1074(profiles: ProfileManager.shared.profiles.map(\.id))
     await Suspension.SpaceState.prepare(profiles: ProfileManager.shared.profiles.map(\.id), in: Store.directory)
     await SiteBoosts.prepare(profiles: ProfileManager.shared.profiles.map(\.id))
 
@@ -157,6 +160,8 @@ if args.first == "import" {
     ICloudController.shared.start()
     Screenshots.watch()
     app.mainMenu = buildMenu()
+    // Agent control: always on for a VANE_DATA_DIR copy, else only behind Settings' switch.
+    ControlServer.apply()
     // Rebound keys are resolved here, before AppKit dispatches menu key equivalents. Commands
     // with no registered action fall through untouched. A Little Arc gets first refusal: three
     // of its keys mean something else in a window with a sidebar, and the registry would

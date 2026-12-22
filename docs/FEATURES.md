@@ -123,6 +123,16 @@ Touch ID or your password to save or use, and stay locked in the new Space.
 
 ## Appearance
 
+**Toolbar.** **View ▸ Show Toolbar** (<kbd>⇧⌘D</kbd>) shows the standard toolbar.
+In **Settings → Appearance → Toolbar**, turn on **Toolbar enhancements** for the Space
+switcher, pinned extensions, and expanded page actions. The Space switcher stays in the
+toolbar when the sidebar is docked. **Edit address in the toolbar** controls where the
+address editor opens. **Show Frequently Visited** adds Favorites and Frequently Visited
+to the empty address editor, whether or not it opens inline. All three are off by default.
+
+**Sidebar.** In **Settings → Appearance → Sidebar**, choose whether to show the tab
+count next to the Space name or a moon on sleeping tabs.
+
 **Themes.** Right-click a Space to edit its colours, gradient, grain, and light/dark
 appearance.
 
@@ -169,7 +179,7 @@ Press <kbd>⌘,</kbd>. Click any card's header to expand it. **General** holds e
 choices, **Previews**, Windows and Tabs, Media and Notifications, and **Updates**; **Max** holds
 the AI features and asking from the address bar; **Appearance** holds Light and Dark, colours,
 interface style, window border, background, fonts, the sidebar, the command bar, **UI Animations**, and app icons; **Advanced** groups
-Performance, Developer, Backup and Restore, and Reset.
+Performance, Developer (including [Allow agents to control Vane](CLI.md)), Backup and Restore, and Reset.
 
 Passwords, privacy, website data, search engines, and extensions open in a browser tab
 instead; see [Settings pages in a tab](BROWSING.md#settings-pages-in-a-tab).

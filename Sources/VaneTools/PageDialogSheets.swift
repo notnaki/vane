@@ -4,7 +4,7 @@ import vane
 
 /// The sheets behind vane's `PageDialogs`: alert(), confirm() and prompt() on the requesting
 /// tab's window. Reached through `ToolsHooks` once per page dialog, never per frame.
-@MainActor enum PageDialogSheets {
+@MainActor package enum PageDialogSheets {
     private static let promptFieldSize = CGSize(width: 280, height: 24)
 
     @MainActor private final class Pending {
@@ -69,6 +69,18 @@ import vane
             completion(response == .alertFirstButtonReturn)
         }
     }
+
+    /// Answers the page dialog showing for a tab, as its OK or Cancel would; `text` fills a
+    /// prompt() first. Only a page dialog: false when the tab has none up.
+    package static func answer(tabID: UUID, accept: Bool, text: String?) -> Bool {
+        guard let request = pending[tabID], let window = request.window else { return false }
+        if let text, let field = request.alert.accessoryView as? NSTextField { field.stringValue = text }
+        window.endSheet(request.alert.window, returnCode: accept ? .alertFirstButtonReturn : .alertSecondButtonReturn)
+        return true
+    }
+
+    /// Whether a page dialog is up in the tab, waiting for an answer.
+    package static func showing(tabID: UUID) -> Bool { pending[tabID] != nil }
 
     /// Resolves WebKit once when navigation, teardown or a closing window ends the dialog.
     static func cancel(tabID: UUID) {

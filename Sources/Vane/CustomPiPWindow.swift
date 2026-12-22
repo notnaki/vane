@@ -14,8 +14,6 @@ private func cgsSetConnectionProperty(_ connection: Int32, _ target: Int32, _ ke
     private var hasBeenShown = false
     private let sourceFrame: NSRect
     private var entryDestination: NSRect?
-    private var entryLink: CADisplayLink?
-    private var entryStarted: CFTimeInterval = 0
     private var applyingEntryFrame = false
     private var entryMinimumSize: NSSize?
     private var returnPlacement: NSRect?
@@ -25,6 +23,12 @@ private func cgsSetConnectionProperty(_ connection: Int32, _ target: Int32, _ ke
     private var returnStarted: CFTimeInterval = 0
     private var returnLink: CADisplayLink?
     private var returnCompletion: (@MainActor () -> Void)?
+    private enum Flight { case entry }
+    private var flight: Flight?
+    private var flightGeneration = 0
+    private var flightIgnoredMouse = false
+    private var flightCorners: [(CALayer, CGFloat, Bool)] = []
+    private static let flightKey = "vane.pip.flight"
     private(set) var isInteracting = false
     private var isDragging = false
     static var reducesMotion: Bool {
@@ -152,8 +156,13 @@ private func cgsSetConnectionProperty(_ connection: Int32, _ target: Int32, _ ke
             orderFrontRegardless()
             return
         }
+        // The live video was just on screen inline. Fading the host in would blank it.
+        alphaValue = 1
         guard sourceFrame != destination,
-              let display = NSScreen.screens.first(where: { $0.frame.intersects(sourceFrame) }) else {
+              NSScreen.screens.contains(where: { $0.frame.intersects(sourceFrame) }),
+              fly(.entry, from: Self.fitted(destination.size, in: sourceFrame), to: destination, rest: destination,
+                  corners: (0, 12), controls: ([0, 0, 1], [0, 0.7, 1]),
+                  landed: { [weak self] in self?.stopEntry(keepDestination: false) }) else {
             alphaValue = 0
             orderFrontRegardless()
             WindowMotion.animate(self, alpha: 1, duration: 0.12)
@@ -162,35 +171,130 @@ private func cgsSetConnectionProperty(_ connection: Int32, _ target: Int32, _ ke
         entryDestination = destination
         entryMinimumSize = contentMinSize
         contentMinSize = .zero
-        applyEntryFrame(sourceFrame)
-        controlsView.alphaValue = 0
-        // The live video was just on screen inline. Fading the host in would blank it.
-        alphaValue = 1
+        // WebKit sized the video for its inline box. Give it the panel's size once, now.
+        if let content = contentView, videoView.superview === content {
+            videoView.resize(withOldSuperviewSize: content.bounds.size)
+        }
         orderFrontRegardless()
-        entryStarted = CACurrentMediaTime()
-        // A fixed display keeps ticking if a path crosses a gap between monitors.
-        let link = display.displayLink(target: self, selector: #selector(advanceEntry(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
-        entryLink = link
-        link.add(to: .main, forMode: .common)
     }
 
-    @objc private func advanceEntry(_ link: CADisplayLink) {
-        guard entryLink === link, let destination = entryDestination else { return }
-        let time = min(1, max(0, (CACurrentMediaTime() - entryStarted) / 0.28))
-        let progress = CGFloat(1 - pow(1 - time, 3))
-        // Apply one rectangle per display refresh. Position and size share this
-        // progress, so the panel cannot move vertically and then horizontally.
-        applyEntryFrame(NSRect(
-            x: sourceFrame.minX + (destination.minX - sourceFrame.minX) * progress,
-            y: sourceFrame.minY + (destination.minY - sourceFrame.minY) * progress,
-            width: sourceFrame.width + (destination.width - sourceFrame.width) * progress,
-            height: sourceFrame.height + (destination.height - sourceFrame.height) * progress))
-        controlsView.alphaValue = max(0, (time - 0.7) / 0.3)
-        if time >= 1 {
-            applyEntryFrame(destination)
-            stopEntry(keepDestination: false)
+    /// The largest `size`-shaped rectangle centred in `box`: where an aspect-fit video's
+    /// picture actually is, so one uniform scale flies it without distortion.
+    static func fitted(_ size: NSSize, in box: NSRect) -> NSRect {
+        guard size.width > 0, size.height > 0 else { return box }
+        let scale = min(box.width / size.width, box.height / size.height)
+        let width = size.width * scale, height = size.height * scale
+        return NSRect(x: box.midX - width / 2, y: box.midY - height / 2, width: width, height: height)
+    }
+
+    /// Flies the video and its controls from `start` to `end` on the render server. The
+    /// panel spans the whole path once and the video keeps the size it has at `rest`, so
+    /// neither the main thread nor WebKit does per-frame work: no window reshapes, no
+    /// synchronous displays, no video resizes. `landed` runs when the animation ends.
+    private func fly(_ kind: Flight, from start: NSRect, to end: NSRect, rest: NSRect,
+                     corners: (CGFloat, CGFloat), controls: ([CGFloat], [NSNumber]),
+                     landed: @escaping @MainActor () -> Void) -> Bool {
+        let span = start.union(end).union(rest)
+        // With separate Spaces per display, a window across two displays shows on one only.
+        guard flight == nil, let content = contentView as? VideoContent,
+              let videoLayer = videoView.layer, let controlsLayer = controlsView.layer,
+              [start, end, rest].allSatisfy({ $0.width > 0 && $0.height > 0 }),
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(span) }) else { return false }
+        flight = kind
+        flightGeneration += 1
+        let generation = flightGeneration
+        flightIgnoredMouse = ignoresMouseEvents
+        // The transparent span must not take clicks or cast a shadow over the browser.
+        ignoresMouseEvents = true
+        hasShadow = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.flightGeneration == generation, self.flight == kind else { return }
+                landed()
+            }
         }
+        content.layer?.backgroundColor = NSColor.clear.cgColor
+        content.layer?.cornerRadius = 0
+        let local = { (rect: NSRect) in rect.offsetBy(dx: -span.minX, dy: -span.minY) }
+        let frame = local(rest)
+        content.flightRect = frame
+        applyEntryFrame(span)
+        content.place()
+        let timing = CAMediaTimingFunction(controlPoints: 0.33, 1, 0.68, 1)
+        flightCorners = [videoLayer, controlsLayer].map { ($0, $0.cornerRadius, $0.masksToBounds) }
+        for layer in [videoLayer, controlsLayer] {
+            layer.masksToBounds = true
+            layer.cornerRadius = corners.1
+            let move = CABasicAnimation(keyPath: "transform")
+            move.fromValue = Self.transform(of: layer, at: frame, to: local(start))
+            move.toValue = Self.transform(of: layer, at: frame, to: local(end))
+            move.timingFunction = timing
+            let round = CABasicAnimation(keyPath: "cornerRadius")
+            round.fromValue = corners.0
+            round.toValue = corners.1
+            round.timingFunction = timing
+            var parts: [CAAnimation] = [move, round]
+            if layer === controlsLayer {
+                let fade = CAKeyframeAnimation(keyPath: "opacity")
+                fade.values = controls.0.map { Float($0) }
+                fade.keyTimes = controls.1
+                parts.append(fade)
+            }
+            let group = CAAnimationGroup()
+            group.animations = parts
+            group.duration = 0.28
+            group.fillMode = .forwards
+            group.isRemovedOnCompletion = false
+            group.pinToDisplayRate(of: screen)
+            layer.add(group, forKey: Self.flightKey)
+        }
+        controlsView.alphaValue = controls.0.last ?? 1
+        CATransaction.commit()
+        // A panel ordered out mid flight may never report completion; land it anyway.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28 + 0.5) { [weak self] in
+            guard let self, self.flightGeneration == generation, self.flight == kind else { return }
+            landed()
+        }
+        return true
+    }
+
+    /// Maps a layer laid out at `frame` onto `rect` with one uniform scale about its anchor.
+    static func transform(of layer: CALayer, at frame: NSRect, to rect: NSRect) -> CATransform3D {
+        let scale = rect.width / frame.width
+        let anchor = CGPoint(x: frame.minX + layer.anchorPoint.x * frame.width,
+                             y: frame.minY + layer.anchorPoint.y * frame.height)
+        return CATransform3DConcat(CATransform3DMakeScale(scale, scale, 1), CATransform3DMakeTranslation(
+            rect.minX - anchor.x - scale * (frame.minX - anchor.x),
+            rect.minY - anchor.y - scale * (frame.minY - anchor.y), 0))
+    }
+
+    /// Ends a flight. `placing` snaps the panel to that frame with the video filling it.
+    private func endFlight(placing rect: NSRect?) {
+        guard flight != nil, let content = contentView as? VideoContent else { return }
+        flight = nil
+        flightGeneration += 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if let rect {
+            // The video already has this size; only its origin and the panel change.
+            content.flightRect = NSRect(origin: .zero, size: rect.size)
+            applyEntryFrame(rect)
+        }
+        content.flightRect = nil
+        for (layer, radius, masks) in flightCorners {
+            layer.removeAnimation(forKey: Self.flightKey)
+            layer.cornerRadius = radius
+            layer.masksToBounds = masks
+        }
+        flightCorners = []
+        content.layer?.backgroundColor = NSColor.black.cgColor
+        content.layer?.cornerRadius = 12
+        content.needsLayout = true
+        CATransaction.commit()
+        hasShadow = true
+        ignoresMouseEvents = flightIgnoredMouse
     }
 
     private func applyEntryFrame(_ rect: NSRect) {
@@ -200,9 +304,9 @@ private func cgsSetConnectionProperty(_ connection: Int32, _ target: Int32, _ ke
     }
 
     private func stopEntry(keepDestination: Bool) {
-        guard entryLink != nil || entryDestination != nil else { return }
-        entryLink?.invalidate()
-        entryLink = nil
+        guard flight == .entry || entryDestination != nil else { return }
+        // A flight stopped early lands at once: the transparent span cannot stay up.
+        if flight == .entry { endFlight(placing: entryDestination) }
         controlsView.alphaValue = 1
         if let minimum = entryMinimumSize,
            !keepDestination || (frame.width >= minimum.width && frame.height >= minimum.height) {
@@ -268,6 +372,8 @@ private func cgsSetConnectionProperty(_ connection: Int32, _ target: Int32, _ ke
         returnCompletion = completion
         returnStarted = CACurrentMediaTime()
         alphaValue = 1
+        // The return resizes the panel each frame: WebKit resizes the video for the page
+        // as it exits, so a layer-scaled flight (as entry uses) drew it zoomed twice over.
         let link = display.displayLink(target: self, selector: #selector(advanceReturn(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 120, preferred: 120)
         returnLink = link
@@ -463,15 +569,22 @@ private func cgsSetConnectionProperty(_ connection: Int32, _ target: Int32, _ ke
         override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
         // Outside the panel an inactive Vane must not stomp the front app's cursor.
         override func mouseExited(with event: NSEvent) { if NSApp.isActive { NSCursor.arrow.set() } }
+        /// Where the video and controls sit while a flight spans a larger panel.
+        var flightRect: NSRect?
         override func resizeSubviews(withOldSize oldSize: NSSize) {
-            super.resizeSubviews(withOldSize: oldSize)
-            video.frame = bounds
-            controls.frame = bounds
+            // Autoresizing would tell WebKit the span's size; a flight keeps the video's.
+            if flightRect == nil { super.resizeSubviews(withOldSize: oldSize) }
+            place()
         }
         override func layout() {
-            video.frame = bounds
-            controls.frame = bounds
+            place()
             super.layout()
+        }
+        func place() {
+            let rect = flightRect ?? bounds
+            // Once handed back inline, the video's frame belongs to its page again.
+            if video.superview === self { video.frame = rect }
+            controls.frame = rect
         }
     }
 }

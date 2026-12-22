@@ -334,7 +334,7 @@ import vane
             after: Dictionary(uniqueKeysWithValues: capture().filter { affected.contains($0.space.id) }.map { ($0.space.id, $0.mark) }),
             previousArchive: previous,
             addedArchive: archive.entries.filter { entry in selected.contains { $0.url.absoluteString == entry.url } })
-        finished("Archived \(selected.count) tabs")
+        finished("Archived \(selected.count) tabs", toast: "\(selected.count) tab\(selected.count == 1 ? "" : "s") archived", icon: "archivebox")
         return true
     }
 
@@ -411,13 +411,14 @@ import vane
         return true
     }
 
-    private func finished(_ text: String) {
+    /// `toast` is the pill's shorter wording, when it differs from the panel's.
+    private func finished(_ text: String, toast: String? = nil, icon: String = "rectangle.stack") {
         selection = []
         message = text + "." + (sessionSaveFailed ? " The session could not be saved." : "")
         refresh()
         rebuild()
         if let store {
-            Toasts.show(text, action: ("Undo", { [self] in Task { _ = await undoAsync() } }), in: store)
+            Toasts.show(toast ?? text, icon: .symbol(icon), action: ("Undo", { [self] in Task { _ = await undoAsync() } }), in: store)
         }
         axAnnounce(message)
     }
@@ -566,7 +567,7 @@ import vane
             after: published,
             previousArchive: previous,
             addedArchive: archive.entries.filter { entry in selected.contains { $0.url.absoluteString == entry.url } })
-        finished("Archived \(selected.count) tabs")
+        finished("Archived \(selected.count) tabs", toast: "\(selected.count) tab\(selected.count == 1 ? "" : "s") archived", icon: "archivebox")
         return true
     }
 

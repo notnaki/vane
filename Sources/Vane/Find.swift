@@ -346,14 +346,16 @@ private struct FindBarBody: View {
             Button { close() } label: { Image(systemName: "xmark") }
                 .help("Close Find Bar").accessibilityLabel("Close Find Bar")
         }
-        .buttonStyle(CompactControlStyle(bar: true)).font(Look.caption).foregroundStyle(Look.barText)
+        .buttonStyle(CompactControlStyle(bar: true)).font(Look.caption).foregroundStyle(BarInk.text)
         .padding(.horizontal, Look.rowTrailingInset).padding(.vertical, Look.rowPadding)
-        .background(chromeTheme.barFill, in: .rect(cornerRadius: Look.cardRadius))
-        .background(Look.barMaterial, in: .rect(cornerRadius: Look.cardRadius))
-        .hairline(radius: Look.cardRadius)
+        .floatingSurface(.rect(cornerRadius: Look.cardRadius)) {
+            $0.background(chromeTheme.barFill, in: .rect(cornerRadius: Look.cardRadius))
+                .background(Look.barMaterial, in: .rect(cornerRadius: Look.cardRadius))
+                .hairline(radius: Look.cardRadius)
+        }
         .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
-        // This surface shares the command bar's dark fill in every Space appearance.
-        .environment(\.colorScheme, .dark)
+        // Dark in Arc style, like the command bar; Mac style follows the appearance.
+        .barColorScheme()
         // ⌘F over a bar that is already up re-searches what is in it, so the query the
         // session remembers is what the field opens with — selected, ready to be replaced.
         .onAppear {

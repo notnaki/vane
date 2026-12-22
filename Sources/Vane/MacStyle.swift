@@ -3,8 +3,8 @@ import SwiftUI
 // Interface style › Mac (`Look.mac`): Vane's chrome dressed the way macOS's own apps are.
 // The sidebar's buttons sit on Liquid Glass in the round and capsule groups Safari uses,
 // in a roomier top row; folders take Finder's symbol in the sidebar's ink; and a
-// frameless page meets the sidebar at a hairline. Read once at launch, like Streamlined,
-// whose density it shares: the top row's height places the traffic lights.
+// frameless page meets the sidebar at a hairline. Switches live, like Streamlined,
+// whose density it shares; browser windows re-seat their traffic lights on the change.
 //
 // Kept in this file so the shared views only gain a modifier or a branch each.
 
@@ -86,10 +86,21 @@ struct MacSidebarSeparator: View {
 
 // MARK: - Floating surfaces
 
+extension View {
+    /// Mac's Liquid Glass supplies its own rim and blur. Surfaces with a glass preference
+    /// pass it explicitly and draw their non-glass material in the fallback.
+    @ViewBuilder package func floatingSurface<S: Shape, Arc: View>(
+        _ shape: S, macGlass: Bool = true, @ViewBuilder arc: (Self) -> Arc
+    ) -> some View {
+        if Look.mac && macGlass { glassEffect(.regular, in: shape) } else { arc(self) }
+    }
+}
+
 /// Mac style's command bar and chrome menus: the system's popover material and label
 /// colours, which follow Light and Dark Mode, with the accent colour for the selected row,
 /// as Safari's address suggestions and AppKit's menus draw theirs.
 enum MacSurface {
+    static var controlInk: Color { Look.mac ? Look.inkPrimary : Look.inkSecondary }
     /// Thin enough over `Look.barMaterial` that the blur, not a flat ground, is the surface.
     static let fill = Color(nsColor: .windowBackgroundColor).opacity(0.55)
     static let hovered = Color(nsColor: .labelColor).opacity(0.06)
@@ -172,9 +183,9 @@ struct MacDockGlass: View {
 
 // MARK: - Address field
 
-/// The quiet ground the address pill and the favourite tiles share in Mac style: a pale
-/// wash of the sidebar with a faint hairline. Not Liquid Glass — its bright rims, repeated
-/// on every one of these, drew the eye from the buttons and the tabs.
+/// The quiet ground of the favourite tiles in Mac style: a pale wash of the sidebar with a
+/// faint hairline. Not Liquid Glass — its bright rims, repeated on every tile, drew the eye
+/// from the buttons and the tabs.
 private struct MacQuietFill<S: InsettableShape>: View {
     let shape: S
     var selected = false
@@ -199,13 +210,16 @@ private struct MacQuietFill<S: InsettableShape>: View {
     }
 }
 
-/// The sidebar's address pill in Mac style: Safari's capsule, a shade lighter under the
-/// pointer.
+/// The sidebar's address pill in Mac style: a capsule of Liquid Glass, as Safari's field is,
+/// a shade lighter under the pointer.
 struct MacAddressFill: View {
     let hovering: Bool
 
     var body: some View {
-        MacQuietFill(shape: Capsule(), hovering: hovering)
+        Capsule().fill(Color(nsColor: .labelColor).opacity(hovering ? 0.05 : 0))
+            .glassEffect(.regular, in: .capsule)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -260,7 +274,7 @@ private struct MacCreateBesideRow<Pill: View>: View {
 
 // MARK: - Favourites
 
-/// A favourite tile in Mac style: the address pill's quiet ground, and the open one a step
+/// A favourite tile in Mac style: a quiet ground, and the open one a step
 /// lighter, like the selected Space in the dock, rather than Arc's dark fill and
 /// favicon-coloured outline.
 struct MacFavoriteTile: View {

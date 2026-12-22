@@ -12,12 +12,12 @@ import AppKit
 package struct PaletteCommand: Identifiable {
     package let id: String
     let icon: String
-    let title: String
+    package let title: String
     /// The registry entry this row runs, when it is one. Kept rather than folded into `run`
     /// so the row can print the binding the user has *now*: the catalogue is built when the
     /// bar opens, but a binding can change under it in the Shortcuts pane.
     let command: Command?
-    let run: @MainActor () -> Void
+    package let run: @MainActor () -> Void
 
     /// What Arc prints down the right-hand side of an action row. Empty when the action has
     /// no key — which is most of them, and Arc leaves that side blank rather than writing
@@ -72,7 +72,7 @@ extension PaletteCommand {
     ///
     /// The order here is only a tie-break: `Palette.rank` decides everything, and nothing is
     /// listed at all until a letter is typed.
-    @MainActor static func all(for store: TabStore, strip: [Space]? = nil) -> [PaletteCommand] {
+    @MainActor package static func all(for store: TabStore, strip: [Space]? = nil) -> [PaletteCommand] {
         // Read once: every read scans the window's tabs, and this runs on each keystroke.
         let active = store.active
         var out: [PaletteCommand] = [
@@ -318,5 +318,5 @@ nonisolated func markdownLink(title: String, url: URL) -> String {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(markdownLink(title: title, url: url), forType: .string)
     axAnnounce("Markdown link copied.")
-    Toasts.show("Copied Markdown link")
+    Toasts.show("Copied Markdown link", icon: .symbol("link"))
 }

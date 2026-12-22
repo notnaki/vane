@@ -172,7 +172,7 @@ struct SpaceTemplatesSheet: View {
                 DispatchQueue.main.async {
                     if model.request.creatingSpace { store.cancelCreatingSpace() }
                     store.switchTo(space: space)
-                    Toasts.show("Space created from template", in: Windows.current ?? store)
+                    Toasts.show("Space created", icon: .symbol("plus.square"), in: Windows.current ?? store)
                 }
             }
         }

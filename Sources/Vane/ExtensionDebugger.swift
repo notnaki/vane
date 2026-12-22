@@ -53,6 +53,29 @@ import WebKit
         synthesized.add(event)
     }
 
+    /// DOM `code` to the Mac virtual key code WebKit derives it back from.
+    nonisolated package static let keyCodes: [String: UInt16] = [
+        "KeyA": 0, "KeyS": 1, "KeyD": 2, "KeyF": 3, "KeyH": 4, "KeyG": 5, "KeyZ": 6, "KeyX": 7, "KeyC": 8, "KeyV": 9,
+        "KeyB": 11, "KeyQ": 12, "KeyW": 13, "KeyE": 14, "KeyR": 15, "KeyY": 16, "KeyT": 17, "Digit1": 18, "Digit2": 19,
+        "Digit3": 20, "Digit4": 21, "Digit6": 22, "Digit5": 23, "Equal": 24, "Digit9": 25, "Digit7": 26, "Minus": 27,
+        "Digit8": 28, "Digit0": 29, "BracketRight": 30, "KeyO": 31, "KeyU": 32, "BracketLeft": 33, "KeyI": 34, "KeyP": 35,
+        "Enter": 36, "KeyL": 37, "KeyJ": 38, "Quote": 39, "KeyK": 40, "Semicolon": 41, "Backslash": 42, "Comma": 43,
+        "Slash": 44, "KeyN": 45, "KeyM": 46, "Period": 47, "Tab": 48, "Space": 49, "Backquote": 50, "Backspace": 51,
+        "Escape": 53, "NumpadEnter": 76, "F5": 96, "F6": 97, "F7": 98, "F3": 99, "F8": 100, "F9": 101, "F11": 103,
+        "F10": 109, "F12": 111, "Home": 115, "PageUp": 116, "Delete": 117, "F4": 118, "End": 119, "F2": 120,
+        "PageDown": 121, "F1": 122, "ArrowLeft": 123, "ArrowRight": 124, "ArrowDown": 125, "ArrowUp": 126
+    ]
+
+    /// What AppKit puts in `characters` for keys that type nothing.
+    nonisolated package static let functionCharacters: [String: Int] = [
+        "Enter": 0x0D, "NumpadEnter": 0x03, "Tab": 0x09, "Backspace": 0x7F, "Escape": 0x1B, "Delete": NSDeleteFunctionKey,
+        "ArrowUp": NSUpArrowFunctionKey, "ArrowDown": NSDownArrowFunctionKey, "ArrowLeft": NSLeftArrowFunctionKey,
+        "ArrowRight": NSRightArrowFunctionKey, "Home": NSHomeFunctionKey, "End": NSEndFunctionKey,
+        "PageUp": NSPageUpFunctionKey, "PageDown": NSPageDownFunctionKey, "F1": NSF1FunctionKey, "F2": NSF2FunctionKey,
+        "F3": NSF3FunctionKey, "F4": NSF4FunctionKey, "F5": NSF5FunctionKey, "F6": NSF6FunctionKey, "F7": NSF7FunctionKey,
+        "F8": NSF8FunctionKey, "F9": NSF9FunctionKey, "F10": NSF10FunctionKey, "F11": NSF11FunctionKey, "F12": NSF12FunctionKey
+    ]
+
     // Local event monitors run inside `sendEvent`, newest first, so no monitor is early
     // enough; the method itself is. Exchanged once, when the first key is synthesized.
     // ponytail: a swizzle, because the application object is not always Vane's to subclass
@@ -88,10 +111,42 @@ import WebKit
     }
 
     package nonisolated static let backgroundKey = "debuggerBackgroundTabs"
-    /// Whether the user lets this extension script tabs that are not on screen, from its
+    /// Whether the user lets this extension drive tabs that are not on screen, from its
     /// page in Extensions. Off unless they turn it on.
     package static func reachesBackground(_ context: WKWebExtensionContext) -> Bool {
         UserDefaults.vane.bool(forKey: backgroundKey + "." + (context.baseURL.host ?? ""))
+    }
+
+    /// Where a page driven in the background lives when no window holds it: a window that
+    /// is never ordered in. A view needs a window to take events and be captured; this one
+    /// is never seen, never key and in no accessibility tree. The page card takes the page
+    /// back the moment the user shows its tab (a view has one superview), and the session's
+    /// end lets it go. The sidebar row's glyph is the page's notice meanwhile.
+    // ponytail: one window for every such page. Events are handed to each web view
+    // directly, so pages never compete for hit-testing or first responder.
+    private static let stage: NSWindow = {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSView(frame: window.contentRect(forFrameRect: window.frame))
+        return window
+    }()
+
+    /// The window `web` takes background events in: the one it is in, else the stage. None
+    /// while some host holds it out of a window (a rebuild, a Space switch): that host
+    /// will show it again, and must find it where it left it.
+    package static func stage(_ web: WKWebView) -> NSWindow? {
+        if let window = web.window { return window }
+        guard web.superview == nil else { return nil }
+        // A page never shown has no size; this is the stage's, a common laptop viewport.
+        if web.frame.isEmpty { web.frame = stage.contentView?.bounds ?? .zero }
+        stage.contentView?.addSubview(web)
+        return stage
+    }
+
+    /// Takes `web` off the stage, if it is there.
+    package static func unstage(_ web: WKWebView?) {
+        if let web, web.superview === stage.contentView { web.removeFromSuperview() }
     }
 
     /// Whether `web` is the page the user is looking at, under the pill that names its
@@ -151,7 +206,15 @@ extension NSApplication {
         }
     }
 
-    @Published package var sessions: [Session] = []
+    @Published package var sessions: [Session] = [] {
+        didSet {
+            Self.driven.subtract(oldValue.map(\.tabID))
+            Self.driven.formUnion(sessions.map(\.tabID))
+        }
+    }
+    /// Every profile's driven tabs. A tab an extension is driving is in use, on screen or
+    /// not, and is never suspended under it.
+    package private(set) static var driven = Set<Tab.ID>()
     /// When each tab was last driven, and by which extension (its host): how
     /// `ExtensionTabGroups.dissolveIdle` tells a finished session's group.
     package var used: [Tab.ID: (owner: String, at: Date)] = [:]
@@ -216,8 +279,10 @@ extension NSApplication {
     }
 
     /// The page gets its own drags back, had a press not been released; see `ExtensionDebuggerAPI.dragGuard`.
+    /// A page driven in the background leaves the stage.
     package func release(_ session: Session) {
         session.tab?.existingWeb?.evaluateJavaScript(ExtensionDebuggerAPI.armDragGuard(false), in: nil, in: .defaultClient)
+        ExtensionDebuggerAPI.unstage(session.tab?.existingWeb)
     }
 
     /// The banner's Stop: the user takes the tab back.

@@ -277,7 +277,7 @@ extension GitHub {
                mine([note], owned: [a]).isEmpty)
         assert("…while a row navigated inside its own pull request stays it",
                mine([a + "/files"], owned: [a]) == [a + "/files"])
-        assert("a second copy of the same row is left alone",
+        assert("a second copy of the same row is named once (applyLive closes it)",
                mine([a, a, b], owned: [a, b]) == [a, b])
         p = plan(have: have, want: [a, b], closing: [])
         assert("…so a refresh that changes nothing changes nothing", !p.changesRows)

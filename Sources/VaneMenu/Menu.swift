@@ -314,7 +314,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
                     _ = Windows.switchTo(profile: manager.active)
                     rebuild()
                 } else {
-                    Toasts.show("Couldn’t delete profile. Its data was kept.")
+                    Toasts.show("Couldn’t delete profile", kind: .error, detail: "Its data was kept.")
                 }
             }
         }
@@ -477,7 +477,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     let undoOrganization = item("Undo Tab Organization", "", []) {
         guard let s = Windows.main else { return }
         let model = TabOrganization(store: s)
-        if !model.undo() { Toasts.show(model.message, in: s) }
+        if !model.undo() { Toasts.show("Couldn’t undo tab organization", kind: .error, detail: model.message, in: s) }
     }
     undoOrganization.isEnabled = store.map(TabOrganization.hasUndo) ?? false
     return [favourite, pin, .separator(), tidy, undo, clear, organize, undoOrganization, .separator()]
@@ -538,7 +538,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     CleanLink.copy(u)
     store.feedback.copied(u)
     axAnnounce("Link copied.")
-    Toasts.show("Copied URL")
+    Toasts.show("Copied URL", icon: .symbol("link"))
 }
 
 /// ⇧⌘K, and the sidebar's `Clear`: today's tabs go to the archive, not to the bin.
@@ -623,6 +623,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 /// Menus carry live state (checkmarks, the bookmarks and history lists), so they are
 /// rebuilt rather than mutated in place: vane's `rebuild()` lands here through `MenuHooks`.
 @MainActor package func buildMenu() -> NSMenu {
+    WebApps.installPage = { AddToDock.addToDock($0) }
     let root = ShortcutMenu()
     let bookmarkProfileID = BookmarkManager.currentActionProfile
     let makeDefaultApp = item(.makeDefaultBrowser) { URLHandling.makeDefaultBrowser() }

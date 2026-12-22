@@ -116,6 +116,18 @@ import WebKit
         }
     }
 
+    /// #1074 changed which declared icon wins (GitHub's bare octocat over its touch tile).
+    /// A parked pinned row reads its own file and never refetches, so it kept the old pick
+    /// beside loaded tabs showing the new one. Clear every profile's cache once, at launch.
+    package static func resetAfter1074(profiles: [UUID]) {
+        let done = "faviconsResetAfter1074"
+        guard !UserDefaults.vane.bool(forKey: done) else { return }
+        for id in profiles {
+            try? FileManager.default.removeItem(at: ProfileManager.faviconDir(for: id, in: Store.directory))
+        }
+        UserDefaults.vane.set(true, forKey: done)
+    }
+
     /// The file names a profile's pinned and favourite rows keep their icons under.
     /// ponytail: open windows only (their stores and stashed Spaces); a Space no window has
     /// loaded this session loses its rows' files and refetches them on the next visit.
@@ -268,6 +280,13 @@ import WebKit
     package nonisolated static let maxPixelDimension = 64
 
     // MARK: Public
+
+    /// Browsing history is not permission to contact the sites in it.
+    func memoryIcon(for url: URL) -> NSImage? {
+        guard !retired, let key = Favicons.key(for: url) else { return nil }
+        if let page = Favicons.pageKey(for: url), let own = memory[page] { return own }
+        return memory[key]
+    }
 
     /// Cached icon if there is one, otherwise nil and a fetch starts; `generation` bumps
     /// when it lands.
@@ -525,7 +544,12 @@ import WebKit
             let touch = rel.lowercased().split(whereSeparator: \.isWhitespace).contains {
                 $0 == "apple-touch-icon" || $0 == "apple-touch-icon-precomposed"
             } || (rel.lowercased() == "preload" && url.path.lowercased().contains("apple-touch-icon"))
-            return touch ? 2 : 1
+            if touch { return 2 }
+            // A site's own SVG icon is as sharp as touch artwork and is its tab mark, as Arc
+            // and Chrome show it: GitHub's touch icon is a white tile, its tab icon the bare
+            // octocat (swapped for a light one in dark mode).
+            let svg = type.lowercased() == "image/svg+xml" || url.pathExtension.lowercased() == "svg"
+            return svg ? 3 : 1
         }
 
         var pixels: Int {

@@ -36,17 +36,17 @@ import vane
             // A download or a 204 that began meanwhile is not "nothing to translate".
             guard tab.readingDocumentGeneration == generation else { return }
             guard let result, let texts = result["texts"] as? [String], !texts.isEmpty else {
-                if !automatic { Toasts.show("Nothing on this page to translate", in: store) }
+                if !automatic { Toasts.show("Nothing to translate", kind: .info, in: store) }
                 return
             }
             let target = preferredLanguage()
             let source = sourceLanguage(lang: result["lang"] as? String, sample: texts)
             if let source, sameLanguage(source, target) {
-                if !automatic { Toasts.show("This page is already in \(name(of: target))", in: store) }
+                if !automatic { Toasts.show("This page is already in \(name(of: target))", kind: .info, in: store) }
                 return
             }
             if let source, await LanguageAvailability().status(from: source, to: target) == .unsupported {
-                if !automatic { Toasts.show("Translation from \(name(of: source)) isn't available", in: store) }
+                if !automatic { Toasts.show("Translation from \(name(of: source)) isn't available", kind: .error, in: store) }
                 return
             }
             // The awaits above can outlast a navigation; a job for the old text must not land.
@@ -125,7 +125,12 @@ import vane
         if !cancelled { shared.answered[job.tab.id] = nil }
         job.tab.existingWeb?.evaluateJavaScript(restoreJS, in: nil, in: world) { _ in }
         SiteChanges.shared.bump()
-        Toasts.show(cancelled ? "Stopped translating \u{201C}\(job.tab.title)\u{201D}" : "Couldn't translate this page")
+        if cancelled {
+            Toasts.show("Translation stopped", icon: .symbol("character.bubble"),
+                        spoken: "Stopped translating \u{201C}\(job.tab.title)\u{201D}")
+        } else {
+            Toasts.show("Couldn't translate this page", kind: .error)
+        }
     }
 
     // MARK: - The offer

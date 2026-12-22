@@ -220,29 +220,6 @@ extension ExtensionDebuggerAPI {
 
     // MARK: Input
 
-    /// DOM `code` to the Mac virtual key code WebKit derives it back from.
-    nonisolated static let keyCodes: [String: UInt16] = [
-        "KeyA": 0, "KeyS": 1, "KeyD": 2, "KeyF": 3, "KeyH": 4, "KeyG": 5, "KeyZ": 6, "KeyX": 7, "KeyC": 8, "KeyV": 9,
-        "KeyB": 11, "KeyQ": 12, "KeyW": 13, "KeyE": 14, "KeyR": 15, "KeyY": 16, "KeyT": 17, "Digit1": 18, "Digit2": 19,
-        "Digit3": 20, "Digit4": 21, "Digit6": 22, "Digit5": 23, "Equal": 24, "Digit9": 25, "Digit7": 26, "Minus": 27,
-        "Digit8": 28, "Digit0": 29, "BracketRight": 30, "KeyO": 31, "KeyU": 32, "BracketLeft": 33, "KeyI": 34, "KeyP": 35,
-        "Enter": 36, "KeyL": 37, "KeyJ": 38, "Quote": 39, "KeyK": 40, "Semicolon": 41, "Backslash": 42, "Comma": 43,
-        "Slash": 44, "KeyN": 45, "KeyM": 46, "Period": 47, "Tab": 48, "Space": 49, "Backquote": 50, "Backspace": 51,
-        "Escape": 53, "NumpadEnter": 76, "F5": 96, "F6": 97, "F7": 98, "F3": 99, "F8": 100, "F9": 101, "F11": 103,
-        "F10": 109, "F12": 111, "Home": 115, "PageUp": 116, "Delete": 117, "F4": 118, "End": 119, "F2": 120,
-        "PageDown": 121, "F1": 122, "ArrowLeft": 123, "ArrowRight": 124, "ArrowDown": 125, "ArrowUp": 126
-    ]
-
-    /// What AppKit puts in `characters` for keys that type nothing.
-    nonisolated static let functionCharacters: [String: Int] = [
-        "Enter": 0x0D, "NumpadEnter": 0x03, "Tab": 0x09, "Backspace": 0x7F, "Escape": 0x1B, "Delete": NSDeleteFunctionKey,
-        "ArrowUp": NSUpArrowFunctionKey, "ArrowDown": NSDownArrowFunctionKey, "ArrowLeft": NSLeftArrowFunctionKey,
-        "ArrowRight": NSRightArrowFunctionKey, "Home": NSHomeFunctionKey, "End": NSEndFunctionKey,
-        "PageUp": NSPageUpFunctionKey, "PageDown": NSPageDownFunctionKey, "F1": NSF1FunctionKey, "F2": NSF2FunctionKey,
-        "F3": NSF3FunctionKey, "F4": NSF4FunctionKey, "F5": NSF5FunctionKey, "F6": NSF6FunctionKey, "F7": NSF7FunctionKey,
-        "F8": NSF8FunctionKey, "F9": NSF9FunctionKey, "F10": NSF10FunctionKey, "F11": NSF11FunctionKey, "F12": NSF12FunctionKey
-    ]
-
     /// Editing commands a ⌘ shortcut may name. A selector from an extension is never
     /// performed unless it is one of these, by name: no prefix admits `scrollWheel`.
     nonisolated static let editingCommands: Set<String> = Set([
@@ -396,7 +373,12 @@ extension ExtensionDebugger {
               !tab.isPrivate || context.hasAccessToPrivateData else {
             throw ExtensionHost.Failure("No tab with given id \(label).")
         }
-        guard ExtensionDebuggerAPI.isShowing(web) || ExtensionDebuggerAPI.reachesBackground(context) else {
+        let showing = ExtensionDebuggerAPI.isShowing(web)
+        // Refused, or taken back since the last command: off the stage, too. Nothing is
+        // asked yet: only for a page it could drive (below), and never for one in plain
+        // sight without its pill, as a Peek is, which is no background tab.
+        if !showing, Self.inPlainSight(web) || (!ExtensionDebuggerAPI.reachesBackground(context) && Self.answered(context)) {
+            ExtensionDebuggerAPI.unstage(web)
             throw ExtensionHost.Failure(Self.offScreen)
         }
         let probe = try await probe(web)
@@ -406,6 +388,11 @@ extension ExtensionDebugger {
         }
         guard allows(url, shim, context) else {
             throw ExtensionHost.Failure("Cannot access contents of the page. Extension manifest must request permission to access the respective host.")
+        }
+        // Asked again: the user may have switched tabs during the probe.
+        if !ExtensionDebuggerAPI.isShowing(web) {
+            guard !Self.inPlainSight(web) else { throw ExtensionHost.Failure(Self.offScreen) }
+            try mayReachBackground(context)
         }
         return Page(tab: tab, web: web, url: url, href: href,
                     scroll: CGPoint(x: (probe[1] as? Double) ?? 0, y: (probe[2] as? Double) ?? 0),
@@ -419,12 +406,12 @@ extension ExtensionDebugger {
         let none = [String: Any]()
         switch method {
         case "Runtime.evaluate": return try await evaluate(parameters, page, session)
-        case "Page.captureScreenshot": return try await screenshot(parameters, page)
-        case "Input.dispatchMouseEvent": try mouse(parameters, page.web); return none
-        case "Input.dispatchKeyEvent": try key(parameters, page.web); return none
+        case "Page.captureScreenshot": return try await screenshot(parameters, page, context)
+        case "Input.dispatchMouseEvent": try mouse(parameters, page.web, context); return none
+        case "Input.dispatchKeyEvent": try key(parameters, page.web, context); return none
         case "Input.insertText":
             guard let text = parameters["text"] as? String else { throw ExtensionDebuggerAPI.failure(-32602, "Invalid parameters: text") }
-            try insert(text, page.web)
+            try insert(text, page.web, context)
             return none
         case "Page.navigate":
             guard let url = (parameters["url"] as? String).flatMap(URL.init(string:)),
@@ -489,7 +476,8 @@ extension ExtensionDebugger {
         }
         // The compile awaited: the user may have switched tabs, or pressed Stop, since the page was checked.
         guard sessions.contains(where: { $0 === session }) else { throw ExtensionHost.Failure("Detached while handling command.") }
-        guard ExtensionDebuggerAPI.isShowing(page.web) || ExtensionDebuggerAPI.reachesBackground(session.context) else {
+        guard ExtensionDebuggerAPI.isShowing(page.web)
+                || (ExtensionDebuggerAPI.reachesBackground(session.context) && !Self.inPlainSight(page.web)) else {
             throw ExtensionHost.Failure(Self.offScreen)
         }
         let outcome: Result<Any, any Error> = try await bounded { finish in
@@ -516,7 +504,7 @@ extension ExtensionDebugger {
         }
     }
 
-    private func screenshot(_ parameters: [String: Any], _ page: Page) async throws -> Any {
+    private func screenshot(_ parameters: [String: Any], _ page: Page, _ context: WKWebExtensionContext) async throws -> Any {
         let format = parameters["format"] as? String ?? "png"
         guard format == "png" || format == "jpeg" else {
             throw ExtensionDebuggerAPI.failure(-32602, "Invalid parameters: Vane captures png and jpeg only")
@@ -535,7 +523,12 @@ extension ExtensionDebugger {
             let scale = min(max(clip["scale"] as? Double ?? 1, 0.01), 4)
             configuration.snapshotWidth = NSNumber(value: min(width * scale, 16_384))
         }
-        guard ExtensionDebuggerAPI.isShowing(page.web) else { throw ExtensionHost.Failure(Self.offScreen) }
+        let showing = ExtensionDebuggerAPI.isShowing(page.web)
+        if !showing {
+            _ = try window(of: page.web, context)
+            // A page off screen presents no updates to wait for; WebKit paints it afresh.
+            configuration.afterScreenUpdates = false
+        }
         let image: NSImage = try await bounded { finish in
             page.web.takeSnapshot(with: configuration) { image, error in
                 finish(image.map(Result.success) ?? .failure(error ?? ExtensionDebuggerAPI.failure(-32000, "Unable to capture screenshot")))
@@ -545,7 +538,9 @@ extension ExtensionDebugger {
         let after = try await probe(page.web)
         guard after.count == 4, let moved = (after[0] as? String).flatMap(URL.init(string:)),
               ExtensionDebuggerAPI.origin(of: moved) == ExtensionDebuggerAPI.origin(of: page.url),
-              after[3] as? Double == page.began, ExtensionDebuggerAPI.isShowing(page.web) else {
+              after[3] as? Double == page.began,
+              ExtensionDebuggerAPI.isShowing(page.web)
+                || (!showing && ExtensionDebuggerAPI.reachesBackground(context) && !Self.inPlainSight(page.web)) else {
             throw ExtensionDebuggerAPI.failure(-32000, "Inspected target navigated or closed")
         }
         guard let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil).map(NSBitmapImageRep.init(cgImage:)),
@@ -558,36 +553,100 @@ extension ExtensionDebugger {
 
     // Input reaches the page as AppKit events handed straight to its web view: WebKit
     // treats them as the user's, so the page sees trusted events. Nothing is posted to
-    // the system and the pointer never moves.
-    // ponytail: a view outside a window takes no events, and a tab off screen has no
-    // pill, so only the page that is showing is driven. An extension the user lets reach
-    // background tabs (`reachesBackground`) may still attach to and script one; clicks,
-    // keys and screenshots stay on screen. Hosting background tabs in an offscreen window,
-    // with an indicator of their own, is the upgrade.
+    // the system and the pointer never moves. A page the user is not looking at is driven
+    // only if they let the extension reach background tabs (`reachesBackground`): it
+    // stays where it is, hidden in the window, or goes to the stage
+    // (`ExtensionDebuggerAPI.stage`), and its sidebar row shows who is driving it. Many
+    // such pages can be driven at once, as in Chrome.
 
-    private static let offScreen = "Vane can only control a tab that is on screen."
+    /// Controlling background tabs is a permission of its own, asked for the first time an
+    /// extension reaches for a tab off screen that it could otherwise drive, and remembered
+    /// either way. The Extensions page shows it and changes it.
+    static var askBackground: @MainActor (_ name: String?) -> Bool = { name in
+        // The user is often in another app while an agent works: the Dock says so; nothing is
+        // brought forward over what they are doing.
+        NSApp.requestUserAttention(.informationalRequest)
+        return backgroundAlert(name).runModal() == .alertSecondButtonReturn
+    }
+
+    static func backgroundAlert(_ name: String?) -> StyledAlert {
+        let alert = StyledAlert()
+        alert.symbol = "cursorarrow.rays"
+        alert.messageText = "Allow “\(name ?? "An extension")” to control tabs in the background?"
+        alert.informativeText = "It could read, click, type in and take pictures of tabs you are not looking at, "
+            + "several at once. Their rows in the sidebar show it. You can change this in Extensions."
+        alert.addButton(withTitle: "Don't Allow")
+        alert.addButton(withTitle: "Allow")
+        return alert
+    }
+    /// Extensions (by host) whose question is on screen: one question at a time each.
+    private static var asking = Set<String>()
+
+    private static func key(_ context: WKWebExtensionContext) -> String {
+        ExtensionDebuggerAPI.backgroundKey + "." + (context.baseURL.host ?? "")
+    }
+
+    /// On screen without its pill, as a Peek is: no background tab, and never driven.
+    static func inPlainSight(_ web: WKWebView) -> Bool {
+        !ExtensionDebuggerAPI.isShowing(web) && web.window?.isVisible == true && !web.isHiddenOrHasHiddenAncestor
+    }
+
+    /// Whether the user has answered for this extension, either way.
+    static func answered(_ context: WKWebExtensionContext) -> Bool { UserDefaults.vane.object(forKey: key(context)) != nil }
+
+    /// Throws unless this extension may drive a tab off screen. Never answered, it asks the
+    /// user, without waiting: the command fails at once saying so, and the agent tries
+    /// again once they have answered. Nothing is held open meanwhile.
+    private func mayReachBackground(_ context: WKWebExtensionContext) throws {
+        if ExtensionDebuggerAPI.reachesBackground(context) { return }
+        guard !Self.answered(context) else { throw ExtensionHost.Failure(Self.offScreen) }
+        let owner = context.baseURL.host ?? "", key = Self.key(context), name = context.webExtension.displayName
+        if Self.asking.insert(owner).inserted {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let allowed = Self.askBackground(name)
+                    if UserDefaults.vane.object(forKey: key) == nil { UserDefaults.vane.set(allowed, forKey: key) }
+                    Self.asking.remove(owner)
+                }
+            }
+        }
+        throw ExtensionHost.Failure(Self.awaitingAnswer)
+    }
+
+    static let awaitingAnswer = "This tab is not on screen. Vane is asking the user whether this extension may control "
+        + "background tabs. Wait for their answer before trying again."
+
+    /// Written for the agent reading it: the reason, and that retrying will not help, so an
+    /// extension like Claude stops rather than spending turns on a tab it cannot reach.
+    static let offScreen = "This tab is not on screen, and Vane lets this extension control only the tab the user is "
+        + "looking at: the user has not allowed it to control background tabs. Retrying will not help. Ask the user to "
+        + "switch to this tab, or to turn on \"Control background tabs\" for this extension in Vane's Extensions settings."
 
     /// Asked again as the event is made: the user may have switched tabs since `page`, and
     /// the page they left stays in the window, hidden.
-    private func window(of web: WKWebView) throws -> NSWindow {
-        guard ExtensionDebuggerAPI.isShowing(web), let window = web.window else {
+    private func window(of web: WKWebView, _ context: WKWebExtensionContext) throws -> NSWindow {
+        if ExtensionDebuggerAPI.isShowing(web), let window = web.window { return window }
+        // Taken back since the last command: off the stage, too.
+        guard ExtensionDebuggerAPI.reachesBackground(context), !Self.inPlainSight(web) else {
+            ExtensionDebuggerAPI.unstage(web)
             throw ExtensionDebuggerAPI.failure(-32000, Self.offScreen)
         }
+        guard let window = ExtensionDebuggerAPI.stage(web) else { throw ExtensionDebuggerAPI.failure(-32000, Self.offScreen) }
         return window
     }
 
-    private func insert(_ text: String, _ web: WKWebView) throws {
-        _ = try window(of: web)
+    private func insert(_ text: String, _ web: WKWebView, _ context: WKWebExtensionContext) throws {
+        _ = try window(of: web, context)
         // The web view is its own text input client; AppKit's header does not say so.
         if let client = web as? NSTextInputClient { client.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0)) }
         else { web.insertText(text) }
     }
 
-    private func mouse(_ parameters: [String: Any], _ web: WKWebView) throws {
+    private func mouse(_ parameters: [String: Any], _ web: WKWebView, _ context: WKWebExtensionContext) throws {
         guard let type = parameters["type"] as? String, let x = parameters["x"] as? Double, let y = parameters["y"] as? Double else {
             throw ExtensionDebuggerAPI.failure(-32602, "Invalid parameters: type, x and y are required")
         }
-        let window = try window(of: web)
+        let window = try window(of: web, context)
         let zoom = web.pageZoom
         let location = web.convert(NSPoint(x: x * zoom, y: web.isFlipped ? y * zoom : web.bounds.height - y * zoom), to: nil)
         let flags = ExtensionDebuggerAPI.flags(parameters["modifiers"] as? Int ?? 0)
@@ -637,7 +696,8 @@ extension ExtensionDebugger {
             // A click focuses the page only when nothing else holds the keyboard. The user
             // typing in the address bar, a side panel or another pane keeps it; the
             // extension's keys and text are handed to the page directly either way.
-            if window.firstResponder === window { window.makeFirstResponder(web) }
+            // A page in the background never takes the keyboard from the user.
+            if window.firstResponder === window, ExtensionDebuggerAPI.isShowing(web) { window.makeFirstResponder(web) }
             web.evaluateJavaScript(ExtensionDebuggerAPI.armDragGuard(true), in: nil, in: .defaultClient)
             web.mouseDown(with: event)
         case .leftMouseUp: web.mouseUp(with: event)
@@ -649,13 +709,13 @@ extension ExtensionDebugger {
         }
     }
 
-    private func key(_ parameters: [String: Any], _ web: WKWebView) throws {
+    private func key(_ parameters: [String: Any], _ web: WKWebView, _ context: WKWebExtensionContext) throws {
         guard let type = parameters["type"] as? String else { throw ExtensionDebuggerAPI.failure(-32602, "Invalid parameters: type") }
-        let window = try window(of: web)
+        let window = try window(of: web, context)
         let text = parameters["text"] as? String ?? "", name = parameters["key"] as? String ?? ""
         let code = parameters["code"] as? String ?? ""
         if type == "char" {
-            if !text.isEmpty { try insert(text, web) }
+            if !text.isEmpty { try insert(text, web, context) }
             return
         }
         guard type == "keyDown" || type == "rawKeyDown" || type == "keyUp" else {
@@ -665,7 +725,7 @@ extension ExtensionDebugger {
         guard !["Shift", "Control", "Alt", "Meta", "CapsLock"].contains(name) else { return }
         guard let keyCode = ExtensionDebuggerAPI.keyCodes[code] ?? ExtensionDebuggerAPI.keyCodes[name] else {
             // No such key on this keyboard: its text still arrives.
-            if type != "keyUp", !text.isEmpty { try insert(text, web) }
+            if type != "keyUp", !text.isEmpty { try insert(text, web, context) }
             return
         }
         let modifiers = parameters["modifiers"] as? Int ?? 0

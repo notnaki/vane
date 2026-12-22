@@ -770,6 +770,13 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     package static func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, let b = Keybinding(event: event) else { return false }
         guard runs(modal: NSApp.modalWindow != nil, sheet: sheetIsUp) else { return false }
+        // The global shortcut monitor runs before a popup's local event handler.
+        // Never archive the underlying tab when the action popup owns the key.
+        if let popup = (event.window ?? NSApp.keyWindow)?.delegate as? ExtensionWindowPresentation,
+           popup.usesActionAnchor, let command = command(for: b), command == .closeTab || command == .closeWindow {
+            popup.close()
+            return true
+        }
         if let duplicate = easelDuplicate(b, in: event.window ?? NSApp.keyWindow) { duplicate(); return true }
         if b == undoClose, reopensJustClosed(in: event.window ?? NSApp.keyWindow) { return true }
         guard let cmd = command(for: b), let action = actions[cmd] else {

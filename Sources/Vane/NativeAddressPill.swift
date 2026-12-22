@@ -401,7 +401,7 @@ struct NativePillEnvironment: Equatable {
         CleanLink.copy(u)
         store.feedback.copied(u)
         axAnnounce("Link copied.")
-        Toasts.show("Copied URL", in: store)
+        Toasts.show("Copied URL", icon: .symbol("link"), in: store)
     }
 
     /// A peeking sidebar stays out while its Site Controls popover is open.
@@ -623,7 +623,8 @@ struct NativePillContent: View {
             .vaneMotionPolicy()
             .overlay {
                 // `addressKeyboardAction`'s ring, shown only for the keyboard.
-                RoundedRectangle(cornerRadius: Look.pillRadius)
+                // Mac style's pill is a capsule.
+                RoundedRectangle(cornerRadius: Look.mac ? Look.pillHeight / 2 : Look.pillRadius)
                     .strokeBorder(Color.accentColor, lineWidth: 2)
                     .opacity(inputs.ringShown ? 1 : 0)
                     .padding(1).allowsHitTesting(false).accessibilityHidden(true)

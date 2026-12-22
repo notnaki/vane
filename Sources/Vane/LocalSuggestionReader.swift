@@ -29,6 +29,42 @@ package actor LocalSuggestionReader {
         return Self.read(db, query: query, limit: limit, scopedTo: engine)
     }
 
+    nonisolated static let frequentSiteAggregates = """
+        SELECT url, COUNT(*) AS hits, MAX(at) AS latest FROM visits
+        WHERE url LIKE 'https://%' OR url LIKE 'http://%' GROUP BY url
+        """
+
+    func frequentSites(limit: Int) -> [Suggestion] {
+        guard limit > 0, connect(), let db else { return [] }
+        // Keep the schema check and SELECT on one read snapshot: a concurrent
+        // clear can otherwise remove the table between them.
+        let began = sqlite3_exec(db, "BEGIN", nil, nil, nil) == SQLITE_OK
+        defer {
+            sqlite3_progress_handler(db, 0, nil, nil)
+            if began { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) }
+        }
+        guard began else { return [] }
+        var check: OpaquePointer?
+        let lookup = "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='visit_rank'"
+        guard sqlite3_prepare_v2(db, lookup, -1, &check, nil) == SQLITE_OK else { return [] }
+        let status = sqlite3_step(check)
+        sqlite3_finalize(check)
+        guard status == SQLITE_ROW || status == SQLITE_DONE else { return [] }
+        let source = status == SQLITE_ROW ? "visit_rank" : "(\(Self.frequentSiteAggregates))"
+        var sites: [Suggestion] = []
+        Self.rows(db, sql: """
+            SELECT ranked.url, (
+                SELECT title FROM visits WHERE url = ranked.url
+                ORDER BY at DESC, id DESC LIMIT 1
+            )
+            FROM \(source) AS ranked
+            ORDER BY ranked.hits DESC, ranked.latest DESC, ranked.url LIMIT ?2
+            """, pattern: "", limit: limit) {
+            sites.append(Suggestion(url: Self.text($0, 0), title: Self.text($0, 1), bookmarked: false))
+        }
+        return Task.isCancelled ? [] : sites
+    }
+
     func history(_ query: String, limit: Int, interval: DateInterval?) -> [Visit] {
         guard connect() else { return [] }
         defer { sqlite3_progress_handler(db, 0, nil, nil) }

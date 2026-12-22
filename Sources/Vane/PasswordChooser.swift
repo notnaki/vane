@@ -636,42 +636,19 @@ package struct PasswordDraftField: View {
     }
 }
 
-/// Fixed-length masking is shared by the manager and both page popups. Revealed, it is
-/// monospaced with digits and symbols tinted apart from letters, the way Safari shows a
-/// password, so l/1/I and O/0 can be told apart. VoiceOver hears the plain value.
+/// Fixed-length masking is shared by the manager and both page popups. Revealed, it reads
+/// as plain text like the rest of the row. VoiceOver hears the plain value.
 package struct PasswordValue: View {
     let value: String?
-    package enum Kind: Equatable { case letter, digit, symbol }
 
     package init(value: String?) { self.value = value }
 
     package var body: some View {
-        Group {
-            if let value { Text(Self.styled(value)) }
-            else { Text(PasswordValue.dots).tracking(1.5).foregroundStyle(Look.inkPrimary) }
-        }
-        .font(.system(size: 14, weight: .medium, design: .monospaced))
-        .lineLimit(1).truncationMode(.tail)
-        .accessibilityLabel("Password")
-        .accessibilityValue(PasswordValue.spoken(value))
-    }
-
-    static func kind(_ character: Character) -> Kind {
-        character.isLetter ? .letter : character.isNumber ? .digit : .symbol
-    }
-
-    static func styled(_ value: String) -> AttributedString {
-        var out = AttributedString()
-        for character in value {
-            var run = AttributedString(String(character))
-            switch kind(character) {
-            case .letter: run.foregroundColor = Look.inkPrimary
-            case .digit: run.foregroundColor = Color(nsColor: .systemBlue)
-            case .symbol: run.foregroundColor = Color(nsColor: .systemPink)
-            }
-            out += run
-        }
-        return out
+        Text(value ?? PasswordValue.dots).tracking(value == nil ? 1.5 : 0)
+            .font(Look.text).foregroundStyle(Look.inkPrimary)
+            .lineLimit(1).truncationMode(.tail)
+            .accessibilityLabel("Password")
+            .accessibilityValue(PasswordValue.spoken(value))
     }
 }
 

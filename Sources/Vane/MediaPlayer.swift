@@ -581,7 +581,7 @@ package enum MediaTray {
             if !ok {
                 self.minimized.remove(tab.id)
                 if !wasHeld { self.held.remove(tab.id) }
-                Toasts.show("Couldn’t minimize the video. Try again after Picture in Picture opens.")
+                Toasts.show("Couldn’t minimize the video", kind: .error, detail: "Try again once Picture in Picture opens.")
             }
             then?(ok)
         }
@@ -664,7 +664,7 @@ package enum MediaTray {
                 if c == .playpause, !wasHeld, !self.minimized.contains(tab.id), self.held.contains(tab.id) {
                     self.held.remove(tab.id)
                 }
-                Toasts.show("Couldn’t control playback. Open the playing tab to try again.")
+                Toasts.show("Couldn’t control playback", kind: .error, detail: "Open the playing tab to try again.")
             }
             then?(ok)
         }

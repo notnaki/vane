@@ -156,13 +156,14 @@ import SwiftUI
 /// A prompt acknowledgement that keeps the copy button and its focus owner stable.
 struct CopyLinkGlyph: View {
     let copied: Bool
+    var symbol = "link"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     private var reduced: Bool { reduceMotion || batterySaver.isActive }
 
     var body: some View {
         ZStack {
-            Image(systemName: "link")
+            Image(systemName: symbol)
                 .foregroundStyle(Look.inkSecondary)
                 .opacity(copied ? 0 : 1)
             Image(systemName: "checkmark")
@@ -212,7 +213,10 @@ package struct CompactControlStyle: ButtonStyle {
             .background {
                 RoundedRectangle(cornerRadius: Look.chipRadius)
                     .fill(enabled && (configuration.isPressed || hovering)
-                          ? (bar ? chromeTheme.barSelected : chromeTheme.controlFill) : .clear)
+                          // Mac style's bars are light or dark with the system: a label-ink
+                          // hover, not the accent its selected rows take.
+                          ? (bar ? (Look.mac ? MacSurface.hovered : chromeTheme.barSelected)
+                             : chromeTheme.controlFill) : .clear)
                     .animation(reduced || configuration.isPressed || !enabled ? nil : Look.quick,
                                value: hovering)
                     // Rebuild only the paint when policy changes, settling an in-flight

@@ -205,7 +205,9 @@ repeating them can be silenced until the tab closes.
 
 - **Split View** shows two to four pages side by side or stacked, with dividers you can
   drag. <kbd>⌥</kbd>-click a link, or press <kbd>⌃⇧=</kbd>.
-- **Peek** opens a link over the current page. <kbd>⇧</kbd>-click a link.
+- **Peek** opens a link over the current page. <kbd>⇧</kbd>-click a link. Links from a
+  Favorite or pinned tab to another site, including Google News headlines, open in Peek on
+  their own.
 - **Little Vane** opens a link in a compact separate window. <kbd>⌥⌘</kbd>-click a link.
 
 See [link gestures](#link-gestures) for every modifier.

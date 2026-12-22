@@ -31,14 +31,14 @@ import vane
         if owners.isEmpty {
             for owner in TabStore.all where owner.profileID == space.profileID
                 && !owner.saveStashedSpace(space.id) {
-                Toasts.show("Could not save Space", in: store)
+                Toasts.show("Couldn’t save Space", kind: .error, in: store)
                 return false
             }
         }
         // Closed profiles are skipped by Session.save. Remove the old row before archiving
         // its tabs, so a later restore cannot reopen them inside a surviving Space.
         guard Session.forget(space: space.id, in: space.profileID) else {
-            Toasts.show("Could not save session", in: store)
+            Toasts.show("Couldn’t save session", kind: .error, in: store)
             return false
         }
         guard Spaces.delete(space.id, in: space.profileID) else { return false }
@@ -57,14 +57,14 @@ import vane
         if owners.isEmpty {
             for owner in TabStore.all where owner.profileID == space.profileID {
                 if await owner.saveStashedSpaceAsync(space.id) { continue }
-                Toasts.show("Could not save Space", in: store)
+                Toasts.show("Couldn’t save Space", kind: .error, in: store)
                 return false
             }
         }
         // Closed profiles are skipped by Session.save. Remove the old row before archiving
         // its tabs, so a later restore cannot reopen them inside a surviving Space.
         guard await Session.forgetAsync(space: space.id, in: space.profileID) else {
-            Toasts.show("Could not save session", in: store)
+            Toasts.show("Couldn’t save session", kind: .error, in: store)
             return false
         }
         guard await Spaces.deleteAsync(space.id, in: space.profileID) else { return false }
@@ -80,7 +80,7 @@ import vane
 
     static func saveSpaces(in owners: [TabStore], reportingIn store: TabStore) -> Bool {
         for owner in owners where !owner.saveCurrentSpace() {
-            Toasts.show("Could not save Space", in: store)
+            Toasts.show("Couldn’t save Space", kind: .error, in: store)
             return false
         }
         return true
@@ -89,7 +89,7 @@ import vane
     static func saveSpacesAsync(in owners: [TabStore], reportingIn store: TabStore) async -> Bool {
         guard saveSpaces(in: owners, reportingIn: store) else { return false }
         guard await SessionPersistence.shared.flush() else {
-            Toasts.show("Could not save Space", in: store); return false
+            Toasts.show("Couldn’t save Space", kind: .error, in: store); return false
         }
         return true
     }
@@ -109,24 +109,24 @@ import vane
         if owners.isEmpty {
             for owner in TabStore.all where owner.profileID == space.profileID
                 && !owner.saveStashedSpace(space.id) {
-                Toasts.show("Could not save Space", in: store)
+                Toasts.show("Couldn’t save Space", kind: .error, in: store)
                 return
             }
         }
         if let saved = ProfileManager.shared.spaces(for: space.profileID).first(where: { $0.id == space.id }),
            ProfileManager.shared.spaceContainsEasels(saved) {
-            Toasts.show("Remove this Space’s Easel tabs before moving it to another profile. Its boards stay in Library.", in: store)
+            Toasts.show("Can’t move this Space", kind: .error, detail: "Remove its Easel tabs first. Boards stay in Library.", in: store)
             return
         }
         // Prune a prior crash snapshot before the source Space disappears. This also handles a
         // profile with no open store, which Session.save() below deliberately does not rewrite.
         guard Session.forget(space: space.id, in: space.profileID) else {
-            Toasts.show("Could not save session", in: store)
+            Toasts.show("Couldn’t save session", kind: .error, in: store)
             return
         }
         guard let moved = ProfileManager.shared.moveSpace(space.id, from: space.profileID,
                                                           to: profile.id) else {
-            Toasts.show("Could not move Space", in: store)
+            Toasts.show("Couldn’t move Space", kind: .error, in: store)
             return
         }
         // Out of the Space *before* it changes profile, so this store leaves it the way it leaves
@@ -139,7 +139,7 @@ import vane
         // The crash snapshot may still name the moved Space and carry its tabs under the source
         // profile. Rewrite both profiles now; waiting for the 30-second timer can resurrect a
         // duplicate in the source if Vane exits before then.
-        if !Session.save() { Toasts.show("Could not save session", in: store) }
+        if !Session.save() { Toasts.show("Couldn’t save session", kind: .error, in: store) }
     }
 
     static func moveSpaceAsync(_ space: Space, to profile: Profile, from store: TabStore) async {
@@ -153,24 +153,24 @@ import vane
         if owners.isEmpty {
             for owner in TabStore.all where owner.profileID == space.profileID {
                 if await owner.saveStashedSpaceAsync(space.id) { continue }
-                Toasts.show("Could not save Space", in: store)
+                Toasts.show("Couldn’t save Space", kind: .error, in: store)
                 return
             }
         }
         if let saved = ProfileManager.shared.spaces(for: space.profileID).first(where: { $0.id == space.id }),
            ProfileManager.shared.spaceContainsEasels(saved) {
-            Toasts.show("Remove this Space’s Easel tabs before moving it to another profile. Its boards stay in Library.", in: store)
+            Toasts.show("Can’t move this Space", kind: .error, detail: "Remove its Easel tabs first. Boards stay in Library.", in: store)
             return
         }
         // Prune a prior crash snapshot before the source Space disappears. This also handles a
         // profile with no open store, which Session.save() below deliberately does not rewrite.
         guard await Session.forgetAsync(space: space.id, in: space.profileID) else {
-            Toasts.show("Could not save session", in: store)
+            Toasts.show("Couldn’t save session", kind: .error, in: store)
             return
         }
         guard let moved = await ProfileManager.shared.moveSpaceAsync(space.id, from: space.profileID,
                                                           to: profile.id) else {
-            Toasts.show("Could not move Space", in: store)
+            Toasts.show("Couldn’t move Space", kind: .error, in: store)
             return
         }
         // Out of the Space *before* it changes profile, so this store leaves it the way it leaves
@@ -184,6 +184,6 @@ import vane
         // profile. Rewrite both profiles now; waiting for the 30-second timer can resurrect a
         // duplicate in the source if Vane exits before then.
         Session.enqueueSave()
-        if !(await SessionPersistence.shared.flush()) { Toasts.show("Could not save session", in: store) }
+        if !(await SessionPersistence.shared.flush()) { Toasts.show("Couldn’t save session", kind: .error, in: store) }
     }
 }
