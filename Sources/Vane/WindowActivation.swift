@@ -11,8 +11,9 @@ import SwiftUI
 /// round trip. Pinning `controlActiveState` does not help, since the re-issue itself is the
 /// cost; the hosts have to not hear about it.
 ///
-/// Vane's chrome looks the same in an inactive window, so nothing in it needs the news. The
-/// one view that does, the keyboard focus ring, watches its window with `KeyWindowReader`.
+/// Vane's chrome looks the same in an inactive window, so its SwiftUI views do not need the
+/// news. One that does, like the keyboard focus ring, watches its window with
+/// `KeyWindowReader`; AppKit controls under the hosts still hear it from AppKit.
 @MainActor enum WindowActivation {
     /// SwiftUI's three ways in. Any one left standing still pays the full price.
     static let selectors = ["windowDidChangeKey", "windowDidChangeMain", "_windowChangedKeyState"]
@@ -28,9 +29,15 @@ import SwiftUI
         guard cls != NSHostingView<Content>.self, deaf.insert(ObjectIdentifier(cls)).inserted else { return }
         let methods = selectors.compactMap { class_getInstanceMethod(cls, $0) }
         guard methods.count == selectors.count else { return }
-        let nothing: @convention(block) (AnyObject) -> Void = { _ in }
         for method in methods {
-            class_addMethod(cls, method_getName(method), imp_implementationWithBlock(nothing), method_getTypeEncoding(method))
+            let selector = method_getName(method)
+            // `_windowChangedKeyState` is AppKit's own, handed down the view tree: the native
+            // controls below (a settings page's switches) redraw on it, so it still goes through.
+            let appKit = NSView.instancesRespond(to: selector)
+                ? unsafeBitCast(class_getMethodImplementation(NSView.self, selector),
+                                to: (@convention(c) (AnyObject, Selector) -> Void)?.self) : nil
+            let quiet: @convention(block) (AnyObject) -> Void = { appKit?($0, selector) }
+            class_addMethod(cls, selector, imp_implementationWithBlock(quiet), method_getTypeEncoding(method))
         }
     }
 }

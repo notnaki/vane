@@ -32,6 +32,17 @@ import XCTest
         }
     }
 
+    /// Stands in for a native switch, which redraws on this.
+    private final class Control: NSView {
+        var heard = 0
+        @objc(_windowChangedKeyState) func keyStateChanged() { heard += 1 }
+    }
+    private struct Native: NSViewRepresentable {
+        let control: Control
+        func makeNSView(context: Context) -> Control { control }
+        func updateNSView(_ view: Control, context: Context) {}
+    }
+
     override func setUp() async throws { TestEnvironment.prepare() }
 
     private func mount(_ view: NSView) -> Window {
@@ -67,6 +78,18 @@ import XCTest
             settle(window)
         }
         XCTAssertEqual(quiet.states.count, drawn)
+    }
+
+    func testNativeControlsBelowStillHearIt() {
+        let control = Control()
+        let host = BrowserHostingView(rootView: Native(control: control).drawnActive())
+        WindowActivation.ignore(in: host)
+        let window = mount(host)
+        XCTAssertTrue(control.isDescendant(of: host))
+        control.heard = 0
+        window.switchKey()
+        XCTAssertEqual(control.heard, 1)
+        XCTAssertFalse(host.needsLayout)
     }
 
     func testOtherHostsOfTheSameContentStillHearIt() {
