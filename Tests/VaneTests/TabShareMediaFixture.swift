@@ -44,6 +44,44 @@ final class TabShareMediaFixture: NSObject, AVAssetWriterDelegate, @unchecked Se
         writer.preferredOutputSegmentInterval = CMTime(seconds: 1, preferredTimescale: 1)
         writer.initialSegmentStartTime = .zero
         writer.delegate = fixture
+        try await write(writer, seconds: seconds)
+        return fixture
+    }
+
+    /// The same tone as an ordinary M4A file (a movie box with sample tables, at the end), and
+    /// its AAC frames again as an ADTS stream (`.aac`).
+    static func file(seconds: Int = 4) async throws -> (m4a: Data, adts: Data) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("vane-tab-share-\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let writer = try AVAssetWriter(outputURL: url, fileType: .m4a)
+        try await write(writer, seconds: seconds)
+        let m4a = try Data(contentsOf: url)
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw CocoaError(.fileReadUnknown) }
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        reader.add(output)
+        guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
+        var adts = Data()
+        while let sample = output.copyNextSampleBuffer() {
+            guard let block = sample.dataBuffer else { continue }
+            var offset = 0
+            for index in 0..<CMSampleBufferGetNumSamples(sample) {
+                let size = CMSampleBufferGetSampleSize(sample, at: index)
+                var packet = Data(count: size)
+                _ = packet.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(block, atOffset: offset, dataLength: size, destination: $0.baseAddress!) }
+                offset += size
+                // AAC LC, 48 kHz (index 3), two channels, no CRC.
+                let length = size + 7
+                adts.append(contentsOf: [0xFF, 0xF1, UInt8((1 << 6) | (3 << 2) | (2 >> 2)), UInt8(((2 & 3) << 6) | (length >> 11)),
+                                         UInt8((length >> 3) & 0xFF), UInt8(((length & 7) << 5) | 0x1F), 0xFC])
+                adts.append(packet)
+            }
+        }
+        return (m4a, adts)
+    }
+
+    private static func write(_ writer: AVAssetWriter, seconds: Int) async throws {
         let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
             AVEncoderBitRateKey: 128_000,
@@ -87,6 +125,5 @@ final class TabShareMediaFixture: NSObject, AVAssetWriterDelegate, @unchecked Se
         input.markAsFinished()
         await writer.finishWriting()
         if let error = writer.error { throw error }
-        return fixture
     }
 }

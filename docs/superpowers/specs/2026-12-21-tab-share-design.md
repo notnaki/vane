@@ -63,12 +63,23 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
    that document and the asking frame still holds it (`_frames:`, `_documentIdentifier`).
    The tab list and the preview stay live while it is up, and the bubble steps aside
    while its tab is out of sight (another tab, another Space), coming back with it.
-2. **Video.** `WKWebView.takeSnapshot` takes about 2.3 ms and gives fresh frames at the
-   page's rate while WebKit treats the view as visible. VideoToolbox encodes realtime
-   H.264 at one size per share (1080p unless the site asks for more, up to 4K; a resized
-   or swapped source is letterboxed into it). Drawing, an unchanged-frame check (a frame
-   a second when nothing changes), encoding and base64 run on the encoder's queue;
-   timestamps come from the clock. Battery Saver caps the rate at 15 fps.
+2. **Video.** `WKWebView.takeSnapshot` gives fresh frames at the page's rate while WebKit
+   treats the view as visible: about 2.3 ms on a simple page, 5–100 ms on heavy ones, so
+   frames are spaced to keep snapshots to a quarter of the time (a running average of
+   what each took), and a heavy page gets fewer frames rather than being held up.
+   VideoToolbox encodes realtime H.264 at the shared tab's own size, within the site's
+   limits (1080p unless it asks for more, up to 4K), as Chrome's display capture follows
+   the tab: the first drawable frame sets the size, a resize (or a tab shared instead) is
+   followed once it has held for 300 ms — a new encoder, made on the encoder's queue —
+   and is letterboxed into the old size only until then; the track's settings report the
+   size of the frames arriving. `applyConstraints` sends width, height and frame rate to
+   native, which applies them; `getConstraints` returns what was given. The pointer is
+   drawn into the picture where it is over the shared page on screen, while it moves and
+   for two seconds after (Chrome's `MouseCursorOverlayController`; settings say
+   `cursor: 'motion'`). Drawing, an unchanged-frame check (a frame a second when nothing
+   changes), encoding and base64 run on the encoder's queue; a frame the encoder drops
+   under load is just not sent (no key frame, not a failure); timestamps come from the
+   clock. Battery Saver caps the rate at 15 fps.
 3. **Delivery: pull, never push.** Every frame, every audio chunk and every state change
    is the reply to a message the page sent: the asking page pulls video and audio
    (`pull`, answered at once or held up to a second), each tapping frame waits to be told
@@ -83,10 +94,13 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
    minutes). A page held up by an alert or a breakpoint keeps its share, as in Chrome.
    The encoder ends the share after 90 failed frames in a row or a fourth lost session
    in a row, rather than rebuilding forever. A share holds a user-initiated process
-   activity, so App Nap does not coalesce its timer while Vane is covered. The chunks go to a dedicated Worker (WebCodecs `VideoDecoder`, then
+   activity that also keeps the display awake (Chrome's `kPreventDisplaySleep`), so App
+   Nap does not coalesce its timer while Vane is covered. The chunks go to a dedicated Worker (WebCodecs `VideoDecoder`, then
    `VideoTrackGenerator`), which transfers the track to the page. Measured: 30 fps,
    1080p, about 5% host CPU. Fallback when the generator or a blob worker is refused:
-   `canvas.captureStream()`.
+   `canvas.captureStream(0)`, a frame requested as each is drawn (WebKit slows a hidden
+   page's rendering, and the asking page is usually hidden behind the shared tab).
+   `stream.clone()` is made of the share's own track clones.
 4. **The one native call left** is the Window / Entire Screen handoff: WebKit's own
    `getDisplayMedia` needs a user gesture, and the page's was spent in Vane's sheet. It
    reaches a non-configurable entry point named by the web view's own key (never the
@@ -109,37 +123,37 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
    respondsToSelector-guarded.
 6. **Audio.** A page-world hook, installed at document start in every frame, mirrors
    each connection to a real `AudioContext`'s destination onto a silent bus, plus an
-   AudioWorklet tap while sharing (ScriptProcessor when a CSP refuses blob worklets).
+   AudioWorklet tap while sharing (ScriptProcessor without one: see below).
    `OfflineAudioContext`s are never tapped. The hook holds nodes weakly (a `WeakMap` and a
    swept `WeakRef` list), so a fire-and-forget source the page lets go of is collected as
    it would be without Vane; an unshared tab pays a bus gain per context that nothing
-   pulls. Media elements are routed through a context of ours with
-   `createMediaElementSource`, only while armed, and only when WebKit hands the graph
-   real samples (measured, 2026-12-21):
-   - Blob URLs this frame made from a `Blob`, and loads that were CORS-checked when they
-     started and still are;
-   - same-origin `http(s)` files, once they have data and a second of it, when the
-     element's own Resource Timing entry shows a direct, network-served load (no
-     redirect, no service worker, request and response times present) and no media load
-     started after it under a name no element carries (HLS segments). No request of
-     Vane's: no probe, no service-worker fetch, no CSP report. No entry is "no";
-   - never: `data:` URLs, clips under a second, an element that changed its source while
-     Vane was deciding, blob URLs this frame did not make, `srcObject`, native HLS
-     (`.m3u8`, `mpegurl`), and any element or frame showing DRM
-     (`encrypted`/`webkitneedkey`, `setMediaKeys`, `createMediaKeys`).
-   - MediaSource and ManagedMediaSource players (YouTube, Twitch) are never routed —
-     WebKit gives a graph silence for them — but decoded by Vane: the hook keeps a copy of
-     what each audio `SourceBuffer` is given (fragmented MP4 or WebM; AAC, Opus, MP3,
+   pulls. Media elements are never routed into a graph (Chrome's capture hears an element
+   after its volume, mute and output device, and a context Vane made without a click
+   could not start for one already playing): Vane decodes their sound itself from the
+   source and paces it to the element — `currentTime`, pauses, seeks, rate, volume and
+   mute — as one more graph. The element's own playback is never touched.
+   - MediaSource and ManagedMediaSource players (YouTube, Twitch): the hook keeps a copy
+     of what each audio `SourceBuffer` is given (fragmented MP4 or WebM; AAC, Opus, MP3,
      Vorbis, FLAC; encrypted tracks skipped), demuxes it off the append's turn, honours
-     `remove`, `abort`, `timestampOffset` and the append window, keeps ten seconds behind
-     the playhead (4 MB at most), and while armed decodes with WebCodecs `AudioDecoder`
-     half a second ahead of `currentTime`, following seeks, pauses, rate and volume. The
-     PCM goes out through the tap's own path as one more graph.
-   Vane's context is made only once an element is to be routed, in the same turn (so a
-   `play()` in a click makes it in that click), runs only while a routed element plays,
-   and one that will not start yet is tried again when it changes state or the element
-   plays on, never given up on. A page that later routes an element Vane routed gets a
-   working node fed from Vane's source through a stream, not `InvalidStateError`. The
+     `remove`, `abort`, `timestampOffset` and the append window, and keeps ten seconds
+     behind the playhead (4 MB at most).
+   - Files (`http(s)` the page may read — same origin, or CORS-allowed, with the
+     element's credentials mode — `blob:` URLs of a `Blob` this frame made, `data:`):
+     read only while armed, with range requests near the playhead (a server that ignores
+     ranges is read whole up to 32 MB, else from where it is needed); MP4/M4A sample
+     tables (`stts`/`stsz`/`stco`/`co64`/`stsc`/`elst`) and fragmented MP4, MP3 (Xing/
+     Info table of contents or bitrate for seeking), ADTS AAC, WAV PCM, WebM (Cues) and
+     Ogg Opus; decoded three seconds ahead, ten behind kept. A file that fails to read
+     or demux is left alone for good (that URL), and never affects the element.
+   - Decoding is WebCodecs `AudioDecoder` (PCM directly), half a second ahead of
+     `currentTime`; no AudioContext is needed. Never: `srcObject`, native HLS, an element
+     the page routes into its own graph (heard through the tap instead), and any element
+     or frame showing DRM (`encrypted`/`webkitneedkey`, `setMediaKeys`, `createMediaKeys`).
+   `suppressLocalAudioPlayback` mutes the whole shared tab with WebKit's page mute, kept
+   apart from (and never shown as) the user's own mute, as Chrome mutes the tab; the tap
+   still hears it. Without an AudioWorklet (an `http:` page, or a CSP refusing blob
+   worklets) the tap is a script processor, and a failure while arming never escapes
+   to the page. The
    tap sends 20 ms base64 PCM chunks from at most eight graphs per frame at once (each
    holds a number below eight while tapped, announced with a `graph` message before its
    first chunk; a worklet tap stops for good when untapped); native checks the frame,
@@ -161,9 +175,24 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
 
 ## Known limits (documented, not hidden)
 
-- Cross-origin media without CORS, and DRM (EME) media, aren't captured in tab audio.
-  Routing them would silence them for the user too. An element Vane routed while clear
-  that later gets DRM on the same element in a frame that had shown none goes silent.
+- Cross-origin media without CORS, and DRM (EME) media, aren't captured in tab audio;
+  neither are `srcObject` elements, native HLS, Ogg Vorbis/FLAC files and raw FLAC/ALAC
+  files (WebKit's `AudioDecoder` takes no Vorbis or FLAC without a description).
+- Element audio is Vane's own decode of the file: its reads show up in the page's
+  Resource Timing, its service worker and CSP reports while the tab is shared; a VBR MP3
+  without a table of contents seeks approximately; a far seek in a WebM without Cues,
+  or in an Ogg file, reads forward from the last place it knows.
+- WebKit can freeze a looping element at its restart while its tab is snapshotted and
+  the element's time is read every few milliseconds (seen with a page's own polling and
+  no tab audio at all, so it is the snapshot, not Vane's decoding). Not seen on
+  non-looping media.
+- 3D-transformed content is drawn flattened and `backdrop-filter` is missing from the
+  picture (`takeSnapshot` limits).
+- The pointer is drawn only where the shared page is the topmost window under it.
+- With the asking page hidden (the shared tab brought forward) it receives somewhat
+  fewer frames on a loaded Mac (measured 23–26 fps hidden, 28 visible).
+- `applyConstraints` applies to the share, so every clone of its video track follows the
+  latest call (Chrome adapts each track separately).
 - A frame with an audio graph can tell, from its `wait` replies, that its tab is being
   shared with audio (not with whom). A CSP that refuses blob worklets gets one CSP
   violation report per share from the tap's first attempt.
@@ -175,12 +204,9 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
 - MediaSource audio is Vane's own decode of what the page appended, so it can differ
   from what plays: sequence-mode buffers are placed approximately, muxed audio+video
   `SourceBuffer`s and MediaSource in workers are not heard, AAC priming shifts it about
-  44 ms, a changed playback rate changes the pitch, and
-  `suppressLocalAudioPlayback` does not silence it locally. The unshared cost is one copy
+  44 ms, and a changed playback rate changes the pitch. The unshared cost is one copy
   and a header walk per append.
 - A share whose page stops a track it transferred to a worker is not ended by that stop.
-- An element routed on one source that moves to a cross-origin one without CORS goes
-  silent; same-origin media served by a service worker is left out.
 - The Window / Entire Screen handoff leaves the page the rest of its activation (WebKit
   has no way to spend it without side effects).
 - While the picker steps aside for another tab, other prompts in that window wait.
@@ -188,8 +214,6 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
   clone (measured); a page that stops every video track keeps only the sound.
 - Picker lists tabs of the same profile only. Private tabs are listed only for a
   request from a private tab, and locked-folder tabs never are.
-- Same-origin file capture relies on the element's Resource Timing entries: a page that
-  clears them, or fills the buffer first, has those files left out of tab audio.
 - A frame tapping more than eight audio graphs at once is heard from the first eight.
 
 ## Placement

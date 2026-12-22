@@ -144,12 +144,14 @@ import vane
     static let mediaSource = #"""
     // MARK: MediaSource players
     //
-    // WebKit gives a graph silence for MediaSource media, so an MSE player (YouTube, Twitch)
-    // is never routed. Chrome captures what such a page plays; here its sound is decoded from
-    // what the page itself appends to its audio SourceBuffers, with WebCodecs, and sent in
-    // step with the element's own clock, after its volume, as Chrome's capture is. The page's
-    // MSE calls run first, untouched — same arguments, same exceptions, same timing — and only
-    // then is a copy taken, best-effort, in a later task.
+    // Chrome captures what a tab plays. Vane cannot reach an element's output (routing it
+    // into a graph of Vane's would take over its volume, its sink and its autoplay state, and
+    // WebKit gives a graph silence for MSE and cross-origin media), so an element's sound is
+    // decoded by Vane from its source, with WebCodecs, and sent in step with the element's own
+    // clock, after its volume, as Chrome's capture is. An MSE player (YouTube, Twitch): from
+    // what the page itself appends to its audio SourceBuffers. A file: see `mediaFile`. The
+    // page's MSE calls run first, untouched — same arguments, same exceptions, same timing —
+    // and only then is a copy taken, best-effort, in a later task.
     //
     // Kept per audio SourceBuffer even before a share, so a share that starts mid-play has the
     // sound of what is playing: the compressed frames the page appended (fragmented MP4 or
@@ -274,9 +276,21 @@ import vane
       return handler === 'soun' && track && scale ? { id, scale, track } : null;
     }
 
+    // Where a file's reading may start over for a time: [seconds, byte offset], by time.
+    function mark(list, t, at) {
+      if (!isFinite(t)) return;
+      let i = list.length;
+      while (i > 0 && list[i - 1][0] > t) i--;
+      if (i > 0 && list[i - 1][1] === at) return;
+      list.splice(i, 0, [t, at]);
+      if (list.length > 20000) list.splice(1, 1);
+    }
+
     // Fragmented MP4: the init segment's sound track, then each moof's samples out of its mdat.
-    function Mp4() { this.pending = null; this.at = 0; this.track = null; this.id = 0; this.scale = 0; this.duration = 0; this.size = 0; this.fragment = null; this.next = 0; }
-    Mp4.prototype.reset = function () { this.pending = null; this.fragment = null; };
+    // `at` is the stream offset of the first byte not yet consumed: for a file read from
+    // anywhere (`file`), its byte offset, so absolute base offsets and seek marks hold.
+    function Mp4() { this.pending = null; this.at = 0; this.track = null; this.id = 0; this.scale = 0; this.duration = 0; this.size = 0; this.fragment = null; this.next = 0; this.file = false; this.marks = null; }
+    Mp4.prototype.reset = function (at) { this.pending = null; this.fragment = null; if (at !== undefined) this.at = at; };
     Mp4.prototype.push = function (bytes, emit) {
       const b = joined(this.pending, bytes);
       let p = 0;
@@ -288,7 +302,10 @@ import vane
         if (b.length - p < size) break;
         const type = fourcc(b, p + 4), box = b.subarray(p, p + size), at = this.at + p;
         if (type === 'moov') this.moov(box, head);
-        else if (type === 'moof') this.fragment = this.moof(box, head, at);
+        else if (type === 'moof') {
+          this.fragment = this.moof(box, head, at);
+          if (this.marks && this.fragment) mark(this.marks, this.fragment.samples[0].t, at);
+        }
         else if (type === 'mdat' && this.fragment) { this.mdat(box, head, at, emit); this.fragment = null; }
         p += size;
       }
@@ -310,13 +327,15 @@ import vane
       const samples = [];
       boxes(b, head, b.length, (t, s, e) => {
         if (t !== 'traf') return;
-        let ours = false, duration = this.duration, size = this.size, time = null, end = at;
+        let ours = false, duration = this.duration, size = this.size, time = null, base = at, end = at;
         boxes(b, s, e, (t2, s2, e2) => {
           if (t2 === 'tfhd') {
             const flags = (b[s2 + 1] << 16) | (b[s2 + 2] << 8) | b[s2 + 3];
             let p = s2 + 8;
-            // An absolute base offset names bytes of a file, not of a stream of appends: not followed.
-            ours = u32(b, s2 + 4) === this.id && !(flags & 1);
+            ours = u32(b, s2 + 4) === this.id;
+            // An absolute base offset names bytes of a file, not of a stream of appends: followed
+            // only when reading a file.
+            if (flags & 1) { if (this.file) base = end = u64(b, p); else ours = false; p += 8; }
             if (flags & 2) p += 4;
             if (flags & 8) { duration = u32(b, p); p += 4; }
             if (flags & 0x10) size = u32(b, p);
@@ -326,7 +345,7 @@ import vane
             const version = b[s2], flags = (b[s2 + 1] << 16) | (b[s2 + 2] << 8) | b[s2 + 3], count = u32(b, s2 + 4);
             const each = ((flags & 0x100) ? 4 : 0) + ((flags & 0x200) ? 4 : 0) + ((flags & 0x400) ? 4 : 0) + ((flags & 0x800) ? 4 : 0);
             let p = s2 + 8, from = end;
-            if (flags & 1) { from = at + (u32(b, p) | 0); p += 4; }
+            if (flags & 1) { from = base + (u32(b, p) | 0); p += 4; }
             if (flags & 4) p += 4;
             if (time === null) time = this.next;
             for (let i = 0; i < count && p + each <= e2; i++) {
@@ -384,28 +403,58 @@ import vane
       const frames = code === 0 ? 1 : code < 3 ? 2 : (p.length > 1 ? p[1] & 0x3f : 0);
       return frames * size / 48000;
     }
-    function Webm() { this.pending = null; this.scale = 1e6; this.track = null; this.number = -1; this.cluster = null; this.defaultDuration = 0; }
-    Webm.prototype.reset = function () { this.pending = null; this.cluster = null; };
+    // A file's (`marks`) Clusters and Cues are where its reading can start over; `at` as Mp4's.
+    function Webm() { this.pending = null; this.at = 0; this.scale = 1e6; this.track = null; this.number = -1; this.cluster = null; this.defaultDuration = 0; this.marks = null; this.mark = -1; this.segment = -1; this.cuesAt = -1; this.first = -1; }
+    Webm.prototype.reset = function (at) { this.pending = null; this.cluster = null; if (at !== undefined) this.at = at; };
     Webm.prototype.push = function (bytes, emit) {
-      const b = joined(this.pending, bytes);
+      const b = joined(this.pending, bytes), base = this.at;
       let p = 0;
       for (;;) {
         const id = vint(b, p, true); if (!id) break;
         const size = vint(b, p + id.length, false); if (!size) break;
         const from = p + id.length + size.length;
         // Segment and Cluster are stepped into, whatever their size says (often "unknown").
-        if (id.v === 0x18538067 || id.v === 0x1F43B675) { if (id.v === 0x1F43B675) this.cluster = null; p = from; continue; }
-        if (size.unknown || size.v > 64 * 1048576) { this.pending = null; this.cluster = null; return; }
+        if (id.v === 0x18538067) { this.segment = base + from; p = from; continue; }
+        if (id.v === 0x1F43B675) { this.cluster = null; this.mark = base + p; if (this.first < 0) this.first = base + p; p = from; continue; }
+        if (size.unknown || size.v > 64 * 1048576) { this.pending = null; this.cluster = null; this.at = base + b.length; return; }
         const to = from + size.v;
         if (to > b.length) break;
         if (id.v === 0x1549A966) elements(b, from, to, (i, s, e) => { if (i === 0x2AD7B1) this.scale = uint(b, s, e) || 1e6; });
         else if (id.v === 0x1654AE6B) this.tracks(b, from, to);
-        else if (id.v === 0xE7) this.cluster = uint(b, from, to);
+        else if (id.v === 0x114D9B74) this.seeks(b, from, to);
+        else if (id.v === 0x1C53BB6B) this.cues(b, from, to);
+        else if (id.v === 0xE7) {
+          this.cluster = uint(b, from, to);
+          if (this.marks && this.mark >= 0) mark(this.marks, this.cluster * this.scale / 1e9, this.mark);
+          this.mark = -1;
+        }
         else if (id.v === 0xA3) this.block(b, from, to, emit);
         else if (id.v === 0xA0) elements(b, from, to, (i, s, e) => { if (i === 0xA1) this.block(b, s, e, emit); });
         p = to;
       }
+      this.at = base + p;
       this.pending = p < b.length ? b.slice(p) : null;
+    };
+    // SeekHead: where the Cues are, for a file.
+    Webm.prototype.seeks = function (b, s, e) {
+      elements(b, s, e, (i, from, to) => {
+        if (i !== 0x4DBB) return;
+        let id = 0, at = -1;
+        elements(b, from, to, (j, cs, ce) => { if (j === 0x53AB) id = uint(b, cs, ce); else if (j === 0x53AC) at = uint(b, cs, ce); });
+        if (id === 0x1C53BB6B && at >= 0) this.cuesAt = at;
+      });
+    };
+    Webm.prototype.cues = function (b, s, e) {
+      if (!this.marks || this.segment < 0) return;
+      elements(b, s, e, (i, from, to) => {
+        if (i !== 0xBB) return;
+        let time = -1, at = -1;
+        elements(b, from, to, (j, cs, ce) => {
+          if (j === 0xB3) time = uint(b, cs, ce);
+          else if (j === 0xB7) elements(b, cs, ce, (k, ps, pe) => { if (k === 0xF1 && at < 0) at = uint(b, ps, pe); });
+        });
+        if (time >= 0 && at >= 0) mark(this.marks, time * this.scale / 1e9, this.segment + at);
+      });
     };
     Webm.prototype.tracks = function (b, s, e) {
       this.track = null; this.number = -1;
@@ -602,10 +651,10 @@ import vane
       }
     }
 
-    // The players. A feed per element, while armed: its audio SourceBuffer's frames decoded a
-    // little ahead of the element, and sent as the element reaches them — after its volume,
-    // silent when it is muted, starting over at a seek, a loop or a pause, and resampled by
-    // its playback rate (so 2× is heard at 2×, its pitch with it).
+    // The players. A feed per element, while armed: its audio SourceBuffer's (or its file's)
+    // frames decoded a little ahead of the element, and sent as the element reaches them —
+    // after its volume, silent when it is muted, starting over at a seek, a loop or a pause,
+    // and resampled by its playback rate (so 2× is heard at 2×, its pitch with it).
     const decoderSupported = Decoder && Decoder.isConfigSupported;
     function config(track) {
       const c = { codec: track.codec, sampleRate: track.sampleRate, numberOfChannels: track.numberOfChannels };
@@ -619,13 +668,21 @@ import vane
       catch (e) { track.ok = false; }
       return null;
     }
-    function feedMedia(el) {
-      if (!Decoder || !(el instanceof Media)) return false;
+    // What the element plays from, as the feed reads it: its MediaSource, or its file.
+    function sourceOf(el) {
       const ms = mediaSourceOf(el);
-      if (!ms) return false;
-      playerOf.set(ms, new WR(el));
-      if (!armed || drmFrame || drm.has(el) || pageOwned.has(el)) return true;
-      try { if (el.mediaKeys || el.webkitKeys) return true; } catch (e) {}
+      if (ms) return ms;
+      const F = files.get(el);
+      return F && !F.dead && F.src === el.currentSrc ? F : null;
+    }
+    function feedMedia(el) {
+      if (!Decoder || !(el instanceof Media)) return;
+      const ms = mediaSourceOf(el);
+      if (ms) playerOf.set(ms, new WR(el));
+      if (!armed || drmFrame || drm.has(el) || pageOwned.has(el)) return;
+      try { if (el.mediaKeys || el.webkitKeys || el.srcObject) return; } catch (e) {}
+      const source = ms || fileFor(el);
+      if (!source) return;
       let f = feedOf.get(el);
       if (!f) {
         f = { el, ms: null, n: -1, live: false, decoder: null, track: null, buffer: null, at: 0, pcm: [], to: null, media: 0, wall: 0, restart: true, errors: 0 };
@@ -634,10 +691,9 @@ import vane
         keep(feeding, f);
         for (const type of ['seeking', 'pause', 'emptied', 'ratechange', 'ended']) apply(listen, el, [type, () => { f.restart = true; }]);
       }
-      f.ms = new WR(ms);
+      f.ms = new WR(source);
       f.restart = true;
       if (!ticking) { ticking = true; later(tick, 20); }
-      return true;
     }
     function tick() {
       let busy = false;
@@ -652,17 +708,22 @@ import vane
     function rest(f) {
       f.live = false; f.n = -1; f.to = null; f.pcm = []; f.restart = true;
     }
+    // Unarmed, nothing is kept: a file is read again from scratch by the next share.
     function unfeed(f) {
       rest(f);
       try { if (f.decoder && f.decoder.state !== 'closed') f.decoder.close(); } catch (e) {}
       f.decoder = null; f.track = null; f.buffer = null;
+      const F = f.ms && f.ms.deref();
+      if (F && F.file) { F.dead = true; F.frames = []; F.bytes = 0; if (files.get(f.el) === F) files.delete(f.el); }
+      f.ms = null;
     }
     function step(f) {
       const el = f.el, ms = f.ms && f.ms.deref();
-      if (!armed || !ms || el.paused || el.ended || el.readyState < 2 || mediaSourceOf(el) !== ms || pageOwned.has(el) || drm.has(el)) return false;
+      if (!armed || !ms || el.paused || el.ended || el.readyState < 2 || sourceOf(el) !== ms || pageOwned.has(el) || drm.has(el)) return false;
       const now = el.currentTime, rate = el.playbackRate, wall = apply(clock, performance, []) / 1000;
       if (!(rate > 0)) return false;
-      const list = sourceBuffers.get(ms);
+      if (ms.file) fill(ms, now);
+      const list = ms.file ? [ms] : sourceBuffers.get(ms);
       let buffer = null;
       for (const s of list || []) {
         if (!s.parser && !s.frames.length) continue;
@@ -695,6 +756,8 @@ import vane
       for (; i < frames.length && frames[i].t < until; i++) {
         const fr = frames[i];
         if (fr.t < f.at - 1e-6) continue;
+        // A WAV file's PCM needs no decoder.
+        if (fr.track.pcm) { f.pcm.push(pcmOf(fr)); f.at = fr.t + 1e-6; continue; }
         if (fr.track !== f.track) {
           const ok = usable(fr.track);
           if (ok === null) return;
@@ -911,12 +974,18 @@ import vane
             function dressTracks() {
               if (native) return;
               const T = MediaStreamTrack.prototype;
+              const S = MediaStream.prototype;
               native = { getSettings: T.getSettings, getCapabilities: T.getCapabilities, stop: T.stop, clone: T.clone,
+                         applyConstraints: T.applyConstraints, getConstraints: T.getConstraints,
+                         streamClone: S.clone, getTracks: S.getTracks, Stream: MediaStream,
                          label: Object.getOwnPropertyDescriptor(T, 'label').get };
+              // Chrome's tab capture: the pointer drawn while it moves over the tab ('motion'),
+              // and the size the tab is now (it follows the tab).
               replace(T, 'getSettings', 0, function getSettings() {
                 const s = apply(native.getSettings, this, arguments), d = dressed.get(this);
                 if (d && d.video) {
-                  s.displaySurface = 'browser'; s.logicalSurface = true; s.cursor = 'never';
+                  s.displaySurface = 'browser'; s.logicalSurface = true; s.cursor = 'motion';
+                  s.deviceId = 'web-contents-media-stream://' + d.share.id;
                   s.width = d.share.width; s.height = d.share.height; s.frameRate = d.share.fps;
                 }
                 if (d && !d.video) s.suppressLocalAudioPlayback = d.share.suppress;
@@ -942,17 +1011,41 @@ import vane
                 }
                 return result;
               });
-              replace(T, 'clone', 0, function clone() {
+              const cloneTrack = function clone() {
                 const copy = apply(native.clone, this, arguments), d = dressed.get(this);
-                if (d && shares.get(d.share.id) === d.share) dress(d.share, copy, d.video);
+                if (d && shares.get(d.share.id) === d.share) dress(d.share, copy, d.video, d.constraints);
                 return copy;
+              };
+              replace(T, 'clone', 0, cloneTrack);
+              // A stream's clone is made of its tracks' clones, so each is one of the share's.
+              replace(S, 'clone', 0, function clone() {
+                const tracks = apply(native.getTracks, this, []);
+                if (!tracks.some(t => dressed.has(t))) return apply(native.streamClone, this, arguments);
+                return new native.Stream(tracks.map(t => apply(cloneTrack, t, [])));
+              });
+              // The picture's size and frame rate are native's to change: applied to the share
+              // (all its tracks, the one capture behind them), and read back as given.
+              replace(T, 'applyConstraints', 0, function applyConstraints(constraints) {
+                const d = dressed.get(this);
+                if (!d || !d.video) return apply(native.applyConstraints, this, arguments);
+                const given = constraints && typeof constraints === 'object' ? json(constraints) : {};
+                d.constraints = given;
+                if (d.stopped || shares.get(d.share.id) !== d.share) return Promise.resolve();
+                return post({ op: 'constraints', id: d.share.id, video: given }).then(r => {
+                  if (r && typeof r.fps === 'number') d.share.fps = r.fps;
+                }, () => {});
+              });
+              replace(T, 'getConstraints', 0, function getConstraints() {
+                const d = dressed.get(this);
+                if (!d || !d.video) return apply(native.getConstraints, this, arguments);
+                return JSON.parse(JSON.stringify(d.constraints));
               });
               const label = disguise(({ get label() { const d = dressed.get(this);
                 return d ? 'web-contents-media-stream://' + d.share.id : apply(native.label, this, arguments); } }).__lookupGetter__('label'), 'get label', 0);
               defineProperty(T, 'label', { get: label, set: undefined, enumerable: true, configurable: true });
             }
-            function dress(share, track, video) {
-              dressed.set(track, { share, video, stopped: false });
+            function dress(share, track, video, constraints) {
+              dressed.set(track, { share, video, stopped: false, constraints: constraints || {} });
               share.tracks.push(track);
             }
             function settle(share) {
@@ -1006,11 +1099,17 @@ import vane
               const canvas = document.createElement('canvas');
               canvas.width = share.width; canvas.height = share.height;
               const context = canvas.getContext('2d');
+              // Frames are pushed as they are drawn, not sampled at the page's rendering, which
+              // WebKit slows down in a hidden page.
+              const track = canvas.captureStream(0).getVideoTracks()[0];
               let decoder = null;
               share.video = {
                 configure: config => {
+                  if (canvas.width !== config.codedWidth || canvas.height !== config.codedHeight) {
+                    canvas.width = config.codedWidth; canvas.height = config.codedHeight;
+                  }
                   if (!decoder || decoder.state === 'closed') decoder = new VideoDecoder({
-                    output: frame => { context.drawImage(frame, 0, 0, canvas.width, canvas.height); frame.close(); },
+                    output: frame => { context.drawImage(frame, 0, 0, canvas.width, canvas.height); frame.close(); track.requestFrame(); },
                     error: () => { share.configured = null; },
                   });
                   decoder.configure(config);
@@ -1022,7 +1121,7 @@ import vane
                 })),
                 close: () => { try { decoder && decoder.state !== 'closed' && decoder.close(); } catch (e) {} },
               };
-              return canvas.captureStream(share.fps).getVideoTracks()[0];
+              return track;
             }
 
             // Audio: the mixer above, as a worklet if the CSP lets one load, else on the main thread.
@@ -1071,6 +1170,7 @@ import vane
               }
             }
             function feed(share, c) {
+              if (c.w > 0 && c.h > 0) { share.width = c.w; share.height = c.h; }
               if (c.x && share.configured !== c.x) {
                 share.configured = c.x;
                 share.video.configure({ codec: c.c, description: fromBase64.call(Uint8Array, c.x), optimizeForLatency: true,
@@ -1157,7 +1257,7 @@ import vane
               const tracks = [];
               let video = await workerVideo(share);
               if (!video) video = canvasVideo(share);
-              dress(share, video, true);
+              dress(share, video, true, options && typeof options.video === 'object' ? json(options.video) : {});
               tracks.push(video);
               if (reply.audio && context) {
                 try { share.context = context; const audio = await audioTrack(share, context); dress(share, audio, false); tracks.push(audio); } catch (e) {}
@@ -1188,24 +1288,19 @@ import vane
             const post = tapHandler.postMessage.bind(tapHandler);
             const proto = AudioNode.prototype, nativeConnect = proto.connect, nativeDisconnect = proto.disconnect;
             const RealContext = AudioContext, Destination = AudioDestinationNode, Gain = GainNode, Media = HTMLMediaElement;
-            const StreamOut = window.MediaStreamAudioDestinationNode, StreamIn = window.MediaStreamAudioSourceNode;
             const nativePlay = Media.prototype.play, WR = window.WeakRef;
-            const toBase64 = Uint8Array.prototype.toBase64, entriesByName = Performance.prototype.getEntriesByName;
-            const entriesByType = Performance.prototype.getEntriesByType, clock = Performance.prototype.now;
+            const toBase64 = Uint8Array.prototype.toBase64, clock = Performance.prototype.now;
             const corsOf = Object.getOwnPropertyDescriptor(Media.prototype, 'crossOrigin').get;
             const token = Array.from(crypto.getRandomValues(new Uint32Array(2)), n => n.toString(16).padStart(8, '0')).join('');
             // Real AudioContexts only: an OfflineAudioContext renders to a buffer, never the speakers.
             const buses = new WeakMap(), contexts = [], seen = [], seenSet = new WeakSet();
-            const routes = new WeakMap(), routed = [], pageOwned = new WeakSet(), drm = new WeakSet(), retrying = new WeakSet();
-            // The source an element was first weighed with while armed, and the elements that
-            // have since moved on to another: see `route`.
-            const considered = new WeakMap(), fickle = new WeakSet();
-            // Whether each element's current load was asked for with CORS, as it started.
-            const corsAtLoad = new WeakMap();
+            // Elements the page routes into a graph of its own (heard through the tap, so not
+            // decoded as well), and elements showing DRM (never heard).
+            const pageOwned = new WeakSet(), drm = new WeakSet();
             // The mixer on the far end keeps eight graphs per frame apart; a graph (or a
-            // MediaSource player, `feeds`) holds one of these numbers only while it is heard.
+            // player, `feeds`) holds one of these numbers only while it is heard.
             const slots = [], feedOwners = new WeakSet();
-            let armed = false, quiet = false, greeted = false, backoff = 0, drmFrame = false, mediaContext = null, moduleURL = null;
+            let armed = false, greeted = false, backoff = 0, drmFrame = false, moduleURL = null;
             // Told to stop (any message), it returns false and the node is let go of.
             const tapSource = `registerProcessor('vane-tab-share-tap', class extends AudioWorkletProcessor {
               constructor() { super(); this.l = []; this.r = []; this.n = 0; this.on = true; this.port.onmessage = () => { this.on = false; }; }
@@ -1232,23 +1327,27 @@ import vane
             // Native tells this frame when to tap by answering a waiting message, never by
             // running script in it. A frame native has let go of — its page put in the
             // back/forward cache, or the oldest past a page's 64 — says hello again, later
-            // each time, while it still has something to be heard.
+            // each time, while it still has something to be heard. Whatever happens in the
+            // loop, it ends disarmed and free to greet again.
             async function greet() {
               if (greeted) return;
               greeted = true;
-              let hello = false;
-              try { hello = await post({ op: 'hello', token }) === true; } catch (e) {}
-              while (hello) {
-                let reply = null;
-                try { reply = await post({ op: 'wait', token, on: armed, quiet }); } catch (e) {}
-                if (!reply) break;
-                backoff = 0;
-                arm(!!reply.on, !!reply.quiet);
+              try {
+                let hello = false;
+                try { hello = await post({ op: 'hello', token }) === true; } catch (e) {}
+                while (hello) {
+                  let reply = null;
+                  try { reply = await post({ op: 'wait', token, on: armed }); } catch (e) {}
+                  if (!reply) break;
+                  backoff = 0;
+                  arm(!!reply.on);
+                }
+              } finally {
+                try { arm(false); } catch (e) {}
+                greeted = false;
+                backoff = Math.min(60000, (backoff || 500) * 2);
+                later(() => { if (!greeted && (contexts.length || seen.length)) greet(); }, backoff);
               }
-              arm(false, false);
-              greeted = false;
-              backoff = Math.min(60000, (backoff || 500) * 2);
-              later(() => { if (!greeted && (contexts.length || seen.length)) greet(); }, backoff);
             }
             apply(listen, window, ['pageshow', e => {
               if (e.persisted && !greeted && (contexts.length || seen.length)) { backoff = 0; greet(); }
@@ -1264,7 +1363,7 @@ import vane
                 buses.set(context, b);
                 keep(contexts, context);
                 greet();
-                if (armed) tapInto(context, b);
+                if (armed) { try { tapInto(context, b); } catch (e) {} }
               }
               return b;
             }
@@ -1276,7 +1375,7 @@ import vane
               }
               outs.add(output);
             }
-            // Whether `owner` (a context, or a MediaSource player's feed) still holds slot `i`.
+            // Whether `owner` (a context, or a player's feed) still holds slot `i`.
             function holds(owner, i) {
               if (feedOwners.has(owner)) return owner.n === i && owner.live;
               const o = buses.get(owner);
@@ -1315,7 +1414,8 @@ import vane
               // A ninth graph tapped at once in one frame is not heard: the far end keeps eight apart.
               if ((b.n = slot(context)) < 0) return;
               const attach = node => { apply(nativeConnect, b.gain, [node]); b.tap = node; announce(b.n); };
-              // A page whose CSP refuses blob worklets still gets heard, on the main thread.
+              // A page whose CSP refuses blob worklets, or an http:// page (worklets are for
+              // secure contexts only), still gets heard, on the main thread.
               const fallback = () => {
                 if (!armed || b.tap) return;
                 const node = context.createScriptProcessor(2048, 2, 2);
@@ -1327,16 +1427,22 @@ import vane
               };
               const make = () => {
                 if (!armed || b.tap) return;
-                const node = new AudioWorkletNode(context, 'vane-tab-share-tap',
-                  { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 2, channelCountMode: 'explicit' });
-                node.port.onmessage = e => send(context, join(e.data[0]), join(e.data[1]));
-                attach(node);
+                try {
+                  const node = new AudioWorkletNode(context, 'vane-tab-share-tap',
+                    { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 2, channelCountMode: 'explicit' });
+                  node.port.onmessage = e => send(context, join(e.data[0]), join(e.data[1]));
+                  attach(node);
+                } catch (e) { fallback(); }
               };
               if (b.loaded) { make(); return; }
+              const worklet = context.audioWorklet;
+              if (!worklet || !window.AudioWorkletNode) { fallback(); return; }
               b.loading = true;
               moduleURL = moduleURL || URL.createObjectURL(new Blob([tapSource], { type: 'text/javascript' }));
-              deadline(2000, context.audioWorklet.addModule(moduleURL))
-                .then(() => { b.loaded = true; b.loading = false; make(); }, () => { b.loading = false; fallback(); });
+              let loading;
+              try { loading = worklet.addModule(moduleURL); } catch (e) { loading = Promise.reject(e); }
+              deadline(2000, loading)
+                .then(() => { b.loaded = true; b.loading = false; make(); }, () => { b.loading = false; try { fallback(); } catch (e) {} });
             }
             // A tap is made per share and ended with it, never left running: the worklet is
             // told to stop (its process returns false, so it is collected), a script processor
@@ -1352,61 +1458,42 @@ import vane
               } catch (e) {}
               if (b.silent) { try { apply(nativeDisconnect, b.silent, []); } catch (e) {} b.silent = null; }
             }
-            // suppressLocalAudioPlayback: the page's sound goes only to the share.
-            function silence(on) {
-              quiet = on;
-              for (const ref of contexts) {
-                const context = ref.deref(), b = context && buses.get(context);
-                if (!b) continue;
-                for (const nodeRef of b.nodes) {
-                  const node = nodeRef.deref(), outs = node && b.links.get(node);
-                  if (!outs) continue;
-                  for (const o of outs) { try { apply(on ? nativeDisconnect : nativeConnect, node, [b.out, o]); } catch (e) {} }
-                }
-              }
-            }
 
             // Every connection a page makes to a context's speakers is also made to a bus,
             // which nothing pulls (so it costs nothing) until a share arms it with a tap.
             // `destination` itself is left alone — pages read its channel count.
             replace(proto, 'connect', 1, function connect(target) {
-              if (!(target instanceof Destination)) return apply(nativeConnect, this, arguments);
-              let b = null;
-              try { b = bus(target.context); } catch (e) {}
-              if (!b) return apply(nativeConnect, this, arguments);
-              const output = arguments.length > 1 ? arguments[1] : 0;
-              if (!quiet) apply(nativeConnect, this, arguments);
-              try { apply(nativeConnect, this, [b.gain, output]); } catch (e) { if (quiet) throw e; return target; }
-              link(b, this, output);
-              return target;
+              const result = apply(nativeConnect, this, arguments);
+              if (!(target instanceof Destination)) return result;
+              try {
+                const b = bus(target.context);
+                if (b) { apply(nativeConnect, this, [b.gain, arguments.length > 1 ? arguments[1] : 0]); link(b, this, arguments.length > 1 ? arguments[1] : 0); }
+              } catch (e) {}
+              return result;
             });
             replace(proto, 'disconnect', 0, function disconnect() {
+              const result = apply(nativeDisconnect, this, arguments);
               let b = null;
               try { b = buses.get(this.context) || null; } catch (e) {}
               const outs = b && b.links.get(this);
-              if (!outs) return apply(nativeDisconnect, this, arguments);
+              if (!outs) return result;
               const target = arguments[0];
-              if (arguments.length === 0 || typeof target === 'number') {
-                const result = apply(nativeDisconnect, this, arguments);
-                if (arguments.length === 0) b.links.delete(this);
-                else { outs.delete(target); if (!outs.size) b.links.delete(this); }
-                return result;
-              }
-              if (target !== b.out) return apply(nativeDisconnect, this, arguments);
-              const output = arguments.length > 1 ? arguments[1] : undefined;
-              if (!quiet) apply(nativeDisconnect, this, arguments);
-              else if (output === undefined ? !outs.size : !outs.has(output))
-                throw new DOMException('The given destination is not connected.', 'InvalidAccessError');
-              for (const o of output === undefined ? Array.from(outs) : [output]) {
-                try { apply(nativeDisconnect, this, [b.gain, o]); } catch (e) {}
-                outs.delete(o);
+              if (arguments.length === 0) { try { apply(nativeDisconnect, this, [b.gain]); } catch (e) {} b.links.delete(this); return result; }
+              if (typeof target === 'number') {
+                try { apply(nativeDisconnect, this, [b.gain, target]); } catch (e) {}
+                outs.delete(target);
+              } else if (target === b.out) {
+                const output = arguments.length > 1 ? arguments[1] : undefined;
+                for (const o of output === undefined ? Array.from(outs) : [output]) {
+                  try { apply(nativeDisconnect, this, [b.gain, o]); } catch (e) {}
+                  outs.delete(o);
+                }
               }
               if (!outs.size) b.links.delete(this);
+              return result;
             });
 
-            // Media elements: routed through a context of ours with createMediaElementSource,
-            // only while armed, and only where WebKit hands the graph real samples — otherwise
-            // routing would silence the element for the user too, for good.
+            // DRM: an element, or a frame, that shows any sign of it is never heard.
             const nativeKeys = Media.prototype.setMediaKeys, nativeWebkitKeys = Media.prototype.webkitSetMediaKeys;
             if (nativeKeys) replace(Media.prototype, 'setMediaKeys', 1, function setMediaKeys(keys) {
               if (keys && this instanceof Media) drm.add(this);
@@ -1424,197 +1511,50 @@ import vane
             });
             for (const type of ['encrypted', 'webkitneedkey'])
               apply(listen, document, [type, e => { if (e.target instanceof Media) drm.add(e.target); }, true]);
-            // A CORS-checked load is one asked for with CORS from its start: `crossOrigin` set
-            // after the load began — in the page's own loadstart handler, say — does not make
-            // it one. Each loadstart is read once, at the first listener of ours it reaches
-            // (the document's, in capture, for an element in the document).
-            const loadsRead = new WeakSet();
-            const loadStarted = e => {
-              if (!(e.target instanceof Media) || loadsRead.has(e)) return;
-              loadsRead.add(e);
-              corsAtLoad.set(e.target, apply(corsOf, e.target, []));
-            };
-            apply(listen, document, ['loadstart', loadStarted, true]);
 
             \#(mediaSource)
+            \#(mediaFile)
 
-            // Blob URLs this frame made from a Blob: the only blob: media WebKit hands a graph
-            // samples for. One made for a MediaSource or ManagedMediaSource (YouTube, every
-            // MSE player) plays to the speakers but gives a graph silence — measured — so it
-            // is never routed; its sound is decoded from what the page appends instead
-            // (`feedMedia`). A blob URL from anywhere else (a worker, another frame) is left
-            // alone. Kept after a revoke: pages revoke as soon as the element has the URL.
-            // The newest 4096.
-            const fromBlob = new Map(), BlobType = Blob, nativeObjectURL = URL.createObjectURL;
+            // Blob URLs: a MediaSource's (a player Vane hears from what it appends), and a
+            // Blob's (whose bytes Vane reads for an element playing it).
+            const BlobType = Blob, nativeObjectURL = URL.createObjectURL;
             replace(URL, 'createObjectURL', 1, function createObjectURL(object) {
               const url = apply(nativeObjectURL, this, arguments);
-              if (object instanceof BlobType) {
-                fromBlob.set(url, true);
-                if (fromBlob.size > 4096) fromBlob.delete(fromBlob.keys().next().value);
-              } else if (isMediaSource(object)) {
-                mediaSourceURLs.set(url, new WR(object));
-                if (mediaSourceURLs.size > 256) mediaSourceURLs.delete(mediaSourceURLs.keys().next().value);
-              }
+              try {
+                if (object instanceof BlobType) noteBlob(url, object);
+                else if (isMediaSource(object)) {
+                  mediaSourceURLs.set(url, new WR(object));
+                  if (mediaSourceURLs.size > 256) mediaSourceURLs.delete(mediaSourceURLs.keys().next().value);
+                }
+              } catch (e) {}
               return url;
             });
+            apply(listen, document, ['loadstart', e => { if (e.target instanceof Media) hold(e.target); }, true]);
 
-            const hls = /\.m3u8?$/i, hlsType = /mpegurl/i;
-            const isMediaLoad = e => e.initiatorType === 'audio' || e.initiatorType === 'video';
-            function clear(el) {
-              if (drmFrame || drm.has(el) || pageOwned.has(el) || el.srcObject) return false;
-              try { if (el.mediaKeys || el.webkitKeys) return false; } catch (e) {}
-              const src = el.currentSrc || el.src;
-              if (!src) return false;
-              let url;
-              try { url = new URL(src, location.href); } catch (e) { return false; }
-              if (hls.test(url.pathname) || hlsType.test(el.getAttribute('type') || '')) return false;
-              for (const s of el.querySelectorAll('source')) {
-                if (hlsType.test(s.type || '') && s.src === el.currentSrc) return false;
-              }
-              return url;
+            // The page routing an element into a graph of its own: that graph's connection to
+            // the speakers is tapped, so the element is not decoded as well.
+            function owned(el) {
+              if (!(el instanceof Media)) return;
+              pageOwned.add(el);
+              const f = feedOf.get(el);
+              if (f) unfeed(f);
             }
-            // A same-origin file is in the graph only if every hop of its load stayed in this
-            // origin, which WebKit would otherwise treat as cross-origin and hand the graph
-            // silence for. The element's own load says so, with no request of ours: its
-            // Resource Timing entries carry their timings only when every hop was same-origin
-            // or allowed by Timing-Allow-Origin — so a redirect of any kind (which TAO would
-            // let through) and a service worker (which may answer with another origin's
-            // response) are refused too. Undecided (undefined) until it has data; false on doubt.
-            function sameOriginFile(el, url) {
-              if (el.readyState < 2 || el.error) return undefined;
-              let entries = [];
-              try { entries = apply(entriesByName, performance, [url.href]); } catch (e) {}
-              const loads = entries.filter(isMediaLoad);
-              if (!loads.length) return false;
-              if (!loads.every(e => e.redirectStart === 0 && e.workerStart === 0 && e.requestStart > 0 && e.responseStart > 0)) return false;
-              return !streamed(el, url, loads);
-            }
-            // Native HLS at a URL that does not say so (no .m3u8, no type): the element's
-            // URL is a playlist, and it goes on to load segments under other names — media
-            // loads, begun after its own, that no media element in the frame names. Measured.
-            // On doubt (another element's untraceable load), it is not routed.
-            function streamed(el, url, loads) {
-              let start = Infinity;
-              for (const e of loads) start = Math.min(start, e.startTime);
-              const named = new Set([url.href]);
-              const name = m => { if (m !== el) { named.add(m.currentSrc); named.add(m.src); } };
-              for (const ref of seen) { const m = ref.deref(); if (m) name(m); }
-              try { for (const m of document.querySelectorAll('audio, video')) name(m); } catch (e) {}
-              let all;
-              try { all = apply(entriesByType, performance, ['resource']); } catch (e) { return true; }
-              return all.some(e => isMediaLoad(e) && e.startTime >= start && !named.has(e.name));
-            }
-            // Whether WebKit hands the graph this element's samples: true, false, or (for one
-            // still loading) not yet.
-            function allowed(el) {
-              const url = clear(el);
-              if (!url) return false;
-              // A data: URL, or a clip shorter than a second, is most often an autoplay unlock
-              // played ahead of the real source; routed, the element would stay routed into
-              // whatever it plays next (see `route`). Left alone.
-              if (url.protocol === 'data:') return false;
-              if (!(el.duration >= 1)) return el.readyState < 1 && !el.error ? undefined : false;
-              if (url.protocol === 'blob:') return fromBlob.has(el.currentSrc || el.src);
-              const cors = corsAtLoad.get(el);
-              if (cors !== undefined && cors !== null && apply(corsOf, el, []) !== null && el.readyState > 0 && !el.error) return true;
-              if ((url.protocol === 'https:' || url.protocol === 'http:') && location.origin !== 'null' && url.origin === location.origin)
-                return sameOriginFile(el, url);
-              return false;
+            for (let p = RealContext.prototype; p; p = Object.getPrototypeOf(p)) {
+              if (!Object.prototype.hasOwnProperty.call(p, 'createMediaElementSource')) continue;
+              const nativeSource = p.createMediaElementSource;
+              replace(p, 'createMediaElementSource', 1, function createMediaElementSource(el) {
+                const node = apply(nativeSource, this, arguments);
+                owned(el);
+                return node;
+              });
+              break;
             }
             const MES = window.MediaElementAudioSourceNode;
-            let nativeSource = null;
-            for (let p = RealContext.prototype; p && !nativeSource; p = Object.getPrototypeOf(p))
-              if (Object.prototype.hasOwnProperty.call(p, 'createMediaElementSource')) nativeSource = { owner: p, fn: p.createMediaElementSource };
-            // Ours is made only once an element is to be routed, and in the same turn, so a
-            // play() inside a click makes it in that click: one made later may not be let start.
-            function context() {
-              if (!mediaContext) { try { mediaContext = new RealContext(); } catch (e) { return null; } }
-              return mediaContext;
-            }
-            // An element is weighed once per source. Routing is for good, so one that has
-            // shown it moves between sources (an unlock clip, then the real one; a playlist)
-            // after Vane first weighed it is never routed: its next source might be one WebKit
-            // gives a graph silence for. Residual: an element routed on its first source that
-            // later loads a cross-origin one without CORS is silenced.
-            async function route(el) {
-              if (routes.has(el) || !armed || fickle.has(el)) return;
-              // A MediaSource player is heard through what it appends, never routed.
-              if (feedMedia(el) || !nativeSource) return;
-              const src = el.currentSrc || el.src;
-              if (src) {
-                const was = considered.get(el);
-                if (was === undefined) considered.set(el, src);
-                else if (was !== src) { fickle.add(el); return; }
-              }
-              const verdict = allowed(el);
-              if (verdict === undefined) { retry(el); return; }
-              if (verdict !== true || !context()) return;
-              // Routing into a context that is not running would silence the element for the
-              // user. One that will not start yet (no click, a busy Mac) is tried again when
-              // it changes state or the element plays on, never given up on.
-              if (mediaContext.state !== 'running') await within(1000, mediaContext.resume().catch(() => {}));
-              if (routes.has(el) || !armed || (el.currentSrc || el.src) !== src || allowed(el) !== true) return;
-              if (mediaContext.state !== 'running') { retry(el); idle(); return; }
-              let source;
-              try { source = apply(nativeSource.fn, mediaContext, [el]); } catch (e) { return; }
-              routes.set(el, { source, handed: false });
-              keep(routed, el);
-              const b = bus(mediaContext);
-              if (!quiet) apply(nativeConnect, source, [b.out]);
-              apply(nativeConnect, source, [b.gain]);
-              link(b, source, 0);
-              for (const type of ['play', 'playing']) apply(listen, el, [type, wake]);
-              for (const type of ['pause', 'ended', 'emptied']) apply(listen, el, [type, idle]);
-              if (el.paused) idle();
-            }
-            function retry(el) {
-              if (retrying.has(el)) return;
-              retrying.add(el);
-              const again = () => { if (retrying.delete(el)) route(el); };
-              if (mediaContext) apply(listen, mediaContext, ['statechange', again, { once: true }]);
-              apply(listen, el, ['timeupdate', again, { once: true }]);
-              apply(listen, el, ['playing', again, { once: true }]);
-            }
-            // Our context runs only while something routed through it plays.
-            function wake() { if (mediaContext && mediaContext.state === 'suspended') mediaContext.resume().catch(() => {}); }
-            function idle() {
-              later(() => {
-                if (!mediaContext || mediaContext.state !== 'running') return;
-                for (const ref of routed) { const el = ref.deref(); if (el && !el.paused) return; }
-                mediaContext.suspend().catch(() => {});
-              }, 0);
-            }
-            // The page routing an element we already routed gets a node that works: our
-            // source, handed over through a stream, rather than InvalidStateError.
-            function handOver(context, el, r) {
-              if (r.handed || !StreamOut || !StreamIn)
-                throw new DOMException('Media element is already associated with an audio source node', 'InvalidStateError');
-              const out = new StreamOut(mediaContext);
-              const node = new StreamIn(context, { mediaStream: out.stream });
-              r.handed = true;
-              pageOwned.add(el);
-              const b = buses.get(mediaContext);
-              try { apply(nativeDisconnect, r.source, []); } catch (e) {}
-              if (b) b.links.delete(r.source);
-              apply(nativeConnect, r.source, [out]);
-              defineProperty(node, 'mediaElement', { value: el, enumerable: true, configurable: true });
-              return node;
-            }
-            if (nativeSource) replace(nativeSource.owner, 'createMediaElementSource', 1, function createMediaElementSource(el) {
-              const r = el !== null && typeof el === 'object' ? routes.get(el) : undefined;
-              if (r && this !== mediaContext && this instanceof RealContext) return handOver(this, el, r);
-              const node = apply(nativeSource.fn, this, arguments);
-              pageOwned.add(el);
-              return node;
-            });
             if (MES) {
               const Fake = disguise(function MediaElementAudioSourceNode(context, options) {
                 if (new.target === undefined) throw new TypeError("Constructor requires 'new'");
-                const el = options && options.mediaElement;
-                const r = el !== null && typeof el === 'object' ? routes.get(el) : undefined;
-                if (r && context !== mediaContext && context instanceof RealContext) return handOver(context, el, r);
                 const node = construct(MES, [context, options], new.target === Fake ? MES : new.target);
-                pageOwned.add(el);
+                owned(options && options.mediaElement);
                 return node;
               }, 'MediaElementAudioSourceNode', 2);
               Object.setPrototypeOf(Fake, Object.getPrototypeOf(MES));
@@ -1631,27 +1571,26 @@ import vane
                 // has usually just been asked for (the src set in this same task), so its
                 // loadstart is still to come.
                 apply(listen, el, ['playing', () => remember(el)]);
-                apply(listen, el, ['loadstart', loadStarted]);
+                apply(listen, el, ['loadstart', () => hold(el)]);
               }
+              hold(el);
               greet();
-              if (armed) route(el);
+              if (armed) { try { feedMedia(el); } catch (e) {} }
             }
-            replace(Media.prototype, 'play', 0, function play() { remember(this); return apply(nativePlay, this, arguments); });
-            // 'playing' too: a CORS-checked element is only known to have loaded once it has data.
+            replace(Media.prototype, 'play', 0, function play() { try { remember(this); } catch (e) {} return apply(nativePlay, this, arguments); });
+            // 'playing' too: an element may start on its own (autoplay), or after a stall.
             apply(listen, document, ['play', e => remember(e.target), true]);
             apply(listen, document, ['playing', e => remember(e.target), true]);
 
-            function arm(on, wantsQuiet) {
-              const q = on && wantsQuiet;
+            function arm(on) {
               armed = on;
-              if (q !== quiet) silence(q);
               for (const ref of contexts) {
                 const context = ref.deref(), b = context && buses.get(context);
                 if (!b) continue;
-                if (armed) tapInto(context, b); else untap(b);
+                try { if (armed) tapInto(context, b); else untap(b); } catch (e) {}
               }
               if (!armed) for (const ref of feeding) { const f = ref.deref(); if (f) unfeed(f); }
-              if (armed) for (const ref of seen) { const el = ref.deref(); if (el) route(el); }
+              if (armed) for (const ref of seen) { const el = ref.deref(); if (el) { try { feedMedia(el); } catch (e) {} } }
             }
           }
         })();

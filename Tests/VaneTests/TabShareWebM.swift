@@ -37,4 +37,43 @@ enum TabShareWebM {
           return new Uint8Array(out);
         }
         """
+
+    /// `vaneOgg(opusHead, packets, segments)`: an Ogg Opus file of 20 ms packets, at most
+    /// `segments` lacing values to a page, so a packet over 255 bytes may run on to the next
+    /// page; real CRCs.
+    static let ogg = """
+        function vaneOgg(head, packets, segments) {
+          const table = []; for (let i = 0; i < 256; i++) { let c = i << 24; for (let k = 0; k < 8; k++) c = c & 0x80000000 ? (c << 1) ^ 0x04C11DB7 : c << 1; table.push(c >>> 0); }
+          const out = []; let seq = 0;
+          const le = (v, n) => { const b = []; for (let i = 0; i < n; i++) { b.push(v % 256); v = Math.floor(v / 256); } return b; };
+          const page = (lacing, body, type, granule) => {
+            const g = granule < 0 ? [255, 255, 255, 255, 255, 255, 255, 255] : le(granule, 8);
+            const bytes = [79, 103, 103, 83, 0, type, ...g, 1, 0, 0, 0, ...le(seq++, 4), 0, 0, 0, 0, lacing.length, ...lacing, ...body];
+            let crc = 0; for (const b of bytes) crc = ((crc << 8) ^ table[((crc >>> 24) ^ b) & 255]) >>> 0;
+            bytes.splice(22, 4, ...le(crc, 4));
+            for (const b of bytes) out.push(b);
+          };
+          const lace = n => { const l = []; while (n >= 255) { l.push(255); n -= 255; } l.push(n); return l; };
+          page(lace(head.length), Array.from(head), 2, 0);
+          const tags = [79, 112, 117, 115, 84, 97, 103, 115, 0, 0, 0, 0, 0, 0, 0, 0];
+          page(lace(tags.length), tags, 0, 0);
+          // Every packet's segments in a row, then cut into pages.
+          const parts = [];
+          let granule = head[10] | (head[11] << 8);
+          for (const p of packets) {
+            const data = Array.from(p.data), l = lace(data.length);
+            granule += 960;
+            l.forEach((n, k) => parts.push({ n, bytes: data.slice(k * 255, k * 255 + n), end: k === l.length - 1 ? granule : -1 }));
+          }
+          let continued = false;
+          for (let i = 0; i < parts.length; i += segments) {
+            const group = parts.slice(i, i + segments);
+            let end = -1; for (const g of group) if (g.end >= 0) end = g.end;
+            const last = i + segments >= parts.length;
+            page(group.map(g => g.n), [].concat(...group.map(g => g.bytes)), (continued ? 1 : 0) | (last ? 4 : 0), end);
+            continued = group[group.length - 1].n === 255;
+          }
+          return new Uint8Array(out);
+        }
+        """
 }

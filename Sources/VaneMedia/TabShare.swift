@@ -252,6 +252,9 @@ import vane
         case "stop": end(capture); reply(nil)
         case "keyframe": capture.forceKeyFrame = true; reply(nil)
         case "focus": capture.decideFocus(body["focus"] as? Bool == true); reply(nil)
+        case "constraints":
+            capture.constrain(body["video"] as? [String: Any])
+            reply(["width": capture.size.width, "height": capture.size.height, "fps": capture.fps])
         default: reply(nil)
         }
     }
@@ -569,7 +572,7 @@ import vane
         /// The graph numbers this document said it is using (`graph`): samples for any other
         /// are not forwarded.
         var graphs = Set<Int>()
-        private var waiting: (reply: Reply, on: Bool, quiet: Bool)?
+        private var waiting: (reply: Reply, on: Bool)?
         /// The one timer behind the held `wait`: a new wait replaces it, an answer cancels it.
         private var timeout: Task<Void, Never>?
         /// What this frame sent in the current second, against `admit`'s budget, and its
@@ -594,20 +597,20 @@ import vane
         }
 
         /// Held until the tab's arming differs from what the frame last heard, or a minute.
-        @MainActor func wait(_ reply: @escaping Reply, on: Bool, quiet: Bool, now: (on: Bool, quiet: Bool)) {
-            answer(["on": now.on, "quiet": now.quiet])
-            if now.on != on || now.quiet != quiet { reply(["on": now.on, "quiet": now.quiet]); return }
-            waiting = (reply, on, quiet)
+        @MainActor func wait(_ reply: @escaping Reply, on: Bool, now: Bool) {
+            answer(["on": now])
+            if now != on { reply(["on": now]); return }
+            waiting = (reply, on)
             timeout = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(60))
                 guard !Task.isCancelled, let self else { return }
-                self.answer(["on": on, "quiet": quiet])
+                self.answer(["on": on])
             }
         }
 
-        @MainActor func update(_ now: (on: Bool, quiet: Bool)) {
-            guard let waiting, waiting.on != now.on || waiting.quiet != now.quiet else { return }
-            answer(["on": now.on, "quiet": now.quiet])
+        @MainActor func update(_ now: Bool) {
+            guard let waiting, waiting.on != now else { return }
+            answer(["on": now])
         }
 
         @MainActor func answer(_ value: Any?) {
@@ -689,7 +692,7 @@ import vane
             reply(true)
         case "wait":
             guard let frame = frame(for: message, token: token, tab: tab) else { reply(nil); return }
-            frame.wait(reply, on: body["on"] as? Bool == true, quiet: body["quiet"] as? Bool == true, now: arming(tab))
+            frame.wait(reply, on: body["on"] as? Bool == true, now: arming(tab).on)
         case "graph":
             guard let frame = frame(for: message, token: token, tab: tab), frame.admit(0),
                   let graph = body["ctx"] as? Int, (0..<graphsPerFrame).contains(graph) else { reply(nil); return }
@@ -698,13 +701,19 @@ import vane
         case "pcm":
             // The cheap questions first: a frame Vane knows, of a tab someone is listening to,
             // within its budget, for a graph it said it uses. Only then is the sample looked at.
-            guard let frame = frame(for: message, token: token, tab: tab),
-                  captures.values.contains(where: { $0.session.source === tab && $0.audioLive }),
-                  let raw = body["data"] as? String, frame.admit(raw.utf8.count),
-                  let graph = body["ctx"] as? Int, frame.graphs.contains(graph),
-                  let rate = body["sr"] as? Double, (8000...192_000).contains(rate),
-                  heard(tab),
-                  let data = validBase64(raw, limit: 64 * 1024) else { reply(nil); return }
+            func refuse(_ why: String) {
+                #if DEBUG
+                refusedForTesting[tab.id, default: [:]][why, default: 0] += 1
+                #endif
+                reply(nil)
+            }
+            guard let frame = frame(for: message, token: token, tab: tab) else { refuse("frame"); return }
+            guard captures.values.contains(where: { $0.session.source === tab && $0.audioLive }) else { refuse("unshared"); return }
+            guard let raw = body["data"] as? String, frame.admit(raw.utf8.count) else { refuse("budget"); return }
+            guard let graph = body["ctx"] as? Int, frame.graphs.contains(graph),
+                  let rate = body["sr"] as? Double, (8000...192_000).contains(rate) else { refuse("graph"); return }
+            guard heard(tab) else { refuse("silent"); return }
+            guard let data = validBase64(raw, limit: 64 * 1024) else { refuse("sample"); return }
             #if DEBUG
             pcmForTesting[tab.id, default: 0] += 1
             #endif
@@ -719,18 +728,18 @@ import vane
 
     /// Only what the user could hear is shared: samples are forwarded while WebKit says the
     /// page is playing sound (`_isPlayingAudio`, respondsToSelector-guarded SPI; it ignores
-    /// the user's mute, as Chrome's capture does), or while the share keeps it off the
-    /// speakers (`suppressLocalAudioPlayback`). Residual: a page that is playing something can
-    /// send other samples than it plays — its tap is page script like any other.
+    /// the page's mute — the user's, and `suppressLocalAudioPlayback`'s — as Chrome's capture
+    /// does). Residual: a page that is playing something can send other samples than it
+    /// plays — its tap is page script like any other.
     private static func heard(_ tab: Tab) -> Bool {
-        if arming(tab).quiet { return true }
         guard let web = tab.existingWeb, web.responds(to: NSSelectorFromString("_isPlayingAudio")) else { return true }
         return web.value(forKey: "_isPlayingAudio") as? Bool ?? true
     }
 
     #if DEBUG
-    /// Samples forwarded per tab.
+    /// Samples forwarded per tab, and refused per tab and reason.
     static var pcmForTesting: [UUID: Int] = [:]
+    static var refusedForTesting: [UUID: [String: Int]] = [:]
     #endif
 
     private static func arming(_ tab: Tab) -> (on: Bool, quiet: Bool) {
@@ -738,10 +747,14 @@ import vane
         return (!live.isEmpty, live.contains { $0.quiet })
     }
 
-    /// Tell every audio frame in the tab, through its waiting message, whether anyone is listening.
+    /// Tell every audio frame in the tab, through its waiting message, whether anyone is
+    /// listening. `suppressLocalAudioPlayback`, as Chrome has it, keeps the whole tab off the
+    /// speakers while it is shared: WebKit's page mute, which silences the output only — the
+    /// tap, before it, still hears every graph, and media elements are decoded by Vane.
     static func updateArming(_ tab: Tab) {
         let now = arming(tab)
-        for frame in audioFrames[tab.id] ?? [] { frame.update(now) }
+        TabAudio.setSuppressed(tab, now.quiet)
+        for frame in audioFrames[tab.id] ?? [] { frame.update(now.on) }
     }
 
     // MARK: - The capture
@@ -752,10 +765,22 @@ import vane
         /// The asking page's web view, and the frame in it that asked.
         let web: WKWebView
         let frame: WKFrameInfo
-        let fps: Int
-        /// The track's size, fixed for the share as Chrome keeps it: a page that resizes, or a
-        /// new tab shared instead, is scaled into it.
-        let size: (width: Int, height: Int)
+        /// The frame rate and the most the site takes (its constraints; 1080p unless it asks
+        /// for more, up to 4K), until it applies others.
+        private(set) var fps = 30
+        private var limits = (width: 1920, height: 1080)
+        /// The size frames are encoded at: the shared page's own, within the limits — Chrome's
+        /// display capture follows the tab. The first drawable frame sets it; a page that
+        /// resizes (or a tab shared instead) is followed once its size has held for 300 ms, and
+        /// is scaled into the old size until then.
+        private(set) var size = (width: 1280, height: 720)
+        private var resizing: (size: (width: Int, height: Int), since: ContinuousClock.Instant)?
+        private var drawn = false
+        /// What a snapshot takes, averaged: frames are spaced so snapshots fill at most a
+        /// quarter of the time, and a heavy page is never held up by its share.
+        private var snapCost = 0.0
+        /// The pointer as last seen, and when it last moved (Chrome draws it while it moves).
+        private var pointer: (at: NSPoint, moved: ContinuousClock.Instant)?
         let quiet: Bool
         fileprivate(set) var audioLive = false
         var forceKeyFrame = true
@@ -784,22 +809,40 @@ import vane
 
         init(session: TabShares.Session, web: WKWebView, frame: WKFrameInfo, video: [String: Any]?, quiet: Bool) {
             self.session = session; self.web = web; self.frame = frame; self.quiet = quiet
+            constrain(video)
+        }
+
+        /// The site's video constraints, at the request or from `applyConstraints`.
+        func constrain(_ video: [String: Any]?) {
             func number(_ name: String) -> Double? {
                 if let n = video?[name] as? Double { return n }
                 guard let c = video?[name] as? [String: Any] else { return nil }
-                return [c["max"], c["ideal"]].compactMap { $0 as? Double }.min()
+                return [c["max"], c["exact"], c["ideal"]].compactMap { $0 as? Double }.min()
             }
-            fps = Int(min(60, max(1, number("frameRate") ?? 30)))
-            // 1080p unless the site asks for more, up to 4K.
-            let maxWidth = Int(min(3840, max(16, number("width") ?? 1920)))
-            let maxHeight = Int(min(2160, max(16, number("height") ?? 1080)))
-            var width = 1280.0, height = 720.0
-            if let page = session.source?.existingWeb, page.bounds.width >= 2, page.bounds.height >= 2 {
-                let scale = page.window?.backingScaleFactor ?? 2
-                width = page.bounds.width * scale; height = page.bounds.height * scale
+            let rate = Int(min(60, max(1, number("frameRate") ?? 30)))
+            limits = (Int(min(3840, max(16, number("width") ?? 1920))), Int(min(2160, max(16, number("height") ?? 1080))))
+            let page = session.source?.existingWeb
+            let width = page.map { $0.bounds.width * ($0.window?.backingScaleFactor ?? 2) } ?? 0
+            let height = page.map { $0.bounds.height * ($0.window?.backingScaleFactor ?? 2) } ?? 0
+            let want = fitted(width >= 4 && height >= 4 ? (width, height) : (1280, 720))
+            if want != size { size = want; resizing = nil; encoder?.invalidate(); encoder = nil }
+            if rate != fps {
+                fps = rate
+                if timer != nil { timer?.invalidate(); startTimer() }
             }
-            let fit = min(1, Double(maxWidth) / width, Double(maxHeight) / height)
-            size = (max(16, Int(width * fit) & ~1), max(16, Int(height * fit) & ~1))
+        }
+
+        private func fitted(_ pixels: (Double, Double)) -> (width: Int, height: Int) {
+            let fit = min(1, Double(limits.width) / pixels.0, Double(limits.height) / pixels.1)
+            return (max(16, Int(pixels.0 * fit) & ~1), max(16, Int(pixels.1 * fit) & ~1))
+        }
+
+        private func startTimer() {
+            let timer = Timer(timeInterval: 1 / Double(fps), repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
         }
 
         /// A page that never builds its tracks never gets frames.
@@ -819,8 +862,9 @@ import vane
             audioLive = audio && session.audio
             if let source = session.source { TabShareService.updateArming(source) }
             // App Nap would coalesce the frame timer, and throttle the pages, once Vane is
-            // covered: a share is something the user is doing.
-            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+            // covered: a share is something the user is doing. The display stays awake while it
+            // runs, as Chrome's capture holds a display-sleep blocker (kPreventDisplaySleep).
+            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled],
                                                              reason: "Sharing a tab")
             // Chrome's focus decision is made within a second of the capture starting: what
             // the page's CaptureController said by then, else the shared tab comes forward.
@@ -829,11 +873,7 @@ import vane
                 guard !Task.isCancelled, let self, self.started else { return }
                 self.decideFocus(true)
             }
-            let timer = Timer(timeInterval: 1 / Double(fps), repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.tick() }
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            self.timer = timer
+            startTimer()
             tick()
             return true
         }
@@ -904,6 +944,9 @@ import vane
 
         fileprivate func push(source: Int, rate: Int, base64: String) {
             let chunk: [String: Any] = ["s": source, "r": rate, "d": base64]
+            #if DEBUG
+            pushed += 1
+            #endif
             if let audioPull { self.audioPull = nil; audioPull.reply(["chunks": [chunk]]); return }
             // ponytail: a page that falls behind loses audio rather than queueing it. The
             // mixer would only skip ahead over a backlog anyway.
@@ -923,12 +966,19 @@ import vane
             // Battery Saver: 15 frames a second at most.
             let rate = BatterySaver.shared.isActive ? min(fps, 15) : fps
             let now = ContinuousClock.now
-            if let lastFrame, now - lastFrame < .seconds(0.9 / Double(rate)) { return }
-            guard let page = session.source?.existingWeb, page.window != nil,
+            if let lastFrame, now - lastFrame < .seconds(max(0.9 / Double(rate), snapCost * 4)) { return }
+            guard let page = session.source?.existingWeb, let window = page.window,
                   page.bounds.width >= 2, page.bounds.height >= 2 else { return }
+            let scale = window.backingScaleFactor
+            let want = fitted((page.bounds.width * scale, page.bounds.height * scale))
+            if want == size { resizing = nil }
+            else if !drawn || (resizing.map { $0.size == want && now - $0.since >= .milliseconds(300) } ?? false) {
+                size = want; resizing = nil
+                encoder?.invalidate(); encoder = nil
+            } else if resizing.map({ $0.size != want }) ?? true { resizing = (want, now) }
             lastFrame = now
             snapping = true
-            let scale = page.window?.backingScaleFactor ?? 2
+            drawn = true
             let fit = min(Double(size.width) / (page.bounds.width * scale), Double(size.height) / (page.bounds.height * scale))
             let config = WKSnapshotConfiguration()
             config.snapshotWidth = NSNumber(value: Double(page.bounds.width) * min(1, fit))
@@ -936,10 +986,44 @@ import vane
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.snapping = false
+                    let cost = Double((ContinuousClock.now - now) / .microseconds(1)) / 1e6
+                    self.snapCost = self.snapCost == 0 ? cost : self.snapCost * 0.8 + cost * 0.2
                     guard self.started, let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
-                    self.encode(cg, at: Int64((ContinuousClock.now - self.clock) / .microseconds(1)))
+                    self.encode(cg, cursor: self.cursor(over: page, in: CGSize(width: cg.width, height: cg.height)),
+                                at: Int64((ContinuousClock.now - self.clock) / .microseconds(1)))
                 }
             }
+        }
+
+        #if DEBUG
+        /// Tests: where the pointer is, in screen coordinates, in place of the real one.
+        static var pointerForTesting: NSPoint?
+        #endif
+
+        /// The system cursor where the pointer is over the shared page on screen, in the
+        /// snapshot's pixels (origin top left), while it moves and for two seconds after —
+        /// Chrome's tab capture draws it the same way (MouseCursorOverlayController).
+        private func cursor(over page: WKWebView, in pixels: CGSize) -> Encoder.Cursor? {
+            #if DEBUG
+            // A test's window is never on top of the user's own: whether it is, is not asked.
+            let location = Self.pointerForTesting ?? NSEvent.mouseLocation, onTop = Self.pointerForTesting != nil
+            #else
+            let location = NSEvent.mouseLocation, onTop = false
+            #endif
+            let now = ContinuousClock.now
+            if pointer?.at != location { pointer = (location, now) }
+            guard let pointer, now - pointer.moved < .seconds(2), let window = page.window, window.isVisible,
+                  !page.isOutOfSight, onTop || NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: 0) == window.windowNumber
+            else { return nil }
+            let point = page.convert(window.convertPoint(fromScreen: location), from: nil)
+            guard page.bounds.contains(point), let current = NSCursor.currentSystem,
+                  let image = current.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+            let scale = pixels.width / page.bounds.width
+            let y = page.isFlipped ? point.y : page.bounds.height - point.y
+            let size = current.image.size
+            return Encoder.Cursor(image: image, rect: CGRect(x: (point.x - current.hotSpot.x) * scale, y: (y - current.hotSpot.y) * scale,
+                                                             width: size.width * scale, height: size.height * scale),
+                                  source: pixels)
         }
 
         /// An asking page that has stopped pulling is asked after, not timed out: a page held
@@ -971,10 +1055,12 @@ import vane
         func pretendLastPull(_ ago: Duration) { lastPull = SuspendingClock.now - ago; nextCheck = .now }
         var isStarted: Bool { started }
         var pulling: Bool { videoPull != nil || audioPull != nil }
+        var diagnostics: String { "audio queued \(audio.count), audio pull held \(audioPull != nil), last pull \(SuspendingClock.now - lastPull) ago, pushed \(pushed)" }
+        private(set) var pushed = 0
         private(set) var checks = 0
         #endif
 
-        private func encode(_ image: CGImage, at timestamp: Int64) {
+        private func encode(_ image: CGImage, cursor: Encoder.Cursor?, at timestamp: Int64) {
             if encoder == nil {
                 generation += 1
                 // Frames the old session still owed will never be counted back.
@@ -986,7 +1072,7 @@ import vane
             let key = forceKeyFrame, generation = self.generation
             forceKeyFrame = false
             encoding += 1
-            encoder.encode(image, timestamp: timestamp, keyFrame: key) { [weak self] result in
+            encoder.encode(image, cursor: cursor, timestamp: timestamp, keyFrame: key) { [weak self] result in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         guard let self, self.started, generation == self.generation else { return }
@@ -996,6 +1082,10 @@ import vane
                             self.failures = 0; self.rebuilds = 0
                             self.deliver(chunk)
                         case .skipped: break
+                        case .dropped:
+                            // The encoder's own choice, under load: the chain carries on from the
+                            // last frame it kept, so no failure, and a key frame only if this was one.
+                            if key { self.forceKeyFrame = true }
                         case .failed:
                             // A frame missing from the chain: the next has to be a key frame.
                             self.forceKeyFrame = true
@@ -1015,7 +1105,7 @@ import vane
 
     // MARK: - Encoding
 
-    /// Realtime H.264 on the hardware encoder, at one size for the whole share: no
+    /// Realtime H.264 on the hardware encoder, at one size (a new encoder for a new size): no
     /// reordering, a key frame at least every two seconds, and the `avcC` record with every
     /// key frame, which is what WebCodecs takes as its decoder description. Drawing,
     /// comparing, encoding and base64 all happen on its own queue.
@@ -1024,12 +1114,19 @@ import vane
             case chunk([String: Any])
             /// The same picture as the last frame, sent under a second ago.
             case skipped
+            /// Left out by the encoder itself (realtime, under load): not a failure.
+            case dropped
             case failed
             case broken
         }
+        /// The pointer to draw over a frame: its image, where it goes in the snapshot's pixels
+        /// (origin top left), and the snapshot's size.
+        struct Cursor: @unchecked Sendable {
+            let image: CGImage, rect: CGRect, source: CGSize
+        }
         let width: Int, height: Int
-        private let session: VTCompressionSession?
-        /// Only read and written on `queue`.
+        /// Made on `queue`, off the main thread. Only read and written on `queue`.
+        private var session: VTCompressionSession?
         private var valid = true
         private var previous: CVPixelBuffer?
         private var lastSent: Int64 = .min
@@ -1037,6 +1134,10 @@ import vane
 
         init(width: Int, height: Int, fps: Int) {
             self.width = width; self.height = height
+            queue.async { [self] in make(fps: fps) }
+        }
+
+        private func make(fps: Int) {
             var made: VTCompressionSession?
             VTCompressionSessionCreate(allocator: nil, width: Int32(width), height: Int32(height),
                                        codecType: kCMVideoCodecType_H264, encoderSpecification: nil,
@@ -1065,7 +1166,7 @@ import vane
         }
 
         /// Drawn letterboxed into the share's size, centred on black. `done` is called exactly once.
-        func encode(_ image: CGImage, timestamp: Int64, keyFrame: Bool, done finish: @escaping @Sendable (Result) -> Void) {
+        func encode(_ image: CGImage, cursor: Cursor?, timestamp: Int64, keyFrame: Bool, done finish: @escaping @Sendable (Result) -> Void) {
             let once = Once()
             let done: @Sendable (Result) -> Void = { result in if once.claim() { finish(result) } }
             queue.async { [self] in
@@ -1085,8 +1186,16 @@ import vane
                 let fit = min(Double(width) / Double(image.width), Double(height) / Double(image.height))
                 let drawn = CGSize(width: Double(image.width) * fit, height: Double(image.height) * fit)
                 context?.interpolationQuality = .medium
-                context?.draw(image, in: CGRect(x: (Double(width) - drawn.width) / 2, y: (Double(height) - drawn.height) / 2,
-                                                width: drawn.width, height: drawn.height))
+                let frame = CGRect(x: (Double(width) - drawn.width) / 2, y: (Double(height) - drawn.height) / 2,
+                                   width: drawn.width, height: drawn.height)
+                context?.draw(image, in: frame)
+                if let cursor {
+                    // Scaled as the page is; CoreGraphics counts from the bottom.
+                    let k = frame.width / cursor.source.width
+                    context?.draw(cursor.image, in: CGRect(x: frame.minX + cursor.rect.minX * k,
+                                                           y: frame.maxY - (cursor.rect.minY + cursor.rect.height) * k,
+                                                           width: cursor.rect.width * k, height: cursor.rect.height * k))
+                }
                 // A page that is not changing is not sent again, but for a frame a second.
                 if !keyFrame, let previous, timestamp - lastSent < 1_000_000, Self.same(buffer, previous, rows: height) {
                     CVPixelBufferUnlockBaseAddress(buffer, [])
@@ -1102,7 +1211,12 @@ import vane
                                                 presentationTimeStamp: CMTime(value: timestamp, timescale: 1_000_000),
                                                 duration: .invalid, frameProperties: properties, infoFlagsOut: nil) { status, flags, sample in
                     if status == kVTInvalidSessionErr { done(.broken); return }
-                    guard status == noErr, !flags.contains(.frameDropped), let sample, let block = sample.dataBuffer
+                    if status == noErr, flags.contains(.frameDropped) {
+                        // Never sent: the next frame is compared with the one before it.
+                        self.queue.async { if self.previous === buffer { self.previous = nil } }
+                        done(.dropped); return
+                    }
+                    guard status == noErr, let sample, let block = sample.dataBuffer
                     else { done(.failed); return }
                     let length = CMBlockBufferGetDataLength(block)
                     var bytes = Data(count: length)

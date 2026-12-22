@@ -250,7 +250,7 @@ import WebKit
     }
 
     private static func audible(id: UUID, web: WKWebView?) -> Bool {
-        if mutedIDs.contains(id) { return false }
+        if mutedIDs.contains(id) || suppressedIDs.contains(id) { return false }
         return playingAudio(web) ?? audibleIDs.contains(id)
     }
 
@@ -279,6 +279,7 @@ import WebKit
     /// The tab is gone. Without this the maps grow by one entry per tab ever opened.
     package static func forget(_ id: UUID) {
         mutedIDs.remove(id)
+        suppressedIDs.remove(id)
         audibleIDs.remove(id)
         playingIDs.remove(id)
         sinks[id] = nil
@@ -329,13 +330,26 @@ import WebKit
     /// this exists for the two moments it cannot: the fallback path, and a resumed tab, whose
     /// WKWebView is a different object that has never been told anything.
     static func reapply(_ tab: Tab) {
-        guard isMuted(tab) else { return }      // a freshly loaded page starts unmuted anyway
+        guard isMuted(tab) || suppressedIDs.contains(tab.id) else { return }      // a freshly loaded page starts unmuted anyway
         apply(tab)
+    }
+
+    /// Tabs a share keeps off the speakers (`suppressLocalAudioPlayback`): page mute as well,
+    /// apart from the user's own, which it neither shows nor changes. Page mute only — the JS
+    /// fallback mutes elements, which the share would then hear as silent.
+    private static var suppressedIDs: Set<UUID> = []
+
+    package static func setSuppressed(_ tab: Tab, _ on: Bool) {
+        guard on != suppressedIDs.contains(tab.id) else { return }
+        if on { suppressedIDs.insert(tab.id) } else { suppressedIDs.remove(tab.id) }
+        guard let web = tab.existingWeb else { return }
+        setPageMuted(web, isMuted(tab) || on)
+        tell(tab.id, isAudible(tab), playing: playingAudio(web) ?? audibleIDs.contains(tab.id))
     }
 
     private static func apply(_ tab: Tab) {
         let on = isMuted(tab)
-        if setPageMuted(tab.web, on) { return }
+        if setPageMuted(tab.web, on || suppressedIDs.contains(tab.id)) { return }
         tab.web.evaluateJavaScript(muteCommand(for: tab.id), in: nil, in: world)
     }
 
