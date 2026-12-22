@@ -24,7 +24,7 @@ jobs:
       app_required: ${{ steps.scope.outputs.app_required }}
       tests_reused: ${{ steps.reuse.outputs.tests_reused || 'false' }}
       tree: ${{ steps.tree.outputs.tree }}
-      xcode_cloud: ${{ vars.MAC_CI == 'xcode-cloud' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) }}
+      xcode_cloud: ${{ vars.MAC_CI == 'xcode-cloud' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && startsWith(github.head_ref, 't3/')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -76,7 +76,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.app_required == 'true' && needs.changes.outputs.xcode_cloud != 'true'
     runs-on: macos-26
-    # Build 2-10 minutes, tests 8-10, packaging 3; the test step has its own 24-minute limit.
+    # Build 2-10 minutes, tests 8-10, packaging 3; tests and packaging have their own 40-minute limit.
     timeout-minutes: 60
     env:
       TESTS_REUSED: ${{ needs.changes.outputs.tests_reused }}
@@ -151,8 +151,8 @@ jobs:
           retention-days: 7
 
   xcode-cloud:
-    # While the repository variable MAC_CI is `xcode-cloud`, main and PRs from this repository
-    # build there instead of on hosted macOS runners. See docs/agents/validation.md.
+    # While the repository variable MAC_CI is `xcode-cloud`, main and this repository's
+    # t3/ PRs to main build there instead of on hosted macOS runners. See docs/agents/validation.md.
     name: Wait for Xcode Cloud
     needs: [changes]
     if: needs.changes.outputs.app_required == 'true' && needs.changes.outputs.xcode_cloud == 'true'
@@ -171,8 +171,8 @@ jobs:
           # set a status, so accept only its app's own.
           while :; do
             states=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/statuses?per_page=100" --jq \
-              '[.[] | select(.creator.login == "xcode-cloud[bot]" and (.context | contains("Mac CI")))]
-                | group_by(.context)[] | max_by(.id) | "\(.state) \(.target_url)"') || states=
+              '[.[] | select(.creator.login == "xcode-cloud[bot]" and .context == "Vane | Mac CI")]
+                | max_by(.id) | select(.) | "\(.state) \(.target_url)"') || states=
             if [ -n "$states" ] && ! grep -q '^pending ' <<< "$states"; then
               echo "$states"
               if grep -qv '^success ' <<< "$states"; then

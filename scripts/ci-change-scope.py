@@ -18,8 +18,8 @@ WEBSITE_SUFFIXES = {".html", ".css", ".js", ".cjs", ".svg", ".png", ".jpg", ".jp
 def cheap_checks_only(path):
     parts = PurePosixPath(path).parts
     # The iOS app has its own workflow (ios.yml). Shared sync sources live under
-    # Sources/ and still run the Mac checks.
-    if parts and parts[0] == "iOS" or path == ".github/workflows/ios.yml":
+    # Sources/ and still run the Mac checks, and so does Xcode Cloud's Mac check script.
+    if parts and parts[0] == "iOS" and parts[1:2] != ("ci_scripts",) or path == ".github/workflows/ios.yml":
         return True
     if path in WEBSITE_FILES:
         return True
