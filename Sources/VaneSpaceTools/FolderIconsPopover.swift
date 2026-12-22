@@ -64,10 +64,10 @@ struct FolderIconsPopover: View {
                     in: .rect(cornerRadius: Look.pillRadius))
     }
 
-    /// One character, so a pasted sentence cannot become a folder's glyph.
+    /// One emoji, so neither a letter nor a pasted sentence can become a folder's glyph.
     private func pickEmoji() {
-        guard let first = emoji.first else { return }
-        pick(String(first))
+        guard let first = emoji.first, let icon = Spaces.emojiIcon(String(first)) else { return }
+        pick(icon)
     }
 
     private func pick(_ icon: String) {

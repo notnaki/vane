@@ -504,6 +504,11 @@ package enum Look {
     package static let inkSecondary = ink(0.60)
     package static let inkTertiary = ink(0.45)
     package static let inkQuiet = ink(0.30)
+    /// Marks drawn straight on the sidebar's ground: the drop line and the split grip. Arc's
+    /// white in dark, and the title ink in light, where white on a pale ground is invisible.
+    static let marker = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .white : NSColor(white: 0, alpha: 0.8)
+    })
     /// A disabled glyph (Arc's forward arrow with nowhere to go: 115 on 66).
     package static let inkDisabled = ink(0.26)
 

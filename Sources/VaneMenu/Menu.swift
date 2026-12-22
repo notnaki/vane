@@ -6,7 +6,7 @@ import VaneLinks
 
 /// A live enabled-state for a closure-backed item: asked every time the menu opens, rather
 /// than frozen into `isEnabled` when the bar was built.
-@MainActor private func validated(_ entry: NSMenuItem,
+@discardableResult @MainActor private func validated(_ entry: NSMenuItem,
                                   _ enabled: @escaping @MainActor () -> Bool) -> NSMenuItem {
     (entry.target as? Act)?.enabled = enabled
     return entry
@@ -59,8 +59,7 @@ private extension NSMenuItem {
 /// item is honest about it. See `Peek.reopen`.
 @MainActor private func peekAgain() -> NSMenuItem {
     let entry = item("Reopen Last Peek", "") { _ = Peek.reopen() }
-    entry.isEnabled = Peek.canReopen
-    return entry
+    return validated(entry) { Peek.canReopen }
 }
 
 private func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
@@ -140,7 +139,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     // offering a item that quietly does nothing.
     if !Inspector.available || !Settings.inspectorEnabled {
         for i in [inspector, console] {
-            i.isEnabled = false
+            validated(i) { false }
             i.toolTip = Settings.inspectorEnabled
                 ? "Unavailable on this macOS — use right-click → Inspect Element"
                 : "Turn on “Allow Web Inspector” first"
@@ -314,7 +313,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             }
         }
     }
-    remove.isEnabled = manager.profiles.count > 1
+    validated(remove) { manager.profiles.count > 1 }
 
     var identities = switchers
     if incognito {
@@ -391,21 +390,21 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 @MainActor private func tidyItems() -> [NSMenuItem] {
     // `Windows.main`, not `current`: every item here moves rows around a sidebar, and a
     // Little Arc in front of the browser window has none. See LittleArc.swift.
-    let store = Windows.main
+    // Asked as the menu opens: a tab switch or a pin does not rebuild the menu bar.
     let tidy = item(.tidyTabs) { startTidy() }
     // A second invocation while one is running cancels it — the sidebar's row says so by
     // being a spinner — so the item stays live for as long as there is something to cancel.
-    tidy.isEnabled = store.map {
-        TidyTabs.shouldOffer($0) || TidyProgress.shared.isRunning($0)
-    } ?? false
+    validated(tidy) {
+        Windows.main.map { TidyTabs.shouldOffer($0) || TidyProgress.shared.isRunning($0) } ?? false
+    }
     let undo = item(.undoTidyTabs) {
         guard let s = Windows.main else { return }
         TidyTabs.undo(s)
         rebuild()
     }
-    undo.isEnabled = store.map(TidyTabs.canUndo) ?? false
+    validated(undo) { Windows.main.map(TidyTabs.canUndo) ?? false }
     let clear = item(.clearTabs) { clearTabs() }
-    clear.isEnabled = store.map { s in s.tabs.contains { $0.kind == .today } } ?? false
+    validated(clear) { Windows.main?.tabs.contains { $0.kind == .today } ?? false }
     let favourite = item(.favouriteTab) {
         guard let s = Windows.main, let c = s.current else { return }
         s.toggleFavourite(c)
@@ -415,12 +414,16 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         s.togglePinned(c)
     }
     // The titles say what the item will do to *this* tab, the way Arc's do.
-    if let t = store?.active {
-        favourite.title = t.kind == .favourite ? "Unfavourite Tab" : "Favourite Tab"
-        pin.title = t.kind == .pinned ? "Unpin Tab" : "Pin Tab"
+    validated(favourite) { [weak favourite] in
+        guard let store = Windows.main, let tab = store.active else { return false }
+        favourite?.title = tab.kind == .favourite ? "Unfavourite Tab" : "Favourite Tab"
+        return !store.isPrivate  // no grid in a private window
     }
-    favourite.isEnabled = store?.active != nil && store?.isPrivate == false  // no grid in a private window
-    pin.isEnabled = store?.active != nil
+    validated(pin) { [weak pin] in
+        guard let tab = Windows.main?.active else { return false }
+        pin?.title = tab.kind == .pinned ? "Unpin Tab" : "Pin Tab"
+        return true
+    }
     // Arc walks the sidebar with ⌥⌘↑/↓ and holds ⌃⇥ for the switcher: the MRU row in
     // TabSwitcher.swift, which every further ⌃⇥ steps through until ⌃ comes up.
     let navigation = [
@@ -453,7 +456,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     // over one used to split the popup rather than the window behind it — which is also the
     // window whose state greyed these items out.
     let addSplit = item(.addSplit) { Windows.main?.addSplit() }
-    addSplit.isEnabled = store?.active != nil
+    validated(addSplit) { Windows.main?.active != nil }
     let removeSplit = item(.removeSplit) { Windows.main?.removeSplitPane() }
     let nextPane = item(.nextPane) { Windows.main?.focusNextPane() }
     let separate = item("Separate All Tabs", "", []) {
@@ -461,20 +464,20 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         s.separateSplit(split)
     }
     for entry in [removeSplit, nextPane, separate] {
-        entry.isEnabled = store?.activeSplit != nil
+        validated(entry) { Windows.main?.activeSplit != nil }
     }
     let split = [addSplit, removeSplit, nextPane, separate]
     let organize = item("Organize Tabs…", "", []) {
         guard let s = Windows.main else { return }
         s.organizationSheet = true
     }
-    organize.isEnabled = store.map { !$0.isPrivate && !$0.isLittle } ?? false
+    validated(organize) { Windows.main.map { !$0.isPrivate && !$0.isLittle } ?? false }
     let undoOrganization = item("Undo Tab Organization", "", []) {
         guard let s = Windows.main else { return }
         let model = TabOrganization(store: s)
         if !model.undo() { Toasts.show("Couldn’t undo tab organization", kind: .error, detail: model.message, in: s) }
     }
-    undoOrganization.isEnabled = store.map(TabOrganization.hasUndo) ?? false
+    validated(undoOrganization) { Windows.main.map(TabOrganization.hasUndo) ?? false }
     return [favourite, pin, .separator(), tidy, undo, clear, organize, undoOrganization, .separator()]
         + split + [.separator()] + navigation + [menu("Select Tab", selection), .separator()] + search
 }
@@ -622,7 +625,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     let root = ShortcutMenu()
     let bookmarkProfileID = BookmarkManager.currentActionProfile
     let makeDefaultApp = item(.makeDefaultBrowser) { URLHandling.makeDefaultBrowser() }
-    makeDefaultApp.isEnabled = !URLHandling.isDefaultBrowser
+    validated(makeDefaultApp) { !URLHandling.isDefaultBrowser }
     // macOS fills this in itself once it is `NSApp.servicesMenu`: what the Services submenu
     // offers depends on what is selected and on what the user has enabled in Settings, and
     // an app that never sets it is the one with a Services menu that is always empty.

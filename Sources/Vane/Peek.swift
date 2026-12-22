@@ -501,6 +501,15 @@ import WebKit
         // The browser window's own order, kept: Escape stops a page that is still coming
         // in, and only closes the thing it is in once there is nothing left to stop.
         if event.keyCode == 53, mods.isEmpty {
+            // What floats over the page goes first: the saved logins, then the command bar
+            // and Find, whose own fields take Escape while they hold the keyboard.
+            if PasswordChooser.dismiss(in: session.window) { return true }
+            if session.store.palette != nil { return false }
+            if session.store.findOpen {
+                guard session.store.keyboardOnPage else { return false }
+                session.store.findOpen = false
+                return true
+            }
             if TabActions.stopLoading(in: session.window) { session.store.barReveal += 1 } else { close() }
             return true
         }
@@ -522,7 +531,7 @@ import WebKit
 final class PeekWindow: NSWindow, NSWindowDelegate {
     override var canBecomeKey: Bool { true }
     override func sendEvent(_ event: NSEvent) {
-        MainActor.assumeIsolated { AutoDownloads.note(event) }
+        MainActor.assumeIsolated { AutoDownloads.note(event); PasswordChooser.handlePointer(event) }
         super.sendEvent(event)
     }
     /// ⌘W arrives here through `TabStore.closeOrArchive`, which a Peek's store answers as a
@@ -594,8 +603,13 @@ private struct PeekView: View {
                     .scaleEffect(shown.on ? 1 : shown.origin == nil ? Look.appearScale : Look.peekOriginScale)
                     .opacity(shown.on ? 1 : 0)
                     .position(at)
+                if let mode = store.palette {
+                    PaletteView(mode: mode) { store.palette = nil; store.focusPage() }
+                        .transition(.asymmetric(insertion: .identity, removal: .opacity))
+                }
             }
         }
+        .animation(reduceMotion ? nil : Look.appear, value: store.palette == nil)
         .ignoresSafeArea()
         // …and so does one out of a Peek.
         .externalAppPrompt(store)
@@ -611,6 +625,16 @@ private struct PeekView: View {
             // stays one hover away on the Close button, and in Site Controls once ⌘O'd.
             if let tab = store.active {
                 WebView(web: tab.web).id(tab.id)
+                    .overlay(alignment: .topLeading) { PasswordChooser(tab: tab) }
+                    .overlay(alignment: .topTrailing) {
+                        VStack(alignment: .trailing, spacing: 8) {
+                            if store.findOpen { FindBar(tab: tab).transition(.opacity) }
+                            PasswordOffer(tab: tab)
+                        }
+                        .padding(.horizontal, 14).padding(.top, 10)
+                    }
+                    .modifier(OnePageToasts())
+                    .animation(Motion.reduced ? nil : Look.quick, value: store.findOpen)
             } else {
                 Color.clear
             }

@@ -676,7 +676,8 @@ struct PasswordUndoToast: View {
     static func takesUndo(_ event: NSEvent) -> Bool {
         event.type == .keyDown && event.charactersIgnoringModifiers?.lowercased() == "z"
             && event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
-            && SettingsWindow.holds(event.window) && !(event.window?.firstResponder is NSText)
+            && (SettingsWindow.holds(event.window) || VanePages.showsPasswords(in: event.window))
+            && !(event.window?.firstResponder is NSText)
     }
 
     var body: some View {

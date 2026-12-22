@@ -329,7 +329,7 @@ private struct FindBarBody: View {
                     .frame(width: Look.findCountWidth + 2 * Look.control + 2 * Look.inset, alignment: .trailing)
                     .transition(.opacity)
             } else {
-                Text(Find.label(index: session.index, count: session.count, query: text))
+                Text(miss || session.count > 0 ? Find.label(index: session.index, count: session.count, query: text) : "")
                     .font(Look.caption).monospacedDigit()
                     .foregroundStyle(miss ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                     .frame(width: Look.findCountWidth, alignment: .trailing)
@@ -368,21 +368,25 @@ private struct FindBarBody: View {
         .onExitCommand { close() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Find on page")
-        .accessibilityValue(Find.spoken(index: session.index, count: session.count, query: text))
+        .accessibilityValue(miss || session.count > 0
+                            ? Find.spoken(index: session.index, count: session.count, query: text) : "")
         // Ahead of the page, behind a password prompt.
         .accessibilitySortPriority(1)
     }
 
     /// Red text is not an answer for anyone who cannot see it, but it is the fastest one
     /// for everybody else.
-    private var miss: Bool { !text.isEmpty && session.count == 0 }
-    /// Ask on Page is a Max feature with its own switch; with either off, Find is only Find.
     /// Only on a confirmed miss: WebKit found nothing for this query, or for a start of it (a
-    /// longer query cannot match where its prefix did not, so typing on keeps the pill steady).
-    private var offersAsk: Bool {
-        guard maxOn, askOn, miss, let missed = session.missed, !missed.query.isEmpty,
+    /// longer query cannot match where its prefix did not, so typing on keeps the bar steady).
+    /// A count of 0 alone can also mean "not searched yet".
+    private var miss: Bool {
+        guard session.count == 0, let missed = session.missed, !missed.query.isEmpty,
               missed.document == tab.readingDocumentGeneration else { return false }
-        return text.hasPrefix(missed.query) && !text.trimmingCharacters(in: .whitespaces).isEmpty
+        return text.hasPrefix(missed.query)
+    }
+    /// Ask on Page is a Max feature with its own switch; with either off, Find is only Find.
+    private var offersAsk: Bool {
+        maxOn && askOn && miss && !text.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     /// The query typed so far becomes the question.

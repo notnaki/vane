@@ -37,6 +37,7 @@ package struct BlockerSettingsSection: View {
                 ForEach(UserDefaults.vane.stringArray(forKey: "blockerImportedLists") ?? [], id: \.self) { name in
                     SettingsRow((UserDefaults.vane.dictionary(forKey: "blockerImportedNames") as? [String: String])?[name] ?? "Imported list " + String(name.prefix(8))) {
                         Button("Inspect…") { inspect(name) }
+                        Button("Remove") { Blocker.removeImportedList(name) }
                     }
                 }
                 Footnote("Import from Disk saves a snapshot. Link Local File explicitly allows refresh from the selected file every 30 seconds while Vane runs, and after startup or wake. File access is never included in backups; restored sources keep their accepted rules and can be relinked.")

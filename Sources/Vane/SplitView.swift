@@ -770,8 +770,8 @@ private struct SplitDivider: View {
     var body: some View {
         let lit = hovered || base != nil
         Capsule()
-            .fill(.white.opacity(lit ? 0.9 : 0.35))
-            .shadow(color: .white.opacity(lit ? 0.8 : 0), radius: lit ? 4 : 0)
+            .fill(Look.marker.opacity(lit ? 0.9 : 0.35))
+            .shadow(color: Look.marker.opacity(lit ? 0.8 : 0), radius: lit ? 4 : 0)
             .frame(width: vertical ? (lit ? 48 : 36) : 4, height: vertical ? 4 : (lit ? 48 : 36))
             .animation(reduceMotion || batterySaver.isActive ? nil : Look.quick, value: lit)
             .frame(maxWidth: vertical ? .infinity : Look.splitGap,

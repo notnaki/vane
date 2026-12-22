@@ -24,7 +24,7 @@ struct FeedFolderSheet: View {
             Text(editing == nil ? "New Feed Folder" : "Edit Live Folder").font(Look.heading)
             Text("A folder that keeps itself filled with a site’s newest posts. Paste a feed, "
                  + "or any page that has one: a blog, a YouTube channel, a subreddit.")
-                .font(Look.footnote).foregroundStyle(Look.inkQuiet)
+                .font(Look.footnote).foregroundStyle(Look.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             SettingsCard {

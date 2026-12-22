@@ -91,15 +91,21 @@ struct BackupPreviewView: View {
                     ForEach(candidate.incoming.profiles) { profile in
                         VStack(alignment: .leading, spacing: 5) {
                             Text(profile.name).font(.headline)
-                            Text("\(profile.spaces) Spaces · \(profile.tabs) tabs · \(profile.bookmarks) bookmarks · \(profile.history) history entries · \(profile.easels) Easels · \(profile.readingQueue) saved articles")
+                            Text([counted(profile.spaces, "Space"), counted(profile.tabs, "tab"), counted(profile.bookmarks, "bookmark"),
+                                  counted(profile.history, "history entry", "history entries"), counted(profile.easels, "Easel"),
+                                  counted(profile.readingQueue, "saved article")].joined(separator: " · "))
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     Divider()
-                    Text("Backup: \(candidate.incoming.settings) saved settings across \(candidate.incoming.profiles.count) profiles.")
+                    Text("Backup: \(counted(candidate.incoming.settings, "saved setting")) across \(counted(candidate.incoming.profiles.count, "profile")).")
                     if let current = candidate.current {
-                        Text("Current saved library: \(current.profiles.count) profiles · \(current.spaces) Spaces · \(current.tabs) tabs · \(current.bookmarks) bookmarks · \(current.history) history entries · \(current.easels) Easels · \(current.readingQueue) saved articles · \(current.settings) settings.")
+                        Text("Current saved library: " + [counted(current.profiles.count, "profile"), counted(current.spaces, "Space"),
+                                  counted(current.tabs, "tab"), counted(current.bookmarks, "bookmark"),
+                                  counted(current.history, "history entry", "history entries"), counted(current.easels, "Easel"),
+                                  counted(current.readingQueue, "saved article"), counted(current.settings, "setting")]
+                             .joined(separator: " · ") + ".")
                     }
                     if let message = candidate.currentError {
                         Text("Current data could not be previewed. Its original files will still be preserved before restoring.")

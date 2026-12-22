@@ -735,10 +735,10 @@ extension Look {
     static let libraryRow: CGFloat = 56
     static let libraryThumb: CGFloat = 24
     /// The search field and the Filter chip over the list.
-    static let libraryField: CGFloat = 36
+    package static let libraryField: CGFloat = 36
     static let libraryChip: CGFloat = 32
     /// The reference's rounded SF design also applies to the native search editor.
-    struct LibraryTextStyle {
+    package struct LibraryTextStyle {
         let size: CGFloat
         let weight: NSFont.Weight
         var native: NSFont {
@@ -746,9 +746,9 @@ extension Look {
             guard let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
             return NSFont(descriptor: descriptor, size: size) ?? base
         }
-        var font: Font { Font(native) }
+        package var font: Font { Font(native) }
     }
-    static let libraryControlText = LibraryTextStyle(size: 14, weight: .semibold)
+    package static let libraryControlText = LibraryTextStyle(size: 14, weight: .semibold)
     static let libraryGroupText = LibraryTextStyle(size: 13, weight: .semibold)
     // Measured against Arc: a row's two lines are Regular, the title one step brighter.
     static let libraryTitleText = LibraryTextStyle(size: 14, weight: .regular)
@@ -1209,7 +1209,7 @@ private struct LibraryGroupHeader: View {
 private struct LibraryEmpty: View {
     let text: String
     var body: some View {
-        Text(text).font(Look.small).foregroundStyle(Look.inkQuiet)
+        Text(text).font(Look.small).foregroundStyle(Look.inkSecondary)
             .multilineTextAlignment(.center)
             .padding(.horizontal, Look.cardInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1376,7 +1376,7 @@ private struct ArchivedTabsPane: View {
             }
             .overlay(alignment: .topTrailing) {
                 if searching && !groups.isEmpty {
-                    Text("Updating…").font(Look.caption).foregroundStyle(Look.inkQuiet)
+                    Text("Updating…").font(Look.caption).foregroundStyle(Look.inkSecondary)
                         .padding(Look.inset).background(Look.panelFill, in: .capsule)
                         .allowsHitTesting(false)
                 }
@@ -2165,10 +2165,22 @@ private struct SpaceCard: View {
         return Library.label(for: url)
     }
 
+    private var systemDark: Bool {
+        NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
+            .map { $0 == .darkAqua } ?? (scheme == .dark)
+    }
+    /// The card's text follows its own ground, not the window: a Dark Space's card is dark
+    /// inside a light window. The same rule `ThemeWash.space` picks the ground by.
+    private var cardScheme: ColorScheme {
+        switch space.appearance {
+        case "dark": .dark
+        case "light": .light
+        default: systemDark ? .dark : .light
+        }
+    }
+
     /// Match the effective window palette without letting the current Space bleed through.
     private var ground: some View {
-        let systemDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
-            .map { $0 == .darkAqua } ?? (scheme == .dark)
         var wash = ThemeWash.space(space, fallback: store.profile, profiles: profiles.profiles, systemDark: systemDark,
                                    glass: BrowserThemes.shared.glass)
         wash.opacity = 1
@@ -2214,7 +2226,7 @@ private struct SpaceCard: View {
                             ProgressView().accessibilityLabel("Loading pages")
                                 .frame(height: Look.cardRow)
                         } else {
-                            Text("No pages").font(Look.caption).foregroundStyle(Look.inkQuiet)
+                            Text("No pages").font(Look.caption).foregroundStyle(Look.inkSecondary)
                                 .padding(.horizontal, Look.inset).frame(height: Look.cardRow)
                         }
                     }
@@ -2240,6 +2252,7 @@ private struct SpaceCard: View {
             .clipShape(.rect(cornerRadius: Look.cardRadius))
         }
         .hairline(radius: Look.cardRadius, over ? chromeTheme.selectedEdge : Look.cardStroke)
+        .environment(\.colorScheme, cardScheme)
         .onDrop(of: [SpaceCardDragging.type, .utf8PlainText], isTargeted: $over) { drop($0) }
         // A Space made from the Library's `+` is named on its own card, not on a sidebar
         // button that is not on screen. See `NewSpaceCard`.
@@ -2261,10 +2274,16 @@ private struct SpaceCard: View {
                 .foregroundStyle(Look.inkSecondary)
             Text(space.name).font(Look.small).lineLimit(1)
                 .foregroundStyle(space.id == store.currentSpaceID ? Look.inkPrimary : Look.inkSecondary)
-            Spacer(minLength: Look.captionGap)
-            if let profile = profiles.profiles.first(where: { $0.id == space.profileID }) {
+                // The name is what the card is for; the profile chip truncates first.
+                .layoutPriority(1)
+                .vaneTooltip(space.name)
+            Spacer(minLength: 0)
+            // With one profile the chip says the same thing on every card.
+            if profiles.profiles.count > 1,
+               let profile = profiles.profiles.first(where: { $0.id == space.profileID }) {
                 Text(profile.name).font(Look.caption).lineLimit(1)
-                    .foregroundStyle(Look.inkQuiet)
+                    .foregroundStyle(Look.inkSecondary)
+                    .frame(minWidth: 28)
                     .padding(.horizontal, Look.captionGap * 2)
                     .padding(.vertical, 1)
                     .background(chromeTheme.hovered, in: .rect(cornerRadius: Look.chipRadius))
@@ -2280,6 +2299,8 @@ private struct SpaceCard: View {
                                 canEdit: { session.isCurrent }, saveSpace: { copy in
                         session.perform { (live ?? store).update(space: copy) }
                     })
+                    // The popover is the window's surface, not the card's.
+                    .environment(\.colorScheme, scheme)
                 }
         }
         .padding(.horizontal, Look.inset)

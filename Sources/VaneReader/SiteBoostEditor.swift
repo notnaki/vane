@@ -142,6 +142,8 @@ extension SiteBoostEditor {
         change { $0.textCase = cases[((cases.firstIndex(of: $0.textCase) ?? 0) + 1) % cases.count] }
     }
     func reset() {
+        guard value == SiteBoost() || confirm("Reset this Boost?", "Reset",
+            "Its colors, fonts, hidden elements, CSS and JavaScript are removed. This cannot be undone.") else { return }
         setZap(false); undo = []
         change { $0 = SiteBoost() }
         status = "Boost reset. Reload to remove any script effects."
@@ -247,7 +249,7 @@ private struct BoostEditorView: View {
             Spacer()
             Button { session.reset() } label: {
                 Image(systemName: "arrow.counterclockwise").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-            }.buttonStyle(.plain).accessibilityLabel("Reset Boost")
+            }.buttonStyle(.plain).help("Reset Boost").accessibilityLabel("Reset Boost")
         }
         .padding(.horizontal, 12).frame(height: 38)
         .contentShape(.rect)

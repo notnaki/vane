@@ -340,7 +340,9 @@ private struct CaptureEditorView: View {
                     Button("Reset") { document.reset() }.disabled(!document.hasEdits)
                     Spacer(minLength: 0)
                     Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                    Button("Apply", action: apply).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    Button("Apply", action: apply)
+                        // Return in the label field must not apply and close before the label is placed.
+                        .keyboardShortcut(tool == .text ? nil : .defaultAction).buttonStyle(.borderedProminent)
                 }
             }.padding(16)
         }.font(Look.text).vaneMotionPolicy()

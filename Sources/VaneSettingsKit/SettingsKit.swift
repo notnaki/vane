@@ -105,7 +105,7 @@ package struct Footnote: View {
     package init(_ text: String) { self.text = text }
     package var body: some View {
         // Arc's footnotes are a size down and a quiet grey (115 on 30).
-        Text(text).font(Look.footnote).foregroundStyle(Look.inkQuiet)
+        Text(text).font(Look.footnote).foregroundStyle(Look.inkSecondary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Look.cardInset)
@@ -127,7 +127,7 @@ package struct SettingsSection<Content: View>: View {
     package var body: some View {
         VStack(alignment: .leading, spacing: Look.inset - 2) {
             // Caption-sized, the way Arc heads "Your Data and Settings" (11pt, 109 on 27).
-            Text(title).font(Look.caption).foregroundStyle(Look.inkQuiet)
+            Text(title).font(Look.caption).foregroundStyle(Look.inkSecondary)
                 .padding(.horizontal, Look.cardInset)
             content
         }
