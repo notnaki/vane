@@ -101,7 +101,7 @@ extension UserDefaults {
             exit(failures.isEmpty ? 0 : 1)
         }
         if packaged { _ = NSApplication.shared }
-        expect(AppIcon.variants.count == (packaged ? 9 : 1), "all expected images load")
+        expect(AppIcon.variants.count == (packaged ? 13 : 1), "all expected images load")
         if packaged {
             let dark = AppIcon.variants.first { $0.name == "Dark" }!.image
             let normal = AppIcon.variants.first { $0.name == "Normal" }!.image
