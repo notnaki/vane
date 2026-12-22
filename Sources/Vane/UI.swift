@@ -801,7 +801,7 @@ private struct SidebarSurfaceLayout: ViewModifier {
                 ZStack {
                     // Reduce Transparency is the blur view's own job, as it always was.
                     if floating && !store.isPrivate && BrowserThemes.shared.glass {
-                        WindowGlass()
+                        SpaceGlass(gesture: store.spaceGesture)
                     }
                     NativeThemeWashCopy(gesture: store.spaceGesture)
                 }
@@ -923,13 +923,14 @@ private struct SpaceGroundContent: View {
 
     var body: some View {
         let here = gesture.outgoing?.space ?? (store.isLittle ? store.chromeSpace : store.swipeSpace)
-        let systemDark = here?.appearance == nil ? scheme == .dark
+        // Mid-landing the window already has the arriving Space's appearance, not the system's.
+        let systemDark = here?.appearance == nil && !gesture.swiping ? scheme == .dark
             : NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let mine = surface(of: here, systemDark: systemDark)
         let pull = pulled(from: mine, systemDark: systemDark)
         let wash = mine.mixed(towards: pull.surface, fraction: pull.fraction)
         ZStack {
-            if glass { WindowGlass() }
+            if glass { SpaceGlass(gesture: gesture) }
             if store.isPrivate { Color(hex: Profile.incognito.colorHex) }
             NativeThemeWash(wash: wash, reduced: reduceMotion, gesture: gesture,
                             origin: mine, destination: pull.surface, fallback: store.profile,

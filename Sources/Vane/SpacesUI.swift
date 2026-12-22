@@ -84,10 +84,12 @@ import UniformTypeIdentifiers
     // The floating sidebar shares the window's wash without taking ownership of
     // its native gesture callbacks. Both registrations may arrive in either order.
     let groundCopies = NSHashTable<ThemeWashSurface>.weakObjects()
+    let groundGlasses = NSHashTable<SpaceGlassSurface>.weakObjects()
     weak var groundSurface: ThemeWashSurface? {
         didSet {
             guard groundSurface !== oldValue else { return }
             for copy in groundCopies.allObjects { groundSurface?.addCopy(copy) }
+            for glass in groundGlasses.allObjects { groundSurface?.addGlass(glass) }
         }
     }
     var captureGround: (() -> ThemeWashPresentation?)?
@@ -1884,6 +1886,7 @@ private struct SpaceSwipe: ViewModifier {
         // replacement immediate rather than starting another animation underneath it.
         Motion.spaceHandoff { store.switchTo(space: target) }
         guard store.currentSpaceID == target.id else {
+            store.applySpaceAppearance()
             transition = UUID()
             pendingSelection = nil
             landing = false
@@ -2320,6 +2323,18 @@ private struct SpaceSwipe: ViewModifier {
         } else {
             nativeSlide = nil
         }
+        // Arc cuts the lights, address and tiles to a light or dark Space's ink as the fingers
+        // leave, with the strip still mid-travel. Waiting for the page's layout, the cut came
+        // as the rows settled and read as a flash. The ground under them blends throughout.
+        func switchInk(to space: Space) {
+            guard let window = store.window else { return }
+            let wasDark = window.effectiveAppearance.isDark
+            store.applySpaceAppearance(of: space)
+            guard window.effectiveAppearance.isDark != wasDark else { return }
+            host?.layoutDisplayedProfile()
+            window.displayIfNeeded()
+            CATransaction.flush()
+        }
         if let slide = nativeSlide {
             // Scroll events retain their input clock through synchronous native work.
             // Click callers use invocation time and still expire stale finger input.
@@ -2341,6 +2356,7 @@ private struct SpaceSwipe: ViewModifier {
                     // The input's batched visibility publication has now completed.
                     // Send its captured curve to the compositor before live layout.
                     CATransaction.flush()
+                    switchInk(to: destination)
                     let window = store.window
                     _ = self.activate(destination, in: store)
                     guard let window, host.window === window, host.spaceSlide === slide,
@@ -2368,6 +2384,7 @@ private struct SpaceSwipe: ViewModifier {
                 host.layoutDisplayedProfile()
                 slide.start(duration: duration, completion: finish)
                 CATransaction.flush()
+                switchInk(to: destination)
                 _ = self.activate(destination, in: store)
                 guard self.transition == token, host.spaceSlide === slide, slide.isActive,
                       host.window === window, store.currentSpaceID == destination.id else {
