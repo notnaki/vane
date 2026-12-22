@@ -147,6 +147,16 @@ package enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
             return
         }
         guard let store else { return }
+        // A Little Vane or a Peek has no Library to slide in: it opens in a browser window of
+        // the same profile and privacy, made if need be.
+        if store.isLittle {
+            if Peek.owns(store) { Peek.close() }
+            let host = Windows.current(in: store.profileID, isPrivate: store.isPrivate)
+                ?? Windows.open(isPrivate: store.isPrivate, profile: store.profile)
+            host.window?.makeKeyAndOrderFront(nil)
+            open(requested, in: host)
+            return
+        }
         // Like the command bar's: the slide moves every focusable view, and SwiftUI would
         // rebuild the whole window's key-view loop for it (10–15 ms with a full sidebar).
         (store.window as? VaneWindow)?.deferKeyViewLoop(through: Look.appearDuration + 0.15)

@@ -374,9 +374,7 @@ private struct FindBarBody: View {
         .accessibilitySortPriority(1)
     }
 
-    /// Red text is not an answer for anyone who cannot see it, but it is the fastest one
-    /// for everybody else.
-    /// Only on a confirmed miss: WebKit found nothing for this query, or for a start of it (a
+    /// Whether the bar says so in red. Only on a confirmed miss: WebKit found nothing for this query, or for a start of it (a
     /// longer query cannot match where its prefix did not, so typing on keeps the bar steady).
     /// A count of 0 alone can also mean "not searched yet".
     private var miss: Bool {

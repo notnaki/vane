@@ -55,8 +55,7 @@ private extension NSMenuItem {
 }
 
 /// Archive ▸ Reopen Last Peek. Greyed out unless there is one to bring back, which is only
-/// true for the moment after a Peek is closed — the menu is rebuilt often enough that the
-/// item is honest about it. See `Peek.reopen`.
+/// true for the moment after a Peek is closed. See `Peek.reopen`.
 @MainActor private func peekAgain() -> NSMenuItem {
     let entry = item("Reopen Last Peek", "") { _ = Peek.reopen() }
     return validated(entry) { Peek.canReopen }
@@ -137,12 +136,13 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     }
     // The SPI is the only way in from a menu item; without it, say so rather than
     // offering a item that quietly does nothing.
-    if !Inspector.available || !Settings.inspectorEnabled {
-        for i in [inspector, console] {
-            validated(i) { false }
-            i.toolTip = Settings.inspectorEnabled
-                ? "Unavailable on this macOS — use right-click → Inspect Element"
-                : "Turn on “Allow Web Inspector” first"
+    for i in [inspector, console] {
+        validated(i) { [weak i] in
+            // Developer Mode makes its own page inspectable whatever the setting says.
+            let allowed = Settings.inspectorEnabled || Windows.current?.active?.developer == true
+            i?.toolTip = !allowed ? "Turn on “Allow Web Inspector” first"
+                : Inspector.available ? nil : "Unavailable on this macOS — use right-click → Inspect Element"
+            return allowed && Inspector.available
         }
     }
 

@@ -505,9 +505,19 @@ import WebKit
             // and Find, whose own fields take Escape while they hold the keyboard.
             if PasswordChooser.dismiss(in: session.window) { return true }
             if session.store.palette != nil { return false }
+            let onPage = session.store.keyboardOnPage
+            let offer = session.store.active?.pendingSave != nil
             if session.store.findOpen {
-                guard session.store.keyboardOnPage else { return false }
+                // The save offer's fields do not answer Escape, so only Find's own may have it.
+                guard onPage || offer else { return false }
                 session.store.findOpen = false
+                session.store.focusPage()
+                return true
+            }
+            // Escape out of the save offer's fields drops the offer, not the page under it.
+            if offer, !onPage {
+                session.store.active?.pendingSave = nil
+                session.store.focusPage()
                 return true
             }
             if TabActions.stopLoading(in: session.window) { session.store.barReveal += 1 } else { close() }
