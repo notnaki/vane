@@ -174,7 +174,8 @@ import XCTest
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let permissions = ["tabs", "webNavigation", "storage", "bookmarks", "history", "topSites", "sessions", "browsingData", "search", "pageCapture",
                            "management", "userScripts", "contentSettings", "privacy", "proxy", "fontSettings", "system.cpu",
-                           "system.memory", "system.storage", "system.display", "power", "idle", "tts", "ttsEngine"]
+                           "system.memory", "system.storage", "system.display", "power", "idle", "tts", "ttsEngine",
+                           "declarativeNetRequestWithHostAccess"]
         let manifest: [String: Any] = [
             "manifest_version": 3, "name": "Added APIs Fixture", "version": "1.0",
             "permissions": permissions, "host_permissions": ["http://127.0.0.1/*"],
@@ -288,6 +289,56 @@ import XCTest
         let provisional = try await adapter.detectWebpageLocale(for: context)
         XCTAssertNil(provisional)
         tab.web.stopLoading()
+    }
+
+    /// Claude in Chrome's `navigate`: it opens a blank tab, installs session rules with
+    /// alternations WebKit refuses, and loads the address only once every rule reads back.
+    func testSessionRulesWithAlternationsInstallBlockAndLetABlankTabNavigate() async throws {
+        let (store, _, page) = try await openFixture()
+        defer { page.stopLoading() }
+        for path in ["/checkcaptcha", "/getcaptcha/a", "/plain"] { server.pages[path] = "ok" }
+        let installed = try await page.callAsyncJavaScript(#"""
+            const blank = await chrome.tabs.create({url: 'chrome://newtab/', active: false});
+            const types = Object.values(chrome.declarativeNetRequest.ResourceType).filter(type => type !== 'main_frame');
+            const rule = (id, type, regexFilter) => ({id, priority: type === 'allow' ? 2 : 1, action: {type},
+              condition: {resourceTypes: types, regexFilter, isUrlFilterCaseSensitive: false}});
+            const addRules = [rule(1000, 'block', '%(3[0-9]|[46][1-9a-f]|[57][0-9a]|5f|2d)'),
+                              rule(1001, 'allow', String.raw`^https?://[^/?#]+/(getcaptcha/|checksiteconfig\?)`),
+                              rule(1002, 'block', '/(get|check)captcha|%(3[0-9]|[46][1-9a-f]|[57][0-9a]|5f|2d)')];
+            // Twice: the second update replaces every rule the first one left.
+            for (let i = 0; i < 2; i++)
+              await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds: [1000, 1001, 1002], addRules});
+            const read = await chrome.declarativeNetRequest.getSessionRules({ruleIds: [1000, 1001, 1002]});
+            const all = await chrome.declarativeNetRequest.getSessionRules();
+            const same = addRules.every(rule => {
+              const condition = read.find(({id}) => id === rule.id)?.condition;
+              return condition?.regexFilter === rule.condition.regexFilter && String(condition.resourceTypes) === String(types);
+            });
+            await chrome.tabs.update(blank.id, {url});
+            return [read.length, all.length, same].join();
+            """#, arguments: ["url": try server.url("/page").absoluteString], in: nil, contentWorld: .page) as? String
+        XCTAssertEqual(installed, "3,3,true")
+
+        let tab = try XCTUnwrap(store.tabs.last)
+        try await wait("blank tab navigates") { tab.existingWeb?.title == "Probe page" && !tab.web.isLoading }
+        let fetches = """
+            const paths = ['/plain', '/checkcaptcha', '/getcaptcha/a', '/plain?%5F', '/plain?%7E'];
+            const load = path => fetch(path, {cache: 'no-store'}).then(() => 'loaded', () => 'blocked');
+            return (await Promise.all(paths.map(load))).join();
+            """
+        func settles(on expected: String) async throws {
+            try await wait(expected) {
+                try await tab.web.callAsyncJavaScript(fetches, arguments: [:], in: nil, contentWorld: .page) as? String == expected
+            }
+        }
+        try await settles(on: "loaded,blocked,loaded,blocked,loaded")
+
+        let left = try await page.callAsyncJavaScript("""
+            await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds: [1000, 1001, 1002]});
+            return (await chrome.declarativeNetRequest.getSessionRules()).length;
+            """, arguments: [:], in: nil, contentWorld: .page) as? Int
+        XCTAssertEqual(left, 0)
+        try await settles(on: "loaded,loaded,loaded,loaded,loaded")   // no split part outlives its rule
     }
 
     func testEveryAddedAPIAnswersInTheExtensionsPageAndWorker() async throws {

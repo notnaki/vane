@@ -1008,8 +1008,66 @@ import vane
                   });
                   return result === regex ? rule : {...rule, condition: {...rule.condition, regexFilter: result}};
                 };
-                // WebKit removes these types from mixed rules itself, but rejects an entire
-                // update if any rule targets only types its content blocker cannot match.
+                // WebKit refuses alternation, and one refused rule rejects the whole update. A rule
+                // with `a|b` is stored as one rule per alternative: the first keeps the rule's ID,
+                // the others are tagged and take IDs from 2^30 up
+                // (WebKit stores 32-bit IDs, so there is no range Chrome extensions cannot use).
+                // ponytail: at most 8 parts, no quantified group and no rule ID from 2^27 up; past
+                // that WebKit still refuses it. An extension's own ID could meet a part's only above 2^30.
+                const maxParts = 8;
+                const splittable = id => Number.isSafeInteger(id) && id > 0 && id < 2 ** 27;
+                const partID = (id, part) => 2 ** 30 + id * (maxParts - 1) + part - 1;
+                const alternatives = regex => {
+                  const token = /\\.|\[(?:\\.|[^\]\\])*\]|\(\?:|\(\?|[^]/y;
+                  const read = () => token.exec(regex)?.[0];
+                  let next = read();
+                  const sequence = () => {
+                    const done = [];
+                    let open = [''];
+                    for (; next !== undefined && next !== ')'; next = read()) {
+                      if (next === '|') { done.push(...open); open = ['']; continue; }
+                      if (next === '(?') return [];
+                      let choices = [next];
+                      if (next === '(' || next === '(?:') {
+                        const group = next;
+                        next = read();
+                        choices = sequence().map(choice => group + choice + ')');
+                        if (choices.length > 1 && /[*+?{]/.test(regex[token.lastIndex] ?? '')) return [];
+                      }
+                      open = open.flatMap(start => choices.map(choice => start + choice));
+                      if (!open.length || done.length + open.length > maxParts) return [];
+                    }
+                    return [...done, ...open];
+                  };
+                  return sequence();
+                };
+                const splitRule = rule => {
+                  const regex = rule?.condition?.regexFilter;
+                  if (typeof regex !== 'string' || !regex.includes('|') || !splittable(rule.id)) return [rule];
+                  // Chrome's RE2 reads `[]a]` and `[[:alpha:]]` as one class; JavaScript does not.
+                  if (/\[\^?\]|\[:\^?[a-z]+:\]/.test(regex)) return [rule];
+                  // Parts that both match would append twice, and dropping a branch renumbers captures.
+                  const {requestHeaders, responseHeaders, redirect} = rule.action ?? {};
+                  if (redirect?.regexSubstitution !== undefined ||
+                      [requestHeaders, responseHeaders].some(list => Array.isArray(list) && list.some(header => header?.operation === 'append')))
+                    return [rule];
+                  try { new RegExp(regex); } catch { return [rule]; }
+                  const parts = alternatives(regex);
+                  if (parts.length < 2) return [rule];
+                  return parts.map((regexFilter, part) => ({...rule, id: part ? partID(rule.id, part) : rule.id,
+                    condition: {...rule.condition, regexFilter}, ...(part ? {vaneRulePart: true} : {})}));
+                };
+                // The rules WebKit gets for one of the extension's. Any change keeps the original to read back.
+                const webKitRules = original => splitRule(matchableTypes(webKitRule(original))).map(rule =>
+                  rule?.vaneRulePart || rule?.condition === original?.condition ? rule : {...rule, vaneCondition: original.condition});
+                const joinRules = list => list.filter(rule => !rule.vaneRulePart).map(rule => {
+                  const {vaneCondition: condition, ...stored} = rule;
+                  return condition === undefined ? rule : {...stored, condition};
+                });
+                const withParts = ids => [...ids, ...ids.filter(splittable)
+                  .flatMap(id => Array.from({length: maxParts - 1}, (_, part) => partID(id, part + 1)))];
+                // WebKit rejects an entire update if any rule targets only types its content
+                // blocker cannot match, and never applies a rule listing several beside others.
                 const unmatchedResourceTypes = new Set(['object', 'csp_report', 'webtransport', 'webbundle']);
                 const actionTypes = new Set(['allow', 'block', 'modifyHeaders', 'redirect', 'upgradeScheme']);
                 const canMatch = rule => {
@@ -1020,6 +1078,13 @@ import vane
                     condition?.excludedResourceTypes !== undefined ||
                     !Array.isArray(types) || !types.length || !types.every(type => unmatchedResourceTypes.has(type));
                 };
+                const matchableTypes = rule => {
+                  const condition = rule?.condition, types = condition?.resourceTypes;
+                  if (condition?.excludedResourceTypes !== undefined || !Array.isArray(types)) return rule;
+                  const resourceTypes = types.filter(type => !unmatchedResourceTypes.has(type));
+                  return !resourceTypes.length || resourceTypes.length === types.length ? rule
+                    : {...rule, condition: {...condition, resourceTypes}};
+                };
                 // WebKit can return every rule when none of the requested IDs
                 // exist. Never report unrelated rules as matches in either store.
                 for (const key of ['getDynamicRules', 'getSessionRules']) {
@@ -1027,10 +1092,13 @@ import vane
                   const get = rules[key].bind(rules);
                   Object.defineProperty(rules, key, {configurable: true, value: (...args) => {
                     const [filter, callback] = args;
-                    if (args.length > 2 || !Array.isArray(filter?.ruleIds) || !filter.ruleIds.length ||
-                        (callback !== undefined && typeof callback !== 'function')) return get(...args);
+                    // `getSessionRules(callback)`: the filter is optional.
+                    if (args.length === 1 && typeof filter === 'function') return answer(get().then(joinRules), filter);
+                    if (args.length > 2 || (callback !== undefined && typeof callback !== 'function')) return get(...args);
+                    if (!Array.isArray(filter?.ruleIds) || !filter.ruleIds.length)
+                      return answer((filter === undefined ? get() : get(filter)).then(joinRules), callback);
                     const ids = new Set(filter.ruleIds);
-                    return answer(get(filter).then(list => list.filter(rule => ids.has(rule.id))), callback);
+                    return answer(get(filter).then(list => joinRules(list.filter(rule => ids.has(rule.id)))), callback);
                   }});
                 }
                 for (const key of ['updateDynamicRules', 'updateSessionRules']) {
@@ -1038,8 +1106,9 @@ import vane
                   const update = rules[key].bind(rules);
                   Object.defineProperty(rules, key, {configurable: true, value: (...args) => {
                     if (Array.isArray(args[0]?.addRules)) {
-                      args[0] = {...args[0], addRules: args[0].addRules.filter(canMatch).map(webKitRule)};
+                      args[0] = {...args[0], addRules: args[0].addRules.filter(canMatch).flatMap(webKitRules)};
                     }
+                    if (Array.isArray(args[0]?.removeRuleIds)) args[0] = {...args[0], removeRuleIds: withParts(args[0].removeRuleIds)};
                     return trackUpdate(update(...args));
                   }});
                 }
