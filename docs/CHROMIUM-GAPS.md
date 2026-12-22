@@ -48,6 +48,7 @@ real boards, keyboards or Bluetooth gear. If your device doesn't work,
 | Folder uploads on macOS 27.0 | A WebKit bug can stop the page before a folder upload reaches the site, so Vane turns folder uploads off on macOS 27.0 and says so. Single files upload normally. |
 | Notifications when the site is closed (Web Push) | Push and service-worker notifications need Apple's push delivery, which Vane doesn't have. Notifications come only from pages that are open. |
 | Custom header names in `declarativeNetRequest` `modifyHeaders` | The WebKit in macOS accepts only a fixed list of standard header names, so a rule that sets a header like `x-my-header` is refused. WebKit fixed this in October 2026 ([webkit.org/b/290922](https://webkit.org/b/290922)); Vane gets the fix with a later macOS update. |
+| Some alternation in `declarativeNetRequest` `regexFilter` | WebKit refuses `a\|b`. Vane stores such a rule as one WebKit rule per alternative, up to 8, and shows the extension its original. A pattern with more, a repeated group (`(a\|b)+`), or a rule that appends headers or uses `regexSubstitution` is still refused. |
 | `declarativeNetRequest.testMatchOutcome` | WebKit doesn't have it. |
 | `declarativeNetRequest.onRuleMatchedDebug` | It's switched off when WebKit is built (`ENABLE_DNR_ON_RULE_MATCHED_DEBUG` is 0), so the WebKit in macOS doesn't have it. |
 | Rule IDs from `declarativeNetRequest.getMatchedRules` | WebKit records only the address, time and tab of each match, not which rule or ruleset matched. |
