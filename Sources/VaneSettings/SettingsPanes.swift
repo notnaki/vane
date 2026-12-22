@@ -376,7 +376,7 @@ struct ProfilesPane: View {
                 }
                 .accessibilityLabel("Rename Profile")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PageHoverStyle())
             .foregroundStyle(.secondary)
             .frame(height: Look.settingsRow)
             .padding(.horizontal, Look.inset)
@@ -469,7 +469,7 @@ struct ProfilesPane: View {
                                 }
                                 .contentShape(.circle)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PageHoverStyle(outset: 0))
                         .accessibilityLabel(Self.colourNames[hex] ?? "Colour \(hex)")
                         .accessibilityAddTraits(hex == profile.colorHex ? [.isSelected] : [])
                     }
@@ -490,7 +490,7 @@ struct ProfilesPane: View {
                             reload(); rebuild()
                         }
                     } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
+                        .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                         .accessibilityLabel("Delete the space \(space.name)")
                 }
             }
@@ -639,7 +639,7 @@ struct DataRow: View {
             .frame(height: Look.linkRow)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PageHoverStyle(outset: 0))
         // The label is an HStack, so VoiceOver would otherwise reach an unnamed button.
         .accessibilityLabel(title)
     }
@@ -762,7 +762,7 @@ struct SearchPane: View {
                             engines = Search.all
                             engineID = Search.current.id
                         } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                             .accessibilityLabel("Remove the engine \(engine.name)")
                     }
                 }
@@ -800,7 +800,7 @@ struct SearchPane: View {
                             Bangs.remove(bang.keyword)
                             bangs = Bangs.custom
                         } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                             .accessibilityLabel("Remove the bang !\(bang.keyword)")
                     }
                 }
@@ -1035,7 +1035,7 @@ struct KeepLoadedRow: View {
                 set: { change(KeepLoadedRule(host: rule.host, subdomains: $0)) }
             )).toggleStyle(.checkbox)
             Button { change(nil) } label: { Image(systemName: "minus.circle") }
-                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                 .accessibilityLabel("Stop keeping \(rule.host) loaded")
         }
         .padding(.horizontal, Look.cardInset)
@@ -1050,6 +1050,11 @@ struct AdvancedPane: View {
     @AppStorage("inspector") private var inspector = true
     @State private var predictive = Prefs.predictiveLoading
     @AppStorage(ControlHooks.allowKey, store: .vane) private var agentControl = false
+    /// Whether the switch is on as Vane reads it (the preference and its keychain marker),
+    /// read on appear and whenever the preference changes rather than on every render.
+    @State private var agentControlOn = false
+    /// The last turn-on didn't hold: this build has no keychain of its own.
+    @State private var agentControlRefused = false
 
     var body: some View {
         Pane(spacing: Look.inset / 2) {
@@ -1121,8 +1126,20 @@ struct AdvancedPane: View {
                         }
                     }
                     SettingsRow("Allow agents to control Vane", icon: "terminal", tint: .blue) {
-                        Toggle("Allow agents to control Vane", isOn: $agentControl).labelsHidden()
-                            .onChange(of: agentControl) { ControlHooks.setAgentControl(agentControl) }
+                        // Shows the switch as Vane reads it; set only by this toggle, never by the
+                        // stored value changing underneath it.
+                        Toggle("Allow agents to control Vane", isOn: Binding(
+                            get: { agentControl && agentControlOn },
+                            set: {
+                                ControlHooks.setAgentControl($0)
+                                agentControlOn = ControlHooks.agentControlOn
+                                agentControlRefused = $0 && !agentControlOn
+                            })).labelsHidden()
+                            .onAppear { agentControlOn = ControlHooks.agentControlOn }
+                            .onChange(of: agentControl) { agentControlOn = ControlHooks.agentControlOn }
+                    }
+                    if agentControlRefused {
+                        Footnote("This build can't keep agent control on: it is unsigned, so it has no keychain of its own to keep the switch in.")
                     }
                     Footnote("Lets the vane command-line tool (Vane.app/Contents/Helpers/vane) open tabs, read pages, click and type in them for "
                              + "agents running as you on this Mac. Its eval command can read anything a page can, including what you type "
@@ -1213,7 +1230,7 @@ struct PrivacyPane: View {
                                 SitePermissions.reset(scope: grant.scope)
                                 reload()
                             } label: { Image(systemName: "minus.circle") }
-                                .buttonStyle(.plain).foregroundStyle(.secondary)
+                                .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                                 .accessibilityLabel("Forget \(grant.what.lowercased()) for \(grant.scope.origin)")
                         }
                     }
@@ -1225,7 +1242,7 @@ struct PrivacyPane: View {
                                 entry.forget()
                                 reload()
                             } label: { Image(systemName: "minus.circle") }
-                                .buttonStyle(.plain).foregroundStyle(.secondary)
+                                .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                                 .accessibilityLabel("Forget \(entry.name) for \(entry.origin)")
                         }
                     }
@@ -1237,7 +1254,7 @@ struct PrivacyPane: View {
                                 HTTPSOnly.forget(host: host, profileID: profile.id)
                                 reload()
                             } label: { Image(systemName: "minus.circle") }
-                                .buttonStyle(.plain).foregroundStyle(.secondary)
+                                .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                                 .accessibilityLabel("Stop allowing \(host) without encryption")
                         }
                     }

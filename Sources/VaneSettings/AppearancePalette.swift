@@ -47,7 +47,7 @@ struct AppearancePalette: View {
                     .overlay(selectionRing(selected))
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PageHoverStyle(outset: 0))
                 .help(swatch.name)
                 .accessibilityLabel(swatch.name)
                 .accessibilityAddTraits(selected ? .isSelected : [])
@@ -65,7 +65,7 @@ struct AppearancePalette: View {
                 .overlay(selectionRing(custom))
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PageHoverStyle(outset: 0))
             .accessibilityLabel(customLabel)
             .accessibilityAddTraits(custom ? .isSelected : [])
             .help(customLabel)
@@ -117,7 +117,7 @@ private struct AppearanceColorPopover: View {
                             .overlay(Circle().strokeBorder(.primary, lineWidth: hex == shade ? 1.5 : 0))
                             .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PageHoverStyle(outset: 0))
                     .accessibilityLabel(shade)
                     .accessibilityAddTraits(hex == shade ? .isSelected : [])
                 }
@@ -130,7 +130,7 @@ private struct AppearanceColorPopover: View {
                         Task { @MainActor in select(sample.hex) }
                     }
                 } label: { Image(systemName: "eyedropper") }
-                .buttonStyle(.plain)
+                .buttonStyle(PageHoverStyle())
                 .help("Sample a color from the screen")
                 .accessibilityLabel("Sample screen color")
                 Spacer()

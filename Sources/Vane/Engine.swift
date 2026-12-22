@@ -32,7 +32,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
 @MainActor package final class LinkContextWebView: WKWebView, NSMenuItemValidation {
     /// Public WebKit commands can publish `url` synchronously, before policy callbacks.
     /// Keep every caller (including history menus and site controls) behind the same guard.
-    weak var navigationOwner: Tab?
+    package weak var navigationOwner: Tab?
 
     /// WebKit makes its view first responder whenever page script focuses an element, so
     /// a page could pull the keyboard out of Find or the command bar and wait there for a

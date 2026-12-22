@@ -220,7 +220,7 @@ struct TranslateOffer: View {
         }
         .padding(Look.cardInset)
         .frame(maxWidth: Look.offerWidth, alignment: .leading)
-        .background(Look.panelFill, in: .rect(cornerRadius: Look.pillRadius))
+        .panelGround(radius: Look.pillRadius)
         .hairline(radius: Look.pillRadius)
         .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
         .accessibilityElement(children: .contain)

@@ -168,7 +168,7 @@ import VaneSettingsKit
 
             HStack(spacing: Look.inset) {
                 Button("Reset All Shortcuts", action: resetAll)
-                    .buttonStyle(.plain)
+                    .buttonStyle(PageHoverStyle())
                     .font(Look.text)
                     .frame(maxWidth: .infinity)
                     .frame(height: Look.control + Look.inset)

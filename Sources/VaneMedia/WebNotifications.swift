@@ -97,6 +97,8 @@ import vane
               if (permission() !== 'granted') { setTimeout(() => fire(this, 'error')); return; }
               // A tag replaces its earlier notification, which then hears nothing more.
               if (fields.tag) for (const [other, shown] of live) if (shown.tag === fields.tag) live.delete(other);
+              // The host tracks 100 a tab, and one nobody closes would stay here for good.
+              if (live.size >= 100) live.values().next().value.close();
               live.set(id, this);
               ask('show', {id, document: doc, title: fields.title, body: fields.body, tag: fields.tag, icon: fields.icon, silent: fields.silent === true})
                 .then(shown => shown === true, () => false)

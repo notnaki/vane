@@ -18,7 +18,7 @@ import vane
 
     /// A copy pointed at its own data directory always listens.
     package static var isolated: Bool { Store.overrideDirectory != nil }
-    package static var allowed: Bool { UserDefaults.vane.bool(forKey: ControlHooks.allowKey) }
+    package static var allowed: Bool { ControlHooks.agentControlOn }
     package static var isListening: Bool { listener != nil }
     package static var socketURL: URL { Store.directory.appendingPathComponent(socketName) }
 
@@ -31,7 +31,7 @@ import vane
 
     /// The Settings switch.
     package static func setAllowed(_ on: Bool) {
-        UserDefaults.vane.set(on, forKey: ControlHooks.allowKey)
+        SecurityOptIn.set(ControlHooks.allowKey, on: on)
         apply()
     }
 
@@ -56,7 +56,7 @@ import vane
     /// and no new one is taken. In the real data directory it turns the switch off, so
     /// Settings shows what is true; an isolated copy stays stopped until it is relaunched.
     package static func stop() {
-        if isolated { stopped = true } else { UserDefaults.vane.set(false, forKey: ControlHooks.allowKey) }
+        if isolated { stopped = true } else { SecurityOptIn.set(ControlHooks.allowKey, on: false) }
         apply()
         AgentControlActivity.shared.end(stopped: ControlMethods.front())
     }

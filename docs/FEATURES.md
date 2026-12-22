@@ -149,6 +149,13 @@ the selected row, and with the window border hidden a hairline separates the pag
 sidebar. Switching between Default and Streamlined updates open windows immediately;
 switching to or from Mac takes effect the next time Vane opens.
 
+**Glass floating surfaces.** This switch in **Settings → Appearance** puts Liquid Glass
+behind menus, the command bar, the tab switcher, the Find bar and Ask panel, toasts, the
+link and agent pills, and password and translation popups, and makes dialogs translucent. It
+is off by default except in Mac style, where the tab switcher, Find bar, Ask panel, toasts,
+and pills are always glass and the switch covers the rest. While it is on, **Transparency**
+sets how much of the page shows through; in Mac style it changes only the popups and dialogs.
+
 **Light and Dark.** At the top of **Settings → Appearance**, choose **System**, **Light**,
 or **Dark** for every window. A Space set to Light or Dark keeps its own appearance.
 
