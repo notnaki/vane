@@ -238,6 +238,7 @@ import VaneTools
             // A click that opens one returns before the sheet is up.
             for _ in 0..<20 {
                 try Task.checkCancellation()
+                if let web = tab.existingWeb { try onWeb(web) }
                 if PageDialogSheets.answer(tabID: tab.id, accept: accept, text: r.string("text")) { return nil }
                 try await Task.sleep(for: .milliseconds(100))
             }
@@ -833,6 +834,7 @@ import VaneTools
             let urls = try await ControlUploads.receive(r, for: tab.id, multiple: held.multiple)
             // Stop during a long copy answers nothing.
             try Task.checkCancellation()
+            try onWeb(web)
             guard activity.answerChooser(tab.id, with: urls) else { throw ControlError.refused("the file chooser closed") }
             return "chose " + urls.map(\.lastPathComponent).joined(separator: ", ")
         }
