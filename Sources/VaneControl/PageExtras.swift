@@ -27,6 +27,8 @@ extension PageDriver {
             guard try await siteCookies(web, named: name).allSatisfy({ !$0.isHTTPOnly }) else {
                 throw ControlError.refused("\(name) is an HttpOnly cookie; it can't be set from here")
             }
+            // Still the same site: the tab may have moved on during the wait.
+            guard web.url?.host() == host else { throw ControlError.refused("the tab left \(host) while the cookie was being set") }
             var properties: [HTTPCookiePropertyKey: Any] = [.name: name, .value: r.string("value") ?? "",
                                                             .domain: host, .path: "/"]
             if url.scheme == "https" { properties[.secure] = "TRUE" }
@@ -38,7 +40,9 @@ extension PageDriver {
             let (web, _) = try page(r)
             let store = web.configuration.websiteDataStore.httpCookieStore
             // HttpOnly ones stay, as they would for page script: an agent can't sign you out of the site this way.
+            let host = web.url?.host()
             let found = try await siteCookies(web, named: try optional(r, "name"))
+            guard web.url?.host() == host else { throw ControlError.refused("the tab left \(host ?? "its site") during the clear") }
             let gone = found.filter { !$0.isHTTPOnly }
             for cookie in gone { await store.deleteCookie(cookie) }
             return "cleared \(gone.count)" + (found.count > gone.count ? " (\(found.count - gone.count) HttpOnly kept)" : "")
@@ -61,6 +65,7 @@ extension PageDriver {
                   .map(e => ({url: e.name, type: e.initiatorType || e.entryType,
                               ms: Math.round(e.duration), bytes: e.transferSize || 0}));
                 """, ["since": networkSince[tab.id] ?? 0]) as? [[String: Any]] ?? []
+            try onWeb(web)   // the tab may have moved on while it was read
             guard let glob = r.string("filter") else { return rows }
             return rows.filter { fnmatch(glob, $0["url"] as? String ?? "", 0) == 0 }
         },
@@ -68,6 +73,7 @@ extension PageDriver {
             let (web, tab) = try page(r)
             // The page keeps 250 entries by default; a busy page fills that in seconds.
             networkSince[tab.id] = try await js(web, "performance.setResourceTimingBufferSize(5000); return performance.timeOrigin + performance.now()") as? Double
+            try onWeb(web)
             return nil
         },
         Method(name: "browse.network.stop", summary: "`network` lists everything since the page loaded again", .reads) { r in
@@ -109,8 +115,12 @@ extension PageDriver {
 
     /// The cookies the tab's site would be sent: its host's and its parent domains'.
     private static func siteCookies(_ web: WKWebView, named name: String?) async throws -> [HTTPCookie] {
+        try onWeb(web)
         guard let host = web.url?.host()?.lowercased() else { throw ControlError.refused("the tab isn't showing a website") }
-        return await web.configuration.websiteDataStore.httpCookieStore.allCookies().filter { cookie in
+        let all = await web.configuration.websiteDataStore.httpCookieStore.allCookies()
+        // Answered only while the tab still shows a web page.
+        try onWeb(web)
+        return all.filter { cookie in
             // A parent domain's cookie only if it was set for subdomains too (a leading dot), as the page gets it.
             let domain = cookie.domain.lowercased()
             let sent = host == domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
@@ -123,8 +133,10 @@ extension PageDriver {
         let (web, _) = try page(r)
         let kind = r.string("kind") ?? "local"
         guard kind == "local" || kind == "session" else { throw ControlError.bad("storage is local or session") }
-        return try await js(web, "const s = kind === 'session' ? sessionStorage : localStorage;\n" + body,
-                            ["kind": kind, "key": try optional(r, "key") ?? NSNull(), "value": r.string("value") ?? ""])
+        let value = try await js(web, "const s = kind === 'session' ? sessionStorage : localStorage;\n" + body,
+                                 ["kind": kind, "key": try optional(r, "key") ?? NSNull(), "value": r.string("value") ?? ""])
+        try onWeb(web)   // the tab may have moved on while it was read
+        return value
     }
 
     /// Absent means all; present must name something. An empty or non-text value is refused,
@@ -163,7 +175,8 @@ extension PageDriver {
                 let image = try? await web.takeSnapshot(configuration: configuration)
                 // A snapshot doesn't notice Stop: nothing after it may run, least of all the pill.
                 guard !Task.isCancelled else { break }
-                if let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                // A frame of a page that isn't on the web (it went to file: or an extension page) is left out.
+                if let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil), (try? PageDriver.onWeb(web)) != nil {
                     self?.append(cg, at: Date.now.timeIntervalSince(start))
                 }
                 // The person sees the agent is watching for as long as it is.
