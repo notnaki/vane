@@ -94,13 +94,15 @@ import XCTest
         try XCTUnwrap(capture.messages.first { !$0.frame.isMainFrame }?.frame)
     }
 
-    private func wait(_ condition: () async throws -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+    /// Readiness, not latency: like PasswordAutofillTests, shared CI runners have needed over
+    /// 10 s here while every local run takes about a second.
+    private func wait(line: UInt = #line, _ condition: () async throws -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
         while ContinuousClock.now < deadline {
             if try await condition() { return }
             try await Task.sleep(for: .milliseconds(20))
         }
-        XCTFail("Timed out"); throw CancellationError()
+        XCTFail("Timed out", line: line); throw CancellationError()
     }
 
     private func js(_ web: WKWebView, _ source: String, frame: WKFrameInfo? = nil,

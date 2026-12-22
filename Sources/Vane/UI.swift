@@ -214,11 +214,38 @@ package final class WebHost: NSView {
             PageResizeStyle.prepare(web, nextSize: next)
         }
         super.setFrameSize(newSize)
+        // The landing layout (or anything else) resized the host: it owns the page again.
+        if previous != newSize { endPageSlide() }
         if previous != newSize {
             resizeLayoutAckScheduled = false
             pageLayoutDidResize?()
         }
         if wasEmpty, !offscreen, let web { PageResizeStyle.warm(web) }
+    }
+
+    /// The page a sidebar opening is sizing directly (`SidebarOpeningPage`), with its
+    /// autoresizing mask, suspended so the host's resize at landing cannot apply twice.
+    private var slidingPage: (web: WKWebView, mask: NSView.AutoresizingMask)?
+
+    /// Sizes the shown page `width` wide at the host's origin, leaving the host as it is.
+    func slidePage(toWidth width: CGFloat) {
+        guard let web, web.superview === self else { return }
+        if slidingPage?.web !== web {
+            endPageSlide()
+            slidingPage = (web, web.autoresizingMask)
+            web.autoresizingMask = []
+        }
+        if web.frame.width != width { web.setFrameSize(NSSize(width: width, height: web.frame.height)) }
+    }
+
+    /// Hands the page back to autoresizing, filling the host.
+    func endPageSlide() {
+        guard let (page, mask) = slidingPage else { return }
+        slidingPage = nil
+        // A page moved to another host belongs to that host's resize owner now.
+        guard page.superview === self else { return }
+        page.autoresizingMask = mask
+        if page.frame != bounds { page.frame = bounds }
     }
 
     /// A resize owner handing the page back to autoresizing absorbs sub-point edge error.

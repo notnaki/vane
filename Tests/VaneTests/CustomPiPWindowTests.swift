@@ -19,6 +19,32 @@ import XCTest
         XCTAssertNil(PictureInPicture.Playback(from: ["playing": false, "position": Double.nan, "ranges": []]))
     }
 
+    func testFlightMapsTheVideoOntoItsPathWithoutDistortion() {
+        let box = NSRect(x: 100, y: 200, width: 800, height: 600)
+        let fitted = CustomPiPWindow.fitted(NSSize(width: 480, height: 270), in: box)
+        XCTAssertEqual(fitted.width / fitted.height, 480.0 / 270, accuracy: 0.001)
+        XCTAssertEqual(fitted.width, box.width, accuracy: 0.001)
+        XCTAssertEqual(fitted.midY, box.midY, accuracy: 0.001)
+        let frame = NSRect(x: 40, y: 30, width: 480, height: 270)
+        for anchor in [CGPoint.zero, CGPoint(x: 0.5, y: 0.5)] {
+            let layer = CALayer()
+            layer.anchorPoint = anchor
+            let transform = CustomPiPWindow.transform(of: layer, at: frame, to: fitted)
+            let affine = CATransform3DGetAffineTransform(transform)
+            func map(_ point: CGPoint) -> CGPoint {
+                let a = CGPoint(x: frame.minX + anchor.x * frame.width, y: frame.minY + anchor.y * frame.height)
+                let p = CGPoint(x: point.x - a.x, y: point.y - a.y).applying(affine)
+                return CGPoint(x: a.x + p.x, y: a.y + p.y)
+            }
+            let low = map(CGPoint(x: frame.minX, y: frame.minY)), high = map(CGPoint(x: frame.maxX, y: frame.maxY))
+            XCTAssertEqual(low.x, fitted.minX, accuracy: 0.001)
+            XCTAssertEqual(low.y, fitted.minY, accuracy: 0.001)
+            XCTAssertEqual(high.x, fitted.maxX, accuracy: 0.001)
+            XCTAssertEqual(high.y, fitted.maxY, accuracy: 0.001)
+        }
+        XCTAssertTrue(CATransform3DIsIdentity(CustomPiPWindow.transform(of: CALayer(), at: frame, to: frame)))
+    }
+
     func testPlayerRecoversWhenItsDisplayDisappears() {
         let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
         let onScreen = NSRect(x: 350, y: 260, width: 480, height: 270)

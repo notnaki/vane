@@ -301,6 +301,13 @@ extension LibrarySlideAnimator {
         LayerSlide.add(LayerSlide.animation(from: sign * distance, to: 0, begin: 0, timing: timing), to: sidebar)
         if case .docked = slide, let page = layers.page, abs(pageDelta) > 0.01 {
             LayerSlide.add(LayerSlide.animation(from: sign * pageDelta, to: 0, begin: 0, timing: timing), to: page)
+            // The page's cut at the window's edge (its SwiftUI mask) is the page layer's
+            // mask, so it rode the slide: an opening cut the page `pageDelta` short of the
+            // window's edge, baring the ground there until it landed. Held still on screen,
+            // the page slides under it and `SidebarOpeningPage` fills it to that edge.
+            if slide.shown, let mask = page.mask {
+                LayerSlide.add(LayerSlide.animation(from: -sign * pageDelta, to: 0, begin: 0, timing: timing), to: mask)
+            }
         }
         // SwiftUI fades the sidebar with its slide; a hidden one is held drawn while it leaves.
         let fadeKey = "sidebarSlideFade"
