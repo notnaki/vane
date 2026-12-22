@@ -35,6 +35,8 @@ import VaneControl
     private struct Failure: Error, CustomStringConvertible { let description: String }
     /// Menus that began tracking, from a notification handled on the main queue.
     private final class Seen: @unchecked Sendable { var menus: [NSMenu] = []; var ended = 0 }
+    /// What a streaming client printed, gathered on the main queue.
+    private final class Printed: @unchecked Sendable { var text = "" }
 
     private static var assertions = 0
     private static func require(_ condition: Bool, _ label: String) throws {
@@ -297,6 +299,73 @@ import VaneControl
         _ = try await vane("browse", "wait")
         let stale = try await vane("browse", "click", button!)
         try require(stale.code == 1, "a ref from before a reload is refused as stale")
+
+        // The site's data, its requests, a video of it, events and scripts.
+        _ = try await vane("browse", "cookies", "set", "flavour", "oat")
+        let cookies = try await vane("browse", "cookies")
+        try require(cookies.code == 0 && cookies.out.contains("flavour=oat"), "vane browse cookies sets and lists the site's cookies (\(cookies.out))")
+        let cleared = try await vane("browse", "cookies", "clear", "flavour")
+        let gone = try await vane("browse", "cookies")
+        try require(cleared.out == "cleared 1" && !gone.out.contains("flavour"), "vane browse cookies clear NAME removes it (\(cleared.out))")
+        _ = try await vane("browse", "storage", "local", "set", "colour", "teal")
+        try require(try await vane("browse", "storage", "local", "get", "colour").out == "teal", "vane browse storage local set and get")
+        _ = try await vane("browse", "network", "start")
+        _ = try await vane("browse", "eval", "fetch('/ping').then(r => r.status)")
+        try require(try await vane("browse", "wait", "--idle").code == 0, "vane browse wait --idle returns once requests stop")
+        let network = try await vane("browse", "network", "--filter", "*/ping")
+        try require(network.code == 0 && network.out.contains("/ping") && !network.out.contains("/form"),
+                    "vane browse network lists requests since start, filtered (\(network.out))")
+        _ = try await vane("browse", "record", "start")
+        try await Task.sleep(for: .seconds(1))
+        let movie = directory + "/recording.mov"
+        let recorded = try await vane("browse", "record", "stop", "-o", movie)
+        let movieSize = (try? FileManager.default.attributesOfItem(atPath: movie)[.size] as? Int) ?? 0
+        try require(recorded.code == 0 && movieSize > 1000, "vane browse record writes a video (\(movieSize) bytes, \(recorded.err))")
+        let stopAgain = try await vane("browse", "record", "stop", "-o", movie)
+        let kept = (try? FileManager.default.attributesOfItem(atPath: movie)[.size] as? Int) ?? 0
+        let parts = ((try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []).filter { $0.hasSuffix(".part") }
+        try require(stopAgain.code == 1 && kept == movieSize && parts.isEmpty, "a failed record stop leaves the existing file as it was")
+        func events(_ params: String) async throws -> [String: Any] {
+            let out = try await vane("call", "events.wait", "--params", params).out
+            return (try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any]) ?? [:]
+        }
+        // `vane on` streams and runs a program per event, the event's JSON on its stdin.
+        let heard = directory + "/heard.json"
+        let listener = Process()
+        listener.executableURL = client
+        listener.arguments = ["--data-dir", directory, "on", "tab.opened", "--", "/bin/sh", "-c", "cat >> '\(heard)'"]
+        try listener.run()
+        defer { listener.terminate() }
+        // `vane events` into a pipe: each event arrives as it happens, not when a buffer fills.
+        let streamed = Pipe(), stream = Process()
+        stream.executableURL = client
+        stream.arguments = ["--data-dir", directory, "events", "tab.opened", "--json"]
+        stream.standardOutput = streamed
+        try stream.run()
+        defer { stream.terminate() }
+        let lines = Printed()
+        streamed.fileHandleForReading.readabilityHandler = { handle in
+            let text = String(decoding: handle.availableData, as: UTF8.self)
+            DispatchQueue.main.async { lines.text += text }
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        let cursor = try await events(#"{"timeout": 0}"#)["next"] as? Int ?? 0
+        _ = try await vane("open", "--background", "--new", base + "/events")
+        let opening = try await events(#"{"after": \#(cursor - 1), "names": ["tab.opened"], "timeout": 5}"#)["events"] as? [[String: Any]]
+        try require(opening?.first?["url"] as? String == base + "/events", "events.wait reports a tab opening (\(opening ?? []))")
+        let ran = Date.now.addingTimeInterval(5)
+        while !((try? String(contentsOfFile: heard, encoding: .utf8)) ?? "").contains("/events"), Date.now < ran {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let piped = Date.now.addingTimeInterval(5)
+        while !lines.text.contains("/events"), Date.now < piped { try await Task.sleep(for: .milliseconds(100)) }
+        try require(lines.text.contains(#""event":"tab.opened""#), "vane events --json streams into a pipe as events happen")
+        let heardText = (try? String(contentsOfFile: heard, encoding: .utf8)) ?? ""
+        try require(heardText.contains(#""event":"tab.opened""#) && heardText.contains("/events"), "vane on runs its program with the event on stdin (\(heardText))")
+        let script = directory + "/title.js"
+        try Data("const t = vane.title({tab: '\(tabID)'});\nreturn t + ' via script'".utf8).write(to: URL(fileURLWithPath: script))
+        let scripted = try await vane("script", script)
+        try require(scripted.out == "Control Fixture via script", "vane script runs vane calls from JavaScript (\(scripted.out) \(scripted.err))")
 
         // Raw sockets, as a misbehaving client would use them.
         let held = (0..<8).map { _ in connect(socket) }

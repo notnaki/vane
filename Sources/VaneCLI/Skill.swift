@@ -33,6 +33,10 @@ enum Skill {
     - File chooser open: `upload FILE…` or `upload --cancel`. `waiting on you: …`: ask the user.
     - Tabs: `close`, `activate`, `move tN --pin|--folder F|--space S`, `folder new NAME tN…`,
       `space new NAME`, `run "Command"`, `settings` / `settings set KEY VALUE`. `vane` alone lists every command.
+    - Site data: `browse cookies|storage local`, requests: `browse network start` … `wait --idle` …
+      `browse network --filter '*api*'`, video: `browse record start|stop -o x.mov`.
+    - Loops and logic: `vane script FILE.js` (`vane.click('@e3')`, `vane.eval(…)` return values).
+      React to Vane: `vane events`, `vane on tab.opened -- PROG`.
     - Testing Vane itself: run a copy with `VANE_DATA_DIR=<empty dir>` and the same variable for `vane`.
     - Never read credentials with `eval`.
     """#

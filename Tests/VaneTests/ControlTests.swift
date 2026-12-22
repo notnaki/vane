@@ -7,6 +7,12 @@ import XCTest
 /// The agent CLI's pure parts: the wire format, selectors, refs, where the socket is and
 /// who may use it. The end-to-end run is `controlcheck` (scripts/check-browser-smoke.py --control).
 final class ControlTests: XCTestCase {
+    func testHugeIntegersClampInsteadOfTrapping() throws {
+        let request = try ControlRequest.parse(Data(#"{"id":1,"method":"events.wait","params":{"after":1e30,"timeout":"1e400"}}"#.utf8))
+        XCTAssertEqual(request.integer("after", in: 0...Int.max), 9_000_000_000_000_000)
+        XCTAssertEqual(request.number("timeout", in: 0...50), 50)
+    }
+
     func testRequestParsing() throws {
         let request = try ControlRequest.parse(Data(#"{"id":7,"method":"tabs.open","params":{"url":"a.com","background":true}}"#.utf8))
         XCTAssertEqual(request.id, 7)
@@ -138,6 +144,67 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(try CLI.call(for: CLI.parse(["move", "t3", "--folder", "Research"]), stdin: { "" }).params["folder"] as? String,
                        "Research")
         XCTAssertThrowsError(try CLI.call(for: CLI.parse(["folder", "new"]), stdin: { "" }))
+    }
+
+    @MainActor func testSiteDataNetworkAndRecordCommands() throws {
+        func call(_ words: String...) throws -> CLI.Call { try CLI.call(for: CLI.parse(words), stdin: { "" }) }
+        XCTAssertEqual(try call("browse", "cookies").method, "browse.cookies")
+        let set = try call("browse", "cookies", "set", "a", "b")
+        XCTAssertEqual([set.method, set.params["name"] as? String, set.params["value"] as? String], ["browse.cookies.set", "a", "b"])
+        XCTAssertEqual(try call("browse", "cookies", "clear").method, "browse.cookies.clear")
+        let storage = try call("browse", "storage", "session", "get", "k")
+        XCTAssertEqual([storage.method, storage.params["kind"] as? String, storage.params["key"] as? String], ["browse.storage", "session", "k"])
+        XCTAssertThrowsError(try call("browse", "storage", "cookie"))
+        XCTAssertNil(try call("browse", "storage", "local", "clear").params["key"], "no key means all, sent as no key at all")
+        // Numbers print as numbers, and a value JSON can't hold is described rather than crashing.
+        XCTAssertEqual(try CLI.render(1, as: .plain), "1")
+        XCTAssertEqual(try CLI.render(true, as: .plain), "true")
+        XCTAssertEqual(try CLI.render(Double.nan, as: .plain), "nan")
+        XCTAssertThrowsError(try CLI.send(CLI.Call(method: "x", params: ["n": Double.nan]), directories: ["/nonexistent"])) {
+            guard case CLI.Failure.refused(let m) = $0 else { return XCTFail("refused before looking for Vane") }
+            XCTAssertTrue(m.contains("plain JSON"))
+        }
+        XCTAssertEqual(try call("browse", "network", "--filter", "*api*").params["filter"] as? String, "*api*")
+        XCTAssertEqual(try call("browse", "network", "start").method, "browse.network.start")
+        XCTAssertEqual(try call("browse", "wait", "--idle").params["idle"] as? Bool, true)
+        guard case .movie("v.mov") = try call("browse", "record", "stop", "-o", "v.mov").output else { return XCTFail("record stop writes a movie") }
+        // Every page command the client sends exists in Vane, and the event names agree.
+        let methods = Set(ControlMethods.all.map(\.name))
+        for words in [["browse", "cookies"], ["browse", "cookies", "set", "a", "b"], ["browse", "cookies", "clear"],
+                      ["browse", "storage", "local"], ["browse", "storage", "local", "set", "k", "v"], ["browse", "storage", "local", "clear"],
+                      ["browse", "network"], ["browse", "network", "start"], ["browse", "network", "stop"],
+                      ["browse", "record", "start"], ["browse", "record", "stop"]] {
+            XCTAssertTrue(methods.contains(try CLI.call(for: CLI.parse(words), stdin: { "" }).method), words.joined(separator: " "))
+        }
+        XCTAssertTrue(methods.contains("events.wait"))
+        XCTAssertEqual(Set(Extras.events), ControlEvents.names)
+    }
+
+    func testScriptsRunJavaScriptWithTheVaneHelper() throws {
+        let outer = try CLI.parse([])
+        XCTAssertEqual(try Extras.script("await null; return 2 + 3", outer: outer, directories: ["/nonexistent"], stdin: { "" }) as? Int, 5)
+        XCTAssertNil(try Extras.script("const x = 1", outer: outer, directories: ["/nonexistent"], stdin: { "" }))
+        XCTAssertThrowsError(try Extras.script("let a = 1;\nthrow new Error('boom')", outer: outer, directories: ["/nonexistent"], stdin: { "" })) {
+            guard case CLI.Failure.refused(let message) = $0 else { return XCTFail() }
+            XCTAssertEqual(message, "Error: boom (line 2)")
+        }
+        // A vane call with no Vane throws in the script, where it can be caught.
+        let caught = try Extras.script("try { vane.click('@e1', {tab: 't1'}) } catch (e) { return 'caught' }",
+                                       outer: outer, directories: ["/nonexistent"], stdin: { "" })
+        XCTAssertEqual(caught as? String, "caught")
+        XCTAssertThrowsError(try Extras.script("return vane.run('batch', 'tabs')", outer: outer, directories: ["/nonexistent"], stdin: { "" }))
+    }
+
+    func testHooksAreKeptInTheConfigFolder() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        XCTAssertTrue(try Extras.hooks(home: home).isEmpty)
+        try Extras.save(["log": Extras.Hook(events: ["tab.opened"], command: ["tee", "-a", "x"])], home: home)
+        XCTAssertEqual(try Extras.hooks(home: home)["log"]?.command, ["tee", "-a", "x"])
+        // A hand-edited file that doesn't read stops the next install instead of being written over.
+        try Data("{ oops".utf8).write(to: Extras.hooksFile(home: home))
+        XCTAssertThrowsError(try Extras.hooks(home: home))
+        XCTAssertTrue(Extras.hooksFile(home: home).path.hasSuffix("/.config/vane/hooks.json"))
     }
 
     func testReadTurnsReaderExtractionIntoMarkdown() {
@@ -362,8 +429,10 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(ControlMethods.find("browse.wait")?.touch(try! ControlRequest.parse(Data(#"{"method":"browse.wait","params":{"fn":"1"}}"#.utf8))),
                        .acts, "wait --fn runs the agent's script, so it shows the acting pill")
         XCTAssertEqual(ControlMethods.find("browse.snapshot")?.touch, .reads, "reads show the pill too")
+        // Only the tab's own site's cookies and storage may be cleared; nothing wider.
+        let siteOnly: Set = ["browse.cookies", "browse.cookies.set", "browse.cookies.clear", "browse.storage.clear"]
         for word in ["quit", "delete", "clear", "password", "extension", "install", "cookie"] {
-            XCTAssertFalse(names.contains { $0.lowercased().contains(word) }, word)
+            XCTAssertFalse(names.contains { !siteOnly.contains($0) && $0.lowercased().contains(word) }, word)
         }
         // Settings: only the short list, none about privacy, security, sync or agent control.
         let keys = Set(AgentSettings.all.map(\.key))

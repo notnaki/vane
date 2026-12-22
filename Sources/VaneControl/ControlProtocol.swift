@@ -57,7 +57,8 @@ package struct ControlRequest {
         return Swift.min(Swift.max(n, range.lowerBound), range.upperBound)
     }
     package func integer(_ key: String, in range: ClosedRange<Int>) -> Int? {
-        number(key, in: Double(range.lowerBound)...Double(range.upperBound)).map { Int($0) }
+        // Double(Int.max) rounds up to 2^63, which no Int holds: stay within doubles' exact integers.
+        number(key, in: Double(range.lowerBound)...Swift.min(Double(range.upperBound), 9e15)).map { Int($0) }
     }
     package func require(_ key: String) throws -> String {
         guard let value = string(key), !value.isEmpty else { throw ControlError.bad("missing parameter \(key)") }

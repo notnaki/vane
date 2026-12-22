@@ -25,8 +25,9 @@ import vane
     package static func install() {
         ControlHooks.setAgentControl = setAllowed
         AgentControlActivity.shared.stop = stop
-        ControlHooks.tabClosed = { ControlUploads.forget(tab: $0); PageDriver.forget(tab: $0) }
+        ControlHooks.tabClosed = { ControlUploads.forget(tab: $0); PageDriver.forget(tab: $0); ControlRecorder.cancel(tab: $0); PageDriver.forgetNetwork(tab: $0) }
         ControlUploads.removeLeftovers()
+        ControlRecorder.removeLeftovers()
     }
 
     /// The Settings switch.
@@ -40,6 +41,9 @@ import vane
         guard (isolated || allowed) && !stopped else {
             listener?.cancel()
             listener = nil
+            // Nothing an agent started keeps watching once control is off.
+            ControlEvents.stop()
+            ControlRecorder.cancel()
             // A crash leaves the file behind; off means no socket file at all.
             ControlListener.removeStaleSocket(at: socketURL.path)
             return
@@ -80,13 +84,14 @@ import vane
         let tab = tab(of: request, acts: touch != .reads)
         showPill(touch, tab: tab)
         let activity = AgentControlActivity.shared
-        activity.requests += 1
+        // A request that touches nothing (an `events` long poll) doesn't hold the pill up.
+        if touch != .nothing { activity.requests += 1 }
         if touch != .nothing, let used = tab?.0 { activity.mark(used, acting: touch == .acts) }
         // Native UI this tab opens is held for the agent only while it acts there (`drives`).
         let acting = touch == .acts ? tab.map { activity.beginActing($0.0.id) } : nil
         // The hold runs from the end of the agent's last request: a long one doesn't use it up.
         defer {
-            activity.requests -= 1
+            if touch != .nothing { activity.requests -= 1 }
             if let acting { activity.endActing(acting) }
             if listener != nil { showPill(touch, tab: tab) }
         }
@@ -118,7 +123,7 @@ import vane
     /// a tab: "controlling" for one that acts, a quieter "reading" for one that only looks.
     /// In the window that owns the tab when a person can see it there, else the front one:
     /// that store may be parked behind another profile, or its window minimised or on another Space.
-    private static func showPill(_ touch: ControlMethods.Touch, tab: (Tab, TabStore)?) {
+    static func showPill(_ touch: ControlMethods.Touch, tab: (Tab, TabStore)?) {
         guard touch != .nothing else { return }
         let seen = tab.map(\.1).flatMap { store in
             store.window.map { !store.isParked && $0.isVisible && !$0.isMiniaturized && $0.isOnActiveSpace } == true ? store : nil

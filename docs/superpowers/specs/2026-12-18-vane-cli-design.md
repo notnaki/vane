@@ -227,6 +227,15 @@ Safety (PR 1):
 - Hooks: `vane hooks list|install|uninstall NAME -- EVENT PROGRAM` keeps `on` handlers
   registered across launches, stored in the data directory.
 
+- *As built (PR 2):* events are numbered and long-polled with `events.wait` (one request,
+  one reply, so the socket needed no push), found by comparing tabs, Spaces and downloads
+  4 times a second while someone listens. Hooks live in `~/.config/vane/hooks.json` and
+  `vane hooks run` runs them: the sandboxed app can't start the user's programs. `network`
+  reads resource timing (a private-world fetch wrapper would never see the page's own
+  fetches), with `wait --idle`. `script` is top-level (`vane script FILE.js`) and runs in the
+  client's JavaScriptCore, each `vane.*` call one socket request, so it can do nothing a
+  command couldn't. HttpOnly cookie values stay hidden.
+
 Ardia features left out because Vane has no counterpart: notes, themes, config editing,
 `computer` (cua-driver), plugin management and feedback.
 

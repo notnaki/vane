@@ -28,7 +28,7 @@ import vane
 
     static func find(_ name: String) -> Method? { all.first { $0.name == name } }
 
-    static let all: [Method] = app + PageDriver.methods
+    static let all: [Method] = app + [ControlEvents.method] + PageDriver.methods
 
     private static let app: [Method] = [
         Method(name: "methods", summary: "this list", .nothing) { _ in
@@ -217,6 +217,9 @@ import vane
         tabLabels[tab.id] = n
         return "t\(n)"
     }
+
+    /// A tab's `t3` if it was ever given one, without giving it one: a closed tab's, say.
+    static func existingLabel(_ id: UUID) -> String? { tabLabels[id].map { "t\($0)" } }
 
     static func label(window store: TabStore) -> String {
         if let n = windowLabels[store.windowID] { return "w\(n)" }
