@@ -281,7 +281,7 @@ import WebKit
         soon ??= setTimeout(() => { soon = null; listen(); capture(document, false); send(); }, 50);
         // ponytail: no selector finds a shadow host, so this one visits every element, at
         // most once a second. A shadow control filled sooner than that by script is missed.
-        later ??= setTimeout(() => { later = null; capture(document, true); }, 1000);
+        later ??= setTimeout(() => { later = null; capture(document, true); send(); }, 1000);
       }
       const observer = new MutationObserver(() => { observer.disconnect(); plan(); });
       // Reset is explicit abandonment. A submit event alone does not establish
