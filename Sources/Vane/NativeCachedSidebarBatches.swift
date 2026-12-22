@@ -48,6 +48,9 @@ private struct NativeSidebarOwnedSlot: Identifiable {
     /// A row a collapse hid, kept mounted but drawn nowhere, so unfolding it again updates
     /// its views instead of building them afresh. See `NativeCachedSidebarBatchesView.parked`.
     var parked = false
+    /// Not shown before this update. A warm row comes from its parked place at the section's
+    /// top, which is no place to slide from: it takes its slot at once, as a new row does.
+    var arriving = false
     var id: String { row.id }
 }
 
@@ -241,6 +244,13 @@ private struct SidebarFolderRolloutRow<Content: View>: View {
                 if let geometry, geometry.closing { finished(geometry.id) }
             }
             .onChange(of: requested?.id) {
+                // A folded row whose close is over, or was called off, is parked or drawn at
+                // rest from now on. Left folded, it stayed hidden when Core Animation, which
+                // asks nothing of this row, was the one to unfold it.
+                if requested == nil, let geometry, geometry.closing {
+                    geometry.start.withdraw(geometry.id)
+                    Motion.instant { self.geometry = nil; requestID = nil; progress = 1 }
+                }
                 // A content-only refresh may omit a new rollout request while
                 // this row's existing strip is still moving. Its stored request
                 // continues; disappearance/replacement withdraws queued work.
@@ -401,6 +411,7 @@ private struct NativeSidebarPlacedSlot<Content: View>: View {
     let content: Content
     var body: some View {
         let inert = slot.parked || slot.rollout?.closing == true
+        let still = carried || slot.parked || slot.arriving
         // A strip Core Animation carries is drawn at rest here; only an owner whose rows
         // move unequally still rolls its strip in SwiftUI.
         SidebarFolderRolloutRow(geometry: slot.rollout?.native == true ? nil : slot.rollout, finished: finished) { content }
@@ -419,9 +430,9 @@ private struct NativeSidebarPlacedSlot<Content: View>: View {
             // offset refuses to interpolate, and is not animated at all: an animation it
             // ignored still updated every row of the owner each frame, about 300 ms of main
             // thread per folder toggle. An unscoped transaction would also stop the fades.
-            .animation(carried || slot.parked ? nil : placement) {
+            .animation(still ? nil : placement) {
                 $0.modifier(NativeSidebarSlotOffset(y: slot.parked ? 0 : CGFloat(slot.index) * (Look.rowHeight + Look.rowGap),
-                                                    animates: !carried || slot.parked))
+                                                    animates: !still))
             }
     }
 }
@@ -1299,7 +1310,8 @@ private final class NativeBatchMouseObservation {
         groups.removeAll(keepingCapacity: true)
         for (index, row) in rows.enumerated() {
             if let owner = ownership[row.id] {
-                groups[owner, default: []].append(NativeSidebarOwnedSlot(row: row, index: index, rollout: rollouts[index]))
+                groups[owner, default: []].append(NativeSidebarOwnedSlot(row: row, index: index, rollout: rollouts[index],
+                                                                         arriving: previousRows[row.id] == nil))
             }
         }
         foldExcess.removeAll()
@@ -1456,6 +1468,11 @@ private final class NativeBatchMouseObservation {
                     let reveal = CGFloat(slot.index) * pitch + rollout.clipTop
                     if let edge, abs(edge - reveal) > 0.5 { uniform = false } else { edge = reveal }
                 }
+            }
+            // The reveal edge clips the owner whole. A row resting above it that rolls with no
+            // strip (a tab that shares its owner with a folder's row) would be cut away.
+            if let edge, slots.contains(where: { $0.rollout == nil && CGFloat($0.index) * pitch < edge - 0.5 }) {
+                uniform = false
             }
             if uniform, let from, abs(from) > 0.01 {
                 let kept = Set(slots.map(\.id)).union((parked[key] ?? []).map(\.id))

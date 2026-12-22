@@ -4604,13 +4604,20 @@ struct SidebarScrollCutoffs: Equatable {
 /// scroller in a hosted sidebar. This marker owns no input or accessibility node.
 @MainActor struct SidebarSectionsViewport: NSViewRepresentable {
     var tracesLiveInput = false
+    var viewport: SidebarViewportHeight?
     final class Marker: NSView {
+        weak var viewport: SidebarViewportHeight? { didSet { holdContent() } }
+        private func holdContent() {
+            guard let viewport, window != nil, let scroll = enclosingScrollView else { return }
+            NativeSidebarFlipFollowers.hold(scroll) { [weak viewport] in viewport?.held ?? 0 }
+        }
         var tracesLiveInput = false { didSet { refreshTrace() } }
         private var scrollTrace: SidebarScrollTrace?
         private weak var tracedClip: NSClipView?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            holdContent()
             refreshTrace()
         }
         override func viewDidMoveToSuperview() {
@@ -4641,6 +4648,7 @@ struct SidebarScrollCutoffs: Equatable {
     func makeNSView(context: Context) -> Marker { Marker(frame: .zero) }
     func updateNSView(_ view: Marker, context: Context) {
         view.tracesLiveInput = tracesLiveInput
+        if view.viewport !== viewport { view.viewport = viewport }
         if SidebarScrollTrace.enabled {
             DispatchQueue.main.async { [weak view] in view?.refreshTrace() }
         }
@@ -4747,7 +4755,7 @@ package struct SpaceSectionsLayout<Header: View, Rows: View>: View {
                     .background {
                         if allowsWindowDrag { WindowDragArea() }
                     }
-                    .background(SidebarSectionsViewport(tracesLiveInput: tracesLiveInput))
+                    .background(SidebarSectionsViewport(tracesLiveInput: tracesLiveInput, viewport: viewport))
             }
             .scrollIndicators(.never)
             // A list change lands at once; the native sections play its motion on layers.

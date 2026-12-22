@@ -123,6 +123,8 @@ extension View {
     @MainActor private final class Slides {
         var played: [Played] = []
         var clamp: Clamp?
+        /// See `hold`.
+        var held: () -> CGFloat = { 0 }
         nonisolated(unsafe) var liveScroll: NSObjectProtocol?
         deinit { if let liveScroll { NotificationCenter.default.removeObserver(liveScroll) } }
 
@@ -150,6 +152,12 @@ extension View {
             MainActor.assumeIsolated { slides?.cancel() }
         }
         return slides
+    }
+
+    /// `height` is what `scroll`'s content is held to while the pointer is over it (see
+    /// `SidebarViewportHeight.held`): a change that keeps within it clamps nothing.
+    static func hold(_ scroll: NSScrollView, _ height: @escaping () -> CGFloat) {
+        slides(of: scroll).held = height
     }
 
     /// Lands everything the sidebar around `section` still carries where it rests.
@@ -217,8 +225,9 @@ extension View {
         current.shrink += shrink
         slides.clamp = current
         layer.removeAnimation(forKey: current.key)
-        // The content never falls below the viewport (`SidebarViewportMinimumHeight`).
-        let height = max(current.viewport, current.height - current.shrink)
+        // The content never falls below the viewport, nor what it is held to under the
+        // pointer (`SidebarViewportMinimumHeight`).
+        let height = max(current.viewport, slides.held(), current.height - current.shrink)
         let clamped = current.offset - min(current.offset, max(0, height - current.viewport))
         guard clamped > 0.5, current.shrink > 0 else { return }
         // Drawn `clamped` points further down the content than AppKit now scrolls it.
