@@ -153,11 +153,15 @@ import WebKit
     (() => {
       if (globalThis.__vaneDraft) return;
       const token = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16)).join('-');
-      // Element -> {kind, initial}. Weak: a control the page removes is let go.
+      // Element -> its record. Weak: a control the page removes is let go.
       const baselines = new WeakMap();
-      // Only what an edit event reached is held, so removing it does not lose the work. A
-      // page's own writes into a control it then removed are not the user's.
+      // The records an edit event reached. A page's own writes into a control it then
+      // removed are not the user's work. `pin` holds a control until it has been compared
+      // after its removal; from then on only the page keeps it, or every composer a mail
+      // tab ever sent from would stay with its whole detached tree.
       const edited = new Set();
+      // An edited, removed control the page has let go of: still the user's work.
+      let lost = false;
       let last = null;
       let alive = true;
       const ignored = new Set(['hidden','submit','button','reset','image']);
@@ -183,12 +187,12 @@ import WebKit
         // Standard controls expose their initial state even after script-driven edits. It
         // is copied, not read later: React moves defaultValue along with every keystroke.
         const initial = k === 'html' ? e.innerHTML : k === 'checked' ? e.defaultChecked : e.defaultValue;
-        const baseline = {kind:k, initial};
+        const baseline = {ref:new WeakRef(e), pin:null, kind:k, initial};
         baselines.set(e, baseline);
         return baseline;
       }
       function mark(event, beforeEdit) {
-        for (const e of event.composedPath()) if (e instanceof Element && !edited.has(e)) {
+        for (const e of event.composedPath()) if (e instanceof Element && !edited.has(baselines.get(e))) {
           const known = baselines.has(e), baseline = remember(e, true);
           if (!baseline) continue;
           if (baseline.kind === 'html') {
@@ -198,7 +202,8 @@ import WebKit
             // Already changed and never seen before: nothing to compare with, so it is work.
             else if (!known) baseline.initial = null;
           }
-          edited.add(e);
+          baseline.pin = e;
+          edited.add(baseline);
         }
       }
       const changed = (e, b) => value(e, b.kind) !== b.initial;
@@ -206,12 +211,16 @@ import WebKit
       // it on every key. Only check(), before the tab sleeps, compares its markup.
       function dirty(full) {
         let result = false;
-        for (const e of edited) {
-          const b = baselines.get(e);
-          if ((!full && b.kind === 'html') || changed(e, b)) result = true;
-          else if (!e.isConnected) edited.delete(e);
+        for (const b of edited) {
+          const e = b.ref.deref();
+          if (!e) { edited.delete(b); lost = true; continue; }
+          const removed = !e.isConnected;
+          if (!removed) b.pin = e;
+          if (!full && b.kind === 'html' && !(removed && b.pin)) { result = true; continue; }
+          if (changed(e, b)) { result = true; if (removed) b.pin = null; }
+          else if (removed) { b.pin = null; edited.delete(b); }
         }
-        return result;
+        return result || lost;
       }
       function send(event) {
         if (!alive) return;
@@ -228,8 +237,8 @@ import WebKit
             watch(e.shadowRoot);   // attached since the last capture, with nothing to report it
             if (scan(e.shadowRoot)) result = true;
           }
-          if (edited.has(e)) continue;
           const b = remember(e);
+          if (edited.has(b)) continue;
           // An untouched editor may still be hydrating: its baseline follows it.
           if (b?.kind === 'html') b.initial = e.innerHTML;
           else if (b && changed(e, b)) result = true;
@@ -269,7 +278,7 @@ import WebKit
       function plan() {
         if (!alive) return;
         // Timers, not frames: a hidden page gets no frames.
-        soon ??= setTimeout(() => { soon = null; listen(); capture(document, false); }, 50);
+        soon ??= setTimeout(() => { soon = null; listen(); capture(document, false); send(); }, 50);
         // ponytail: no selector finds a shadow host, so this one visits every element, at
         // most once a second. A shadow control filled sooner than that by script is missed.
         later ??= setTimeout(() => { later = null; capture(document, true); }, 1000);
@@ -280,8 +289,8 @@ import WebKit
       function reset(event) {
         queueMicrotask(() => {
           if (event.isTrusted && !event.defaultPrevented) {
-            for (const e of [...document.querySelectorAll('input,textarea'), ...edited]) {
-              if (e.form !== event.target) continue;
+            for (const e of [...document.querySelectorAll('input,textarea'), ...[...edited].map(b => b.ref.deref())]) {
+              if (e?.form !== event.target) continue;
               const b = remember(e);
               if (b) b.initial = value(e, b.kind);
             }
@@ -301,7 +310,7 @@ import WebKit
         if (!alive) throw new Error('retired document');
         const page = scan(document), held = dirty(true);
         return {token, dirty:page || held, children:window.length};
-      }, held:() => edited.size};
+      }, held:() => [...edited].filter(b => b.pin).length};
       listen();
       plan();
       send();

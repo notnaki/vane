@@ -262,6 +262,53 @@ final class ControlTests: XCTestCase {
         XCTAssertFalse(defaults.bool(forKey: ControlHooks.allowKey))
     }
 
+    func testOnlyWebPagesAreDriven() {
+        for ok in ["https://a.com/x", "http://a.com", "HTTPS://A.COM", "about:blank"] {
+            XCTAssertTrue(PageDriver.onWeb(URL(string: ok)), ok)
+        }
+        XCTAssertTrue(PageDriver.onWeb(nil), "a tab that hasn't loaded anything yet")
+        for refused in ["chrome-extension://abcdef/options.html", "safari-web-extension://x/popup.html", "file:///etc/hosts",
+                        "data:text/html,hi", "blob:https://a.com/1", "about:srcdoc", "vane://settings", "javascript:1"] {
+            XCTAssertFalse(PageDriver.onWeb(URL(string: refused)), refused)
+        }
+    }
+
+    @MainActor func testDefaultsAloneNeverTurnAgentControlOn() {
+        TestEnvironment.prepare()
+        let key = "vane.tests.agentControl.\(UUID().uuidString)"
+        defer { SecurityOptIn.set(key, on: false); UserDefaults.vane.removeObject(forKey: key) }
+        UserDefaults.vane.set(true, forKey: key)
+        XCTAssertFalse(SecurityOptIn.isOn(key), "another program's defaults write has no marker behind it")
+        SecurityOptIn.set(key, on: true)
+        XCTAssertTrue(SecurityOptIn.isOn(key))
+        UserDefaults.vane.set(false, forKey: key)
+        XCTAssertFalse(SecurityOptIn.isOn(key), "the preference off is off")
+        UserDefaults.vane.set(true, forKey: key)
+        SecurityOptIn.set(key, on: false)
+        UserDefaults.vane.set(true, forKey: key)
+        XCTAssertFalse(SecurityOptIn.isOn(key), "turning it off takes the marker too")
+    }
+
+    @MainActor func testStateLeavesOutLockedFolderTabs() throws {
+        TestEnvironment.prepare()
+        let store = TabStore(profileID: UUID(), session: [])
+        defer {
+            store.tabs.forEach { $0.tearDown() }
+            TabStore.all.removeAll { $0 === store }
+            Store.forget(store.profileID)
+        }
+        let hidden = store.newBlankTab(focus: false, as: .pinned), shown = store.newBlankTab(focus: false, as: .pinned)
+        hidden.title = "Secret"
+        shown.title = "Public"
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(Folder(name: "Private"))) as? [String: Any])
+        json["requiresAuthentication"] = true
+        let folder = try JSONDecoder().decode(Folder.self, from: JSONSerialization.data(withJSONObject: json))
+        store.pins = Pins(entries: [.init(row: .folder(folder), parent: nil),
+                                   .init(row: .tab(hidden.id.uuidString), parent: folder.id),
+                                   .init(row: .tab(shown.id.uuidString), parent: nil)])
+        XCTAssertEqual(ControlMethods.sidebarTitles(store, .pinned), ["Public"])
+    }
+
     func testClientMapsCommandsToMethods() throws {
         func call(_ args: String...) throws -> CLI.Call { try CLI.call(for: CLI.parse(args), stdin: { "from stdin" }) }
         XCTAssertEqual(try call("tabs", "--space", "Work").params["space"] as? String, "Work")

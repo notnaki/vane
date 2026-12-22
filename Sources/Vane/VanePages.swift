@@ -333,7 +333,7 @@ package struct VanePageSearchField: View {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(Look.inkSecondary)
                         .frame(width: 22, height: 22)
                 }
-                .buttonStyle(.plain).accessibilityLabel("Clear search")
+                .buttonStyle(PageHoverStyle()).accessibilityLabel("Clear search")
             }
         }
         .padding(.horizontal, 14)
@@ -370,8 +370,45 @@ package struct VanePageOutlineButtonStyle: ButtonStyle {
             .foregroundStyle(enabled ? Color.accentColor : Look.inkDisabled)
             .padding(.horizontal, 14)
             .frame(height: 28)
-            .background(Color.accentColor.opacity(configuration.isPressed ? 0.14 : 0), in: Capsule())
-            .overlay { Capsule().strokeBorder(Look.ink(0.18), lineWidth: 1) }
+            .modifier(PageHover(pressed: configuration.isPressed) { hovered, pressed in
+                Capsule().fill(Color.accentColor.opacity(pressed ? 0.12 : hovered ? 0.05 : 0))
+                    .overlay { Capsule().strokeBorder(Look.ink(hovered ? 0.24 : 0.18), lineWidth: 1) }
+            })
             .contentShape(Capsule())
+    }
+}
+
+/// Plain links, icon buttons and rows on settings pages: a quiet hover fill so they read as
+/// clickable. `outset` grows the fill past the label without moving the layout; rows that
+/// already span their card pass 0.
+package struct PageHoverStyle: ButtonStyle {
+    var outset: CGFloat
+    var radius: CGFloat
+    @Environment(\.isEnabled) private var enabled
+    package init(outset: CGFloat = 4, radius: CGFloat = Look.chipRadius) { self.outset = outset; self.radius = radius }
+    package func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .modifier(PageHover(pressed: configuration.isPressed) { hovered, pressed in
+                RoundedRectangle(cornerRadius: radius)
+                    .fill(Look.ink(pressed ? 0.10 : hovered ? 0.05 : 0))
+                    .padding(-outset)
+            })
+            // A custom style drops `.plain`'s disabled dimming.
+            .opacity(enabled ? 1 : Look.dimmed)
+    }
+}
+
+private struct PageHover<Fill: View>: ViewModifier {
+    let pressed: Bool
+    @ViewBuilder let fill: (_ hovered: Bool, _ pressed: Bool) -> Fill
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+    func body(content: Content) -> some View {
+        content
+            .background { fill(enabled && hovered, enabled && pressed) }
+            .onHover { hovered = $0 }
+            .onChange(of: enabled) { _, enabled in if !enabled { hovered = false } }
+            .onDisappear { hovered = false }
+            .animation(Motion.reduced ? nil : Look.quick, value: hovered)
     }
 }
