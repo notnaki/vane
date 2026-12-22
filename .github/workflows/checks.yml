@@ -20,10 +20,10 @@ jobs:
     permissions:
       contents: read
       actions: read
-      pull-requests: read
     outputs:
       app_required: ${{ steps.scope.outputs.app_required }}
-      native_reused: ${{ steps.reuse.outputs.native_reused || 'false' }}
+      tests_reused: ${{ steps.reuse.outputs.tests_reused || 'false' }}
+      tree: ${{ steps.tree.outputs.tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -40,21 +40,45 @@ jobs:
       - name: Module rules (layers, size budgets, source paths)
         run: python3 scripts/check-modules.py
 
-      - name: Verify identical PR native results
+      - name: Identify the tested tree
+        id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      # `checks` marks a tree only after a PR run passed the full suite on it. The marker
+      # names every tracked file, this workflow included, so a match needs no other proof.
+      # Any lookup failure runs the full suite.
+      - name: Look for a PR run that already passed on this exact tree
         id: reuse
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scope.outputs.app_required == 'true'
+        if: github.event_name == 'push' && steps.scope.outputs.app_required == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE_SHA: ${{ github.event.before }}
-        run: python3 scripts/ci-native-reuse.py
+          TREE: ${{ steps.tree.outputs.tree }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          for run in $(gh api "$api/artifacts?name=tested-tree-$TREE&per_page=100" --jq \
+              '.artifacts[].workflow_run | select(.head_repository_id == .repository_id) | .id'); do
+            found=$(gh api "$api/runs/$run" --jq '"\(.path) \(.event) \(.conclusion)"') || continue
+            if [ "$found" = '.github/workflows/checks.yml pull_request success' ]; then
+              echo 'tests_reused=true' >> "$GITHUB_OUTPUT"
+              echo "Reusing tests from [PR run $run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run): identical tree." \
+                | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo 'No passing PR run on this tree; running the full suite.' | tee -a "$GITHUB_STEP_SUMMARY"
 
-  build:
-    name: Shared debug build
+  app:
+    # One job on purpose: hosted macOS runners are scarce, GitHub cancels jobs that queue
+    # too long, and each extra job queues again and restores the build again.
+    name: Build and test
     needs: [changes]
     if: needs.changes.outputs.app_required == 'true'
     runs-on: macos-26
-    # Recent runs take 2-15 minutes; a hung build mustn't hold a macOS runner for six hours.
-    timeout-minutes: 45
+    # Build 2-10 minutes, tests 8-10, packaging 3; the test step has its own 24-minute limit.
+    timeout-minutes: 60
+    env:
+      TESTS_REUSED: ${{ needs.changes.outputs.tests_reused }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -64,7 +88,8 @@ jobs:
           set -euo pipefail
           swift --version
           xcodebuild -version
-          KEY=$(python3 scripts/ci-build-artifact.py toolchain)
+          KEY=$({ swift --version && xcodebuild -version && xcrun --show-sdk-path && xcrun --show-sdk-build-version; } \
+            | shasum -a 256 | cut -d ' ' -f 1)
           echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
       # Only checks builds go into this cache. Release builds compile an OAuth secret
@@ -94,23 +119,6 @@ jobs:
           VANE_CI_TOOLCHAIN_KEY: ${{ steps.toolchain.outputs.key }}
         run: ./make-app.sh debug --skip-app-build
 
-      - name: Package shared debug runtime
-        run: |
-          set -euo pipefail
-          BIN_PATH=$(swift build -c debug --show-bin-path)
-          python3 scripts/ci-build-artifact.py pack \
-            --bin-path "$BIN_PATH" --revision "$GITHUB_SHA" \
-            --archive "$RUNNER_TEMP/vane-debug-runtime.tar.gz"
-
-      - name: Share compiled runtime
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: debug-runtime
-          path: ${{ runner.temp }}/vane-debug-runtime.tar.gz
-          compression-level: 0
-          overwrite: true
-          retention-days: 1
-
       - name: Save source timestamps for the build cache
         run: python3 scripts/ci-source-state.py save
 
@@ -121,49 +129,12 @@ jobs:
           path: .build
           key: ${{ steps.swift-cache.outputs.cache-primary-key }}
 
-  native:
-    # Share compiled products; each shard still owns its own isolated desktop.
-    name: Native regressions (${{ matrix.shard }}/2)
-    needs: [changes, build]
-    if: needs.changes.outputs.app_required == 'true' && needs.changes.outputs.native_reused != 'true'
-    runs-on: macos-26
-    # Above the test step's own 24-minute limit, plus restore and log upload; shards take 4-15.
-    timeout-minutes: 40
-    strategy:
-      fail-fast: ${{ github.event_name == 'pull_request' }}
-      matrix:
-        shard: [1, 2]
-    env:
-      NATIVE_SHARD: ${{ matrix.shard }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Download compiled runtime
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          # Preserve v5's warning policy; the restore step verifies our archive.
-          digest-mismatch: warn
-          name: debug-runtime
-          path: ${{ runner.temp }}/vane-debug-runtime
-
-      - name: Restore and verify compiled runtime
-        run: |
-          python3 scripts/ci-build-artifact.py restore \
-            --revision "$GITHUB_SHA" \
-            --archive "$RUNNER_TEMP/vane-debug-runtime/vane-debug-runtime.tar.gz"
-
-      - name: Discover and partition all native tests
-        run: |
-          set -euo pipefail
-          swift test list --skip-build > "$RUNNER_TEMP/vane-native-tests.txt"
-          python3 scripts/native-test-shards.py plan \
-            --inventory "$RUNNER_TEMP/vane-native-tests.txt" \
-            --suite required \
-            --index "$NATIVE_SHARD" --count 2 \
-            --manifest "$RUNNER_TEMP/vane-native-shard.json" \
-            --filter-output "$RUNNER_TEMP/vane-native-shard.filter"
+      - name: List native tests
+        if: env.TESTS_REUSED != 'true'
+        run: swift test list --skip-build > "$RUNNER_TEMP/vane-native-tests.txt"
 
       - name: Native regression tests
+        if: env.TESTS_REUSED != 'true'
         timeout-minutes: 24
         env:
           VANE_NATIVE_FIXTURE_PRIMARY_TIMEOUT: '1200'
@@ -172,75 +143,52 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/run-native-tests.py --skip-build --jobs 1 \
-            --filter "$(cat "$RUNNER_TEMP/vane-native-shard.filter")" \
             2>&1 | tee "$RUNNER_TEMP/vane-swift-tests.log"
 
-      - name: Verify every selected native test completed
-        run: |
-          python3 scripts/native-test-shards.py verify \
-            --manifest "$RUNNER_TEMP/vane-native-shard.json" \
-            --log "$RUNNER_TEMP/vane-swift-tests.log"
+      - name: Verify every native test completed
+        if: env.TESTS_REUSED != 'true'
+        run: python3 scripts/check-native-tests.py "$RUNNER_TEMP/vane-native-tests.txt" "$RUNNER_TEMP/vane-swift-tests.log"
 
       - name: Preserve native loop failure evidence
-        if: ${{ always() }}
+        if: ${{ always() && env.TESTS_REUSED != 'true' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: native-loop-logs-${{ matrix.shard }}
+          name: native-loop-logs
           overwrite: true
           path: |
             ${{ runner.temp }}/vane-swift-tests.log
             ${{ runner.temp }}/vane-native-tests.txt
-            ${{ runner.temp }}/vane-native-shard.json
-            ${{ runner.temp }}/vane-native-shard.filter
             /tmp/vane-resize-*.png
             /tmp/vane-resize-*.json
           if-no-files-found: ignore
           retention-days: 7
 
-  packaging:
-    # Common runtime/fixture checks run once, away from the native test desktops.
-    name: Packaging and integrations
-    needs: [changes, build]
-    if: needs.changes.outputs.app_required == 'true' && needs.changes.outputs.native_reused != 'true'
-    runs-on: macos-26
-    # Recent runs take 2-4 minutes.
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Download compiled runtime
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          # Preserve v5's warning policy; the restore step verifies our archive.
-          digest-mismatch: warn
-          name: debug-runtime
-          path: ${{ runner.temp }}/vane-debug-runtime
-
-      - name: Restore and verify compiled runtime
-        run: |
-          python3 scripts/ci-build-artifact.py restore \
-            --revision "$GITHUB_SHA" \
-            --archive "$RUNNER_TEMP/vane-debug-runtime/vane-debug-runtime.tar.gz"
-
       - name: Checks
+        if: env.TESTS_REUSED != 'true'
         run: ./.build/debug/vane selfcheck --pure
 
       - name: Update channel policy
+        if: env.TESTS_REUSED != 'true'
         run: python3 scripts/test-update-channel.py
 
       - name: Native fixture runner safety
+        if: env.TESTS_REUSED != 'true'
         run: python3 scripts/test-native-fixture-runner.py
 
       - name: Cold WebKit registry startup
+        if: env.TESTS_REUSED != 'true'
         run: scripts/check-webkit-startup.sh
 
       - name: App icon migration and bundled selections
+        if: env.TESTS_REUSED != 'true'
         run: scripts/check-app-icons.sh
 
       - name: CLI password import errors
+        if: env.TESTS_REUSED != 'true'
         run: bash scripts/test-cli-import.sh .build/debug/vane
 
       - name: Cloud AI transport and privacy checks
+        if: env.TESTS_REUSED != 'true'
         run: |
           scripts/check-cloud-ai.sh
           scripts/check-ai-connections.sh
@@ -249,9 +197,11 @@ jobs:
           scripts/check-chatgpt-session.sh
 
       - name: DMG package
+        if: env.TESTS_REUSED != 'true'
         run: ./scripts/test-build-dmg.sh
 
       - name: Updater interruption, rollback, transport and relaunch recovery
+        if: env.TESTS_REUSED != 'true'
         run: |
           scripts/test-updater-recovery.sh
           bash scripts/test-update-launch-ownership.sh
@@ -260,12 +210,13 @@ jobs:
           scripts/test-updater-relaunch.sh
 
       - name: Update installer rejection and quarantine cleanup
+        if: env.TESTS_REUSED != 'true'
         run: bash scripts/test-update-installer.sh Vane.app --unsigned
 
   checks:
-    # Only cheap scopes or verified main native reuse permit intentional skips.
+    # The one required status. Only cheap scopes permit skipping the app job.
     if: ${{ always() }}
-    needs: [changes, build, native, packaging]
+    needs: [changes, app]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -273,12 +224,7 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           APP_REQUIRED: ${{ needs.changes.outputs.app_required }}
-          NATIVE_REUSED: ${{ needs.changes.outputs.native_reused }}
-          EVENT_NAME: ${{ github.event_name }}
-          EVENT_REF: ${{ github.ref }}
-          BUILD_RESULT: ${{ needs.build.result }}
-          NATIVE_RESULT: ${{ needs.native.result }}
-          PACKAGING_RESULT: ${{ needs.packaging.result }}
+          APP_RESULT: ${{ needs.app.result }}
         run: |
           set -euo pipefail
           [ "$CHANGES_RESULT" = success ] || { echo '::error::Change detection failed.'; exit 1; }
@@ -287,24 +233,19 @@ jobs:
             false) expected=skipped ;;
             *) echo '::error::Missing or invalid change scope.'; exit 1 ;;
           esac
-          case "$NATIVE_REUSED" in
-            false) native_expected="$expected" ;;
-            true)
-              if [ "$EVENT_NAME" != push ] || [ "$EVENT_REF" != refs/heads/main ] || [ "$APP_REQUIRED" != true ]; then
-                echo '::error::Native reuse is only valid for app checks on main pushes.'
-                exit 1
-              fi
-              native_expected=skipped
-              ;;
-            *) echo '::error::Missing or invalid native reuse decision.'; exit 1 ;;
-          esac
-          # The build first: native and packaging skip when it fails or is cancelled, so it is the cause to report.
-          [ "$BUILD_RESULT" = "$expected" ] || { echo "::error::The shared build did not succeed or skipped unexpectedly (result=$BUILD_RESULT, expected=$expected)."; exit 1; }
-          [ "$NATIVE_RESULT" = "$native_expected" ] || { echo "::error::Native validation did not match the verified plan (result=$NATIVE_RESULT, expected=$native_expected)."; exit 1; }
-          if [ "$PACKAGING_RESULT" != "$native_expected" ]; then
-            echo "::error::A selected check did not succeed or an app job skipped unexpectedly (result=$PACKAGING_RESULT, expected=$native_expected)."
-            exit 1
-          fi
+          [ "$APP_RESULT" = "$expected" ] || { echo "::error::Build and test did not match the plan (result=$APP_RESULT, expected=$expected)."; exit 1; }
+          echo passed > tested-tree
+
+      # Lets main skip tests when the merge produces this same tree.
+      - name: Mark this tree as tested
+        if: github.event_name == 'pull_request' && needs.changes.outputs.app_required == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: tested-tree-${{ needs.changes.outputs.tree }}
+          path: tested-tree
+          overwrite: true
+          retention-days: 14
 
   prune-caches:
     # Keep deletion credentials away from the build and from pull request runs.
