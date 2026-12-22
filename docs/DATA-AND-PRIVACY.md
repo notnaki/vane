@@ -306,6 +306,7 @@ connections are below; the [privacy policy](../PRIVACY.md) lists them all.
 | [Live Folders](INTEGRATIONS.md#live-folders) | GitHub folders: requests to GitHub with your token. Feed folders: a request for the feed's address, without cookies, at most every 15 minutes while a window shows the folder | Off until you create one |
 | Chrome Web Store extensions | The extension ID to Google, without cookies, at install and in a daily update check | Only for store extensions you install |
 | Link and favourite previews | Hovering loads the linked page, or the GitHub, Gmail or Calendar page, with your cookies. A link preview sends only that site's own cookies (never SameSite=Strict ones), sends no forms or POSTs, and any other site it reaches loads signed out. Favourite previews also refresh in the background. | On |
+| Predictive loading | Resting on a link, selecting a history or bookmark row in the command bar, or typing an address it completes opens a connection to that site, without a page address or cookies. Never from private windows. | On |
 | iCloud sync | The categories you choose | Off |
 | [Translate Page](FEATURES.md#translate-page) | Nothing: translation runs on device | Offered for pages in other languages |
 

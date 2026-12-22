@@ -5589,7 +5589,6 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
     var hoverLeadingInset: CGFloat = 0
     var hoverHighlight = true
     var trailingInset: CGFloat = Look.rowTrailingInset
-    var hoverChanged: (Bool) -> Void = { _ in }
     let action: () -> Void
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let label: () -> Label
@@ -5604,13 +5603,13 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
                  keyboardEnabled: Bool = true, labelSpacing: CGFloat = Look.rowSpacing,
                  hoverLeadingInset: CGFloat = 0, hoverHighlight: Bool = true,
                  trailingInset: CGFloat = Look.rowTrailingInset,
-                 hoverChanged: @escaping (Bool) -> Void = { _ in }, action: @escaping () -> Void,
+                 action: @escaping () -> Void,
                  @ViewBuilder leading: @escaping () -> Leading, @ViewBuilder label: @escaping () -> Label,
                  @ViewBuilder trailing: @escaping () -> Trailing) {
         self.selected = selected; self.ticked = ticked; self.held = held; self.dimmed = dimmed
         self.keyboardEnabled = keyboardEnabled; self.labelSpacing = labelSpacing
         self.hoverLeadingInset = hoverLeadingInset; self.hoverHighlight = hoverHighlight
-        self.trailingInset = trailingInset; self.hoverChanged = hoverChanged; self.action = action
+        self.trailingInset = trailingInset; self.action = action
         self.leading = leading; self.label = label; self.trailing = trailing
     }
 
@@ -5619,7 +5618,7 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
             surface
                 .modifier(Feel02PressFeedback(enabled: keyboardEnabled && !held, cornerRadius: highlightRadius,
                                               hoverChanged: { next in
-                    if hovering != next { hovering = next; hoverChanged(next) }
+                    if hovering != next { hovering = next }
                 }))
                 .contentShape(.rect)
                 .onGeometryChange(for: CGRect?.self) { [tracksFrame = hovering] in
@@ -6408,7 +6407,6 @@ struct SidebarTabPresentation: View {
                    hoverLeadingInset: returning ? Look.rowInset + Look.rowIcon + Look.returnMarkerWidth : 0,
                    hoverHighlight: !returning || !returnHovering,
                    trailingInset: Look.tabRowTrailingInset,
-                   hoverChanged: { [store, tab] in Predictive.rowHovered(tab, in: store, $0) },
                    action: action) {
             // Match the projected child indent without moving the row highlight.
             if hasBranchDisclosure { Color.clear.frame(width: Look.folderIndent) }

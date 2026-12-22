@@ -1084,7 +1084,7 @@ struct AdvancedPane: View {
                         Toggle("Predictive loading", isOn: $predictive).labelsHidden()
                             .onChange(of: predictive) { Prefs.predictiveLoading = predictive }
                     }
-                    Footnote("Learns which tabs and Spaces you keep going back to and keeps them loaded, wakes a sleeping tab when you rest the pointer on it, and opens a secure connection to a link you hover or a site you pick in the command bar before you click. Pages themselves never load early. Uses more memory; pauses with Battery Saver or when memory runs low. Private windows are never learned from, and what it learns stays in memory on this Mac.")
+                    Footnote("Learns which tabs and Spaces you keep going back to and keeps them loaded, and opens a secure connection to a link you hover or a site the command bar shows before you open it. It never loads a page early. Uses more memory; pauses with Battery Saver or when memory runs low. Private windows are never learned from, and what it learns stays in memory on this Mac.")
                 }
                 KeepLoadedCard()
                 SettingsSection("Diagnostics") { PerformanceSettingsCard() }
