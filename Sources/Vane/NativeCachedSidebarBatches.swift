@@ -48,7 +48,7 @@ private struct NativeSidebarOwnedSlot: Identifiable {
     /// A row a collapse hid, kept mounted but drawn nowhere, so unfolding it again updates
     /// its views instead of building them afresh. See `NativeCachedSidebarBatchesView.parked`.
     var parked = false
-    /// Not shown before this update. A warm row comes from its parked place at the section's
+    /// Not drawn before this update. A warm row comes from its parked place at the section's
     /// top, which is no place to slide from: it takes its slot at once, as a new row does.
     var arriving = false
     var id: String { row.id }
@@ -218,12 +218,15 @@ private struct SidebarFolderRolloutRow<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var saver = BatterySaver.shared
     let requested: SidebarFolderRolloutGeometry?
+    /// Whether the row is folding away, whoever plays it.
+    let closing: Bool
     let content: Content
     let finished: (UUID) -> Void
-    package init(geometry: SidebarFolderRolloutGeometry?, finished: @escaping (UUID) -> Void,
+    package init(geometry: SidebarFolderRolloutGeometry?, closing: Bool, finished: @escaping (UUID) -> Void,
          @ViewBuilder content: () -> Content) {
         _geometry = State(initialValue: geometry)
         requested = geometry
+        self.closing = closing
         self.finished = finished
         self.content = content()
     }
@@ -244,18 +247,19 @@ private struct SidebarFolderRolloutRow<Content: View>: View {
                 if let geometry, geometry.closing { finished(geometry.id) }
             }
             .onChange(of: requested?.id) {
-                // A folded row whose close is over, or was called off, is parked or drawn at
-                // rest from now on. Left folded, it stayed hidden when Core Animation, which
-                // asks nothing of this row, was the one to unfold it.
-                if requested == nil, let geometry, geometry.closing {
-                    geometry.start.withdraw(geometry.id)
-                    Motion.instant { self.geometry = nil; requestID = nil; progress = 1 }
-                }
                 // A content-only refresh may omit a new rollout request while
                 // this row's existing strip is still moving. Its stored request
                 // continues; disappearance/replacement withdraws queued work.
                 guard requested != nil else { return }
                 attached = true; begin()
+            }
+            .onChange(of: closing) {
+                // A row whose close is over, or was called off, is parked or drawn at rest
+                // from now on. Left folded, it stayed hidden when Core Animation, which asks
+                // nothing of this row, was the one to unfold it.
+                guard !closing, requested == nil, let geometry, geometry.closing else { return }
+                geometry.start.withdraw(geometry.id)
+                Motion.instant { self.geometry = nil; requestID = nil; progress = 1 }
             }
             .onChange(of: reduceMotion || saver.isActive) { _, reduced in
                 if reduced {
@@ -414,7 +418,8 @@ private struct NativeSidebarPlacedSlot<Content: View>: View {
         let still = carried || slot.parked || slot.arriving
         // A strip Core Animation carries is drawn at rest here; only an owner whose rows
         // move unequally still rolls its strip in SwiftUI.
-        SidebarFolderRolloutRow(geometry: slot.rollout?.native == true ? nil : slot.rollout, finished: finished) { content }
+        SidebarFolderRolloutRow(geometry: slot.rollout?.native == true ? nil : slot.rollout,
+                                closing: slot.rollout?.closing == true, finished: finished) { content }
             // Modifiers, never a branch: a parked row must keep its identity to stay warm.
             // It goes at once: a row a fold hides without rolling was out of view, and fading
             // on its way to its rest it was drawn over the rows of the rolling strip.
@@ -1311,7 +1316,9 @@ private final class NativeBatchMouseObservation {
         for (index, row) in rows.enumerated() {
             if let owner = ownership[row.id] {
                 groups[owner, default: []].append(NativeSidebarOwnedSlot(row: row, index: index, rollout: rollouts[index],
-                                                                         arriving: previousRows[row.id] == nil))
+                                                                         arriving: previousRows[row.id] == nil
+                        // Still folding away, it is drawn, and slides on from there.
+                        && previousGroups[owner]?.contains { $0.id == row.id } != true))
             }
         }
         foldExcess.removeAll()

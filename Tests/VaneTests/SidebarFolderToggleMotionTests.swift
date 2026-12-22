@@ -10,14 +10,14 @@ import XCTest
 
     struct Rows: View {
         let model: Model
+        var height: CGFloat = 300
         var body: some View {
-            ScrollView {
+            SpaceSectionsLayout {} rows: {
                 NativeCachedSidebarBatchSectionRows(rows: model.rows, modelIDs: ["A", "B", "C", "D", SidebarFolderToggleMotionTests.folderID.uuidString]) { row, _, _ in
                     Text(row.id).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .nativeSidebarFlipMotion()
-            .frame(width: 240, height: 300)
+            .frame(width: 240, height: height)
         }
     }
     static let folderID = UUID()
@@ -39,11 +39,11 @@ import XCTest
     private var hosting: NSHostingView<Rows>!
 
     /// D and C start as neighbours, then C goes into the folder: they keep their owner.
-    private func start() {
+    private func start(height: CGFloat = 300) {
         model = Model()
         model.rows = ["A", "B", "D", "C"].map { .init(visible: .init(entry: .init(row: .tab($0)), depth: 0), tab: nil) }
-        hosting = NSHostingView(rootView: Rows(model: model))
-        let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 240, height: 300),
+        hosting = NSHostingView(rootView: Rows(model: model, height: height))
+        let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 240, height: height),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = hosting
@@ -129,6 +129,23 @@ import XCTest
         XCTAssertTrue(clamps(held: 0))
         XCTAssertFalse(clamps(held: 500))
         XCTAssertTrue(clamps(held: 480))
+    }
+
+    func testAFoldAtTheEndOfAHoveredSidebarPlaysNoClamp() throws {
+        for hovered in [true, false] {
+            start(height: 3 * Self.pitch)
+            let marker = try XCTUnwrap(views(in: hosting).compactMap { $0 as? SidebarSectionsViewport.Marker }.first)
+            let scroll = try XCTUnwrap(marker.enclosingScrollView), document = try XCTUnwrap(scroll.documentView)
+            try XCTUnwrap(marker.viewport).hover(hovered)
+            run(0.1)
+            document.scroll(NSPoint(x: 0, y: document.frame.height))
+            run(0.1)
+            XCTAssertGreaterThan(scroll.contentView.bounds.minY, Self.pitch, "scrolled to the end")
+            Motion.list { model.rows = rows(collapsed: true) }
+            run(0.05)
+            let clamps = document.layer?.animationKeys()?.contains { $0.contains("clamp") } == true
+            XCTAssertEqual(clamps, !hovered, "hovered: \(hovered)")
+        }
     }
 
     override func setUp() async throws {
