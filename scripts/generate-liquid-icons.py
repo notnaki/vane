@@ -56,11 +56,12 @@ def render(d,out,px=512,rend='Default'):
     r=subprocess.run([TOOL,str(d),'--export-image','--output-file',str(out),'--platform','macOS','--rendition',rend,'--width',str(px),'--height',str(px),'--scale','1'],capture_output=True,text=True)
     if r.returncode or not Path(out).exists(): raise SystemExit(r.stdout + r.stderr)
 BK = {"automatic-gradient": "srgb:0.045,0.043,0.050,1"}
-def sea(pal, **k): return [('v.svg', vsvg('#F2EDE4', 1.05), {}), ('sea.png', paint(pal, 6, 3, **k), {'glass': False, 'shadow': 0})]
+def sea(pal, seed, scale=3, **k): return [('v.svg', vsvg('#F2EDE4', 1.05), {}), ('sea.png', paint(pal, seed, scale, **k), {'glass': False, 'shadow': 0})]
 # More of the tile stays near black, with dimmer streaks.
 DEEP = {'bias': 2.0, 'gain': .66}
-ICONS = {'Coal': sea('coal'), 'CoalViolet': sea('coalviolet', **DEEP),
-         'NightViolet': sea('nightviolet', **DEEP), 'Frost': sea('frost', **DEEP)}
+# Each finish has its own seed, so no two share a pattern.
+ICONS = {'Coal': sea('coal', 6), 'CoalViolet': sea('coalviolet', 185, **DEEP),
+         'NightViolet': sea('nightviolet', 206, 4.2, **DEEP), 'Frost': sea('frost', 123, **DEEP)}
 if __name__ == '__main__':
     for name, layers in ICONS.items():
         document = make(ROOT, name, BK, layers)
