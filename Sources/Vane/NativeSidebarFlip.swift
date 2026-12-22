@@ -123,6 +123,7 @@ extension View {
     @MainActor private final class Slides {
         var played: [Played] = []
         var clamp: Clamp?
+        weak var viewport: SidebarViewportHeight?
         nonisolated(unsafe) var liveScroll: NSObjectProtocol?
         deinit { if let liveScroll { NotificationCenter.default.removeObserver(liveScroll) } }
 
@@ -150,6 +151,21 @@ extension View {
             MainActor.assumeIsolated { slides?.cancel() }
         }
         return slides
+    }
+
+    static func attach(_ viewport: SidebarViewportHeight, to scroll: NSScrollView) {
+        slides(of: scroll).viewport = viewport
+    }
+
+    /// The pointer left and the sidebar's held height is about to fall to `height`: carries
+    /// the document along the scroll clamp that follows.
+    static func release(_ scroll: NSScrollView, to height: CGFloat) {
+        let clip = scroll.contentView.bounds
+        let clamped = clip.minY - max(0, height - clip.height)
+        guard !Motion.reduced, clamped > 0.5, let layer = scroll.documentView?.layer else { return }
+        count &+= 1
+        carry(layer, clamped: clamped, NativeSidebarFlip(approximating: Look.quick), slides(of: scroll),
+              key: "vane.sidebarFlip.clamp.\(count)")
     }
 
     /// Lands everything the sidebar around `section` still carries where it rests.
@@ -205,7 +221,7 @@ extension View {
     /// the document there, on its layer, so the clamp is never seen.
     private static func followClamp(_ scroll: NSScrollView, _ slides: Slides, document: NSView, shrink: CGFloat,
                                     _ motion: NativeSidebarFlip) {
-        guard let layer = document.layer, let parent = layer.superlayer else { return }
+        guard let layer = document.layer else { return }
         let clip = scroll.contentView
         if slides.clamp?.document != ObjectIdentifier(document) {
             slides.clamp = Clamp(document: ObjectIdentifier(document), offset: clip.bounds.minY, height: document.frame.height,
@@ -217,13 +233,19 @@ extension View {
         current.shrink += shrink
         slides.clamp = current
         layer.removeAnimation(forKey: current.key)
-        // The content never falls below the viewport (`SidebarViewportMinimumHeight`).
-        let height = max(current.viewport, current.height - current.shrink)
+        // The content never falls below the viewport, or below the height held while the
+        // pointer is over it (`SidebarViewportMinimumHeight`): then nothing clamps.
+        let height = max(current.viewport, slides.viewport?.held ?? 0, current.height - current.shrink)
         let clamped = current.offset - min(current.offset, max(0, height - current.viewport))
         guard clamped > 0.5, current.shrink > 0 else { return }
-        // Drawn `clamped` points further down the content than AppKit now scrolls it.
+        carry(layer, clamped: clamped, motion, slides, key: current.key)
+    }
+
+    /// Draws the document `clamped` points further down than AppKit now scrolls it, then to rest.
+    private static func carry(_ layer: CALayer, clamped: CGFloat, _ motion: NativeSidebarFlip, _ slides: Slides, key: String) {
+        guard let parent = layer.superlayer else { return }
         let scale = parent.convert(CGPoint(x: 0, y: 1), from: layer).y - parent.convert(CGPoint.zero, from: layer).y
-        slides.play(motion.animation(keyPath: "position.y", from: -clamped * scale), on: layer, key: current.key)
+        slides.play(motion.animation(keyPath: "position.y", from: -clamped * scale), on: layer, key: key)
     }
 
     private static func collect(_ layer: CALayer, own: CALayer, ancestors: Set<ObjectIdentifier>,

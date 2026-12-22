@@ -700,8 +700,18 @@ import vane
           formless = null;
           pauseDiscovery();
         });
-        listen(window, 'pageshow', function () {
+        listen(window, 'pageshow', function (e) {
           if (retired || !attachedDocument()) return;
+          // The first pageshow follows load: the pass at document end already ran and the
+          // observer has watched since. Only a page back from the cache starts over. A
+          // class or style can still have revealed a known or focused field by now.
+          if (!e.persisted && !paused) {
+            var active = deepActive(document);
+            if (passwords.length || (active && active.localName === 'input')) ready();
+            else if (active && (active.localName === 'iframe' || active.localName === 'frame'))
+              contexts.forEach(function (ctx) { ctx.ready(); });
+            return;
+          }
           discoverFrames(observe()); ready();
         });
         // A document that set document.domain shares its DOM with other hosts that did the
@@ -937,7 +947,11 @@ import vane
           if (tickTimer !== null) clearInterval(tickTimer);
           tickTimer = null; discoveryTimer = null; pending = false; changed = []; forced = false;
         });
-        discoverFrames(observe()); ready();
+        // The first pass walks every element and would hold up the page's own load event.
+        // A sign-in page gets it now; any other gets the paced pass, which also finds
+        // fields in shadow roots. The observer and focus listeners are on from here.
+        if (document.querySelector('input[type="password"]')) { discoverFrames(observe()); ready(); }
+        else { observer.observe(document, observation); forced = true; schedule(); }
       }
       function currentContext(target) {
         if (target) {

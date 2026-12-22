@@ -49,6 +49,8 @@ package struct WebView: NSViewRepresentable {
     var corners = CACornerMask()
     var tab: Tab?
     var store: TabStore?
+    /// What the host shows until the page paints, in place of `Look.pageGround`.
+    var blank: NSColor?
     private var mayMount: Bool {
         if CallPopout.holds(web) { return false }
         guard let tab, let store else { return true }
@@ -58,7 +60,11 @@ package struct WebView: NSViewRepresentable {
             && (!pane || store.activeSplit?.contains(tab.id) == true)
     }
 
-    package func makeNSView(context: Context) -> WebHost { WebHost(mayMount ? web : nil, offscreen: offscreen) }
+    package func makeNSView(context: Context) -> WebHost {
+        let host = WebHost(mayMount ? web : nil, offscreen: offscreen)
+        host.blank = blank
+        return host
+    }
     package func updateNSView(_ host: WebHost, context: Context) {
         if mayMount { host.show(web, keeping: live) } else { host.removePage() }
         host.offscreen = offscreen
@@ -237,11 +243,38 @@ package final class WebHost: NSView {
             PageResizeStyle.prepare(web, nextSize: next)
         }
         super.setFrameSize(newSize)
+        // The landing layout (or anything else) resized the host: it owns the page again.
+        if previous != newSize { endPageSlide() }
         if previous != newSize {
             resizeLayoutAckScheduled = false
             pageLayoutDidResize?()
         }
         if wasEmpty, !offscreen, let web { PageResizeStyle.warm(web) }
+    }
+
+    /// The page a sidebar opening is sizing directly (`SidebarOpeningPage`), with its
+    /// autoresizing mask, suspended so the host's resize at landing cannot apply twice.
+    private var slidingPage: (web: WKWebView, mask: NSView.AutoresizingMask)?
+
+    /// Sizes the shown page `width` wide at the host's origin, leaving the host as it is.
+    func slidePage(toWidth width: CGFloat) {
+        guard let web, web.superview === self else { return }
+        if slidingPage?.web !== web {
+            endPageSlide()
+            slidingPage = (web, web.autoresizingMask)
+            web.autoresizingMask = []
+        }
+        if web.frame.width != width { web.setFrameSize(NSSize(width: width, height: web.frame.height)) }
+    }
+
+    /// Hands the page back to autoresizing, filling the host.
+    func endPageSlide() {
+        guard let (page, mask) = slidingPage else { return }
+        slidingPage = nil
+        // A page moved to another host belongs to that host's resize owner now.
+        guard page.superview === self else { return }
+        page.autoresizingMask = mask
+        if page.frame != bounds { page.frame = bounds }
     }
 
     /// A resize owner handing the page back to autoresizing absorbs sub-point edge error.
@@ -321,8 +354,26 @@ package final class WebHost: NSView {
     /// doing the work alone.
     package override var wantsUpdateLayer: Bool { true }
     package override func updateLayer() {
-        layer?.backgroundColor = Look.pageGround.cgColor
+        layer?.backgroundColor = (blank ?? Look.pageGround).cgColor
         recent.filter { $0.superview === self }.forEach(ground)
+    }
+
+    /// A colour to wear instead of the grey until the page paints: a Peek's card takes the
+    /// page it grew out of (see `pageColour`). The page's own rubber-band keeps the grey.
+    var blank: NSColor? { didSet { needsDisplay = true } }
+
+    /// The background `web`'s page declares, or nil when it is on the other side of light
+    /// and dark from `appearance`, the window it is for: a white card in a dark Space is the
+    /// flash `pageGround` is there to stop. `ground` overrides `underPageBackgroundColor`, and WebKit only answers
+    /// with the page's own colour while nothing does, so the override steps aside to ask.
+    static func pageColour(of web: WKWebView, in appearance: NSAppearance) -> NSColor? {
+        let override = web.underPageBackgroundColor
+        web.underPageBackgroundColor = nil
+        defer { web.underPageBackgroundColor = override }
+        guard let colour = web.underPageBackgroundColor.usingColorSpace(.sRGB), colour.alphaComponent == 1
+        else { return nil }
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return MainToolbarBar.light(colour) == dark ? nil : colour
     }
 
     private func ground(_ web: WKWebView) {
@@ -331,7 +382,7 @@ package final class WebHost: NSView {
             colour = colour.usingColorSpace(.sRGB) ?? colour
         }
         if web.responds(to: Selector(("_setBackgroundColor:"))) {
-            web.perform(Selector(("_setBackgroundColor:")), with: colour)
+            web.perform(Selector(("_setBackgroundColor:")), with: blank ?? colour)
         }
         web.underPageBackgroundColor = colour
     }
@@ -824,7 +875,7 @@ private struct SidebarSurfaceLayout: ViewModifier {
                 ZStack {
                     // Reduce Transparency is the blur view's own job, as it always was.
                     if floating && !store.isPrivate && BrowserThemes.shared.glass {
-                        WindowGlass()
+                        SpaceGlass(gesture: store.spaceGesture)
                     }
                     NativeThemeWashCopy(gesture: store.spaceGesture)
                 }
@@ -946,13 +997,14 @@ private struct SpaceGroundContent: View {
 
     var body: some View {
         let here = gesture.outgoing?.space ?? (store.isLittle ? store.chromeSpace : store.swipeSpace)
-        let systemDark = here?.appearance == nil ? scheme == .dark
+        // Mid-landing the window already has the arriving Space's appearance, not the system's.
+        let systemDark = here?.appearance == nil && !gesture.swiping ? scheme == .dark
             : NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let mine = surface(of: here, systemDark: systemDark)
         let pull = pulled(from: mine, systemDark: systemDark)
         let wash = mine.mixed(towards: pull.surface, fraction: pull.fraction)
         ZStack {
-            if glass { WindowGlass() }
+            if glass { SpaceGlass(gesture: gesture) }
             if store.isPrivate { Color(hex: Profile.incognito.colorHex) }
             NativeThemeWash(wash: wash, reduced: reduceMotion, gesture: gesture,
                             origin: mine, destination: pull.surface, fallback: store.profile,
@@ -1167,6 +1219,8 @@ struct WebCard: View {
             .animation(reduceMotion || batterySaver.isActive ? nil : .easeOut(duration: 0.2),
                        value: profileManager.saveFailures)
         }
+        // An agent driving this window through `vane`: top centre, over the page it acts on.
+        .overlay(alignment: .top) { AgentControlPill(owner: ObjectIdentifier(store)).padding(.top, 10) }
         // Drag targets stay above the page controls without determining its size.
         .overlay { SplitDropWell() }
         // The status bar: the hovered link's url, bottom-left, inside the card's clip the
@@ -3455,6 +3509,7 @@ private struct FavoriteTile: View {
     if TabShares.shared.sharing(tab.id) != nil { bits.append("being shared") }
     if TabAudio.isMuted(tab) { bits.append("muted") } else if tab.audible { bits.append("playing audio") }
     if store.extensions.debugger.session(on: tab.id) != nil { bits.append("controlled by an extension") }
+    if tab.agentUse != nil { bits.append("in use by an agent") }
     if tab.needsRecovery { bits.append("paused after an unexpected stop, select to recover") }
     else if tab.sidebarSleeping { bits.append("sleeping") }
     else { bits.append(tab.loading ? "loading" : "loaded") }
@@ -4626,18 +4681,28 @@ struct SidebarScrollCutoffs: Equatable {
 /// scroller in a hosted sidebar. This marker owns no input or accessibility node.
 @MainActor struct SidebarSectionsViewport: NSViewRepresentable {
     var tracesLiveInput = false
+    var viewport: SidebarViewportHeight?
     final class Marker: NSView {
         var tracesLiveInput = false { didSet { refreshTrace() } }
+        weak var viewport: SidebarViewportHeight? { didSet { attachViewport() } }
         private var scrollTrace: SidebarScrollTrace?
         private weak var tracedClip: NSClipView?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            attachViewport()
             refreshTrace()
         }
         override func viewDidMoveToSuperview() {
             super.viewDidMoveToSuperview()
+            attachViewport()
             refreshTrace()
+        }
+        /// The layers' scroll clamp must know the height this viewport holds, and the reverse.
+        private func attachViewport() {
+            guard let viewport, let scroll = enclosingScrollView, viewport.scroll !== scroll else { return }
+            viewport.scroll = scroll
+            NativeSidebarFlipFollowers.attach(viewport, to: scroll)
         }
         func refreshTrace() {
             guard SidebarScrollTrace.enabled else { return }
@@ -4663,6 +4728,7 @@ struct SidebarScrollCutoffs: Equatable {
     func makeNSView(context: Context) -> Marker { Marker(frame: .zero) }
     func updateNSView(_ view: Marker, context: Context) {
         view.tracesLiveInput = tracesLiveInput
+        if view.viewport !== viewport { view.viewport = viewport }
         if SidebarScrollTrace.enabled {
             DispatchQueue.main.async { [weak view] in view?.refreshTrace() }
         }
@@ -4690,7 +4756,7 @@ struct SidebarScrollCutoffs: Equatable {
 /// Short content still fills the scroll viewport. Only this frame observes the
 /// viewport's height: as state of the layout it rebuilt the header and every
 /// section on each frame of a vertical window resize.
-final class SidebarViewportHeight: ObservableObject {
+@MainActor final class SidebarViewportHeight: ObservableObject {
     @Published var height: CGFloat = 0
     /// While the pointer is over the sidebar, content keeps the tallest height it has had.
     /// Scrolled to the bottom, a closed tab would otherwise shrink it, the offset would
@@ -4700,6 +4766,7 @@ final class SidebarViewportHeight: ObservableObject {
     @Published var held: CGFloat = 0
     var natural: CGFloat = 0
     var hovering = false
+    weak var scroll: NSScrollView?
 
     func measure(_ height: CGFloat) {
         natural = height
@@ -4709,6 +4776,8 @@ final class SidebarViewportHeight: ObservableObject {
     func hover(_ inside: Bool) {
         hovering = inside
         let next = inside ? natural : 0
+        // Letting the slack go clamps the offset at once; the list slides there instead.
+        if !inside, held > natural, let scroll { NativeSidebarFlipFollowers.release(scroll, to: natural) }
         if held != next { held = next }
     }
 }
@@ -4769,7 +4838,7 @@ package struct SpaceSectionsLayout<Header: View, Rows: View>: View {
                     .background {
                         if allowsWindowDrag { WindowDragArea() }
                     }
-                    .background(SidebarSectionsViewport(tracesLiveInput: tracesLiveInput))
+                    .background(SidebarSectionsViewport(tracesLiveInput: tracesLiveInput, viewport: viewport))
             }
             .scrollIndicators(.never)
             // A list change lands at once; the native sections play its motion on layers.
@@ -5611,7 +5680,6 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
     var hoverLeadingInset: CGFloat = 0
     var hoverHighlight = true
     var trailingInset: CGFloat = Look.rowTrailingInset
-    var hoverChanged: (Bool) -> Void = { _ in }
     let action: () -> Void
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let label: () -> Label
@@ -5626,13 +5694,13 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
                  keyboardEnabled: Bool = true, labelSpacing: CGFloat = Look.rowSpacing,
                  hoverLeadingInset: CGFloat = 0, hoverHighlight: Bool = true,
                  trailingInset: CGFloat = Look.rowTrailingInset,
-                 hoverChanged: @escaping (Bool) -> Void = { _ in }, action: @escaping () -> Void,
+                 action: @escaping () -> Void,
                  @ViewBuilder leading: @escaping () -> Leading, @ViewBuilder label: @escaping () -> Label,
                  @ViewBuilder trailing: @escaping () -> Trailing) {
         self.selected = selected; self.ticked = ticked; self.held = held; self.dimmed = dimmed
         self.keyboardEnabled = keyboardEnabled; self.labelSpacing = labelSpacing
         self.hoverLeadingInset = hoverLeadingInset; self.hoverHighlight = hoverHighlight
-        self.trailingInset = trailingInset; self.hoverChanged = hoverChanged; self.action = action
+        self.trailingInset = trailingInset; self.action = action
         self.leading = leading; self.label = label; self.trailing = trailing
     }
 
@@ -5641,7 +5709,7 @@ package struct SidebarRow<Leading: View, Label: View, Trailing: View>: View {
             surface
                 .modifier(Feel02PressFeedback(enabled: keyboardEnabled && !held, cornerRadius: highlightRadius,
                                               hoverChanged: { next in
-                    if hovering != next { hovering = next; hoverChanged(next) }
+                    if hovering != next { hovering = next }
                 }))
                 .contentShape(.rect)
                 .onGeometryChange(for: CGRect?.self) { [tracksFrame = hovering] in
@@ -6430,7 +6498,6 @@ struct SidebarTabPresentation: View {
                    hoverLeadingInset: returning ? Look.rowInset + Look.rowIcon + Look.returnMarkerWidth : 0,
                    hoverHighlight: !returning || !returnHovering,
                    trailingInset: Look.tabRowTrailingInset,
-                   hoverChanged: { [store, tab] in Predictive.rowHovered(tab, in: store, $0) },
                    action: action) {
             // Match the projected child indent without moving the row highlight.
             if hasBranchDisclosure { Color.clear.frame(width: Look.folderIndent) }
@@ -7202,6 +7269,7 @@ private struct TabRowTrailing: View {
             // Do not construct that button's focus/tooltip graph in every preview.
             HStack(spacing: 0) {
                 debuggerGlyph
+                AgentTabGlyph(use: tab.agentUse)
                 if tab.audible || TabAudio.isMuted(tab) { audioGlyph }
                 branchCount
                 if tab.sidebarSleeping { moon }
@@ -7256,6 +7324,7 @@ private struct TabRowTrailing: View {
         // belongs to the row's own tap and so *shows* the tab from between its two glyphs.
         HStack(spacing: 0) {
             debuggerGlyph
+            AgentTabGlyph(use: tab.agentUse)
             if tab.audible || TabAudio.isMuted(tab) {
                 Button { TabAudio.toggleMute(tab) } label: {
                     audioGlyph

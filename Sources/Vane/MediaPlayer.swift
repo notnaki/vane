@@ -247,7 +247,7 @@ package enum MediaTray {
       // seconds, and a feed's muted video starting in that window is still an ad.
       var prompted = new WeakSet(), heard = new WeakSet();
       function counts(el) {
-        if (el === pipMedia) { return true; }
+        if (pipMedia && el === pipMedia.deref()) { return true; }
         if (el.tagName !== 'AUDIO') { return !el.muted || heard.has(el); }
         return el.loop || el.duration >= \(Int(notificationLength)) || prompted.has(el);
       }
@@ -280,7 +280,8 @@ package enum MediaTray {
       // The element the tray's play/pause drives: whatever is running, or failing that the
       // first one on the page, which is what a paused player is.
       function media() {
-        if (pipMedia && pipMedia.isConnected) { return pipMedia; }
+        var floating = pipMedia && pipMedia.deref();
+        if (floating && floating.isConnected) { return floating; }
         var first = null, running = null;
         function earlier(a, b) {
           return !a || (b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING) ? b : a;
@@ -292,16 +293,19 @@ package enum MediaTray {
           }
         }
         if (running) {
-          if (running !== lastMedia) { prevMedia = lastMedia; lastMedia = running; }
+          // Weakly held: a player the page removed would otherwise keep its media and its
+          // whole detached tree until two more have played.
+          if (!lastMedia || running !== lastMedia.deref()) { prevMedia = lastMedia; lastMedia = new WeakRef(running); }
           return running;
         }
         // When the latest player ended over one that is only paused (a ringtone over a
         // paused song), the paused one is still the player; otherwise the ended one is
         // reported as ended. Elements that never played never take over.
-        if (lastMedia && (lastMedia.ended || !lastMedia.isConnected) && prevMedia && prevMedia.isConnected && !prevMedia.ended) {
-          return prevMedia;
+        var latest = lastMedia && lastMedia.deref(), before = prevMedia && prevMedia.deref();
+        if (lastMedia && (!latest || latest.ended || !latest.isConnected) && before && before.isConnected && !before.ended) {
+          return before;
         }
-        if (lastMedia && lastMedia.isConnected) { return lastMedia; }
+        if (latest && latest.isConnected) { return latest; }
         return first;
       }
       function report() {
@@ -322,7 +326,7 @@ package enum MediaTray {
       }
       document.addEventListener('webkitpresentationmodechanged', function (e) {
         if (e.target && e.target.webkitPresentationMode === 'picture-in-picture') {
-          pipMedia = e.target;
+          pipMedia = new WeakRef(e.target);
           report();
         }
       }, true);

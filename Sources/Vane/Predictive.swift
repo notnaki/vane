@@ -3,9 +3,9 @@ import WebKit
 
 extension Prefs {
     /// Settings › Advanced › Performance, experimental: learn the user's habits and get
-    /// pages ready before they are asked for. Off unless turned on.
+    /// pages ready before they are asked for. On unless turned off.
     package static var predictiveLoading: Bool {
-        get { UserDefaults.vane.bool(forKey: "predictiveLoading") }
+        get { UserDefaults.vane.object(forKey: "predictiveLoading") as? Bool ?? true }
         set { UserDefaults.vane.set(newValue, forKey: "predictiveLoading") }
     }
 }
@@ -83,10 +83,9 @@ extension Prefs {
     static let linger: Duration = .milliseconds(120)
 
     private static var recent: [String: Date] = [:]
-    private static var hoveredRow: UUID?
 
-    // Extensions can veto speculative connections and hover wakes in their
-    // profile, never turn on the user's global opt-in or bypass power limits.
+    // Extensions can veto speculative connections in their
+    // profile, never override the user's global switch or bypass power limits.
     package static var predictionBlocked = Set<UUID>()
     static func canPredict(_ tab: Tab) -> Bool {
         Habits.active && !tab.isPrivate && !predictionBlocked.contains(tab.profileID)
@@ -129,21 +128,6 @@ extension Prefs {
             try? await Task.sleep(for: linger)
             guard let tab, tab.hoveredLink?.url == link else { return }
             preconnect(URL(string: link), from: tab)
-        }
-    }
-
-    /// The pointer came to rest on a sidebar row. A sleeping tab starts waking, the way
-    /// selecting it would; a locked folder's tab is left for its unlock to wake.
-    static func rowHovered(_ tab: Tab, in store: TabStore, _ hovering: Bool) {
-        guard hovering else { if hoveredRow == tab.id { hoveredRow = nil }; return }
-        guard canPredict(tab), tab.suspended else { return }
-        hoveredRow = tab.id
-        Task { @MainActor [weak tab, weak store] in
-            try? await Task.sleep(for: linger)
-            guard let tab, let store, hoveredRow == tab.id, canPredict(tab), tab.suspended,
-                  !store.isTabLocked(tab.id) else { return }
-            tab.lastActive = .now
-            tab.resume()
         }
     }
 }

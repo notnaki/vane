@@ -111,6 +111,13 @@ extension SnapshotPersistence {
                [active, pinned, priv, playing, typing, loading, already, blank]
                    .allSatisfy { !shouldSuspend($0, after: 0) })
 
+        // MARK: waking from a long sleep
+        let bedtime = Date(timeIntervalSince1970: 0)
+        assert("a wake with no sleep seen is not a long sleep", !sleptLongEnough(from: nil, to: bedtime))
+        assert("a short nap is not a long sleep",
+               !sleptLongEnough(from: bedtime, to: bedtime.addingTimeInterval(longSleep - 1)))
+        assert("a night is", sleptLongEnough(from: bedtime, to: bedtime.addingTimeInterval(8 * hour)))
+
         // MARK: keep-loaded sites
         let exact = KeepLoadedRule(host: "example.com")
         let wide = KeepLoadedRule(host: "example.com", subdomains: true)
@@ -324,6 +331,12 @@ extension SnapshotPersistence {
         assert("the toggle round-trips on", Prefs.suspendTabs == true)
         Prefs.suspendAfter = 90
         assert("the interval round-trips", Prefs.suspendAfter == 90)
+        let hadPredictive = defaults.object(forKey: "predictiveLoading")
+        defer { defaults.set(hadPredictive, forKey: "predictiveLoading") }
+        defaults.removeObject(forKey: "predictiveLoading")
+        assert("predictive loading is on out of the box", Prefs.predictiveLoading)
+        Prefs.predictiveLoading = false
+        assert("turning predictive loading off sticks", !Prefs.predictiveLoading)
         defaults.set(0, forKey: "suspendAfter")
         assert("a zero interval in defaults falls back to the default, not to instant",
                Prefs.suspendAfter == 30 * 60)

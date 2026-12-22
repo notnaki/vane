@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import WebKit
 import vane
+import VaneSettingsKit
 
 extension ExtensionHost {
     package func userScriptsAnswer(_ operation: String, _ arguments: [String: Any], for context: WKWebExtensionContext, tab shim: ExtTab?) async throws -> Any {
@@ -122,15 +123,14 @@ package struct ExtensionUserScriptsOption: View {
 
     package var body: some View {
         if host.acceptedManifest(of: entry.path).map(ExtensionUserScriptsAPI.declared) == true {
-            VStack(alignment: .leading, spacing: 9) {
-                Text("User Scripts").font(.headline)
-                Toggle("Allow User Scripts", isOn: Binding(
-                    get: { ExtensionUserScriptsAPI.isAllowed(path: entry.path, profileID: host.profileID) },
-                    set: { host.setUserScriptsAllowed($0, for: entry.path) }))
-                    .toggleStyle(.switch).controlSize(.small).fixedSize()
-                    .disabled(entry.busy)
-                Text("It can run code it was not reviewed with on sites it can access. Turning this on or off restarts it.")
-                    .font(.caption).foregroundStyle(.secondary)
+            SettingsSection("User scripts") {
+                SettingsCard {
+                    ExtensionOptionRow(title: "Allow user scripts",
+                                       detail: "It can run code it was not reviewed with on sites it can access. Turning this on or off restarts it.",
+                                       isOn: Binding(get: { ExtensionUserScriptsAPI.isAllowed(path: entry.path, profileID: host.profileID) },
+                                                     set: { host.setUserScriptsAllowed($0, for: entry.path) }))
+                        .disabled(entry.busy)
+                }
             }
         }
     }

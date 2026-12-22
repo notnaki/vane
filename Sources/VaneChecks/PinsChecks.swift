@@ -19,6 +19,10 @@ extension Pins {
                        && working.extensionStatus == .working && working.shownName == "Claude")
             assert("a folder the user named with a status emoji keeps it",
                    mine.extensionStatus == nil && mine.shownName == mine.name)
+            var renamed = claude; renamed.name = claude.named("Notes")
+            assert("renaming an extension's folder keeps its status",
+                   renamed.extensionStatus == .done && renamed.shownName == "Notes"
+                       && mine.named("Mine") == "Mine")
         }
         /// A section of loose tabs, named "a", "b"… so the assertions read as lists.
         func flat(_ ids: String...) -> Pins {

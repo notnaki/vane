@@ -32,7 +32,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
 @MainActor package final class LinkContextWebView: WKWebView, NSMenuItemValidation {
     /// Public WebKit commands can publish `url` synchronously, before policy callbacks.
     /// Keep every caller (including history menus and site controls) behind the same guard.
-    weak var navigationOwner: Tab?
+    package weak var navigationOwner: Tab?
 
     /// WebKit makes its view first responder whenever page script focuses an element, so
     /// a page could pull the keyboard out of Find or the command bar and wait there for a
@@ -187,8 +187,19 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         super.mouseDown(with: event)
     }
 
+    /// An agent's right click (`vane browse click --right`) still reaches the page as a
+    /// contextmenu event, but opens no native menu, whose tracking would wait for a person.
+    /// A deadline (system uptime), so a page that prevents its menu can't eat the user's next one.
+    package var suppressMenusUntil: TimeInterval = 0
+
     package override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
+        if ProcessInfo.processInfo.systemUptime < suppressMenusUntil {
+            suppressMenusUntil = 0
+            menu.removeAllItems()
+            DispatchQueue.main.async { menu.cancelTrackingWithoutAnimation() }
+            return
+        }
         if activeMenu !== menu {
             originalItems = menu.items.map { ($0, $0.title) }
             pageContextMenu = nil
@@ -678,6 +689,9 @@ package struct TitleReveal: Equatable, Sendable {
     var pipFrame: WKFrameInfo?
     /// Making noise the user can hear. Muting the tab clears it.
     @Published var audible = false
+    /// An agent driving Vane through the `vane` CLI is using this tab: the sidebar row's
+    /// glyph. Set and cleared by `AgentControlActivity`.
+    @Published package var agentUse: AgentUse?
     @Published package var favicon: NSImage?
     /// The link under the pointer, for the status bar. nil when nothing is hovered. Only
     /// the status bar reads it, so crossing links redraws nothing else; see `progress`.
@@ -1472,6 +1486,17 @@ package struct TitleReveal: Equatable, Sendable {
         release()
     }
 
+    /// Rebuild a page whose content process stopped answering, in place: the same
+    /// back/forward list and scroll position, on a new process. Parked first and woken a
+    /// turn later, so SwiftUI sees the old view go and mounts the new one rather than
+    /// holding on to the view `release` just took down.
+    package func revive() {
+        guard !tornDown, !suspended, easelSession == nil, vanePage == nil, existingWeb != nil else { return }
+        suspend()
+        guard suspended else { return }
+        Task { @MainActor [weak self] in self?.resume() }
+    }
+
     /// A lock also parks pages still loading their first URL and removes cached pixels.
     func suspendForFolderLock() {
         if let url = currentURL ?? homeURL {
@@ -1598,6 +1623,7 @@ package struct TitleReveal: Equatable, Sendable {
         SiteBoosts.forget(tab: self)
         endPermissionDocument()
         WebNotifications.drop(tabID: id)
+        ControlHooks.tabClosed(id)
         presentationGeneration += 1
         windowSnapshot = nil
         easelSession?.liveItems.removeAll()
@@ -5505,11 +5531,16 @@ package struct Stash {
 
     /// A space can pin its window to light or dark; nil inherits the browser
     /// appearance, which follows the system by default.
-    package func applySpaceAppearance() {
-        switch isPrivate ? "dark" : chromeSpace?.appearance {
-        case "light": window?.appearance = NSAppearance(named: .aqua)
-        case "dark":  window?.appearance = NSAppearance(named: .darkAqua)
-        default:      window?.appearance = nil
+    /// `arriving` is a Space the window is about to show.
+    package func applySpaceAppearance(of arriving: Space? = nil) {
+        window?.appearance = pinnedAppearance(of: arriving ?? chromeSpace)
+    }
+
+    func pinnedAppearance(of space: Space?) -> NSAppearance? {
+        switch isPrivate ? "dark" : space?.appearance {
+        case "light": NSAppearance(named: .aqua)
+        case "dark":  NSAppearance(named: .darkAqua)
+        default:      nil
         }
     }
 

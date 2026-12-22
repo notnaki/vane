@@ -8,7 +8,7 @@ of these need a Vane account.
 
 ## Extensions
 
-Open **Extensions → Manage Extensions…**, **Settings → Advanced → Developer → Manage Extensions…**, or type
+Open **Extensions → Manage Extensions…**, **Settings → Advanced → Developer → Extensions → Manage…**, or type
 **Manage Extensions** in the command bar. The Extensions page opens as a
 [settings tab](BROWSING.md#settings-pages-in-a-tab); its profile menu picks whose
 extensions you see. Each profile has its own extensions. Private windows run none.
@@ -297,6 +297,15 @@ Xcode's `appintentsmetadataprocessor` to write `Metadata.appintents` into the ap
 macOS lists the actions of ad-hoc signed builds but rejects some of their App Intents
 requests, since they have no team ID, so try them in a build signed with your team.
 
+## Agents and the `vane` CLI
+
+With Settings → Advanced → Developer → **Allow agents to control Vane** on, agents running
+as you can drive Vane from a terminal with `Vane.app/Contents/Helpers/vane`: open tabs,
+read pages, click, type and take screenshots. A pill with **Stop** shows at the top of the page while an agent
+uses a page or a tab. It can't quit Vane, delete data, install extensions or change privacy
+and security settings, but its `eval` command can read anything a page can, passwords typed into it
+included, which is why the switch is off by default. See [the `vane` CLI](CLI.md).
+
 ## Live Folders
 
 A Live Folder is a pinned folder that fills itself. Choose **New Live Folder** from a
@@ -412,7 +421,7 @@ The extension's tabs sit next to Elements and Console.
   Like uBlock Origin, `set-constant` locks its property, so a page script that later
   declares that name (`function x(){}`, `let x`) fails to run.
 - **Settings and system APIs:** `privacy.network.networkPredictionEnabled` controls
-  whether Vane may warm connections or wake sleeping tabs on hover in this profile.
+  whether Vane may warm connections in this profile.
   It cannot enable predictive loading in Settings, override power limits, or control
   WebKit’s own DNS behavior. `fontSettings` covers only the minimum size and the font list. `chrome.proxy` takes a PAC
   script only when it sends each site direct or through one proxy server, and then only the

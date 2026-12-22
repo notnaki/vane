@@ -16,20 +16,27 @@ struct ThemeWash: VectorArithmetic {
             values += [a.red + (b.red - a.red) * f, a.green + (b.green - a.green) * f,
                        a.blue + (b.blue - a.blue) * f]
         }
-        values += [opacity, grain, colors.count == 3 ? 1 : 0]
+        values += [opacity, grain, colors.count == 3 ? 1 : 0, 0]
     }
 
     /// Resolve gesture endpoints from their captured Spaces, even before SwiftUI has
     /// rendered the first input sample or the newly selected page.
     @MainActor static func space(_ space: Space?, fallback: Profile, profiles: [Profile], systemDark: Bool,
                                  glass: Bool) -> Self {
+        let dark = space?.appearance == "dark" ? true : space?.appearance == "light" ? false : systemDark
+        var wash = surface(space, fallback: fallback, profiles: profiles, dark: dark, glass: glass)
+        wash.dark = dark ? 1 : 0
+        return wash
+    }
+
+    @MainActor private static func surface(_ space: Space?, fallback: Profile, profiles: [Profile], dark: Bool,
+                                           glass: Bool) -> Self {
         // Incognito is an opaque black surface, independent of the desktop behind
         // the window and the neutral mixing used by ordinary Space themes.
         if fallback.id == Profile.incognito.id {
             return Self(colors: [ThemeColor(red: 0, green: 0, blue: 0)],
                         strength: 1, opacity: 1, grain: 0)
         }
-        let dark = space?.appearance == "dark" ? true : space?.appearance == "light" ? false : systemDark
         // Resolve here so tracking, landing and floating sidebars share the same wash.
         // A browser override must not disappear in a Space whose tint is set to zero.
         let colors = BrowserThemes.shared.surface(dark: dark)
@@ -62,7 +69,7 @@ struct ThemeWash: VectorArithmetic {
     }
 
     private init(values: [Double]) { self.values = values }
-    static var zero: Self { Self(values: Array(repeating: 0, count: 12)) }
+    static var zero: Self { Self(values: Array(repeating: 0, count: 13)) }
     static func + (lhs: Self, rhs: Self) -> Self { Self(values: zip(lhs.values, rhs.values).map(+)) }
     static func - (lhs: Self, rhs: Self) -> Self { Self(values: zip(lhs.values, rhs.values).map(-)) }
     mutating func scale(by rhs: Double) { values = values.map { $0 * rhs } }
@@ -77,6 +84,12 @@ struct ThemeWash: VectorArithmetic {
     }
     var grain: Double { values[10] }
     var overlay: Double { values[11] }
+    /// How much of the dark blur shows under the wash. Part of the vector, so the blur
+    /// blends with the colour instead of flipping with the window's appearance.
+    var dark: Double {
+        get { values[12] }
+        set { values[12] = newValue }
+    }
     var baseEnd: ThemeColor {
         let a = colors[2], b = colors[1]
         return ThemeColor(red: a.red + (b.red - a.red) * overlay,
@@ -190,6 +203,83 @@ struct NativeThemeWash: NSViewRepresentable {
     }
 }
 
+/// The window's blur, light and dark at once, blended by the Space's wash. One blur view
+/// following the window's appearance swapped its material in a single frame, late in a
+/// swipe between a light and a dark Space, while the colour above it was still travelling.
+struct SpaceGlass: NSViewRepresentable {
+    let gesture: SpaceGesture
+    func makeNSView(context: Context) -> SpaceGlassSurface { SpaceGlassSurface() }
+    func updateNSView(_ view: SpaceGlassSurface, context: Context) {
+        gesture.groundGlasses.add(view)
+        gesture.groundSurface?.addGlass(view)
+    }
+}
+
+extension NSAppearance {
+    var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+}
+
+@MainActor final class SpaceGlassSurface: NSView {
+    let light = WindowGlass.surface(.aqua)
+    let dark = WindowGlass.surface(.darkAqua)
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        for view in [light, dark] {
+            view.wantsLayer = true
+            view.autoresizingMask = [.width, .height]
+            addSubview(view)
+        }
+        // Until the wash arrives, as the window looks.
+        show(NSApplication.shared.effectiveAppearance.isDark ? 1 : 0)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// `animation` runs over the new value; without one the blend stands still there.
+    func show(_ amount: Double, animation: CAAnimation? = nil) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dark.layer?.removeAnimation(forKey: "opacity")
+        dark.alphaValue = amount
+        if let animation { join(animation) } else { settle() }
+        CATransaction.commit()
+    }
+
+    /// Only the model: an installed animation keeps showing its own curve.
+    func track(_ amount: Double) {
+        dark.alphaValue = amount
+        settle()
+    }
+
+    func join(_ animation: CAAnimation) {
+        light.isHidden = false
+        dark.isHidden = false
+        dark.layer?.add(animation, forKey: "opacity")
+    }
+
+    /// A blur mounted part-way through a blend joins it where it is.
+    func copyBlend(to other: SpaceGlassSurface) {
+        guard let source = dark.layer, let layer = other.dark.layer,
+              let installed = source.animation(forKey: "opacity"),
+              let animation = installed.copy() as? CAAnimation else { return }
+        animation.beginTime = layer.convertTime(source.convertTime(installed.beginTime, to: nil), from: nil)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak other] in MainActor.assumeIsolated { other?.settle() } }
+        other.join(animation)
+        CATransaction.commit()
+    }
+
+    /// At rest only one of the two full-window blurs is drawn.
+    func settle() {
+        guard dark.layer?.animation(forKey: "opacity") == nil else { return }
+        let hidesLight = dark.alphaValue >= 1, hidesDark = dark.alphaValue <= 0
+        if light.isHidden != hidesLight { light.isHidden = hidesLight }
+        if dark.isHidden != hidesDark { dark.isHidden = hidesDark }
+    }
+}
+
 /// Repaint the same wash over the page, with the window's gradient coordinates.
 /// The original surface remains the sole owner of native Space transitions.
 struct NativeThemeWashCopy: NSViewRepresentable {
@@ -224,6 +314,7 @@ private final class ThemeGrainFadeCompletion: NSObject, CAAnimationDelegate {
     private var grainFadeToken: UUID?
     private let copies = NSHashTable<ThemeWashSurface>.weakObjects()
     private weak var copySource: ThemeWashSurface?
+    private let glasses = NSHashTable<SpaceGlassSurface>.weakObjects()
     private let copyOrigin: CGPoint
     var nativeAnimating: Bool { nativeToken != nil }
     override var isFlipped: Bool { true }
@@ -256,7 +347,18 @@ private final class ThemeGrainFadeCompletion: NSObject, CAAnimationDelegate {
         copy.needsLayout = true
     }
 
+    func addGlass(_ glass: SpaceGlassSurface) {
+        guard !glasses.contains(glass) else { return }
+        let shown = glasses.allObjects.first
+        glasses.add(glass)
+        if let target { glass.show(target.dark) }
+        shown?.copyBlend(to: glass)
+    }
+
     private func copyInstalledAnimations(to copy: ThemeWashSurface) {
+        if let shown = glasses.allObjects.first {
+            for glass in copy.glasses.allObjects { shown.copyBlend(to: glass) }
+        }
         // A newly mounted copy can join a transition already on the compositor.
         for (source, destination) in zip([base, overlay, tint, grain.layer],
                                          [copy.base, copy.overlay, copy.tint, copy.grain.layer]) {
@@ -310,6 +412,7 @@ private final class ThemeGrainFadeCompletion: NSObject, CAAnimationDelegate {
         overlay.opacity = Float(wash.overlay)
         tint.opacity = Float(wash.opacity)
         grain.layer?.opacity = Float(wash.grain * Look.grainMax)
+        for glass in glasses.allObjects { glass.track(wash.dark) }
         CATransaction.commit()
         for copy in copies.allObjects { copy.trackModel(wash) }
     }
@@ -340,6 +443,10 @@ private final class ThemeGrainFadeCompletion: NSObject, CAAnimationDelegate {
         grainFadeToken = nil
         for layer in [base, overlay, tint, grain.layer].compactMap({ $0 }) { layer.removeAllAnimations() }
         grain.isHidden = (target?.grain ?? 0) <= 0
+        for glass in glasses.allObjects {
+            glass.dark.layer?.removeAnimation(forKey: "opacity")
+            glass.settle()
+        }
         for copy in copies.allObjects { copy.finishAnimations() }
     }
 
@@ -351,6 +458,9 @@ private final class ThemeGrainFadeCompletion: NSObject, CAAnimationDelegate {
         }
         if let layer = grain.layer {
             values["grain.opacity"] = layer.presentation()?.opacity ?? layer.opacity
+        }
+        if let layer = glasses.allObjects.first?.dark.layer {
+            values["glass.opacity"] = layer.presentation()?.opacity ?? layer.opacity
         }
         return ThemeWashPresentation(values: values)
     }
@@ -402,6 +512,24 @@ private final class ThemeGrainFadeCompletion: NSObject, CAAnimationDelegate {
         target = wash
         grainFadeToken = nil
         let rate = Float(window?.screen?.maximumFramesPerSecond ?? 60)
+        func animation(_ key: String, from: Any?, to value: Any) -> CABasicAnimation {
+            let animation = (native?.copy() as? CABasicAnimation) ?? CABasicAnimation(keyPath: key)
+            animation.keyPath = key
+            animation.fromValue = from
+            animation.toValue = value
+            animation.duration = duration
+            if native == nil { animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut) }
+            else {
+                // Point-model values may lag a joined native timeline. Hold
+                // its endpoint until the owning landing explicitly releases it.
+                animation.fillMode = .forwards
+                animation.isRemovedOnCompletion = false
+            }
+            // Every fade, native travel or not, at the display's full rate (#437):
+            // left to Core Animation a Space switch's colour fade drops frames.
+            animation.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+            return animation
+        }
         func set(_ layer: CALayer, _ key: String, _ name: String, _ value: Any, _ initial: Any?) {
             let from = animate ? (presentedStart?.values["\(name).\(key)"] ?? initial
                 ?? layer.presentation()?.value(forKeyPath: key) ?? layer.value(forKeyPath: key)) : nil
@@ -410,21 +538,7 @@ private final class ThemeGrainFadeCompletion: NSObject, CAAnimationDelegate {
             layer.setValue(value, forKeyPath: key)
             layer.removeAnimation(forKey: key)
             if animate {
-                let animation = (native?.copy() as? CABasicAnimation) ?? CABasicAnimation(keyPath: key)
-                animation.keyPath = key
-                animation.fromValue = from
-                animation.toValue = value
-                animation.duration = duration
-                if native == nil { animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut) }
-                else {
-                    // Point-model values may lag a joined native timeline. Hold
-                    // its endpoint until the owning landing explicitly releases it.
-                    animation.fillMode = .forwards
-                    animation.isRemovedOnCompletion = false
-                }
-                // Every fade, native travel or not, at the display's full rate (#437):
-                // left to Core Animation a Space switch's colour fade drops frames.
-                animation.preferredFrameRateRange = CAFrameRateRange(minimum: rate, maximum: rate, preferred: rate)
+                let animation = animation(key, from: from, to: value)
                 if name == "grain", native == nil, wash.grain <= 0 {
                     let token = UUID()
                     grainFadeToken = token
@@ -449,6 +563,15 @@ private final class ThemeGrainFadeCompletion: NSObject, CAAnimationDelegate {
             // grain, but keep it painted throughout a visible fade to zero.
             grain.isHidden = wash.grain <= 0 && (!animate || presented <= 0)
             set(layer, "opacity", "grain", Float(wash.grain * Look.grainMax), initial)
+        }
+        for glass in glasses.allObjects {
+            let from = presentedStart?.values["glass.opacity"] as? Float ?? start.map { Float($0.dark) }
+                ?? glass.dark.layer?.presentation()?.opacity ?? Float(glass.dark.alphaValue)
+            guard animate, from != Float(wash.dark) else { glass.show(wash.dark); continue }
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak glass] in MainActor.assumeIsolated { glass?.settle() } }
+            glass.show(wash.dark, animation: animation("opacity", from: from, to: Float(wash.dark)))
+            CATransaction.commit()
         }
         for copy in copies.allObjects {
             copy.apply(wash, duration: duration, native: native, start: start, presentedStart: presentedStart)

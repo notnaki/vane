@@ -3,7 +3,7 @@ import WebKit
 
 /// Native upload sheets belong to the requesting tab document and window. Returning
 /// the panel's URLs lets WebKit grant its content process access to the selected files.
-@MainActor enum FileUploads {
+@MainActor package enum FileUploads {
     @MainActor private final class Pending {
         let panel = NSOpenPanel()
         weak var window: NSWindow?
@@ -90,9 +90,13 @@ import WebKit
         }
     }
 
+    /// Whether this tab's own upload panel is waiting for a person.
+    package static func showing(tabID: UUID) -> Bool { pending[tabID] != nil }
+
     /// Resolve WebKit exactly once, including when AppKit's dismissal callback arrives
     /// after navigation, teardown, process termination, or a window-close notification.
     static func cancel(tabID: UUID) {
+        AgentControlActivity.shared.dropChooser(tabID)
         guard let request = pending.removeValue(forKey: tabID) else { return }
         request.stopObserving()
         if let alert = request.explanation {
@@ -107,7 +111,8 @@ extension Tab {
     package func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping @MainActor ([URL]?) -> Void) {
-        FileUploads.choose(parameters: parameters, tab: self, web: webView,
-                           completion: completionHandler)
+        // A chooser an agent's action opens has no panel: the agent answers it (`vane browse upload`).
+        if AgentControlActivity.shared.hold(parameters, tabID: id, answer: completionHandler) { return }
+        FileUploads.choose(parameters: parameters, tab: self, web: webView, completion: completionHandler)
     }
 }

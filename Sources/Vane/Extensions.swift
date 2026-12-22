@@ -1135,9 +1135,11 @@ import VaneCore
     @Published package private(set) var sidePanels: [ExtensionSidePanel] = []
     /// `chrome.debugger` sessions; see ExtensionDebugger.swift.
     package private(set) lazy var debugger = ExtensionDebugger(profileID: profileID)
-    /// How long an extension's group of driven tabs sits untouched before it is dissolved.
-    package var groupIdle: TimeInterval = 10 * 60
-    package var idleSweep: Task<Void, Never>?
+    /// How long an extension's group of driven tabs sits untouched before it is dissolved,
+    /// unless the user picked another time for that extension.
+    package var groupIdle: TimeInterval = ExtensionTabGroups.defaultDissolveAfter
+    /// One per extension, as each has its own idle time.
+    package var idleSweeps: [String: Task<Void, Never>] = [:]
     /// What VaneExtensions keeps per host (`chrome.downloads`, the browsing APIs, web sockets), by type.
     package var features: [ObjectIdentifier: AnyObject] = [:]
     /// `chrome.omnibox` keywords in the command bar; see ExtensionOmnibox.swift.

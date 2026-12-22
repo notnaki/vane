@@ -1565,6 +1565,7 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
     private var current: ObjectIdentifier?
     private var subscription: AnyCancellable?
     nonisolated(unsafe) private var styleObserver: (any NSObjectProtocol)?
+    private var systemAppearance: NSKeyValueObservation?
     private(set) var spaceSlide: ProfileSpaceSlide?
     private var queuedSpaceSelection: (slide: ProfileSpaceSlide, target: Space)?
     private var queueRevision = UUID()
@@ -1643,11 +1644,12 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
                                                                queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshForStyle() }
         }
+        systemAppearance = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.pinParkedProfiles() }
+        }
     }
 
-    deinit {
-        styleObserver.map(NotificationCenter.default.removeObserver)
-    }
+    deinit { styleObserver.map(NotificationCenter.default.removeObserver) }
 
     /// SwiftUI follows Mac style on its own and the native footer reconfigures from SwiftUI;
     /// hidden Space-swipe previews were drawn in the old style, so drop them. The window's
@@ -1717,11 +1719,22 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
             window?.makeFirstResponder(nil)
         }
         departing?.views.forEach { $0.isHidden = true }
+        host.content.appearance = nil
         host.views.forEach { $0.isHidden = false }
         current = id
+        pinParkedProfiles()
         // A hidden page stops drawing: a parked profile's shared one goes to its stage, and
         // comes back with the profile.
         ShareStage.reconcile()
+    }
+
+    /// A parked page that followed the window into another profile's light or dark would
+    /// come back in the wrong one and correct itself a few frames after it is shown.
+    private func pinParkedProfiles() {
+        for (id, host) in hosts where id != current {
+            guard let store = host.palette.store else { continue }
+            host.content.appearance = store.pinnedAppearance(of: store.chromeSpace) ?? NSApp.effectiveAppearance
+        }
     }
 }
 

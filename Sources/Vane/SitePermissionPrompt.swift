@@ -66,6 +66,8 @@ import SwiftUI
         let view = (self.content?(respond) ?? PermissionsHooks.promptContent(
             messageText, informativeText, persistentAllowTitle, symbol, respond))
             .frame(width: min(width, max(180, content.bounds.width - 24)))
+            // The popover's own material lets a pale page wash out the question.
+            .background(PopoverGround())
         let controller = NSHostingController(rootView: view)
         popover.contentViewController = controller
         popover.contentSize = controller.view.fittingSize
@@ -131,6 +133,33 @@ import SwiftUI
     }
 }
 
+/// A wash over a popover's whole bubble. A background on the content stops short of the arrow,
+/// so this one sits in the popover's frame view, which clips it to the bubble's outline.
+private struct PopoverGround: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Anchor() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Wash: NSView {
+        override var wantsUpdateLayer: Bool { true }
+        override func updateLayer() {
+            layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.6).cgColor
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    private final class Anchor: NSView {
+        private let wash = Wash()
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            wash.removeFromSuperview()
+            guard let content = window?.contentView, let frame = content.superview else { return }
+            wash.frame = frame.bounds
+            wash.autoresizingMask = [.width, .height]
+            frame.addSubview(wash, positioned: .below, relativeTo: content)
+        }
+    }
+}
+
 package struct PermissionButtonStyle: ButtonStyle {
     var emphasized = false
 
@@ -153,18 +182,16 @@ package struct PermissionButtonStyle: ButtonStyle {
         var body: some View {
             label
                 .frame(maxWidth: .infinity, minHeight: 32)
-                .background(.primary.opacity(pressed ? 0.3 : hovering ? 0.24 : emphasized ? 0.21 : 0.04),
-                            in: .rect(cornerRadius: 6))
+                .background(.primary.opacity(pressed ? 0.3 : hovering ? 0.24 : emphasized ? 0.21 : 0.08),
+                            in: .capsule)
                 .overlay {
                     if focused {
-                        RoundedRectangle(cornerRadius: 8)
+                        Capsule()
                             .strokeBorder(Color.accentColor, lineWidth: 2)
                             .padding(-3)
-                    } else if emphasized {
-                        RoundedRectangle(cornerRadius: 6).strokeBorder(.black.opacity(0.5), lineWidth: 0.5)
                     }
                 }
-                .contentShape(.rect(cornerRadius: 6))
+                .contentShape(.capsule)
                 .onHover { hovering = $0 }
                 .animation(reduced ? nil : Look.feedback, value: hovering)
                 .animation(reduced ? nil : .easeOut(duration: UIAnimation.feedback.duration(0.08)), value: pressed)

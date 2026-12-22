@@ -29,6 +29,9 @@ extension WKContentWorld {
       // rather than in Swift because it dies with the video it is about: a navigation takes
       // both away, and coming back to a tab must never yank a PiP window the user opened.
       var autoed = false, minimized = false, presented = null, presentationRequest = 0, presentationEvent = null;
+      // Weakly held: a player the page removed would otherwise keep its media and its whole
+      // detached tree for the life of the page.
+      function current() { var v = presented && presented.deref(); return v && v.isConnected ? v : null; }
       // Whether the inline that is about to happen is one *we* asked for. The PiP window's
       // ⤢ leaves picture-in-picture still playing, which is the user asking for the tab
       // back; this is how that is told apart from our own auto-exit.
@@ -50,8 +53,8 @@ extension WKContentWorld {
         var mode = e.target && e.target.webkitPresentationMode;
         if (!mode) { return; }
         presentationRequest++;
-        presentationEvent = { request: presentationRequest, mode: mode, video: e.target };
-        if (mode === 'picture-in-picture') { presented = e.target; }
+        presentationEvent = { request: presentationRequest, mode: mode, video: new WeakRef(e.target) };
+        if (mode === 'picture-in-picture') { presented = presentationEvent.video; }
         var mine = ours;
         ours = false;
         var from = last;
@@ -108,7 +111,7 @@ extension WKContentWorld {
       async function toggle() {
         var request = ++presentationRequest;
         minimized = false;
-        var v = (presented && presented.isConnected) ? presented : biggest();
+        var v = current() || biggest();
         if (!v || !v.webkitSetPresentationMode) { return 'unsupported'; }
         var next = v.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture';
         ours = (next === 'inline');
@@ -130,7 +133,7 @@ extension WKContentWorld {
       }
       async function minimize() {
         var request = ++presentationRequest;
-        var v = (presented && presented.isConnected) ? presented : biggest();
+        var v = current() || biggest();
         if (!v || v.webkitPresentationMode !== 'picture-in-picture') { return 'idle'; }
         var playing = !v.paused && !v.ended;
         // Programmatic inline keeps playback and does not request the tab back.
@@ -143,7 +146,7 @@ extension WKContentWorld {
           // Only this request's inline event can settle it. A newer entry/command
           // owns playback now and must not be closed or resumed by this old exit.
           var expectedInline = presentationEvent && presentationEvent.request === request + 1 &&
-            presentationEvent.video === v && presentationEvent.mode === 'inline';
+            presentationEvent.video.deref() === v && presentationEvent.mode === 'inline';
           if (presentationRequest !== request &&
               !(expectedInline && presentationRequest === request + 1 && v.webkitPresentationMode === 'inline')) {
             return 'busy';
@@ -160,7 +163,7 @@ extension WKContentWorld {
         return 'busy';
       }
       function playback() {
-        var v = presented && presented.isConnected ? presented : null;
+        var v = current();
         if (!v || v.webkitPresentationMode !== 'picture-in-picture') { return null; }
         var ranges = [];
         for (var i = 0; i < Math.min(v.seekable.length, 32); i++) {
@@ -171,7 +174,7 @@ extension WKContentWorld {
           duration: Number.isFinite(v.duration) ? v.duration : null, ranges: ranges };
       }
       async function control(command, value) {
-        var v = presented && presented.isConnected ? presented : null;
+        var v = current();
         if (!v || v.webkitPresentationMode !== 'picture-in-picture') { return false; }
         if (command === 'pause') { presentationRequest++; v.pause(); return true; }
         if (command === 'playpause') {
@@ -214,7 +217,8 @@ extension WKContentWorld {
       Object.defineProperty(window, '__vanePiPPlayback', { value: playback });
       Object.defineProperty(window, '__vanePiPControl', { value: control });
       Object.defineProperty(window, '__vanePiPAutoOwned', { value: function () {
-        return !!(autoed && presented && presented.isConnected && presented.webkitPresentationMode === 'picture-in-picture');
+        var v = current();
+        return !!(autoed && v && v.webkitPresentationMode === 'picture-in-picture');
       } });
     })();
     """

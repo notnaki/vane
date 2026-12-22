@@ -99,6 +99,26 @@ import CryptoKit
         XCTAssertEqual(counts.passwordsAlready, 1)
     }
 
+    func testUpdateReplacesChangedPasswordsOncePerLogin() {
+        let origin = PasswordOrigin(host: "example.com")
+        var counts = ArcImport.Counts()
+        var offered: [String] = []
+        var saved: [String] = []
+        ArcImport.importLogins([(origin, "same", "a"), (origin, "changed", "new"), (origin, "changed", "older"),
+                                (origin, "fresh", "f")],
+                               existing: [origin.key(account: "same"), origin.key(account: "changed")],
+                               counts: &counts,
+                               update: { _, account, password in
+                                   offered.append(password)
+                                   return account == "same" ? nil : true
+                               }) { _, account, _ in saved.append(account); return true }
+        XCTAssertEqual(offered, ["a", "new"], "only the first Arc row per existing login is offered")
+        XCTAssertEqual(saved, ["fresh"])
+        XCTAssertEqual(counts.passwordsUpdated, 1)
+        XCTAssertEqual(counts.passwords, 1)
+        XCTAssertEqual(counts.passwordsAlready, 2)
+    }
+
     func testCookieRetainsHTTPOnlySameSiteDomainPathSecureAndExpiry() throws {
         let expiry = Date(timeIntervalSinceNow: 3600)
         let micros = Int64((expiry.timeIntervalSince1970 + 11_644_473_600) * 1_000_000)

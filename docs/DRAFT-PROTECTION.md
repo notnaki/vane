@@ -17,14 +17,17 @@ content world in the main document and embedded frames, including cross-origin
 frames. Text inputs and textareas are compared with their original values, so
 clearing a prefilled field counts as work. Rich-text/contenteditable markup is
 compared with its baseline at the first editing intent; asynchronous hydration of
-untouched editors does not count as work. Dynamically inserted controls and open shadow
-roots are scanned too. Returning a field/editor to its original value releases
+untouched editors does not count as work. An editor first seen through an `input` event,
+with no `beforeinput` before it, has no baseline and counts as work. Dynamically inserted
+controls are scanned too: baselines are taken within about 50 ms of a control appearing, or
+a second inside an open shadow root (longer while the page is hidden). Returning a field/editor to its original value releases
 protection. An actual uncancelled reset establishes a new baseline for that form. A submit event,
 including a cancelled submit common in single-page applications, does not prove
 that a server accepted the draft. A completed submission navigation receives a
 fresh document and baseline. SPA URL changes retain the current document's state.
 Removed controls with outstanding edits are conservatively retained in the
-detector until reset, reversion or document replacement.
+detector until reset, reversion or document replacement. The detector remembers that
+such an edit happened, not the control: once the page drops a removed control, its memory is freed.
 
 Missing scripts, inaccessible/unregistered frames, a failed or timed-out query,
 and document changes during a query defer that suspension attempt. Subsequent

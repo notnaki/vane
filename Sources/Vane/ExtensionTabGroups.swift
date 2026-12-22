@@ -143,6 +143,13 @@ import WebKit
     package static func dissolves(_ owner: String) -> Bool {
         UserDefaults.vane.object(forKey: dissolvesKey + "." + owner) as? Bool ?? true
     }
+    package nonisolated static let dissolveAfterKey = "dissolveIdleExtensionGroupsAfter"
+    package nonisolated static let defaultDissolveAfter: TimeInterval = 10 * 60
+    /// How long `owner`'s group sits untouched before `dissolveIdle` takes it apart;
+    /// `fallback` unless the user picked a time on the extension's page.
+    package static func dissolveAfter(_ owner: String, fallback: TimeInterval = defaultDissolveAfter) -> TimeInterval {
+        UserDefaults.vane.object(forKey: dissolveAfterKey + "." + owner) as? TimeInterval ?? fallback
+    }
 
     /// The folder `gather` keeps an extension's groups in: the extension's, with no colour.
     package static func isHome(_ folder: Folder, owner: String? = nil) -> Bool {

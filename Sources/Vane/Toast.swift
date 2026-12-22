@@ -437,9 +437,7 @@ struct ToastPill: View {
         // this radius *is* the capsule, so the short toast is unchanged.
         // Mac style: Liquid Glass and the system's ink, following Light and Dark Mode.
         .floatingSurface(Self.surface) {
-            $0.background(chromeTheme.barFill, in: Self.surface)
-                .background(tint.opacity(Look.toastTint), in: Self.surface)
-                .background(Look.barMaterial, in: Self.surface)
+            $0.floatingGround(Self.surface, fill: chromeTheme.barFill, tint: tint.opacity(Look.toastTint))
                 .overlay {
                     Self.surface
                         .strokeBorder(Look.barStroke, lineWidth: 1)

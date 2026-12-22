@@ -120,7 +120,7 @@ import WebKit
                                   modifiers: NSEvent.ModifierFlags, enabled: Bool) -> Open {
         guard let scheme = to.scheme?.lowercased(), scheme == "http" || scheme == "https"
         else { return .navigate }
-        return decision(kind: sourceKind, sameSite: sameSite(from, to),
+        return decision(kind: sourceKind, sameSite: sameSite(from, to) && !leavesSite(to),
                         shift: modifiers.contains(.shift),
                         command: modifiers.contains(.command), setting: enabled)
     }
@@ -133,6 +133,29 @@ import WebKit
     package nonisolated static func sameSite(_ a: URL, _ b: URL) -> Bool {
         guard let x = registrable(a), let y = registrable(b) else { return false }
         return x == y
+    }
+
+    /// A link that is on the site only in name: the address belongs to the site, but all it
+    /// does is send you somewhere else. Google News is the case that matters — every headline
+    /// is `news.google.com/read/…`, which forwards to the publisher — so reading the href alone
+    /// called each headline a same-site link, and a pinned Google News opened them as tabs
+    /// instead of in Peek. These are judged by where they are going, which is off the site.
+    ///
+    /// ponytail: a short list of well-known outbound paths, not a watch on redirects. A
+    /// redirect is only seen after the tab has started loading, and these are the ones a
+    /// kept tab actually meets. Upgrade path: peek a kept tab's same-site navigation whose
+    /// first committed page is on another site.
+    nonisolated static func leavesSite(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased() else { return false }
+        let path = url.path(percentEncoded: true)
+        switch host {
+        case "news.google.com":
+            return ["/read/", "/articles/", "/rss/articles/"].contains { path.hasPrefix($0) }
+        case "google.com", "www.google.com":
+            return path == "/url"
+        default:
+            return false
+        }
     }
 
     /// The registrable domain of a url's host: `mail.example.com` → `example.com`.
@@ -206,6 +229,9 @@ import WebKit
         /// Where the click was, in the window's flipped coordinates: Arc grows the card out
         /// of the link and shrinks it back there. Nil (keyboard, Reopen) scales from centre.
         var origin: CGPoint?
+        /// The colour of the page the link is on, worn by the card until its own page paints,
+        /// so it does not grow out of a dark site as a grey slab.
+        var blank: NSColor?
     }
 
     /// Bounds measured from the page card, in the full-window SwiftUI coordinate space.
@@ -257,6 +283,11 @@ import WebKit
         window.animationBehavior = .none            // the spring below is the animation
 
         let session = Session(store: store, parent: parent, source: source.id, window: window)
+        store.window = window
+        store.applySpaceAppearance()                // before the colour is judged against it
+        session.shown.blank = source.existingWeb.flatMap {
+            WebHost.pageColour(of: $0, in: window.effectiveAppearance)
+        }
         // ponytail: the pointer stands in for the link's rect — the click that routed here
         // just happened, so it is on the link. Set before the first frame is drawn, or the
         // spring starts from the centre. The Peek window covers `host.frame` exactly, so
@@ -273,7 +304,6 @@ import WebKit
             .vaneMotionPolicy()
             .environmentObject(store)
             .environmentObject(ProfileManager.shared))
-        store.window = window
         // The window tears its own page down when it closes, whoever closed it — so a Peek
         // taken away by AppKit (the parent going, the app quitting) leaves no WebContent
         // process and no stray store behind.
@@ -587,7 +617,7 @@ private struct PeekView: View {
             // Arc's Peek is the page and nothing else: no strip above it. Where it is
             // stays one hover away on the Close button, and in Site Controls once ⌘O'd.
             if let tab = store.active {
-                WebView(web: tab.web).id(tab.id)
+                WebView(web: tab.web, blank: shown.blank).id(tab.id)
             } else {
                 Color.clear
             }

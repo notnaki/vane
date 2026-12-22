@@ -37,7 +37,7 @@ import vane
         return facts(tab, now: now, active: active, stashed: stashed && !visible, warm: warm || Habits.keepsReady(tab.id))
     }
 
-    private final class PlaybackProbe {
+    private final class BoundedProbe {
         var continuation: CheckedContinuation<Bool, Never>?
         var timeout: Task<Void, Never>?
         func finish(_ protected: Bool) {
@@ -52,13 +52,29 @@ import vane
     /// stalled request cannot retain the tab's in-flight slot forever.
     private static func protectedPlayback(in web: WKWebView) async -> Bool {
         await withCheckedContinuation { continuation in
-            let probe = PlaybackProbe()
+            let probe = BoundedProbe()
             probe.continuation = continuation
             probe.timeout = Task { @MainActor in
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 probe.finish(true)
             }
             web.requestMediaPlaybackState { probe.finish($0 == .playing) }
+        }
+    }
+
+    /// Whether the page's content process still runs script. One that froze over sleep
+    /// never answers, so the wait is bounded and silence is the answer. Any reply counts,
+    /// an error included: a process that can say no is alive.
+    private static func answers(_ web: WKWebView, within limit: Duration = .seconds(10)) async -> Bool {
+        await withCheckedContinuation { continuation in
+            let probe = BoundedProbe()
+            probe.continuation = continuation
+            probe.timeout = Task { @MainActor in
+                // Suspending: time asleep must not count as silence.
+                do { try await Task.sleep(for: limit, clock: .suspending) } catch { return }
+                probe.finish(false)
+            }
+            web.evaluateJavaScript("1") { _, _ in probe.finish(true) }
         }
     }
 
@@ -147,6 +163,45 @@ import vane
                 if let tab { await suspendIfEligible(tab, underPressure: false, initial: initial) }
             }
         }
+    }
+
+    /// Once, on waking from a long sleep (`Suspension.longSleep`). A page that no longer runs
+    /// script is rebuilt wherever it is, the one on screen too: it is dead already, and any
+    /// input in it with it. A page that still answers is left exactly as it was.
+    ///
+    /// The check waits a few seconds and asks twice before calling a page dead: every
+    /// content process thaws at once on wake, and a page that is only slow must not lose
+    /// what is in it. A page held by a sheet (an alert, a print panel) or a debugger cannot
+    /// answer either, and is skipped.
+    static func refreshAfterSleep() {
+        Task { @MainActor in
+            do { try await Task.sleep(for: .seconds(5), clock: .suspending) } catch { return }
+            for tab in Suspension.Membership(stores: TabStore.all).tabs {
+                Task { @MainActor [weak tab] in
+                    if let tab { await reviveIfDead(tab) }
+                }
+            }
+        }
+    }
+
+    private static func reviveIfDead(_ tab: Tab) async {
+        let identity = ObjectIdentifier(tab)
+        // The idle sweep may be probing this tab right now; give it a moment rather than skip it.
+        for _ in 0..<10 where checking.contains(identity) {
+            do { try await Task.sleep(for: .seconds(1), clock: .suspending) } catch { return }
+        }
+        guard !checking.contains(identity), !tab.suspended, let web = tab.existingWeb,
+              let initial = currentFacts(tab, now: .now), initial.loaded, !initial.isPrivate else { return }
+        checking.insert(identity)
+        defer { checking.remove(identity) }
+        let pageURL = web.url
+        func blocked() -> Bool { web.window?.attachedSheet != nil || ExtensionDebugger.driven.contains(tab.id) }
+        if blocked() { return }
+        if await answers(web) || blocked() { return }
+        if await answers(web) { return }
+        guard !blocked(), tab.existingWeb === web, web.url == pageURL,
+              let current = currentFacts(tab, now: .now), !current.isPrivate else { return }
+        if current.active { tab.revive() } else { tab.suspend() }
     }
 
     /// Pressure changes the idle threshold, never the media or draft protections.

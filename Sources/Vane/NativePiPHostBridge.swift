@@ -146,6 +146,8 @@ import WebKit
             video.resize(withOldSuperviewSize: parent.bounds.size)
             controller.setValue(nil, forKey: "delegate")
             capture.ready = true
+            // A mode event that arrived first is polling for this capture; claim it now.
+            for source in holders.values { if let tab = source.tab { PiPMinimizeControls.captureReady(for: tab) } }
             try? await Task.sleep(for: .seconds(3))
             if captures.values.contains(where: { $0 === capture }) {
                 captures = captures.filter { $0.value !== capture }

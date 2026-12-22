@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import WebKit
 import vane
+import VaneSettingsKit
 
 @MainActor package enum ExtensionManagement {
     private static var windows: [UUID: NSWindow] = [:]
@@ -196,7 +197,7 @@ struct ExtensionManagementView: View {
                         Text(importError).font(.callout).textSelection(.enabled)
                         Spacer(minLength: 8)
                         Button { self.importError = nil } label: { Image(systemName: "xmark") }
-                            .buttonStyle(.plain).accessibilityLabel("Dismiss installation error")
+                            .buttonStyle(PageHoverStyle()).accessibilityLabel("Dismiss installation error")
                     }.padding(14).background(.quaternary.opacity(0.4))
                     .accessibilityElement(children: .contain)
                 }
@@ -255,7 +256,7 @@ struct ExtensionManagementView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     Button { self.importError = nil } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.plain).accessibilityLabel("Dismiss installation error")
+                        .buttonStyle(PageHoverStyle()).accessibilityLabel("Dismiss installation error")
                 }
                 .padding(VanePageLayout.cardPadding)
                 .background(Color.orange.opacity(0.08), in: .rect(cornerRadius: Look.pageRadius - 2))
@@ -280,7 +281,7 @@ struct ExtensionManagementView: View {
                 Button { Motion.list { selected = nil }; searchFocused = true } label: {
                     Label("All extensions", systemImage: "chevron.left")
                 }
-                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                .buttonStyle(PageHoverStyle()).foregroundStyle(Color.accentColor)
                 .accessibilityLabel("Back to extension list")
                 .keyboardShortcut(.escape, modifiers: [])
                 .vanePageColumn()
@@ -330,11 +331,11 @@ struct ExtensionManagementView: View {
             Button { if let openStore { openStore() } else { host.chooseStoreInstall() } } label: {
                 Text("\(Text("Discover more extensions on the ").foregroundStyle(Look.inkSecondary))\(Text("Chrome Web Store").foregroundStyle(Color.accentColor).underline())")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PageHoverStyle())
             .accessibilityLabel("Open the Chrome Web Store")
             .accessibilityIdentifier("extension-manager.install")
             Button("Install from a folder or Safari app…") { host.chooseAndInstall() }
-                .buttonStyle(.plain).foregroundStyle(Color.accentColor)
+                .buttonStyle(PageHoverStyle()).foregroundStyle(Color.accentColor)
                 .help("An unpacked extension folder, or a signed Safari extension app.")
             Spacer(minLength: 0)
         }
@@ -382,7 +383,7 @@ struct ExtensionManagementView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Button { Motion.list { selected = nil }; searchFocused = true } label: {
                     Label("All Extensions", systemImage: "chevron.left")
-                }.buttonStyle(.borderless).padding(.horizontal, 22).padding(.vertical, 14)
+                }.buttonStyle(PageHoverStyle()).foregroundStyle(Color.accentColor).padding(.horizontal, 22).padding(.vertical, 14)
                     .accessibilityLabel("Back to extension list")
                     .keyboardShortcut(.escape, modifiers: [])
                 Divider()
@@ -411,7 +412,7 @@ struct ExtensionManagementView: View {
                         }.font(.caption).padding(.horizontal, 9).padding(.vertical, 7)
                             .background(filter == choice ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.07),
                                         in: RoundedRectangle(cornerRadius: 7))
-                    }.buttonStyle(.plain).focused($focusedFilter, equals: choice)
+                    }.buttonStyle(PageHoverStyle(outset: 0, radius: 7)).focused($focusedFilter, equals: choice)
                         .overlay {
                             RoundedRectangle(cornerRadius: 7)
                                 .stroke(focusedFilter == choice ? Color.accentColor : Color.clear, lineWidth: 2)
@@ -552,7 +553,7 @@ private struct ExtensionListRow: View {
                 Button { host.togglePin(entry.path) } label: {
                     Image(systemName: host.pins.contains(entry.path) ? "pin.fill" : "pin")
                         .frame(width: 20, height: 20)
-                }.buttonStyle(.borderless)
+                }.buttonStyle(PageHoverStyle()).foregroundStyle(Color.accentColor)
                     .accessibilityLabel((host.pins.contains(entry.path) ? "Unpin " : "Pin ") + entry.name)
                     .help(host.pins.contains(entry.path) ? "Unpin from the toolbar" : host.canPin ? "Pin to the toolbar" : "Three extensions are already pinned. Unpin one first.")
                     .disabled(entry.busy || (!host.pins.contains(entry.path) && !host.canPin))
@@ -645,6 +646,8 @@ private struct ExtensionCard: View, Equatable {
     }
 }
 
+/// One extension's details, laid out like Chromium's: a header, then grouped cards of rows,
+/// the same cards the rest of vane://settings is built from.
 private struct ExtensionDetailView: View {
     @ObservedObject var host: ExtensionHost
     let entry: ExtensionHost.Entry
@@ -657,57 +660,15 @@ private struct ExtensionDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 23) {
-                identity
-                if let failure = entry.failure {
-                    VStack(alignment: .leading, spacing: 9) {
-                        Label("Needs attention", systemImage: "exclamationmark.triangle.fill")
-                            .font(.headline).foregroundStyle(.orange)
-                        Text(failure).font(.callout).textSelection(.enabled)
-                        HStack {
-                            Button("Retry") { retry() }
-                            Button("Choose Updated Folder…") { host.chooseUpdate(for: entry.path) }
-                        }.controlSize(.small).disabled(entry.busy)
-                    }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            Group {
+                if inColumn {
+                    sections.vanePageColumn().padding(.vertical, Look.inset)
+                } else {
+                    sections.padding(24).frame(maxWidth: 720, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .center)
                 }
-                actions
-                source
-                accessSection("Required installation access", access: entry.requiredAccess,
-                              explanation: "Reviewed when installed or updated. Unavailable capabilities are not granted; see Compatibility. Disable or remove the extension to stop its access.")
-                accessSection("Optional capabilities", access: entry.optionalAccess,
-                              explanation: "Declared by the extension, but not automatically approved. It must request additional access when needed.")
-                runtimeAccess
-                if let context = entry.context { ExtensionTabOptions(context: context, name: entry.name) }
-                ExtensionUserScriptsOption(host: host, entry: entry)
-                if let context = entry.context { commands(context) }
-                compatibility
-                if let diagnostics = entry.runtimeDiagnostics {
-                    VStack(alignment: .leading, spacing: 9) {
-                        Label("Runtime diagnostics", systemImage: "info.circle").font(.headline)
-                        Text(entry.nativeMessagingErrorCompatibilityEnabled
-                            ? "Extension scripts reported these messages. Desktop integration remains unavailable in error-only mode."
-                            : "Extension scripts reported these messages after loading. Some features may be unavailable.")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Text(diagnostics).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
-                }
-                Divider()
-                HStack(alignment: .center, spacing: 12) {
-                    Button(copied ? "Diagnostics Copied" : "Copy Diagnostics", systemImage: copied ? "checkmark" : "doc.on.doc") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(host.diagnostic(for: entry), forType: .string)
-                        copied = true
-                    }
-                    Spacer()
-                    Button("Remove…", role: .destructive) { confirmingRemoval = true }
-                        .disabled(entry.busy)
-                }.controlSize(.small)
-                Text("Copied diagnostics exclude website targets, personal paths, browsing content, credentials, and extension storage.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }.padding(24).frame(maxWidth: 720, alignment: .leading)
-                .padding(.leading, inColumn ? VanePageLayout.contentInset - 24 : 0)
-                .frame(maxWidth: .infinity, alignment: inColumn ? .leading : .center)
+            }
+            .toggleStyle(SettingsToggleStyle())
         }
         .accessibilityLabel(entry.name + " details")
         .animation(Motion.reduced ? nil : Look.list, value: entry.runtimeDiagnostics != nil)
@@ -733,208 +694,276 @@ private struct ExtensionDetailView: View {
         }
     }
 
-    private var identity: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 15) {
-                ExtensionIcon(image: entry.icon, size: 54)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(entry.name).font(.title2.weight(.semibold)).textSelection(.enabled)
-                    Text([entry.version.isEmpty ? nil : "Version " + entry.version, entry.status].compactMap { $0 }.joined(separator: " · "))
-                        .font(.callout).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                if entry.busy { ProgressView().controlSize(.small).accessibilityLabel("Checking extension") }
+    private var sections: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            identity
+            if let failure = entry.failure { attention(failure) }
+            overview
+            source
+            accessSection("Permissions", sitesTitle: "Approved website access", access: entry.requiredAccess,
+                          footnote: "Reviewed when installed or updated. Unavailable capabilities are not granted; see Compatibility. Disable or remove the extension to stop its access.")
+            accessSection("Optional permissions", sitesTitle: "Optional website access", access: entry.optionalAccess,
+                          footnote: "Declared by the extension, but not automatically approved. It must request additional access when needed.")
+            runtimeAccess
+            if let context = entry.context { ExtensionTabOptions(host: host, context: context, name: entry.name) }
+            ExtensionUserScriptsOption(host: host, entry: entry)
+            if let context = entry.context { commands(context) }
+            compatibility
+            if let diagnostics = entry.runtimeDiagnostics {
+                SettingsSection("Runtime diagnostics") {
+                    SettingsCard {
+                        DetailText(diagnostics, selectable: true)
+                        Footnote(entry.nativeMessagingErrorCompatibilityEnabled
+                            ? "Extension scripts reported these messages. Desktop integration remains unavailable in error-only mode."
+                            : "Extension scripts reported these messages after loading. Some features may be unavailable.")
+                    }
+                }
             }
-            if !entry.summary.isEmpty { Text(entry.summary).font(.callout).textSelection(.enabled) }
-            HStack(spacing: 15) {
-                Toggle("Enabled", isOn: Binding(get: { entry.enabled }, set: { value in
+            troubleshooting
+        }
+    }
+
+    // MARK: Header and overview
+
+    private var identity: some View {
+        HStack(alignment: .center, spacing: 14) {
+            ExtensionIcon(image: entry.icon, size: 48)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.name).font(VanePageLayout.titleFont).foregroundStyle(Look.inkPrimary)
+                    .lineLimit(2).textSelection(.enabled)
+                Text([entry.version.isEmpty ? nil : "Version " + entry.version, entry.status].compactMap { $0 }.joined(separator: " · "))
+                    .font(Look.small).foregroundStyle(Look.inkSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if entry.busy { ProgressView().controlSize(.small).accessibilityLabel("Checking extension") }
+        }
+    }
+
+    private func attention(_ failure: String) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Label("Needs attention", systemImage: "exclamationmark.triangle.fill")
+                .font(Look.heading).foregroundStyle(.orange)
+            Text(failure).font(Look.small).foregroundStyle(Look.inkPrimary).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Retry") { retry() }
+                Button("Choose Updated Folder…") { host.chooseUpdate(for: entry.path) }
+            }.controlSize(.small).disabled(entry.busy)
+        }
+        .padding(Look.cardInset).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.08), in: .rect(cornerRadius: Look.cardRadius))
+        .hairline(radius: Look.cardRadius, Color.orange.opacity(0.25))
+    }
+
+    private var pinned: Bool { host.pins.contains(entry.path) }
+
+    private var overview: some View {
+        SettingsCard {
+            SettingsRow(entry.enabled ? "On" : "Off") {
+                Toggle("Enable " + entry.name, isOn: Binding(get: { entry.enabled }, set: { value in
                     Task {
                         do { try await host.setEnabled(value, for: entry.path) }
                         catch is CancellationError { }
                         catch { self.error = error.localizedDescription }
                     }
-                })).toggleStyle(.switch).controlSize(.small).fixedSize()
+                })).labelsHidden().disabled(entry.busy)
                     .accessibilityLabel("Enable " + entry.name)
-                Spacer(minLength: 0)
-                Button(host.pins.contains(entry.path) ? "Unpin" : "Pin to Toolbar",
-                       systemImage: host.pins.contains(entry.path) ? "pin.slash" : "pin") {
-                    host.togglePin(entry.path)
-                }.controlSize(.small)
-                    .disabled(!host.pins.contains(entry.path) && !host.canPin)
-                    .help("Up to three pins per profile. Disabled extensions retain their saved pin and hide from the toolbar.")
-            }.disabled(entry.busy)
-        }
-    }
-
-    private var actions: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { actionButtons }
-            VStack(alignment: .leading, spacing: 10) { actionButtons }
-        }.controlSize(.small).disabled(entry.busy)
-    }
-
-    @ViewBuilder private var actionButtons: some View {
-        if let context = entry.context, context.optionsPageURL != nil {
-            Button("Open Options…", systemImage: "slider.horizontal.3") {
-                Task {
-                    do { try await host.webExtensionController(host.controller, openOptionsPageFor: context) }
-                    catch { self.error = error.localizedDescription }
-                }
+            }
+            if !entry.summary.isEmpty { DetailText("Description", entry.summary, selectable: true) }
+            SettingsRow("Pin to toolbar") {
+                Toggle("Pin " + entry.name, isOn: Binding(get: { pinned }, set: { if $0 != pinned { host.togglePin(entry.path) } }))
+                    .labelsHidden()
+                    .disabled(entry.busy || (!pinned && !host.canPin))
+                    .accessibilityLabel("Pin " + entry.name + " to the toolbar")
+            }
+            .help(pinned || host.canPin
+                  ? "Up to three pins per profile. Disabled extensions retain their saved pin and hide from the toolbar."
+                  : "Three extensions are already pinned. Unpin one first.")
+            if let context = entry.context, context.optionsPageURL != nil {
+                DetailButton("Extension options") {
+                    Task {
+                        do { try await host.webExtensionController(host.controller, openOptionsPageFor: context) }
+                        catch { self.error = error.localizedDescription }
+                    }
+                }.disabled(entry.busy)
             }
         }
-        Button(entry.storeID != nil ? "Update from Store…" : entry.safariApp ? "Update from App…" : "Update from Folder…", systemImage: "arrow.clockwise") { host.chooseUpdate(for: entry.path) }
-        if entry.context == nil && entry.failure == nil {
-            Button("Retry", systemImage: "arrow.trianglehead.clockwise") { retry() }
-        }
     }
+
+    // MARK: Source
 
     private var source: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("Installation source").font(.headline)
-            Label(entry.storeID != nil ? "Chrome Web Store" : entry.safariApp ? "Signed Safari extension from app" : entry.managed ? "Managed local copy" : "Local folder", systemImage: entry.storeID != nil ? "globe" : entry.safariApp ? "app" : "folder")
-                .font(.callout)
-            Text(entry.sourcePath).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            if !entry.sourceAvailable {
-                Label(entry.safariApp ? "The source app is missing or unreadable. Reinstall the original app and choose Retry, or locate it with Update from App." : entry.managed ? "The source folder is missing or unreadable. Your accepted code is still available."
-                      : "The folder moved, disappeared, or cannot be read. Choose its current location to recover this installation.",
-                      systemImage: "exclamationmark.folder")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Text(entry.storeID != nil ? "Vane verifies each store download’s signatures before unpacking it. Updates are checked daily while Vane is running. Added access requires review through Update from Store; the accepted version stays active until then." : entry.safariApp ? "Vane verifies the app and Safari extension’s signatures and runs an accepted copy. App updates are checked at restart or with Update from App and require review before activation. Native messaging to the app is unavailable." : entry.managed ? "Source-folder edits apply only through Update from Folder. Vane validates and reviews the new copy before activating it."
-                 : "Vane will keep a validated managed copy when this installation is next loaded or updated. Its identity and existing settings are preserved.")
-                .font(.caption).foregroundStyle(.secondary)
-            if let id = entry.storeID, let store = try? ChromeWebStore(input: id) {
-                Link("View in Chrome Web Store", destination: store.listingURL).controlSize(.small)
-            } else {
-                Button(entry.safariApp ? "Reveal Source App" : "Reveal Source Folder", systemImage: "folder") {
-                    NSWorkspace.shared.selectFile(entry.sourcePath, inFileViewerRootedAtPath: URL(fileURLWithPath: entry.sourcePath).deletingLastPathComponent().path)
-                }.controlSize(.small).disabled(!entry.sourceAvailable)
+        SettingsSection("Source") {
+            SettingsCard {
+                DetailText(entry.storeID != nil ? "Chrome Web Store" : entry.safariApp ? "Signed Safari extension from app" : entry.managed ? "Managed local copy" : "Local folder",
+                           entry.sourcePath, selectable: true)
+                if !entry.sourceAvailable {
+                    DetailText(entry.safariApp ? "The source app is missing or unreadable. Reinstall the original app and choose Retry, or locate it with Update from App." : entry.managed ? "The source folder is missing or unreadable. Your accepted code is still available."
+                               : "The folder moved, disappeared, or cannot be read. Choose its current location to recover this installation.",
+                               symbol: "folder.badge.questionmark")
+                }
+                if let id = entry.storeID, let store = try? ChromeWebStore(input: id) {
+                    Link(destination: store.listingURL) { DetailRowLabel("View in Chrome Web Store", symbol: "arrow.up.right.square") }
+                        .buttonStyle(PageHoverStyle(outset: 0))
+                } else {
+                    DetailButton(entry.safariApp ? "Reveal source app" : "Reveal source folder", symbol: "folder") {
+                        NSWorkspace.shared.selectFile(entry.sourcePath, inFileViewerRootedAtPath: URL(fileURLWithPath: entry.sourcePath).deletingLastPathComponent().path)
+                    }.disabled(!entry.sourceAvailable)
+                }
+                DetailButton(entry.storeID != nil ? "Update from store…" : entry.safariApp ? "Update from app…" : "Update from folder…",
+                             symbol: "arrow.clockwise") { host.chooseUpdate(for: entry.path) }
+                    .disabled(entry.busy)
+                if entry.context == nil && entry.failure == nil {
+                    DetailButton("Retry", symbol: "arrow.trianglehead.clockwise") { retry() }.disabled(entry.busy)
+                }
+                Footnote(entry.storeID != nil ? "Vane verifies each store download’s signatures before unpacking it. Updates are checked daily while Vane is running. Added access requires review through Update from Store; the accepted version stays active until then." : entry.safariApp ? "Vane verifies the app and Safari extension’s signatures and runs an accepted copy. App updates are checked at restart or with Update from App and require review before activation. Native messaging to the app is unavailable." : entry.managed ? "Source-folder edits apply only through Update from Folder. Vane validates and reviews the new copy before activating it."
+                         : "Vane will keep a validated managed copy when this installation is next loaded or updated. Its identity and existing settings are preserved.")
             }
         }
     }
 
-    private func accessSection(_ title: String, access: ExtensionAccess?, explanation: String) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(title).font(.headline)
-            Text(explanation).font(.caption).foregroundStyle(.secondary)
-            if let access {
-                if access.isEmpty {
-                    Text("None declared").font(.callout).foregroundStyle(.secondary)
+    // MARK: Access
+
+    private func accessSection(_ title: String, sitesTitle: String, access: ExtensionAccess?, footnote: String) -> some View {
+        SettingsSection(title) {
+            SettingsCard {
+                if let access {
+                    if access.isEmpty {
+                        DetailText("None declared", muted: true)
+                    } else {
+                        ForEach(access.permissions.sorted(), id: \.self) { permission in
+                            DetailText(ExtensionAccess.phrase(permission), permission)
+                        }
+                        if !access.sites.isEmpty {
+                            DetailText(sitesTitle, access.sites.sorted().map {
+                                $0 == "<all_urls>" || $0 == "*://*/*" ? "All websites (" + $0 + ")" : $0
+                            }.joined(separator: "\n"), selectable: true)
+                        }
+                    }
                 } else {
-                    ForEach(access.permissions.sorted(), id: \.self) { permission in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(ExtensionAccess.phrase(permission)).font(.callout)
-                            Text(permission).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    if !access.sites.isEmpty {
-                        Text(title == "Required installation access" ? "Approved website access" : "Optional website access")
-                            .font(.subheadline.weight(.medium)).padding(.top, 3)
-                        ForEach(access.sites.sorted(), id: \.self) { site in
-                            Text(site == "<all_urls>" || site == "*://*/*" ? "All websites (" + site + ")" : site)
-                                .font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
+                    DetailText("Access metadata is unavailable. Retry or choose the source folder to validate its manifest.", muted: true)
                 }
-            } else {
-                Text("Access metadata is unavailable. Retry or choose the source folder to validate its manifest.")
-                    .font(.callout).foregroundStyle(.secondary)
+                Footnote(footnote)
             }
-        }.frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
+
+    private struct Grants {
+        var permissions: [(name: String, expiration: Date)] = []
+        var sites: [(name: String, expiration: Date)] = []
+        var usesActiveTab = false
+        var revocable = false
+        var isEmpty: Bool { permissions.isEmpty && sites.isEmpty }
+    }
+
+    private func grants(_ context: WKWebExtensionContext) -> Grants {
+        let required = entry.requiredAccess ?? ExtensionAccess(permissions: [], sites: [])
+        let permissions = context.grantedPermissions.filter {
+            !required.permissions.contains($0.key.rawValue) && $0.value > .now
+                && !(entry.nativeMessagingErrorCompatibilityEnabled && $0.key.rawValue == "nativeMessaging")
+        }
+        let sites = context.grantedPermissionMatchPatterns.filter { !required.sites.contains($0.key.string) && $0.value > .now }
+        var grants = Grants()
+        grants.permissions = permissions.keys.sorted { $0.rawValue < $1.rawValue }
+            .map { (ExtensionAccess.phrase($0.rawValue), permissions[$0] ?? .distantFuture) }
+        grants.sites = sites.keys.sorted { $0.string < $1.string }.map { ($0.string, sites[$0] ?? .distantFuture) }
+        grants.usesActiveTab = required.permissions.contains("activeTab") || entry.optionalAccess?.permissions.contains("activeTab") == true
+        grants.revocable = grants.usesActiveTab || !grants.isEmpty
+            || !context.deniedPermissions.isEmpty || !context.deniedPermissionMatchPatterns.isEmpty
+        return grants
+    }
+
+    private static let runtimeFootnote = "Additional grants are separate from installation approval. They expire at the time shown or when the extension reloads, is disabled, or Vane quits."
 
     @ViewBuilder private var runtimeAccess: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("Temporary & runtime access").font(.headline)
-            Text("Additional grants are separate from installation approval. They expire at the time shown or when the extension reloads, is disabled, or Vane quits.")
-                .font(.caption).foregroundStyle(.secondary)
-            if let context = entry.context {
-                let required = entry.requiredAccess ?? ExtensionAccess(permissions: [], sites: [])
-                let permissions = context.grantedPermissions.filter {
-                    !required.permissions.contains($0.key.rawValue) && $0.value > .now
-                        && !(entry.nativeMessagingErrorCompatibilityEnabled && $0.key.rawValue == "nativeMessaging")
+        SettingsSection("Temporary & runtime access") {
+            SettingsCard {
+                if let context = entry.context {
+                    let grants = grants(context)
+                    if grants.isEmpty { DetailText("No additional grants", muted: true) }
+                    ForEach(Array((grants.permissions + grants.sites).enumerated()), id: \.offset) { _, grant in
+                        DetailText(grant.name, grant.expiration == .distantFuture ? "Until this extension session ends"
+                                   : "Expires " + grant.expiration.formatted(date: .abbreviated, time: .shortened), selectable: true)
+                    }
+                    DetailButton("Revoke additional access…", symbol: nil, destructive: true) { confirmingRevocation = true }
+                        .disabled(entry.busy || !grants.revocable)
+                    Footnote(grants.usesActiveTab
+                             ? Self.runtimeFootnote + " Using the extension may also give it temporary active-page access through activeTab. That access ends when you navigate away."
+                             : Self.runtimeFootnote)
+                } else {
+                    DetailText("No active extension session", muted: true)
+                    Footnote(Self.runtimeFootnote)
                 }
-                let sites = context.grantedPermissionMatchPatterns.filter { !required.sites.contains($0.key.string) && $0.value > .now }
-                let usesActiveTab = required.permissions.contains("activeTab") || entry.optionalAccess?.permissions.contains("activeTab") == true
-                if permissions.isEmpty && sites.isEmpty {
-                    Text("No additional grants").font(.callout).foregroundStyle(.secondary)
-                }
-                ForEach(permissions.keys.sorted { $0.rawValue < $1.rawValue }, id: \.rawValue) { permission in
-                    grantRow(ExtensionAccess.phrase(permission.rawValue), expiration: permissions[permission] ?? .distantFuture)
-                }
-                ForEach(sites.keys.sorted { $0.string < $1.string }, id: \.string) { pattern in
-                    grantRow(pattern.string, expiration: sites[pattern] ?? .distantFuture)
-                }
-                if usesActiveTab {
-                    Text("Using the extension may also give it temporary active-page access through activeTab. That access ends when you navigate away.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Button("Revoke Additional Access…") { confirmingRevocation = true }
-                    .controlSize(.small)
-                    .disabled(entry.busy || (!usesActiveTab && permissions.isEmpty && sites.isEmpty && context.deniedPermissions.isEmpty && context.deniedPermissionMatchPatterns.isEmpty))
-            } else {
-                Text("No active extension session").font(.callout).foregroundStyle(.secondary)
             }
         }
     }
 
-    private func grantRow(_ name: String, expiration: Date) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(name).font(.callout).textSelection(.enabled)
-            Text(expiration == .distantFuture ? "Until this extension session ends" : "Expires " + expiration.formatted(date: .abbreviated, time: .shortened))
-                .font(.caption).foregroundStyle(.secondary)
-        }
-    }
+    // MARK: Commands, compatibility, troubleshooting
 
     @ViewBuilder private func commands(_ context: WKWebExtensionContext) -> some View {
         let commands = ExtensionCommands.descriptors(for: context)
         if !commands.isEmpty {
-            VStack(alignment: .leading, spacing: 9) {
-                Text("Keyboard commands").font(.headline)
-                ForEach(commands) { command in
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
-                            Text(command.title).font(.callout)
-                            Spacer(minLength: 10)
-                            Text(command.shortcut.isEmpty ? "Not assigned" : command.shortcut)
-                                .font(.caption.monospaced()).foregroundStyle(.secondary)
+            SettingsSection("Keyboard shortcuts") {
+                SettingsCard {
+                    ForEach(commands) { command in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(command.title).font(Look.text).foregroundStyle(Look.inkPrimary)
+                                Spacer(minLength: 10)
+                                Text(command.shortcut.isEmpty ? "Not assigned" : command.shortcut)
+                                    .font(Look.small.monospaced()).foregroundStyle(Look.inkSecondary)
+                            }
+                            if let conflict = command.conflict {
+                                Text(conflict).font(Look.small).foregroundStyle(.orange)
+                            }
                         }
-                        if let conflict = command.conflict {
-                            Text(conflict).font(.caption).foregroundStyle(.orange)
-                        }
+                        .detailRowPadding()
                     }
+                    Footnote("Browser shortcuts take precedence. Command/Control shortcuts also work in text fields; shortcuts that can insert text wait until you leave the field. Commands run only in this profile’s browser windows.")
                 }
-                Text("Browser shortcuts take precedence. Command/Control shortcuts also work in text fields; shortcuts that can insert text wait until you leave the field. Commands run only in this profile’s browser windows.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
 
     private var compatibility: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("Compatibility").font(.headline)
-            Text("Vane runs MV2/MV3 WebExtensions through macOS WebKit. Installing from the store does not guarantee compatibility; available APIs depend on both WebKit and Vane’s browser integration.")
-                .font(.callout).foregroundStyle(.secondary)
-            if entry.nativeMessagingErrorCompatibilityAvailable {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(entry.nativeMessagingErrorCompatibilityEnabled
-                        ? "Error-only mode enabled. Desktop apps remain blocked."
-                        : "Some extensions need error callbacks when desktop integration is unavailable.")
-                        .font(.callout).foregroundStyle(.secondary)
-                    Button(entry.nativeMessagingErrorCompatibilityEnabled ? "Disable Error-Only Mode" : "Review Error-Only Mode…") {
-                        changeNativeMessagingErrorMode()
+        SettingsSection("Compatibility") {
+            SettingsCard {
+                if entry.nativeMessagingErrorCompatibilityAvailable {
+                    HStack(spacing: Look.inset) {
+                        Text(entry.nativeMessagingErrorCompatibilityEnabled
+                            ? "Error-only mode enabled. Desktop apps remain blocked."
+                            : "Some extensions need error callbacks when desktop integration is unavailable.")
+                            .font(Look.text).foregroundStyle(Look.inkPrimary).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: Look.inset)
+                        Button(entry.nativeMessagingErrorCompatibilityEnabled ? "Disable Error-Only Mode" : "Review Error-Only Mode…") {
+                            changeNativeMessagingErrorMode()
+                        }
+                        .controlSize(.small)
+                        .disabled(host.isBusy)
+                        .accessibilityIdentifier("extension-manager.native-error-mode")
+                        .help("Separate from installation access. Vane never connects to desktop apps.")
                     }
-                    .controlSize(.small)
-                    .disabled(host.isBusy)
-                    .accessibilityIdentifier("extension-manager.native-error-mode")
-                    .help("Separate from installation access. Vane never connects to desktop apps.")
+                    .detailRowPadding()
+                    .animation(Motion.reduced ? nil : Look.list, value: entry.nativeMessagingErrorCompatibilityEnabled)
                 }
-                .animation(Motion.reduced ? nil : Look.list, value: entry.nativeMessagingErrorCompatibilityEnabled)
+                ForEach(entry.compatibility, id: \.self) { limitation in
+                    DetailText(limitation, symbol: "info.circle")
+                }
+                Footnote("Vane runs MV2/MV3 WebExtensions through macOS WebKit. Installing from the store does not guarantee compatibility; available APIs depend on both WebKit and Vane’s browser integration.")
             }
-            ForEach(entry.compatibility, id: \.self) { limitation in
-                Label(limitation, systemImage: "info.circle").font(.callout)
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var troubleshooting: some View {
+        SettingsCard {
+            DetailButton(copied ? "Diagnostics copied" : "Copy diagnostics", symbol: copied ? "checkmark" : "doc.on.doc") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(host.diagnostic(for: entry), forType: .string)
+                copied = true
             }
+            DetailButton("Remove extension…", symbol: nil, destructive: true) { confirmingRemoval = true }
+                .disabled(entry.busy)
+            Footnote("Copied diagnostics exclude website targets, personal paths, browsing content, credentials, and extension storage.")
         }
     }
 
@@ -956,8 +985,120 @@ private struct ExtensionDetailView: View {
     }
 }
 
+// MARK: - Detail rows
+
+/// A switch with a grey sentence under its title, as a detail card row.
+struct ExtensionOptionRow: View {
+    let title: String
+    let detail: String
+    @Binding var isOn: Bool
+    init(title: String, detail: String, isOn: Binding<Bool>) {
+        self.title = title; self.detail = detail; self._isOn = isOn
+    }
+    var body: some View {
+        HStack(alignment: .center, spacing: Look.inset) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(Look.text).foregroundStyle(Look.inkPrimary)
+                Text(detail).font(Look.small).foregroundStyle(Look.inkSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: Look.inset)
+            Toggle(title, isOn: $isOn).labelsHidden().accessibilityLabel(title)
+        }
+        .detailRowPadding()
+    }
+}
+
+extension View {
+    /// A detail card row's insets: the card's, and a little air above and below.
+    fileprivate func detailRowPadding() -> some View {
+        padding(.horizontal, Look.cardInset).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: Look.settingsRow, alignment: .leading)
+    }
+}
+
+/// A row of text in a detail card: a title, and a grey line or two under it.
+private struct DetailText: View {
+    let title: String
+    var detail: String?
+    var symbol: String?
+    var selectable = false
+    var muted = false
+
+    init(_ title: String, _ detail: String? = nil, symbol: String? = nil, selectable: Bool = false, muted: Bool = false) {
+        self.title = title; self.detail = detail; self.symbol = symbol; self.selectable = selectable; self.muted = muted
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Look.inset) {
+            if let symbol {
+                Image(systemName: symbol).foregroundStyle(Look.inkSecondary).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(Look.text).foregroundStyle(muted ? Look.inkSecondary : Look.inkPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail, !detail.isEmpty {
+                    Text(detail).font(Look.small).foregroundStyle(Look.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .modifier(Selectable(on: selectable))
+        .detailRowPadding()
+        .accessibilityElement(children: .combine)
+    }
+
+    private struct Selectable: ViewModifier {
+        let on: Bool
+        func body(content: Content) -> some View {
+            if on { content.textSelection(.enabled) } else { content }
+        }
+    }
+}
+
+/// Chromium's link row: a title, and a chevron or a symbol at the trailing edge.
+private struct DetailRowLabel: View {
+    @Environment(\.isEnabled) private var enabled
+    let title: String
+    var symbol: String? = "chevron.right"
+    var destructive = false
+    init(_ title: String, symbol: String? = "chevron.right", destructive: Bool = false) {
+        self.title = title; self.symbol = symbol; self.destructive = destructive
+    }
+    var body: some View {
+        HStack(spacing: Look.inset) {
+            Text(title).font(Look.text)
+                .foregroundStyle(!enabled ? Look.inkDisabled : destructive ? Color.red : Look.inkPrimary)
+            Spacer(minLength: Look.inset)
+            if let symbol {
+                Image(systemName: symbol).font(Look.small)
+                    .foregroundStyle(enabled ? Look.inkSecondary : Look.inkDisabled).accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, Look.cardInset)
+        .frame(maxWidth: .infinity, minHeight: Look.settingsRow)
+        .contentShape(.rect)
+    }
+}
+
+private struct DetailButton: View {
+    let title: String
+    var symbol: String?
+    var destructive: Bool
+    let action: () -> Void
+    init(_ title: String, symbol: String? = "chevron.right", destructive: Bool = false, action: @escaping () -> Void) {
+        self.title = title; self.symbol = symbol; self.destructive = destructive; self.action = action
+    }
+    var body: some View {
+        Button(action: action) { DetailRowLabel(title, symbol: symbol, destructive: destructive) }
+            .buttonStyle(PageHoverStyle(outset: 0))
+            .accessibilityLabel(title)
+    }
+}
+
 /// The two choices about tabs Vane leaves to the user, for an extension that can use them.
 private struct ExtensionTabOptions: View {
+    let host: ExtensionHost
     let context: WKWebExtensionContext
     let name: String
     /// Bumped to redraw: the choices live in `UserDefaults.vane` under keys per extension.
@@ -975,30 +1116,56 @@ private struct ExtensionTabOptions: View {
 
     var body: some View {
         if groups || debugger {
-            VStack(alignment: .leading, spacing: 9) {
-                Text("Tabs").font(.headline)
-                if groups {
-                    Toggle("Keep its tab groups in one folder", isOn: Binding(
-                        get: { _ = changed; return ExtensionTabGroups.gathers(owner) },
-                        set: { ExtensionTabGroups.setGathers($0, owner: owner, name: name); changed += 1 }))
-                    Text("Each group stays a folder of its own, inside one folder named \(name).")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if debugger {
-                    Toggle("Control background tabs", isOn: Binding(
-                        get: { _ = changed; return ExtensionDebuggerAPI.reachesBackground(context) },
-                        set: { UserDefaults.vane.set($0, forKey: ExtensionDebuggerAPI.backgroundKey + "." + owner); changed += 1 }))
-                    Text("A permission it asks for the first time it reaches for a tab you are not looking at. With it, it can read, click, type in and take pictures of those tabs, several at once; their rows in the sidebar show it.")
-                        .font(.caption).foregroundStyle(.secondary)
+            SettingsSection("Tabs") {
+                SettingsCard {
                     if groups {
-                        Toggle("Dissolve its groups when it is done", isOn: Binding(
-                            get: { _ = changed; return ExtensionTabGroups.dissolves(owner) },
-                            set: { UserDefaults.vane.set($0, forKey: ExtensionTabGroups.dissolvesKey + "." + owner); changed += 1 }))
-                        Text("A group whose tabs it has not controlled for 10 minutes goes; its tabs stay as ordinary tabs.")
-                            .font(.caption).foregroundStyle(.secondary)
+                        option("Keep its tab groups in one folder",
+                               detail: "Each group stays a folder of its own, inside one folder named \(name).",
+                               isOn: Binding(get: { _ = changed; return ExtensionTabGroups.gathers(owner) },
+                                             set: { ExtensionTabGroups.setGathers($0, owner: owner, name: name); changed += 1 }))
+                    }
+                    if debugger {
+                        option("Control background tabs",
+                               detail: "A permission it asks for the first time it reaches for a tab you are not looking at. With it, it can read, click, type in and take pictures of those tabs, several at once; their rows in the sidebar show it.",
+                               isOn: Binding(get: { _ = changed; return ExtensionDebuggerAPI.reachesBackground(context) },
+                                             set: { UserDefaults.vane.set($0, forKey: ExtensionDebuggerAPI.backgroundKey + "." + owner); changed += 1 }))
+                        if groups {
+                            option("Dissolve its groups when it is done",
+                                   detail: "A group whose tabs it has not controlled for a while goes; its tabs stay as ordinary tabs.",
+                                   isOn: Binding(get: { _ = changed; return ExtensionTabGroups.dissolves(owner) },
+                                                 set: { value in Motion.list { UserDefaults.vane.set(value, forKey: ExtensionTabGroups.dissolvesKey + "." + owner); changed += 1 } }))
+                            if dissolving { dissolveAfter }
+                        }
                     }
                 }
             }
         }
+    }
+
+    private var dissolving: Bool { _ = changed; return ExtensionTabGroups.dissolves(owner) }
+
+    /// How long a group sits untouched before it dissolves.
+    private var dissolveAfter: some View {
+        HStack(spacing: Look.inset) {
+            Text("Dissolve after").font(Look.text).foregroundStyle(Look.inkPrimary)
+            Spacer(minLength: Look.inset)
+            Picker("Dissolve after", selection: Binding(
+                get: { _ = changed; return ExtensionTabGroups.dissolveAfter(owner) },
+                set: {
+                    UserDefaults.vane.set($0, forKey: ExtensionTabGroups.dissolveAfterKey + "." + owner); changed += 1
+                    // The pending sweep slept the old time; a later one would never come.
+                    host.sweepIdleGroups(of: context)
+                })) {
+                ForEach([1, 5, 10, 30, 60], id: \.self) { minutes in
+                    Text(minutes == 60 ? "1 hour" : "\(minutes) minute\(minutes == 1 ? "" : "s")").tag(TimeInterval(minutes * 60))
+                }
+            }
+            .labelsHidden().fixedSize()
+        }
+        .detailRowPadding()
+    }
+
+    private func option(_ title: String, detail: String, isOn: Binding<Bool>) -> some View {
+        ExtensionOptionRow(title: title, detail: detail, isOn: isOn)
     }
 }
