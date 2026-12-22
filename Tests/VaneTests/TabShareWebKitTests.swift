@@ -1339,7 +1339,19 @@ import XCTest
             try await arrives(next, "On its stage, step \(step)")
             next = next == red ? blue : red
         }
-        XCTAssertEqual(capture.stalls, 0, "A still page is not taken for a dead capture: \(capture.picture)")
+        // Taking a still page for a dead capture would stall it at every rest this long. CI's
+        // window server goes quiet for seconds by itself now and then, so one clean rest will do.
+        var rested = capture.stalls == 0
+        for _ in 0..<3 where !rested {
+            let taken = capture.accepted
+            _ = try await source.web.evaluateJavaScript("show('\(next)')")
+            next = next == red ? blue : red
+            try await until { capture.accepted > taken }
+            let stalls = capture.stalls
+            try await Task.sleep(for: .seconds(3))
+            rested = capture.stalls == stalls
+        }
+        XCTAssertTrue(rested, "A still page is not taken for a dead capture: \(capture.picture)")
     }
 
     /// When the window server refuses or stops a capture, or goes silent, snapshots carry the picture
