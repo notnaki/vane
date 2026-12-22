@@ -132,7 +132,7 @@ import vane
               || !apis.length || globalThis[key]) return;
           Object.defineProperty(globalThis, key, {value: true});
           const live = new Map();
-          let shown = true;
+          let shown = true, added = [];
           const each = body => { try { body(); } catch (error) { console.error(error); } };
           const holds = (owner, event, depth) => {
             for (const name in owner) {
@@ -144,6 +144,22 @@ import vane
             }
             return false;
           };
+          const track = (event, entry, listener, rest) => {
+            live.set(event, entry);
+            if (!entry.listeners.has(listener)) entry.listeners.set(listener, rest);
+          };
+          // Whether an event is a port's takes a search of the whole API, some milliseconds.
+          // It waits until the caller is done: WebKit drops a port's message or disconnect
+          // that comes before its listener, and `connect` has already set both going.
+          const sort = () => {
+            const waiting = added;
+            added = [];
+            const known = new Map();
+            for (const [event, entry, listener, rest] of waiting) {
+              if (!known.has(event)) known.set(event, live.has(event) || apis.some(api => holds(api, event, 2)));
+              if (known.get(event)) track(event, live.get(event) ?? entry, listener, rest);
+            }
+          };
           const patch = event => {
             const proto = event && Object.getPrototypeOf(event);
             if (!proto || Object.hasOwn(proto, key) || !Object.isExtensible(proto)
@@ -151,14 +167,16 @@ import vane
             const add = proto.addListener, remove = proto.removeListener;
             Object.defineProperty(proto, key, {value: true});
             Object.defineProperty(proto, 'addListener', {configurable: true, writable: true, value: function (listener, ...rest) {
-              if (typeof listener !== 'function' || !live.has(this) && !apis.some(api => holds(api, this, 2))) return add.call(this, listener, ...rest);
-              const result = shown ? add.call(this, listener, ...rest) : undefined;
-              let entry = live.get(this);
-              if (!entry) live.set(this, entry = {add, remove, listeners: new Map()});
-              if (!entry.listeners.has(listener)) entry.listeners.set(listener, rest);
+              if (typeof listener !== 'function') return add.call(this, listener, ...rest);
+              const entry = live.get(this) ?? {add, remove, listeners: new Map()};
+              if (!shown && (live.has(this) || apis.some(api => holds(api, this, 2)))) return track(this, entry, listener, rest);
+              const result = add.call(this, listener, ...rest);
+              if (live.has(this)) track(this, entry, listener, rest);
+              else if (shown && added.push([this, entry, listener, rest]) === 1) Promise.resolve().then(sort);
               return result;
             }});
             Object.defineProperty(proto, 'removeListener', {configurable: true, writable: true, value: function (listener, ...rest) {
+              added = added.filter(([event,, waiting]) => event !== this || waiting !== listener);
               live.get(this)?.listeners.delete(listener);
               return remove.call(this, listener, ...rest);
             }});
@@ -168,6 +186,7 @@ import vane
                                  () => api.webNavigation?.onCommitted, () => api.webRequest?.onCompleted]) each(() => patch(event()));
           globalThis.addEventListener('pagehide', event => {
             if (!event.isTrusted) return;
+            sort();
             shown = false;
             for (const [owner, {remove, listeners}] of live)
               for (const listener of listeners.keys()) each(() => remove.call(owner, listener));
