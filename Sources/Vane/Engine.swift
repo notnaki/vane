@@ -1283,6 +1283,10 @@ package struct TitleReveal: Equatable, Sendable {
     private var provisional = false
     /// What armed `provisional`: the url Vane asked for, or the main-frame action allowed.
     private var provisionalTarget: URL?
+    /// Whether the main-frame action last allowed was a plain GET, safe to ask for again.
+    private var provisionalIsGET = false
+    /// A load was continued after its worker died; see `continueWithoutWorker`. Until a commit.
+    private var continuedWithoutWorker = false
     /// The last load Vane started, and Act as Chrome's header retries for it; see
     /// `ActAsChrome.apply`.
     weak var actAsChromeOwn: WKNavigation?
@@ -2390,7 +2394,25 @@ package struct TitleReveal: Equatable, Sendable {
         navigationState.finished = true
         finishCertificateNavigation(navigation, in: w)
         loading = false
-        show(error, in: w)
+        if continueWithoutWorker(after: error, navigation: navigation, in: w) { return }
+        continuedWithoutWorker = false
+        show(error, in: w, requested: provisionalTarget)
+    }
+
+    /// Under memory pressure WebKit stops a site's service worker the moment its last page
+    /// goes. A redirect takes that page away mid-load, so the load fails (WebKitInternal 0,
+    /// "Service Worker context closed") every time it is tried. Ask for where the redirect
+    /// was going instead. Once, and only for a load Vane started: a page's own navigation
+    /// re-issued as Vane's would pass for the user's (SameSite cookies).
+    private func continueWithoutWorker(after error: Error, navigation: WKNavigation?, in w: WKWebView) -> Bool {
+        let e = error as NSError
+        // Worker failures that name a URL may have reached the server; those are not sent again.
+        guard e.domain == "WebKitInternal", e.code == 0, e.userInfo[NSURLErrorFailingURLErrorKey] == nil,
+              !continuedWithoutWorker, provisionalIsGET,
+              let navigation, navigation === actAsChromeOwn, let target = provisionalTarget else { return false }
+        continuedWithoutWorker = true
+        expectNavigation(w.load(URLRequest(url: target)))
+        return true
     }
 
     package func webView(_ w: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
@@ -2403,7 +2425,8 @@ package struct TitleReveal: Equatable, Sendable {
 
     /// loadSimulatedRequest, not loadHTMLString: it leaves the failed url in the address bar
     /// and in `location`, so the page's own Try Again button retries the right thing.
-    func show(_ error: Error, in w: WKWebView) {
+    /// `requested`: what was being loaded, for an error that names no URL.
+    func show(_ error: Error, in w: WKWebView, requested: URL? = nil) {
         guard w === existingWeb, !tornDown, !suspended else { return }
         guard ErrorPage.shouldShow(error) else {
             // Nothing to draw and nothing coming: the navigation was cancelled — by a
@@ -2413,7 +2436,7 @@ package struct TitleReveal: Equatable, Sendable {
             return
         }
         let failed = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
-            ?? URL(string: address)
+            ?? requested ?? URL(string: address)
         guard let failed else { return }
         // An https attempt we made ourselves that never connected. The honest page is the
         // https-only interstitial, which offers a way through; "the secure connection
@@ -2505,6 +2528,7 @@ package struct TitleReveal: Equatable, Sendable {
         #if DEBUG
         recordNavigationStage("commit-accepted", navigation: navigation)
         #endif
+        continuedWithoutWorker = false
         navigationState.commitDocumentResponse(navigation, at: w.url)
         provisional = false; showCommitted(w)
         if let item = w.backForwardList.currentItem {
@@ -2653,6 +2677,7 @@ package struct TitleReveal: Equatable, Sendable {
                !Tab.sameDocument(navigationAction, from: self?.committedURL) {
                 self?.provisional = true
                 self?.provisionalTarget = navigationAction.request.url
+                self?.provisionalIsGET = (navigationAction.request.httpMethod ?? "GET") == "GET"
             } else if policy == .cancel {
                 self?.refusedBeforeStart(navigationAction)
             }
@@ -3387,6 +3412,7 @@ package struct TitleReveal: Equatable, Sendable {
         CertificateTrust.navigationStarted(in: self)
         existingWeb?.stopLoading()
         loading = false
+        continuedWithoutWorker = false
         if let w = existingWeb { reconcileIdleDocument(in: w) }
     }
 
