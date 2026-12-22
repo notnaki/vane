@@ -2395,6 +2395,7 @@ package struct TitleReveal: Equatable, Sendable {
         finishCertificateNavigation(navigation, in: w)
         loading = false
         if continueWithoutWorker(after: error, navigation: navigation, in: w) { return }
+        continuedWithoutWorker = false
         show(error, in: w, requested: provisionalTarget)
     }
 
@@ -2405,7 +2406,9 @@ package struct TitleReveal: Equatable, Sendable {
     /// re-issued as Vane's would pass for the user's (SameSite cookies).
     private func continueWithoutWorker(after error: Error, navigation: WKNavigation?, in w: WKWebView) -> Bool {
         let e = error as NSError
-        guard e.domain == "WebKitInternal", e.code == 0, !continuedWithoutWorker, provisionalIsGET,
+        // Worker failures that name a URL may have reached the server; those are not sent again.
+        guard e.domain == "WebKitInternal", e.code == 0, e.userInfo[NSURLErrorFailingURLErrorKey] == nil,
+              !continuedWithoutWorker, provisionalIsGET,
               let navigation, navigation === actAsChromeOwn, let target = provisionalTarget else { return false }
         continuedWithoutWorker = true
         expectNavigation(w.load(URLRequest(url: target)))
@@ -3409,6 +3412,7 @@ package struct TitleReveal: Equatable, Sendable {
         CertificateTrust.navigationStarted(in: self)
         existingWeb?.stopLoading()
         loading = false
+        continuedWithoutWorker = false
         if let w = existingWeb { reconcileIdleDocument(in: w) }
     }
 
