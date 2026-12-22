@@ -20,6 +20,9 @@ struct PermissionPromptContent: View {
     let icon: String
     let respond: (NSApplication.ModalResponse) -> Void
 
+    /// Nothing to remember for some questions (file access).
+    private var remembers: Bool { !persistentAllowTitle.isEmpty }
+
     var body: some View {
         VStack(spacing: 16) {
             HStack(alignment: .top, spacing: 8) {
@@ -45,21 +48,19 @@ struct PermissionPromptContent: View {
                         .frame(width: 0, height: 0).opacity(0)
                         .accessibilityHidden(true)
                 }
-                Button { respond(.alertFirstButtonReturn) } label: {
+                Button { respond(remembers ? .alertSecondButtonReturn : .alertFirstButtonReturn) } label: {
                     Text("Allow")
                 }
                 .buttonStyle(PermissionButtonStyle(emphasized: true))
-                .help("Allow Once, until this tab navigates or closes. More choices are available in the context menu.")
+                .help((remembers ? persistentAllowTitle : "Allow Once, until this tab navigates or closes")
+                      + ". More choices are available in the context menu.")
                 .contextMenu {
                     Button("Allow Once") { respond(.alertFirstButtonReturn) }
-                    // Empty for a question with nothing to remember (file access).
-                    if !persistentAllowTitle.isEmpty { Button(persistentAllowTitle) { respond(.alertSecondButtonReturn) } }
+                    if remembers { Button(persistentAllowTitle) { respond(.alertSecondButtonReturn) } }
                     Divider()
                     Button("Don’t Allow") { respond(.alertThirdButtonReturn) }
                 }
-                .accessibilityAction(named: persistentAllowTitle.isEmpty ? "Allow Once" : persistentAllowTitle) {
-                    respond(persistentAllowTitle.isEmpty ? .alertFirstButtonReturn : .alertSecondButtonReturn)
-                }
+                .accessibilityAction(named: "Allow Once") { respond(.alertFirstButtonReturn) }
                 .accessibilityAction(named: "Don’t Allow") { respond(.alertThirdButtonReturn) }
             }
             .font(.system(size: 14, weight: .semibold))
