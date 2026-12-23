@@ -530,7 +530,7 @@ import WebKit
                 session.store.focusPage()
                 return true
             }
-            if TabActions.stopLoading(in: session.window) { session.store.barReveal += 1 } else { close() }
+            if !TabActions.stopLoading(in: session.window) { close() }
             return true
         }
         if mods == [.command], event.chordCharacters?.lowercased() == "o" {

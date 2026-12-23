@@ -596,7 +596,7 @@ extension Library {
                              occurrence: LibraryOccurrence?, pasteboard: NSPasteboard = .general) -> Bool {
         guard canDisclose(url, in: space, pinned: pinned, occurrence: occurrence) else { return false }
         pasteboard.clearContents()
-        return pasteboard.setString(url.absoluteString, forType: .string)
+        return pasteboard.setString(CleanLink.string(for: url), forType: .string)
     }
 
     static func pageDragProvider(_ url: URL, in space: Space, pinned: Bool,
@@ -1363,6 +1363,11 @@ private struct ArchivedTabsPane: View {
         let day: Date
     }
     private struct Refresh: Equatable { let request: Request; let open: Bool }
+    private var nothingArchived: String {
+        if store.isPrivate { return "Private tabs are not archived. A tab you close here is gone." }
+        let close = Keybindings.binding(for: .closeTab)
+        return "Nothing archived yet — a tab you close\(close.isAssigned ? " with \(close.display)" : "") is kept here."
+    }
     private var request: Request {
         Request(revision: archives.revision, query: library.query(in: store), littleOnly: library.littleArcOnly,
                 profileIDs: store.isPrivate ? [] : library.profileFilters[.archived, default: []],
@@ -1391,8 +1396,7 @@ private struct ArchivedTabsPane: View {
             .overlay {
                 if groups.isEmpty {
                     LibraryEmpty(text: searching ? "Loading archived tabs…" : archives.entries.isEmpty
-                        ? "Nothing archived yet — a tab you close with \(Keybindings.binding(for: .closeTab).display) is kept here."
-                        : "No archived tab matches this filter.")
+                        ? nothingArchived : "No archived tab matches this filter.")
                 }
             }
             .overlay(alignment: .topTrailing) {
@@ -1506,7 +1510,7 @@ private struct ArchivedRow: View, Equatable {
     private func copyLink() {
         guard canAct() else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(entry.url, forType: .string)
+        NSPasteboard.general.setString(URL(string: entry.url).map(CleanLink.string) ?? entry.url, forType: .string)
         axAnnounce("Link copied.")
     }
 }

@@ -79,6 +79,7 @@ import VaneCore
     package static func allow(host: String, profileID: UUID = ProfileManager.activeProfileID) {
         let h = canonical(host)
         guard !h.isEmpty else { return }
+        defer { SiteChanges.shared.bump() }     // an open Privacy pane lists these
         if profileID == Profile.incognito.id {
             if !incognitoExceptions.contains(h) { incognitoExceptions.append(h) }
             return
@@ -93,6 +94,7 @@ import VaneCore
     /// `evil.example.com`, and forgetting one must not take the other down with it.
     package static func forget(host: String, profileID: UUID = ProfileManager.activeProfileID) {
         let h = canonical(host)
+        defer { SiteChanges.shared.bump() }
         if profileID == Profile.incognito.id { incognitoExceptions.removeAll { $0 == h }; return }
         var all = stored(profileID)
         all[h] = nil
@@ -101,6 +103,7 @@ import VaneCore
 
     /// nil profile means every profile — what the "forget everything" menu item wants.
     package static func forgetAll(profileID: UUID? = nil) {
+        defer { SiteChanges.shared.bump() }
         guard let profileID else {
             incognitoExceptions = []
             for k in defaults.dictionaryRepresentation().keys where k.hasPrefix(exceptionsKey) {

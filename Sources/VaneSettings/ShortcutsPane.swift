@@ -64,6 +64,8 @@ import VaneSettingsKit
         }
         .padding(.top, Look.inset * 2)
         .onAppear { revision += 1 }
+        // iCloud brought another Mac's keys while this was on screen.
+        .onReceive(NotificationCenter.default.publisher(for: Keybindings.changed)) { _ in revision += 1 }
         .onDisappear { stopRecording() }
         // Another window's menus refill the map a recording empties, so the next key would run.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in

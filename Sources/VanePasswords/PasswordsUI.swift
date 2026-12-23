@@ -186,6 +186,8 @@ import VaneSettingsKit
         .onChange(of: metadata.fetchedAt) {
             if let fetched = metadata.fetchedAt { deletion.prune(metadata.logins, profileID: profileID, fetchedAt: fetched) }
         }
+        // An import, iCloud or another window: reads only, so a message on screen stays.
+        .onReceive(Self.secretsChanged) { _ in metadata.load(profileID: profileID) }
         .onChange(of: deletion.gone) { old, new in if new.count > old.count { reload() } }
         .onChange(of: lock.unlockedProfile) { if !unlocked { deletion.commit(); forgetSecrets() } }
         .onChange(of: selectedHost) { forgetSecrets(); problem = nil; feedback = nil }
@@ -260,13 +262,18 @@ import VaneSettingsKit
                 Button("Import passwords…") {
                     // A delete still on its toast must not race the imported items.
                     deletion.commit()
-                    ImportHooks.choosePasswords(profileID); reload()
+                    ImportHooks.choosePasswords(profileID)
                 }
             } label: { Image(systemName: "ellipsis").frame(height: 16) }
                 .menuStyle(.button).buttonStyle(.bordered).menuIndicator(.hidden).fixedSize()
                 .help("More password actions").accessibilityLabel("More password actions")
         }
     }
+
+    /// An import posts once for each login, off the main thread. Held, not made in `body`,
+    /// or a redraw would drop the wait.
+    private static let secretsChanged = NotificationCenter.default.publisher(for: .vaneSecretsChanged)
+        .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
 
     private var summary: String {
         searching

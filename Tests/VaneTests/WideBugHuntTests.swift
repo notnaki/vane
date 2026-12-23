@@ -407,4 +407,16 @@ import VaneCore
     func testTheMediaTrayKeepsJoinedLetters() {
         for title in ["❤️‍🔥 Live", "👩‍💻 Coding", "می‌خواهم"] { XCTAssertEqual(MediaTray.clean(title), title) }
     }
+
+    func testHTTPSExceptionsTellAnOpenPrivacyPane() {
+        let private_ = Profile.incognito.id
+        defer { HTTPSOnly.forgetAll(profileID: private_) }
+        for change in [{ HTTPSOnly.allow(host: "plain.test", profileID: private_) },
+                       { HTTPSOnly.forget(host: "plain.test", profileID: private_) },
+                       { HTTPSOnly.forgetAll(profileID: private_) }] {
+            let before = SiteChanges.shared.revision
+            change()
+            XCTAssertGreaterThan(SiteChanges.shared.revision, before)
+        }
+    }
 }

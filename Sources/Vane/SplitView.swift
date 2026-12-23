@@ -827,7 +827,11 @@ private struct SplitDivider: View {
                         (store.window as? VaneWindow)?.endSplitResize()
                     }
             )
-            .accessibilityHidden(true)      // the panes' own actions are the accessible route
+            .accessibilityElement()
+            .accessibilityLabel("Split divider")
+            .accessibilityAdjustableAction { direction in
+                store.resizeSplit(divider: index, from: weights, by: direction == .increment ? 0.05 : -0.05)
+            }
     }
 }
 

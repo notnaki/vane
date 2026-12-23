@@ -460,7 +460,7 @@ struct LittleArcBar: View {
 
 // MARK: - Auto-hidden toolbar
 
-/// Settings › Links › "Auto-hide toolbar in Little Vane and Peek". Off by default, and off
+/// Settings › Links › "Auto-hide toolbar in Little Vane". Off by default, and off
 /// is exactly the old layout: the bar above, the page under it. On, the page takes the bar's
 /// room and the bar slides down over it — never pushing it — from the window's top edge.
 /// Website dialogs (`WebsitePopupWindow`) keep their origin strip regardless.

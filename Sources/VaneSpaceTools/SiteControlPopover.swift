@@ -379,6 +379,8 @@ private struct SettingItem: View {
         .accessibilityLabel(setting.title)
         .accessibilityValue(setting.value)
         .accessibilityAddTraits(.isButton)
+        // `.ignore` threw the button's own press away.
+        .accessibilityAction { flip() }
         .accessibilityActions {
             if let kind {
                 Button("Ask") { SiteControl.set(kind, to: nil, on: tab) }
@@ -468,10 +470,7 @@ private struct ExtensionTile: View {
     var body: some View {
         let host = tab.extensions
         let pinned = host.isPinned(context)
-        Button {
-            guard !row.dim else { return }
-            host.run(context, for: tab, from: anchor.view)
-        } label: {
+        Button(action: run) {
             ActionIcon(host: host, context: context, tab: tab, badge: row.badge)
                 .opacity(row.dim ? Look.dimmed : 1)
                 .frame(maxWidth: .infinity, minHeight: Look.siteTile)
@@ -503,8 +502,14 @@ private struct ExtensionTile: View {
                              row.control == .toggle(true) ? "Allowed on this site" : "Not allowed on this site",
                              row.dim ? "Unavailable on this page" : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
+        .accessibilityAction { run() }
         .accessibilityHint(row.dim ? "" : "Runs this extension here. More actions are in its context menu.")
         .accessibilityActions { ExtensionMenu(host: host, context: context, tab: tab, leave: { dismiss() }).accessibility }
+    }
+
+    private func run() {
+        guard !row.dim else { return }
+        tab.extensions.run(context, for: tab, from: anchor.view)
     }
 }
 
@@ -608,12 +613,13 @@ private struct SiteControlRow: View {
         .animation(Motion.reduced ? nil : Look.quick, value: row.control)
         .contentShape(.rect)
         .onHover { hovering = $0 && !row.inert }
-        .onTapGesture { if !row.inert { SiteControl.act(row.id, on: tab) } }
+        .onTapGesture { act() }
         .help(row.note ?? "")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.title)
         .accessibilityValue(axValue)
         .accessibilityAddTraits(.isButton)
+        .accessibilityAction { act() }
         .accessibilityHint(hint)
         .accessibilityActions {
             // The stepper's own buttons are inside an element VoiceOver is told to ignore,
@@ -623,6 +629,25 @@ private struct SiteControlRow: View {
                 Button("Zoom In") { Zoom.zoomIn(tab); SiteChanges.shared.bump() }
                 Button("Zoom Out") { Zoom.zoomOut(tab); SiteChanges.shared.bump() }
             }
+            // The picker is inside that element too.
+            if case .permission = row.control, !row.inert {
+                ForEach(PermissionAnswer.allCases) { answer in
+                    Button(answer.title) { SiteControl.set(kind, to: answer.value, on: tab) }
+                }
+            }
+        }
+    }
+
+    private func act() { if !row.inert { SiteControl.act(row.id, on: tab) } }
+
+    /// The permission this row answers for.
+    private var kind: SitePermissions.Kind {
+        switch row.id {
+        case .camera: .camera
+        case .location: .location
+        case .popups: .popups
+        case .notifications: .notifications
+        default: .microphone
         }
     }
 
@@ -644,16 +669,7 @@ private struct SiteControlRow: View {
         case .permission(let answer):
             Picker("", selection: Binding(
                 get: { PermissionAnswer(answer) },
-                set: { answer in
-                    let type: SitePermissions.Kind = switch row.id {
-                    case .camera: .camera
-                    case .location: .location
-                    case .popups: .popups
-                    case .notifications: .notifications
-                    default: .microphone
-                    }
-                    SiteControl.set(type, to: answer.value, on: tab)
-                })) {
+                set: { SiteControl.set(kind, to: $0.value, on: tab) })) {
                 ForEach(PermissionAnswer.allCases) { Text($0.title).tag($0) }
             }
             .labelsHidden().fixedSize().controlSize(.small)

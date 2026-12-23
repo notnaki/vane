@@ -189,7 +189,7 @@ struct CommandBarSettings: View {
                     .accessibilityLabel("Reset bar position")
             }
             SettingsRow("Animate results", icon: "waveform.path", tint: .blue) {
-                Toggle("", isOn: $barAnimations).labelsHidden()
+                Toggle("Animate results", isOn: $barAnimations).labelsHidden()
             }
         }
     }
@@ -408,20 +408,32 @@ struct ProfilesPane: View {
             .padding(.horizontal, Look.inset + 2)
     }
 
-    private func row(_ p: Profile) -> some View {
-        HStack(spacing: Look.inset) {
-            if renaming == p.id {
+    @ViewBuilder private func row(_ p: Profile) -> some View {
+        if renaming == p.id {
+            rowCard(p) {
                 TextField("", text: $draft)
                     .textFieldStyle(.plain).font(Look.text)
                     .focused($renameFocused)
                     .onAppear { renameFocused = true }
                     .onSubmit { commitRename() }
-            } else {
-                Text(p.name).font(Look.text).foregroundStyle(Look.inkPrimary)
-                Spacer(minLength: Look.inset)
-                Text(spaceCount(p)).font(Look.caption).foregroundStyle(Look.inkSecondary)
+                    .accessibilityLabel("Profile name")
             }
+        } else {
+            // A button, so the keyboard and VoiceOver can choose a profile too.
+            Button { commitRename(); selected = p.id } label: {
+                rowCard(p) {
+                    Text(p.name).font(Look.text).foregroundStyle(Look.inkPrimary)
+                    Spacer(minLength: Look.inset)
+                    Text(spaceCount(p)).font(Look.caption).foregroundStyle(Look.inkSecondary)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(p.id == selected ? [.isSelected] : [])
         }
+    }
+
+    private func rowCard(_ p: Profile, @ViewBuilder _ content: () -> some View) -> some View {
+        HStack(spacing: Look.inset, content: content)
         .padding(.horizontal, Look.inset)
         // Arc's list rows: a 32pt fill set 15 in from the card, on a 40 pitch.
         .frame(height: Look.listRow)
@@ -430,9 +442,6 @@ struct ProfilesPane: View {
         .padding(.horizontal, Look.cardInset)
         .padding(.vertical, Look.listRowGap)
         .contentShape(.rect)
-        .onTapGesture { if renaming != p.id { commitRename() }; selected = p.id }
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(p.id == selected ? [.isSelected] : [])
     }
 
     /// New profiles land in rename mode: naming a thing is the point of making it, and this
@@ -494,6 +503,7 @@ struct ProfilesPane: View {
                     .focused($nameFocused)
                     .onSubmit { commitName() }
                     .settingsField().frame(width: 200)
+                    .accessibilityLabel("Profile name")
             }
             SettingsRow("Profile color") {
                 HStack(spacing: Look.inset) {
@@ -547,6 +557,7 @@ struct ProfilesPane: View {
                         reload(); rebuild()
                     }
                     .settingsField().frame(width: 200)
+                    .accessibilityLabel("New Space name")
             }
         }
     }
@@ -593,14 +604,14 @@ struct ProfilesPane: View {
                 .disabled(askWhereToSave)
             }
             SettingsRow("Ask where to save each file", icon: "square.and.arrow.down", tint: .green) {
-                Toggle("", isOn: $askWhereToSave).labelsHidden()
+                Toggle("Ask where to save each file", isOn: $askWhereToSave).labelsHidden()
                     .onChange(of: askWhereToSave) {
                         DownloadLocation.setAskEveryTime(askWhereToSave, for: profile.id)
                     }
             }
             SettingsRow("Show screenshots in Media", icon: "camera.viewfinder", tint: .green) {
                 // Turning it on is choosing the folder; a cancelled picker leaves it off.
-                Toggle("", isOn: Binding(get: { screenshotsInMedia }, set: { on in
+                Toggle("Show screenshots in Media", isOn: Binding(get: { screenshotsInMedia }, set: { on in
                     if on { screenshotsInMedia = EaselHooks.chooseScreenshots() != nil }
                     else { EaselHooks.turnOffScreenshots(); screenshotsInMedia = false }
                 })).labelsHidden()
@@ -739,8 +750,8 @@ struct LinksPane: View {
             }
 
             SettingsCard {
-                SettingsRow("Auto-hide toolbar in Little Vane and Peek", icon: "menubar.arrow.up.rectangle", tint: .green) {
-                    Toggle("Auto-hide toolbar in Little Vane and Peek", isOn: $autoHideBar).labelsHidden()
+                SettingsRow("Auto-hide toolbar in Little Vane", icon: "menubar.arrow.up.rectangle", tint: .green) {
+                    Toggle("Auto-hide toolbar in Little Vane", isOn: $autoHideBar).labelsHidden()
                 }
                 Footnote("The page fills the window. Move the pointer to the top edge to show "
                          + "the toolbar over it; \u{2318}L and \u{21E7}\u{2318}C show it too. It stays while "
@@ -789,7 +800,7 @@ struct SearchPane: View {
                     .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
                 }
                 SettingsRow("Search suggestions", icon: "text.bubble.fill", tint: .blue) {
-                    Toggle("", isOn: $suggestions).labelsHidden()
+                    Toggle("Search suggestions", isOn: $suggestions).labelsHidden()
                 }
                 ForEach(Search.custom) { engine in
                     SettingsRow(engine.name) {
@@ -808,9 +819,11 @@ struct SearchPane: View {
                 SettingsRow("Add an engine") {
                     TextField("", text: $newName, prompt: Text("Name"))
                         .settingsField().frame(width: 100)
+                        .accessibilityLabel("Engine name")
                     TextField("", text: $newTemplate,
                               prompt: Text("https://example.com/search?q=%s"))
                         .settingsField().frame(width: 230)
+                        .accessibilityLabel("Engine address")
                     Button("Add") {
                         let name = newName.trimmingCharacters(in: .whitespaces)
                         Search.add(SearchEngine(
@@ -827,8 +840,12 @@ struct SearchPane: View {
 
             SettingsCard {
                 SettingsRow("Your bangs", icon: "exclamationmark", tint: .purple) {
-                    Button("Restore Defaults") { Bangs.reset(); bangs = Bangs.custom }
-                        .disabled(bangs.isEmpty)
+                    Button("Remove All…") {
+                        guard confirm(bangs.count == 1 ? "Remove your bang?" : "Remove your \(bangs.count) bangs?",
+                                      "Remove All", "The built-in bangs stay.") else { return }
+                        Bangs.reset(); bangs = Bangs.custom
+                    }
+                    .disabled(bangs.isEmpty)
                 }
                 ForEach(bangs) { bang in
                     SettingsRow("!" + bang.keyword) {
@@ -846,9 +863,11 @@ struct SearchPane: View {
                 SettingsRow("Add a bang") {
                     TextField("", text: $newBang, prompt: Text("!gh"))
                         .settingsField().frame(width: 70)
+                        .accessibilityLabel("Bang")
                     TextField("", text: $newBangURL,
                               prompt: Text("https://github.com/search?q=%s"))
                         .settingsField().frame(width: 260)
+                        .accessibilityLabel("Bang address")
                     Button("Add") { addBang() }
                         .disabled(newBang.isEmpty || newBangURL.isEmpty)
                 }
@@ -1141,7 +1160,7 @@ struct AdvancedPane: View {
                         .onChange(of: userAgent) { Settings.apply(); rebuild() }
                     }
                     SettingsRow("Allow Web Inspector", icon: "chevron.left.forwardslash.chevron.right", tint: .blue) {
-                        Toggle("", isOn: $inspector).labelsHidden()
+                        Toggle("Allow Web Inspector", isOn: $inspector).labelsHidden()
                             .onChange(of: inspector) { Settings.apply(); rebuild() }
                     }
                     Footnote(Inspector.available
@@ -1232,10 +1251,10 @@ struct PrivacyPane: View {
         Pane {
             SettingsCard {
                 SettingsRow("HTTPS-Only Mode", icon: "lock.shield.fill", tint: .green) {
-                    Toggle("", isOn: $httpsOnly).labelsHidden().onChange(of: httpsOnly) { rebuild() }
+                    Toggle("HTTPS-Only Mode", isOn: $httpsOnly).labelsHidden().onChange(of: httpsOnly) { rebuild() }
                 }
                 SettingsRow("Block ads and trackers", icon: "hand.raised.fill", tint: .green) {
-                    Toggle("", isOn: $blocking).labelsHidden()
+                    Toggle("Block ads and trackers", isOn: $blocking).labelsHidden()
                         .onChange(of: blocking) {
                             guard blocking != Blocker.enabled(for: profile.id) else { return }
                             Blocker.setEnabled(blocking, for: profile.id); rebuild()
@@ -1261,7 +1280,7 @@ struct PrivacyPane: View {
             SettingsSection("Site Permissions") {
                 SettingsCard {
                     if grants.isEmpty && deviceGrants.isEmpty && httpExceptions.isEmpty {
-                        Footnote("No camera, microphone, location, notification, serial port or HID device decisions are saved, and no "
+                        Footnote("No camera, microphone, location, notification, pop-up, serial port, HID, USB or Bluetooth device decisions are saved, and no "
                                  + "site has been allowed to load without encryption.")
                     }
                     ForEach(grants) { grant in
@@ -1302,7 +1321,7 @@ struct PrivacyPane: View {
                     }
                     SettingsRow("Site permissions", icon: "checkmark.shield.fill", tint: .green) {
                         Button("Reset Permissions…") {
-                            if confirm("Forget camera, microphone, location, notification, serial port, HID, USB and Bluetooth device permissions for every site in this profile?",
+                            if confirm("Forget camera, microphone, location, notification, pop-up, serial port, HID, USB and Bluetooth device permissions for every site in this profile?",
                                        "Reset") {
                                 SitePermissions.resetAll(profileID: profile.id)
                                 DevicesHooks.forgetAll(profile.id)

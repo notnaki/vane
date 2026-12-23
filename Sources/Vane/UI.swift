@@ -2794,7 +2794,6 @@ private struct PillBody: View {
         guard let u = tab?.currentURL else { return }
         CleanLink.copy(u)
         store.feedback.copied(u)
-        axAnnounce("Link copied.")
         Toasts.show("Copied URL", icon: .symbol("link"), in: store)
     }
 }
@@ -6351,7 +6350,7 @@ struct SplitMenu: View {
     var body: some View {
         let panes = split.tabs.compactMap { id in store.tabs.first { $0.id == id } }
         let lead = panes.first { $0.id == split.activeTab } ?? panes.first
-        let urls = panes.compactMap(\.currentURL)
+        let urls = panes.compactMap(\.currentURL).map(CleanLink.shareURL)
         ShareLink(items: urls) { Text("Share Split View…") }
             .disabled(urls.isEmpty)
         Divider()
@@ -6408,14 +6407,14 @@ private struct PaneOptions: View {
         Button("Separate from Split View") { store.dropPane(tab.id) }
         Divider()
         if let url = tab.currentURL {
-            ShareLink(item: url) { Text("Share") }
+            ShareLink(item: CleanLink.shareURL(for: url)) { Text("Share") }
         }
         Button(TabAudio.isMuted(tab) ? "Unmute" : "Mute") { TabAudio.toggleMute(tab) }
             .disabled(!tab.audible && !TabAudio.isMuted(tab))
-        Button("Copy Link") { copy(tab.currentURL?.absoluteString) }
+        Button("Copy Link") { copy(tab.currentURL.map(CleanLink.string(for:))) }
             .disabled(tab.currentURL == nil)
         Button("Copy Link as Markdown") {
-            copy(tab.currentURL.map { "[\(TidyTitles.title(for: tab))](\($0.absoluteString))" })
+            copy(tab.currentURL.map { "[\(TidyTitles.title(for: tab))](\(CleanLink.string(for: $0)))" })
         }
         .disabled(tab.currentURL == nil)
         Divider()
@@ -6947,8 +6946,7 @@ package struct TabMenu: View {
 
     private func copyLink() {
         guard let u = tab.currentURL else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(u.absoluteString, forType: .string)
+        CleanLink.copy(u)
         axAnnounce("Link copied.")
     }
 

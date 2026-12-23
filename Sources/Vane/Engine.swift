@@ -2067,7 +2067,7 @@ package struct TitleReveal: Equatable, Sendable {
                       self.readingDocumentGeneration == document, self.passwordOriginCurrent(origin, frame: frame),
                       self.passwordReadRequest == request else { return }
                 self.passwordSaveProblem = error.localizedDescription
-                if announcing { Toasts.show("Couldn’t read saved passwords", kind: .error, detail: error.localizedDescription); axAnnounce(error.localizedDescription) }
+                if announcing { Toasts.show("Couldn’t read saved passwords", kind: .error, detail: error.localizedDescription) }
             }
         }
     }
@@ -2207,7 +2207,7 @@ package struct TitleReveal: Equatable, Sendable {
                       self.readingDocumentGeneration == document, self.passwordOriginCurrent(login.origin, frame: frame),
                       self.passwordReadRequest == request else { return }
                 self.passwordSaveProblem = error.localizedDescription
-                if !automatic { Toasts.show("Couldn’t fill password", kind: .error, detail: error.localizedDescription); axAnnounce(error.localizedDescription) }
+                if !automatic { Toasts.show("Couldn’t fill password", kind: .error, detail: error.localizedDescription) }
             }
         }
     }
@@ -4075,7 +4075,7 @@ package struct Stash {
     /// What `$palette` was: the current value on subscription, then every set, sent
     /// before the store changes.
     var palettePublisher: AnyPublisher<PaletteMode?, Never> { windowChrome.palettePublisher.eraseToAnyPublisher() }
-    /// Little Vane and Peek with the toolbar auto-hidden: each bump brings the bar back for
+    /// Little Vane with the toolbar auto-hidden: each bump brings the bar back for
     /// a moment (a shortcut acted on it), and a nonzero hold keeps it up while its Open in
     /// menu, an extension popup or a permission prompt is open. See `CompactBar`.
     @Published package var barReveal = 0

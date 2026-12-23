@@ -143,6 +143,7 @@ import WebKit
     package func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
         try ICloudApplyContext.check()
         let shortcuts = defaults.data(forKey: Keybindings.storeKey)
+        let agent = defaults.string(forKey: "userAgent"), inspector = defaults.object(forKey: "inspector") as? Bool
         var pending: [PendingPreference] = []
         // Validate the selected child before creating an opaque missing parent.
         for (rows, isDeletion) in [(items, false), (deleted, true)] {
@@ -260,6 +261,12 @@ import WebKit
         if updatesOwners, defaults.data(forKey: Keybindings.storeKey) != shortcuts {
             Keybindings.reloadICloudPreferences()
             rebuild()   // the menus hold the old keys
+        }
+        // Open tabs hold these two in their web views.
+        if updatesOwners, defaults.string(forKey: "userAgent") != agent
+            || defaults.object(forKey: "inspector") as? Bool != inspector {
+            Settings.apply()
+            rebuild()
         }
     }
 

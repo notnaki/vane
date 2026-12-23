@@ -251,8 +251,8 @@ import XCTest
         let profile = ProfileManager.shared.create(name: "Library action fixture")
         let owner = store(profile: profile.id)
         addTeardownBlock { @MainActor in _ = ProfileManager.shared.delete(profile.id) }
-        let page = tab(in: owner, path: "retained-actions")
-        let publicPage = tab(in: owner, path: "retained-actions", kind: .today)
+        let page = tab(in: owner, path: "retained-actions?utm_source=mail")
+        let publicPage = tab(in: owner, path: "retained-actions?utm_source=mail", kind: .today)
         let url = try XCTUnwrap(page.currentURL)
         let folder = Folder(name: "Later locked")
         owner.pins = Pins(entries: [.init(row: .folder(folder)),
@@ -264,7 +264,7 @@ import XCTest
         defer { pasteboard.releaseGlobally(); LibraryDragging.shared.clear(); owner.libraryOpen = false }
         LibraryDragging.shared.clear()
         XCTAssertTrue(Library.copyPageLink(url, in: space, pinned: true, occurrence: occurrence, pasteboard: pasteboard))
-        XCTAssertEqual(pasteboard.string(forType: .string), url.absoluteString)
+        XCTAssertEqual(pasteboard.string(forType: .string), "https://example.test/retained-actions", "Copy Link cleans the address")
         XCTAssertFalse(Library.pageDragProvider(url, in: space, pinned: true, occurrence: occurrence).registeredTypeIdentifiers.isEmpty)
         owner.libraryOpen = true
         owner.lockFolder(folder.id)

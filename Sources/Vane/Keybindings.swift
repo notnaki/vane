@@ -576,7 +576,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     }
 
     /// Some command's keys changed: whatever shows them outside a menu reads them again.
-    static let changed = Notification.Name("VaneKeybindingsChanged")
+    package static let changed = Notification.Name("VaneKeybindingsChanged")
 
     // MARK: Bindings
 

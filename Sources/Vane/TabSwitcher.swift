@@ -90,7 +90,7 @@ package struct TabSwitcher: Equatable {
 
     /// ⌃⇥ (+1) and ⌃⇧⇥ (−1): open on the first press, move on every one after.
     package func step(_ delta: Int) {
-        if state != nil { state?.advance(by: delta); return }
+        if state != nil { state?.advance(by: delta); announce(); return }
         // The switcher walks a window's strip, and a Little Arc has one page and no strip.
         guard let s = Windows.commandTarget else { return }
         let ids = TabSwitcher.recent(s.accessibleTabs.map { ($0.id, $0.lastActive) }, current: s.current)
@@ -106,6 +106,7 @@ package struct TabSwitcher: Equatable {
             try? await Task.sleep(for: .seconds(Look.switcherDelay))
             guard !Task.isCancelled else { return }
             withAnimation(Motion.reduced ? nil : Look.appear) { self?.shown = true }
+            self?.announce()
         }
         monitors = [
             NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
@@ -154,7 +155,16 @@ package struct TabSwitcher: Equatable {
         guard let id = state?.highlighted, let store,
               let tab = store.accessibleTabs.first(where: { $0.id == id }) else { return }
         store.archive(id)
-        if tab.kind == .today, state?.removeHighlighted() != true { end() }
+        if tab.kind == .today {
+            guard state?.removeHighlighted() == true else { return end() }
+            announce()
+        }
+    }
+
+    /// The VoiceOver cursor stays in the page, so the highlight has to be said.
+    private func announce() {
+        guard let state, let tab = store?.accessibleTabs.first(where: { $0.id == state.highlighted }) else { return }
+        axAnnounce("\(TidyTitles.title(for: tab)), \(state.index + 1) of \(state.ids.count)")
     }
 
     private func end() {

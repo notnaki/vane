@@ -44,8 +44,8 @@ Actions. Click the address to edit it. In Split View each pane gets its own stri
 the sidebar hidden, the strip also holds the window buttons and the sidebar button, and
 you can drag it to move the window. The setting applies to every window.
 
-Little Vane and Peek keep their own bar. To hide it until you point at the top edge, turn
-on **Settings → Links → Auto-hide toolbar in Little Vane and Peek**.
+Little Vane keeps its own bar. To hide it until you point at the top edge, turn on
+**Settings → Links → Auto-hide toolbar in Little Vane**.
 
 ## Site Controls
 

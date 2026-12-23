@@ -317,7 +317,7 @@ extension TabStore {
     /// "Copy N Links": one url per line, in the order the rows are drawn — which is what
     /// makes the clipboard paste as a list rather than as a set.
     func copySelectionLinks() {
-        let urls = selectedPages.compactMap(\.currentURL).map(\.absoluteString)
+        let urls = selectedPages.compactMap(\.currentURL).map { CleanLink.string(for: $0) }
         guard !urls.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(urls.joined(separator: "\n"), forType: .string)

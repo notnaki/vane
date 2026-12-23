@@ -418,9 +418,10 @@ import vane
         refresh()
         rebuild()
         if let store {
-            Toasts.show(toast ?? text, icon: .symbol(icon), action: ("Undo", { [self] in Task { _ = await undoAsync() } }), in: store)
+            Toasts.show(toast ?? text, icon: .symbol(icon), spoken: String(message.dropLast()), action: ("Undo", { [self] in Task { _ = await undoAsync() } }), in: store)
+        } else {
+            axAnnounce(message)
         }
-        axAnnounce(message)
     }
 
     /// Save the profile list atomically before changing live membership. Sidecars are

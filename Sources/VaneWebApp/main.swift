@@ -24,6 +24,8 @@ import WebKit
     var closed = false
     var launchURL: URL?
     var launchCookies: [HTTPCookie] = []
+    /// Where each running download goes.
+    var downloads: [ObjectIdentifier: URL] = [:]
 
     override init() {
         let info = Bundle.main.infoDictionary ?? [:]
@@ -165,7 +167,23 @@ import WebKit
         while FileManager.default.fileExists(atPath: target.path) {
             target = folder.appendingPathComponent("\(stem) \(n)\(ext)"); n += 1
         }
+        downloads[ObjectIdentifier(download)] = target
         return target
+    }
+
+    /// The Dock's Downloads stack bounces.
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: file.path)
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+        let file = downloads.removeValue(forKey: ObjectIdentifier(download))
+        guard (error as NSError).code != NSURLErrorCancelled else { return }
+        let alert = NSAlert()
+        alert.messageText = "Couldn’t download \(file.map { "“\($0.lastPathComponent)”" } ?? "the file")"
+        alert.informativeText = error.localizedDescription
+        if window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
     func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {

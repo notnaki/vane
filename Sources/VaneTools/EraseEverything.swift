@@ -134,7 +134,8 @@ import VanePasswords
         try? helper.run()
     }
 
-    private final class Watcher: NSObject, NSTextFieldDelegate {
+    /// Says when a type-to-confirm field changes, so its button can follow.
+    final class Watcher: NSObject, NSTextFieldDelegate {
         let changed: () -> Void
         init(_ changed: @escaping () -> Void) { self.changed = changed }
         func controlTextDidChange(_ note: Notification) { changed() }
