@@ -172,6 +172,8 @@ repeating them can be silenced until the tab closes.
   Favorite or pinned tab to another site, including Google News headlines, open in Peek on
   their own.
 - **Little Vane** opens a link in a compact separate window. <kbd>⌥⌘</kbd>-click a link.
+  <kbd>⌥⌘N</kbd> opens an empty one; to use it from other apps too, turn on **Settings →
+  Links → New Little Vane from any app**.
 
 See [link gestures](#link-gestures) for every modifier.
 

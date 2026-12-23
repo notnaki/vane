@@ -169,6 +169,7 @@ if args.first == "import" {
     if backupLaunchResult == .restored { ICloudController.shared.pauseAfterRestore() }
     ICloudController.shared.start()
     Screenshots.watch()
+    LittleVaneHotKey.start()
     app.mainMenu = buildMenu()
     // Agent control: always on for a VANE_DATA_DIR copy, else only behind Settings' switch.
     ControlServer.apply()

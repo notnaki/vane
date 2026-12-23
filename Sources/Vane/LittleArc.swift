@@ -50,12 +50,7 @@ import SwiftUI
     /// File ▸ New Little Arc Window (⌥⌘N), which come up empty with the search bar over the
     /// page, the same as a new window does. `TabStore.init` is what opens that bar.
     ///
-    /// ponytail: ⌥⌘N is an ordinary rebindable command, so it only fires while Vane is
-    /// frontmost. Arc's is system-wide. Ceiling: from another app you have to switch to Vane
-    /// first. Upgrade path is `RegisterEventHotKey` (Carbon, still supported, and the only
-    /// route that needs no permission at all) — deliberately not `CGEvent.tapCreate`, which
-    /// is a keylogger as far as the OS is concerned and costs the user an Accessibility or
-    /// Input Monitoring grant, which is far too much to ask for one shortcut.
+    /// ⌥⌘N works from other apps too when Settings › Links says so: see `LittleVaneHotKey`.
     ///
     /// `isPrivate` is passed, never defaulted, by anything that floats a Little Arc off an
     /// existing window — \u{2325}\u{2318}-click on a link or on a sidebar row. The window it

@@ -5,6 +5,14 @@ import XCTest
 @testable import VaneImport
 
 @MainActor final class LittleArcSpaceMenuTests: XCTestCase {
+    /// Settings › Links › "New Little Vane from any app": the key macOS is asked for.
+    func testTheShortcutForAnyAppIsFoundOnThisKeyboard() throws {
+        let chord = try XCTUnwrap(LittleVaneHotKey.chord(for: Keybinding("n", [.command, .option])))
+        XCTAssertEqual(chord.modifiers, 0x0900, "Carbon's ⌘ and ⌥")
+        XCTAssertEqual(LittleVaneHotKey.chord(for: Keybinding("\u{F702}", [.command, .shift]))?.code, 123, "←")
+        XCTAssertNil(LittleVaneHotKey.chord(for: .unassigned))
+    }
+
     private func fixture() -> (TabStore, [Space]) {
         TestEnvironment.prepare()
         let manager = ProfileManager.shared

@@ -374,7 +374,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         case .showEasels:       .unassigned
         case .newWindow:        Keybinding("n", .command)
         case .newPrivateWindow: Keybinding("n", [.command, .shift])
-        // Arc's ⌥⌘N. See LittleArc.swift for why it is not a system-wide hotkey.
+        // Arc's ⌥⌘N, from any app when `LittleVaneHotKey` is on.
         case .newLittleArc:     Keybinding("n", [.command, .option])
         case .newTab:           Keybinding("t", .command)
         case .reopenClosedTab:  Keybinding("t", [.command, .shift])
