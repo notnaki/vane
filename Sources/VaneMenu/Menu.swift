@@ -811,7 +811,10 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         // A website pop-up's own page: `current` is nil over it so nothing behind is touched.
         item(.reload) { (WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active)?.reload() },
         item(.hardReload) { (WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active)?.hardReload() },
-        item(.toggleSidebar) { Windows.current?.toggleSidebar() },
+        // A Little Vane or a Peek has no sidebar to show, as the command bar already knows.
+        validated(item(.toggleSidebar) { Windows.current.flatMap { $0.isLittle ? nil : $0 }?.toggleSidebar() }) {
+            Windows.current.map { !$0.isLittle } ?? false
+        },
         toolbarItem(),
         item(.nextFocusArea) {
             guard let store = Windows.current, store.window === NSApp.keyWindow else { return }
