@@ -353,7 +353,8 @@ extension GitHub {
     /// the hour's API budget in a minute.
     package static func due(last: Date?, now: Date, every: TimeInterval) -> Bool {
         guard let last else { return true }
-        return now.timeIntervalSince(last) >= every
+        // A refresh dated ahead of the clock (it was set back) is due, not a wait until then.
+        return now < last || now.timeIntervalSince(last) >= every
     }
 }
 
