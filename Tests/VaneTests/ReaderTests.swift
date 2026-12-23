@@ -217,6 +217,7 @@ import XCTest
         server.pages["/next"] = "<title>Next</title>"
         server.pages["/story"] = """
             <!doctype html><title>Story</title><link rel=stylesheet href="/site.css">
+            <style id=own>p { color: rgb(4, 5, 6) !important; }</style>
             <div id=box style="height: 100px; overflow: auto"><div style="height: 500px"></div></div>
             <input id=note><article>\((0..<6).map { "<p>Part \($0). \(prose)</p>" }.joined())</article>
             <div style="height: 3000px"></div>
@@ -231,8 +232,14 @@ import XCTest
         _ = try await tab.web.evaluateJavaScript("note.value = 'typed'; box.scrollTop = 40; scrollTo(0, 300)")
         Reader.enter(tab)
         try await compatibilityWait { Reader.isOn(tab) }
-        let gone = try await tab.web.evaluateJavaScript("!document.getElementById('note') && scrollY === 0") as? Bool
-        XCTAssertEqual(gone, true)
+        // The page's own scripts go on, and may style it: not the article.
+        _ = try await tab.web.evaluateJavaScript("own.append(' p { font-size: 99px !important; }')")
+        let gone = try await tab.web.evaluateJavaScript("""
+            [!document.getElementById('note'), scrollY,
+             getComputedStyle(document.querySelector('article p')).color === 'rgb(4, 5, 6)',
+             getComputedStyle(document.querySelector('article p')).fontSize === '99px'].join('|')
+            """) as? String
+        XCTAssertEqual(gone, "true|0|false|false")
         _ = try await tab.web.evaluateJavaScript("history.replaceState(null, '', '/story?part=2')")
         try await compatibilityWait { tab.web.url?.query() == "part=2" }
         XCTAssertTrue(Reader.isOn(tab), "the article is still what is on screen")
