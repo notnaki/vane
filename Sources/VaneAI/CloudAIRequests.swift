@@ -5,7 +5,7 @@ import vane
 // `endpoint` stay in vane: connection settings and iCloud sync validate against them.
 extension CloudAI {
     static func request(_ config: Configuration, key: String, prompt: String,
-                        tokens: Int, isPrivate: Bool = false) -> URLRequest? {
+                        tokens: Int, isPrivate: Bool = false, timeout: TimeInterval = 8) -> URLRequest? {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = config.model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isPrivate, config.provider != .apple, config.provider != .chatGPT, !key.isEmpty,
@@ -27,7 +27,7 @@ extension CloudAI {
             body["reasoning_effort"] = "low"
             body["max_completion_tokens"] = body.removeValue(forKey: "max_tokens")
         }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
@@ -52,8 +52,15 @@ extension CloudAI {
         return text
     }
 
+    /// A 2xx reply the model stopped early: its token budget ran out (often all of it on
+    /// reasoning, leaving no content) or a filter cut it.
+    static func cutOff(_ data: Data) -> Bool {
+        let reason = (((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["choices"] as? [[String: Any]])?.first?["finish_reason"] as? String
+        return reason == "length" || reason == "content_filter"
+    }
+
     package enum Failure: Error, LocalizedError {
-        case configuration, unauthorized, rateLimited, service, invalidReply
+        case configuration, unauthorized, rateLimited, service, invalidReply, cutOff
         package var errorDescription: String? {
             switch self {
             case .configuration: "Enter a model, a valid HTTPS base URL, and an API key."
@@ -61,6 +68,7 @@ extension CloudAI {
             case .rateLimited: "Your provider's quota or rate limit was reached. Try again later."
             case .service: "The provider could not complete the request. Check your connection and model."
             case .invalidReply: "The provider returned an incomplete or invalid answer."
+            case .cutOff: "The model stopped before finishing its answer. Try a model that reasons less, or a shorter page."
             }
         }
     }
@@ -78,13 +86,15 @@ extension CloudAI {
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.urlCache = nil
-        config.timeoutIntervalForResource = 10
+        // Each request sets its own limit: short for background naming, longer for a question
+        // the user waits for, which a reasoning model may take a while to answer.
+        config.timeoutIntervalForResource = 60
         return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }()
 
     package static func complete(_ config: Configuration, key: String, prompt: String,
-                         tokens: Int, isPrivate: Bool = false, using client: URLSession? = nil) async throws -> String {
-        guard let request = request(config, key: key, prompt: prompt, tokens: tokens, isPrivate: isPrivate)
+                         tokens: Int, isPrivate: Bool = false, timeout: TimeInterval = 8, using client: URLSession? = nil) async throws -> String {
+        guard let request = request(config, key: key, prompt: prompt, tokens: tokens, isPrivate: isPrivate, timeout: timeout)
         else { throw Failure.configuration }
         try Task.checkCancellation()
         let (data, response) = try await (client ?? session).data(for: request)
@@ -93,7 +103,7 @@ extension CloudAI {
         if http.statusCode == 401 || http.statusCode == 403 { throw Failure.unauthorized }
         if http.statusCode == 429 { throw Failure.rateLimited }
         guard (200..<300).contains(http.statusCode) else { throw Failure.service }
-        guard let answer = content(data, status: http.statusCode) else { throw Failure.invalidReply }
+        guard let answer = content(data, status: http.statusCode) else { throw cutOff(data) ? Failure.cutOff : Failure.invalidReply }
         return answer
     }
 
@@ -120,6 +130,8 @@ extension CloudAI {
             ("outputs request JSON", (body?["response_format"] as? [String: String])?["type"] == "json_object"),
             ("complete replies decode", content(complete, status: 200) == #"{"text":"Swift Docs"}"#),
             ("unfinished replies are discarded", content(incomplete, status: 200) == nil),
+            ("unfinished replies are reported as cut off", cutOff(incomplete) && !cutOff(complete)),
+            ("requests default to the short background limit", r?.timeoutInterval == 8),
             ("rate limits never become answers", content(complete, status: 429) == nil),
             ("malformed replies are discarded", content(Data("invalid".utf8), status: 200) == nil),
         ]
