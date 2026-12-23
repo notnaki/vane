@@ -78,6 +78,9 @@ package enum Look {
     static let floatingSidebarGap: CGFloat = 5
     /// How far past a peeking sidebar the pointer goes before it slides away (Arc-like).
     static let peekReleaseDistance: CGFloat = 80
+    /// How long the pointer stays out of the window before a peeking sidebar slides away,
+    /// so flicking past the window's edge and back does not flash it open and shut.
+    static let peekLeaveDelay: Duration = .milliseconds(400)
     /// A defined rim separates the floating Space surface from the page beneath it.
     static let floatingSidebarStroke = Color.white.opacity(0.4)
     static let floatingSidebarStrokeWidth: CGFloat = 1
