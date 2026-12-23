@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import ImageIO
 import UniformTypeIdentifiers
@@ -1656,6 +1657,8 @@ private struct DownloadsPane: View {
         .onChange(of: library.query(in: store)) { refresh() }
         .onChange(of: library.completedOnly) { refresh() }
         .onChange(of: library.profileFilters[.downloads]) { refresh() }
+        // "Today" and "Yesterday" move at midnight even when no download changes.
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in refresh() }
     }
 }
 
