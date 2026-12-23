@@ -362,8 +362,12 @@ struct ProfilesPane: View {
         .onChange(of: nameFocused) { if !nameFocused { commitName() } }
         .onChange(of: renameFocused) { if !renameFocused { commitRename() } }
         .onChange(of: manager.profiles) { reload() }
-        // Switching panes or closing Settings removes the fields without a focus change.
+        // Switching panes or closing Settings removes the fields without a focus change. The
+        // window is kept on close, so its view may not disappear: commit on the close too.
         .onDisappear { commitRename(); commitName() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            if SettingsWindow.holds(note.object as? NSWindow) { commitRename(); commitName() }
+        }
     }
 
     // MARK: the list
