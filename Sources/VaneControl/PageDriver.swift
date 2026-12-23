@@ -378,7 +378,8 @@ import VaneTools
             // Only a plain word: a page-written role could otherwise forge `[ref=eN]` lines.
             const token = (explicit || '').trim().split(/\\s+/)[0].toLowerCase();
             if (/^[a-z]{1,32}$/.test(token)) return token;
-            if (el.localName === 'a') return el.hasAttribute('href') ? 'link' : null;
+            // Not a drawing's own <a>, whose address is not a plain string.
+            if (el.localName === 'a' && typeof el.href === 'string') return el.hasAttribute('href') ? 'link' : null;
             if (el.localName === 'input') { const t = (el.type || 'text').toLowerCase(); return t in types ? types[t] : 'textbox'; }
             if (/^H[1-6]$/.test(el.tagName)) return 'heading';
             if (el.isContentEditable && el.hasAttribute('contenteditable')) return 'textbox';

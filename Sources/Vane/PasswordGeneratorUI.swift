@@ -73,7 +73,7 @@ struct PasswordGenerationCard: View {
                     .buttonStyle(.plain).accessibilityLabel("Dismiss password generator")
             }
             Text(website).font(Look.caption).foregroundStyle(Look.inkSecondary).lineLimit(1)
-            PasswordGeneratorOptions(options: $options)
+            PasswordGeneratorOptions(options: $options, maxLength: maxLength)
             if let problem { Text(problem).font(Look.caption).foregroundStyle(Look.warning) }
             Button("Use generated password") { use(options) }
                 .buttonStyle(.borderedProminent).disabled(!options.hasCharacters)
@@ -91,9 +91,11 @@ struct PasswordGenerationCard: View {
 
 struct PasswordGeneratorOptions: View {
     @Binding var options: PasswordGenerator.Options
+    /// The longest password the field takes.
+    var maxLength: Int? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: Look.inset) {
-            Stepper("\(options.length) characters", value: $options.length, in: 12...64)
+            Stepper("\(options.length) characters", value: $options.length, in: 12...max(12, min(64, maxLength ?? 64)))
                 .accessibilityLabel("Password length").accessibilityValue("\(options.length) characters")
             HStack {
                 VStack(alignment: .leading) {

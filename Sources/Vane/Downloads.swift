@@ -1242,7 +1242,7 @@ import VaneCore
             return ScopedPaths.bookmarkForLater(destination)
         }
         let folder = destination.deletingLastPathComponent()
-        let key = directoryKey(profileID)
+        let key = directoryKey(chooser(profileID))
         if let data = (defaults.array(forKey: key) as? [Data])?.first,
            let selected = ScopedPaths.availableURL(key, in: defaults),
            selected.resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path {
