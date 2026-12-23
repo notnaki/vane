@@ -907,11 +907,15 @@ extension TabStore {
     /// slot it left. Ceiling: remembering the index, which `unarchive` does not either.
     func archiveWithToast() {
         guard let tab = active else { return }
+        leaving(closingDrops(tab) ? [tab] : []) { [weak self] in self?.archiveWithToastNow(tab) }
+    }
+
+    private func archiveWithToastNow(_ tab: Tab) {
         let title = TidyTitles.title(for: tab), url = tab.currentURL, leaving = tab.kind == .today
         // Taken now: the tab, and its icon with it, is gone once archived.
         let icon = tab.favicon.map(Toasts.Icon.favicon) ?? .symbol("archivebox")
         let before = ClosedTabs.stack.last?.id
-        archive(tab.id)
+        archiveNow(tab.id)
         guard leaving else { return }
         // The close behind the archive also left a ⇧⌘T entry. Undo brings the page back,
         // so that entry goes too, or ⇧⌘T would open the same page a second time.

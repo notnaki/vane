@@ -364,6 +364,12 @@ import WebKit
 
     // MARK: - Closing
 
+    /// Closed by the user, who is asked first if the page has unsaved work; see `LeavePrompt`.
+    static func dismiss() {
+        guard let session = live else { return }
+        session.store.leaving(session.store.tabs) { if live === session { close() } }
+    }
+
     /// Springs out, then really goes. `animated: false` is for the paths where there is
     /// nothing left to animate over: the parent window closing, or a second Peek replacing
     /// this one.
@@ -423,7 +429,7 @@ import WebKit
     /// in, on the same page with the same back/forward list — `park` + `resume`, the hand-off
     /// `LittleArc.move` uses.
     static func openAsTab(inSplit: Bool = false) {
-        guard let session = live, let page = LittleArc.page(of: session.store) else { return }
+        guard let session = live, LittleArc.page(of: session.store) != nil else { return }
         let target = session.parent
         if inSplit {
             guard !target.isLittle, target.tabs.contains(where: { $0.id == session.source }) else { return }
@@ -433,6 +439,15 @@ import WebKit
                 return
             }
         }
+        // The tab loads the page again, so what was typed into this one goes.
+        session.store.leaving(session.store.tabs) {
+            if live === session { handOver(session, inSplit: inSplit) }
+        }
+    }
+
+    private static func handOver(_ session: Session, inSplit: Bool) {
+        guard let page = LittleArc.page(of: session.store) else { return }
+        let target = session.parent
         live = nil                                  // the hand-off closes it; don't re-arm reopen
         Mark.shared.set(nil, nil)
         session.watchers.forEach(NotificationCenter.default.removeObserver)
@@ -531,7 +546,7 @@ import WebKit
                 session.store.focusPage()
                 return true
             }
-            if !TabActions.stopLoading(in: session.window) { close() }
+            if !TabActions.stopLoading(in: session.window) { dismiss() }
             return true
         }
         if mods == [.command], event.chordCharacters?.lowercased() == "o" {
@@ -557,7 +572,7 @@ final class PeekWindow: NSWindow, NSWindowDelegate {
     }
     /// ⌘W arrives here through `TabStore.closeOrArchive`, which a Peek's store answers as a
     /// Little Arc's does. AppKit's own `performClose` beeps on a window with no close button.
-    override func performClose(_ sender: Any?) { MainActor.assumeIsolated { Peek.close() } }
+    override func performClose(_ sender: Any?) { MainActor.assumeIsolated { Peek.dismiss() } }
     /// However this window came to be closing — our own close, the app quitting, AppKit
     /// taking it with its parent — the page goes down and the store stops being one of
     /// `TabStore.all`.
@@ -613,7 +628,7 @@ private struct PeekView: View {
                 // gesture on a shape — a gesture is invisible to VoiceOver and to Full
                 // Keyboard Access, so the trait said "button" for something nothing but a
                 // mouse could press.
-                Button { Peek.close() } label: {
+                Button { Peek.dismiss() } label: {
                     Look.peekScrim.opacity(shown.on && !shown.expanded ? 1 : 0).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -697,7 +712,7 @@ private struct PeekBar: View {
     var body: some View {
         VStack(spacing: Look.peekButtonGap) {
             PeekButton("xmark", "Close Peek (Esc)"
-                       + (origin.map { "\n" + $0.origin + " — " + $0.connection } ?? "")) { Peek.close() }
+                       + (origin.map { "\n" + $0.origin + " — " + $0.connection } ?? "")) { Peek.dismiss() }
             PeekButton("arrow.up.left.and.arrow.down.right", "Open as Tab (\u{2318}O)") { Peek.openAsTab() }
             PeekButton("rectangle.split.2x1", "Add to Split") {
                 Peek.openAsTab(inSplit: true)

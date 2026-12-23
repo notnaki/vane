@@ -229,8 +229,11 @@ picker you open yourself works as always:
   over 1) has no menu and is clicked like anything else.
 - Permission questions, sign-in sheets and the like still open, for you, and the action
   says `waiting on you: …`. So does the print panel a page opens with `print()`, in a tab on
-  screen; in any other tab nothing opens. `beforeunload` never waits: WebKit leaves a page
-  without asking when its app has no beforeunload prompt, which Vane doesn't.
+  screen; in any other tab nothing opens.
+- **Unsaved changes.** Leaving a page on screen that says it has some (`beforeunload`) shows
+  Vane's **Leave this page?**, which `dialog accept` or `dismiss` answers like a `confirm()`.
+  A page in any other tab goes without being asked, and so does one you close with
+  `vane close` or move with `vane move`.
 
 `fill @e1 ada @e2 secret …` fills each ref with its text in order and prints one
 `changes:` block. With one selector, every word after it is the text, as before.

@@ -317,6 +317,9 @@ Spaces, and usually moving a tab to a Space you have opened since launch. To kee
 sites always loaded, add them in **Settings → Advanced → Performance → Keep these sites
 loaded** (optionally with subdomains). This applies to every profile.
 
+If a page says it has unsaved changes, Vane asks **Leave this page?** before you follow a
+link away from it, close it or its window, or quit.
+
 After a restart, tabs load when you open them. If a page crashes, choose **Open Page** to
 reload it.
 

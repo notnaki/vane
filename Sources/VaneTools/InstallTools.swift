@@ -22,6 +22,7 @@ extension ToolsHooks {
         presentPageDialog = { PageDialogSheets.present(message: $0, frame: $1, tab: $2, web: $3,
                                                        cancellable: $4, field: $5, completion: $6) }
         cancelPageDialog = { PageDialogSheets.cancel(tabID: $0) }
+        askToLeave = { PageDialogSheets.askToLeave($0, names: $1, navigating: $2, completion: $3) }
         authChallenge = { await CertificateChallenges.handle(challenge: $0, tab: $1, web: $2) }
     }
 }

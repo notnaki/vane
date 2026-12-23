@@ -17,6 +17,11 @@ extension LittleArc {
     /// hand-off either way. Ceiling: the page reloads from its interaction state, so an
     /// unsubmitted form goes with it but a video restarts.
     package static func move(_ store: TabStore, to space: Space?) {
+        // The page loads again where it lands, so it is asked as a close is.
+        store.leaving(store.tabs) { moveNow(store, to: space) }
+    }
+
+    private static func moveNow(_ store: TabStore, to space: Space?) {
         // Nothing to hand over yet — ⌘O pressed before the first navigation committed. The
         // window stays, because closing it here would throw the link away.
         guard let page = page(of: store) else { return }
@@ -50,7 +55,7 @@ extension LittleArc {
             : target.newBlankTab()
         hand(page, into: moved, of: target, from: store,
              saying: LittleArc.moved(to: space?.name, isPrivate: isPrivate))
-        store.window?.performClose(nil)
+        store.window?.close()
     }
 
     /// ⌥⌘O and the button: the Spaces this page can be dropped into, the current one ticked.

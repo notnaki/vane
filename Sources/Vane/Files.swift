@@ -183,6 +183,9 @@ extension Tab {
         // without assigning the old interactionState (which may contain a POST).
         if needsRecovery { navigate(to: url); return }
         httpsUpgraded = []
+        // A board takes the page's place without a navigation, which is where a page is asked.
+        if !isPrivate, EaselAddress.boardID(url) != nil,
+           !canNavigateAway({ [weak self] leave in if leave { self?.go(url) } }) { return }
         if routeEasel(url) { return }
         if url.scheme?.lowercased() == "vane", url.host?.lowercased() == "easel" { return }
         // Reachable from links and page-supplied URLs, so never an internal page — see

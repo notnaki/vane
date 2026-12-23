@@ -46,14 +46,20 @@ handles, child-frame counts and dirty booleans. Vane does not log field contents
 write draft files, add draft data to backups, or use cross-profile draft caches.
 Private browsing uses the same detector without persisting its contents.
 
-This protects live documents, not a recoverable draft archive. WebKit interaction
-state and Vane session/Space snapshots preserve navigation and scroll state; they
-are **not a reliable backup of form fields, rich-editor state, file selections,
-or JavaScript-only drafts**. Work held only in memory cannot be recovered after
-a WebContent process crash, application crash/force quit, restart, or explicit
-page/tab close/navigation. A site's own autosave may recover it, but Vane cannot
-guarantee that. Folder locking explicitly parks pages for access protection and
-can also discard volatile form/editor state.
+This protects live documents, not a recoverable draft archive. WebKit interaction state
+and Vane session/Space snapshots preserve navigation and scroll state; they are **not a
+reliable backup of form fields, rich-editor state, file selections, or JavaScript-only
+drafts**. Work held only in memory cannot be recovered after a WebContent process crash,
+application crash/force quit, restart, or explicit page/tab close/navigation. A site's
+own autosave may recover it, but Vane cannot guarantee that. A page that itself warns
+about unsaved changes (`beforeunload`) is asked first when you navigate away from it,
+close its tab or window, archive it, move its tab to another Space, or quit; see
+[Browsing](BROWSING.md). Auto Archive leaves such a page where it is. The question is the
+site's to raise: Vane does not raise it from the draft detector above. It is not raised for
+a page out of sight that moves on by itself, for a tab the vane CLI or an extension closes,
+for Organize Tabs, for deleting a Space or profile, or while the Mac logs out. Folder locking
+explicitly parks pages for access protection and can also discard volatile form/editor
+state.
 
 Editors that keep work only in JavaScript, canvas or inaccessible closed shadow
 roots cannot reliably be identified from the DOM. Rich editors that change markup

@@ -221,7 +221,8 @@ extension TabStore {
             writeStash(stashed)
             extensions.sync()
         } else if isLittle, tabs.count <= 1, tabs.first?.id == id {
-            window?.performClose(nil)
+            // Not `performClose`, which asks the page: it was its own idea.
+            if window is PeekWindow { Peek.close() } else { window?.close() }
         } else {
             close(id, byScript: tabs.first { $0.id == id }?.openedByScript ?? true)
         }

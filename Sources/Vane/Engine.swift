@@ -1366,7 +1366,17 @@ package struct TitleReveal: Equatable, Sendable {
     /// Preserve an explicit first request/restored row without mistaking a later
     /// provisional destination for the document already on screen.
     private var initialRequestedURL: URL?
-    private var provisional = false { didSet { if provisional { stoppedLoad = nil } } }
+    private var provisional = false {
+        didSet { if provisional { stoppedLoad = nil } else { leaveAgreed = false } }
+    }
+    /// The user said to leave this document, unsaved changes and all; see `LeavePrompt`. Until
+    /// the navigation they said it to commits, fails or is refused.
+    var leaveAgreed = false
+    /// When the page last objected, or the user kept it. WebKit's own question about the same
+    /// leave can come after that.
+    var objectedAt: ContinuousClock.Instant?
+    /// The page is being asked whether it can go; see `canLeave`.
+    var leaveCheck: LeaveCheck?
     /// The load Stop ended, until its failure arrives or something else is asked for.
     private weak var stoppedLoad: WKNavigation?
     /// What armed `provisional`: the url Vane asked for, or the main-frame action allowed.
@@ -1627,6 +1637,8 @@ package struct TitleReveal: Equatable, Sendable {
     /// "nothing was parked" must never mean "nothing was released".
     private func release() {
         MeetCall.reset(self)
+        leaveAgreed = false
+        leaveChecked(objects: false)   // its page is going: whoever waits on it is not kept waiting
         Previews.shared.cancel(from: self)
         navigationState.invalidate()
         loading = false
@@ -2556,6 +2568,7 @@ package struct TitleReveal: Equatable, Sendable {
               !continuedWithoutWorker, provisionalIsGET,
               let navigation, navigation === actAsChromeOwn, let target = provisionalTarget else { return false }
         continuedWithoutWorker = true
+        leaveAgreed = true   // the page let this navigation go already
         expectNavigation(w.load(URLRequest(url: target)))
         return true
     }
@@ -2597,6 +2610,7 @@ package struct TitleReveal: Equatable, Sendable {
             w.load(URLRequest(url: portal))
             return true
         }
+        leaveAgreed = true   // the page let the failed navigation go already
         if let http {
             let sentinel = HTTPSOnly.sentinel(for: http)!
             navigationState.simulated = w.loadSimulatedRequest(URLRequest(url: http),
@@ -2824,6 +2838,7 @@ package struct TitleReveal: Equatable, Sendable {
                 self?.provisionalTarget = navigationAction.request.url
                 self?.provisionalIsGET = (navigationAction.request.httpMethod ?? "GET") == "GET"
             } else if policy == .cancel {
+                if navigationAction.targetFrame?.isMainFrame == true { self?.leaveAgreed = false }
                 self?.refusedBeforeStart(navigationAction)
             }
             decided(policy)
@@ -2847,7 +2862,8 @@ package struct TitleReveal: Equatable, Sendable {
         decideNavigationPolicy(w, action: navigationAction, decisionHandler: decisionHandler)
     }
 
-    private func decideNavigationPolicy(_ w: WKWebView, action navigationAction: WKNavigationAction,
+    /// `asked`: the page on screen has already agreed to be left.
+    private func decideNavigationPolicy(_ w: WKWebView, action navigationAction: WKNavigationAction, asked: Bool = false,
                                        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         if let url = navigationAction.request.url, url.scheme?.lowercased() == HTTPSOnly.insecureScheme {
             decisionHandler(.cancel)
@@ -2978,6 +2994,15 @@ package struct TitleReveal: Equatable, Sendable {
             }
             return
         }
+        // Everything that only looked like leaving the page has gone its own way by now.
+        if !asked, navigationAction.targetFrame?.isMainFrame == true, !Self.sameDocument(navigationAction, from: committedURL) {
+            let generation = navigationState.policyGeneration
+            guard canNavigateAway({ [weak self, weak w] leave in
+                guard leave, let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended,
+                      self.navigationState.policyGeneration == generation else { decisionHandler(.cancel); return }
+                self.decideNavigationPolicy(w, action: navigationAction, asked: true, decisionHandler: decisionHandler)
+            }) else { return }
+        }
         // The login page's own forms, links and script redirects stay on http until the network lets Apple answer.
         if !CaptivePortal.active { portalChain = false }
         let host = navigationAction.request.url?.host.map(HTTPSOnly.canonical)
@@ -3002,7 +3027,9 @@ package struct TitleReveal: Equatable, Sendable {
             }
             decisionHandler(.allow)
         case .upgrade(let to):
+            let agreed = leaveAgreed   // still the navigation the user answered for
             decisionHandler(.cancel)
+            leaveAgreed = agreed
             if let host { httpsUpgraded.insert(host) }
             // The page's own request — a form's method and body included — at the https url;
             // a body only when the posting frame is same-site (see `request(upgrading:)`).
@@ -3022,6 +3049,7 @@ package struct TitleReveal: Equatable, Sendable {
             autoDownloads = downloads
         case .block(let at):
             decisionHandler(.cancel)
+            leaveAgreed = true
             let view = leaveExtensionPage(for: at) ? web : w
             let sentinel = HTTPSOnly.sentinel(for: at)!
             navigationState.simulated = view.loadSimulatedRequest(URLRequest(url: at),
@@ -3692,6 +3720,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// sitting in the sidebar for the user to tidy up.
     package func webViewDidClose(_ w: WKWebView) {
         guard w === existingWeb, !tornDown, !suspended else { return }
+        if leaveCheck != nil { leaveAllowed(); return }   // the answer to `_tryClose`
         // A sign-in pop-up closes itself once it is done, often before the Keychain has said
         // whether the password is new. Its save offer goes to the page that opened it.
         guard passwordSubmission != nil || pendingSave != nil, let opener = extensionParent else { onClose?(); return }
@@ -4953,11 +4982,14 @@ package struct Stash {
     /// `asPane` is a caller that knows this tab is a pane even when `splits` no longer says
     /// so — see `closeSplit`, which takes a whole split down one tab at a time and so asks
     /// for the last one after the split has already collapsed under it.
+    /// Asks first if the page has unsaved work; see `LeavePrompt`.
     func archive(_ id: Tab.ID, asPane: Bool = false) {
-        archiveNow(id, asPane: asPane)
+        leaving(everyTab.filter { $0.id == id && closingDrops($0, asPane: asPane) }) { [weak self] in
+            self?.archiveNow(id, asPane: asPane)
+        }
     }
 
-    private func archiveNow(_ id: Tab.ID, asPane: Bool = false) {
+    func archiveNow(_ id: Tab.ID, asPane: Bool = false) {
         guard !isTabLocked(id) else { return }
         // Not only the strip: the auto-archive sweep reaches a Space this window is keeping
         // alive behind the one it is showing, and a day-old tab in one is a day old.
@@ -5048,6 +5080,10 @@ package struct Stash {
     /// Command-click separates the away URL into Today while keeping the original pin
     /// and its folder in place. Capture that URL before `sendHome` replaces it.
     func goHome(_ id: Tab.ID, separating: Bool = false) {
+        leaving([id]) { [weak self] in self?.goHomeNow(id, separating: separating) }
+    }
+
+    private func goHomeNow(_ id: Tab.ID, separating: Bool) {
         guard let tab = tabs.first(where: { $0.id == id }),
               !separating || (tab.kind == .pinned && !isTabLocked(id)) else { return }
         let away = separating ? tab.currentURL : nil

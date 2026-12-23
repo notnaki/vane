@@ -574,8 +574,10 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     guard let s = Windows.commandTarget else { return }
     let doomed = s.tabs.filter { $0.kind == .today }
     guard !doomed.isEmpty else { return }
-    let count = s.archiveToday(doomed.map(\.id))
-    axAnnounce("Archived \(count) tab\(count == 1 ? "" : "s").")
+    s.leaving(doomed) {
+        let count = s.archiveToday(doomed.map(\.id))
+        axAnnounce("Archived \(count) tab\(count == 1 ? "" : "s").")
+    }
 }
 
 /// The window a Space menu item acts on: the frontmost *ordinary* browser window. A Little

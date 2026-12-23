@@ -1,0 +1,192 @@
+import AppKit
+import WebKit
+import XCTest
+@testable import vane
+@testable import VaneLibrary
+@testable import VaneTools
+
+/// A page with unsaved work is asked before it goes. Real WebKit, no windows: the sheet is
+/// stood in for by `answer`, which also counts how often it came up.
+@MainActor final class LeavePromptTests: XCTestCase {
+    private var server: NavigationHTTPFixture!
+    private var store: TabStore!
+    private var profile: Profile!
+    private var asked: [[String?]] = []
+    private var leave = false
+    private var sheet: ((Tab, [String?], Bool, @escaping @MainActor (Bool) -> Void) -> Void)!
+
+    override func setUp() async throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        WebKitStartup.prepare()
+        server = try NavigationHTTPFixture()
+        try await compatibilityWait { self.server.port != nil }
+        // Objects to being left while `dirty`, and says how often it was asked.
+        server.pages["/edit"] = """
+            <title>Draft</title><a id=here href="/next">same site</a>
+            <script>window.dirty = false; window.kept = 1;
+            addEventListener('beforeunload', e => { if (window.dirty) e.preventDefault(); });</script>
+            """
+        server.pages["/next"] = "<title>Next</title>"
+        server.pages["/first"] = "<title>First</title>"
+        profile = ProfileManager.shared.create(name: "Leave \(UUID())")
+        store = TabStore(profileID: profile.id, session: [])
+        sheet = ToolsHooks.askToLeave
+        ToolsHooks.askToLeave = { [unowned self] _, names, _, done in asked.append(names); done(leave) }
+    }
+
+    override func tearDown() async throws {
+        ToolsHooks.askToLeave = sheet
+        SharedTabs.release(store.everyTab)
+        TabStore.all.removeAll { $0 === store }
+        store = nil
+        server.stop()
+        server = nil
+        try await NativeFixtureProfileCleanup.release([profile.id])
+    }
+
+    private func open(_ path: String, dirty: Bool = false) async throws -> Tab {
+        let tab = store.newBlankTab(focus: false)
+        try await show(path, in: tab, dirty: dirty)
+        return tab
+    }
+
+    private func show(_ path: String, in tab: Tab, dirty: Bool = false) async throws {
+        let url = try server.url(path)
+        tab.go(url)
+        try await settle(tab, at: url)
+        // Counts as the user's own touch, without which WebKit never lets a page object.
+        if dirty { _ = try await tab.web.evaluateJavaScript("window.dirty = true") }
+    }
+
+    private func settle(_ tab: Tab, at url: URL) async throws {
+        try await compatibilityWait { tab.web.url == url && !tab.loading && !tab.web.isLoading }
+    }
+
+    private func stillEditing(_ tab: Tab) async throws {
+        try await settle(tab, at: try server.url("/edit"))
+        XCTAssertEqual(tab.address, try server.url("/edit").absoluteString)
+        let kept = try await tab.web.evaluateJavaScript("window.kept") as? Int
+        XCTAssertEqual(kept, 1, "the document itself stayed")
+    }
+
+    func testStayKeepsThePageWhateverIsLeavingItAndLeaveGoesOnce() async throws {
+        let elsewhere = try server.url("/next", host: "localhost")
+        let ways: [(String, URL, (Tab) -> Void)] = [
+            ("a link on the site", try server.url("/next"), { $0.web.evaluateJavaScript("document.getElementById('here').click()") }),
+            ("a script to another site", elsewhere, { $0.web.evaluateJavaScript("location.href = '\(elsewhere)'") }),
+            ("a typed address", elsewhere, { $0.go(elsewhere) }),
+            ("back", try server.url("/first"), { $0.back() }),
+            ("reload", try server.url("/edit"), { $0.reload() })
+        ]
+        for (name, target, move) in ways {
+            let tab = try await open("/first")
+            try await show("/edit", in: tab, dirty: true)
+            asked = []; leave = false
+            move(tab)
+            try await compatibilityWait { self.asked.count == 1 }
+            XCTAssertEqual(asked, [["Draft"]], name)
+            try await stillEditing(tab)
+            try await Task.sleep(for: .milliseconds(150))   // room for WebKit to ask as well
+            XCTAssertEqual(asked.count, 1, "\(name): asked once")
+            XCTAssertEqual(tab.web.backForwardList.currentItem?.url, try server.url("/edit"), name)
+
+            _ = try await tab.web.evaluateJavaScript("window.kept = 2")
+            leave = true
+            move(tab)
+            try await compatibilityWait { tab.web.url == target && !tab.loading && !tab.web.isLoading && tab.web.title != nil }
+            let old = try await tab.web.evaluateJavaScript("window.kept || 0") as? Int
+            XCTAssertNotEqual(old, 2, "\(name): a new document")
+            XCTAssertEqual(asked.count, 2, "\(name): asked once, not again by WebKit")
+        }
+    }
+
+    func testAPageWithNothingToLoseIsNeverAskedAbout() async throws {
+        leave = false
+        let plain = try await open("/first")
+        _ = try await plain.web.evaluateJavaScript("1")
+        XCTAssertTrue(plain.canLeave { _ in XCTFail("answered twice") }, "no leave handler: at once")
+        let clean = try await open("/edit")
+        try await show("/next", in: clean)
+        try await show("/edit", in: clean, dirty: true)
+        _ = try await clean.web.evaluateJavaScript("window.dirty = false")
+        clean.go(try server.url("/next", host: "localhost"))
+        try await settle(clean, at: try server.url("/next", host: "localhost"))
+        // A part of the same page, and a page the user has not touched.
+        try await show("/edit", in: clean)
+        let part = URL(string: try server.url("/edit").absoluteString + "#part")!
+        _ = try await clean.web.evaluateJavaScript("window.dirty = true")
+        clean.go(part)
+        try await compatibilityWait { clean.web.url == part }
+        XCTAssertEqual(asked.count, 0)
+    }
+
+    func testClosingAsksFirst() async throws {
+        let draft = try await open("/edit", dirty: true), other = try await open("/first")
+        store.archive(draft.id)
+        try await compatibilityWait { self.asked.count == 1 }
+        XCTAssertEqual(store.tabs.map(\.id), [draft.id, other.id])
+        try await stillEditing(draft)
+        store.archive(other.id)
+        XCTAssertEqual(store.tabs.map(\.id), [draft.id], "nothing to ask: closed in the same turn")
+
+        let second = try await open("/edit", dirty: true)
+        asked = []; leave = true
+        store.leaving(store.tabs) { [store] in store?.archiveToday([draft.id, second.id]) }
+        try await compatibilityWait { self.store.tabs.isEmpty }
+        XCTAssertEqual(asked, [["Draft", "Draft"]], "one question for all of them")
+    }
+
+    func testTheErrorPageOfTheNavigationAgreedToDoesNotAskAgain() async throws {
+        let draft = try await open("/edit", dirty: true)
+        leave = true
+        draft.go(URL(string: "http://127.0.0.1:2/")!)   // nothing listens there
+        try await compatibilityWait { draft.displayingNavigationError && !draft.web.isLoading }
+        XCTAssertEqual(asked.count, 1)
+        XCTAssertFalse(draft.leaveAgreed, "it was for that one navigation")
+    }
+
+    func testASecondCloseWhileThePageIsAskedDoesNotTakeThePinToo() async throws {
+        let draft = try await open("/edit", dirty: true)
+        store.move(draft.id, to: .pinned)
+        leave = true
+        store.archive(draft.id)
+        store.archive(draft.id)
+        try await compatibilityWait { draft.existingWeb == nil }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(store.tabs.map(\.kind), [.pinned])
+        XCTAssertEqual(asked.count, 1)
+    }
+
+    func testAutoArchiveLeavesAPageWithUnsavedWork() async throws {
+        let draft = try await open("/edit", dirty: true), clean = try await open("/edit")
+        let other = try await open("/first")
+        store.current = other.id
+        let day: TimeInterval = 86_400
+        store.archiveIdleToday(now: .now + 2 * day, after: day)
+        try await compatibilityWait { !self.store.tabs.contains { $0 === clean } }
+        XCTAssertEqual(store.tabs.map(\.id), [draft.id, other.id])
+        XCTAssertEqual(asked.count, 0)
+    }
+
+    func testQuittingAsksFirstAndStayingCancelsIt() async throws {
+        _ = try await open("/edit", dirty: true)
+        var replies: [Bool] = []
+        let lifecycle = AppLifecycle(terminationReply: { replies.append($1) })
+        XCTAssertEqual(lifecycle.applicationShouldTerminate(NSApp), .terminateLater)
+        XCTAssertTrue(lifecycle.quitInProgress)
+        XCTAssertEqual(lifecycle.applicationShouldTerminate(NSApp), .terminateCancel, "already asking")
+        try await compatibilityWait { !replies.isEmpty }
+        XCTAssertEqual(replies, [false])
+        XCTAssertEqual(asked.count, 1)
+        XCTAssertFalse(lifecycle.quitInProgress)
+    }
+
+    func testTheQuestionNamesWhatItMay() {
+        XCTAssertEqual(PageDialogSheets.leaveText(["Draft"]), "Changes you made on “Draft” may not be saved.")
+        XCTAssertEqual(PageDialogSheets.leaveText([nil]), "Changes you made may not be saved.")
+        XCTAssertEqual(PageDialogSheets.leaveText(["A", nil]), "Changes you made on “A” and 1 more may not be saved.")
+        XCTAssertEqual(PageDialogSheets.leaveText(["A", "B", "C", "D", "E", "F"]),
+                       "Changes you made on “A”, “B”, “C”, “D”, and 2 more may not be saved.")
+    }
+}

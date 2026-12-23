@@ -1088,6 +1088,13 @@ extension TabStore {
     /// empty. They have to leave Pinned first — a pinned tab is never archived, which is
     /// the whole difference between the sections.
     func archiveFolder(_ id: UUID, in shape: ReferenceWritableKeyPath<TabStore, Pins> = \.pins) {
+        guard !isFolderLocked(id) else { return }
+        leaving(self[keyPath: shape].tabs(in: id).compactMap(UUID.init(uuidString:))) { [weak self] in
+            self?.archiveFolderNow(id, in: shape)
+        }
+    }
+
+    private func archiveFolderNow(_ id: UUID, in shape: ReferenceWritableKeyPath<TabStore, Pins>) {
         guard !isFolderLocked(id), self[keyPath: shape].tabs(in: id).allSatisfy({
             lockedFolders(for: $0).isEmpty
         }) else { return }

@@ -115,6 +115,25 @@ import XCTest
         XCTAssertNil(window.attachedSheet)
     }
 
+    func testLeavingAPageThatObjectsAsksOverItsWindow() async throws {
+        _ = try await tab.web.evaluateJavaScript("window.onbeforeunload = e => e.preventDefault(); 1")
+        _ = try? await tab.web.evaluateJavaScript("setTimeout(() => location.href = 'about:blank')")
+        try await wait { self.window.attachedSheet != nil }
+        var sheet = try XCTUnwrap(window.attachedSheet)
+        XCTAssertEqual(try labels(sheet), ["Leave this page?", "Changes you made on “Dialog fixture” may not be saved."])
+        XCTAssertEqual(try card(sheet).buttons.map(\.keyEquivalent), ["\r", "\u{1b}"])
+        try press("Stay", in: sheet)
+        try await wait { self.window.attachedSheet == nil }
+        XCTAssertEqual(tab.web.title, "Dialog fixture")
+
+        _ = try? await tab.web.evaluateJavaScript("setTimeout(() => location.href = 'about:blank')")
+        try await wait { self.window.attachedSheet != nil }
+        sheet = try XCTUnwrap(window.attachedSheet)
+        try await wait { (try? self.card(sheet).buttons[0].isEnabled) == true }
+        try press("Leave", in: sheet)
+        try await wait { self.tab.web.url?.absoluteString == "about:blank" }
+    }
+
     func testSuppressionIsOfferedOnlyForQuickRepeatsOfTheSameSite() {
         var policy = PageDialogPolicy()
         let start = ContinuousClock.now

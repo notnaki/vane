@@ -406,7 +406,9 @@ package struct Split: Equatable, Sendable {
     /// pinned last pane unloaded — or, parked, unpinned itself with an Undo toast — and sat
     /// there in a split that was still on screen. Three panes had the same last step.
     func closeSplit(_ split: Split) {
-        for id in split.tabs { archive(id, asPane: true) }
+        leaving(tabs.filter { split.contains($0.id) && closingDrops($0, asPane: true) }) { [weak self] in
+            for id in split.tabs { self?.archiveNow(id, asPane: true) }
+        }
     }
 
     /// ⌃⇧− "Remove Split": the pane you are in closes, exactly as ⌘W would close it.

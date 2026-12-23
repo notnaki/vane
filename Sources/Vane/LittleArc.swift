@@ -351,6 +351,7 @@ import SwiftUI
         func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {
             VaneWindow.fullScreenPresentation(proposed)
         }
+        func windowShouldClose(_ sender: NSWindow) -> Bool { LeavePrompt.closes(sender) }
         func windowWillClose(_ n: Notification) {
             MainActor.assumeIsolated {
                 store.clearSuggestions()
