@@ -117,6 +117,11 @@ import vane
     }
 
     static func unloaded(owner: String, profileID: UUID) {
+        // A proxy sign-in waiting on this extension's listener goes to the user now, not after 30 s.
+        for (id, pending) in proxyChallenges where pending.owner == owner && pending.profileID == profileID {
+            proxyChallenges[id] = nil
+            pending.reply.resume(returning: .none)
+        }
         guard active[profileID]?.remove(owner) != nil else { return }
         for name in load(profileID).entries.keys { recompute(name, profileID) }
         contentChanged(owner, profileID)
