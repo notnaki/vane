@@ -40,7 +40,12 @@ extension BookmarkManager {
         NSApp.activate()
     }
 
-    @MainActor static func close() { window?.close() }
+    /// Nothing changed here would be saved any more.
+    @MainActor static func closeIfDeleted(_ shown: UUID) {
+        guard shown == profileID, shown != Profile.incognito.id,
+              !ProfileManager.shared.profiles.contains(where: { $0.id == shown }) else { return }
+        window?.close()
+    }
 
     @MainActor static func refreshVisible(profileID requested: UUID) {
         guard let window, window.isVisible, profileID == requested else { return }
@@ -133,10 +138,8 @@ private struct BookmarkManagerView: View {
         .onReceive(NotificationCenter.default.publisher(for: BookmarkManager.refreshNotification)) { note in
             if note.object as? UUID == profileID { reload() }
         }
-        .onReceive(ProfileManager.shared.$profiles) { profiles in
-            // Deleted: nothing changed here would be saved any more.
-            if profileID != Profile.incognito.id, !profiles.contains(where: { $0.id == profileID }) { BookmarkManager.close() }
-        }
+        // After the change, not during it: closing makes another window key, which writes the list.
+        .onReceive(ProfileManager.shared.$profiles.receive(on: DispatchQueue.main)) { _ in BookmarkManager.closeIfDeleted(profileID) }
         .onReceive(NotificationCenter.default.publisher(for: BookmarkManager.focusNotification)) { note in
             if note.object as? UUID == profileID { searchFocused = true }
         }

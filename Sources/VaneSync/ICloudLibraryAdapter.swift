@@ -396,6 +396,12 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
 
     package func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
         spacesCache.removeAll()
+        // What the Spaces menu shows.
+        func menuSpaces() -> [String] {
+            profiles.sandboxed ? [] : profiles.profiles.flatMap { profiles.spaces(for: $0.id) }.map { "\($0.id) \($0.name)" }
+                + profiles.spaceOrder.map(\.uuidString)
+        }
+        let listed = menuSpaces()
         try ICloudApplyContext.check()
         try await captureBarrier()
         try ICloudApplyContext.check()
@@ -551,7 +557,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         remoteCommitted = true
         guard !profiles.sandboxed else { return }
         reconcileLiveLibrary(enabled)
-        if !enabled.isDisjoint(with: [.profiles, .spaces]) { rebuild() } // the Spaces menu
+        if menuSpaces() != listed { rebuild() }
         for (pid, old) in before where profiles.profiles.contains(where: { $0.id == pid }) {
             for space in try committedSpaces(for: pid)
             where old.contains(where: { $0.id == space.id && $0.pinnedTabURLs != space.pinnedTabURLs }) {
