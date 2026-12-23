@@ -340,6 +340,8 @@ private struct HistoryView: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens this page in a new tab.")
         .accessibilityAction { open(visit) }
+        // The ✕ above is inside this ignored element and only appears under the pointer.
+        .accessibilityAction(named: "Forget This Visit") { delete(visit) }
         .disabled(!rowsAreCurrent)
     }
 
