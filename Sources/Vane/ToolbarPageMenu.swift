@@ -123,6 +123,7 @@ struct ToolbarPageMenu: View {
                     }
                 }
             }
+            .disabled(!store.tabs.contains { $0 !== tab && $0.audible && $0.existingWeb != nil })
         } label: {
             Label(muted ? "Unmute Audio" : "Mute Audio", systemImage: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
         }
