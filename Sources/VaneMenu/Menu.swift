@@ -443,7 +443,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             store.selection.clear()
             store.current = tabs[index].id
             store.focusPage(from: previousPage)
-            axAnnounce("\(tabs[index].title), tab \(index + 1) of \(tabs.count)")
+            // The name the sidebar row shows, as the ⌃⇥ switcher says it.
+            axAnnounce("\(TidyTitles.title(for: tabs[index])), tab \(index + 1) of \(tabs.count)")
         }
     }
     let search = [
