@@ -225,6 +225,11 @@ extension Reader {
                 out += "<a href=\"\(esc(href))\">"
                 render(n.c ?? [], base: base, localImages: localImages, into: &out)
                 out += "</a>"
+            case "ol":
+                let start = n.a?["start"].flatMap(Int.init).map { " start=\"\($0)\"" } ?? ""
+                out += "<ol\(start)>"
+                render(n.c ?? [], base: base, localImages: localImages, into: &out)
+                out += "</ol>"
             default:
                 out += "<\(tag)>"
                 render(n.c ?? [], base: base, localImages: localImages, into: &out)
@@ -480,6 +485,9 @@ extension Reader {
             return { e: tag === 'TD' ? 'p' : '', c: kids };
           }
         }
+        // A numbered list split by a picture goes on from 4, not from 1 again.
+        var from = tag === 'OL' ? parseInt(n.getAttribute('start'), 10) : NaN;
+        if (from === from && from !== 1) { return { e: 'ol', a: { start: String(from) }, c: kids }; }
         if (KEEP[tag]) { return { e: tag.toLowerCase(), c: kids }; }
         // Sites that mark paragraphs up as divs would otherwise run together as one blob.
         if ((tag === 'DIV' || tag === 'SECTION') && !n.querySelector(BLOCKY)) {
