@@ -193,7 +193,7 @@ import vane
         // Many sign-in steps mask the emailed or texted code as a password field without the
         // autocomplete token: never a saved password's field, nor one to save from.
         function oneTimeCode(el) {
-          return hasRole(el, 'one-time-code') || /(^|[^a-z])(otp|totp|hotp|2fa|mfa)([^a-z]|$)|one.?time/i.test(el.name + ' ' + el.id);
+          return hasRole(el, 'one-time-code') || !hasRole(el, 'current-password') && !hasRole(el, 'new-password') && /(^|[^a-z])(otp|totp|hotp|2fa|mfa)([^a-z]|$)|one.?time/i.test(el.name + ' ' + el.id);
         }
         function hasRole(el, role) { return (el.autocomplete || '').toLowerCase().split(/\\s+/).includes(role); }
         function usernameInput(el) {
