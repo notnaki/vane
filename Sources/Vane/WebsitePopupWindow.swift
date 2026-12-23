@@ -49,7 +49,10 @@ import SwiftUI
         self.tab = tab
         self.origin = origin
         self.opener = opener
-        let visible = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1000, height: 800)
+        // The opener's display, not the primary one: `center()` on a window made at the
+        // origin puts a sign-in pop-up from a window on a second display on the first.
+        let screen = (origin?.window ?? NSApp.keyWindow)?.screen ?? NSScreen.main
+        let visible = screen?.visibleFrame.size ?? NSSize(width: 1000, height: 800)
         let size = Self.contentSize(width: features?.width?.doubleValue,
                                     height: features?.height?.doubleValue, available: visible)
         let window = WebsiteDialogWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -115,7 +118,10 @@ import SwiftUI
         observation = tab.$address.receive(on: RunLoop.main).sink { [weak self] address in
             self?.showLocation(URL(string: address))
         }
-        window.center()
+        if let area = screen?.visibleFrame {
+            window.setFrameOrigin(NSPoint(x: area.midX - window.frame.width / 2,
+                                          y: area.midY - window.frame.height / 2))
+        } else { window.center() }
         content.layoutSubtreeIfNeeded()
     }
 
