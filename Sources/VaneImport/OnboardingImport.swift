@@ -266,7 +266,11 @@ import vane
                     let profile = BrowserProfile(browser: "Arc", profile: directory, path: path,
                         hasHistory: FileManager.default.fileExists(atPath: path.appendingPathComponent("History").path),
                         hasBookmarks: FileManager.default.fileExists(atPath: path.appendingPathComponent("Bookmarks").path))
-                    do { library[directory] = try await ImportWork.run { try readSource(profile) } }
+                    do {
+                        let source = try await ImportWork.run { try readSource(profile) }
+                        library[directory] = source
+                        if let issue = source.issue, token == generation { recordIssue(browser: "Arc", profile: directory, error: issue) }
+                    }
                     catch is CancellationError { throw CancellationError() }
                     catch {
                         try Task.checkCancellation()
@@ -296,6 +300,7 @@ import vane
                         let source = try await ImportWork.run { try readSource(profile) }
                         try Task.checkCancellation()
                         guard token == generation else { return }
+                        if let issue = source.issue { recordIssue(browser: profile.browser, profile: profile.profile, error: issue) }
                         if !source.visits.isEmpty || !source.bookmarks.isEmpty {
                             candidates.append(Candidate(id: profile.path.path, browser: profile.browser, profile: profile.profile,
                                 spaces: 0, tabs: 0, bookmarks: source.bookmarks.count, history: source.visits.count,

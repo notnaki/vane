@@ -236,6 +236,13 @@ package struct Pins: Codable, Equatable, Sendable {
     /// Whether every row sits directly in or under its folder's rows, with no other row between.
     package var isNested: Bool { TraversalIndex(entries).order == Array(entries.indices) }
 
+    /// Every row put back directly under its folder, in the order the rows stand in. For an
+    /// outline that two Macs' changes, each fine alone, broke apart.
+    package mutating func nest() {
+        let rows = entries
+        entries = TraversalIndex(rows).order.map { rows[$0] }
+    }
+
     /// Where a new tab row goes to have `rank` tabs above it, in `parent`'s own rows. When no
     /// such place exists, the nearest end of the folder, or of the one in the way.
     package func slot(rank: Int, parent: UUID?) -> Int {
@@ -1364,7 +1371,7 @@ struct FolderNameField: View {
     private func commit() {
         guard !done else { return }
         done = true
-        defer { if store.renamingFolder == folder.id { store.renamingFolder = nil } }
+        defer { leave() }
         guard let name = TabActions.cleanName(draft), name != folder.shownName else { return }
         store[keyPath: shape].edit(folder: folder.id) { $0.name = folder.named(name) }
         store.savePins()
@@ -1373,7 +1380,13 @@ struct FolderNameField: View {
 
     private func cancel() {
         done = true
-        if store.renamingFolder == folder.id { store.renamingFolder = nil }
+        leave()
+    }
+
+    private func leave() {
+        guard store.renamingFolder == folder.id else { return }
+        store.renamingFolder = nil
+        store.focusPage()
     }
 }
 

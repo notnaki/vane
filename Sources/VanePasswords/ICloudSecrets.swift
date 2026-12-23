@@ -259,7 +259,11 @@ package protocol ICloudSecretsKeychain: Sendable {
                         }
                         try check(permit, generationIsCurrent)
                         try await verifyEpoch(configuration, kind: kind, epoch: epoch, permit: permit, current: generationIsCurrent)
-                        guard try await local.apply(identity, value: head.value, expected: localValue, admission: { try permit.check() }) else {
+                        let applied: Bool
+                        do { applied = try await local.apply(identity, value: head.value, expected: localValue, admission: { try permit.check() }) }
+                        // An API key whose connection is not on this Mac waits for it. The rest goes on.
+                        catch ICloudFailure.unavailable { continue }
+                        guard applied else {
                             conflicts.append(rememberConflict(identity: identity, heads: heads, localValue: localValue,
                                                               account: accountNamespace, epoch: epoch, permit: permit)); continue
                         }

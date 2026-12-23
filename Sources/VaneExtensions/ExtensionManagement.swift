@@ -15,7 +15,7 @@ import VaneSettingsKit
     package static func handleKey(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, NSApp.modalWindow == nil,
               event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
-              event.charactersIgnoringModifiers?.lowercased() == "f",
+              event.chordCharacters?.lowercased() == "f",
               let window = event.window, window.attachedSheet == nil,
               let profileID = windows.first(where: { $0.value === window })?.key
                 ?? extensionsTabProfile(in: window) else { return false }

@@ -50,6 +50,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
     private var remoteItems: [ICloudItem] = []
     /// Each pinned tab's title here as of the last capture; see `settledTitle`.
     private var ownTitles: [String: String] = [:]
+    /// Each Today folder's place among this Mac's own, likewise; see `settledPlace`.
+    private var ownPlaces: [String: Int] = [:]
     private var deletedProfiles = Set<UUID>()
     private var deletedSpaces = Set<String>()
 
@@ -185,6 +187,39 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         item.fields["title"] = known.fields["title"]
         return item
     }
+    /// Today's tabs are each Mac's own, so its folders have a different place on each. Only a
+    /// folder that moved here sends its place, or two Macs would answer each other forever.
+    private func settledPlace(_ item: ICloudItem, _ own: Int) -> ICloudItem {
+        defer { ownPlaces[item.key] = own }
+        guard ownPlaces[item.key] ?? own == own,
+              let known = ICloudPreferencesAdapter.extensionBaseline[item.key]?.fields["position"] else { return item }
+        var item = item
+        item.fields["position"] = known
+        return item
+    }
+    /// Which rows of a section iCloud has too, and so which ones a position there counts: the
+    /// folders and, among pinned tabs, web pages. An Easel or a tab in Today is this Mac's own.
+    private func shared(_ shape: Pins, _ kind: TabKind, in space: Space) -> [Bool] {
+        let urls = Dictionary((space.layout?.tabs ?? []).map { ($0.id.uuidString, $0.savedURL) }, uniquingKeysWith: { first, _ in first })
+        return shape.entries.map { row in row.tab.map { kind == .pinned && web(urls[$0] ?? URL(string: $0)) } ?? true }
+    }
+    /// Where the row with `rank` shared rows above it goes in the whole list.
+    private static func index(_ rank: Int, among shared: [Bool]) -> Int {
+        shared.indices.filter { shared[$0] }.dropFirst(max(0, rank)).first ?? shared.count
+    }
+    private static func rank(_ index: Int, among shared: [Bool]) -> Int { shared.prefix(index).count { $0 } }
+
+    /// A new Mac's one empty Space, made at its first launch.
+    func untouchedFirstSpace() -> UUID? {
+        guard !profiles.sandboxed, profiles.spaces(for: ProfileManager.defaultID).count == 1 else { return nil }
+        return Spaces.emptyPlaceholder(in: ProfileManager.defaultID)
+    }
+    /// iCloud had Spaces for the profile: the empty one goes, or every new Mac would add one more to them all.
+    func dropFirstSpace(_ id: UUID) {
+        guard profiles.spaces(for: ProfileManager.defaultID).count > 1, Spaces.isEmpty(id, in: ProfileManager.defaultID) else { return }
+        Spaces.delete(id, in: ProfileManager.defaultID)
+    }
+
     private func shape(_ kind: TabKind, space: Space) throws -> Pins {
         if let layout = space.layout { return kind == .pinned ? layout.pins : layout.today }
         guard let bytes = defaults.data(forKey: TabStore.shapeKey(kind, space: space.id, profileID: space.profileID)) else { return Pins() }
@@ -322,25 +357,30 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                     for kind in [TabKind.pinned, .today] {
                         let shape = try shape(kind, space: space)
                         if enabled.contains(.sidebarFolders) {
+                            let shared = shared(shape, kind, in: space)
                             for (order, entry) in shape.entries.enumerated() {
                                 guard let folder = entry.folder else { continue }
+                                let place = Self.rank(order, among: shared)
                                 if try profiles.isICloudPlaceholder(folder.id, category: "folders", profileID: pid), folder.name == "Synced folder" { continue }
                                 var f = try fields(folder)
-                                f["spaceID"] = try data(space.id); f["section"] = try data(kind.rawValue); f["position"] = try data(order)
+                                f["spaceID"] = try data(space.id); f["section"] = try data(kind.rawValue); f["position"] = try data(place)
                                 f["parentFolderID"] = try data(entry.parent)
                                 // Owned live definitions contain URLs and portable filters, never credentials.
                                 f["owned"] = nil; f["dismissed"] = nil
-                                out.append(ICloudItem(category: .sidebarFolders, id: folder.id.uuidString, profileID: pid, parentID: space.id.uuidString, fields: f))
+                                let item = ICloudItem(category: .sidebarFolders, id: folder.id.uuidString, profileID: pid, parentID: space.id.uuidString, fields: f)
+                                out.append(kind == .today ? settledPlace(item, place) : item)
                             }
                         }
                         if kind == .pinned && enabled.contains(.pinnedTabs) {
                             let pages = space.layout?.tabs.filter { $0.kind == .pinned }
+                            var position = -1
                             for (order, url) in (space.pinnedTabURLs ?? []).enumerated() where web(url) {
+                                position += 1
                                 let page = pages.flatMap { $0.indices.contains(order) ? $0[order] : nil }
                                 let identity = page?.id.uuidString ?? stable("\(pid)|\(space.id)|\(url)|\(order)")
                                 let parent = shape.entries.first { $0.tab == page?.id.uuidString || $0.tab == url.absoluteString }?.parent
                                 let f: [String: Data] = ["url": try data(url), "title": try data(page?.title ?? ""),
-                                    "customName": try data(page?.customName), "position": try data(order), "spaceID": try data(space.id), "parentFolderID": try data(parent)]
+                                    "customName": try data(page?.customName), "position": try data(position), "spaceID": try data(space.id), "parentFolderID": try data(parent)]
                                 out.append(try settledTitle(ICloudItem(category: .pinnedTabs, id: identity, profileID: pid, parentID: space.id.uuidString, fields: f)))
                             }
                         }
@@ -350,7 +390,11 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             if enabled.contains(.favourites) {
                 let urls = defaults.stringArray(forKey: TabStore.defaultsKey(.favourite, pid)) ?? []
                 let names = defaults.dictionary(forKey: ProfileManager.defaultsKey("tidyTitleOverrides", pid)) as? [String: String]
-                for (index, raw) in urls.enumerated() where web(URL(string: raw)) {
+                // A page can be there twice, and is one record; an Easel is not one at all.
+                var seen = Set<String>()
+                for raw in urls where web(URL(string: raw)) && !seen.contains(raw) {
+                    let index = seen.count
+                    seen.insert(raw)
                     // A locked row's name at the same url stays with that row.
                     let name = URL(string: raw).map { TidyTitles.shadowsLockedRow($0, in: pid, besides: nil) } == true ? nil : names?[raw]
                     out.append(ICloudItem(category: .favourites, id: stable("\(pid)|\(raw)"), profileID: pid, parentID: nil,
@@ -410,7 +454,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         // interpret a device's local list as deletion of another Mac's observations.
         guard !ICloudApplyContext.identitiesOnly else { return out }
         try loadRemote()
-        out += remoteItems.filter { enabled.contains($0.category) }
+        let own = Set(out.map(\.key))
+        out += remoteItems.filter { enabled.contains($0.category) && !own.contains($0.key) }
         return out
     }
 
@@ -652,6 +697,10 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
+    private func sharedFavourites(_ urls: [String]) -> [Bool] {
+        var seen = Set<String>()
+        return urls.map { web(URL(string: $0)) && seen.insert($0).inserted }
+    }
     private func applyFavourite(_ source: ICloudItem, deleting: Bool) throws {
         var item = source
         guard let pid = item.profileID else { throw CocoaError(.fileReadCorruptFile) }
@@ -662,7 +711,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         let knownURL = all.first { stable("\(pid)|\($0)") == item.id } ?? baselineURL ?? incomingURL
         if !deleting {
             var current: [String: Data] = [:]
-            if let knownURL, let position = all.firstIndex(of: knownURL) {
+            if let knownURL, let index = all.firstIndex(of: knownURL) {
+                let position = Self.rank(index, among: sharedFavourites(all))
                 current = ["url": try data(knownURL), "position": try data(position), "customName": try data((defaults.dictionary(forKey: ProfileManager.defaultsKey("tidyTitleOverrides", pid)) as? [String: String])?[knownURL])]
             }
             if current.isEmpty, ICloudApplyContext.baseline[item.key] != nil { return }
@@ -671,10 +721,13 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         let raw = try field(item, "url", String.self)
         // Skipped, not refused: a refused record stops every later sync here.
         guard web(URL(string: raw)) else { return }
-        all.removeAll { $0 == raw }
-        if !deleting {
-            let position = try field(item, "position", Int.self)
-            all.insert(raw, at: min(max(0, position), all.count))
+        if deleting { all.removeAll { $0 == raw } } else {
+            // The page kept twice here is one record: the first of the two is the one it places.
+            let position = try field(item, "position", Int.self), index = all.firstIndex(of: raw)
+            if index.map({ Self.rank($0, among: sharedFavourites(all)) }) != position {
+                if let index { all.remove(at: index) }
+                all.insert(raw, at: Self.index(position, among: sharedFavourites(all)))
+            }
         }
         try ICloudApplyContext.check()
         defaults.set(all, forKey: key)
@@ -697,12 +750,13 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             var all = try committedSpaces(for: pid)
             guard let index = all.firstIndex(where: { $0.id == sid }), var layout = all[index].layout else { continue }
             var pins = layout.pins
-            for (id, place) in places.sorted(by: { $0.value < $1.value }) where pins.index(of: id) != place {
-                guard let current = pins.index(of: id) else { continue }
+            for (id, place) in places.sorted(by: { $0.value < $1.value }) {
+                guard let current = pins.index(of: id),
+                      Self.rank(current, among: shared(pins, .pinned, in: all[index])) != place else { continue }
                 let parent = pins.entries[current].parent
                 var rows = pins.lift(folder: id)
                 rows[0].parent = parent
-                pins.entries.insert(contentsOf: rows, at: min(max(0, place), pins.entries.count))
+                pins.entries.insert(contentsOf: rows, at: Self.index(place, among: shared(pins, .pinned, in: all[index])))
             }
             let order = layout.tabs.filter { $0.kind == .pinned }.map(\.id.uuidString)
             guard pins != layout.pins, pins.isNested, pins.tabs == order else { continue }
@@ -731,23 +785,45 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                 break
             }
         }
+        // Today's tabs stay on their own Mac, so a folder of theirs arrives with nothing in it,
+        // and Today drops an empty folder. It is kept with the other Macs' lists instead: its
+        // absence from the sidebar here must not delete it where its tabs are.
+        let held = remoteItems.contains { $0.key == item.key }
+        remoteItems.removeAll { $0.key == item.key }
+        if !deleting, item.category == .sidebarFolders, requestedKind == .today, let id = UUID(uuidString: item.id) {
+            var own = try shape(currentKind, space: space)
+            let isHere = own.folder(id) != nil
+            if own.tabs(in: id).isEmpty {
+                guard isHere || held || ICloudApplyContext.baseline[item.key] == nil else { return }
+                remoteItems.append(source)
+                guard isHere else { return }
+                own.remove(folder: id)
+                if currentKind == .pinned { space.layout?.pins = own } else { space.layout?.today = own }
+                if let index = all.firstIndex(where: { $0.id == sid }) { all[index] = space }
+                guard try saveSpaces(all, for: pid) else { throw CocoaError(.fileWriteUnknown) }
+                defaults.set(try data(own), forKey: TabStore.shapeKey(currentKind, space: sid, profileID: pid))
+                if space.layout == nil { profiles.shapesChanged(); spacesCache[pid] = (profiles.spacesRevision, all) }
+                return
+            }
+        }
         if !deleting {
             let currentShape = try shape(currentKind, space: space)
+            let shared = shared(currentShape, currentKind, in: space)
             var current: [String: Data] = [:]
             if item.category == .sidebarFolders, let id = UUID(uuidString: item.id), let folder = currentShape.folder(id) {
                 current = try fields(folder)
                 current["spaceID"] = try data(sid); current["section"] = try data(currentKind.rawValue)
-                current["position"] = try data(currentShape.index(of: id) ?? 0)
+                current["position"] = try data(Self.rank(currentShape.index(of: id) ?? 0, among: shared))
                 current["parentFolderID"] = try data(currentShape.entries.first { $0.folder?.id == id }?.parent)
             } else if let pages = space.layout?.tabs.filter({ $0.kind == .pinned }),
                       let order = pages.firstIndex(where: { $0.id.uuidString == item.id }) {
                 let page = pages[order]
                 current = ["url": try data(page.savedURL), "title": try data(page.title), "customName": try data(page.customName),
-                    "position": try data(order), "spaceID": try data(sid),
+                    "position": try data(pages.prefix(order).count { web($0.savedURL) }), "spaceID": try data(sid),
                     "parentFolderID": try data(currentShape.entries.first { $0.tab == item.id || $0.tab == page.savedURL.absoluteString }?.parent)]
             }
-            if current.isEmpty, ICloudApplyContext.baseline[item.key] != nil { return }
-            item.fields = current.merging(ICloudApplyContext.reconcile(item, current: current).fields) { _, incoming in incoming }
+            if current.isEmpty, !held, ICloudApplyContext.baseline[item.key] != nil { return }
+            item.fields = current.merging(held ? item.fields : ICloudApplyContext.reconcile(item, current: current).fields) { _, incoming in incoming }
         }
         let kind: TabKind = item.category == .pinnedTabs ? .pinned : deleting ? currentKind : try field(item, "section", TabKind.self)
         guard kind == .pinned || kind == .today else { throw CocoaError(.fileReadCorruptFile) }
@@ -772,55 +848,64 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             space.layout = layout
             movedSource = (currentKind, transfer.from)
         }
-        var shape = try shape(kind, space: space)
+        var shape = try shape(kind, space: space), pinIndex = 0
         if item.category == .pinnedTabs, space.layout == nil {
             space.layout = SpaceLayout(tabs: [], pins: Pins(), today: Pins(), splits: [], selected: nil).reconciled(with: space)
         }
         if item.category == .sidebarFolders {
             guard let id = UUID(uuidString: item.id) else { throw CocoaError(.fileReadCorruptFile) }
             let old = shape.folder(id)
-            let oldPosition = shape.index(of: id) ?? shape.entries.count
+            let oldIndex = shape.index(of: id)
+            let oldRank = oldIndex.map { Self.rank($0, among: shared(shape, kind, in: space)) }
             if deleting {
                 shape.remove(folder: id)
             } else {
                 var subtree = shape.lift(folder: id)
-                var folder = try merging(item, into: old ?? Folder(id: id, name: "Synced folder"))
+                // Held for another Mac until now: nothing here is a local change to it.
+                let base = held ? [:] : ICloudApplyContext.baseline
+                var folder = try ICloudApplyContext.$baseline.withValue(base) { try merging(item, into: old ?? Folder(id: id, name: "Synced folder")) }
                 // Remote changes never grant a local unlock or remove existing protection.
                 if old?.requiresAuthentication == true { folder.requiresAuthentication = true }
                 // What a live folder put here and what was taken off it are this Mac's own: never
                 // sent, so never cleared by a record either (every sync applies every record).
                 folder.id = id; folder.owned = old?.owned; folder.dismissed = old?.dismissed
                 var parent = try item.fields["parentFolderID"].flatMap { try JSONDecoder().decode(UUID?.self, from: $0) }
-                var position = try item.fields["position"].map { try JSONDecoder().decode(Int.self, from: $0) } ?? oldPosition
+                let shared = shared(shape, kind, in: space)
+                var position = try item.fields["position"].map { try JSONDecoder().decode(Int.self, from: $0) } ?? oldRank ?? shared.count
                 if let parent, let parentIndex = shape.index(of: parent) {
                     guard parent != id, !shape.ancestors(of: parentIndex).contains(id) else { throw CocoaError(.fileReadCorruptFile) }
                     // Two Macs' moves, each fine alone, can nest too deep together. Refusing the
                     // record would stop every later sync here, so the folder goes to the top.
-                    if shape.depth(of: parentIndex) < Pins.maxDepth { position = max(position, parentIndex + 1) }
-                    else { position = shape.entries.count }
+                    if shape.depth(of: parentIndex) < Pins.maxDepth { position = max(position, Self.rank(parentIndex + 1, among: shared)) }
+                    else { position = shared.count }
                 }
                 if let index = parent.flatMap(shape.index(of:)), shape.depth(of: index) >= Pins.maxDepth { parent = nil }
                 let entry = Pins.Entry(row: .folder(folder), parent: parent.flatMap { shape.folder($0) == nil ? nil : $0 })
                 if subtree.isEmpty { subtree = [entry] } else { subtree[0] = entry }
-                shape.entries.insert(contentsOf: subtree, at: min(max(0, position), shape.entries.count))
+                shape.entries.insert(contentsOf: subtree, at: oldIndex.flatMap { oldRank == position ? $0 : nil } ?? Self.index(position, among: shared))
+                // The place is another Mac's: here it can be among a different folder's rows.
+                if !shape.isNested { shape.nest() }
                 if kind == .pinned { folderPlaces[sid, default: (pid, [:])].places[id] = position }
                 try profiles.markICloudPlaceholder(id, category: "folders", placeholder: false, profileID: pid)
             }
         } else {
             let url = try field(item, "url", URL.self)
             guard web(url) else { throw CocoaError(.fileReadCorruptFile) }
+            let rank = deleting ? 0 : try field(item, "position", Int.self)
             var urls = space.pinnedTabURLs ?? []
             let existingPages = space.layout?.tabs.filter { $0.kind == .pinned } ?? []
             let oldIndex = existingPages.firstIndex { $0.id.uuidString == item.id }
             let previousURL = oldIndex.map { existingPages[$0].savedURL }
             if let oldIndex, urls.indices.contains(oldIndex) { urls.remove(at: oldIndex) }
+            let position = oldIndex.flatMap { index in existingPages.prefix(index).count { web($0.savedURL) } == rank ? index : nil }
+                ?? Self.index(rank, among: urls.map { web($0) })
+            pinIndex = position
             func isRow(_ entry: Pins.Entry) -> Bool { entry.tab == item.id || (previousURL != nil && entry.tab == previousURL?.absoluteString) }
             let oldRow = shape.entries.first(where: isRow)
             let oldRank = shape.entries.filter { $0.tab != nil }.firstIndex(where: isRow)
             if deleting { shape.entries.removeAll(where: isRow) }
             if !deleting {
-                let position = try field(item, "position", Int.self)
-                urls.insert(url, at: min(max(0, position), urls.count))
+                urls.insert(url, at: min(position, urls.count))
                 let parent = try item.fields["parentFolderID"].flatMap { try JSONDecoder().decode(UUID?.self, from: $0) }
                 if let parent, shape.folder(parent) == nil {
                     try profiles.markICloudPlaceholder(parent, category: "folders", placeholder: true, profileID: pid)
@@ -850,7 +935,6 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                     if !deleting {
                         let title = try field(item, "title", String.self)
                         let customName = try item.fields["customName"].flatMap { try JSONDecoder().decode(String?.self, from: $0) }
-                        let position = try field(item, "position", Int.self)
                         // The name was typed for the address, and would name the row again.
                         if customName == nil, !profiles.sandboxed, let was = existing?.customName,
                            !was.isEmpty, TidyTitles.override(for: url, in: pid) == was {
@@ -860,7 +944,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                         // Where this Mac has the pin open stays, unless the pin itself changed.
                         if page.savedURL != url { page.url = url }
                         page.kind = .pinned; page.title = title; page.customName = customName; page.home = url
-                        layout.tabs.insert(page, at: min(max(0, position), layout.tabs.count))
+                        layout.tabs.insert(page, at: min(pinIndex, layout.tabs.count))
                     }
                 }
                 layout = layout.reconciled(with: space)

@@ -297,6 +297,7 @@ struct BackupCandidate: Identifiable, Sendable {
         switch result {
         case .restored: status = "Backup restored. Your previous data is in recovery points."
         case .rolledBack: status = "An interrupted restore was rolled back. Your previous data is safe."
+        case .notApplied(let reason): status = "The backup was not restored. " + reason
         case .none: break
         }
     }

@@ -125,12 +125,15 @@ import UIKit
             if await journal.resets(for: account) { library.dropSynced(Set(ICloudCategory.allCases)) }
             try await journal.bindAccount(account, allowMerge: true)
             if library.lost { library.restore(await journal.items(enabled: Set(ICloudCategory.allCases))) }
+            // As on the Mac: a phone new to this account takes in what is there, then sends.
+            let joining = !(await journal.joined)
             try await journal.capture(try await library.capture(enabled), enabled: enabled)
-            try await journal.mergeFences(try await transport.exchangeFences(await journal.deletionFences()))
+            try await journal.mergeFences(try await transport.exchangeFences(await journal.deletionFences()), joining: joining)
             status = "Syncing…"
-            let refetches = await journal.refetches
+            let refetches = await journal.refetches, waiting = await journal.pending(enabled: enabled).count
+            let pending = joining ? [] : await journal.outgoing(enabled: enabled)
             let result = try await transport.exchange(
-                pending: await journal.pending(enabled: enabled), enabled: enabled,
+                pending: pending, enabled: enabled,
                 state: await journal.engineState, epochs: await journal.epochs,
                 persistState: { data in try await journal.setEngineState(data, expectedAccount: account, refetches: refetches) })
             guard try await transport.account() == account else { throw ICloudFailure.accountChanged }
@@ -144,7 +147,7 @@ import UIKit
             }
             let before = try await library.capture(enabled)
             try await journal.capture(before, enabled: enabled)
-            _ = try await journal.merge(result.received)
+            _ = try await journal.merge(result.received, joining: joining)
             let items = await journal.items(enabled: enabled), deleted = await journal.deleted(enabled: enabled)
             try await ICloudApplyContext.$baseline.withValue(Dictionary(before.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })) {
                 try await library.apply(items, deleted: deleted, enabled: enabled)
@@ -153,6 +156,9 @@ import UIKit
             try await journal.acknowledge(result.acknowledged)
             if let state = result.state { try await journal.setEngineState(state, expectedAccount: account, refetches: refetches) }
             try await journal.setEpochs(result.epochs)
+            // What this round did not send: all of it when joining, else what was past `outgoing`'s limit.
+            if joining || (pending.count < waiting && !result.acknowledged.isEmpty),
+               !(await journal.outgoing(enabled: enabled)).isEmpty { again = true }
             lastSuccess = .now
             status = "Up to date"
         } catch ICloudFailure.accountChanged {

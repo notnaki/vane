@@ -519,8 +519,8 @@ extension ArcImport {
     }
 
     /// Read one Arc profile directory's encrypted rows using consistent SQLite snapshots
-    /// (see `BrowserImport.query`), so Arc can stay open the whole time, which is the
-    /// difference between an import the user can run now and one that starts with "quit Arc".
+    /// (see `BrowserImport.query`). Its password database is never copied elsewhere to be read,
+    /// so while Arc runs and holds it, the import goes on without the passwords and says so.
     ///
     /// A missing file leaves its list empty and takes nothing else with it: a profile with no
     /// saved logins is ordinary. A file that is *there* and will not open is counted, because
@@ -698,25 +698,6 @@ extension ArcImport {
             }
         }
         return out
-    }
-
-    /// The empty Space a profile was born with, when it is named after the profile: no tabs, no
-    /// folders, no split layout. Any window
-    /// showing it saves first, and the emptiness check reads what is on disk after that, so
-    /// unsaved tabs keep it from counting as a placeholder.
-    @MainActor static func emptyPlaceholder(in profileID: UUID) -> UUID? {
-        let manager = ProfileManager.shared
-        guard let profile = manager.profiles.first(where: { $0.id == profileID }),
-              let candidate = manager.spaces(for: profileID).first(where: { $0.name == profile.name })
-        else { return nil }
-        let showing = TabStore.all.filter { $0.profileID == profileID && $0.currentSpaceID == candidate.id }
-        guard showing.allSatisfy({ $0.saveCurrentSpace() }),
-              let placeholder = manager.spaces(for: profileID).first(where: { $0.id == candidate.id }),
-              placeholder.tabURLs.isEmpty, (placeholder.pinnedTabURLs ?? []).isEmpty, placeholder.layout == nil,
-              [TabKind.pinned, .today].allSatisfy({
-                  TabStore.savedShape($0, space: placeholder.id, profileID: profileID)?.isEmpty ?? true })
-        else { return nil }
-        return placeholder.id
     }
 
     /// One Arc space, written down as a Vane Space: its theme, its Pinned rows with the
@@ -1022,7 +1003,7 @@ extension ArcImport {
         // Spaces don't count it as a duplicate name, and it goes once they are written, so a
         // window showing it moves to an imported Space instead of being left with none.
         let placeholder = scan.sidebar.spaces.contains(where: { ids[$0.profileDirectory] == ProfileManager.defaultID })
-            ? emptyPlaceholder(in: ProfileManager.defaultID) : nil
+            ? Spaces.emptyPlaceholder(in: ProfileManager.defaultID) : nil
         var gained: Set<UUID> = []
         var spaceIDs: [String: UUID] = [:]
         var created: Set<UUID> = []
@@ -1042,7 +1023,7 @@ extension ArcImport {
         // Still empty after the writes, with a real Space beside it: the placeholder goes.
         // A cancelled or fully skipped import keeps it, so the profile is never left bare.
         if let placeholder, gained.contains(ProfileManager.defaultID),
-           emptyPlaceholder(in: ProfileManager.defaultID) == placeholder {
+           Spaces.emptyPlaceholder(in: ProfileManager.defaultID) == placeholder {
             Spaces.delete(placeholder, in: ProfileManager.defaultID)
         }
         importRouting(scan.routing, unavailable: scan.routingUnavailable, spaceIDs: spaceIDs, counts: &counts)
@@ -1084,14 +1065,14 @@ extension ArcImport {
             }
             guard ProfileManager.shared.profiles.contains(where: { $0.id == profileID }) else { continue }
             do {
-                let done: (history: Int, bookmarks: Int)
+                let done: (history: Int, bookmarks: Int, issue: (any Error)?)
                 if let library = scan.reviewedLibrary {
                     // Missing entries were unreadable at review time; don't silently
                     // import a previously undisclosed category if it becomes readable.
                     guard let source = library[directory] else { continue }
                     let imported = try await Store.store(for: profileID).importBrowserDataAsync(
                         visits: source.visits, bookmarks: source.bookmarks, admission: admission)
-                    done = (imported.history, imported.bookmarks.imported)
+                    done = (imported.history, imported.bookmarks.imported, source.issue)
                 } else {
                     let (hasHistory, hasBookmarks) = await Task.detached(priority: .userInitiated) {
                         let fm = FileManager.default
@@ -1106,6 +1087,7 @@ extension ArcImport {
                 }
                 counts.history += done.history
                 counts.bookmarks += done.bookmarks
+                if let issue = done.issue { counts.historyImportFailures.append("Some of \(directory) could not be read: \(BrowserImport.advice(issue, browser: "Arc"))") }
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -1128,7 +1110,7 @@ extension ArcImport {
             else { throw CancellationError() }
         }
         try check()
-        let placeholder = profileID == ProfileManager.defaultID ? emptyPlaceholder(in: profileID) : nil
+        let placeholder = profileID == ProfileManager.defaultID ? Spaces.emptyPlaceholder(in: profileID) : nil
         var gained: Set<UUID> = [], created: Set<UUID> = []
         defer { refreshSpaces(afterImporting: gained) }
         for space in sidebar.spaces {
@@ -1140,7 +1122,7 @@ extension ArcImport {
             }
         }
         try check()
-        if let placeholder, !gained.isEmpty, emptyPlaceholder(in: profileID) == placeholder {
+        if let placeholder, !gained.isEmpty, Spaces.emptyPlaceholder(in: profileID) == placeholder {
             Spaces.delete(placeholder, in: profileID)
         }
         for urls in sidebar.favourites.values { write(favourites: urls, into: profileID, counts: &counts) }
@@ -1215,6 +1197,9 @@ extension ArcImport {
             .init("key", plural(scan.passwordCount, "password", "passwords")),
             .init("person.badge.key", plural(scan.cookieCount, "cookie", "cookies")),
         ]
+        if scan.vaults.values.contains(where: { $0.unreadable > 0 }) {
+            rows.append(.init("exclamationmark.triangle", "Some passwords or cookies could not be read. Quit Arc, then import again to include them.", tint: .orange))
+        }
         rows += scan.sidebar.warnings.messages.map { .init("exclamationmark.triangle", $0, tint: .orange) }
         if let routing = scan.routing { rows.append(.init("arrow.triangle.branch", routing.consent)) }
         if scan.routingUnavailable {
@@ -1227,7 +1212,7 @@ extension ArcImport {
 
     /// What the import leaves alone, and the one keychain prompt and why it appears.
     static let reassurance: [StyledAlertRows.Row] = [
-        .init("checkmark", "Nothing in Arc is changed, and Arc can stay open"),
+        .init("checkmark", "Nothing in Arc is changed. Quit it first, or its passwords may be left out"),
         .init("key.viewfinder", "macOS asks once to let Vane read Arc's key from your keychain — "
             + "saved passwords and staying signed in need it"),
         .init("rectangle.stack", "Import leaves Spaces you already have with the same name alone"),
@@ -1287,7 +1272,7 @@ extension ArcImport {
         if c.cookiesSkipped > 0 { tail.append("\(c.cookiesSkipped) expired, existing or unsupported cookies were skipped safely.") }
         if c.cookiesFailed > 0 { tail.append("\(c.cookiesFailed) cookie writes could not be verified; they were not counted as imported.") }
         if c.unreadable > 0 {
-            tail.append("\(c.unreadable) Arc data file\(c.unreadable == 1 ? "" : "s") could not be read.")
+            tail.append("\(c.unreadable) Arc data file\(c.unreadable == 1 ? "" : "s") could not be read. If Arc is open, quit it and import again to include its passwords.")
         }
         tail.append(contentsOf: c.historyImportFailures)
         if !updated.isEmpty { tail.insert("Updated " + updated.joined(separator: " and ") + " from Arc.", at: 0) }
@@ -1636,7 +1621,7 @@ extension ArcImport {
         var shut = Counts()
         shut.spaces = 1; shut.unreadable = 1
         assert("arc report: a file that would not open is not reported as an empty one",
-               report(shut) == "Imported 1 space. 1 Arc data file could not be read.")
+               report(shut).hasPrefix("Imported 1 space. 1 Arc data file could not be read."))
         var kept = Counts()
         kept.spaces = 1; kept.liveFolders = 1
         assert("arc report: a live folder is one of the things the toast counts",

@@ -167,7 +167,8 @@ private final class BoostOverlayPanel: NSPanel {
     var onUndo: (() -> Void)?
     // ⌘Z undoes the last Zap, except while a text editor owns its own undo.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "z",
+        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+           event.chordCharacters?.lowercased() == "z",
            !(firstResponder is NSTextView), let onUndo { onUndo(); return true }
         return super.performKeyEquivalent(with: event)
     }

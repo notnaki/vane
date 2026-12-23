@@ -316,4 +316,40 @@ import VaneCore
         let text = try await PageDriver.js(web, "return 'Hi 😀'.slice(0, 4)") as? String
         XCTAssertEqual(text, "Hi \u{FFFD}")
     }
+
+    // MARK: Keyboard
+
+    /// What Apple's own layout tables give for a key: plain, ⇧, ⌘ and ⇧⌘.
+    func testAShortcutIsReadFromTheLayoutsCommandLetters() {
+        func chord(_ keys: [String], _ flags: NSEvent.ModifierFlags = .command, plain: String? = nil) -> String {
+            Keybinding.chord(plain: plain ?? keys[flags.contains(.shift) ? 1 : 0], flags: flags) {
+                keys[($0.contains(.shift) ? 1 : 0) + ($0.contains(.command) ? 2 : 0)]
+            }
+        }
+        let shift: NSEvent.ModifierFlags = [.command, .shift]
+        XCTAssertEqual(chord(["q", "Q", "q", "q"]), "q")
+        XCTAssertEqual(chord(["й", "Й", "q", "Q"]), "q", "Russian ⌘Q")
+        XCTAssertEqual(chord([",", "<", "w", "W"]), "w", "Dvorak – QWERTY ⌘")
+        XCTAssertEqual(chord(["]", "}", "[", "{"], shift), "{", "Hebrew ⇧⌘[")
+        XCTAssertEqual(chord(["ß", "?", "ß", "/"], shift), "?", "German keeps the shifted glyph")
+        XCTAssertEqual(chord(["ц", "Ц", "w", "W"], .control), "w", "⌃W in the Tab Switcher")
+        XCTAssertEqual(chord([",", "<", "w", "W"], .control), ",", "a Latin layout is what it says")
+        XCTAssertEqual(chord(["й", "Й", "q", "Q"], []), "й", "typing is not a shortcut")
+        XCTAssertEqual(chord(["ф", "Ф", "a", "A"], plain: "t"), "t", "an event made by hand")
+    }
+
+    func testUseSelectionForFindReadsThePageAndItsFieldsButNoPassword() async throws {
+        let (web, _) = try await page("<p id='p'>Some words</p><input id='i' value='in a field'><input id='s' type='password' value='secret'>",
+                                      script: "", name: "unused")
+        func selected(_ script: String) async throws -> String? {
+            _ = try await web.evaluateJavaScript(script + "; 0")
+            return try await web.evaluateJavaScript(Find.selectionScript) as? String
+        }
+        let words = try await selected("getSelection().selectAllChildren(p)")
+        XCTAssertEqual(words, "Some words")
+        let field = try await selected("i.focus(); i.setSelectionRange(5, 10)")
+        XCTAssertEqual(field, "field")
+        let secret = try await selected("s.focus(); s.select()")
+        XCTAssertEqual(secret, "")
+    }
 }

@@ -54,6 +54,7 @@ extension TabStore {
                 }
             }
         }
+        focusPage()
         return doomed.count
     }
 

@@ -588,7 +588,7 @@ package struct CommandField: NSViewRepresentable {
             if window != nil { onMount?() }
         }
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
-            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
             let scalar = event.charactersIgnoringModifiers?.unicodeScalars.first?.value
             // Exactly ⌥⌘, not "at least": ⌃⌥⌘⌫ belongs to whoever bound it.
             if mods == [.command, .option],
@@ -770,7 +770,7 @@ package struct CommandField: NSViewRepresentable {
             // all. `BarField.performKeyEquivalent` is the route that always sees it; this
             // one costs three lines and covers the case where AppKit got there first.
             // Equality, not `contains`: ⌃⌥⌘⌫ is somebody else's shortcut, not this one.
-            if flags.intersection(.deviceIndependentFlagsMask) == [.option, .command],
+            if flags.intersection([.command, .option, .control, .shift]) == [.option, .command],
                [#selector(NSResponder.deleteBackward(_:)),
                 #selector(NSResponder.deleteWordBackward(_:)),
                 #selector(NSResponder.deleteToBeginningOfLine(_:))].contains(selector) {

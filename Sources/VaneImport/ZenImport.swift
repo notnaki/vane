@@ -257,7 +257,7 @@ enum ZenImport {
         let isZen = ["zen-sessions.jsonlz4", "zen-themes.json", "zen-keyboard-shortcuts.json"]
             .contains { fm.fileExists(atPath: profile.appendingPathComponent($0).path) }
         if isZen, fm.fileExists(atPath: places.path) {
-            try? BrowserImport.snapshot(places) { db in
+            try? BrowserImport.snapshot(places, copying: true) { db in
                 if (try? tableExists("zen_workspaces", db)) == true {
                     try? BrowserImport.query(db: db, file: places, sql:
                         "SELECT uuid, name, icon, position, theme_colors, theme_opacity, theme_texture FROM zen_workspaces ORDER BY position") { st in

@@ -17,7 +17,9 @@ package enum ICloudAIConnections {
         }
         return try JSONDecoder().decode(AIConnections.self, from: data)
     }
-    package static func portable(_ state: AIConnections) throws -> AIConnections {
+    /// `shared` is the copy in iCloud. A feature answered by an account of this Mac only keeps
+    /// the route the other Macs share; without one, they would take it for turned off.
+    package static func portable(_ state: AIConnections, shared: AIConnections? = nil) throws -> AIConnections {
         guard state.connections.count <= 256,
               Set(state.connections.map(\.id)).count == state.connections.count else { throw ICloudFailure.invalid("AI connection identities are duplicated or oversized.") }
         var result = AIConnections()
@@ -35,7 +37,9 @@ package enum ICloudAIConnections {
         }
         let ids = Set(result.connections.map(\.id))
         for feature in AIFeature.allCases {
-            if let connection = state.connection(for: feature), ids.contains(connection.id) { result.route(feature, to: connection.id) }
+            let own = state.connection(for: feature)
+            let route = own.map { isAPI($0.provider) } == false ? shared?.connection(for: feature) : own
+            if let route, ids.contains(route.id) { result.route(feature, to: route.id) }
         }
         return result
     }

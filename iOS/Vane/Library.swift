@@ -131,8 +131,11 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     /// `restore`: captured before that, everything missing would read as deleted here and
     /// iCloud would delete it on every device.
     private(set) var lost = UserDefaults.standard.bool(forKey: "libraryLost")
-    /// The last save failed (a full disk): what's on disk is older than `items`.
-    @ObservationIgnored private var unsaved = false
+    /// Saves asked for, and the last of them on disk: apart while one waits, or failed (a full disk).
+    @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var written = 0
+    @ObservationIgnored private var writeTask: Task<Void, Never>?
+    private static let disk = DispatchQueue(label: "library", qos: .userInitiated)
 
     init(deviceID: String) {
         self.deviceID = deviceID
@@ -328,7 +331,10 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     func addVisit(_ url: URL, title: String, profile: UUID) {
         guard syncHistory else { return }
         let item = ICloudItem(category: .history, id: "\(deviceID)|\(UUID().uuidString)", profileID: profile, parentID: nil, fields: page(url, title))
+        // `syncedHistory` leaves this device's own visits out, so it stays as it was.
+        let cache = historyCache
         items[item.key] = item
+        historyCache = cache
         save(); onEdit()
     }
     /// Clearing history here clears synced history everywhere it syncs.
@@ -396,7 +402,7 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
         guard !lost else { throw ICloudFailure.storage("Vane couldn't read its library, so nothing was synced.") }
         // The next launch reads the disk: anything synced but not on it would look deleted then.
-        if unsaved { try write() }
+        if written != revision { try await write() }
         // A page kept before `canKeep` goes, here and from iCloud.
         var out = items.values.filter { item in
             enabled.contains(item.category) && item.profileID != Local.profile && !isOwnTab(item)
@@ -411,6 +417,8 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     }
 
     func apply(_ incoming: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
+        // Every sync brings every record: one assignment, and none when nothing changed.
+        var items = items
         for item in deleted where enabled.contains(item.category) { items[item.key] = nil }
         for item in incoming where enabled.contains(item.category) && !isOwnTab(item) && item.profileID != Local.profile {
             let base = ICloudApplyContext.baseline[item.key]
@@ -426,8 +434,8 @@ struct RemoteTab: Codable, Equatable, Identifiable {
             }
             items[item.key] = merged
         }
+        if items != self.items { self.items = items; save() }
         keepASpace()
-        save()
         onSpacesChanged()
     }
 
@@ -469,11 +477,28 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         onSpacesChanged()
     }
 
-    // ponytail: rewrites the whole file on each edit; with history sync on that is every
-    // visit. Debounce or move to SQLite if large synced histories make this measurable.
-    private func save() { do { try write() } catch { unsaved = true } }
-    private func write() throws {
-        try Store.write(JSONEncoder().encode(items), to: file)
-        unsaved = false
+    // ponytail: rewrites the whole file, once per burst of edits and off the main thread; with
+    // history sync on that is every visit. SQLite if large synced histories need more.
+    private func save() {
+        revision += 1
+        guard writeTask == nil else { return }
+        writeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.5))
+            self?.writeTask = nil
+            try? await self?.write()
+        }
+    }
+    private func write() async throws {
+        let (items, file, revision) = (items, file, revision)
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
+            Self.disk.async { done.resume(with: Result { try Store.write(JSONEncoder().encode(items), to: file) }) }
+        }
+        written = max(written, revision)
+    }
+    /// Leaving the app: what is waiting is on disk before iOS may suspend it.
+    func flush() {
+        guard written != revision else { return }
+        let (items, file) = (items, file)
+        if (try? Self.disk.sync { try Store.write(JSONEncoder().encode(items), to: file) }) != nil { written = revision }
     }
 }

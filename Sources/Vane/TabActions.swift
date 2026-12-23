@@ -45,10 +45,13 @@ package enum TabActions {
     /// full-screen video and dismissing its own menu are all Escape, and all of them matter
     /// more than a stop that has nothing to stop.
     @MainActor static func stopLoading(in window: NSWindow?) -> Bool {
-        // With the command bar up, Escape belongs to the bar; the same rule `Selection.clear`
-        // follows, so a first Escape never vanishes into a stop the user did not ask for.
+        // With the command bar, Find, a rename or the Library up, Escape belongs to that; the
+        // same rule `Selection.clear` follows, so a first Escape never vanishes into a stop
+        // the user did not ask for.
         guard let store = TabStore.all.first(where: { $0.window === window }),
-              store.palette == nil, let tab = store.active, tab.loading else { return false }
+              store.palette == nil, store.renamingTab == nil, store.renamingFolder == nil,
+              !store.findOpen, !store.libraryOpen, !(window?.firstResponder is NSText),
+              let tab = store.active, tab.loading, !Keybindings.composing(in: window) else { return false }
         tab.stop()
         axAnnounce("Stopped loading.")
         return true
@@ -213,10 +216,13 @@ struct SidebarDrop: DropDelegate {
         // this far and refused there rather than by a second, differently-worded test here.
         let files = info.itemProviders(for: [.fileURL])
         if !files.isEmpty { Files.openDropped(files, in: store); return true }
-        if let provider = info.itemProviders(for: [.url]).first {
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                guard let url else { return }
-                Task { @MainActor in TabActions.openDropped(url.absoluteString, in: store) }
+        let links = info.itemProviders(for: [.url])
+        if !links.isEmpty {
+            let store = store
+            Task { @MainActor in
+                for link in links {
+                    if let url = await TabActions.url(from: link) { TabActions.openDropped(url.absoluteString, in: store) }
+                }
             }
             return true
         }
@@ -230,6 +236,12 @@ struct SidebarDrop: DropDelegate {
 }
 
 extension TabActions {
+    @MainActor static func url(from provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
+        }
+    }
+
     /// Links dropped on the favourites grid are saved there without interrupting the page
     /// being read. Load in provider order so a multiple-link drag keeps its order.
     @MainActor static func favouriteDropped(_ providers: [NSItemProvider], in store: TabStore,
@@ -239,11 +251,7 @@ extension TabActions {
             var anchor = target
             var follows = after
             for provider in providers {
-                let url: URL? = await withCheckedContinuation { continuation in
-                    _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                        continuation.resume(returning: url)
-                    }
-                }
+                let url = await url(from: provider)
                 guard store.profileID == profile else { return }
                 guard let url,
                       let tab = favouriteDropped(url, in: store, beside: anchor, after: follows)

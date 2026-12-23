@@ -291,7 +291,8 @@ import VaneCore
         let restore = BackupRestore(library: target.library)
         try restore.prepare(source.library.capture(reason: .manual))
         try Data("changed".utf8).write(to: target.root.appendingPathComponent("Recovery/Pending/incoming.vanebackup"))
-        XCTAssertThrowsError(try restore.recoverAtLaunch())
+        guard case .notApplied = try restore.recoverAtLaunch() else { return XCTFail("Nothing was replaced, so Vane opens as it was") }
         XCTAssertEqual(try target.library.capture(reason: .manual).files, before.files)
+        XCTAssertEqual(try restore.recoverAtLaunch(), .none, "The next launch does not try again")
     }
 }

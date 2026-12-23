@@ -251,6 +251,27 @@ package enum Spaces {
 
     // MARK: - Deleting
 
+    /// The empty Space a profile was born with, when it is named after the profile: no tabs, no
+    /// folders, no split layout. Any window showing it saves first, and the emptiness check
+    /// reads what is on disk after that, so unsaved tabs keep it from counting.
+    @MainActor package static func emptyPlaceholder(in profileID: UUID) -> UUID? {
+        let manager = ProfileManager.shared
+        guard let profile = manager.profiles.first(where: { $0.id == profileID }),
+              let candidate = manager.spaces(for: profileID).first(where: { $0.name == profile.name }),
+              isEmpty(candidate.id, in: profileID) else { return nil }
+        return candidate.id
+    }
+    @MainActor package static func isEmpty(_ id: UUID, in profileID: UUID) -> Bool {
+        let showing = TabStore.all.filter { $0.profileID == profileID && $0.currentSpaceID == id }
+        guard showing.allSatisfy({ $0.saveCurrentSpace() }),
+              let space = ProfileManager.shared.spaces(for: profileID).first(where: { $0.id == id }) else { return false }
+        // iCloud gives every Space a layout, an empty one too.
+        let blank = !showing.isEmpty && showing.allSatisfy { $0.tabs.allSatisfy { $0.kind == .favourite || $0.currentURL == nil } }
+        return space.tabURLs.isEmpty && (space.pinnedTabURLs ?? []).isEmpty
+            && space.layout.map { $0.tabs.isEmpty && $0.pins.isEmpty && $0.today.isEmpty && ($0.omitted == 0 || blank) } ?? true
+            && [TabKind.pinned, .today].allSatisfy { TabStore.savedShape($0, space: id, profileID: profileID)?.isEmpty ?? true }
+    }
+
     /// Deleting a Space: in VaneSpaceTools (`SpaceActions`), a user action.
     @discardableResult
     @MainActor package static func delete(_ id: UUID, in profileID: UUID) -> Bool {

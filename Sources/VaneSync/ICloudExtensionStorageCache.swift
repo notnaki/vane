@@ -143,7 +143,7 @@ actor ICloudExtensionStorageCache {
     func entry(_ namespace: ICloudExtensionNamespace) throws -> Entry? { try loaded().entries[namespace.key] }
     func stage(_ items: [ICloudItem], deleted: [ICloudItem], profiles: Set<UUID>) throws {
         let old = try loaded(); var next = old
-        for (rows, deleting) in [(items, false), (deleted, true)] {
+        for (rows, deleting) in [(deleted, true), (items, false)] {
             for item in rows {
                 let (ns, key, value) = try ICloudExtensionStorageJSON.decode(item)
                 guard profiles.contains(ns.profileID), !next.retiredProfiles.contains(ns.profileID),
@@ -154,7 +154,10 @@ actor ICloudExtensionStorageCache {
                 else { expected = .unknown }
                 entry.pending[key] = .init(key: key, value: deleting ? nil : value, expected: expected)
                 if deleting { entry.values.removeValue(forKey: key) } else { entry.values[key] = value }
-                _ = try ICloudExtensionStorageJSON.snapshot(entry.values)
+                // Two Macs' keys can together pass the namespace's limits. One that does not
+                // fit stays out, rather than stop every later sync.
+                do { _ = try ICloudExtensionStorageJSON.snapshot(entry.values) }
+                catch ICloudFailure.limitExceeded { continue }
                 next.entries[ns.key] = entry
                 next.profiles.insert(ns.profileID)
             }

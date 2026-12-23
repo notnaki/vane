@@ -118,6 +118,7 @@ struct RenameField: View {
     private func endSession() {
         if store.tabRenameSession === session, store.renamingTab == tab.id {
             store.renamingTab = nil
+            store.focusPage()
         }
     }
 }

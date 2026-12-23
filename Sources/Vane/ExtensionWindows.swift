@@ -121,10 +121,25 @@ import WebKit
         case .keyDown:
             guard source === window, event.keyCode == 53,
                   event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
-            close()
+            escape(event)
             return true
         default:
             return false
+        }
+    }
+
+    /// Escape closes the popup, unless an input method is part-way through a word in it: then
+    /// it is the input method's. Only WebKit knows, and it answers later.
+    /// ponytail: a popup whose page hangs never answers; a click outside still closes it.
+    private func escape(_ event: NSEvent) {
+        let ask = NSSelectorFromString("hasMarkedTextWithCompletionHandler:")
+        guard let focus = window.firstResponder as? NSView, focus.isDescendant(of: web), web.responds(to: ask) else { return close() }
+        typealias Ask = @convention(c) (AnyObject, Selector, @escaping @convention(block) (Bool) -> Void) -> Void
+        unsafeBitCast(web.method(for: ask), to: Ask.self)(web, ask) { [weak self] composing in
+            MainActor.assumeIsolated {
+                guard let self, !self.isClosed else { return }
+                if composing { focus.keyDown(with: event) } else { self.close() }
+            }
         }
     }
 

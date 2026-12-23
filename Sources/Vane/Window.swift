@@ -761,8 +761,9 @@ package final class VaneWindow: NSWindow {
            }) { return }
         // ⌘A takes the current tab's whole section — but only when nothing that types has
         // the focus, which is the whole of `Selection.selectAll`'s job.
-        if event.type == .keyDown, event.charactersIgnoringModifiers == "a",
-           event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+        if event.type == .keyDown,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+           event.chordCharacters?.lowercased() == "a",
            MainActor.assumeIsolated({ Selection.selectAll(in: self) }) { return }
         if event.type == .leftMouseDown {
             let at = event.locationInWindow
@@ -962,9 +963,20 @@ final class TrafficLightRest: NSView {
     /// Anything that moves rows around a sidebar, a Space or the archive wants `main`.
     package static var current: TabStore? {
         // Browser commands in a website dialog must never target the opener behind it.
-        if WebsitePopupWindow.owns(NSApp.keyWindow) { return nil }
-        return TabStore.all.first { $0.window?.isKeyWindow == true } ?? main
+        // The key window may be a popover or a panel hanging off a Little Vane or a Peek:
+        // then that one is what the user is looking at, not the browser window behind it.
+        var window = NSApp.keyWindow
+        while let here = window {
+            if WebsitePopupWindow.owns(here) { return nil }
+            if let store = TabStore.all.first(where: { $0.window === here }) { return store }
+            window = here.sheetParent ?? here.parent
+        }
+        return main
     }
+
+    /// `main` for the menu's own commands: like `current`, nil over a website's dialog,
+    /// whose opener ⌘D, ⌃⇥ or ⇧⌘K must not touch.
+    package static var commandTarget: TabStore? { WebsitePopupWindow.owns(NSApp.keyWindow) ? nil : main }
 
     /// A command that needs a window when there is none. Nil over a website's own popup,
     /// where `current` is nil on purpose.

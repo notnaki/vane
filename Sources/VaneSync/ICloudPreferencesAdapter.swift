@@ -22,6 +22,9 @@ import WebKit
     /// The journal's baseline extension items for this capture; a memoised build is
     /// reused from here instead of keeping a second copy of every package.
     @TaskLocal static var extensionBaseline: [String: ICloudItem] = [:]
+    /// Installed extensions the last apply could not update to the copy in iCloud. The capture
+    /// that reads it back says nothing of them, so the older copy here is not sent as an edit.
+    private var refused = Set<String>()
     private var updatesOwners: Bool { defaults === UserDefaults.vane && directory.standardizedFileURL == Store.directory.standardizedFileURL }
 
     init(directory: URL = Store.directory, defaults: UserDefaults = .vane,
@@ -97,7 +100,8 @@ import WebKit
                     let id = Self.itemID(key, profile: profile)
                     // A value other Macs can't use (a homepage that is a local file) stays on
                     // this one. It must not stop everything else from syncing.
-                    guard let value = try? Self.encodePreference(object, key: key) else {
+                    let known = Self.extensionBaseline[ICloudIdentity.recordKey(category: category, id: id, profileID: profile)]
+                    guard let value = try? Self.encodePreference(object, key: key, known: known) else {
                         result.append(.unsyncable(category: category, id: id, profileID: profile)); continue
                     }
                     result.append(ICloudItem(category: category, id: id, profileID: profile,
@@ -108,8 +112,12 @@ import WebKit
         if enabled.contains(.extensions) {
             let reader = readExtensions, directory = directory, profiles = regularProfiles, baseline = Self.extensionBaseline
             let worker = Task.detached(priority: .utility) { try reader(directory, profiles, baseline) }
-            result += try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+            let installed = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
             try ICloudApplyContext.check()
+            result += installed.map {
+                refused.contains($0.key) ? .unsyncable(category: $0.category, id: $0.id, profileID: $0.profileID) : $0
+            }
+            refused = []
         }
         try ICloudApplyContext.check()
         guard result.reduce(0, { $0 + $1.fields.values.reduce(0) { $0 + $1.count } }) <= ICloudLimits.cycleBytes else {
@@ -159,21 +167,28 @@ import WebKit
             }
         }
         if enabled.contains(.extensions) {
+            refused = []
             for item in items where item.category == .extensions {
                 guard let profile = item.profileID, profile != Profile.incognito.id else { continue }
                 let wasPresent = regularProfiles.contains(profile)
-                let package = try await Task.detached(priority: .utility) {
-                    let package = try item.decode(ExtensionPackage.self)
-                    try package.validate()
-                    return package
-                }.value
-                try ICloudApplyContext.check()
-                if wasPresent && !regularProfiles.contains(profile) { throw CancellationError() }
-                guard item.id == Self.itemID(package.identity.lowercased(), profile: profile) else {
-                    throw ICloudFailure.invalid("An iCloud extension has an inconsistent identity.")
+                do {
+                    let package = try await Task.detached(priority: .utility) {
+                        let package = try item.decode(ExtensionPackage.self)
+                        try package.validate()
+                        return package
+                    }.value
+                    try ICloudApplyContext.check()
+                    if wasPresent && !regularProfiles.contains(profile) { throw CancellationError() }
+                    guard item.id == Self.itemID(package.identity.lowercased(), profile: profile) else {
+                        throw ICloudFailure.invalid("An iCloud extension has an inconsistent identity.")
+                    }
+                    guard try admitProfile(profile) else { continue }
+                    try await importPackage(package, incoming: item, profile: profile)
+                } catch {
+                    // A Safari extension whose app is not on this Mac, or one its macOS cannot load.
+                    try ICloudApplyContext.skip("an extension", error)
+                    refused.insert(item.key)
                 }
-                guard try admitProfile(profile) else { continue }
-                try await importPackage(package, incoming: item, profile: profile)
             }
             for item in deleted where item.category == .extensions {
                 guard let profile = item.profileID, regularProfiles.contains(profile), profile != Profile.incognito.id else { continue }
@@ -219,7 +234,8 @@ import WebKit
                 var current: [String: Data] = [:]
                 if let object = defaults.object(forKey: local) {
                     // Not syncable, as in `capture`: this Mac keeps its own.
-                    guard let value = try? Self.encodePreference(object, key: write.baseKey) else { continue }
+                    guard let value = try? Self.encodePreference(object, key: write.baseKey,
+                        known: ICloudApplyContext.baseline[item.key]) else { continue }
                     current = ["value": value]
                 }
                 let patch = ICloudApplyContext.reconcile(item, current: current)
@@ -266,8 +282,14 @@ import WebKit
 
     nonisolated private static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 
-    private static func encodePreference(_ value: Any, key: String) throws -> Data {
-        let value = try normalizedPreference(value, key: key)
+    /// `known` is the shared copy, for what a local choice says nothing about (`portable`).
+    private static func encodePreference(_ value: Any, key: String, known: ICloudItem? = nil) throws -> Data {
+        var shared: AIConnections?
+        if key == AIConnections.preferenceKey, let data = known?.fields["value"],
+           let blob = try? PropertyListSerialization.propertyList(from: data, format: nil) as? Data {
+            shared = try? JSONDecoder().decode(AIConnections.self, from: blob)
+        }
+        let value = try normalizedPreference(value, key: key, shared: shared)
         try validatePreference(value, key: key)
         let data = try PropertyListSerialization.data(fromPropertyList: value, format: .binary, options: 0)
         guard data.count <= ICloudLimits.inlineBytes else { throw ICloudFailure.limitExceeded }
@@ -290,10 +312,10 @@ import WebKit
         var priorities: [String: Keybindings.Priority]?
         var migrated: Int?
     }
-    private static func normalizedPreference(_ value: Any, key: String) throws -> Any {
+    private static func normalizedPreference(_ value: Any, key: String, shared: AIConnections? = nil) throws -> Any {
         if key == AIConnections.preferenceKey, let data = value as? Data {
             guard data.count <= ICloudLimits.inlineBytes else { throw ICloudFailure.limitExceeded }
-            return try Self.json(ICloudAIConnections.portable(JSONDecoder().decode(AIConnections.self, from: data)))
+            return try Self.json(ICloudAIConnections.portable(JSONDecoder().decode(AIConnections.self, from: data), shared: shared))
         }
         // Re-encode typed blobs so future/unknown fields cannot smuggle paths, grants
         // or credentials through an otherwise allowlisted data-valued preference.
@@ -302,9 +324,9 @@ import WebKit
         }
         if key == "keybindings.v1", let data = value as? Data {
             var table = try JSONDecoder().decode(ShortcutTable.self, from: data)
-            table.bindings = table.bindings?.filter { Command(rawValue: $0.key) != nil }
-            table.priorities = table.priorities?.filter { Command(rawValue: $0.key) != nil }
-            table.migrated = min(max(table.migrated ?? 0, 0), Keybindings.migration)
+            // Commands this version does not know stay in it: dropped, they would read as
+            // shortcuts the user removed, here and then on the Mac that has them.
+            table.migrated = max(table.migrated ?? 0, 0)
             return try Self.json(table)
         }
         return value
@@ -428,9 +450,12 @@ import WebKit
     nonisolated private static let builtExtensionItems = Mutex<[String: (digest: String, built: Date)]>([:])
 
     /// Each Mac keeps its own Web Store installation up to date, so the copy in iCloud is
-    /// replaced only by a newer version, not by every Mac's own in turn.
-    nonisolated private static func storeCopy(_ item: ICloudItem, isCurrentFor record: ExtensionCodeStore.Record) -> Bool {
-        guard let mine = record.store?.id, let package = try? item.decode(ExtensionPackage.self), package.storeID == mine else { return false }
+    /// replaced only by a newer version, not by every Mac's own in turn. A Safari extension is
+    /// only named there, with the hash of one Mac's build of its app: any build will do.
+    nonisolated private static func sharedCopy(_ item: ICloudItem, isCurrentFor record: ExtensionCodeStore.Record) -> Bool {
+        guard record.store != nil || record.safari != nil, let package = try? item.decode(ExtensionPackage.self) else { return false }
+        if let safari = record.safari { return package.safari?.source.matches(safari) == true }
+        guard let mine = record.store?.id, package.storeID == mine else { return false }
         let manifest = package.resources["manifest.json"].flatMap { try? JSONSerialization.jsonObject(with: $0, options: .json5Allowed) }
         guard let version = (manifest as? [String: Any])?["version"] as? String else { return true }
         return version.compare(record.version, options: .numeric) != .orderedAscending
@@ -470,7 +495,7 @@ import WebKit
                    let base = baseline[recordKey], base.parentID == nil, fieldsDigest(base.fields) == hit.digest {
                     item = base; seen[key] = hit
                 } else if let built = try extensionItem(record, profile: profile, store: store) {
-                    item = baseline[recordKey].flatMap { storeCopy($0, isCurrentFor: record) ? $0 : nil } ?? built
+                    item = baseline[recordKey].flatMap { sharedCopy($0, isCurrentFor: record) ? $0 : nil } ?? built
                     seen[key] = (fieldsDigest(item.fields), Date())
                 } else {
                     // Too large for one CloudKit record: it stays installed and does not sync.

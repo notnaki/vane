@@ -54,15 +54,6 @@ import VaneLinks
     ToolsHooks.printPage(web)
 }
 
-private extension NSMenuItem {
-    /// `performTextFinderAction:` asks the sender which action it is, and the answer is the
-    /// tag — so a standard find item needs one set inline.
-    func tagged(_ tag: Int) -> NSMenuItem {
-        self.tag = tag
-        return self
-    }
-}
-
 /// Archive ▸ Reopen Last Peek. Greyed out unless there is one to bring back, which is only
 /// true for the moment after a Peek is closed. See `Peek.reopen`.
 @MainActor private func peekAgain() -> NSMenuItem {
@@ -366,7 +357,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     // press in the meantime landed back in this branch and was swallowed. `TidyProgress`
     // bumps its stamp, so the cancelled run's late `ended` cannot put away the spinner of
     // whatever is started next.
-    if let s = Windows.main, TidyProgress.shared.isRunning(s) {
+    if let s = Windows.commandTarget, TidyProgress.shared.isRunning(s) {
         tidyTask?.cancel()
         tidyTask = nil                       // the next press starts a run, not another cancel
         TidyProgress.shared.cancelled()
@@ -374,7 +365,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         return
     }
     tidyTask?.cancel()
-    guard let s = Windows.main else { return }
+    guard let s = Windows.commandTarget else { return }
     // The deadline hand-back cancels the task as well as clearing the spinner: a model
     // session that never returns must not leave the sidebar's Tidy disabled for the life of
     // the window. `AppleAI` races its own 30s sleep inside every call, so this only ever
@@ -397,39 +388,39 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 }
 
 @MainActor private func tidyItems() -> [NSMenuItem] {
-    // `Windows.main`, not `current`: every item here moves rows around a sidebar, and a
+    // `Windows.commandTarget`, not `current`: every item here moves rows around a sidebar, and a
     // Little Arc in front of the browser window has none. See LittleArc.swift.
     // Asked as the menu opens: a tab switch or a pin does not rebuild the menu bar.
     let tidy = item(.tidyTabs) { startTidy() }
     // A second invocation while one is running cancels it — the sidebar's row says so by
     // being a spinner — so the item stays live for as long as there is something to cancel.
     validated(tidy) {
-        Windows.main.map { TidyTabs.shouldOffer($0) || TidyProgress.shared.isRunning($0) } ?? false
+        Windows.commandTarget.map { TidyTabs.shouldOffer($0) || TidyProgress.shared.isRunning($0) } ?? false
     }
     let undo = item(.undoTidyTabs) {
-        guard let s = Windows.main else { return }
+        guard let s = Windows.commandTarget else { return }
         TidyTabs.undo(s)
         rebuild()
     }
-    validated(undo) { Windows.main.map(TidyTabs.canUndo) ?? false }
+    validated(undo) { Windows.commandTarget.map(TidyTabs.canUndo) ?? false }
     let clear = item(.clearTabs) { clearTabs() }
-    validated(clear) { Windows.main?.tabs.contains { $0.kind == .today } ?? false }
+    validated(clear) { Windows.commandTarget?.tabs.contains { $0.kind == .today } ?? false }
     let favourite = item(.favouriteTab) {
-        guard let s = Windows.main, let c = s.current else { return }
+        guard let s = Windows.commandTarget, let c = s.current else { return }
         s.toggleFavourite(c)
     }
     let pin = item(.pinTab) {
-        guard let s = Windows.main, let c = s.current else { return }
+        guard let s = Windows.commandTarget, let c = s.current else { return }
         s.togglePinned(c)
     }
     // The titles say what the item will do to *this* tab, the way Arc's do.
     validated(favourite) { [weak favourite] in
-        guard let store = Windows.main, let tab = store.active else { return false }
+        guard let store = Windows.commandTarget, let tab = store.active else { return false }
         favourite?.title = tab.kind == .favourite ? "Unfavourite Tab" : "Favourite Tab"
         return !store.isPrivate  // no grid in a private window
     }
     validated(pin) { [weak pin] in
-        guard let tab = Windows.main?.active else { return false }
+        guard let tab = Windows.commandTarget?.active else { return false }
         pin?.title = tab.kind == .pinned ? "Unpin Tab" : "Pin Tab"
         return true
     }
@@ -460,33 +451,33 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         item(.searchTabs) { Windows.current?.openPalette(.tabs) },
     ]
     // Split View. Arc keeps these in the Tabs menu, and their enabled state is what says
-    // whether there is a split to act on at all. `Windows.main` throughout, never
+    // whether there is a split to act on at all. `Windows.commandTarget` throughout, never
     // `Windows.current`: a Little Arc has no sidebar and no strip to hold a split, and ⌃⇧=
     // over one used to split the popup rather than the window behind it — which is also the
     // window whose state greyed these items out.
-    let addSplit = item(.addSplit) { Windows.main?.addSplit() }
-    validated(addSplit) { Windows.main?.active != nil }
-    let removeSplit = item(.removeSplit) { Windows.main?.removeSplitPane() }
-    let nextPane = item(.nextPane) { Windows.main?.focusNextPane() }
+    let addSplit = item(.addSplit) { Windows.commandTarget?.addSplit() }
+    validated(addSplit) { Windows.commandTarget?.active != nil }
+    let removeSplit = item(.removeSplit) { Windows.commandTarget?.removeSplitPane() }
+    let nextPane = item(.nextPane) { Windows.commandTarget?.focusNextPane() }
     let separate = item("Separate All Tabs", "", []) {
-        guard let s = Windows.main, let split = s.activeSplit else { return }
+        guard let s = Windows.commandTarget, let split = s.activeSplit else { return }
         s.separateSplit(split)
     }
     for entry in [removeSplit, nextPane, separate] {
-        validated(entry) { Windows.main?.activeSplit != nil }
+        validated(entry) { Windows.commandTarget?.activeSplit != nil }
     }
     let split = [addSplit, removeSplit, nextPane, separate]
     let organize = item("Organize Tabs…", "", []) {
-        guard let s = Windows.main else { return }
+        guard let s = Windows.commandTarget else { return }
         s.organizationSheet = true
     }
-    validated(organize) { Windows.main.map { !$0.isPrivate && !$0.isLittle } ?? false }
+    validated(organize) { Windows.commandTarget.map { !$0.isPrivate && !$0.isLittle } ?? false }
     let undoOrganization = item("Undo Tab Organization", "", []) {
-        guard let s = Windows.main else { return }
+        guard let s = Windows.commandTarget else { return }
         let model = TabOrganization(store: s)
         if !model.undo() { Toasts.show("Couldn’t undo tab organization", kind: .error, detail: model.message, in: s) }
     }
-    validated(undoOrganization) { Windows.main.map(TabOrganization.hasUndo) ?? false }
+    validated(undoOrganization) { Windows.commandTarget.map(TabOrganization.hasUndo) ?? false }
     return [favourite, pin, .separator(), tidy, undo, clear, organize, undoOrganization, .separator()]
         + split + [.separator()] + navigation + [menu("Select Tab", selection), .separator()] + search
 }
@@ -537,13 +528,13 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 
 /// Arc's Archive menu opens the Library at a section, and each row means a different one.
 @MainActor private func showLibrary(_ section: LibrarySection) {
-    Library.open(section, in: Windows.current)
+    Library.open(section, in: Windows.current ?? Windows.openIfNone())
 }
 
 /// ⇧⌘L, which is a toggle in Arc: the keystroke that opened the Library closes it again.
 /// It reopens on whichever section was last looked at.
 @MainActor private func toggleLibrary() {
-    Library.toggle(Library.shared.section, in: Windows.current)
+    Library.toggle(Library.shared.section, in: Windows.current ?? Windows.openIfNone())
 }
 
 /// ⇧⌘C. Arc's, and the one browser shortcut everybody misses when it is missing.
@@ -561,7 +552,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 /// goes bare when none is open — see `openPinHandover`. Favourites and pinned tabs are
 /// untouched.
 @MainActor private func clearTabs() {
-    guard let s = Windows.main else { return }
+    guard let s = Windows.commandTarget else { return }
     let doomed = s.tabs.filter { $0.kind == .today }
     guard !doomed.isEmpty else { return }
     let count = s.archiveToday(doomed.map(\.id))
@@ -578,6 +569,12 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     Windows.main.flatMap { $0.isPrivate ? nil : $0 }
 }
 
+/// The same as the item fires: nil over a website's dialog, a new window when none is left.
+@MainActor private func spaceTarget() -> TabStore? {
+    guard let main = Windows.main else { return Windows.openIfNone() }
+    return Windows.commandTarget === main ? spaceStore() : nil
+}
+
 @MainActor private func spaceItems() -> [NSMenuItem] {
     let store = spaceStore()
     // The strip, not the front window's profile: Arc's Spaces menu lists every profile's
@@ -586,24 +583,24 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     // Arc's order: New Space, Manage Spaces…, the two arrows, then the Spaces themselves
     // wearing ⌃1…⌃9 — the shortcut sits on the row it switches to, not on a hidden twin.
     let switchers = spaces.enumerated().map { n, space in
-        let entry = item(space.name, "") { spaceStore()?.shown.selectSpace(space); rebuild() }
+        let entry = item(space.name, "") { spaceTarget()?.shown.selectSpace(space); rebuild() }
         entry.state = store?.currentSpaceID == space.id ? .on : .off
         if let command = Command(rawValue: "goToSpace\(n + 1)") {
             let binding = Keybindings.binding(for: command)
             entry.keyEquivalent = binding.menuKeyEquivalent
             entry.keyEquivalentModifierMask = binding.menuModifierMask
-            Keybindings.actions[command] = { spaceStore()?.shown.switchTo(spaceNumber: n + 1); rebuild() }
+            Keybindings.actions[command] = { spaceTarget()?.shown.switchTo(spaceNumber: n + 1); rebuild() }
         }
         return entry
     }
     let nav = [
-        item(.previousSpace) { spaceStore()?.shown.cycleSpace(-1); rebuild() },
-        item(.nextSpace) { spaceStore()?.shown.cycleSpace(1); rebuild() },
+        item(.previousSpace) { spaceTarget()?.shown.cycleSpace(-1); rebuild() },
+        item(.nextSpace) { spaceTarget()?.shown.cycleSpace(1); rebuild() },
     ]
     for entry in nav { entry.isEnabled = spaces.count > 1 }
     let new = item(.newSpace) {
         // Arc's New Space appears first and is named in place — see `NewSpaceButton`.
-        _ = spaceStore()?.newSpace()
+        _ = spaceTarget()?.newSpace()
         rebuild()
     }
     // Greyed rather than silently doing nothing, the way Little Arc's own items are: with
@@ -739,13 +736,12 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         .separator(),
         menu("Find", [
             item(.find) { Windows.current?.openFind() },
-            // Not `performTextFinderAction:`: Vane's find bar is WebKit's search, not an NSTextFinder,
-            // so these run the bar's own next/previous — which is also what the ⌘G the
-            // event monitor sees runs. See Find.advance.
+            // Vane's find bar is WebKit's search, not an NSTextFinder, so these run the bar's
+            // own next/previous — which is also what the ⌘G the event monitor sees runs. See
+            // Find.advance.
             item(.findNext) { Find.advance(forward: true) },
             item(.findPrevious) { Find.advance(forward: false) },
-            Standard.item("Use Selection for Find")
-                .tagged(NSTextFinder.Action.setSearchString.rawValue),
+            Standard.item("Use Selection for Find"),
         ]),
         menu("Spelling and Grammar", [
             Standard.item("Show Spelling and Grammar"),

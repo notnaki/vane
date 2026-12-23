@@ -213,7 +213,7 @@ struct SpaceName: View {
                 .onSubmit { commit(space) }
                 // Escape reverts. `onExitCommand` and not a key handler: the field is first
                 // responder, and Escape has to leave the field rather than the window.
-                .onExitCommand { store.renamingSpace = nil }
+                .onExitCommand { leave() }
                 .onAppear { draft = space.name; focused = true }
                 // Clicking away commits, the way renaming a file in the Finder does — the
                 // alternative is a field the user has to press Return in to be rid of.
@@ -227,13 +227,20 @@ struct SpaceName: View {
     }
 
     private func commit(_ space: Space) {
-        defer { store.renamingSpace = nil }
+        // Not a rename that is over already, or one begun since for another Space.
+        guard store.renamingSpace == space.id else { return }
+        defer { leave() }
         let name = draft.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty, name != space.name else { return }
         var edited = space
         edited.name = name
         store.update(space: edited)
         rebuild()                       // the Spaces menu lists the names
+    }
+
+    private func leave() {
+        store.renamingSpace = nil
+        store.focusPage()
     }
 }
 

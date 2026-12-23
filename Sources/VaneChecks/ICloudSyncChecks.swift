@@ -187,6 +187,7 @@ enum ICloudSyncChecks {
         try await seed.capture(synced + [later, removed, gone, tab, c, d, e, f], enabled: seeded)
         let shared = await seed.pending(enabled: seeded)
         try await seed.acknowledge(shared)
+        try await seed.markApplied(synced + [later, removed, gone, tab, c, d, e, f], enabled: seeded)
         // After the backup, another Mac deleted c and edited e; this Mac never heard.
         let other = try ICloudJournal(directory: root.appendingPathComponent("other"), deviceID: "other")
         try await other.merge(shared)

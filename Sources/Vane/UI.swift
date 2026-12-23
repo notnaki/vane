@@ -3410,7 +3410,7 @@ private struct FavoriteTile: View {
                 guard hovering, (try? await Task.sleep(for: Look.goHomeBadgeDelay)) != nil else { return }
                 lingering = true
             }
-            .onTapGesture { InteractionSounds.play(.press); store.selection.clear(); store.current = tab.id }
+            .onTapGesture { InteractionSounds.play(.press); store.selection.clear(); store.current = tab.id; store.focusPage() }
             .vaneKeyboardAction(enabled: store.renamingTab != tab.id, requestFocus: $previewFocusRequested,
                 previewAction: {
                     guard let url = tab.homeURL ?? tab.currentURL, let service = FavouritePreviewService.resolve(url),
@@ -3714,7 +3714,7 @@ private struct FavoriteTile: View {
     /// button comes up, so the drop gets `releaseGrace` to end the drag itself first;
     /// only a drag nobody received is cancelled.
     func endIfReleased() {
-        guard active, !releasePending, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        guard !endIfEscaped(), active, !releasePending, NSEvent.pressedMouseButtons & 1 == 0 else { return }
         releasePending = true
         let ending = session
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.releaseGrace) { [weak self] in
@@ -3724,6 +3724,12 @@ private struct FavoriteTile: View {
                 self.cancelAfterTracking()
             }
         }
+    }
+    /// Escape ends AppKit's drag inside its own event loop, where no monitor here hears it.
+    @discardableResult func endIfEscaped() -> Bool {
+        guard active, CGEventSource.keyState(.combinedSessionState, key: 53) else { return false }
+        cancel()
+        return true
     }
     static let releaseGrace: TimeInterval = 0.4
     private var releasePending = false
@@ -6789,6 +6795,7 @@ private struct TabRowContent: View {
         case .show:
             store.selection.clear()
             store.current = tab.id
+            store.focusPage()       // from Settings or an Easel, no page hands it the keyboard
         case .split:  store.addPane(tab.id)
         case .tick:   store.toggleSelection(tab.id)
         case .range:  store.extendSelection(to: tab.id)

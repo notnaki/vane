@@ -725,7 +725,7 @@ struct EaselCard: View {
             if textEditing {
                 TextField("Start typing to enter text", text: $textDraft, axis: .vertical)
                     .textFieldStyle(.plain).focused($textFocused)
-                    .onKeyPress(.escape) { saveText(); return .handled }
+                    .onExitCommand { saveText() }
                     .onChange(of: textFocused) { if !textFocused { saveText() } }
             } else {
                 Text(item.text.isEmpty && interactive ? "Start typing to enter text" : item.text)

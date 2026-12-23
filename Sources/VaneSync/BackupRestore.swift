@@ -24,7 +24,11 @@ final class BackupDirectoryLock: @unchecked Sendable {
 }
 
 package final class BackupRestore {
-    package enum Result: Equatable, Sendable { case none, restored, rolledBack }
+    package enum Result: Equatable, Sendable {
+        case none, restored, rolledBack
+        /// Given up before anything was replaced (a full disk), and why: the library is as it was.
+        case notApplied(String)
+    }
     private enum Phase: String, Codable { case prepared, applying, committed }
     private struct Journal: Codable {
         var version = 1
@@ -95,23 +99,32 @@ package final class BackupRestore {
         var journal = try readJournal()
         switch journal.phase {
         case .prepared:
-            let incomingData = try BackupIO.read(pending.appendingPathComponent("incoming.vanebackup"))
-            guard BackupCodec.digest(incomingData) == journal.incomingDigest else { throw BackupError.recoveryFailed("The staged backup is damaged.") }
-            let incoming = try BackupCodec.decode(incomingData)
-            _ = try library.validate(incoming)
-            // Preparation is asynchronous while normal browsing may continue. Save
-            // the final, quiescent launch-time generation too, before replacing data.
-            // This preserves edits made after the preparation recovery point.
-            let finalPoint = try library.capture(reason: .beforeRestore, allowDamaged: true)
-            let recovery = BackupRecovery(library: library)
-            _ = try recovery.beforeRestorePointIfChanged(finalPoint)
-            let originals = try preserveOriginals()
-            let data = try plist(originals)
-            guard data.count <= BackupCodec.limit else { throw BackupError.tooLarge }
-            try BackupIO.write(data, pending.appendingPathComponent("originals.plist"))
-            journal.originalsDigest = BackupCodec.digest(data)
-            journal.phase = .applying
-            try writeJournal(journal)
+            let incoming: BackupArchive
+            do {
+                let incomingData = try BackupIO.read(pending.appendingPathComponent("incoming.vanebackup"))
+                guard BackupCodec.digest(incomingData) == journal.incomingDigest else { throw BackupError.recoveryFailed("The staged backup is damaged.") }
+                incoming = try BackupCodec.decode(incomingData)
+                _ = try library.validate(incoming)
+                // Preparation is asynchronous while normal browsing may continue. Save
+                // the final, quiescent launch-time generation too, before replacing data.
+                // This preserves edits made after the preparation recovery point.
+                let finalPoint = try library.capture(reason: .beforeRestore, allowDamaged: true)
+                let recovery = BackupRecovery(library: library)
+                _ = try recovery.beforeRestorePointIfChanged(finalPoint)
+                let originals = try preserveOriginals()
+                let data = try plist(originals)
+                guard data.count <= BackupCodec.limit else { throw BackupError.tooLarge }
+                try BackupIO.write(data, pending.appendingPathComponent("originals.plist"))
+                journal.originalsDigest = BackupCodec.digest(data)
+                journal.phase = .applying
+                try writeJournal(journal)
+            } catch {
+                // Nothing has been replaced yet, so the library opens as it was. Every later
+                // launch would fail the same way.
+                guard try readJournal().phase == .prepared else { throw error }
+                try cleanPending()
+                return .notApplied(error.localizedDescription)
+            }
             try checkpoint("applying")
             try install(incoming.files, preferences: incoming.preferences, exactPreferences: false)
             journal.phase = .committed

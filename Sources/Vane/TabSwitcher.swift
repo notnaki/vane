@@ -85,16 +85,23 @@ package struct TabSwitcher: Equatable {
     private var monitors: [Any] = []
     private var resign: NSObjectProtocol?
     private var reveal: Task<Void, Never>?
+    /// What is held down while the row is up: ⌃, or whatever the command is bound to.
+    private var held: NSEvent.ModifierFlags = .control
 
     /// ⌃⇥ (+1) and ⌃⇧⇥ (−1): open on the first press, move on every one after.
     package func step(_ delta: Int) {
         if state != nil { state?.advance(by: delta); return }
         // The switcher walks a window's strip, and a Little Arc has one page and no strip.
-        guard let s = Windows.main else { return }
+        guard let s = Windows.commandTarget else { return }
         let ids = TabSwitcher.recent(s.accessibleTabs.map { ($0.id, $0.lastActive) }, current: s.current)
         guard let fresh = TabSwitcher(recent: ids, current: s.current, delta: delta) else { return }
         store = s
         state = fresh
+        // ⇧ only says which way. Picked in the menu, or bound to a key alone, there is
+        // nothing to let go of: go to the tab at once.
+        held = Keybindings.binding(for: delta > 0 ? .tabSwitcher : .tabSwitcherBackwards)
+            .menuModifierMask.subtracting(.shift)
+        guard !held.isEmpty, NSEvent.modifierFlags.isSuperset(of: held) else { return commit() }
         reveal = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Look.switcherDelay))
             guard !Task.isCancelled else { return }
@@ -102,20 +109,19 @@ package struct TabSwitcher: Equatable {
         }
         monitors = [
             NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-                if !event.modifierFlags.contains(.control) { self?.commit() }
+                if let self, !event.modifierFlags.isSuperset(of: held) { commit() }
                 return event
             },
             NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, state != nil else { return event }
                 // ⌃ was let go where no flagsChanged reached us (over another app's window,
                 // say): the session is stale, so settle it and let the key through.
-                guard NSEvent.modifierFlags.contains(.control), store != nil else {
+                guard NSEvent.modifierFlags.isSuperset(of: held), store != nil else {
                     commit()
                     return event
                 }
                 if event.charactersIgnoringModifiers == "\u{1b}" { cancel(); return nil }   // Escape
-                if event.modifierFlags.contains(.control),
-                   event.charactersIgnoringModifiers == "w" { closeHighlighted(); return nil }
+                if event.chordCharacters?.lowercased() == "w" { closeHighlighted(); return nil }
                 return event
             },
         ].compactMap { $0 }

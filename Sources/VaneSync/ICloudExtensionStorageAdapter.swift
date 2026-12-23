@@ -95,14 +95,20 @@ import vane
             // A genuinely new activation must receive its staged remote settings
             // before initial vendor defaults can become a captured native baseline.
             guard cached?.pending.isEmpty != false else { continue }
-            guard let session = try await open(installation) else { continue }
-            defer { session.close() }
-            try check(ns); try session.check()
-            let values = try await session.read()
-            try check(ns); try session.check()
-            try await cache.recordNative(ns, installationID: installation.installationID,
-                values: ICloudExtensionStorageJSON.snapshot(values))
-            try check(ns)
+            do {
+                guard let session = try await open(installation) else { continue }
+                defer { session.close() }
+                try check(ns); try session.check()
+                let values = try await session.read()
+                try check(ns); try session.check()
+                try await cache.recordNative(ns, installationID: installation.installationID,
+                    values: ICloudExtensionStorageJSON.snapshot(values))
+                try check(ns)
+            } catch {
+                // One extension that does not answer keeps what the last sync read of it.
+                try check()
+                try ICloudApplyContext.skip("an extension's data", error)
+            }
         }
         let entries = try await cache.entries()
         try check()
@@ -157,19 +163,25 @@ import vane
             let ns = installation.namespace
             guard let entry = try await cache.entry(ns), !entry.pending.isEmpty else { continue }
             try check(ns)
-            guard let session = try await open(installation) else { continue }
-            defer { session.close() }
-            try check(ns); try session.check()
-            // This read is a real revocable boundary, including before first activation
-            // defaults are replaced. Previously observed keys retain expected values.
-            _ = try await session.read()
-            try check(ns); try session.check()
-            let mutations = entry.pending.values.sorted { $0.key < $1.key }
-            let readback = try await session.apply(mutations)
-            try check(ns); try session.check()
-            try await cache.recordNative(ns, installationID: installation.installationID,
-                values: ICloudExtensionStorageJSON.snapshot(readback))
-            try check(ns)
+            do {
+                guard let session = try await open(installation) else { continue }
+                defer { session.close() }
+                try check(ns); try session.check()
+                // This read is a real revocable boundary, including before first activation
+                // defaults are replaced. Previously observed keys retain expected values.
+                _ = try await session.read()
+                try check(ns); try session.check()
+                let mutations = entry.pending.values.sorted { $0.key < $1.key }
+                let readback = try await session.apply(mutations)
+                try check(ns); try session.check()
+                try await cache.recordNative(ns, installationID: installation.installationID,
+                    values: ICloudExtensionStorageJSON.snapshot(readback))
+                try check(ns)
+            } catch {
+                // Its changes stay pending for the next sync.
+                try check()
+                try ICloudApplyContext.skip("an extension's data", error)
+            }
         }
         try await countPending()
     }

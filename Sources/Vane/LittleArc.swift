@@ -323,7 +323,7 @@ import SwiftUI
     package static func handleKey(_ event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard event.type == .keyDown, mods.contains(.command),
-              event.charactersIgnoringModifiers?.lowercased() == "o",
+              event.chordCharacters?.lowercased() == "o",
               let store = store(of: NSApp.keyWindow) else { return false }
         switch mods {
         case [.command]:            openInCurrentSpace(store)

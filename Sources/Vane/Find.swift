@@ -24,6 +24,8 @@ import WebKit
     @Published package private(set) var focusRequest = 0
 
     func requestFocus() { focusRequest &+= 1 }
+    /// ⌘E while the bar is up: the field takes `query` and searches for it.
+    @Published private(set) var taken = 0
     /// The bar shows Ask on Page instead of find. Reset whenever the bar closes.
     @Published var asking = false
     /// The question Ask opens with: the find query, when the bar's Ask pill was used.
@@ -292,6 +294,37 @@ import WebKit
         }
     }
 
+    /// ⌘E: what is selected, in a field or on the page, is what ⌘F shows and ⌘G finds next.
+    /// ponytail: a selection inside an iframe is not seen; ask the focused frame if that matters.
+    static func useSelection() {
+        guard let store = Windows.current else { return }
+        let session = session(for: store)
+        func take(_ text: String?) {
+            guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return NSSound.beep() }
+            session.query = text
+            session.taken &+= 1
+        }
+        if let editor = NSApp.keyWindow?.firstResponder as? NSTextView {
+            guard !(editor.delegate is NSSecureTextField) else { return NSSound.beep() }
+            return take((editor.string as NSString).substring(with: editor.selectedRange()))
+        }
+        guard let web = store.active?.existingWeb else { return NSSound.beep() }
+        web.evaluateJavaScript(selectionScript) { result, _ in take(result as? String) }
+    }
+
+    /// `getSelection()` leaves out what is selected inside a form field. Never a password.
+    static let selectionScript = """
+    (function () {
+      var el = document.activeElement;
+      while (el && el.shadowRoot && el.shadowRoot.activeElement) { el = el.shadowRoot.activeElement; }
+      if (el && el.type === "password") { return ""; }
+      if (el && typeof el.value === "string" && typeof el.selectionStart === "number") {
+        return el.value.slice(el.selectionStart, el.selectionEnd);
+      }
+      return String(window.getSelection());
+    })()
+    """
+
     // MARK: Offline check
 }
 
@@ -442,6 +475,7 @@ private struct FindBarBody: View {
             session.stepping = false
             if !stepping { search(forward: true, fresh: true) }
         }
+        .onChange(of: session.taken) { text = session.query }
         .onExitCommand { close() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Find on page")

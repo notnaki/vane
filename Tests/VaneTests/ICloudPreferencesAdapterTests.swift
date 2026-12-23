@@ -79,7 +79,7 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
         }
     }
 
-    @MainActor func testShortcutPayloadDropsUnknownFieldsAndUnknownActions() async throws {
+    @MainActor func testShortcutPayloadDropsUnknownFieldsAndKeepsUnknownActions() async throws {
         try await fixture { root, defaults, profile in
             let binding = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Keybinding("x")))
             let table: [String: Any] = ["bindings": ["unknownAction": binding],
@@ -91,7 +91,7 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
             let blob = try XCTUnwrap(plist as? Data)
             let portable = try XCTUnwrap(JSONSerialization.jsonObject(with: blob) as? [String: Any])
             XCTAssertNil(portable["securityScopedBookmark"])
-            XCTAssertTrue((portable["bindings"] as? [String: Any] ?? [:]).isEmpty)
+            XCTAssertEqual((portable["bindings"] as? [String: Any])?.keys.map { $0 }, ["unknownAction"], "a newer Vane's shortcut is not one removed here")
         }
     }
 
@@ -192,8 +192,7 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
                     resources: [path: Data("code".utf8)], digests: [path: String(repeating: "0", count: 64)], safari: nil, storeID: nil)
                 let item = ICloudItem(category: .extensions, id: profile.uuidString.lowercased() + "/" + package.identity.lowercased(), profileID: profile, parentID: nil,
                                       fields: try ICloudItem.encodedFields(package))
-                do { try await adapter.apply([item], deleted: [], enabled: [.extensions]); XCTFail("Invalid package was admitted") }
-                catch { }
+                try await adapter.apply([item], deleted: [], enabled: [.extensions])
             }
             XCTAssertTrue(try ExtensionCodeStore(profileID: profile, directory: root).records().isEmpty)
             XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("escape").path))
@@ -211,8 +210,10 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
                 id: profile.uuidString.lowercased() + "/" + package.identity.lowercased(), profileID: profile,
                 parentID: nil, fields: try ICloudItem.encodedFields(package))
             let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] })
-            do { try await adapter.apply([item], deleted: [], enabled: [.extensions]); XCTFail("A remote descriptor cannot replace an installed Safari host") }
-            catch { XCTAssertTrue(error.localizedDescription.contains("installed app")) }
+            let search = ICloudItem(category: .search, id: "searchEngine", profileID: nil, parentID: nil,
+                fields: ["value": try PropertyListSerialization.data(fromPropertyList: "kagi", format: .binary, options: 0)])
+            try await adapter.apply([item, search], deleted: [], enabled: [.extensions, .search])
+            XCTAssertEqual(defaults.string(forKey: "searchEngine"), "kagi", "one app missing here does not stop the rest")
             XCTAssertTrue(try ExtensionCodeStore(profileID: profile, directory: root).records().isEmpty)
         }
     }

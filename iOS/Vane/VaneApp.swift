@@ -20,7 +20,7 @@ import AVFoundation
         .onChange(of: phase) { _, phase in
             if phase == .active { model.browser.archiveIdle(); Task { await model.sync.run() } }
             // Pending tab and history writes land before the app can be suspended.
-            if phase == .background { model.browser.flush(wait: true); model.sync.finishInBackground() }
+            if phase == .background { model.browser.flush(wait: true); model.library.flush(); model.sync.finishInBackground() }
         }
         // A hardware keyboard on iPad (and iPhone): the Mac's shortcuts, listed when ⌘ is held.
         .commands {

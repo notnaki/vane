@@ -709,6 +709,8 @@ package struct TitleReveal: Equatable, Sendable {
     var editableFrames: Set<String> = []
     /// Anywhere in this page is being typed into.
     var editableFocused: Bool { !editableFrames.isEmpty }
+    /// An input method (Kana, Pinyin…) is part-way through a word in this page.
+    var composing: Bool { editableFrames.contains { $0.hasSuffix(PageFocus.composingSuffix) } }
     /// `web.pageZoom`, republished: the pill's zoom chip. Zoom.swift writes it.
     @Published var zoom = 1.0
     /// WebKit's `hasOnlySecureContent` and whether `serverTrust` evaluates — the pill's
@@ -4955,6 +4957,10 @@ package struct Stash {
     private func closeNow(_ id: Tab.ID, byScript: Bool, asPane: Bool, moving: Bool) {
         SharedTabs.flush()
         guard !isTabLocked(id), let i = tabs.firstIndex(where: { $0.id == id }) else { return }
+        // The page closed had the keyboard and is gone before the next one is up, so nothing
+        // hands it on by itself.
+        let shown = current == id
+        defer { if shown { focusPage() } }
         let tab = tabs[i]
         // A pinned row's × — and ⌘W on it — is a two-step, and this is the one place that
         // decides which step it is: the page goes first, the pin only after that. See
@@ -6028,6 +6034,9 @@ package struct Stash {
         // put a Space's tabs in a window that writes nothing back, and claim in the footer
         // to be showing a Space it can never save.
         guard !isLittle, !isPrivate, space.id != currentSpaceID else { return }
+        // A rename ends with the Space on screen, or its field is back, holding the keyboard,
+        // the next time this Space is.
+        renamingSpace = nil
         // A Space's profileID is the only link to its profile, and a store still never shows
         // another profile's tabs — everything it is built out of is that profile's. But the
         // strip runs across profiles, so a Space over the boundary is somewhere this *window*

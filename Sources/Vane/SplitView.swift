@@ -1175,6 +1175,7 @@ fileprivate final class DropWellView: NSView {
     }
 
     private func poll() {
+        if Dragging.shared.endIfEscaped() { return }
         let point = pointer()
         if NSEvent.pressedMouseButtons & 1 == 0 {
             timer?.invalidate()
