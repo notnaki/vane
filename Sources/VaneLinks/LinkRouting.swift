@@ -33,7 +33,9 @@ extension URLHandling {
                 rest.forEach { window?.newTab($0) }
                 // Behind a private window, it would look like nothing happened.
                 if window?.window?.isMiniaturized == true { window?.window?.deminiaturize(nil) }
-                if window !== Windows.main { window?.window?.makeKeyAndOrderFront(nil) }
+                // Always raised: even the front browser window can sit behind Settings, History
+                // or a Little Vane, which `activate` would bring back as the key window.
+                window?.window?.makeKeyAndOrderFront(nil)
             case .newWindow: Windows.open(urls: rest)
             }
         }
