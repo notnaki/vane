@@ -6401,6 +6401,7 @@ struct SplitMenu: View {
                 store.archiveToday(below.map(\.id))
                 axAnnounce("Archived \(below.count) tab\(below.count == 1 ? "" : "s").")
             }
+            .disabled(store.todayBelow(lead.id).isEmpty)
         }
         SidebarExtensionMenu(store: store, tab: lead)
     }
@@ -6946,7 +6947,9 @@ package struct TabMenu: View {
             store.archive(tab.id)
         }
         if tab.kind == .today {
+            // The last Today row has nothing below it: say so rather than "Archived 0 tabs."
             Button("Archive Tabs Below") { archiveBelow() }
+                .disabled(store.todayBelow(tab.id).isEmpty)
         }
     }
 
