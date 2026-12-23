@@ -402,7 +402,7 @@ import WebKit
         }
         // ponytail: "enough text" is a 600-character floor; tune if short articles are refused.
         guard blocks.filter({ !$0.heading }).reduce(0, { $0 + $1.text.count }) >= 600 else { return nil }
-        return Article(title: title, site: url.host() ?? "", blocks: blocks)
+        return Article(title: title, site: url.host() ?? "", blocks: blocks, rtl: object["rtl"] as? Bool == true)
     }
 }
 
@@ -410,6 +410,8 @@ struct Article: Hashable, Identifiable {
     var id: Self { self }
     struct Block: Hashable { var heading: Bool; var text: String }
     var title: String, site: String, blocks: [Block]
+    /// Arabic, Hebrew, Persian: set from the right, as the page is.
+    var rtl = false
     /// Picks the element whose paragraphs hold the most text, then reads its headings and
     /// paragraphs in order. ponytail: a cut-down Readability; port the Mac's Reader scoring
     /// if real articles come out wrong.
@@ -439,7 +441,7 @@ struct Article: Hashable, Identifiable {
       if (text) blocks.push({ heading: /^H/.test(node.tagName), text });
     }
     const heading = document.querySelector('h1');
-    return { title: (heading && heading.innerText.trim()) || document.title, blocks };
+    return { title: (heading && heading.innerText.trim()) || document.title, blocks, rtl: getComputedStyle(best).direction === 'rtl' };
     """
 }
 

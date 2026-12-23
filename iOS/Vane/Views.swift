@@ -1356,6 +1356,8 @@ struct ReaderView: View {
             }
             .padding(.horizontal, 24).padding(.top, 12).padding(.bottom, Look.barHeight + 40)
             .frame(maxWidth: 680, alignment: .leading).frame(maxWidth: .infinity)
+            // The app itself is left to right, and Text lines up with that, not with its script.
+            .environment(\.layoutDirection, article.rtl ? .rightToLeft : .leftToRight)
         }
         // Text scrolls away under an opaque strip instead of running through the clock.
         .scrollEdgeEffectStyle(.hard, for: .top)
