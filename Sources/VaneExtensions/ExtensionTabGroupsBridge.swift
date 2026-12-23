@@ -187,8 +187,11 @@ extension ExtensionTabGroupsAPI {
                     if (!tab || tab.url) return listener(...args);
                     queue = queue.then(() => annotate([tab])).then(() => {
                       if (at === 2) {
-                        const before = last.get(tab.id) ?? {}, change = {...args[1]};
-                        for (const key of ['url', 'title', 'favIconUrl']) if (tab[key] !== undefined && tab[key] !== before[key]) change[key] ??= tab[key];
+                        const before = last.get(tab.id), change = {...args[1]};
+                        // The first event since the worker started has nothing to compare with.
+                        const loading = [tab.status, change.status].includes('loading');
+                        for (const key of before ? ['url', 'title', 'favIconUrl'] : [loading ? 'url' : 'title'])
+                          if (tab[key] !== undefined && tab[key] !== before?.[key]) change[key] ??= tab[key];
                         args[1] = change;
                         // After every listener of this event has compared.
                         queueMicrotask(() => last.set(tab.id, {url: tab.url, title: tab.title, favIconUrl: tab.favIconUrl}));

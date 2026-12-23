@@ -140,8 +140,8 @@ extension ExtensionTabGroups {
             let numbered = Dictionary(groups.map { ($0.id, number(for: $0.id)) }, uniquingKeysWith: { a, _ in a })
             var holder: [String: UUID] = [:]
             for entry in store.todayShape.entries { if let tab = entry.tab, let parent = entry.parent { holder[tab] = parent } }
-            let reads = context.hasPermission(.tabs)
-            return reply(["window": windowNumber(store), "groups": groups.map { json($0, in: store) },
+            let reads = context.hasPermission(.tabs), declared = ExtensionTabGroupsAPI.declared(context.webExtension.manifest)
+            return reply(["window": windowNumber(store), "groups": declared ? groups.map { json($0, in: store) } : [],
                           "tabs": store.accessibleTabs.map { tab in
                 var facts = Self.facts(of: tab, address: reads, icon: reads || tab.currentURL.map { context.hasAccess(to: $0) } == true)
                 facts["group"] = holder[tab.id.uuidString].flatMap { numbered[$0] } ?? -1

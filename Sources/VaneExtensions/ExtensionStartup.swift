@@ -102,9 +102,11 @@ import vane
         case "startup.restore":
             guard extras.restored.insert(ObjectIdentifier(context)).inserted else { return NSNull() }
             let version = context.webExtension.version ?? ""
+            // An update from a folder can keep its version.
+            let updated = extras.replacedVersions[ObjectIdentifier(context)] != nil
             change { state in
                 // Chrome drops both when the extension is updated, and it makes them again.
-                if state.version != version { state.version = version; state.menus = []; state.alarms = [:] }
+                if updated || state.version != version { state.version = version; state.menus = []; state.alarms = [:] }
             }
             let state = state(owner: owner, profileID: profileID)
             return ["menus": state.menus.compactMap { try? JSONSerialization.jsonObject(with: Data($0.item.utf8)) },

@@ -1,6 +1,7 @@
 import XCTest
 @testable import vane
 @testable import VaneDownloads
+@testable import VaneExtensions
 
 @MainActor final class CaptureMediaTests: XCTestCase {
     private let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
@@ -35,6 +36,8 @@ import XCTest
         defer { Downloads.trash = trash }
         let first = try await downloads.saveCapture(png, title: "One", source: nil)
         let second = try await downloads.saveCapture(png, title: "Two", source: nil)
+        ExtensionBrowsingDataAPI.forgetDownloads(in: downloads, since: .distantPast)
+        XCTAssertEqual(downloads.items.count, 2, "not an extension's to clear")
         downloads.forget(first)
         XCTAssertEqual(trashed, [try XCTUnwrap(first.url)])
         downloads.clearHistory()

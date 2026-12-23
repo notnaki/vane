@@ -205,9 +205,12 @@ import VaneCore
 
     init(profileID: UUID) { self.profileID = profileID }
 
-    /// Rows `chrome.downloads` may see: Media's screenshots were never downloads.
-    static func visible(_ items: [Downloads.Item]) -> [Downloads.Item] { items.filter { !$0.screenshot } }
-    private var rows: [Downloads.Item] { Self.visible(manager.items) }
+    /// Rows `chrome.downloads` may see: Media's screenshots and captures were never downloads,
+    /// and removing a capture's row bins its file.
+    static func visible(in manager: Downloads) -> [Downloads.Item] {
+        manager.items.filter { !$0.screenshot && !manager.isCapture($0) }
+    }
+    private var rows: [Downloads.Item] { Self.visible(in: manager) }
 
     private func id(_ item: Downloads.Item) -> Int {
         if let id = ids[item.id] { return id }

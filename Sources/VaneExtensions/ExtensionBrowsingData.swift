@@ -58,7 +58,7 @@ import vane
     /// The finished rows `chrome.downloads` shows, started at or after `since`. Rows it
     /// hides, such as Media's screenshots, are not the extension's to clear.
     static func forgetDownloads(in downloads: Downloads, since: Date) {
-        for item in ExtensionDownloads.visible(downloads.items) where !item.status.isLive && item.started >= since {
+        for item in ExtensionDownloads.visible(in: downloads) where !item.status.isLive && item.started >= since {
             downloads.forget(item)
         }
     }

@@ -622,8 +622,10 @@ import vane
               }
               // WebKit answers `undefined` both when a tab has no listener and when its listener
               // does not reply. Chrome fails the first, which is how extensions that add their
-              // script on demand know to add it. `releaseWithPage` answers for each page's listeners.
-              if (typeof api.tabs?.sendMessage === 'function') {
+              // script on demand know to add it. `releaseWithPage` answers for each page's listeners,
+              // but only of a rebuilt extension (`releases`) is it in every page it can reach.
+              const rebuilt = /__vane_worker_entry_/.test(manifest.background?.service_worker);
+              if (rebuilt && typeof api.tabs?.sendMessage === 'function') {
                 const native = api.tabs.sendMessage.bind(api.tabs);
                 Object.defineProperty(api.tabs, 'sendMessage', {configurable: true, enumerable: true, writable: true, value: (tabId, message, options, callback) => {
                   if (typeof options === 'function') [options, callback] = [undefined, options];
@@ -873,7 +875,7 @@ import vane
               // extension `ExtensionWorkerIdentity.prepare` rebuilt has the resource.
               const release = '\#(releasePath)';
               const releases = options => options && typeof options === 'object' && options.world !== 'MAIN'
-                && /__vane_worker_entry_/.test(manifest.background?.service_worker);
+                && rebuilt;
               const releasing = (options, key) => releases(options) && Array.isArray(options[key]) && options[key].length
                 && !options[key].includes(release) ? {...options, [key]: [release, ...options[key]]} : options;
               const releasingFunction = options => {

@@ -351,11 +351,16 @@ import vane
     nonisolated static func pacRoute(_ data: String) throws -> ProxyRoute {
         // Once per script, taken or refused: applying it, or a sign-in, never runs it again (nor fails open).
         if let known = pacRoutes.withLock({ $0[data] }) { return try known.get() }
-        let route = Result { try readPAC(data) }.mapError { $0 as? ExtensionHost.Failure ?? pacRefused }
+        let route: Result<ProxyRoute, ExtensionHost.Failure>
+        do { route = .success(try readPAC(data)) }
+        // A busy Mac says nothing about the script: the next try may be in time.
+        catch is PACTimeout { throw ExtensionHost.Failure("Vane ran out of time reading the PAC script. Try again.") }
+        catch { route = .failure(error as? ExtensionHost.Failure ?? pacRefused) }
         // ponytail: a few scripts per launch at most; clear wholesale past 16.
         pacRoutes.withLock { if $0.count >= 16 { $0 = [:] }; $0[data] = route }
         return try route.get()
     }
+    private struct PACTimeout: Error {}
     private nonisolated static let pacRefused = ExtensionHost.Failure("Vane can only use a PAC script that sends each site direct or through one proxy server.")
     private nonisolated static let pacRoutes = OSAllocatedUnfairLock<[String: Result<ProxyRoute, ExtensionHost.Failure>]>(initialState: [:])
 
@@ -369,7 +374,7 @@ import vane
             domains.append((name, name == lower ? name : "vane-pac-probe." + name))
         }
         let unknown = "vane-pac-probe.invalid"
-        guard let answers = runPAC(data, hosts: [unknown] + domains.map(\.probe)) else { throw refused }
+        guard let answers = try runPAC(data, hosts: [unknown] + domains.map(\.probe)) else { throw refused }
         func route(_ answer: String) throws -> (scheme: String, host: String, port: Int)? {
             let parts = answer.split(separator: " ", omittingEmptySubsequences: true)
             if parts.count == 1, parts[0].uppercased() == "DIRECT" { return nil }
@@ -391,9 +396,9 @@ import vane
         return (server, excluded, matched)
     }
 
-    /// `FindProxyForURL` for each host, or nil when the script fails or runs past a second.
+    /// `FindProxyForURL` for each host, or nil when the script fails.
     // ponytail: a script that never returns keeps its thread until Vane quits.
-    nonisolated private static func runPAC(_ data: String, hosts: [String]) -> [String]? {
+    nonisolated private static func runPAC(_ data: String, hosts: [String]) throws -> [String]? {
         final class Box: @unchecked Sendable { var answers: [String]? }
         let box = Box(), done = DispatchSemaphore(value: 0)
         Thread {
@@ -409,7 +414,8 @@ import vane
             }
             box.answers = answers
         }.start()
-        return done.wait(timeout: .now() + 1) == .success ? box.answers : nil
+        guard done.wait(timeout: .now() + 1) == .success else { throw PACTimeout() }
+        return box.answers
     }
 
     /// Chrome's PAC helpers, answered without DNS: only address literals resolve.

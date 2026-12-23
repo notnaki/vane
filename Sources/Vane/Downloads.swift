@@ -989,9 +989,11 @@ import VaneCore
         deleteResume(item)
         ScopedPaths.releaseBookmark(owner: item.scopeOwner)
         item.destinationLease = nil
-        if let file = item.url, file.deletingLastPathComponent().path == Self.captureDirectory(for: profileID, in: directory).path {
-            Self.trash(file)
-        }
+        if isCapture(item), let file = item.url { Self.trash(file) }
+    }
+    /// A page capture saved to Media, whose file Vane keeps.
+    package func isCapture(_ item: Item) -> Bool {
+        item.url?.deletingLastPathComponent().path == Self.captureDirectory(for: profileID, in: directory).path
     }
     /// Swapped by tests, which leave the user's Trash alone.
     static var trash: (URL) -> Void = { try? FileManager.default.trashItem(at: $0, resultingItemURL: nil) }

@@ -1737,7 +1737,7 @@ private extension Tab {
         let store = host.strip(for: source)
         let copy = store.newBlankTab(focus: configuration.shouldBeActive)
         copy.navigate(to: url)
-        ExtensionHooks.placeTab(host, copy, configuration.index, store)
+        if store === source { ExtensionHooks.placeTab(host, copy, configuration.index, store) }
         host.sync()
         return host.adapter(for: copy, in: store)
     }

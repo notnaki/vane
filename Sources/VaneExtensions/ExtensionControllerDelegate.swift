@@ -87,8 +87,9 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
                                     as: configuration.shouldBePinned && !store.isLittle ? .pinned : .today, loading: url,
                                     parent: (configuration.parentTab as? ExtTab)?.tab,
                                     extensionContext: store.isPrivate ? nil : owner)
-        // WebKit fills the index in with the tab count when the extension named none.
-        ExtensionHooks.placeTab(self, tab, configuration.index, store)
+        // WebKit fills the index in with the tab count when the extension named none: that of
+        // its own window, which is not always this one (`strip`).
+        if (configuration.window as? ExtWindow)?.store === store { ExtensionHooks.placeTab(self, tab, configuration.index, store) }
         sync()
         let made = adapter(for: tab, in: store)
         if configuration.shouldBeMuted { try? await made.setMuted(true, for: context) }
