@@ -336,8 +336,9 @@ import vane
             if (explicit.length && explicit.some(function (el) { return el.value !== pw.value; })) return null;
             if (!pw && passwords.length === 1) pw = passwords[0];
             if (!pw && passwords.length > 1) {
-              var news = passwords.length === 3 ? passwords.slice(1) : passwords;
-              if (passwords.length > 3 || news.some(function (el) { return !el.value || el.value !== news[0].value; })) return null;
+              var news = passwords.filter(function (el) { return passwordPurpose(el) !== 'current'; });
+              if (news.length === 3) news = news.slice(1);
+              if (!news.length || news.length > 3 || news.some(function (el) { return !el.value || el.value !== news[0].value; })) return null;
               pw = news[0];
             }
           } else {

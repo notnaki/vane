@@ -22,7 +22,7 @@ package struct FollowedSubmission {
     private(set) var bound = false
     private weak var navigation: AnyObject?
     /// When its last navigation committed. The page it landed on may move on by itself.
-    var landed: Date?
+    package var landed: Date?
 
     package init(request: UUID, offer: UUID? = nil) { self.request = request; self.offer = offer }
 

@@ -184,7 +184,11 @@ private final class PasswordReadGate: @unchecked Sendable {
     /// What a page the sign-in went to looks like, without a network.
     private func show(_ address: String, in tab: Tab) async throws {
         let url = URL(string: address)!, deadline = Date.now.addingTimeInterval(5)
+        // Owned, it would pass for a load the user asked Vane for.
+        let web = tab.web as? LinkContextWebView
+        web?.navigationOwner = nil
         tab.web.loadSimulatedRequest(URLRequest(url: url), responseHTML: "<p>Signed in</p>")
+        web?.navigationOwner = tab
         while tab.web.isLoading || tab.web.url != url {
             if Date.now > deadline { return XCTFail("\(address) did not load") }
             try await Task.sleep(for: .milliseconds(20))

@@ -427,6 +427,19 @@ import XCTest
         XCTAssertEqual(capture.messages.filter { $0["password"] != nil }.count, 1)
     }
 
+    /// A password change whose new field says nothing for itself: known by the current one.
+    func testAChangeFormSavesTheUnmarkedNewPassword() async throws {
+        let send = "(f=>{f.addEventListener('submit',e=>e.preventDefault());f.requestSubmit()})(login)"
+        for (fields, saved) in [("<input id=old type=password value=was><input name=pw type=password value=fresh>", "fresh"),
+                                ("<input name=a type=password value=was><input name=b type=password value=other>", nil)] {
+            let (web, capture) = try await fixture("<form id=login><input autocomplete=username value=ada>\(fields)</form>")
+            _ = try await js(web, send)
+            if let saved { try await wait { capture.messages.contains { $0["password"] as? String == saved } } }
+            else { try await Task.sleep(for: .milliseconds(150)) }
+            XCTAssertEqual(capture.messages.compactMap { $0["password"] as? String }, saved.map { [$0] } ?? [])
+        }
+    }
+
     func testSlottedControlCannotBypassItsShadowFormAction() async throws {
         let (web, _) = try await fixture("<form id=login><div id=host><input id=password type=password></div></form>")
         _ = try await js(web, "var root=host.attachShadow({mode:'open'}); var inner=document.createElement('form'); inner.action='https://other.example.test'; inner.append(document.createElement('slot')); root.append(inner); password.focus()")
