@@ -221,7 +221,10 @@ import WebKit
     }
 
     func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
-        if w === web, let title = w.title, !title.isEmpty { window.subtitle = title }
+        guard let title = w.title, !title.isEmpty else { return }
+        if w === web { window.subtitle = title }
+        // A pop-up's window is otherwise untitled in the Window menu, Mission Control and VoiceOver.
+        else if let popup = popups.first(where: { $0.value === w })?.key { popup.title = title }
     }
 
     /// When each page (the app's own or a pop-up's) last crashed and was reloaded.
