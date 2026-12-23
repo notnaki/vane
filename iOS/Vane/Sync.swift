@@ -127,12 +127,12 @@ import UIKit
             try await journal.bindAccount(account, allowMerge: true)
             if library.lost { library.restore(await journal.items(enabled: Set(ICloudCategory.allCases))) }
             // As on the Mac: a phone new to this account takes in what is there, then sends.
-            let joining = !(await journal.joined)
+            let joining = await journal.joining(enabled), new = !(await journal.joined)
             try await journal.capture(try await library.capture(enabled), enabled: enabled)
-            try await journal.mergeFences(try await transport.exchangeFences(await journal.deletionFences()), joining: joining)
+            try await journal.mergeFences(try await transport.exchangeFences(await journal.deletionFences()), joining: new)
             status = "Syncing…"
             let refetches = await journal.refetches, waiting = await journal.pending(enabled: enabled).count
-            let pending = joining ? [] : await journal.outgoing(enabled: enabled)
+            let pending = await journal.outgoing(enabled: enabled.subtracting(joining))
             let result = try await transport.exchange(
                 pending: pending, enabled: enabled,
                 state: await journal.engineState, epochs: await journal.epochs,
@@ -157,8 +157,8 @@ import UIKit
             try await journal.acknowledge(result.acknowledged)
             if let state = result.state { try await journal.setEngineState(state, expectedAccount: account, refetches: refetches) }
             try await journal.setEpochs(result.epochs)
-            // What this round did not send: all of it when joining, else what was past `outgoing`'s limit.
-            if joining || (pending.count < waiting && !result.acknowledged.isEmpty),
+            // What this round did not send: what is new here, and what was past `outgoing`'s limit.
+            if !joining.isEmpty || (pending.count < waiting && !result.acknowledged.isEmpty),
                !(await journal.outgoing(enabled: enabled)).isEmpty { again = true }
             lastSuccess = .now
             status = "Up to date"

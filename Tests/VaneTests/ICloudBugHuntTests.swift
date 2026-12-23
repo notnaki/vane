@@ -51,7 +51,7 @@ import XCTest
         try await new.capture([setting("google"), ICloudItem(category: .search, id: "homepage", fields: ["value": Data("x".utf8)])], enabled: [.search])
         let joined = await new.joined
         XCTAssertFalse(joined)
-        try await new.merge(await used.outgoing(enabled: [.search]), joining: true)
+        try await new.merge(await used.outgoing(enabled: [.search]), joining: await new.joining([.search]))
         let items = await new.items(enabled: [.search])
         XCTAssertEqual(items.first { $0.id == "searchEngine" }, setting("kagi"))
         XCTAssertEqual(items.count, 2, "what only this Mac has stays")
@@ -60,6 +60,76 @@ import XCTest
         try await new.markApplied(items, enabled: [.search])
         let after = await new.joined
         XCTAssertTrue(after)
+    }
+
+    /// Quit before the first sync was over (a tab closed, a token saved), or a category first
+    /// turned on later: this Mac is still new to it.
+    func testAMacStaysNewUntilASyncWasApplied() async throws {
+        let directory = try root(), journal = try ICloudJournal(directory: directory, deviceID: "new")
+        try await journal.capture([setting("google")], enabled: [.search])
+        try await journal.setEngineState(Data("token".utf8))
+        try await journal.capture([], enabled: [.search])
+        let reopened = try ICloudJournal(directory: directory, deviceID: "new")
+        let early = await reopened.joined
+        XCTAssertFalse(early)
+        try await reopened.markApplied([], enabled: [.search])
+        let later = await reopened.joining([.search, .keyboardShortcuts, .passwords]), joined = await reopened.joined
+        XCTAssertTrue(joined)
+        XCTAssertEqual(later, [.keyboardShortcuts])
+        // A journal of an earlier version says only which categories finished a sync.
+        try await reopened.setEpochs([.search: "a"])
+        let file = ICloudJournal.file(in: directory)
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        old["joinedCategories"] = nil
+        try JSONSerialization.data(withJSONObject: old).write(to: file)
+        let migrated = try await ICloudJournal(directory: directory, deviceID: "new").joining([.search, .profiles])
+        XCTAssertEqual(migrated, [.profiles])
+    }
+
+    /// iCloud was turned on first on the new Mac, so all it holds is what every Mac starts with.
+    func testAUsedMacKeepsItsShortcutsOverAnEmptyTable() async throws {
+        func shortcuts(_ bindings: [String: Any]) throws -> ICloudItem {
+            let table = try JSONSerialization.data(withJSONObject: ["bindings": bindings, "priorities": [:], "migrated": 3])
+            return ICloudItem(category: .keyboardShortcuts, id: "keybindings.v1",
+                fields: ["value": try PropertyListSerialization.data(fromPropertyList: table, format: .binary, options: 0)])
+        }
+        func profile(_ name: String, _ color: String) throws -> ICloudItem {
+            let id = ProfileManager.defaultID
+            return ICloudItem(category: .profiles, id: id.uuidString, profileID: id,
+                              fields: try ICloudItem.encodedFields(Profile(id: id, name: name, colorHex: color)))
+        }
+        let categories: Set<ICloudCategory> = [.keyboardShortcuts, .profiles]
+        for (usedID, newID) in [("a", "b"), ("b", "a")] {
+            let used = try ICloudJournal(directory: root(), deviceID: usedID), new = try ICloudJournal(directory: root(), deviceID: newID)
+            for _ in 0..<5 { try await new.capture([shortcuts([:]), profile("Personal", ProfileManager.palette[0])], enabled: categories); try await new.checkpoint() }
+            let mine = [try shortcuts(["newTab": ["key": "t"]]), try profile("Nuh", ProfileManager.palette[2])]
+            try await used.capture(mine, enabled: categories)
+            try await used.merge(await new.outgoing(enabled: categories), joining: categories)
+            let kept = await used.items(enabled: categories), back = await used.pending(enabled: categories)
+            XCTAssertEqual(Set(kept.map(\.key)), Set(mine.map(\.key)))
+            XCTAssertTrue(mine.allSatisfy(kept.contains), "the used Mac's are kept")
+            try await new.merge(back)
+            let there = await new.items(enabled: categories)
+            XCTAssertTrue(mine.allSatisfy(there.contains), "and the new Mac gets them")
+        }
+    }
+
+    /// Spaces this Mac could not read are lost here, not deleted; nothing else is sent again.
+    func testLostSpacesComeBackAndNothingElseIsSent() async throws {
+        let journal = try ICloudJournal(directory: root(), deviceID: "a"), profile = UUID(), space = UUID()
+        let items = [ICloudItem(category: .spaces, id: space.uuidString, profileID: profile, fields: ["name": Data("1".utf8)]),
+                     ICloudItem(category: .bookmarks, id: "b", profileID: profile, fields: ["title": Data("1".utf8)])]
+        let categories: Set<ICloudCategory> = [.spaces, .bookmarks]
+        try await journal.observeAncestorInventory([ICloudDeletionFence(kind: .space, profileID: profile, id: space.uuidString)])
+        try await journal.capture(items, enabled: categories)
+        try await journal.markApplied(items, enabled: categories)
+        try await journal.acknowledge(await journal.pending(enabled: categories))
+        try await journal.noteLostSpaces(of: [profile])
+        try await journal.observeAncestorInventory([])
+        try await journal.capture([items[1]], enabled: categories)
+        let left = await journal.items(enabled: categories), pending = await journal.pending(enabled: categories)
+        XCTAssertEqual(left.count, 2)
+        XCTAssertTrue(pending.isEmpty)
     }
 
     func testAProfileDeletedElsewhereBeforeThisMacJoinedStaysHere() async throws {
@@ -177,16 +247,6 @@ import XCTest
         _ = try await easels.mutateAsync(board.id) { $0.items.removeLast() }
         let edited = try await ICloudPreferencesAdapter.$extensionBaseline.withValue([shared.key: shared]) { try await adapter.capture([.easels]) }
         XCTAssertNotEqual(edited, [shared])
-    }
-
-    func testExtensionDataNearTheLimitCountsAsTheBrowserCountsIt() throws {
-        let namespace = ICloudExtensionNamespace(profileID: UUID(), extensionID: UUID().uuidString.lowercased())
-        let value = Data(("\"" + String(repeating: "https://a.example/b/c ", count: 370) + "\"").utf8)
-        XCTAssertLessThan(value.count, ICloudExtensionStorageJSON.itemBytes)
-        let item = try ICloudExtensionStorageJSON.item(namespace: namespace, key: "list", value: value)
-        XCTAssertGreaterThan(try XCTUnwrap(item.fields["value"]).count, ICloudExtensionStorageJSON.itemBytes, "every slash is escaped")
-        XCTAssertNoThrow(try ICloudExtensionStorageJSON.decode(item))
-        XCTAssertThrowsError(try ICloudExtensionStorageJSON.item(namespace: namespace, key: "list", value: value + value))
     }
 
     /// Mac A answers a feature with its own ChatGPT account, which never syncs.

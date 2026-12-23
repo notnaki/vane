@@ -22,20 +22,21 @@ package struct ICloudExtensionStorageMutation: Codable, Equatable, Sendable {
 }
 
 package enum ICloudExtensionStorageJSON {
+    /// This form writes every "/" as "\\/", which the browser's own limit does not count, so some
+    /// items it allows are too large here. Sent anyway, one stops all sync on a Mac whose Vane
+    /// is older: such an extension's data stays local instead.
     static let itemBytes = 8192
     static let namespaceBytes = 102400
     static let keyCount = 512
 
     static func canonical(_ data: Data) throws -> Data {
-        guard size(data) <= itemBytes else { throw ICloudFailure.limitExceeded }
+        guard data.count <= itemBytes else { throw ICloudFailure.limitExceeded }
         let object = try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
         return try JSONSerialization.data(withJSONObject: object, options: [.fragmentsAllowed, .sortedKeys])
     }
-    /// As the browser's own limits count it: this form writes every "/" as "\\/", its does not.
-    private static func size(_ data: Data) -> Int { data.count - data.count { $0 == 47 } }
     static func value(_ data: Data, key: String) throws -> Data {
         let data = try canonical(data)
-        guard key.utf8.count + size(data) <= itemBytes else { throw ICloudFailure.limitExceeded }
+        guard key.utf8.count + data.count <= itemBytes else { throw ICloudFailure.limitExceeded }
         return data
     }
     static func snapshot(_ values: [String: Data]) throws -> [String: Data] {
@@ -43,7 +44,7 @@ package enum ICloudExtensionStorageJSON {
         var bytes = 0, result: [String: Data] = [:]
         for (key, data) in values {
             let canonical = try value(data, key: key)
-            bytes += key.utf8.count + size(canonical)
+            bytes += key.utf8.count + canonical.count
             guard bytes <= namespaceBytes else { throw ICloudFailure.limitExceeded }
             result[key] = canonical
         }

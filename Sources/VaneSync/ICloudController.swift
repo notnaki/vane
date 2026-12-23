@@ -373,6 +373,12 @@ import Foundation
     /// and so does one this build cannot use, rather than stop every sync.
     private func applyRestoreSnapshot() async throws {
         await restoreRead?.value
+        let lost = ICloudJournal.lostSpacesMarker(in: directory)
+        if FileManager.default.fileExists(atPath: lost.path) {
+            let profiles = try String(contentsOf: lost, encoding: .utf8).split(separator: "\n").compactMap { UUID(uuidString: String($0)) }
+            try await prepareJournal().noteLostSpaces(of: Set(profiles))
+            try FileManager.default.removeItem(at: lost)
+        }
         let marker = ICloudJournal.restoreMarker(in: directory)
         guard FileManager.default.fileExists(atPath: marker.path) else { return }
         var snapshot = RestoreSnapshot()
@@ -531,21 +537,21 @@ import Foundation
                 try await adapter.bindAccount(account)
                 guard admitted(token) else { return }
             }
-            // A Mac new to this account only takes in what is there, then sends in a second
-            // round: its fresh install's defaults must not replace years of use elsewhere.
-            let joining = !(await journal.joined)
-            let firstSpace = joining && enabled.contains(.spaces) ? library?.untouchedFirstSpace() : nil
+            // A Mac new to this account, or to a category, only takes in what is there, then sends
+            // in a second round: its fresh install's defaults must not replace years of use elsewhere.
+            let joining = await journal.joining(enabled), new = !(await journal.joined)
+            let firstSpace = joining.contains(.spaces) ? library?.untouchedFirstSpace() : nil
             try await capture(enabled, into: journal, admitted: token)
             guard admitted(token) else { return }
             if enabled.contains(where: { !$0.isSecret }) {
                 let fences = try await transport.exchangeFences(await journal.deletionFences())
                 guard admitted(token) else { return }
-                try await journal.mergeFences(fences, joining: joining)
+                try await journal.mergeFences(fences, joining: new)
                 try library?.applyAncestorFences(fences, enabled: enabled)
                 guard admitted(token) else { return }
             }
             let waiting = await journal.pending(enabled: enabled).count
-            let pending = joining ? [] : await journal.outgoing(enabled: enabled), refetches = await journal.refetches
+            let pending = await journal.outgoing(enabled: enabled.subtracting(joining)), refetches = await journal.refetches
             status = "Syncing your selected data…"
             let result = try await transport.exchange(pending: pending, enabled: enabled.filter { !$0.isSecret },
                 state: await journal.engineState, epochs: await journal.epochs,
@@ -613,8 +619,8 @@ import Foundation
             try await journal.setEpochs(result.epochs)
             guard admitted(token) else { return }
             if let firstSpace { library?.dropFirstSpace(firstSpace) }
-            // What this round did not send: all of it when joining, else what was past `outgoing`'s limit.
-            if joining || (pending.count < waiting && !result.acknowledged.isEmpty),
+            // What this round did not send: what is new here, and what was past `outgoing`'s limit.
+            if !joining.isEmpty || (pending.count < waiting && !result.acknowledged.isEmpty),
                !(await journal.outgoing(enabled: enabled)).isEmpty { syncAgain = true }
             if !enabled.filter(\.isSecret).isEmpty {
                 guard let secrets, secrets.isAvailable else { throw ICloudFailure.unavailable("iCloud Keychain is unavailable in this build. Your local passwords and API keys have been kept.") }

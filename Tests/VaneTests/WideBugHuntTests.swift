@@ -95,21 +95,21 @@ import VaneCore
     }
 
     /// Spaces lost with an unreadable file are not deletions for iCloud to repeat everywhere.
-    func testAnUnreadableSpacesFileMarksTheLibraryAsRestored() throws {
+    func testAnUnreadableSpacesFileMarksItsSpacesAsLost() throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vane-hunt-\(UUID())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         let manager = ProfileManager(directory: dir, sandboxed: true)
-        let pid = manager.profiles[0].id, marker = ICloudJournal.restoreMarker(in: dir)
+        let pid = manager.profiles[0].id, marker = ICloudJournal.lostSpacesMarker(in: dir)
         try Data("[{\"new\":1}]".utf8).write(to: ProfileManager.spacesURL(for: pid, in: dir))
         XCTAssertTrue(manager.saveSpaces([Space(name: "First", profileID: pid)], for: pid))
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "iCloud was never on")
         try Data("[{\"new\":1}]".utf8).write(to: ProfileManager.spacesURL(for: pid, in: dir))
         try Data("{}".utf8).write(to: ICloudJournal.file(in: dir))
         XCTAssertTrue(manager.saveSpaces([Space(name: "First", profileID: pid)], for: pid))
-        XCTAssertEqual(try Data(contentsOf: marker), Data())
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), pid.uuidString + "\n")
     }
 
     /// Two Spaces, a pinned page and a Today page in the first, and the adapter the app uses.

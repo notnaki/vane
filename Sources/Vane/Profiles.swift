@@ -867,10 +867,11 @@ package struct Space: Identifiable, Codable, Equatable {
             reportSaveFailure(.unreadableSpaces(profileID),
                               message: "Vane couldn’t read this profile’s saved Spaces, possibly because a newer version of Vane saved them. The original was kept as \(copy.lastPathComponent) in the data folder.")
             // iCloud would take the Spaces missing from the list written below for deletions, and
-            // remove them from every device for good. An empty restore marker says nothing
-            // missing here was deleted, and iCloud's copies come back.
-            if SnapshotPersistence.isFile(ICloudJournal.file(in: directory)),
-               !SnapshotPersistence.write(Data(), to: ICloudJournal.restoreMarker(in: directory)) {
+            // remove them from every device for good. This says they are only lost here, and
+            // iCloud's copies come back.
+            let marker = ICloudJournal.lostSpacesMarker(in: directory)
+            let lost = ((try? Data(contentsOf: marker)) ?? Data()) + Data((profileID.uuidString + "\n").utf8)
+            if SnapshotPersistence.isFile(ICloudJournal.file(in: directory)), !SnapshotPersistence.write(lost, to: marker) {
                 reportSaveFailure(target, message: "The saved Spaces couldn’t be read, so they were left untouched. Check storage and folder access.")
                 return false
             }

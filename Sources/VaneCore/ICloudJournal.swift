@@ -26,9 +26,10 @@ public actor ICloudJournal {
         /// When that restore was made, by this Mac's clock: a change iCloud received after
         /// it (`merge`) was made since, and is not undone.
         var restoredAt: Date?
-        /// Set once an exchange with this account has been applied here. Until then this
-        /// device is new to it, and gives way to what iCloud holds.
-        var joined: Bool?
+        /// Categories an exchange with this account has been applied here for. Until then this
+        /// device is new to one, and gives way to what iCloud holds. Nil in the journal of a
+        /// version from before this.
+        var joinedCategories: Set<ICloudCategory>? = []
         /// Profiles this device had before it joined that another one had already deleted.
         /// Joining must not erase them, so they stay here and never sync.
         var kept: Set<UUID>?
@@ -51,7 +52,10 @@ public actor ICloudJournal {
     /// The journal on disk is from a version that kept the token in it.
     private var holdsToken = false
     private var state: State
-    public var joined: Bool { state.joined == true }
+    public var joined: Bool { state.joinedCategories?.isEmpty == false }
+    public func joining(_ enabled: Set<ICloudCategory>) -> Set<ICloudCategory> {
+        enabled.filter { !$0.isSecret }.subtracting(state.joinedCategories ?? [])
+    }
     public var kept: Set<UUID> { state.kept ?? [] }
     /// Another device writes under this one's identity: a disk copied to a second Mac, both in
     /// use. Once could be this device's own past, after its disk was restored from a backup.
@@ -71,6 +75,10 @@ public actor ICloudJournal {
     /// identities (`ICloudController.recordRestoredLibrary`), and goes once `noteRestore`
     /// has them.
     public static func restoreMarker(in directory: URL) -> URL { directory.appendingPathComponent("icloud-restored") }
+
+    /// Profiles whose saved Spaces could not be read here and were started over, an id a line,
+    /// until `noteLostSpaces` has them.
+    public static func lostSpacesMarker(in directory: URL) -> URL { directory.appendingPathComponent("icloud-lost-spaces") }
 
     public init(directory: URL, deviceID: String = UUID().uuidString) throws {
         file = Self.file(in: directory)
@@ -95,7 +103,8 @@ public actor ICloudJournal {
             holdsToken = saved.engineState != nil
             if !holdsToken, let data = try? Data(contentsOf: tokenFile), let token = try? JSONDecoder().decode(Token.self, from: data),
                token.account == saved.accountID, token.refetches == saved.refetches ?? 0 { saved.engineState = token.state }
-            if saved.joined == nil, saved.engineState != nil || !saved.epochs.isEmpty || saved.observedAbsences != nil { saved.joined = true }
+            // An epoch is written at the end of a category's exchange.
+            if saved.joinedCategories == nil { saved.joinedCategories = Set(saved.epochs.keys) }
             state = saved
         } else { state = State(deviceID: deviceID) }
     }
@@ -258,6 +267,17 @@ public actor ICloudJournal {
         try save(next)
     }
 
+    /// The saved Spaces of `profiles` could not be read, so this device started them over. What
+    /// it knew of them leaves the baseline: missing here is not deleted, and iCloud's copies
+    /// come back. Everything else keeps its baseline, so nothing older here is sent again.
+    public func noteLostSpaces(of profiles: Set<UUID>) throws {
+        var next = state
+        let inside: Set<ICloudCategory> = [.spaces, .pinnedTabs, .sidebarFolders]
+        next.baseline = next.baseline.filter { !(inside.contains($0.value.category) && $0.value.profileID.map(profiles.contains) == true) }
+        next.ancestorInventory = next.ancestorInventory?.filter { $0.kind == .profile || !profiles.contains($0.profileID) }
+        try save(next)
+    }
+
     /// The first exchange of each category after a backup restore, once its records are
     /// merged: the backup wins over whatever iCloud holds from before the restore, received
     /// just now or earlier. Each restored identity still present here (`local`, captured
@@ -408,9 +428,10 @@ public actor ICloudJournal {
     /// `modified`: when iCloud received each record, by key, where known. A restored
     /// identity changed there since the restore is no longer the backup's to put back.
     ///
-    /// `joining`: this device's first exchange (`joined`). Its own values are then a new
-    /// install's defaults, or were set without knowing the others', so iCloud's win.
-    @discardableResult public func merge(_ incoming: [ICloudRecord], modified: [String: Date] = [:], joining: Bool = false) throws -> [ICloudRecord] {
+    /// `joining`: the categories in their first exchange here (`joining(_:)`). This device's own
+    /// values are then a new install's defaults, or were set without knowing the others', so
+    /// iCloud's win.
+    @discardableResult public func merge(_ incoming: [ICloudRecord], modified: [String: Date] = [:], joining: Set<ICloudCategory> = []) throws -> [ICloudRecord] {
         var next = state
         if let restoredAt = next.restoredAt {
             let since = restoredAt.addingTimeInterval(-Self.restoreTolerance)
@@ -420,7 +441,7 @@ public actor ICloudJournal {
             Self.dropRestored([], in: &next)
         }
         var changed: [ICloudRecord] = []
-        if !joining, incoming.contains(where: { ($0.vector[state.deviceID] ?? 0) > state.counter }) { next.clashes = (next.clashes ?? 0) + 1 }
+        if incoming.contains(where: { !joining.contains($0.category) && ($0.vector[state.deviceID] ?? 0) > state.counter }) { next.clashes = (next.clashes ?? 0) + 1 }
         for remote in incoming {
             try remote.validate()
             // Merging raises the local counter to the remote's; keep room for local edits.
@@ -433,7 +454,8 @@ public actor ICloudJournal {
                 if let copy = try Self.conflictCopy(old, remote), next.records[copy.key] == nil {
                     next.records[copy.key] = copy; next.pending.insert(copy.key); changed.append(copy)
                 }
-                merged = ICloudRecord.merged(joining ? Self.yielding(old, to: remote, on: next.deviceID) : old, remote)
+                let mine = try joining.contains(remote.category) ? yielding(old, to: remote, in: &next) : old
+                merged = ICloudRecord.merged(mine, remote)
             } else { merged = remote.compacted() }
             if next.records[remote.key] != merged { changed.append(merged) }
             next.records[remote.key] = merged
@@ -441,7 +463,7 @@ public actor ICloudJournal {
             // content here is not a change to upload. An older Vane keeps the fields it
             // merges back in, and uploading the stripped copy would ping-pong with it.
             if merged != remote.compacted() { next.pending.insert(remote.key) }
-            else if joining { next.pending.remove(remote.key) }
+            else if joining.contains(remote.category) { next.pending.remove(remote.key) }
             next.counter = max(next.counter, merged.vector.values.max() ?? 0)
         }
         try retireDescendants(in: &next)
@@ -449,12 +471,21 @@ public actor ICloudJournal {
         return changed
     }
 
-    /// `record` without the values that only this device has written and `remote` has too.
-    private static func yielding(_ record: ICloudRecord, to remote: ICloudRecord, on device: String) -> ICloudRecord {
+    /// `record` without the values that only this device has written and `remote` has too. A
+    /// value nobody chose (`isUntouched`) is no reason to give one up: iCloud was turned on
+    /// first on a new Mac, and this is the one that has been in use. Here this device's wins.
+    private func yielding(_ record: ICloudRecord, to remote: ICloudRecord, in next: inout State) throws -> ICloudRecord {
         guard record.deletion == nil, remote.deletion == nil else { return record }
+        let device = next.deviceID
         func own(_ version: ICloudVersion?) -> Bool { version.map { $0.vector.keys.allSatisfy { $0 == device } } ?? false }
         var out = record
-        for key in remote.fields.keys where own(out.fields[key]?.version) { out.fields[key] = nil }
+        for key in remote.fields.keys where own(out.fields[key]?.version) {
+            guard remote.isUntouched(key), !record.isUntouched(key) else { out.fields[key] = nil; continue }
+            next.counter = max(next.counter, remote.vector.values.max() ?? 0)
+            try advance(&next)
+            var vector = remote.vector; vector[device] = next.counter
+            out.fields[key]?.version = ICloudVersion(vector: vector, writer: device, counter: next.counter)
+        }
         if remote.parentVersion != nil, own(out.parentVersion) { out.parentVersion = nil }
         return out
     }
@@ -462,7 +493,7 @@ public actor ICloudJournal {
     public func markApplied(_ items: [ICloudItem], enabled: Set<ICloudCategory>) throws {
         let items = synced(items)
         var next = state
-        next.joined = true
+        next.joinedCategories = (next.joinedCategories ?? []).union(enabled)
         let observedBeforeApply = state.baseline
         next.baseline = next.baseline.filter { !enabled.contains($0.value.category) }
         for item in items where enabled.contains(item.category) {
@@ -687,6 +718,7 @@ public actor ICloudJournal {
         // The data these epochs named is gone, by this Mac's hand or another's: turning the
         // category back on starts from iCloud's current epoch, not a false removal notice.
         next.epochs = next.epochs.filter { !categories.contains($0.key) }
+        next.joinedCategories?.subtract(categories)
         Self.dropRestored(categories, in: &next)
         try save(next)
     }

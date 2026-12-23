@@ -269,7 +269,8 @@ appear in History (<kbd>⌘Y</kbd>). Locking unloads pages, so save unfinished w
 
 iCloud sync is optional and available only in builds provisioned for it. Open
 **Settings → iCloud**, review the categories, then turn on the main switch. The first sync
-saves a local recovery point and merges, so nothing is replaced.
+saves a local recovery point and merges the two libraries. Nothing is deleted, but where both
+have a setting or a name for the same thing, iCloud's is used.
 
 - **Off until you choose them:** history, passwords, AI API keys and extension sync data.
 - **Always local:** private browsing, cookies and website sign-ins, website storage,
