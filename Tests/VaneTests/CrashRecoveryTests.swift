@@ -325,6 +325,9 @@ import XCTest
         // Closing a profile's last window beside another's closes it for the next launch too,
         // and keeps its rows for whenever it is opened again.
         for store in restored where store.profileID == second.id { store.window?.close() }
+        let recorded = expectation(description: "The close is recorded a turn later")
+        DispatchQueue.main.async { recorded.fulfill() }
+        wait(for: [recorded], timeout: 10)
         XCTAssertTrue(Session.restore())
         XCTAssertFalse(TabStore.all.contains { $0.profileID == second.id })
         XCTAssertTrue(Session.restore(profile: second))

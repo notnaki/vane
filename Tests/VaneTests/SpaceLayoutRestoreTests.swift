@@ -95,7 +95,8 @@ import XCTest
         tabs.forEach { $0.lastActive = old }
         XCTAssertTrue(store.saveCurrentSpace())
         XCTAssertEqual(age(), [true, true, false, false], "written down as in use: both panes, nothing else")
-        tabs.forEach { $0.lastActive = old }
+        XCTAssertTrue(tabs.allSatisfy { $0.lastActive == old }, "a save is not a visit: ⌃⇥ keeps its order")
+        tabs.forEach { $0.lastQuiet = .distantPast }
         store.current = tabs[2].id
         XCTAssertEqual(age(), [true, true, true, false], "both panes of the split just left")
 
@@ -111,6 +112,28 @@ import XCTest
         parked.file(("page", Parked(title: "Lower", lastUsed: old)))
         XCTAssertEqual(parked["page"]?.title, "Lower")
         XCTAssertGreaterThan(parked["page"]?.lastUsed ?? old, old)
+    }
+
+    /// Heard until ten at night in a Space left at nine in the morning: the hours it played are
+    /// not idle ones after a relaunch either.
+    func testATabStillPlayingInASpaceLeftBehindKeepsItsClockOnDisk() throws {
+        let store = store()
+        let left = try XCTUnwrap(store.currentSpaceID)
+        let tab = store.newBlankTab(focus: false)
+        tab.park(url: URL(string: "https://example.test/radio")!, Parked(title: "Radio"))
+        let old = Date.now.addingTimeInterval(-86_400)
+        tab.lastActive = old
+        store.switchTo(space: ProfileManager.shared.createSpace(name: "Other", in: store.profileID))
+        func saved() -> Date? {
+            Suspension.SpaceState.load(space: left, profileID: store.profileID, in: Store.directory)["https://example.test/radio"]?.lastUsed
+        }
+        store.stashes[left]?.saved = old.addingTimeInterval(60)
+        store.saveStashesInUse()
+        XCTAssertEqual(try XCTUnwrap(saved()).timeIntervalSince(old), 0, accuracy: 1, "nothing has been used since")
+        tab.lastQuiet = .now            // the music stopped just now
+        store.saveStashesInUse()
+        XCTAssertGreaterThan(try XCTUnwrap(saved()), old.addingTimeInterval(80_000))
+        XCTAssertTrue(store.stashes[left]?.tabs.contains { $0 === tab } == true)
     }
 
     /// The video being watched is asked to pop out, as it is when only the tab changes: every

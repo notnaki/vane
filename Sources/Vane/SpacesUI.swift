@@ -906,9 +906,11 @@ package struct SpacePreviewList: View, Equatable {
     package nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity }
 
     /// Whether a hosting tree drawing `shown` can be handed this capture instead. A lazy list
-    /// keeps the views of rows that have left it, so it can only take the same rows again.
+    /// keeps the views of rows that have left it, so it can only take the same rows again. The
+    /// favourites' grid is always lazy.
     func canReplace(_ shown: Self) -> Bool {
-        eagerlyMountsVisibleRows == shown.eagerlyMountsVisibleRows && (eagerlyMountsVisibleRows
+        (!includingFavorites || favoriteItems.map { $0.tab.map(ObjectIdentifier.init) } == shown.favoriteItems.map { $0.tab.map(ObjectIdentifier.init) })
+            && eagerlyMountsVisibleRows == shown.eagerlyMountsVisibleRows && (eagerlyMountsVisibleRows
             || rows.pinned.map(\.id) == shown.rows.pinned.map(\.id) && rows.today.map(\.id) == shown.rows.today.map(\.id))
     }
 

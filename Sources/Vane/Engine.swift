@@ -838,7 +838,14 @@ package struct TitleReveal: Equatable, Sendable {
     package var lastQuiet = Date.distantPast
     /// What is written down for the next launch: the clock `Archive.idle` reads, which a tab
     /// still playing has not started.
-    var lastUsed: Date { inMeetCall || TabAudio.isPlaying(self) ? .now : max(lastActive, lastQuiet) }
+    var lastUsed: Date {
+        max(lastActive, lastQuiet, inMeetCall || TabAudio.isPlaying(self) ? Self.usedNow : .distantPast)
+    }
+    /// Now, for a tab in use for as long as it stays there. By ten minutes, so that an autosave
+    /// with nothing else to say finds the file as it is.
+    static var usedNow: Date {
+        Date(timeIntervalSinceReferenceDate: (Date.now.timeIntervalSinceReferenceDate / 600).rounded(.down) * 600)
+    }
     /// Where a suspended tab is parked, and the state it comes back with.
     private(set) var parkedURL: URL?
     private var parkedState: Data?
@@ -3709,6 +3716,8 @@ package struct Stash {
     /// longer describes what is on disk is thrown away rather than drawn over the top of it.
     /// Nil for a stash that was never on disk, which matches nothing.
     package var fingerprint: SpaceFingerprint?
+    /// When its tabs' clocks were last written down. See `TabStore.saveStashesInUse`.
+    var saved = Date.now
 
     package init(tabs: [Tab], pins: Pins, todayShape: Pins, splits: [Split], current: Tab.ID? = nil,
                  fingerprint: SpaceFingerprint? = nil) {
@@ -5808,8 +5817,9 @@ package struct Stash {
         SharedTabs.flush()
         // What is on screen is in use now, not when it was selected, and this writes that
         // clock down. Every way out of a Space comes through here: a switch, a profile hop,
-        // a closed window, a quit.
-        if !isParked { onScreenTabs.forEach { $0.lastActive = .now } }
+        // a closed window, a quit. Not `lastActive`: an autosave is not a visit, and ⌃⇥ goes
+        // by those.
+        if !isParked { onScreenTabs.forEach { $0.lastQuiet = max($0.lastQuiet, Tab.usedNow) } }
         guard !isPrivate, !isLittle,
               let id = currentSpaceID, var space = spaces.first(where: { $0.id == id })
         else { return true }
@@ -5945,6 +5955,16 @@ package struct Stash {
     /// After tabs left a Space this window keeps behind the one it shows: its record on disk
     /// goes with them, or they would be back at the next launch.
     func writeStash(_ id: UUID) { _ = saveStashedSpace(id, background: true) }
+
+    /// A tab can go on playing in a Space behind this one, whose record still has the clock it
+    /// was left with. Written again with the session, or a relaunch would archive the tab for
+    /// the hours it was heard.
+    func saveStashesInUse() {
+        for (id, stash) in stashes where stash.tabs.contains(where: { $0.lastUsed > stash.saved }) {
+            stashes[id]?.saved = .now
+            writeStash(id)
+        }
+    }
 
     package func saveStashedSpaceAsync(_ id: UUID) async -> Bool {
         guard let stash = stashes[id] else { return true }
@@ -6171,6 +6191,12 @@ package struct Stash {
         // Favourites are the profile's, not the Space's, so their tabs stay exactly as they
         // are — Arc's grid does not so much as blink when you swipe between Spaces.
         let leaving = Stash.leaving(tabs.map { (id: $0, kind: $0.kind) })
+        // The `current` didSet stamps the tab you leave behind *within* a Space; leaving the
+        // Space itself goes around it. Without this the page you were reading, and every pane
+        // beside it, would be stashed carrying an idle clock that started when it was first
+        // selected, and the next sweep could unload it minutes after you swiped away.
+        let onScreen = Set([current].compactMap { $0 } + (activeSplit?.tabs ?? []))
+        for tab in leaving where onScreen.contains(tab.id) { tab.lastActive = .now }
         if let id = currentSpaceID, spaces.contains(where: { $0.id == id }) {
             // A split of the Space's own tabs travels whole — nothing is leaving it, the
             // whole thing is being put away. One with a favourite in it is not the Space's

@@ -1994,6 +1994,7 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
         preparedOrigin = outgoing.space
         preparedTarget = incoming.space
         finished = false
+        stale = [self.outgoing, self.incoming]
         observeMotion()
         return true
     }
@@ -2002,9 +2003,15 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
         (view as? SpacePreviewHost<NativeSpacePreview>).map { preview.canReplace($0.rootView.preview) } ?? false
     }
 
+    /// The sides `renew` took back that still draw the last capture. Only those are ever
+    /// refreshed: a landing prepares again, over rows that are already moving.
+    private var stale: [NSView] = []
+
     /// The rows `renew` left for this step, at the offset a new capture would open at.
     private func refresh(_ view: NSView, with preview: SpacePreviewList, scope: SidebarNativeReadinessScope) {
         defer { view.layoutSubtreeIfNeeded() }
+        guard let index = stale.firstIndex(where: { $0 === view }) else { return }
+        stale.remove(at: index)
         guard let source, let host = view as? SpacePreviewHost<NativeSpacePreview> else { return }
         let shown = host.rootView, root = Self.root(preview, scope: scope, in: source)
         guard shown.preview != preview || shown.theme != root.theme || shown.windowWidth != root.windowWidth else { return }
@@ -3040,6 +3047,7 @@ extension TabStore {
             // destinations intentionally reject writes and it is no longer a session owner.
             guard !SessionPersistence.shared.isRetired(file(store.profileID)) else { continue }
             if !store.saveCurrentSpace() { succeeded = false }
+            store.saveStashesInUse()
             // A store parked behind another profile in the same window has just had its Space
             // written, which is where its tabs actually live — but it is not a window of its
             // own, and writing it down as one would bring a second window up for that profile
