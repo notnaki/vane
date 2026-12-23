@@ -567,7 +567,9 @@ import VaneTools
         let wrapped = """
             if (!/^https?:$/.test(location.protocol)
                 && !(location.href === 'about:blank' && /^(null|https?:.*)$/.test(self.origin))) throw 'off_web';
-            const __out = v => { try { return JSON.stringify(v === undefined ? null : v); } catch (e) { return JSON.stringify(String(v)); } };
+            // Half an emoji, from cutting text at a length, is JSON that Foundation refuses to read.
+            const __text = (k, x) => typeof x === 'string' ? x.toWellFormed() : x;
+            const __out = v => { try { return JSON.stringify(v === undefined ? null : v, __text); } catch (e) { return JSON.stringify(String(v), __text); } };
             \(source)
             """
         let text: String = try await first(timeout: timeout, late: { .failure(busy) }) { finish in

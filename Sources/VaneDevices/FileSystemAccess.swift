@@ -133,6 +133,14 @@ import vane
         return call('request', { h: ref(s), mode });
       }, opfs);
 
+      // As in Chrome, writing asks for edit access by itself when the page has not. The host
+      // refuses the write if the answer is no, or if there was no click to ask on.
+      const writing = async s => {
+        const asked = gesture();
+        const state = await call('query', { h: ref(s), mode: 'readwrite' });
+        if (state === 'prompt' && asked) await call('request', { h: ref(s), mode: 'readwrite' });
+      };
+
       method(F, 'getFile', async function () {
         const s = slot(this, 'file'), parts = [];
         let info = null, at = 0;
@@ -147,20 +155,25 @@ import vane
         return new File(parts, s.name, { type: info.type, lastModified: info.modified });
       });
       method(F, 'createWritable', async function (options) {
-        const s = slot(this, 'file');
-        return writable(await call('open', { h: ref(s), keep: !!(options && options.keepExistingData) }));
+        const s = slot(this, 'file'), keep = !!(options && options.keepExistingData);
+        await writing(s);
+        return writable(await call('open', { h: ref(s), keep }));
       });
 
       const child = kind => async function (name, options) {
-        const s = slot(this, 'directory');
+        const s = slot(this, 'directory'), create = !!(options && options.create);
         name = String(name);
-        await call('child', { h: ref(s), name, kind, create: !!(options && options.create) });
+        if (create) await writing(s);
+        await call('child', { h: ref(s), name, kind, create });
         return make(s.root, [...s.path, name], kind, name);
       };
       method(D, 'getFileHandle', child('file'));
       method(D, 'getDirectoryHandle', child('directory'));
       method(D, 'removeEntry', async function (name, options) {
-        await call('remove', { h: ref(slot(this, 'directory')), name: String(name), recursive: !!(options && options.recursive) });
+        const s = slot(this, 'directory'), recursive = !!(options && options.recursive);
+        name = String(name);
+        await writing(s);
+        await call('remove', { h: ref(s), name, recursive });
       });
       method(D, 'resolve', async function (other) {
         const s = slots.get(this), o = slots.get(other);

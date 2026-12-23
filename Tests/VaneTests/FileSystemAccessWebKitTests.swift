@@ -128,6 +128,7 @@ import XCTest
         picks = [target, URL(fileURLWithPath: folder + "/readme.txt")]
         let read = try await js(tab, """
             const [handle, other] = await showOpenFilePicker({ multiple: true });
+            window.opened = other;
             const file = await handle.getFile();
             const bytes = new Uint8Array(await file.arrayBuffer());
             let intact = bytes.length === \(size);
@@ -138,6 +139,8 @@ import XCTest
             """)
         // The saved file is the same pick as before, so it keeps this page's edit grant.
         XCTAssertEqual(read, "true drawing.excalidraw true granted prompt NotAllowedError", "an opened file is read-only until asked")
+        let saving = try await js(tab, "return opened.createWritable().then(async w => { await w.abort(); return 'writable'; }, error => error.name);")
+        XCTAssertEqual(saving, "writable", "Saving asks for edit access by itself when there is a click to ask on")
     }
 
     func testStartInBeatsTheFolderRememberedWithoutAnID() async throws {

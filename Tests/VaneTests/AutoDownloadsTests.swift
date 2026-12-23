@@ -8,7 +8,7 @@ import XCTest
         let page = UUID()
         XCTAssertEqual(AutoDownloads.decide(&s, input: 1, document: page), .allow)
         XCTAssertEqual(AutoDownloads.decide(&s, input: 1, document: page), .ask)
-        XCTAssertEqual(AutoDownloads.decide(&s, input: 1, document: page), .refuse, "no second sheet while asking")
+        XCTAssertEqual(AutoDownloads.decide(&s, input: 1, document: page), .wait, "no second sheet while asking: it gets the same answer")
         XCTAssertEqual(AutoDownloads.decide(&s, input: 2, document: page), .allow, "a new click allows one")
         s?.asking = false; s?.verdict = false
         XCTAssertEqual(AutoDownloads.decide(&s, input: 2, document: page), .refuse)

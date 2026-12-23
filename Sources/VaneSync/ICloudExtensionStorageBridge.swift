@@ -151,7 +151,7 @@ import vane
             bytes += count;
         }
         if (bytes > state.byteLimit) throw new Error('Extension sync namespace quota exceeded');
-        return JSON.stringify(values);
+        return JSON.stringify(values, (k, x) => typeof x === 'string' ? x.toWellFormed() : x);
         """
     func read() async throws -> [String: Data] {
         do {
@@ -175,7 +175,8 @@ import vane
                     if (!state || browser.runtime.id !== runtimeID || state.overflow) throw new Error('Extension sync changed too quickly; retry');
                     const before = state.sequence;
                     const values = await browser.storage.sync.get([key]);
-                    return JSON.stringify({present:Object.hasOwn(values,key),value:values[key] ?? null,sequence:before});
+                    return JSON.stringify({present:Object.hasOwn(values,key),value:values[key] ?? null,sequence:before},
+                        (k, x) => typeof x === 'string' ? x.toWellFormed() : x);
                     """, arguments: ["key": mutation.key])
                 try check()
                 guard let fresh = try JSONSerialization.jsonObject(with: Data(freshString.utf8)) as? [String: Any],

@@ -374,12 +374,10 @@ import WebKit
         }
     }
 
-    static func endDocument(tabID: UUID, preservingLocation: Bool = false) {
+    static func endDocument(tabID: UUID, navigationStarted: Bool = false) {
         cancel(tabID: tabID)
-        if preservingLocation, let owner = captureOwners[tabID] {
-            owner.permissions = owner.permissions.mapValues { $0.intersection([.location]) }.filter { !$0.value.isEmpty }
-            if owner.permissions.isEmpty { captureOwners.removeValue(forKey: tabID) }
-        } else { captureOwners.removeValue(forKey: tabID) }
+        guard !navigationStarted else { return }
+        captureOwners.removeValue(forKey: tabID)
         if onceAnswers.removeValue(forKey: tabID) != nil { SiteChanges.shared.bump() }
     }
 

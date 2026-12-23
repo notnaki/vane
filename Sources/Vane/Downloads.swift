@@ -715,6 +715,12 @@ import Darwin
             ext = stem.suffix(3) + "." + ext
             stem.removeLast(4)
         }
+        // A name holds 255 UTF-16 units; a signed link's last part can be longer. Room for " 999" too.
+        let room = 251 - (ext.isEmpty ? 0 : ext.utf16.count + 1)
+        if room > 0, stem.utf16.count > room {
+            while stem.utf16.count > room { stem.removeLast() }
+            target = dir.appendingPathComponent(stem + (ext.isEmpty ? "" : ".\(ext)"))
+        }
         let occupied = Set(reserved.map(pathKey))
         var n = 2
         while fm.fileExists(atPath: target.path) || occupied.contains(pathKey(target)) {
@@ -1274,7 +1280,7 @@ extension Downloads {
 /// A click or key counts for the page on screen in the window that got it, not for every tab.
 @MainActor enum AutoDownloads {
     package struct State { var input: TimeInterval; var document: UUID; var count = 0; var verdict: Bool?; var asking = false }
-    enum Decision { case allow, ask, refuse }
+    enum Decision { case allow, ask, wait, refuse }
     /// Stamped on every button press and key-down (see `note`): one stamp per click, shared
     /// by that click's `mousedown`, `mouseup` and `click`, so neither a pop-up nor a download
     /// gets two goes out of one press.
@@ -1310,8 +1316,9 @@ extension Downloads {
         if state!.input != input { state!.input = input; state!.count = 0; if state!.verdict == false { state!.verdict = nil } }
         state!.count += 1
         if state!.count == 1 || state!.verdict == true { return .allow }
-        // While the question is up, more downloads are dropped rather than stacking sheets.
-        if state!.verdict == false || state!.asking { return .refuse }
+        if state!.verdict == false { return .refuse }
+        // While the question is up, more downloads wait for its answer rather than stacking sheets.
+        if state!.asking { return .wait }
         state!.asking = true
         return .ask
     }
@@ -1326,6 +1333,9 @@ extension Downloads {
         deinit { if let answer { MainActor.assumeIsolated { answer(false) } } }
     }
 
+    /// Downloads a page started while its question was up, by tab. They get the same answer.
+    private static var waiting: [Tab.ID: [Once]] = [:]
+
     static func gate(_ tab: Tab, web: WKWebView, done answer: @escaping @MainActor (Bool) -> Void) {
         let done = Once(answer)
         let document = tab.readingDocumentGeneration
@@ -1335,6 +1345,7 @@ extension Downloads {
         switch decide(&tab.autoDownloads, input: stamp, document: document) {
         case .allow: done(true)
         case .refuse: done(false)
+        case .wait: if waiting[tab.id, default: []].count < 200 { waiting[tab.id, default: []].append(done) } else { done(false) }
         case .ask:
             // A hidden tab (a playing media tab stays in the window) can't raise the sheet over
             // the one on screen: its extra download is refused rather than asked.
@@ -1350,7 +1361,11 @@ extension Downloads {
             allow.isEnabled = false
             Task { try? await Task.sleep(for: SitePermissionPrompt.armDelay); allow.isEnabled = true }
             // Clears the question even if AppKit drops the sheet without calling back.
-            let asked = Once { [weak tab] yes in tab?.autoDownloads?.asking = false; done(yes) }
+            let asked = Once { [weak tab, id = tab.id] yes in
+                tab?.autoDownloads?.asking = false
+                done(yes)
+                waiting.removeValue(forKey: id)?.forEach { $0(yes) }
+            }
             alert.beginSheetModal(for: window) { [weak tab] response in
                 MainActor.assumeIsolated {
                     guard let tab else { return asked(false) }

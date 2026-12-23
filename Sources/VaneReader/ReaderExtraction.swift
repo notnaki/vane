@@ -333,7 +333,8 @@ extension Reader {
     (function (PROBE) {
       var nodeCount = 0, textBytes = 0, encoder = new TextEncoder();
       function limitedJSON(value) {
-        var json = JSON.stringify(value);
+        // Half an emoji in the text would make JSON that Swift refuses to read.
+        var json = JSON.stringify(value, function (k, x) { return typeof x === 'string' ? x.toWellFormed() : x; });
         if (json.length > \#(payloadLimit) || encoder.encode(json).length > \#(payloadLimit)) throw new Error('Reader article is too large');
         return json;
       }

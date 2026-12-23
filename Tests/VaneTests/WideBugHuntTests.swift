@@ -254,4 +254,64 @@ import VaneCore
         XCTAssertFalse(TabStore.all.contains { $0 === store })
         XCTAssertTrue(tab.tornDown)
     }
+
+    private final class Messages: NSObject, WKScriptMessageHandler {
+        var bodies: [Any] = []
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            bodies.append(message.body)
+        }
+    }
+
+    /// A page with one of Vane's own scripts in it, and what the script says.
+    private func page(_ html: String, script: String, name: String) async throws -> (WKWebView, Messages) {
+        let messages = Messages(), configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(messages, contentWorld: .vane, name: name)
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .vane))
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
+        web.loadHTMLString(html, baseURL: URL(string: "https://example.com/"))
+        try await compatibilityWait { !web.isLoading }
+        return (web, messages)
+    }
+
+    /// TinyMCE and CKEditor 4 write their editing frame with `document.open()`: ⌘← in one went Back.
+    func testAnEditorFrameWrittenByItsPageStillCountsAsTyping() async throws {
+        let (web, messages) = try await page("<iframe id='f'></iframe>", script: PageFocus.script, name: PageFocus.messageName)
+        _ = try await web.evaluateJavaScript("""
+            const d = document.getElementById('f').contentDocument;
+            d.open(); d.write('<body contenteditable>Draft</body>'); d.close();
+            d.body.focus(); 0
+            """)
+        try await compatibilityWait { messages.bodies.contains { ($0 as? [String: Any])?["editable"] as? Bool == true } }
+    }
+
+    /// Links in web components and drawings had no address at the bottom of the page.
+    func testHoveringALinkInAComponentOrADrawingShowsItsAddress() async throws {
+        let (web, messages) = try await page("""
+            <x-card id="card"></x-card><svg><a id="drawn" href="/drawn"><circle r="5"/></a></svg>
+            <script>card.attachShadow({mode: 'open'}).innerHTML = '<a href="/inside"><b>In</b></a><i>text</i>';</script>
+            """, script: StatusBar.script, name: StatusBar.messageName)
+        func move(_ type: String, _ element: String, to other: String = "null") async throws -> String? {
+            let count = messages.bodies.count
+            _ = try await web.evaluateJavaScript("""
+                \(element).dispatchEvent(new MouseEvent('\(type)', {bubbles: true, composed: true, relatedTarget: \(other)})); 0
+                """)
+            try await compatibilityWait { messages.bodies.count > count }
+            return (messages.bodies.last as? [String: Any])?["url"] as? String
+        }
+        let inside = try await move("mouseover", "card.shadowRoot.querySelector('b')")
+        XCTAssertEqual(inside, "https://example.com/inside")
+        let left = try await move("mouseout", "card.shadowRoot.querySelector('b')", to: "card.shadowRoot.querySelector('i')")
+        XCTAssertNil(left, "leaving the link inside the component")
+        let drawn = try await move("mouseover", "document.querySelector('circle')")
+        XCTAssertEqual(drawn, "https://example.com/drawn")
+    }
+
+    /// Cutting text at a length can halve an emoji, and one failed the whole snapshot.
+    func testHalfAnEmojiInAPageCanStillBeRead() async throws {
+        let (web, _) = try await page("<p>Hi</p>", script: "", name: "unused")
+        let text = try await PageDriver.js(web, "return 'Hi 😀'.slice(0, 4)") as? String
+        XCTAssertEqual(text, "Hi \u{FFFD}")
+    }
 }

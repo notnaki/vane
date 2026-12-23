@@ -895,7 +895,9 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     /// goes, and `pageshow` restores it when WebKit brings back a cached document.
     package static let script = """
     (function () {
-      if (window.__vaneEdit) return; window.__vaneEdit = true;
+      // Run again in the same document after document.open(), which rich-text editors build
+      // their frames with and which removes every listener. Adding one twice does nothing.
+      if (window.__vaneEdit) return window.__vaneEdit();
       var frame = "f" + Math.random().toString(36).slice(2) + Date.now().toString(36);
       var last = null;
       var plain = " button submit reset checkbox radio file image range color hidden ";
@@ -922,11 +924,16 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         }
         post(editable(el));
       }
-      document.addEventListener("focusin", send, true);
-      document.addEventListener("focusout", function () { setTimeout(send, 0); }, true);
-      window.addEventListener("pagehide", function () { post(false); });
-      window.addEventListener("pageshow", send);
-      send();
+      function later() { setTimeout(send, 0); }
+      function leave() { post(false); }
+      window.__vaneEdit = function () {
+        document.addEventListener("focusin", send, true);
+        document.addEventListener("focusout", later, true);
+        window.addEventListener("pagehide", leave);
+        window.addEventListener("pageshow", send);
+        send();
+      };
+      window.__vaneEdit();
     })();
     """
 

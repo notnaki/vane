@@ -172,22 +172,26 @@ import vane
         let space = challenge.protectionSpace
         if let answer = await ExtensionHooks.proxySignIn(challenge, tab.profileID,
                                                        tab.certificateNavigationURL ?? web.url) { return answer }
+        // Going on without a login gets the page the site's own 401, as in Chrome and Safari.
+        // Cancelling the challenge would cancel the load and leave a blank tab.
+        let without: (URLSession.AuthChallengeDisposition, URLCredential?) =
+            (space.isProxy() ? .cancelAuthenticationChallenge : .useCredential, nil)
         guard CertificateTrust.shouldOfferLogin(space, navigationURL: tab.certificateNavigationURL ?? web.url) else {
-            return (.cancelAuthenticationChallenge, nil)
+            return without
         }
         let defaultPort = space.protocol?.lowercased() == "http" ? 80 : 443
         let site = space.port > 0 && space.port != defaultPort
             ? "\(space.host):\(space.port)" : space.host
         let memory = CertificateTrust.memory(for: tab)
         let key = "\(space.protocol ?? "")://\(site)\(space.isProxy() ? " proxy" : "")"
-        guard !CertificateTrust.refused("login " + key, memory: memory) else { return (.cancelAuthenticationChallenge, nil) }
+        guard !CertificateTrust.refused("login " + key, memory: memory) else { return without }
         let (response, user, password) = await CertificatePrompts.signIn(
             site: site, realm: space.realm, insecure: space.protocol == "http", retry: challenge.previousFailureCount > 0,
             present: { await present($0, tab: tab, web: web, memory: memory) })
         if response == .alertSecondButtonReturn { CertificateTrust.refuse("login " + key, memory: memory) }
-        guard response == .alertFirstButtonReturn, !user.isEmpty else {
-            return (.cancelAuthenticationChallenge, nil)
-        }
+        // Aborted: nobody could be asked, or the page has gone.
+        guard response != .abort else { return (.cancelAuthenticationChallenge, nil) }
+        guard response == .alertFirstButtonReturn, !user.isEmpty else { return without }
         return (.useCredential, CertificateTrust.loginCredential(user: user,
                                                 password: password))
     }

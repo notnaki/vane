@@ -79,12 +79,15 @@ import WebKit
 extension Tab {
     /// Stop both devices through supported WebKit APIs even if another owner retains
     /// the view during teardown. Location/display tracks end with WebKit's document.
+    /// A navigation that has only started may turn into a download, a 204 or a Stop, with
+    /// the page and its call still there: only its open question goes.
     func endPermissionDocument(navigationStarted: Bool = false) {
         ExternalApps.dismiss(for: self)
         DevicesHooks.endDocument(id, navigationStarted)
         if !navigationStarted { TabShareHooks.documentEnded(self) }
         permissionGeneration &+= 1
-        SitePermissions.endDocument(tabID: id, preservingLocation: navigationStarted)
+        SitePermissions.endDocument(tabID: id, navigationStarted: navigationStarted)
+        guard !navigationStarted else { return }
         existingWeb?.setCameraCaptureState(.none, completionHandler: nil)
         existingWeb?.stopMicrophone()
     }

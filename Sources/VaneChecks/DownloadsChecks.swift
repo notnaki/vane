@@ -42,6 +42,12 @@ import Darwin
                uniqueDestination(in: dl, suggested: "a/b.txt").deletingLastPathComponent().path == dl.path)
         assert("an empty suggested name falls back to 'download'",
                uniqueDestination(in: dl, suggested: "").lastPathComponent == "download")
+        for letter in ["a", "ş", "😀"] {
+            let long = uniqueDestination(in: dl, suggested: String(repeating: letter, count: 300) + ".tar.gz")
+            assert("a name too long for the disk is cut before its extension (\(letter))",
+                   long.lastPathComponent.hasSuffix(letter.decomposedStringWithCanonicalMapping + ".tar.gz")
+                       && fm.createFile(atPath: long.path, contents: Data()))
+        }
 
         // --- Save panel Replace: written aside, swapped in only once complete ---
         let old = dl.appendingPathComponent("report.pdf")
