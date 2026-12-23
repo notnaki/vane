@@ -5581,6 +5581,7 @@ private struct FolderMenu: View {
             Button("Stop Keeping Filled") {
                 LiveFoldersHooks.stopKeepingFilled(store.profileID, folder.id, true)
             }
+            .disabled(store.isFolderLocked(folder.id))
         }
         Divider()
         // ponytail: not in Today, where a folder with nothing in it is removed the moment it
