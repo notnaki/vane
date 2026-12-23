@@ -4520,8 +4520,10 @@ package struct Stash {
             let tab = newBlankTab()
             return tab.routeVanePage(page) ? tab : nil
         }
+        // `newTab` opens nothing while quitting: the last row then is someone else's tab.
+        let before = tabs.last
         newTab(url)
-        return tabs.last
+        return tabs.last === before ? nil : tabs.last
     }
 
     package func newTab(_ url: URL?) {
