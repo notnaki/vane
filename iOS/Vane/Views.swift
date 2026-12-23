@@ -902,6 +902,8 @@ struct TabCard: View {
         })
         .accessibilityElement(children: .combine)
         .accessibilityLabel(tab.title)
+        // The label above replaces the combined children, so the pin/star mark is said here.
+        .accessibilityValue(pin != nil ? "Pinned" : favourite != nil ? "Favourite" : "")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { browser.select(tab) }
         .accessibilityAction(named: "Close Tab") { close() }
