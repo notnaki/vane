@@ -260,9 +260,9 @@ private final class PasswordReadGate: @unchecked Sendable {
         await fulfillment(of: [gate.entered], timeout: 2)
         try await show("https://worker.invalid/account", in: tab)
         // Even returning to the original origin before the service responds must not
-        // restore authorization revoked by the user going elsewhere in between.
-        tab.allowCertificateNavigation(to: URL(string: "https://other.invalid/"), byUser: true)
-        tab.allowCertificateNavigation(to: URL(string: "https://worker.invalid/account"), byUser: true)
+        // restore authorization revoked by the user following a link in between.
+        tab.allowCertificateNavigation(to: URL(string: "https://other.invalid/"), byUser: true, link: true)
+        tab.allowCertificateNavigation(to: URL(string: "https://worker.invalid/account"), byUser: true, link: true)
         gate.release.signal()
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertNil(tab.pendingSave)
