@@ -13,12 +13,19 @@ import VaneLinks
 }
 
 /// A toggle whose title says what choosing it will do now; nil is its ordinary title.
-@MainActor private func retitled(_ entry: NSMenuItem, _ title: @escaping @MainActor () -> String?) -> NSMenuItem {
+@MainActor private func retitled(_ entry: NSMenuItem,
+                                  enabled: @escaping @MainActor () -> Bool = { true },
+                                  _ title: @escaping @MainActor () -> String?) -> NSMenuItem {
     let ordinary = entry.title
     return validated(entry) { [weak entry] in
         entry?.title = title() ?? ordinary
-        return true
+        return enabled()
     }
+}
+
+/// Greyed in a window showing no page (no tabs, or every tab closed), where it does nothing.
+@MainActor private func onPage(_ entry: NSMenuItem) -> NSMenuItem {
+    validated(entry) { Windows.current?.active?.currentURL != nil }
 }
 
 @MainActor private func item(_ title: String, _ key: String,
@@ -730,9 +737,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         validated(item(.captureFullPage) { EaselHooks.capture(Windows.current?.active, true) }) {
             PageCapture.available(Windows.current?.active)
         },
-        item(.savePageAs) { savePageAs() },
+        onPage(item(.savePageAs) { savePageAs() }),
         item(.printPage) { printPage() },
-        item(.sharePage) { sharePage() },
+        onPage(item(.sharePage) { sharePage() }),
         validated(item(.addToDock) { AddToDock.addToDock(Windows.current?.active) }) {
             AddToDock.canAdd(Windows.current?.active)
         },
@@ -802,17 +809,17 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             guard let store = Windows.current, store.window === NSApp.keyWindow else { return }
             store.focusNextArea()
         },
-        item(.copyPageURL) { copyPageURL() },
+        onPage(item(.copyPageURL) { copyPageURL() }),
         .separator(),
-        item(.actualSize) { navigationTab().map(Zoom.reset) },
-        item(.zoomIn) { navigationTab().map(Zoom.zoomIn) },
-        item(.zoomOut) { navigationTab().map(Zoom.zoomOut) },
+        validated(item(.actualSize) { navigationTab().map(Zoom.reset) }) { navigationTab() != nil },
+        validated(item(.zoomIn) { navigationTab().map(Zoom.zoomIn) }) { navigationTab() != nil },
+        validated(item(.zoomOut) { navigationTab().map(Zoom.zoomOut) }) { navigationTab() != nil },
         .separator(),
         retitled(item(.fullScreen) { NSApp.keyWindow?.toggleFullScreen(nil) }) {
             NSApp.keyWindow?.styleMask.contains(.fullScreen) == true ? "Exit Full Screen" : nil
         },
         .separator(),
-        retitled(item(.showReader) { Windows.current?.active.map(Reader.toggle) }) {
+        retitled(item(.showReader) { Windows.current?.active.map(Reader.toggle) }, enabled: { Windows.current?.active != nil }) {
             Windows.current?.active.map(Reader.isOn) == true ? "Hide Reader" : nil
         },
         translatePageItem(),
@@ -820,8 +827,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             if let store = Windows.current, let tab = store.active { Task { await ReaderHooks.saveForOffline(tab, store) } }
         }) { Reader.canSaveForOffline(tab: Windows.current?.active, in: Windows.current) },
         validated(item(.readingQueue) { Library.open(.readingQueue, in: Windows.current) }) { Windows.current.map { !$0.isPrivate } ?? false },
-        item(.pictureInPicture) { PictureInPicture.toggle(Windows.current?.active) },
-        retitled(item(.muteTab) { Windows.current?.active.map(TabAudio.toggleMute) }) {
+        validated(item(.pictureInPicture) { PictureInPicture.toggle(Windows.current?.active) }) { Windows.current?.active != nil },
+        retitled(item(.muteTab) { Windows.current?.active.map(TabAudio.toggleMute) }, enabled: { Windows.current?.active != nil }) {
             Windows.current?.active.map(TabAudio.isMuted) == true ? "Unmute Tab" : nil
         },
         item(.pauseAllMedia) { PauseAllMedia.run() },
@@ -899,7 +906,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
                 let profileID = Windows.current?.profileID ?? ProfileManager.activeProfileID
                 Windows.current?.active?.toggleBookmark(); rebuild()
                 BookmarkManager.refresh(profileID: profileID)
-            }) { Windows.current?.active?.bookmarked == true ? "Remove Bookmark" : nil },
+            }, enabled: { Windows.current?.active?.currentURL != nil }) { Windows.current?.active?.bookmarked == true ? "Remove Bookmark" : nil },
             item("Manage Bookmarks…", "") { BookmarkManager.show(profileID: BookmarkManager.currentActionProfile) },
             item("Import Bookmarks…", "") { ImportHooks.chooseBookmarks(BookmarkManager.currentActionProfile) },
             item("Export Bookmarks…", "") { ToolsHooks.export(.bookmarks, BookmarkManager.currentActionProfile) },
