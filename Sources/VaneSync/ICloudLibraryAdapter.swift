@@ -396,12 +396,16 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
 
     package func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
         spacesCache.removeAll()
-        // What the Spaces menu shows.
-        func menuSpaces() -> [String] {
-            profiles.sandboxed ? [] : profiles.profiles.flatMap { profiles.spaces(for: $0.id) }.map { "\($0.id) \($0.name)" }
-                + profiles.spaceOrder.map(\.uuidString)
+        // What the Spaces menu shows: Spaces, their order, and profiles. Even an apply that fails
+        // halfway has saved some of them.
+        func menuRows() -> [String] {
+            guard !profiles.sandboxed else { return [] }
+            return profiles.profiles.flatMap { profile in
+                ["\(profile.id) \(profile.name)"] + profiles.spaces(for: profile.id).map { "\($0.id) \($0.name)" }
+            } + profiles.spaceOrder.map(\.uuidString) + [profiles.active.id.uuidString]
         }
-        let listed = menuSpaces()
+        let listed = menuRows()
+        defer { if menuRows() != listed { rebuild() } }
         try ICloudApplyContext.check()
         try await captureBarrier()
         try ICloudApplyContext.check()
@@ -557,7 +561,6 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         remoteCommitted = true
         guard !profiles.sandboxed else { return }
         reconcileLiveLibrary(enabled)
-        if menuSpaces() != listed { rebuild() }
         for (pid, old) in before where profiles.profiles.contains(where: { $0.id == pid }) {
             for space in try committedSpaces(for: pid)
             where old.contains(where: { $0.id == space.id && $0.pinnedTabURLs != space.pinnedTabURLs }) {
