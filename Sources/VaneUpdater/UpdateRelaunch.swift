@@ -11,7 +11,10 @@ enum UpdateRelaunch {
         let environment = isolatedDirectory.map { "--env " + quoted("VANE_DATA_DIR=" + $0) + " " } ?? ""
         // The fallback relaunches a rolled-back bundle. Rollback only restores a team-signed
         // Vane (UpdateInstallation.recoverablePrevious), so demand that same team here.
-        let check = quoted(verifier.path) + " --verify --deep --strict --all-architectures -R "
+        // `--strict=symlinks`, not plain `--strict`: its sideband check rejects the Finder
+        // icon Vane stamps on its own bundle at every launch (AppIcon.restoreAtLaunch), so a
+        // restored bundle that had ever run never reopened.
+        let check = quoted(verifier.path) + " --verify --deep --strict=symlinks --all-architectures -R "
             + quoted("=" + UpdateInstaller.requirement(identifier: "io.github.notnaki.vane"))
             + " " + quoted(target.path)
         let wait = "while kill -0 \(parentPID) 2>/dev/null; do sleep 0.1; done; "
