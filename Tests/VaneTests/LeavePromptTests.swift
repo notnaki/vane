@@ -24,8 +24,12 @@ import XCTest
         // Objects to being left while `dirty`, and says how often it was asked.
         server.pages["/edit"] = """
             <title>Draft</title><a id=here href="/next">same site</a>
-            <script>window.dirty = false; window.kept = 1;
-            addEventListener('beforeunload', e => { if (window.dirty) e.preventDefault(); });</script>
+            <script>window.dirty = false; window.kept = 1; window.asks = 0; window.busy = 0;
+            addEventListener('beforeunload', e => {
+              window.asks++;
+              for (const end = Date.now() + window.busy; Date.now() < end;);
+              if (window.dirty) e.preventDefault();
+            });</script>
             """
         server.pages["/next"] = "<title>Next</title>"
         server.pages["/first"] = "<title>First</title>"
@@ -33,10 +37,12 @@ import XCTest
         store = TabStore(profileID: profile.id, session: [])
         sheet = ToolsHooks.askToLeave
         ToolsHooks.askToLeave = { [unowned self] _, names, _, done in asked.append(names); done(leave) }
+        Tab.leaveLimit = .seconds(15)
     }
 
     override func tearDown() async throws {
         ToolsHooks.askToLeave = sheet
+        Tab.leaveLimit = .seconds(1)
         SharedTabs.release(store.everyTab)
         TabStore.all.removeAll { $0 === store }
         store = nil
@@ -167,6 +173,54 @@ import XCTest
         try await compatibilityWait { !self.store.tabs.contains { $0 === clean } }
         XCTAssertEqual(store.tabs.map(\.id), [draft.id, other.id])
         XCTAssertEqual(asked.count, 0)
+        let asks = try await draft.web.evaluateJavaScript("window.asks") as? Int
+        XCTAssertEqual(asks, 1, "not again for each page that goes")
+    }
+
+    func testAPageSlowToAnswerIsStillHeardAndNeverClosesItself() async throws {
+        let slow = try await open("/edit", dirty: true)
+        _ = try await slow.web.evaluateJavaScript("window.busy = 200")   // WebKit gives it 50 ms
+        store.archive(slow.id)
+        try await compatibilityWait { self.asked.count == 1 }
+        // One that runs out of time is let go, and what WebKit says after that is only late.
+        Tab.leaveLimit = .milliseconds(100)
+        _ = try await slow.web.evaluateJavaScript("window.busy = 400")
+        var answers: [Bool] = []
+        XCTAssertFalse(slow.canLeave { answers.append($0) })
+        try await compatibilityWait { !answers.isEmpty }
+        XCTAssertEqual(answers, [false])
+        _ = try await slow.web.evaluateJavaScript("1")   // it is through with its handlers
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(store.tabs.map(\.id), [slow.id], "nobody closed it")
+        XCTAssertEqual(asked.count, 1)
+    }
+
+    func testTheAnswerIsForTheNewestNavigation() async throws {
+        let draft = try await open("/edit", dirty: true)
+        var answer: (@MainActor (Bool) -> Void)?
+        var asks = 0
+        ToolsHooks.askToLeave = { _, _, _, done in asks += 1; answer = done }
+        draft.go(try server.url("/first"))
+        try await compatibilityWait { answer != nil }
+        draft.go(try server.url("/next", host: "localhost"))
+        try await Task.sleep(for: .milliseconds(150))
+        answer?(true)
+        try await settle(draft, at: try server.url("/next", host: "localhost"))
+        XCTAssertEqual(asks, 1)
+        XCTAssertFalse(draft.leaveAgreed)
+    }
+
+    func testABoardTakesThePlaceOfAPageThatAgrees() async throws {
+        let page = try await open("/edit", dirty: true)
+        let board = EaselAddress.url(UUID())
+        page.go(board)
+        try await compatibilityWait { self.asked.count == 1 }
+        try await stillEditing(page)
+        _ = try await page.web.evaluateJavaScript("window.dirty = false")
+        page.go(board)
+        try await compatibilityWait { page.easelSession != nil }
+        XCTAssertEqual(asked.count, 1)
+        XCTAssertFalse(page.leaveAgreed)
     }
 
     func testQuittingAsksFirstAndStayingCancelsIt() async throws {

@@ -1377,6 +1377,12 @@ package struct TitleReveal: Equatable, Sendable {
     var objectedAt: ContinuousClock.Instant?
     /// The page is being asked whether it can go; see `canLeave`.
     var leaveCheck: LeaveCheck?
+    /// Whether the last check ended with the page's own answer.
+    var leaveHeard = true
+    /// When WebKit was asked to close the page and has not said yet; see `tryClose`.
+    var closeAskedAt: ContinuousClock.Instant?
+    /// The navigation waiting on the page, or on the user; see `canNavigateAway`.
+    var leaving: LeaveRequest?
     /// The load Stop ended, until its failure arrives or something else is asked for.
     private weak var stoppedLoad: WKNavigation?
     /// What armed `provisional`: the url Vane asked for, or the main-frame action allowed.
@@ -1638,7 +1644,8 @@ package struct TitleReveal: Equatable, Sendable {
     private func release() {
         MeetCall.reset(self)
         leaveAgreed = false
-        leaveChecked(objects: false)   // its page is going: whoever waits on it is not kept waiting
+        leaving = nil; closeAskedAt = nil
+        leaveChecked(objects: false, heard: false)   // its page is going: whoever waits on it is not kept waiting
         Previews.shared.cancel(from: self)
         navigationState.invalidate()
         loading = false
@@ -3720,7 +3727,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// sitting in the sidebar for the user to tidy up.
     package func webViewDidClose(_ w: WKWebView) {
         guard w === existingWeb, !tornDown, !suspended else { return }
-        if leaveCheck != nil { leaveAllowed(); return }   // the answer to `_tryClose`
+        if let closeAskedAt { leaveAllowed(askedAt: closeAskedAt); return }   // the answer to `_tryClose`
         // A sign-in pop-up closes itself once it is done, often before the Keychain has said
         // whether the password is new. Its save offer goes to the page that opened it.
         guard passwordSubmission != nil || pendingSave != nil, let opener = extensionParent else { onClose?(); return }
@@ -6246,7 +6253,7 @@ package struct Stash {
         // can go: the hop parks this store and brings that profile's forward in the same
         // window, and that store does the switch with its own stash. See `Windows.hop`.
         guard space.profileID == profileID else {
-            Windows.hop(self, to: space)
+            Peek.leaves(self) { [weak self] in if let self { Windows.hop(self, to: space) } }
             return
         }
         saveCurrentSpace()

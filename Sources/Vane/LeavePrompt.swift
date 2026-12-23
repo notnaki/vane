@@ -25,6 +25,10 @@ import WebKit
     }
 
     private static func ask(_ pages: [Tab], _ answer: @escaping @MainActor (Bool) -> Void) {
+        // Bringing up a page of another profile closes a Peek, so one that objects is the page shown.
+        let peeked = Peek.live?.store.tabs ?? []
+        let pages = pages.filter { page in peeked.contains { $0 === page } }
+            + pages.filter { page in !peeked.contains { $0 === page } }
         // A private page is named only over its own window, and a locked one nowhere.
         let names = pages.map { page -> String? in
             guard page.isPrivate == pages[0].isPrivate, store(of: page)?.isTabLocked(page.id) != true else { return nil }
@@ -122,11 +126,19 @@ extension TabStore {
 /// One page being asked whether it can be left.
 struct LeaveCheck {
     let id = UUID()
-    var askedAt = ContinuousClock.now
     var answers: [@MainActor (_ objects: Bool) -> Void]
 }
 
+/// A navigation waiting to hear whether it may take the page's place.
+@MainActor final class LeaveRequest {
+    var answer: @MainActor (_ leave: Bool) -> Void
+    init(_ answer: @escaping @MainActor (_ leave: Bool) -> Void) { self.answer = answer }
+}
+
 extension Tab {
+    /// How long a page has to answer. Tests raise it: a loaded machine is not a hung page.
+    static var leaveLimit = Duration.seconds(1)
+
     /// Asks the page's leave handlers, showing nothing. True when it has none, or no page.
     /// Otherwise `answer` hears on a later turn whether it objected; a page nobody has clicked
     /// or typed in cannot (WebKit's rule, and every browser's).
@@ -135,41 +147,46 @@ extension Tab {
         if leaveCheck != nil { leaveCheck?.answers.append(answer); return false }
         let check = LeaveCheck(answers: [answer]), id = check.id
         leaveCheck = check
-        if Self.tryClose(w) { leaveCheck = nil; return true }
+        if tryClose(w) { leaveCheck = nil; return true }
         // For a page whose process dies meanwhile, or that never answers.
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            if self?.leaveCheck?.id == id { self?.leaveChecked(objects: false) }
+            try? await Task.sleep(for: Self.leaveLimit)
+            if self?.leaveCheck?.id == id { self?.leaveChecked(objects: false, heard: false) }
         }
         return false
     }
 
     /// What Safari closes a tab with: the handlers run, then WebKit asks through
-    /// `runBeforeUnloadConfirmPanel` or calls `webViewDidClose`, and touches nothing else.
-    /// True when there is nothing to ask.
-    private static func tryClose(_ w: WKWebView) -> Bool {
+    /// `runBeforeUnloadConfirmPanel` or calls `webViewDidClose`. The page stays, though WebKit
+    /// forgets what ⌘Z would undo in it. True when there is nothing to ask.
+    private func tryClose(_ w: WKWebView) -> Bool {
         let ask = NSSelectorFromString("_tryClose")
         guard w.responds(to: ask) else { return true }
         typealias TryClose = @convention(c) (WKWebView, Selector) -> Bool
-        return unsafeBitCast(w.method(for: ask), to: TryClose.self)(w, ask)
+        closeAskedAt = .now
+        guard unsafeBitCast(w.method(for: ask), to: TryClose.self)(w, ask) else { return false }
+        closeAskedAt = nil
+        return true
     }
 
     /// WebKit says the page can go. It says the same of one too busy to answer within 50 ms,
-    /// so that one is asked again, until its second is up.
-    func leaveAllowed() {
-        guard let check = leaveCheck, .now - check.askedAt > .milliseconds(45) else { return leaveChecked(objects: false) }
+    /// so that one is asked again, until its time is up. Once it is, or the page has objected,
+    /// what WebKit says is only late: the page is not closing itself.
+    func leaveAllowed(askedAt: ContinuousClock.Instant) {
+        closeAskedAt = nil
+        guard let check = leaveCheck, .now - askedAt > .milliseconds(45) else { return leaveChecked(objects: false) }
         Task { @MainActor [weak self] in
             guard let self, leaveCheck?.id == check.id, let w = existingWeb else { return }
-            leaveCheck?.askedAt = .now
-            if Self.tryClose(w) { leaveChecked(objects: false) }
+            if tryClose(w) { leaveChecked(objects: false) }
         }
     }
 
     /// On a later turn: WebKit is inside this page's own delegate call, and the answer may
-    /// close the tab.
-    func leaveChecked(objects: Bool) {
+    /// close the tab. `heard`: the page answered, rather than running out of time.
+    func leaveChecked(objects: Bool, heard: Bool = true) {
         guard let check = leaveCheck else { return }
         leaveCheck = nil
+        leaveHeard = heard
         if objects { objectedAt = .now }
         Task { @MainActor in for answer in check.answers { answer(objects) } }
     }
@@ -178,14 +195,30 @@ extension Tab {
     /// A page out of sight that moves on by itself is not asked about, only one the user sees.
     func canNavigateAway(_ answer: @escaping @MainActor (_ leave: Bool) -> Void) -> Bool {
         guard !leaveAgreed, !displayingNavigationError, existingWeb?.isOutOfSight == false else { return true }
-        return canLeave { [weak self] objects in
-            guard objects, let self else { answer(true); return }
-            askToNavigateAway { [weak self] leave in
-                if leave { self?.leaveAgreed = true }   // the same page is not asked twice
-                else { self?.objectedAt = .now }
-                answer(leave)
-            }
+        // One question at a time, and its answer is for the newest navigation: that one has
+        // already taken the place of the one before it.
+        if let leaving {
+            let older = leaving.answer
+            leaving.answer = answer
+            older(false)
+            return false
         }
+        let request = LeaveRequest(answer)
+        // `heard`: the page or the user said so, and the same page is not asked twice.
+        let settle: @MainActor (_ leave: Bool, _ heard: Bool) -> Void = { [weak self] leave, heard in
+            if let self, self.leaving === request {   // else its page is gone
+                self.leaving = nil
+                if leave { leaveAgreed = heard } else { objectedAt = .now }
+            }
+            request.answer(leave)
+        }
+        leaving = request
+        guard canLeave({ [weak self] objects in
+            guard objects, let self else { return settle(true, self?.leaveHeard == true) }
+            askToNavigateAway { settle($0, true) }
+        }) else { return false }
+        leaving = nil
+        return true
     }
 
     private func askToNavigateAway(_ answer: @escaping @MainActor (Bool) -> Void) {
@@ -197,7 +230,17 @@ extension Tab {
     func beforeUnload(_ w: WKWebView, message: String, frame: WKFrameInfo,
                       completionHandler: @escaping @MainActor (Bool) -> Void) {
         guard w === existingWeb, !tornDown else { completionHandler(true); return }
-        if leaveCheck != nil { completionHandler(false); leaveChecked(objects: true); return }
+        if leaveCheck != nil {
+            completionHandler(false)
+            leaveChecked(objects: true)
+            // WebKit may still say "close" until it hears that. Later, it is the page closing itself.
+            let asked = closeAskedAt
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(200))
+                if self?.closeAskedAt == asked { self?.closeAskedAt = nil }
+            }
+            return
+        }
         // Already asked (`canNavigateAway`), or nobody is looking.
         guard !leaveAgreed, !w.isOutOfSight else { completionHandler(true); return }
         // Going back, WebKit asks even after the policy refused it, when nothing is leaving.

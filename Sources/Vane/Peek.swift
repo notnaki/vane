@@ -256,7 +256,12 @@ import WebKit
     /// is being brought back, so it returns on the page it was left on rather than reloading.
     static func open(_ url: URL, from source: Tab, in parent: TabStore, parked: Parked? = nil) {
         guard let host = parent.window else { return }
-        close(animated: false)                      // one at a time
+        if let live {                               // one at a time
+            return live.store.leaving(live.store.tabs) {
+                close(animated: false)
+                open(url, from: source, in: parent, parked: parked)
+            }
+        }
 
         // A Peek is a page of the window it floats over, so it is private exactly when that
         // window is: nothing peeked out of a Private Window reaches history or the disk.
@@ -368,6 +373,12 @@ import WebKit
     static func dismiss() {
         guard let session = live else { return }
         session.store.leaving(session.store.tabs) { if live === session { close() } }
+    }
+
+    /// Runs `go`, which closes any Peek over `parent`, once that Peek's page may go.
+    static func leaves(_ parent: TabStore, _ go: @escaping @MainActor () -> Void) {
+        guard let live, live.parent === parent else { return go() }
+        live.store.leaving(live.store.tabs, go)
     }
 
     /// Springs out, then really goes. `animated: false` is for the paths where there is

@@ -183,14 +183,21 @@ extension Tab {
         // without assigning the old interactionState (which may contain a POST).
         if needsRecovery { navigate(to: url); return }
         httpsUpgraded = []
-        // A board takes the page's place without a navigation, which is where a page is asked.
-        if !isPrivate, EaselAddress.boardID(url) != nil,
-           !canNavigateAway({ [weak self] leave in if leave { self?.go(url) } }) { return }
+        // A board, or any page over an extension's, takes the page's place without a navigation,
+        // which is where a page is asked.
+        let agreed: @MainActor (Bool) -> Void = { [weak self] leave in
+            guard leave, let self else { return }
+            leaveAgreed = true
+            go(url)
+        }
+        if !isPrivate, EaselAddress.boardID(url) != nil, !canNavigateAway(agreed) { return }
         if routeEasel(url) { return }
         if url.scheme?.lowercased() == "vane", url.host?.lowercased() == "easel" { return }
         // Reachable from links and page-supplied URLs, so never an internal page — see
         // `VanePage.route(_:from:)` and `Tab.routeVanePage`.
         if VanePage.route(url, from: .web) == .refuse { return }
+        if let extensionPageContext, !ExtensionHost.ownsPage(url, context: extensionPageContext),
+           !canNavigateAway(agreed) { return }
         leaveEasel()
         leaveVanePage()
         leaveExtensionPage(for: url)

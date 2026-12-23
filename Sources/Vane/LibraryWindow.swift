@@ -155,11 +155,13 @@ package enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
             // Unless that window has since moved to another profile, which parks this parent.
             let peek = Peek.live?.store === store ? Peek.live : nil
             let parent = peek?.parent.window == nil ? nil : peek?.parent
-            if peek != nil { Peek.close() }
-            let host = parent ?? Windows.current(in: store.profileID, isPrivate: store.isPrivate)
-                ?? Windows.open(isPrivate: store.isPrivate, profile: store.profile)
-            host.window?.makeKeyAndOrderFront(nil)
-            open(requested, in: host)
+            store.leaving(peek == nil ? [] : store.tabs) {   // a Little Vane stays open
+                if peek != nil { Peek.close() }
+                let host = parent ?? Windows.current(in: store.profileID, isPrivate: store.isPrivate)
+                    ?? Windows.open(isPrivate: store.isPrivate, profile: store.profile)
+                host.window?.makeKeyAndOrderFront(nil)
+                open(requested, in: host)
+            }
             return
         }
         // Like the command bar's: the slide moves every focusable view, and SwiftUI would

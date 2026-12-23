@@ -56,8 +56,11 @@ about unsaved changes (`beforeunload`) is asked first when you navigate away fro
 close its tab or window, archive it, move its tab to another Space, or quit; see
 [Browsing](BROWSING.md). Auto Archive leaves such a page where it is. The question is the
 site's to raise: Vane does not raise it from the draft detector above. It is not raised for
-a page out of sight that moves on by itself, for a tab the vane CLI or an extension closes,
-for Organize Tabs, for deleting a Space or profile, or while the Mac logs out. Folder locking
+a page out of sight that moves on by itself, for a tab the vane CLI or an extension closes or unloads
+(a whole window an extension closes is asked about),
+for Organize Tabs, for deleting a Space or profile, for a tab another Mac closed (iCloud),
+or while the Mac logs out. A page that does not answer within a second is not waited for.
+Folder locking
 explicitly parks pages for access protection and can also discard volatile form/editor
 state.
 
