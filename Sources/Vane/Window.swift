@@ -1850,7 +1850,7 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
 
 /// Native previews use the same theme as live chrome. The search overlay and its
 /// scrim composite above them, including during search's appearance/dismissal fade.
-private struct NativeSpacePreview: View {
+fileprivate struct NativeSpacePreview: View {
     let preview: SpacePreviewList
     let scope: SidebarNativeReadinessScope
     let theme: SpaceChromeTheme
@@ -1879,7 +1879,7 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
     private(set) var outgoing: NSView
     private var incoming: NSView
     private var direction: Int
-    private var targetID: UUID
+    private(set) var targetID: UUID
     private var originPreview: SpacePreviewList
     private var targetPreview: SpacePreviewList
     private var preparedOrigin: Space
@@ -1908,7 +1908,7 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
     private let requiresNativePopulation: Bool
     private let outgoingReadinessScope: SidebarNativeReadinessScope
     /// The deepest live scroll offset the outgoing capture has rows for.
-    let outgoingCoveredOffset: CGFloat
+    var outgoingCoveredOffset: CGFloat { originPreview.coveredOffset }
     private let incomingReadinessScope: SidebarNativeReadinessScope
     private var sidebarAcknowledgements: [ObjectIdentifier: (spaceID: UUID?, atRest: Bool)] = [:]
     var offset: CGFloat { (outgoing.layer?.presentation()?.frame.minX ?? outgoing.frame.minX) - contentInset }
@@ -1918,20 +1918,12 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
          drag: CGFloat, direction: Int, source: TabStore, includesFavorites: Bool, travelWidth: CGFloat,
          attachesTrees: Bool = true) {
         requiresNativePopulation = NativeCachedSidebarBatchesExperiment.enabled
-        outgoingCoveredOffset = outgoing.coveredOffset
         let outgoingScope = SidebarNativeReadinessScope(store: source, spaceID: outgoing.space.id, surfaceID: UUID())
         let incomingScope = SidebarNativeReadinessScope(store: source, spaceID: incoming.space.id, surfaceID: UUID())
         outgoingReadinessScope = outgoingScope
         incomingReadinessScope = incomingScope
-        let outgoingTheme = SpaceChromeTheme(space: outgoing.space, fallback: source.profile.colorHex)
-        let incomingFallback = ProfileManager.shared.profiles.first { $0.id == incoming.space.profileID }?.colorHex
-            ?? source.profile.colorHex
-        let incomingTheme = SpaceChromeTheme(space: incoming.space, fallback: incomingFallback)
-        let windowWidth = source.window?.contentView?.bounds.width ?? .infinity
-        let outgoingHost = SpacePreviewHost(rootView: NativeSpacePreview(
-            preview: outgoing, scope: outgoingScope, theme: outgoingTheme, windowWidth: windowWidth))
-        let incomingHost = SpacePreviewHost(rootView: NativeSpacePreview(
-            preview: incoming, scope: incomingScope, theme: incomingTheme, windowWidth: windowWidth))
+        let outgoingHost = SpacePreviewHost(rootView: Self.root(outgoing, scope: outgoingScope, in: source))
+        let incomingHost = SpacePreviewHost(rootView: Self.root(incoming, scope: incomingScope, in: source))
         // Both captures have an explicit native frame. Intrinsic/min/max fitting
         // probes otherwise lay out the frozen rows again during window layout.
         outgoingHost.sizingOptions = []
@@ -1965,6 +1957,10 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
             addSubview(self.outgoing)
             addSubview(self.incoming)
         }
+        observeMotion()
+    }
+
+    private func observeMotion() {
         motionObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: nil, queue: .main) { [weak self] _ in
@@ -1972,6 +1968,49 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
                     if Motion.spaceReduced { self?.finish() }
                 }
             }
+    }
+
+    private static func root(_ preview: SpacePreviewList, scope: SidebarNativeReadinessScope,
+                             in store: TabStore) -> NativeSpacePreview {
+        let profile = ProfileManager.shared.profiles.first { $0.id == preview.space.profileID } ?? store.profile
+        return NativeSpacePreview(preview: preview, scope: scope,
+                                  theme: SpaceChromeTheme(space: preview.space, fallback: profile.colorHex),
+                                  windowWidth: store.window?.contentView?.bounds.width ?? .infinity)
+    }
+
+    /// Takes a capture that a change retired (`revokePreparation`) back for the next
+    /// preparation. Its two hosting trees stay, and the prepare steps give them the new rows:
+    /// SwiftUI then draws the few that differ, where building the trees again drew every row
+    /// of both sidebars after each tab switch.
+    /// False for one that was used, or that is not for this place: build a new one then.
+    func renew(outgoing: SpacePreviewList, incoming: SpacePreviewList, frame: NSRect, direction: Int,
+               source: TabStore, includesFavorites: Bool, travelWidth: CGFloat) -> Bool {
+        guard finished, !retired, superview != nil, lastTracking == nil, !hasStartedLanding,
+              self.source === source, targetID == incoming.space.id, preparedFrame == frame, self.direction == direction,
+              self.includesFavorites == includesFavorites, self.travelWidth == travelWidth,
+              Self.takes(outgoing, self.outgoing), Self.takes(incoming, self.incoming) else { return false }
+        originPreview = outgoing
+        targetPreview = incoming
+        preparedOrigin = outgoing.space
+        preparedTarget = incoming.space
+        finished = false
+        observeMotion()
+        return true
+    }
+
+    private static func takes(_ preview: SpacePreviewList, _ view: NSView) -> Bool {
+        (view as? SpacePreviewHost<NativeSpacePreview>).map { preview.canReplace($0.rootView.preview) } ?? false
+    }
+
+    /// The rows `renew` left for this step, at the offset a new capture would open at.
+    private func refresh(_ view: NSView, with preview: SpacePreviewList, scope: SidebarNativeReadinessScope) {
+        defer { view.layoutSubtreeIfNeeded() }
+        guard let source, let host = view as? SpacePreviewHost<NativeSpacePreview> else { return }
+        let shown = host.rootView, root = Self.root(preview, scope: scope, in: source)
+        guard shown.preview != preview || shown.theme != root.theme || shown.windowWidth != root.windowWidth else { return }
+        Motion.instant { host.rootView = root }
+        host.layoutSubtreeIfNeeded()
+        scroll(host, to: preview.scrollOffset)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -2146,22 +2185,26 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
     /// Each side is a whole hosting tree: idle preparation lays them out a turn apart.
     func prepareOutgoing() {
         if outgoing.superview !== self { addSubview(outgoing, positioned: .below, relativeTo: nil) }
-        outgoing.layoutSubtreeIfNeeded()
+        refresh(outgoing, with: originPreview, scope: outgoingReadinessScope)
     }
     func prepareIncoming() {
         if incoming.superview !== self { addSubview(incoming) }
-        incoming.layoutSubtreeIfNeeded()
+        refresh(incoming, with: targetPreview, scope: incomingReadinessScope)
+    }
+
+    @discardableResult private func scroll(_ view: NSView, to offset: CGFloat) -> Bool {
+        guard let scroll = SidebarSectionsViewport.scrollView(in: view) else { return false }
+        if abs(scroll.documentVisibleRect.minY - offset) > 0.5 {
+            scroll.contentView.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: offset))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        return true
     }
 
     /// Scrolling changes the viewport, not the captured row structure. Bring the
     /// existing outgoing clip view to the live offset when the gesture claims it.
     func updatePreparedScrollOffset(_ offset: CGFloat) -> Bool {
-        guard let scroll = SidebarSectionsViewport.scrollView(in: outgoing) else { return false }
-        if abs(scroll.documentVisibleRect.minY - offset) > 0.5 {
-            scroll.contentView.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: offset))
-            scroll.reflectScrolledClipView(scroll.contentView)
-        }
-        return preparedPopulationReady
+        scroll(outgoing, to: offset) && preparedPopulationReady
     }
 
     fileprivate var groundStart: ThemeWashPresentation?
