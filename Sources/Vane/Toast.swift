@@ -915,7 +915,9 @@ extension TabStore {
         if restorable {
             undo = ("Undo", { [weak self] in
                 guard let self, let url else { return }
-                if let reopenEntry { _ = ClosedTabs.take(reopenEntry) }
+                // Gone from the stack: ⇧⌘T already brought this page back, and Undo would
+                // open it a second time.
+                if let reopenEntry, ClosedTabs.take(reopenEntry) == nil { return }
                 if let entry = Archive.shared(for: profileID).entries
                     .first(where: { $0.url == url.absoluteString }) {
                     unarchive(entry)
