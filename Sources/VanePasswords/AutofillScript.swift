@@ -22,12 +22,12 @@ import vane
       var frameCopy = window !== window.top ? Array.from(window.crypto.getRandomValues(new Uint32Array(4))).join('-') : null;
       // Named form controls can shadow even tagName, action and elements.
       // Keep the isolated world's native accessors instead of reading form properties.
-      var elementTagName = Object.getOwnPropertyDescriptor(Element.prototype, 'tagName').get;
+      var elementLocalName = Object.getOwnPropertyDescriptor(Element.prototype, 'localName').get;
       var elementGetAttribute = Element.prototype.getAttribute;
       var documentDomain = Object.getOwnPropertyDescriptor(Document.prototype, 'domain').get;
       var formElements = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get;
       function isForm(el) {
-        try { return elementTagName.call(el) === 'FORM'; } catch (_) { return false; }
+        try { return elementLocalName.call(el) === 'form'; } catch (_) { return false; }
       }
       // ponytail: fail closed. A named control (current, or remembered by WebKit's past-names
       // map after a rename) can shadow any property read here: parentNode, assignedSlot,
@@ -262,7 +262,7 @@ import vane
             if (formElements.call(root).length > 20000) return [];
             var included = new Set(inputs);
             Array.from(formElements.call(root)).forEach(function (el) {
-              if (el.tagName === 'INPUT' && !included.has(el)) { inputs.push(el); included.add(el); }
+              if (el.localName === 'input' && !included.has(el)) { inputs.push(el); included.add(el); }
             });
             if (inputs.length > 20000) return [];
           }
@@ -407,13 +407,13 @@ import vane
           return '';
         }
         function pairFor(el, capture) {
-          if (!el || el.tagName !== 'INPUT') { return null; }
+          if (!el || el.localName !== 'input') { return null; }
           var p = pair(rootFor(el), capture);
           return p && (el === p.user || el === p.pass) ? p : null;
         }
         var lastGeneration = null;
         function generationFor(el) {
-          if (!el || el.tagName !== 'INPUT' || el.type !== 'password' || !usableInput(el)) return null;
+          if (!el || el.localName !== 'input' || el.type !== 'password' || !usableInput(el)) return null;
           var root = rootFor(el);
           if (!safeRoot(root)) return null;
           var all = inputsFor(root).filter(function (f) { return f.type === 'password' && usableInput(f); });
@@ -451,7 +451,7 @@ import vane
           var active = deepActive(document);
           var focused = pairFor(active, capture);
           // Focusing a different input is not permission to fill a cached login.
-          if (active && active.tagName === 'INPUT' && !focused) return null;
+          if (active && active.localName === 'input' && !focused) return null;
           if (visible(focused)) { return focused; }
           // A SPA can replace the username alone. Re-pair from the cached password node
           // so a connected password never carries a detached username into a fill.
@@ -795,7 +795,7 @@ import vane
           if (!lastOfferID || !submittedAttempt || !submittedAttempt.form.isConnected) return;
           var form = submittedAttempt.form;
           var invalid = deepQuery(form, 'input[aria-invalid="true"],[role="alert"]').some(function (el) {
-            return shown(el) && (el.tagName === 'INPUT' ? (el.type === 'password' || usernameInput(el)) : el.textContent.trim());
+            return shown(el) && (el.localName === 'input' ? (el.type === 'password' || usernameInput(el)) : el.textContent.trim());
           });
           if (invalid) { send({ rejectedAttempt: lastOfferID }); lastOfferID = null; }
         }
@@ -978,14 +978,14 @@ import vane
         if (!accessibleWindow(topWindow) || topWindow.origin !== topOrigin) return null;
         var doc = topWindow.document, active = deepActive(doc);
         try {
-          while (active && (active.tagName === 'IFRAME' || active.tagName === 'FRAME')) {
+          while (active && (active.localName === 'iframe' || active.localName === 'frame')) {
             var child = active.contentWindow;
             if (!exactOriginWindow(child)) return null;
             doc = child.document;
             active = deepActive(doc);
           }
         } catch (_) { return null; }
-        if (active && active.tagName === 'INPUT') return contexts.get(doc);
+        if (active && active.localName === 'input') return contexts.get(doc);
         return recentContext && recentContext.live() ? recentContext : contexts.get(doc);
       }
       topWindow.__vaneAnchor = function (target) {

@@ -141,7 +141,7 @@ import VaneTools
             // A list box (multiple, or size over 1) has no menu and is clicked as it is.
             if !right, let options = try await js(web, """
                 const el = V.find(sel);
-                if (el.tagName !== 'SELECT' || el.multiple || el.size > 1) return null;
+                if (el.localName !== 'select' || el.multiple || el.size > 1) return null;
                 el.focus();
                 return [...el.options].slice(0, 20).map(o => o.label.trim() || o.value);
                 """, ["sel": selector]) as? [String] {
@@ -196,7 +196,7 @@ import VaneTools
             let values = r.params["values"] as? [String] ?? r.string("value").map { [$0] } ?? []
             return try await js(web, """
                 const el = V.find(sel);
-                if (el.tagName !== 'SELECT') throw new Error('not a <select>');
+                if (el.localName !== 'select') throw new Error('not a <select>');
                 const wanted = o => values.includes(o.value) || values.includes(o.label.trim());
                 const picked = [...el.options].filter(wanted).map(o => o.value);
                 if (!picked.length) throw new Error('no option matches ' + values.join(', '));
@@ -246,7 +246,7 @@ import VaneTools
             const el = V.find(sel); el.focus();
             // These take a value from a picker, not typed text.
             const example = {date: '2026-12-31', time: '09:30', 'datetime-local': '2026-12-31T09:30', month: '2026-12',
-                             week: '2026-W52', color: '#ff8800', range: '10'}[el.tagName === 'INPUT' ? el.type : ''];
+                             week: '2026-W52', color: '#ff8800', range: '10'}[el.localName === 'input' ? el.type : ''];
             if (example) {
               if (el.matches(':disabled') || el.readOnly) throw new Error('that field is disabled or read-only');
               const old = el.value, form = {color: /^#[0-9a-f]{6}$/i, range: /^-?[0-9]*[.]?[0-9]+$/}[el.type];
@@ -378,8 +378,8 @@ import VaneTools
             // Only a plain word: a page-written role could otherwise forge `[ref=eN]` lines.
             const token = (explicit || '').trim().split(/\\s+/)[0].toLowerCase();
             if (/^[a-z]{1,32}$/.test(token)) return token;
-            if (el.tagName === 'A') return el.hasAttribute('href') ? 'link' : null;
-            if (el.tagName === 'INPUT') { const t = (el.type || 'text').toLowerCase(); return t in types ? types[t] : 'textbox'; }
+            if (el.localName === 'a') return el.hasAttribute('href') ? 'link' : null;
+            if (el.localName === 'input') { const t = (el.type || 'text').toLowerCase(); return t in types ? types[t] : 'textbox'; }
             if (/^H[1-6]$/.test(el.tagName)) return 'heading';
             if (el.isContentEditable && el.hasAttribute('contenteditable')) return 'textbox';
             return tags[el.tagName] || null;
@@ -390,13 +390,13 @@ import VaneTools
             const by = el.getAttribute('aria-labelledby');
             if (by) return clean(by.split(' ').map(id => document.getElementById(id)?.textContent || '').join(' '));
             if (el.labels?.length) return clean(el.labels[0].innerText);
-            if (el.tagName === 'IMG') return clean(el.alt);
-            if (el.tagName === 'INPUT' && ['submit', 'button', 'reset'].includes(el.type)) return clean(el.value);
+            if (el.localName === 'img') return clean(el.alt);
+            if (el.localName === 'input' && ['submit', 'button', 'reset'].includes(el.type)) return clean(el.value);
             if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return clean(el.placeholder || el.title);
             return clean(el.innerText || el.textContent || el.title);
           };
           // A password field's value is never read out.
-          const secret = el => el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'password';
+          const secret = el => el.localName === 'input' && (el.type || '').toLowerCase() === 'password';
           const shown = el => !el.checkVisibility || el.checkVisibility({visibilityProperty: true});
           // Checkboxes and switches drawn from other elements say so with ARIA.
           // A label stands for its checkbox. Null when nothing says.
@@ -771,7 +771,7 @@ import VaneTools
             let input = (try? await js(web, """
                 const inputs = document.querySelectorAll('input[type=file]');
                 const el = [sel && V.findAll(sel)[0], document.activeElement, inputs.length === 1 && inputs[0]]
-                  .find(e => e && e.tagName === 'INPUT' && e.type === 'file');
+                  .find(e => e && e.localName === 'input' && e.type === 'file');
                 return el ? V.list([el]) : null;
                 """, ["sel": selector ?? NSNull()], timeout: 1, appear: 0)).flatMap { try? lines($0, tab: tab, urls: false) }
             notes.append("file chooser opened for \(input.map { String($0.dropFirst(2)) } ?? "the page's file input")"
@@ -898,7 +898,7 @@ import VaneTools
         }
         let multiple = try await js(web, """
             const el = V.find(sel);
-            if (el.tagName !== 'INPUT' || el.type !== 'file') throw new Error('not a file input');
+            if (el.localName !== 'input' || el.type !== 'file') throw new Error('not a file input');
             return el.multiple;
             """, ["sel": selector]) as? Bool ?? false
         let urls = try await ControlUploads.receive(r, for: tab.id, multiple: multiple)

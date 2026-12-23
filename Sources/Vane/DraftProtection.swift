@@ -166,8 +166,8 @@ import WebKit
       let alive = true;
       const ignored = new Set(['hidden','submit','button','reset','image']);
       function kind(e, editing) {
-        if (e.tagName === 'TEXTAREA') return 'value';
-        if (e.tagName === 'INPUT' && !ignored.has(e.type)) {
+        if (e.localName === 'textarea') return 'value';
+        if (e.localName === 'input' && !ignored.has(e.type)) {
           if (e.type === 'checkbox' || e.type === 'radio') return 'checked';
           return 'value';
         }
