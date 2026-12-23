@@ -228,7 +228,9 @@ private struct ReadingQueueScan: Sendable {
         guard !invalidated else { throw ReadingQueueFailure.staleCapture }
         try ReadingQueueFiles.checkRoot(directory); try ReadingQueueFiles.check(profileURL, directory: true)
         try ReadingQueueFiles.check(stage, directory: true)
-        guard try FileManager.default.contentsOfDirectory(atPath: profileURL.path).count < ReadingArticleCodec.articleLimit else { throw ReadingQueueFailure.tooLarge }
+        // Hidden files skipped, as the scan does: a Finder .DS_Store is not an article.
+        guard try FileManager.default.contentsOfDirectory(at: profileURL, includingPropertiesForKeys: nil,
+                                                          options: .skipsHiddenFiles).count < ReadingArticleCodec.articleLimit else { throw ReadingQueueFailure.tooLarge }
         try checkpoint("publish")
         try FileManager.default.moveItem(at: stage, to: target)
         Motion.list {
