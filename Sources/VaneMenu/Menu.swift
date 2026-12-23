@@ -532,12 +532,13 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     Library.open(section, in: Windows.current ?? Windows.openIfNone())
 }
 
-/// ⇧⌘L, which is a toggle in Arc: the keystroke that opened the Library closes it again.
-/// It reopens on whichever section was last looked at.
+/// The page Back, Forward and Zoom act on: a website pop-up's own, like Reload's.
 @MainActor private func navigationTab() -> Tab? {
     WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active
 }
 
+/// ⇧⌘L, which is a toggle in Arc: the keystroke that opened the Library closes it again.
+/// It reopens on whichever section was last looked at.
 @MainActor private func toggleLibrary() {
     Library.toggle(Library.shared.section, in: Windows.current ?? Windows.openIfNone())
 }
