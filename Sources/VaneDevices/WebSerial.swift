@@ -140,7 +140,8 @@ import vane
         async open(options) {
           const s = slot(this);
           if (s.state !== 'closed') throw fail('InvalidStateError', 'The port is already open.');
-          const sent = pick(options, ['baudRate', 'dataBits', 'stopBits', 'bufferSize'], Number);
+          // [EnforceRange]: a fraction is cut off as in Chrome; NaN and Infinity still fail natively.
+          const sent = pick(options, ['baudRate', 'dataBits', 'stopBits', 'bufferSize'], value => Math.trunc(Number(value)));
           Object.assign(sent, pick(options, ['parity', 'flowControl'], String));
           s.state = 'opening';
           try { await call('open', { id: s.id, options: sent }); }
