@@ -678,7 +678,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         save()
     }
     func closeTabs(in space: UUID) {
-        for tab in tabs where tab.spaceID == space { try? FileManager.default.removeItem(at: Tab.stateFile(tab.id)) }
+        // As in `close`: a running translation would keep the page, and its sound, alive.
+        for tab in tabs where tab.spaceID == space { tab.translation = nil; try? FileManager.default.removeItem(at: Tab.stateFile(tab.id)) }
         closed.removeAll { $0.saved.spaceID == space }
         tabs.removeAll { $0.spaceID == space }
         forgetPrivateData()
