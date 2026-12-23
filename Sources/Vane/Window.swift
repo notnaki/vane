@@ -1168,11 +1168,11 @@ final class TrafficLightRest: NSView {
         // the first real window off a parked one would lose the saved frame.
         if let frame {
             window.setFrame(from: frame)      // moved onto a screen that is still there
-        } else if TabStore.all.contains(where: { $0 !== store && !$0.isParked }) {
+        } else if let front = Windows.front(TabStore.all.filter({ $0 !== store && !$0.isParked && !$0.isLittle })) {
             // Beside the window in front, on its screen. A zero point leaves that one where it
-            // is and answers with where the next belongs.
-            let front = TabStore.all.filter { $0 !== store && !$0.isParked && !$0.isLittle }
-            window.cascadeTopLeft(from: Windows.front(front)?.window?.cascadeTopLeft(from: .zero) ?? NSPoint(x: 40, y: 40))
+            // is and answers with where the next belongs. A Little Vane or a Peek is not a
+            // browser window to cascade off: with only one of those open, the saved frame wins.
+            window.cascadeTopLeft(from: front.window?.cascadeTopLeft(from: .zero) ?? NSPoint(x: 40, y: 40))
         } else if name.isEmpty || !window.setFrameUsingName(name) {
             window.center()
         }
