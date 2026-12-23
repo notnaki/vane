@@ -45,9 +45,23 @@ public enum AddressText {
         if host.lowercased() == "localhost" || host.lowercased().hasSuffix(".localhost") { return true }
         // An all-letters last label is the only thing separating a bare host from a phrase
         // with a dot in it: "swift 6.2 concurrency" dies on the space, "6.2" on the digit.
-        // ponytail: no IANA TLD list, so "notes.txt" navigates. Ceiling: ship the list.
+        // ponytail: no IANA list of real endings, only what is a file and never a site, so a
+        // typo like "exmaple.con" still navigates. An intranet's own endings have to.
         // A single word is a device on the network only with a port: `raspberrypi:8123`, not `16:9`.
         guard labels.count > 1, let tld = labels.last else { return hasPort && host.contains(where: \.isLetter) }
-        return tld.count >= 2 && tld.allSatisfy(\.isLetter)
+        guard tld.count >= 2, tld.allSatisfy(\.isLetter) else { return false }
+        return hasPort || s.contains("/") || !fileTypes.contains(tld.lowercased())
     }
+
+    /// `node.js` and `notes.txt` are looked up, as in Chrome, unless a port or a path says
+    /// otherwise. File types people type that are not top-level domains: not `zip`, `mov`, `md`,
+    /// `sh`, `rs`, `py`, `pl` or `so`, which are.
+    private static let fileTypes: Set<String> = [
+        "js", "jsx", "mjs", "ts", "tsx", "json", "html", "htm", "css", "scss", "php", "asp", "aspx", "jsp",
+        "txt", "rtf", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "xml", "yml", "yaml", "toml",
+        "ini", "conf", "cfg", "log", "plist", "lock", "exe", "dll", "dmg", "pkg", "iso", "apk", "ipa", "jar",
+        "swift", "kt", "go", "cpp", "hpp", "cs", "rb", "vue", "svelte", "lua", "sql", "db", "dat", "bin",
+        "png", "jpg", "jpeg", "gif", "svg", "webp", "heic", "psd", "wav", "flac", "avi", "mkv", "webm",
+        "tar", "gz", "rar", "bak", "tmp", "ttf", "otf", "woff", "epub",
+    ]
 }

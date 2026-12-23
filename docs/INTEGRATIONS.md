@@ -254,7 +254,7 @@ Vane server.
 | Tab titles, Tab grouping | Page titles and hostnames |
 | Download names | Filename, page title, source host and path (no query or fragment) |
 | Page summaries | The page title and an extract of its text |
-| Ask on Page | Your question, the last two exchanges, and the page title and text extract |
+| Ask on Page | Your question, the last two exchanges, and the page title and text: the article, or what the page shows when there isn't one |
 
 Private windows never use cloud AI; Ask on Page there works only with Apple on device.
 Assistant websites such as ChatGPT or Claude are separate and receive what you send them,

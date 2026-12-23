@@ -7,9 +7,8 @@ import WebKit
 /// text. One conversation per window, held by the find session; it is cleared when the bar
 /// closes, the window switches tabs, or a new document commits in the asked-about tab.
 ///
-/// ponytail: page text comes from `Reader.extract`, the summarizer's extraction. Ceiling: a
-/// page Reader reads poorly (a dashboard, a listing) gets a poor answer. Upgrade path is a
-/// whole-body fallback when the extraction is thin.
+/// Page text comes from `Reader.extract`, the summarizer's extraction, and where there is no
+/// article to speak of (a dashboard, a listing, a results page) from the page as it reads.
 @MainActor package final class AskOnPage: ObservableObject {
     package struct Turn: Identifiable, Equatable {
         package let id = UUID()
@@ -51,8 +50,8 @@ import WebKit
         let isPrivate = tab.isPrivate
         task = Task { [weak self] in
             var answer = ""
-            if let e = await ReaderHooks.extract(web) {
-                let text = (e.title + "\n\n" + Reader.plainText(e.nodes)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = await Self.text(of: web)
+            if !text.isEmpty {
                 for await element in AIHooks.askStream(text, question, history, isPrivate) {
                     guard let self, !Task.isCancelled else { return }
                     answer = element.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -64,6 +63,18 @@ import WebKit
             axAnnounce(answer.isEmpty ? "No answer" : answer)
         }
         return true
+    }
+
+    /// The article where there is one, else everything the page shows.
+    static func text(of web: WKWebView) async -> String {
+        let article = await ReaderHooks.extract(web)
+        let read = article.map { $0.title + "\n\n" + Reader.plainText($0.nodes) } ?? ""
+        let text = read.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !Reader.isEnough(words: article?.words ?? 0) else { return text }
+        // The model is given less than this of it (`AppleAI.inputBudget`).
+        let js = "return (document.title + '\\n\\n' + (document.body?.innerText ?? '')).slice(0, 20000)"
+        let shown = (try? await web.callAsyncJavaScript(js, contentWorld: .vane)) as? String ?? ""
+        return shown.count > text.count ? shown : text
     }
 
     private func update(_ change: (inout Turn) -> Void) {

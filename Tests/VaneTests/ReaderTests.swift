@@ -32,6 +32,19 @@ import XCTest
         XCTAssertEqual(probe["words"], result.words)
         return result
     }
+    /// Ask on Page reads the article where there is one, and what a dashboard shows where not.
+    func testAskReadsThePageWhereThereIsNoArticle() async throws {
+        let hook = ReaderHooks.extract
+        ReaderHooks.extract = { await Reader.extract(from: $0) }
+        defer { ReaderHooks.extract = hook }
+        let article = try await fixture("<nav>Menu entry</nav><article><p>\(prose)</p><p>\(prose)</p></article>")
+        let read = await AskOnPage.text(of: article)
+        XCTAssertTrue(read.contains("Readable prose") && !read.contains("Menu entry"), read)
+        let dashboard = try await fixture("<header>Orders <b>42</b></header><form><label>Refunds: 3</label></form><script>var hidden = 1</script>")
+        let shown = await AskOnPage.text(of: dashboard)
+        XCTAssertTrue(shown.contains("Orders 42") && shown.contains("Refunds: 3") && !shown.contains("hidden"), shown)
+    }
+
     func testSpacesUnspacedLanguagesAndLazyImagesSurvive() async throws {
         let headed = try await extraction("<article>\n<!-- entry --> <header>x</header> <h1>My long headline</h1><p>\(prose)</p><p>\(prose)</p></article>")
         XCTAssertFalse(Reader.plainText(headed.nodes).contains("My long headline"), "the title above the article already says it")
