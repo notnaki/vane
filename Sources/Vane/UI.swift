@@ -580,7 +580,7 @@ struct TabPage: View {
             }
             .allowsHitTesting(false)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(tab.title), active in another window")
+            .accessibilityLabel("\(TidyTitles.title(for: tab)), active in another window")
         }
     }
 }
@@ -3955,7 +3955,7 @@ struct PaneStrip: View {
                         .rowTarget()
                 }
                 .vaneTooltip(TabAudio.isMuted(voice) ? "Unmute Tab" : "Mute Tab")
-                .accessibilityLabel(TabAudio.isMuted(voice) ? "Unmute \(voice.title)" : "Mute \(voice.title)")
+                .accessibilityLabel(TabAudio.isMuted(voice) ? "Unmute \(TidyTitles.title(for: voice))" : "Mute \(TidyTitles.title(for: voice))")
             }
             let closesAll = !selected && hover && !held
             SplitCloseButton(size: Look.rowTarget) { store.closeSplit(split) }
@@ -7385,7 +7385,7 @@ private struct TabRowTrailing: View {
                 }
                 .nativeSidebarKeyboardControl()
                 .vaneTooltip(TabAudio.isMuted(tab) ? "Unmute Tab" : "Mute Tab")
-                .accessibilityLabel(TabAudio.isMuted(tab) ? "Unmute \(tab.title)" : "Mute \(tab.title)")
+                .accessibilityLabel(TabAudio.isMuted(tab) ? "Unmute \(TidyTitles.title(for: tab))" : "Mute \(TidyTitles.title(for: tab))")
             }
             branchCount
             // On a split's row the glyph is about the *pane*, which is closed whatever
