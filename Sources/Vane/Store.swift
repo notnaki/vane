@@ -1250,7 +1250,7 @@ package final class StoreConnection {
     func addBookmarks(_ marks: [(url: URL, title: String)], to folderID: String?) -> Int {
         let now = Date.now.timeIntervalSince1970
         let folder: Any = folderID.map { (folderAliases[$0] ?? $0) as Any } ?? NSNull()
-        return batch("INSERT OR IGNORE INTO bookmarks (url, title, at, folder_id) VALUES (?, ?, ?, ?)",
+        return batch("INSERT OR IGNORE INTO bookmarks (url, title, at, folder_id) VALUES (?, ?, ?, (SELECT id FROM bookmark_folders WHERE id = ?))",
                      rows: marks.filter { $0.url.scheme == "http" || $0.url.scheme == "https" }
                         .map { [$0.url.absoluteString, $0.title, now, folder] })
     }
