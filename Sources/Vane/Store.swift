@@ -1307,8 +1307,16 @@ package final class StoreConnection {
         return BookmarkFolder(id: id, name: name, position: position)
     }
 
+    /// SQLite's NOCASE folds ASCII only, so "Über" and "über" can both exist: the folder with
+    /// the very same name comes first, or bookmarks would be filed into the other one.
+    private func bookmarkFolder(matching name: String) -> BookmarkFolder? {
+        let folders = bookmarkFolders()
+        return folders.first { $0.name == name }
+            ?? folders.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
     func ensureBookmarkFolder(named name: String, id: String) -> Bool {
-        if let existing = bookmarkFolders().first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+        if let existing = bookmarkFolder(matching: name) {
             folderAliases[id] = existing.id
             return true
         }
@@ -1320,7 +1328,7 @@ package final class StoreConnection {
     /// on one folder instead of each Mac filing the other's bookmarks back under its own.
     /// Runs inside the caller's transaction.
     package func mergeICloudBookmarkFolder(named name: String, id: String) -> Bool {
-        guard let existing = bookmarkFolders().first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+        guard let existing = bookmarkFolder(matching: name) else {
             return createBookmarkFolder(named: name, id: id) != nil
         }
         var taken = false
