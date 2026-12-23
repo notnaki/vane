@@ -254,6 +254,8 @@ struct Row<Trailing: View>: View {
             .contentShape(RoundedRectangle(cornerRadius: Look.rowRadius, style: .continuous))
         }
         .buttonStyle(PressFill())
+        // The fill is the only sign of the current Space or pinned tab; say it too.
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 extension Row where Trailing == EmptyView {
