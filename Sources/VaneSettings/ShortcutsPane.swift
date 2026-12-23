@@ -430,7 +430,9 @@ import VaneSettingsKit
         rebuild()
         edited = command
         revision += 1
-        notes[command] = nil
+        // The default may now be held by a command the user rebound onto it: warn as `save` does.
+        let others = Keybindings.conflicts(Keybindings.binding(for: command)).filter { $0 != command }
+        notes[command] = Self.alsoUsedBy(others).map { Note(text: $0, bad: false) }
         refreshConflicts()
         axAnnounce("Shortcut for \(command.title) reset to "
                    + "\(Keybindings.binding(for: command).display).")
