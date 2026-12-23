@@ -5731,9 +5731,10 @@ package struct Stash {
                                                     snapshot: tab.snapshot) else { continue }
             parked[entry.key] = entry.parked
         }
-        let save = background ? Suspension.SpaceState.enqueueSave : Suspension.SpaceState.save
-        guard save(parked, id, profileID, Store.directory),
-              ProfileManager.shared.updateSpace(space) else { return false }
+        let saved = background
+            ? Suspension.SpaceState.enqueueSave(parked, space: id, profileID: profileID, in: Store.directory)
+            : Suspension.SpaceState.save(parked, space: id, profileID: profileID, in: Store.directory)
+        guard saved, ProfileManager.shared.updateSpace(space) else { return false }
         TabStore.saveShape(stash.pins, from: stash.tabs, kind: .pinned,
                            space: id, profileID: profileID, ownsSection: true)
         TabStore.saveShape(stash.todayShape, from: stash.tabs, kind: .today,
@@ -5742,20 +5743,22 @@ package struct Stash {
         Spaces.rememberTab(selected.flatMap {
             TabAddress.restorable($0) ? $0.absoluteString : nil
         }, in: id)
+        restamp(id, from: stash.fingerprint)
         return true
     }
 
-    /// After tabs left a Space this window keeps behind the one it shows: its record on disk
-    /// goes with them, or they would be back at the next launch. Every window's stash of it
-    /// that matched the record still does.
-    func writeStash(_ id: UUID) {
-        let before = fingerprint(of: id)
-        guard stashes[id]?.fingerprint == before, saveStashedSpace(id, background: true) else { return }
+    /// The record was written from these stashes: each that matched it still does, and its
+    /// live pages are kept when the window comes back to it.
+    private func restamp(_ id: UUID, from before: SpaceFingerprint?) {
         let after = fingerprint(of: id)
         for store in TabStore.all where store.profileID == profileID && store.stashes[id]?.fingerprint == before {
             store.stashes[id]?.fingerprint = after
         }
     }
+
+    /// After tabs left a Space this window keeps behind the one it shows: its record on disk
+    /// goes with them, or they would be back at the next launch.
+    func writeStash(_ id: UUID) { _ = saveStashedSpace(id, background: true) }
 
     package func saveStashedSpaceAsync(_ id: UUID) async -> Bool {
         guard let stash = stashes[id] else { return true }
@@ -5824,6 +5827,7 @@ package struct Stash {
         Spaces.rememberTab(selected.flatMap {
             TabAddress.restorable($0) ? $0.absoluteString : nil
         }, in: id)
+        restamp(id, from: stash.fingerprint)
         return true
     }
 

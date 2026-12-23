@@ -2921,8 +2921,8 @@ extension TabStore {
                 // otherwise drop out of its own session.
                 // A pin or favourite on a page that can't come back (a local file, an
                 // extension's page) comes back at its home: the row itself must not go.
-                guard let u = [tab.currentURL, tab.stays ? tab.homeURL : nil].compactMap({ $0 })
-                    .first(where: TabAddress.restorable) else { return nil }
+                let pages: [URL?] = [tab.currentURL, tab.stays ? tab.homeURL : nil]
+                guard let u = pages.lazy.compactMap({ $0 }).first(where: { TabAddress.restorable($0) }) else { return nil }
                 let snap = u == tab.currentURL ? tab.snapshot
                     : Parked(title: TabStore.homeTitle(known: tab.history.title(for: u), url: u))
                 return (Entry(id: tab.id.uuidString, url: u.absoluteString, title: snap.title,
