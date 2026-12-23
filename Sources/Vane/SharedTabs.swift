@@ -174,8 +174,46 @@ import WebKit
         }
     }
 
+    /// Move to Space, when the Space is on another window's screen or kept alive behind one: the
+    /// page goes over as it is, a half-written form or a song and all, and the pages already
+    /// there stay. False when there is only the saved Space to add it to.
+    package static func hand(_ tab: Tab, from store: TabStore, to space: UUID, as kind: TabKind) -> Bool {
+        flush()
+        let peers = TabStore.all.filter { $0.sharesTabs && $0.profileID == store.profileID }
+        let shown = peers.first { $0.currentSpaceID == space }
+        // Edited on disk since a window left it, a Space is rebuilt from there instead.
+        let saved = store.fingerprint(of: space)
+        let kept = peers.filter { $0.stashes[space]?.fingerprint == saved }
+        guard let there = shown?.tabs ?? kept.first?.stashes[space]?.tabs, let url = tab.pinnedURL,
+              !there.contains(where: { $0.kind == kind && $0.pinnedURL == url }) else { return false }
+        // Away from its home, it is handed over the way its × would: the row is its home page.
+        store.sendHome(tab)
+        // A favourite is the profile's: out of the grid first, so it leaves like any other tab.
+        if tab.kind != .today { store.move(tab.id, to: .today) }
+        store.close(tab.id, handing: { tab in
+            tab.sharedSpaceID = space
+            tab.kind = kind
+            tab.lastQuiet = .now            // moving it is using it
+            TidyHooks.refreshTitle(tab)
+            if let shown {
+                shown.tabs.insert(tab, at: TabStore.clampedDestination(others: shown.tabs.map(\.kind), moving: kind,
+                                                                       to: shown.tabs.count))
+                shown.syncShapes()
+            } else {
+                for peer in kept { peer.stashes[space]?.append(tab) }
+            }
+        })
+        if let shown {
+            synchronize(from: shown)
+            shown.saveCurrentSpace()
+        } else {
+            refreshPresentation()
+            kept.first?.writeStash(space)
+        }
+        return true
+    }
+
     /// A disk-backed Move to Space must reach a live destination before its next save.
-    /// With only stashes, fingerprint validation rebuilds the destination when entered.
     package static func receiveSavedTab(_ url: URL, parked: Parked, kind: TabKind,
                                 in space: UUID, profileID: UUID) {
         flush()

@@ -313,7 +313,7 @@ Turn off the Little Vane and Peek gestures in **Settings → Links**.
 ## Unfinished work and recovery
 
 Pages with unsaved form input are not put to sleep, so drafts survive switching tabs and
-Spaces. To keep specific sites always loaded, add them in **Settings → Advanced →
+Spaces, and moving a tab to a Space you have opened since launch. To keep specific sites always loaded, add them in **Settings → Advanced →
 Performance → Keep these sites loaded** (optionally with subdomains). This applies to
 every profile.
 

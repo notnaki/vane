@@ -3769,6 +3769,13 @@ package struct Stash {
         todayShape.insert(tab.id.uuidString, after: loose ? opener.uuidString : nil)
     }
 
+    /// A tab moved here from another Space, at the end of its section.
+    @MainActor mutating func append(_ tab: Tab) {
+        tabs.insert(tab, at: TabStore.clampedDestination(others: tabs.map(\.kind), moving: tab.kind, to: tabs.count))
+        let rows = tabs.filter { $0.kind == tab.kind }.map(\.id.uuidString)
+        if tab.kind == .pinned { pins.sync(tabs: rows) } else { todayShape.sync(tabs: rows) }
+    }
+
     @MainActor mutating func remove(_ id: Tab.ID) -> Tab? {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return nil }
         let tab = tabs.remove(at: i)
@@ -5001,7 +5008,7 @@ package struct Stash {
     /// Pinned rows and favourites are shared objects: a window still showing this one gets
     /// its home page loaded rather than a blank card.
     @discardableResult
-    private func sendHome(_ tab: Tab) -> Bool {
+    func sendHome(_ tab: Tab) -> Bool {
         guard let home = TabStore.goesHome(home: tab.homeURL, at: tab.currentURL) else { return false }
         tab.suspend()
         tab.park(url: home, Parked(title: TabStore.homeTitle(
@@ -5047,15 +5054,17 @@ package struct Stash {
     /// — see `closeSplit` and `TabRowGlyph.isPane`.
     /// `moving`: the page is not closing but leaving for somewhere else (another Space),
     /// so there is nothing for Reopen Closed Tab to bring back.
-    package func close(_ id: Tab.ID, byScript: Bool = false, asPane: Bool = false, moving: Bool = false) {
+    /// `handing`: it leaves with its page, for whoever this gives it to. See `SharedTabs.hand`.
+    package func close(_ id: Tab.ID, byScript: Bool = false, asPane: Bool = false, moving: Bool = false,
+                       handing: ((Tab) -> Void)? = nil) {
         Motion.animate(Look.tabClose) {
             sidebarObservation.withCompletedChanges {
-                closeNow(id, byScript: byScript, asPane: asPane, moving: moving)
+                closeNow(id, byScript: byScript, asPane: asPane, moving: moving || handing != nil, handing: handing)
             }
         }
     }
 
-    private func closeNow(_ id: Tab.ID, byScript: Bool, asPane: Bool, moving: Bool) {
+    private func closeNow(_ id: Tab.ID, byScript: Bool, asPane: Bool, moving: Bool, handing: ((Tab) -> Void)?) {
         SharedTabs.flush()
         guard !isTabLocked(id), let i = tabs.firstIndex(where: { $0.id == id }) else { return }
         // The page closed had the keyboard and is gone before the next one is up, so nothing
@@ -5134,9 +5143,9 @@ package struct Stash {
             if TabStore.remembersClosed(keep: outcome.keep, byScript: byScript,
                                         isPrivate: isPrivate, moving: moving) { ClosedTabs.push(tab) }
             SharedTabs.remove(id, from: self)
-            tab.tearDown()
+            if handing == nil { tab.tearDown() }
             _ = tabs.remove(at: i)
-            TabAudio.forget(id)        // else the maps grow by one per tab ever opened
+            if handing == nil { TabAudio.forget(id) } // else the maps grow by one per tab ever opened
             // Mutating @Published values also publishes when the mutation is a
             // no-op. Closing Today must not invalidate the unchanged pinned outline.
             var remainingPins = pins
@@ -5148,13 +5157,17 @@ package struct Stash {
             remainingToday.remove(tab: id.uuidString)
             remainingToday.removeEmptyFolders()
             if remainingToday != todayShape { todayShape = remainingToday }
-            MediaState.shared.forget(id)
-            // Closing GitHub's consent page by hand is abandoning the sign-in: the next
-            // "New Live Folder…" starts a fresh one rather than pointing at a tab that has
-            // gone. A no-op for every other tab, which is nearly all of them — and
-            // `existing`, not `shared`: a closing tab is no reason to make a live folders
-            // instance for a profile that never signed in.
-            LiveFoldersHooks.forgetAuthTab(profileID, id)
+            if let handing {
+                handing(tab)
+            } else {
+                MediaState.shared.forget(id)
+                // Closing GitHub's consent page by hand is abandoning the sign-in: the next
+                // "New Live Folder…" starts a fresh one rather than pointing at a tab that has
+                // gone. A no-op for every other tab, which is nearly all of them — and
+                // `existing`, not `shared`: a closing tab is no reason to make a live folders
+                // instance for a profile that never signed in.
+                LiveFoldersHooks.forgetAuthTab(profileID, id)
+            }
         }
         if renamingTab == id { renamingTab = nil }
         // A selection may only ever name tabs that exist: one closed under it — by ⌘W, by a
