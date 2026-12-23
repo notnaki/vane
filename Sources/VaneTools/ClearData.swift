@@ -197,19 +197,19 @@ struct ClearDataSheet: View {
 
             SettingsCard {
                 SettingsRow("Time range") {
-                    Picker("", selection: $options.range) {
+                    Picker("Time range", selection: $options.range) {
                         ForEach(BrowsingData.Range.allCases) { Text($0.title).tag($0) }
                     }
                     .labelsHidden().fixedSize()
                 }
                 SettingsRow("Browsing history") {
-                    Toggle("", isOn: $options.history).labelsHidden()
+                    Toggle("Browsing history", isOn: $options.history).labelsHidden()
                 }
                 SettingsRow("Cookies and site data") {
-                    Toggle("", isOn: $options.cookies).labelsHidden()
+                    Toggle("Cookies and site data", isOn: $options.cookies).labelsHidden()
                 }
                 SettingsRow("Cached files and images") {
-                    Toggle("", isOn: $options.cache).labelsHidden()
+                    Toggle("Cached files and images", isOn: $options.cache).labelsHidden()
                 }
                 Footnote(BrowsingData.summary(options))
                 Footnote("Open pages can retain or recreate data. Close affected tabs before clearing and reload them afterward. Vane’s site settings are kept.")
