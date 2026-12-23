@@ -241,7 +241,7 @@ private struct DeveloperBar: View {
                         }
                     }
                 }
-                .clipped()
+                .clipShape(TabShareOutline.bar(under: TabShares.shared.sharing(tab.id) != nil))
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
