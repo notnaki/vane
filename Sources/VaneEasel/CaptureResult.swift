@@ -142,7 +142,8 @@ import UniformTypeIdentifiers
             picker = NSSharingServicePicker(items: [image])
             picker?.show(relativeTo: overlay.menuFrame, of: overlay, preferredEdge: .minX)
         case .library:
-            guard let store, !store.isPrivate else { return }
+            // Return in Send To… runs the first row even after the row is shown as saved.
+            guard let store, !store.isPrivate, !state.saved else { return }
             let downloads = Downloads.manager(for: store.profileID)
             state.busy = true
             Task { [weak self] in
