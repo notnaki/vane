@@ -1374,7 +1374,8 @@ package final class StoreConnection {
                   [url.absoluteString, id], { _ in collision = true }) else { return false }
         guard !collision else { return rejectSemantic("That URL is already bookmarked.") }
         let folder: Any = folderID.map { (folderAliases[$0] ?? $0) as Any } ?? NSNull()
-        return run("UPDATE bookmarks SET url = ?, title = ?, folder_id = ? WHERE id = ?",
+        // A folder deleted meanwhile (other window, iCloud) leaves the page in Unfiled, not in no list.
+        return run("UPDATE bookmarks SET url = ?, title = ?, folder_id = (SELECT id FROM bookmark_folders WHERE id = ?) WHERE id = ?",
                    [url.absoluteString, title.trimmingCharacters(in: .whitespacesAndNewlines),
                     folder, id])
     }
@@ -1386,7 +1387,7 @@ package final class StoreConnection {
         return transaction {
             for chunk in marks.chunked(max: self.variableChunkSize(reserving: 1)) {
                 let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ",")
-                guard self.run("UPDATE bookmarks SET folder_id = ? WHERE id IN (\(placeholders))",
+                guard self.run("UPDATE bookmarks SET folder_id = (SELECT id FROM bookmark_folders WHERE id = ?) WHERE id IN (\(placeholders))",
                                [folder] + chunk.map { $0 as Any }) else { return false }
             }
             return true
