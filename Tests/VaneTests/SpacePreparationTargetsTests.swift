@@ -22,6 +22,7 @@ import XCTest
     /// A tab switch retires the prepared neighbours. They are refreshed, not built again; a
     /// neighbour whose own rows changed is, when its list is lazy.
     func testATabSwitchRefreshesThePreparedNeighbours() async throws {
+        try XCTSkipIf(Motion.spaceReduced, "system Reduce Motion is on: nothing slides, so nothing is prepared")
         TestEnvironment.prepare()
         _ = NSApplication.shared
         let manager = ProfileManager.shared

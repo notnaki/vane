@@ -58,6 +58,9 @@ import XCTest
         let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.listener.port!.rawValue)/\(stem).bin"))
         var web: WKWebView? = WKWebView()
         let store = WKWebsiteDataStore.nonPersistent()
+        // WebKit's network process must be up: a slow Mac can take so long to start it that WebKit
+        // kills it, and a download caught in that breaks off with nothing received.
+        _ = await store.httpCookieStore.allCookies()
         web?.startDownload(using: URLRequest(url: url)) { downloads.start($0, store: store) }
         try await wait("started") { downloads.current?.name.hasPrefix(stem) == true }
         web = nil
