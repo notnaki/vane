@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import vane
 @testable import VaneImport
 
 /// Import lists browser profiles by the names the browser shows. Made-up files only.
