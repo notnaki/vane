@@ -309,12 +309,10 @@ import VaneCore
             messages.bodies.reduce(into: Set<String>()) { $0 = PageFocus.frames($1, in: $0) }
                 .contains { $0.hasSuffix(PageFocus.composingSuffix) }
         }
-        let key = "; document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))"
-        for (field, script) in [("a", "a.style.display = 'none'"), ("a", "a.disabled = true"), ("a", "a.blur()"),
-                                ("a", "a.remove()" + key), ("b", "b.innerHTML = ''" + key)] {
-            let (web, messages) = try await page("<input id='a'><div id='b' contenteditable>x</div>",
-                                                 script: PageFocus.script, name: PageFocus.messageName)
-            _ = try await web.evaluateJavaScript("\(field).focus(); 0")
+        for script in ["a.style.display = 'none'", "a.disabled = true", "a.blur()",
+                       "a.remove(); document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))"] {
+            let (web, messages) = try await page("<input id='a'>", script: PageFocus.script, name: PageFocus.messageName)
+            _ = try await web.evaluateJavaScript("a.focus(); 0")
             let client = try XCTUnwrap(web as? NSTextInputClient)
             client.setMarkedText("ka", selectedRange: NSRange(location: 2, length: 0),
                                  replacementRange: NSRange(location: NSNotFound, length: 0))

@@ -36,7 +36,7 @@ import VaneLiveFolders
             all.map { ["name": $0.name, "summary": $0.summary, "touch": $0.touch.rawValue] }
         },
         Method(name: "tabs.list", summary: "tabs [space]", .reads) { request in
-            let space = try request.string("space").map { try space(named: $0) }
+            let space: Space? = try request.string("space").map { try Self.space(named: $0) }
             return everyTab().filter { space == nil || $0.space?.id == space?.id }.map(describe)
         },
         Method(name: "windows.list", summary: "browser windows", .reads) { _ in
@@ -52,7 +52,7 @@ import VaneLiveFolders
         Method(name: "tabs.open", summary: "url [space] [background] [new]", .acts) { request in
             let url = try webURL(request.require("url"))
             let background = request.bool("background")
-            let space = try request.string("space").map { try space(named: $0) }
+            let space: Space? = try request.string("space").map { try Self.space(named: $0) }
             // A tab already showing the url is reused, unless `new`: only one of the profile
             // the new tab would open in (the Space's, else the front window's).
             let profile = space?.profileID ?? front(little: false)?.profileID
