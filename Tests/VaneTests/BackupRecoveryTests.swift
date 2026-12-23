@@ -115,6 +115,8 @@ import VaneCore
         XCTAssertTrue(BackupSchedule.isDue(lastAttempt: nil, now: now))
         XCTAssertFalse(BackupSchedule.isDue(lastAttempt: now, now: now.addingTimeInterval(3239)))
         XCTAssertTrue(BackupSchedule.isDue(lastAttempt: now, now: now.addingTimeInterval(3240)))
+        // The clock was set back a day: due at once, not in a day.
+        XCTAssertTrue(BackupSchedule.isDue(lastAttempt: now, now: now.addingTimeInterval(-86_400)))
     }
     func testUnchangedRetryReconcilesFailedRetentionAndKeepsReportingFailure() async throws {
         let f = try fixture(), recovery = BackupRecovery(library: f.library)
