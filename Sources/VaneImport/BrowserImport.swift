@@ -673,8 +673,12 @@ extension BrowserImport {
             guard identity.runModal() == .alertFirstButtonReturn else { return nil }
             if picked.index > 0 { browser = ChromiumCookies.browsers[picked.index - 1] }
         }
+        let parent = folder.deletingLastPathComponent()
+        let name = places
+            ? geckoNames(parent.deletingLastPathComponent().appendingPathComponent("profiles.ini"))[folder.standardizedFileURL.path]
+            : chromiumNames(parent.appendingPathComponent("Local State"))[folder.lastPathComponent]
         return BrowserProfile(browser: browser, profile: folder.lastPathComponent, path: folder,
-                              hasHistory: history || places, hasBookmarks: marks || places)
+                              hasHistory: history || places, hasBookmarks: marks || places, name: name)
     }
 
     private enum Family {
