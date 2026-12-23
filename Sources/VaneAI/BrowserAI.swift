@@ -146,11 +146,14 @@ import SwiftUI
     }
     private static func reply<T: Decodable>(_ type: T.Type, feature: AIFeature, isPrivate: Bool = false, prompt: String, tokens: Int,
                                            isCurrent: @escaping @MainActor () -> Bool = { true }) async -> T? {
-        guard !isPrivate, isCurrent(), ready(for: feature), let connection = state.connection(for: feature), inFlight < 2,
+        // The cap keeps background naming and grouping from piling up; a question the user
+        // asked and waits for (a summary, Ask on Page) never loses to them.
+        let background = feature != .summaries && feature != .askOnPage
+        guard !isPrivate, isCurrent(), ready(for: feature), let connection = state.connection(for: feature), !background || inFlight < 2,
               Date.now >= (limitedUntil[connection.id] ?? .distantPast) else { return nil }
         let revision = revision
-        inFlight += 1
-        defer { inFlight -= 1 }
+        if background { inFlight += 1 }
+        defer { if background { inFlight -= 1 } }
         do {
             let text = try await complete(connection, prompt: prompt, tokens: tokens, isPrivate: isPrivate) {
                 isCurrent() && enabled && revision == self.revision && state.connection(for: feature) == connection
