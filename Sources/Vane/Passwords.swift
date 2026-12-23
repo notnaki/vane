@@ -553,7 +553,12 @@ package enum Passwords {
             }
             try checkServiceCancellation()
             if offer.update && sameIdentity {
-                guard existing != nil else { throw Failure(status: errSecItemNotFound) }
+                // Deleted since the offer (Settings, or another Mac through iCloud Keychain):
+                // ask again as a new save, instead of failing every Update with "not found".
+                guard existing != nil else {
+                    return .review(PendingSave(attempt: offer.attempt, revision: revision, port: origin.port,
+                        host: origin.host, account: account, password: password, update: false))
+                }
                 try operations.update(.init(origin: origin, account: account), origin, account, password, profileID)
             } else {
                 try operations.insert(origin, account, password, profileID)

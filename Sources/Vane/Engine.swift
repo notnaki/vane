@@ -3476,7 +3476,9 @@ package struct TitleReveal: Equatable, Sendable {
         case .review(var updated):
             updated.page = offer.page
             pendingSave = updated
-            passwordSaveProblem = "A saved login exists or changed since this offer. Review it before choosing Update."
+            passwordSaveProblem = updated.update
+                ? "A saved login exists or changed since this offer. Review it before choosing Update."
+                : "The saved login was deleted since this offer. Choose Save to keep this password."
         case .saved:
             passwordSaveProblem = nil
             axAnnounce(offer.update ? "Password updated." : "Password saved.")
