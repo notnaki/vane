@@ -588,7 +588,7 @@ import Foundation
                 defaults.set(UUID().uuidString, forKey: "icloud.deviceID")
             }
             // After a backup restore, what it brought back wins over what was just merged.
-            try await journal.reassertRestored(beforeApply, enabled: enabled)
+            try await journal.reassertRestored(beforeApply, enabled: enabled, complete: result.complete)
             guard admitted(token) else { return }
             let items = await journal.items(enabled: enabled)
             let deleted = await journal.deleted(enabled: enabled)
@@ -618,11 +618,12 @@ import Foundation
             if let state = result.state { try await journal.setEngineState(state, expectedAccount: account, refetches: refetches) }
             try await journal.setEpochs(result.epochs)
             guard admitted(token) else { return }
+            // After a part of iCloud too: the next round no longer knows which Space was the first.
+            if let firstSpace { library?.dropFirstSpace(firstSpace) }
             if !result.complete {
                 // Only part of iCloud came in: nothing that needs all of it, and fetch the rest now.
                 syncAgain = true; status = "Downloading from iCloud…"; return
             }
-            if let firstSpace { library?.dropFirstSpace(firstSpace) }
             // What this round did not send: what is new here, and what was past `outgoing`'s limit.
             if !joining.isEmpty || (pending.count < waiting && !result.acknowledged.isEmpty),
                !(await journal.outgoing(enabled: enabled)).isEmpty { syncAgain = true }

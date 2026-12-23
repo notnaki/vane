@@ -53,6 +53,26 @@ final class WiderSync3Tests: XCTestCase {
         let joined = await journal.joining([.bookmarks])
         XCTAssertEqual(joined, [])
     }
+    /// A restored backup wins over what every pass of one download brings in, not only the first.
+    func testRestoredBackupWinsInEveryPass() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let journal = try ICloudJournal(directory: directory, deviceID: "a")
+        let restored = ICloudItem(category: .bookmarks, id: "x", profileID: nil, parentID: nil, fields: ["title": Data("restored".utf8)])
+        try await journal.capture([restored], enabled: [.bookmarks])
+        try await journal.noteRestore([.bookmarks], restored: [.bookmarks: [restored.key]], inventory: nil)
+        try await journal.reassertRestored([restored], enabled: [.bookmarks], complete: false)
+        var newer = Self.record("x")
+        newer.fields["title"] = ICloudField(value: Data("newer".utf8), version: ICloudVersion(vector: ["a": 1, "b": 9], writer: "b", counter: 9))
+        try await journal.merge([newer])
+        let merged = await journal.items(enabled: [.bookmarks])
+        XCTAssertEqual(merged.first?.fields["title"], Data("newer".utf8))
+        try await journal.reassertRestored([restored], enabled: [.bookmarks])
+        let items = await journal.items(enabled: [.bookmarks]), left = await journal.restored
+        XCTAssertEqual(items.first?.fields["title"], Data("restored".utf8))
+        XCTAssertNil(left)
+    }
     static func record(_ id: String) -> ICloudRecord {
         ICloudRecord(category: .bookmarks, id: id, profileID: nil, parentID: nil,
                      fields: ["title": ICloudField(value: Data(String(repeating: "x", count: 200).utf8),

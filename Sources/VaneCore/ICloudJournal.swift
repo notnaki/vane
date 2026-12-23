@@ -287,7 +287,9 @@ public actor ICloudJournal {
     /// deleted; one changed elsewhere since left the restored set as it arrived (`merge`).
     /// Profiles and Spaces cannot come back, nor anything inside them: their deletion is
     /// permanent in iCloud (`ICloudDeletionFence`).
-    public func reassertRestored(_ local: [ICloudItem], enabled: Set<ICloudCategory>) throws {
+    /// `complete: false` after a part of iCloud: the rest of the exchange still comes, and the
+    /// backup wins over that too.
+    public func reassertRestored(_ local: [ICloudItem], enabled: Set<ICloudCategory>, complete: Bool = true) throws {
         guard let restored = state.restored, restored.keys.contains(where: enabled.contains) else { return }
         let present = Dictionary(local.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         var next = state
@@ -309,7 +311,7 @@ public actor ICloudJournal {
                 next.baseline[key] = item; next.observedAbsences?.remove(key)
             }
         }
-        Self.dropRestored(Set(restored.keys).intersection(enabled), in: &next)
+        if complete { Self.dropRestored(Set(restored.keys).intersection(enabled), in: &next) }
         try save(next)
     }
     private static func dropRestored(_ categories: Set<ICloudCategory>, in next: inout State) {
