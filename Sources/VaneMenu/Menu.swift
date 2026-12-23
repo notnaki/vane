@@ -885,7 +885,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         item("Export History (JSON)…", "") { ToolsHooks.export(.historyJSON, ProfileManager.activeProfileID) },
         item("Export History (CSV)…", "") { ToolsHooks.export(.historyCSV, ProfileManager.activeProfileID) },
         .separator(),
-        item(.clearArchive) {
+        validated(item(.clearArchive) {
             guard let store = Windows.main else { return }
             let archive = Archive.shared(for: store.profileID)
             let a = NSAlert()
@@ -896,7 +896,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             a.addButton(withTitle: "Clear"); a.addButton(withTitle: "Cancel")
             a.buttons.first?.hasDestructiveAction = true
             if a.runModal() == .alertFirstButtonReturn { archive.clear() }
-        },
+        }) { Windows.main.map { !Archive.shared(for: $0.profileID).entries.isEmpty } ?? false },
         item(.clearHistory) {
             let a = NSAlert()
             a.messageText = "Clear all browsing history?"
