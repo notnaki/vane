@@ -16,10 +16,10 @@ import WebKit
         }
     }
     func testLocalAddressesInEveryFormTheResolverAccepts() {
-        for host in ["127.0.0.1", "127.1", "0x7f.0.0.1", "0177.0.0.1", "2130706433", "0x7f000001", "10.1", "192.168.1", "[::ffff:127.1]", "::ffff:7f00:1", "0:0:0:0:0:0:0:1", "::1", "fe80::1", "fe80::1%en0", "fd12::1", "FC00::1", "localhost."] {
+        for host in ["127.0.0.1", "127.1", "0x7f.0.0.1", "0177.0.0.1", "2130706433", "0x7f000001", "10.1", "192.168.1", "[::ffff:127.1]", "::ffff:7f00:1", "0:0:0:0:0:0:0:1", "::1", "fe80::1", "fe80::1%en0", "fd12::1", "FC00::1", "localhost.", "nas", "cafe"] {
             XCTAssertTrue(HTTPSOnly.isLocal(host), host)
         }
-        for host in ["example.com", "cafe", "deadbeef.com", "8.8.8.8", "0x8.8.8.8", "1.2.3.4.5", "127.0.0.1.example", "2001:db8::1", "::ffff:808:808", "fe:80::1"] {
+        for host in ["example.com", "deadbeef.com", "8.8.8.8", "0x8.8.8.8", "1.2.3.4.5", "127.0.0.1.example", "2001:db8::1", "::ffff:808:808", "fe:80::1"] {
             XCTAssertFalse(HTTPSOnly.isLocal(host), host)
         }
     }

@@ -138,7 +138,7 @@ import vane
       const writing = async s => {
         const asked = gesture();
         const state = await call('query', { h: ref(s), mode: 'readwrite' });
-        if (state === 'prompt' && asked) await call('request', { h: ref(s), mode: 'readwrite' });
+        if (state === 'prompt' && asked) try { await call('request', { h: ref(s), mode: 'readwrite' }); } catch {}
       };
 
       method(F, 'getFile', async function () {
