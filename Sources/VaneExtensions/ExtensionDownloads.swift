@@ -227,7 +227,8 @@ import VaneCore
             if case .failed(let why) = item.state { reason = why }
             let (state, paused, error) = ExtensionDownloadsAPI.state(item.status, reason: reason)
             let url = ExtensionDownloadsAPI.reported(item.byExtension?.url ?? item.source?.absoluteString ?? "")
-            let size: Int64 = item.total > 0 ? item.total : -1
+            // A finished download whose size was never announced (chunked) has its written bytes as its size, as in Chrome.
+            let size: Int64 = item.total > 0 ? item.total : item.status == .done && item.received > 0 ? item.received : -1
             var entry: [String: Any] = [
                 "id": id, "url": url, "finalUrl": item.transfer.map { ExtensionDownloadsAPI.reported($0.absoluteString) } ?? url,
                 "referrer": "", "filename": item.url?.path ?? "",
