@@ -1444,8 +1444,10 @@ import vane
             ;(() => {
               const native = globalThis.browser?.runtime;
               if (globalThis.chrome !== undefined || typeof native?.sendMessage !== 'function') return;
+              // Match patterns never see the fragment: `/app` still matches `/app#settings`.
+              const url = location.href.split('#')[0];
               const ids = \(String(decoding: json, as: UTF8.self))
-                .filter(([, patterns]) => patterns.some(pattern => new RegExp(pattern).test(location.href))).map(([id]) => id);
+                .filter(([, patterns]) => patterns.some(pattern => new RegExp(pattern).test(url))).map(([id]) => id);
               if (!ids.length) return;
               let lastError;
               const settle = (promise, callback) => {
