@@ -627,7 +627,8 @@ struct EaselCard: View {
         RoundedRectangle(cornerRadius: 2).fill(EaselColors.paper).frame(width: 8, height: 8)
             .overlay(RoundedRectangle(cornerRadius: 2).stroke(EaselColors.selection, lineWidth: 1.5))
             .frame(width: 24, height: 24).allowsHitTesting(false)
-            .accessibilityLabel("Resize \(corner.rawValue) corner")
+            // Drawn only: the pointer layer does the resizing, so there is nothing here to press.
+            .accessibilityHidden(true)
     }
     private func pointerDrag(_ translation: CGSize, _ corner: EaselItemLayout.Corner?, _ finished: Bool) {
         manipulating = !finished
