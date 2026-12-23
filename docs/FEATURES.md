@@ -250,7 +250,7 @@ Adding the same site again from the same profile rebuilds the app in place.
   images may be missing.
 - Private windows can't save to the Reading Queue, create Easels, or save captures to
   Library. Little Vane windows can't create or open Easels either.
-- Translation works one text block at a time (up to 5,000 per page) and skips iframes
+- Translation works one text block at a time (5,000 at a time, 20,000 per page) and skips iframes
   and shadow DOM.
 - Full-page captures skip infinite-scroll content that hasn't loaded.
 - Easel images over 8 MB, 16,000 pixels on a side, or 32 megapixels are refused.
