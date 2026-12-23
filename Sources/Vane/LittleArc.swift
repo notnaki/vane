@@ -103,12 +103,8 @@ import SwiftUI
         // Centred, and cascading from there once there is more than one — deliberately no
         // frame autosave: a Little Arc is not a window the user arranges, it is one that
         // appears in the middle of the screen with the thing they clicked in it. The screen
-        // with the key window, as `NSScreen.main` means: `center()` on a window made at the
-        // origin picks the primary display, away from a window on a second one.
-        if let area = NSScreen.main?.visibleFrame {
-            window.setFrameOrigin(NSPoint(x: area.midX - window.frame.width / 2,
-                                          y: area.midY - window.frame.height / 2))
-        } else { window.center() }
+        // with the key window, as `NSScreen.main` means.
+        window.center(on: NSScreen.main)
         // Two links from the same message must not land exactly on top of each other, and
         // the tenth must not be off the bottom of the screen: the step is dropped as soon as
         // the whole window would no longer fit, which starts the pile again from the centre.
