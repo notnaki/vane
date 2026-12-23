@@ -50,7 +50,8 @@ import Foundation
     package static func split(_ input: String) -> [String] {
         let whole = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if !whole.contains(where: \.isWhitespace), whole.components(separatedBy: "://").count < 3,
-           Search.isExplicitNavigation(whole) { return [whole] }
+           Search.isExplicitNavigation(whole),
+           !whole.split(separator: ",").allSatisfy({ Search.isExplicitNavigation(String($0)) }) { return [whole] }
         let characters = Array(input)
         func isNumber(_ i: Int) -> Bool { characters.indices.contains(i) && characters[i].isNumber }
         var out: [String] = []

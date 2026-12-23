@@ -232,6 +232,19 @@ import VaneCore
         XCTAssertEqual(kept.fingerprint, store.fingerprint(of: spaces[0].id), "its pages are still the Space's")
     }
 
+    /// With a second window showing that Space, the new tab was dropped at its next change.
+    func testAPopupFromAHiddenSpaceReachesTheWindowShowingIt() throws {
+        let (store, opener, spaces) = try hidden()
+        let second = open(store.profileID, spaces[0], session: nil)
+        let reading = second.current
+        let web = store.popup(WKWebViewConfiguration(), placement: .tab(focus: true), opener: opener.id)
+        XCTAssertEqual(second.current, reading)
+        XCTAssertTrue(second.tabs.contains { $0.existingWeb === web })
+        second.newTab(URL(string: "about:blank"))
+        SharedTabs.flush()
+        XCTAssertTrue(try XCTUnwrap(store.stashes[spaces[0].id]).tabs.contains { $0.existingWeb === web })
+    }
+
     /// A sign-in tab that closed itself behind the window came back at the next launch.
     func testATabThatClosedItselfInAHiddenSpaceIsNotSaved() throws {
         let (store, tab, spaces) = try hidden()
@@ -289,6 +302,26 @@ import VaneCore
         try await compatibilityWait { messages.bodies.contains { ($0 as? [String: Any])?["editable"] as? Bool == true } }
     }
 
+    /// Escape and ⌘← stayed dead when a page took the field away in the middle of a word:
+    /// WebKit sends no `compositionend` then.
+    func testAWordAnInputMethodWasWritingEndsWithItsField() async throws {
+        func composing(_ messages: Messages) -> Bool {
+            messages.bodies.reduce(into: Set<String>()) { $0 = PageFocus.frames($1, in: $0) }
+                .contains { $0.hasSuffix(PageFocus.composingSuffix) }
+        }
+        for script in ["a.style.display = 'none'", "a.disabled = true", "a.blur()",
+                       "a.remove(); document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))"] {
+            let (web, messages) = try await page("<input id='a'>", script: PageFocus.script, name: PageFocus.messageName)
+            _ = try await web.evaluateJavaScript("a.focus(); 0")
+            let client = try XCTUnwrap(web as? NSTextInputClient)
+            client.setMarkedText("ka", selectedRange: NSRange(location: 2, length: 0),
+                                 replacementRange: NSRange(location: NSNotFound, length: 0))
+            try await compatibilityWait { composing(messages) }
+            _ = try await web.evaluateJavaScript("\(script); 0")
+            try await compatibilityWait { !composing(messages) }
+        }
+    }
+
     /// Links in web components and drawings had no address at the bottom of the page.
     func testHoveringALinkInAComponentOrADrawingShowsItsAddress() async throws {
         let (web, messages) = try await page("""
@@ -337,6 +370,20 @@ import VaneCore
         XCTAssertEqual(chord([",", "<", "w", "W"], .control), ",", "a Latin layout is what it says")
         XCTAssertEqual(chord(["й", "Й", "q", "Q"], []), "й", "typing is not a shortcut")
         XCTAssertEqual(chord(["ф", "Ф", "a", "A"], plain: "t"), "t", "an event made by hand")
+    }
+
+    func testAShortcutRecordedAsARussianLetterStillWorks() throws {
+        let saved = Keybindings.defaults, cached = Keybindings.cached
+        defer { Keybindings.defaults = saved; Keybindings.cached = cached }
+        Keybindings.defaults = try XCTUnwrap(UserDefaults(suiteName: "vane.test.\(UUID())"))
+        Keybindings.cached = .init(bindings: [Command.newTab.rawValue: Keybinding("й", [.command, .option]),
+                                              Command.nextTab.rawValue: Keybinding("с", .command)])
+        func pressed(_ chord: String, _ plain: String, _ mods: Keybinding.Mods) -> Keybinding {
+            Keybindings.recorded(Keybinding(chord, mods), plain: Keybinding(plain, mods))
+        }
+        XCTAssertEqual(pressed("q", "й", [.command, .option]).key, "й")
+        XCTAssertEqual(pressed("w", "ц", [.command, .option]).key, "w", "nothing was recorded there")
+        XCTAssertEqual(pressed("c", "с", .command).key, "c", "Copy stays Copy")
     }
 
     func testUseSelectionForFindReadsThePageAndItsFieldsButNoPassword() async throws {
@@ -403,6 +450,7 @@ import VaneCore
         XCTAssertEqual(InstantLinks.split("1,5 euro in dollars, weather"), ["1,5 euro in dollars", "weather"])
         XCTAssertEqual(InstantLinks.split("https://a.com, https://b.com"), ["https://a.com", "https://b.com"])
         XCTAssertEqual(InstantLinks.split("a.com,b.com"), ["a.com", "b.com"])
+        XCTAssertEqual(InstantLinks.split("github.com/a,github.com/b"), ["github.com/a", "github.com/b"])
     }
 
     func testTheMediaTrayKeepsJoinedLetters() {

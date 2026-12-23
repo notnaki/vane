@@ -159,6 +159,13 @@ extension TabStore {
     /// screen stays.
     private func adoptHidden(_ tab: Tab, opener: Tab.ID?) -> Bool {
         guard let opener, let space = space(stashing: opener) else { return false }
+        // Another window shows that Space: its row is the real one, and reaches the copies.
+        if sharesTabs, let live = TabStore.all.first(where: {
+            $0 !== self && $0.sharesTabs && $0.profileID == profileID && $0.currentSpaceID == space
+        }) {
+            live.adoptBeside(tab, opener: opener, focus: false)
+            return true
+        }
         wire(tab)
         tab.kind = .today
         tab.sharedSpaceID = space

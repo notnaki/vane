@@ -54,8 +54,10 @@ package struct Keybinding: Codable, Hashable, Sendable {
 
     /// From a key-down event, so a recorder view can capture one. Nil for events that
     /// carry no character at all (modifier presses, dead keys).
-    package init?(event: NSEvent) {
-        guard let chars = event.chordCharacters, !chars.isEmpty else { return nil }
+    /// `plain` reads the letter on the key instead of the layout's ⌘ letter.
+    package init?(event: NSEvent, plain: Bool = false) {
+        guard let chars = plain ? event.charactersIgnoringModifiers : event.chordCharacters,
+              !chars.isEmpty else { return nil }
         var mods: Mods = []
         let flags = event.modifierFlags
         if flags.contains(.control) { mods.insert(.control) }
@@ -649,6 +651,14 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         return Command.allCases.first { Keybindings.binding(for: $0) == binding }
     }
 
+    /// A shortcut recorded before chords followed the layout's ⌘ letters was saved as the
+    /// letter on the key, "й", and keeps working — unless the chord is one the system owns.
+    static func recorded(_ chord: Keybinding, plain: Keybinding) -> Keybinding {
+        guard plain != chord, !plain.key.allSatisfy(\.isASCII),
+              reserved(chord) == nil, command(for: plain) != nil else { return chord }
+        return plain
+    }
+
     /// A second chord for a command, on top of the one the menu shows and the Shortcuts pane
     /// rebinds. Arc binds Back and Forward to both ⌘[ / ⌘] and ⌘← / ⌘→, and the arrows are
     /// the pair most people reach for.
@@ -789,7 +799,9 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     ///   NSEvent.addLocalMonitorForEvents(matching: .keyDown) { Keybindings.handle($0) ? nil : $0 }
     /// True means "consumed" — the caller must swallow the event.
     package static func handle(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown, let b = Keybinding(event: event) else { return false }
+        guard event.type == .keyDown, let chord = Keybinding(event: event),
+              let plain = Keybinding(event: event, plain: true) else { return false }
+        let b = recorded(chord, plain: plain)
         guard runs(modal: NSApp.modalWindow != nil, sheet: sheetIsUp) else { return false }
         // The global shortcut monitor runs before a popup's local event handler.
         // Never archive the underlying tab when the action popup owns the key.
@@ -950,29 +962,39 @@ extension NSEvent {
           webkit.messageHandlers.\(messageName).postMessage({ frame: frame + what, editable: v });
         } catch (e) {}
       }
+      function active() {
+        var el = document.activeElement;
+        while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+        return el;
+      }
       function post(v) {
         if (v === last) return;
         last = v;
         tell("", v);
       }
-      // An input method composing in this frame, told as a frame of its own.
-      var ime = false;
-      function compose(v) { if (v !== ime) { ime = v; tell("\(composingSuffix)", v); } }
-      function composition(e) { if (e.isTrusted) compose(e.type === "compositionstart"); }
+      // An input method composing in this frame, told as a frame of its own: the field it is
+      // in, since WebKit sends no `compositionend` when the page hides or disables that field.
+      var ime = null;
+      function compose(el) {
+        if (!el !== !ime) tell("\(composingSuffix)", !!el);
+        ime = el;
+      }
+      function composition(e) { if (e.isTrusted) compose(e.type === "compositionstart" ? active() : null); }
       function send() {
-        var el = document.activeElement;
-        while (el && el.shadowRoot && el.shadowRoot.activeElement) {
-          el = el.shadowRoot.activeElement;
-        }
+        var el = active();
+        if (ime && el !== ime) compose(null);
         post(editable(el));
       }
       function later() { setTimeout(send, 0); }
-      function leave() { compose(false); post(false); }
+      function key() { if (ime) send(); }
+      function leave() { compose(null); post(false); }
       window.__vaneEdit = function () {
         document.addEventListener("focusin", send, true);
         document.addEventListener("focusout", later, true);
         document.addEventListener("compositionstart", composition, true);
         document.addEventListener("compositionend", composition, true);
+        // Removing the field sends nothing at all; the next key finds out.
+        window.addEventListener("keydown", key, true);
         window.addEventListener("pagehide", leave);
         window.addEventListener("pageshow", send);
         send();

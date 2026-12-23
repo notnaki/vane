@@ -2446,7 +2446,8 @@ package struct TitleReveal: Equatable, Sendable {
                 stoppedLoad = nil
                 provisional = false
                 provisionalTarget = nil
-                if !editing { address = committedURL?.absoluteString ?? "" }
+                // Nothing committed yet: the typed address stays, to correct or try again.
+                if !editing, let committedURL { address = committedURL.absoluteString }
             }
             return
         }
