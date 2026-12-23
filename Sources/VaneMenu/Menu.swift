@@ -142,6 +142,13 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     let developer = item(.toggleDeveloperMode) {
         if let tab = Windows.current?.active { DeveloperMode.toggle(tab) }
     }
+    // A per-tab mode: the tick says whether the page in front has it, as the command bar's
+    // Turn On / Turn Off does.
+    validated(developer) { [weak developer] in
+        let tab = Windows.current?.active
+        developer?.state = tab?.developer == true ? .on : .off
+        return tab != nil
+    }
     // The SPI is the only way in from a menu item; without it, say so rather than
     // offering a item that quietly does nothing.
     for i in [inspector, console] {
