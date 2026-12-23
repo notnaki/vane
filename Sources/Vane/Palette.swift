@@ -1841,7 +1841,16 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// else the tab it was opened on. Made only now, so a dismissed bar never leaves an
     /// empty tab behind.
     private func target(inNewTab: Bool = false) -> Tab {
-        if Palette.opensInNewTab(mode: mode, commandHeld: inNewTab, hasActiveTab: store.active != nil) { return store.newBlankTab() }
+        if Palette.opensInNewTab(mode: mode, commandHeld: inNewTab, hasActiveTab: store.active != nil) {
+            // One page per Little Vane (`TabStore.newTab`): ⌘Return there gets a Little Vane of
+            // its own, as `ClosedTabs.Entry.reopen` does, rather than a second page hiding the first.
+            if store.isLittle, store.active != nil {
+                let little = LittleArc.open(nil, isPrivate: store.isPrivate, profileID: store.profileID)
+                little.palette = nil
+                return little.newBlankTab()
+            }
+            return store.newBlankTab()
+        }
         // A Space switch is the user's; within the Space, the tab it opened on or, if a page
         // closed that one, a fresh tab rather than whichever was selected next.
         if openedOn.space == store.currentSpaceID, let id = openedOn.tab {
