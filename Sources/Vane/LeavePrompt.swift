@@ -115,6 +115,11 @@ extension TabStore {
         }
     }
 
+    /// Those of `ids` whose page loads again when moved to `space`: they are asked as a close is.
+    func reloading(_ ids: [Tab.ID], movedTo space: UUID, as kind: TabKind) -> [Tab.ID] {
+        tabs.filter { ids.contains($0.id) && !SharedTabs.keepsPage($0, from: self, to: space, as: kind) }.map(\.id)
+    }
+
     /// Whether closing `tab` here takes its page down: a pinned pane, or a favourite another
     /// window is showing, stays loaded, unless the close is what sends it back to its home page.
     func closingDrops(_ tab: Tab, asPane: Bool = false) -> Bool {

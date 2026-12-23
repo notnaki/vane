@@ -310,7 +310,7 @@ extension TabStore {
         // worse than saying nothing.
         Task { [weak self] in
             guard let self else { return }
-            guard await leaves(ids) else { return }
+            guard await leaves(reloading(ids, movedTo: space, as: kind)) else { return }
             for id in ids { await SpaceToolsHooks.moveTabAsync(id, space, kind, self) }
             let gone = ids.filter { id in !tabs.contains { $0.id == id } }.count
             let name = strip.first { $0.id == space }?.name ?? "the space"
