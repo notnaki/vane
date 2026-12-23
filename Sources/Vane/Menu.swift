@@ -74,8 +74,9 @@ import WebKit
         guard panel.runModal() == .OK, let destination = panel.url,
               tab.existingWeb === web, tab.readingDocumentGeneration == document else { return }
         web.createWebArchiveData { result in
-            guard case .success(let data) = result else { return }
-            try? data.write(to: destination)
+            // Atomic, so a failed write leaves a replaced file as it was; and said, not silent.
+            do { try result.get().write(to: destination, options: .atomic) }
+            catch { Toasts.show("Couldn’t save page", kind: .error, detail: error.localizedDescription) }
         }
     }
 }
