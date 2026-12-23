@@ -110,9 +110,11 @@ extension Downloads {
 
     /// Clears the history. Running and paused rows stay: the list is the only handle on
     /// them, and "clear" should not silently throw away a resumable transfer.
+    /// Captures saved to Media stay too: they are kept files, and dropping their rows would trash them.
     func clearHistory() {
-        for i in items where !i.status.isLive { drop(i) }
-        items = items.filter(\.status.isLive)
+        let keep = items.filter { $0.status.isLive || isCapture($0) }
+        for i in items where !i.status.isLive && !isCapture(i) { drop(i) }
+        items = keep
         // The user asked for the history gone, so no copy of an unreadable list is kept
         // either, whether this save would make one or an earlier one already did.
         listUnreadable = false
