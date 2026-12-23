@@ -273,7 +273,10 @@ import VaneCore
                 let items = list()
                 let quiet = items.map { $0.filter { $0.key != "bytesReceived" } }
                 let data = try JSONSerialization.data(withJSONObject: quiet, options: [.sortedKeys])
-                let stamp = String(data.hashValue)
+                // Not `data.hashValue`: Data hashes only its length and first 80 bytes.
+                var hasher = Hasher()
+                data.withUnsafeBytes { hasher.combine(bytes: $0) }
+                let stamp = String(hasher.finalize())
                 if stamp != after { return ["stamp": stamp, "items": items] }
                 let left = deadline - .now
                 guard left > .zero else { return ["stamp": stamp, "items": items] }
