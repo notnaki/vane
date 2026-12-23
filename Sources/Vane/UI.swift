@@ -6825,8 +6825,10 @@ private struct TabRowContent: View {
     }
 
     private func closeOthers() {
-        // Favourites and pinned tabs are not "other tabs" — they stay whatever happens.
-        store.archiveToday(store.tabs.filter { $0.id != tab.id && $0.kind == .today }.map(\.id))
+        // Favourites and pinned tabs are not "other tabs" — they stay whatever happens, and
+        // neither do the panes of this tab's own split, which are one row with it.
+        let keep = Set(store.split(containing: tab.id)?.tabs ?? [tab.id])
+        store.archiveToday(store.tabs.filter { !keep.contains($0.id) && $0.kind == .today }.map(\.id))
     }
 }
 
