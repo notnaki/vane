@@ -6769,7 +6769,9 @@ private struct TabRowContent: View {
         .accessibilityAction(named: "Rename Tab") { store.renamingTab = tab.id }
         .accessibilityAction(named: "Duplicate Tab") { TabActions.duplicate(tab, in: store) }
         .accessibilityActions {
-            if !store.isPrivate { Button("Favourite Tab") { store.move(tab.id, to: .favourite) } }
+            if !store.isPrivate && tab.kind != .favourite {
+                Button("Favourite Tab") { store.move(tab.id, to: .favourite) }
+            }
         }
         .accessibilityAction(named: "Close Other Tabs") { closeOthers() }
         .accessibilityAction(named: muted ? "Unmute Tab" : "Mute Tab") {
