@@ -6,18 +6,15 @@ import vane
 /// LittleArc.swift; vane reaches it through `LinksHooks.moveLittle` / `pickSpace`, once
 /// per click or ⌘O, never per frame.
 extension LittleArc {
-    /// Hand the page over to an ordinary window and close the Little Arc. The tab arrives on
-    /// the same page with the same back/forward list and scroll offset — `park` + `resume`
-    /// is the same pair a Space switch goes through — rather than as a fresh load of the
-    /// url, which would lose wherever the user had clicked to.
-    ///
-    /// ponytail: the page is re-created in the target window rather than the live `Tab`
-    /// being moved between stores. Moving it would keep the WebContent process, but every
-    /// callback on that tab is bound to the store it was made in, so it is a rebind and a
-    /// hand-off either way. Ceiling: the page reloads from its interaction state, so an
-    /// unsubmitted form goes with it but a video restarts.
+    /// Hand the page over to an ordinary window and close the Little Arc. An open window of the
+    /// same profile takes the tab itself (`give`). Any other loads the page again, with the same
+    /// back/forward list and scroll offset where the profile is the same: `park` + `resume`.
     package static func move(_ store: TabStore, to space: Space?) {
-        // The page loads again where it lands, so it is asked as a close is.
+        let profile = store.isPrivate ? store.profileID : space?.profileID ?? store.profileID
+        guard profile != store.profileID || Windows.current(in: profile, isPrivate: store.isPrivate) == nil else {
+            return moveNow(store, to: space)
+        }
+        // Loaded again, it is asked as a close is.
         store.leaving(store.tabs) { moveNow(store, to: space) }
     }
 
@@ -50,11 +47,13 @@ extension LittleArc {
         // A Private Window holds no Space, and `switchTo` refuses on one — so it is not
         // asked, rather than asked and quietly ignored.
         if let space, !isPrivate, target.currentSpaceID != space.id { target.switchTo(space: space) }
-        let moved = existing == nil
-            ? (target.tabs.first { $0.currentURL == page.url } ?? target.newBlankTab())
-            : target.newBlankTab()
-        hand(page, into: moved, of: target, from: store,
-             saying: LittleArc.moved(to: space?.name, isPrivate: isPrivate))
+        let saying = LittleArc.moved(to: space?.name, isPrivate: isPrivate)
+        if existing == nil || give(from: store, to: target, saying: saying) == nil {
+            let moved = existing == nil
+                ? (target.tabs.first { $0.currentURL == page.url } ?? target.newBlankTab())
+                : target.newBlankTab()
+            hand(page, into: moved, of: target, from: store, saying: saying)
+        }
         store.window?.close()
     }
 

@@ -437,8 +437,7 @@ import WebKit
     // MARK: - ⌘O
 
     /// Arc's "Open as tab": the page becomes a real tab beside the one the link was clicked
-    /// in, on the same page with the same back/forward list — `park` + `resume`, the hand-off
-    /// `LittleArc.move` uses.
+    /// in, on the same page with the same back/forward list.
     static func openAsTab(inSplit: Bool = false) {
         guard let session = live, LittleArc.page(of: session.store) != nil else { return }
         let target = session.parent
@@ -450,13 +449,18 @@ import WebKit
                 return
             }
         }
-        // The tab loads the page again, so what was typed into this one goes.
-        session.store.leaving(session.store.tabs) {
-            if live === session { handOver(session, inSplit: inSplit) }
+        // The card grows with the page still on it while the tab loads that page again. Where
+        // that would lose something, unsaved work or a private page's sign-ins, or there is
+        // nothing to grow, the page itself becomes the tab (`LittleArc.give`).
+        guard !inSplit, !Motion.reduced, !session.store.isPrivate, let tab = session.store.active else {
+            return handOver(session, inSplit: inSplit, itself: true)
         }
+        if tab.canLeave({ objects in
+            if live === session { handOver(session, inSplit: false, itself: objects) }
+        }) { handOver(session, inSplit: false, itself: false) }
     }
 
-    private static func handOver(_ session: Session, inSplit: Bool) {
+    private static func handOver(_ session: Session, inSplit: Bool, itself: Bool) {
         guard let page = LittleArc.page(of: session.store) else { return }
         let target = session.parent
         live = nil                                  // the hand-off closes it; don't re-arm reopen
@@ -469,11 +473,13 @@ import WebKit
         // The Peek's own page stays on top while the tab resumes underneath it, so the
         // swap lands on a loaded page rather than a blank one.
         Motion.list {
-            let moved = target.newTabBeside(session.source)
-            LittleArc.hand(page, into: moved, of: target, from: session.store, saying: "Opened as a tab.")
-            if inSplit { target.addPane(moved.id, beside: session.source) }
+            let saying = "Opened as a tab."
+            let moved = itself ? LittleArc.give(from: session.store, to: target, beside: session.source, saying: saying) : nil
+            let tab = moved ?? target.newTabBeside(session.source)
+            if moved == nil { LittleArc.hand(page, into: tab, of: target, from: session.store, saying: saying) }
+            if inSplit { target.addPane(tab.id, beside: session.source) }
         }
-        guard !inSplit, !Motion.reduced else { return dismantle(session) }
+        guard !itself else { return dismantle(session) }
         // The tab has the page now: the card on top is only a picture of it. Clicks go
         // through to the tab, and the Peek's copy stops playing so nothing sounds twice.
         session.window.ignoresMouseEvents = true

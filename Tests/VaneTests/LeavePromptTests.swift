@@ -243,4 +243,29 @@ import XCTest
         XCTAssertEqual(PageDialogSheets.leaveText(["A", "B", "C", "D", "E", "F"]),
                        "Changes you made on “A”, “B”, “C”, “D”, and 2 more may not be saved.")
     }
+
+    /// Little Vane's and a Peek's ⌘O: the tab itself, so nothing on the page has to be asked
+    /// about, and a private page keeps its cookies.
+    func testAFloatingPageBecomesATabWithoutLoadingAgain() async throws {
+        for isPrivate in [false, true] {
+            let profileID: UUID = isPrivate ? Profile.incognito.id : profile.id
+            let floating = LittleArc.floatingStore(nil, profileID: profileID, isPrivate: isPrivate)
+            let target = TabStore(isPrivate: isPrivate, profileID: profileID, session: [])
+            defer { TabStore.all.removeAll { $0 === floating || $0 === target } }
+            let opener = target.newBlankTab()
+            let tab = floating.active ?? floating.newBlankTab()
+            try await show("/edit", in: tab, dirty: true)
+            let web = try XCTUnwrap(tab.existingWeb)
+            XCTAssertTrue(LittleArc.give(from: floating, to: target, beside: opener.id, saying: "") === tab)
+            floating.tabs.forEach { $0.tearDown() }     // its window closing
+            XCTAssertEqual(target.tabs.map(\.id), [opener.id, tab.id])
+            XCTAssertEqual(target.current, tab.id)
+            XCTAssertTrue(tab.existingWeb === web)
+            let kept = try await web.evaluateJavaScript("window.dirty && window.kept") as? Int
+            XCTAssertEqual(kept, 1)
+            XCTAssertNil(LittleArc.give(from: target, to: store, saying: ""), "another kind of window, or profile")
+            target.tabs.forEach { $0.tearDown() }
+        }
+        XCTAssertEqual(asked.count, 0)
+    }
 }
