@@ -54,6 +54,24 @@ import XCTest
         XCTAssertFalse(tab.leftPage(login))
     }
 
+    /// A waking tab names its page before anything of it has arrived. Stopped there, WebKit has
+    /// no url left, and a tab without one is not saved.
+    func testStopKeepsTheAddressOfATabThatWasWaking() async throws {
+        let sleeper = try server.url("/sleeper")
+        try await load("/sleeper")
+        tab.suspend()
+        XCTAssertTrue(tab.suspended)
+        server.heldPaths.insert("/sleeper")
+        defer { server.heldPaths.remove("/sleeper") }
+        tab.resume()
+        try await compatibilityWait { self.server.requests.filter { $0.hasPrefix("GET /sleeper ") }.count == 2 && self.tab.loading }
+        tab.stop()
+        try await compatibilityWait { !self.tab.web.isLoading && self.tab.web.url == nil }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(tab.currentURL, sleeper)
+        XCTAssertEqual(tab.address, sleeper.absoluteString)
+    }
+
     func testPOSTReloadRequiresConsentInsteadOfRepeatingSubmission() async throws {
         server.pages["/form"] = "<title>Form</title><form method='post' action='/submit'><input name='value' value='once'></form>"
         try await load("/form")

@@ -2448,7 +2448,8 @@ package struct TitleReveal: Equatable, Sendable {
                 provisionalTarget = nil
                 // Nothing committed yet: the typed address stays, to correct or try again. The
                 // page's own url, not the one it came with: its script may have changed it since.
-                if committedURL != nil {
+                // A tab stopped while waking has no page to fall back to, and keeps its address.
+                if committedURL != nil, w.url != nil {
                     showCommitted(w, sameDocument: true)
                     recordSameDocumentVisit(in: w)
                 }

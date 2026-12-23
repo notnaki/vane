@@ -165,7 +165,7 @@ extension ExtensionTabGroups {
             if request.operation == "moveTabs" {
                 guard let index = values["index"].flatMap(Int.init) else { throw Failure("A tab moves to an integer index.") }
                 try moveTabs(named.map(\.tab), to: index < 0 ? .max : index, in: store)
-                sync(contexts: contexts)
+                store.extensions.sync()
                 return reply([String: Any]())
             }
             guard named.allSatisfy({ item in store.tabs.contains { $0 === item.tab } }) else {
