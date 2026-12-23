@@ -668,7 +668,7 @@ struct TabSwitcher: View {
         .alert("New Space", isPresented: $creating) {
             TextField("Name", text: $name)
             Button("Create") {
-                guard !name.isEmpty else { return }
+                guard !name.allSatisfy(\.isWhitespace) else { return }
                 browser.switchSpace(library.addSpace(name, profile: space.flatMap { $0.isIncognito ? nil : $0.profileID } ?? Local.profile))
             }
             Button("Cancel", role: .cancel) {}
@@ -1764,7 +1764,7 @@ struct SpaceSwitcher: View {
         .alert("New Space", isPresented: $creating) {
             TextField("Name", text: $name)
             Button("Create") {
-                guard !name.isEmpty else { return }
+                guard !name.allSatisfy(\.isWhitespace) else { return }
                 let profile = library.space(browser.spaceID).flatMap { $0.isIncognito ? nil : $0.profileID } ?? Local.profile
                 browser.switchSpace(library.addSpace(name, profile: profile)); dismiss()
             }
