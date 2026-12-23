@@ -138,6 +138,9 @@ private struct BookmarkManagerView: View {
         .onReceive(NotificationCenter.default.publisher(for: BookmarkManager.refreshNotification)) { note in
             if note.object as? UUID == profileID { reload() }
         }
+        // Extension writes change bookmarks without the refresh above.
+        .onReceive(NotificationCenter.default.publisher(for: Store.bookmarksChanged, object: store)
+            .receive(on: DispatchQueue.main)) { _ in reload() }
         // After the change, not during it: closing makes another window key, which writes the list.
         .onReceive(ProfileManager.shared.$profiles.receive(on: DispatchQueue.main)) { _ in BookmarkManager.closeIfDeleted(profileID) }
         .onReceive(NotificationCenter.default.publisher(for: BookmarkManager.focusNotification)) { note in
