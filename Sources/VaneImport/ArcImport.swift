@@ -738,7 +738,7 @@ extension ArcImport {
                                          counts: inout Counts) async throws -> UUID? {
         let before = ProfileManager.shared.spaces(for: profileID)
         var replacing: (id: UUID, index: Int, showing: [TabStore])?
-        if let i = before.firstIndex(where: { 
+        if let i = before.firstIndex(where: {
             // Two Arc Spaces sharing a name (untitled ones all read "Space") are two Spaces:
             // only one that was there before this run is a duplicate, or is replaced.
             $0.id != placeholder && !createdThisRun.contains($0.id)
