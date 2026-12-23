@@ -134,10 +134,10 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 
 @MainActor private func developItems() -> [NSMenuItem] {
     let inspector = item(.showWebInspector) {
-        Inspector.show((WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active)?.existingWeb)
+        Inspector.show(navigationTab()?.existingWeb)
     }
     let console = item(.showJavaScriptConsole) {
-        Inspector.showConsole((WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active)?.existingWeb)
+        Inspector.showConsole(navigationTab()?.existingWeb)
     }
     let developer = item(.toggleDeveloperMode) {
         if let tab = Windows.current?.active { DeveloperMode.toggle(tab) }
@@ -235,8 +235,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     [
 
         item(.fillPassword) {
-            (WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active)?
-                .fillPassword(announcing: true)
+            navigationTab()?.fillPassword(announcing: true)
         },
         item(.importPasswords) { ImportHooks.choosePasswords(ProfileManager.activeProfileID) },
         .separator(),
@@ -811,8 +810,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     ]))
     root.addItem(menu("View", [
         // A website pop-up's own page: `current` is nil over it so nothing behind is touched.
-        item(.reload) { (WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active)?.reload() },
-        item(.hardReload) { (WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active)?.hardReload() },
+        item(.reload) { navigationTab()?.reload() },
+        item(.hardReload) { navigationTab()?.hardReload() },
         // A Little Vane or a Peek has no sidebar to show, as the command bar already knows.
         validated(item(.toggleSidebar) { Windows.current.flatMap { $0.isLittle ? nil : $0 }?.toggleSidebar() }) {
             Windows.current.map { !$0.isLittle } ?? false

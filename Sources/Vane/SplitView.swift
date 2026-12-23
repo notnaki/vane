@@ -340,6 +340,14 @@ package struct Split: Equatable, Sendable {
         let anchor = anchor ?? current
         // A drag can bring a tab from another window: a pane this store does not hold draws nothing.
         guard let anchor, anchor != id, tabs.contains(where: { $0.id == id }) else { return }
+        // Still a pane of a split hidden by a locked folder: leaving it would put the locked
+        // pane on screen, and staying would leave the tab in two splits.
+        guard ![id, anchor].contains(where: { pane in
+            split(containing: pane) == nil && splits.contains { $0.contains(pane) }
+        }) else {
+            Toasts.show("Unlock the folder with this tab’s split first", kind: .info, in: self)
+            return
+        }
         if let existing = split(containing: anchor) {
             // Already a pane of this very split: the ask is only to look at it.
             guard !existing.contains(id) else { focusPane(id); return }
