@@ -881,6 +881,11 @@ struct SearchPane: View {
                 Footnote("!gh swift searches GitHub. Yours win over the \(Bangs.builtIn.count) built in.")
             }
         }
+        // Custom engines sync through iCloud: an engine another Mac added and chose would
+        // otherwise be missing from the picker, which then shows no engine at all.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if SettingsWindow.holds(note.object as? NSWindow) { engines = Search.all }
+        }
     }
 
     private func addBang() {
