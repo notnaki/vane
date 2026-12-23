@@ -169,10 +169,21 @@ import WebKit
 
     func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         download.delegate = self
+        closeIfBlankPopup(w)
     }
 
     func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
+        closeIfBlankPopup(w)
+    }
+
+    /// A pop-up opened only to fetch a file would otherwise stay open, empty, as in Chrome
+    /// it does not. One that showed a page first is left alone.
+    func closeIfBlankPopup(_ w: WKWebView) {
+        guard w !== web, w.backForwardList.currentItem.map({ $0.url.absoluteString == "about:blank" }) ?? true,
+              let popup = popups.first(where: { $0.value === w })?.key else { return }
+        // After WebKit's callback returns, as Vane's tabs do: not while it is still using the view.
+        Task { @MainActor in popup.close() }
     }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
