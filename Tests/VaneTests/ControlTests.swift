@@ -146,6 +146,27 @@ final class ControlTests: XCTestCase {
         XCTAssertThrowsError(try CLI.call(for: CLI.parse(["folder", "new"]), stdin: { "" }))
     }
 
+    @MainActor func testLiveFolderCommands() throws {
+        func call(_ words: String...) throws -> CLI.Call { try CLI.call(for: CLI.parse(words), stdin: { "" }) }
+        let feed = try call("folder", "new", "Blog", "--feed", "example.com")
+        XCTAssertNotNil(ControlMethods.find(feed.method))
+        XCTAssertEqual(feed.params as? [String: String], ["name": "Blog", "feed": "example.com"])
+        XCTAssertThrowsError(try call("folder", "new", "Blog", "t1", "--feed", "example.com"), "it takes no tabs")
+        XCTAssertThrowsError(try call("folder", "new", "Blog", "--feed", "example.com", "--prs", "created"), "one source")
+
+        func source(_ params: [String: String]) throws -> LiveSource? {
+            let line = try JSONSerialization.data(withJSONObject: ["method": "folders.newLive", "params": params])
+            return try ControlMethods.gitHubSource(ControlRequest.parse(line))
+        }
+        XCTAssertNil(try source(["feed": "example.com"]))
+        XCTAssertEqual(try source(["prs": "review-requested"]), .github(GitHubQuery(filter: .reviewRequested)))
+        XCTAssertEqual(try source(["issues": "on-my-repos"]), .issues(GitHubQuery(filter: .onMyRepos)))
+        XCTAssertThrowsError(try source(["issues": "review-requested"]), "issues have no reviews")
+        XCTAssertThrowsError(try source(["prs": "everything"]))
+        XCTAssertThrowsError(try source(["prs": "created", "issues": "created"]))
+        XCTAssertThrowsError(try source([:]))
+    }
+
     @MainActor func testSiteDataNetworkAndRecordCommands() throws {
         func call(_ words: String...) throws -> CLI.Call { try CLI.call(for: CLI.parse(words), stdin: { "" }) }
         XCTAssertEqual(try call("browse", "cookies").method, "browse.cookies")

@@ -156,6 +156,11 @@ import VaneControl
                     "a click that navigates prints the new page's snapshot (\(next.out.prefix(80)))")
         let back = try await vane("browse", "back")
         try require(back.out.hasPrefix("navigated to Control Fixture — \(base)/form"), "vane browse back waits for the load")
+        // Feeds are asked for over https, which the fixture does not speak: the lookup fails and nothing is made.
+        let folders = store.pins.entries.count
+        let feedless = try await vane("folder", "new", "Blog", "--feed", base + "/form")
+        try require(feedless.err.contains("Could not reach that address") && store.pins.entries.count == folders,
+                    "a feed that can't be reached is refused and leaves no folder (\(feedless.err))")
         let reading = String(try await vane("open", base + "/article", "--background").out.prefix { $0 != "\n" })
         let read = try await vane("browse", "read", "--tab", reading)
         try require(read.code == 0 && read.out.hasPrefix("# Fixture Article") && read.out.contains("## Why it works")
