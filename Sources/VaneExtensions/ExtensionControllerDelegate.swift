@@ -75,11 +75,16 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         if configuration.url?.isFileURL == true { throw Failure("Extensions cannot open local files.") }
         if let requested = configuration.window {
             guard let store = (requested as? ExtWindow)?.store,
-                  myStores.contains(where: { $0 === store }) else {
+                  myStores.contains(where: { $0 === store }),
+                  context.hasAccessToPrivateData || !store.isPrivate else {
                 throw Failure("The requested extension window is no longer open.")
             }
         }
-        let store = strip(for: (configuration.window as? ExtWindow)?.store ?? myFocusedStore ?? myStores.last
+        // As in Chrome, an extension not allowed in private browsing opens its tabs in an
+        // ordinary window even while a private one is in front (`focusedWindowFor` agrees).
+        let reachable = myStores.filter { context.hasAccessToPrivateData || !$0.isPrivate }
+        let focused = myFocusedStore.flatMap { focused in reachable.contains { $0 === focused } ? focused : nil }
+        let store = strip(for: (configuration.window as? ExtWindow)?.store ?? focused ?? reachable.last
             ?? Windows.open(profile: ProfileManager.shared.profiles.first { $0.id == profileID }))
         let url = configuration.url
         let owner = url.flatMap { Self.ownsPage($0, context: context) ? context : nil }
