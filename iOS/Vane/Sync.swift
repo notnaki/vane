@@ -159,10 +159,12 @@ import UIKit
             try await ICloudApplyContext.$baseline.withValue(Dictionary(before.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })) {
                 try await library.apply(items, deleted: deleted, enabled: enabled)
             }
-            try await journal.markApplied(try await library.capture(enabled), enabled: enabled)
+            try await journal.markApplied(try await library.capture(enabled), enabled: enabled, joined: result.complete)
             try await journal.acknowledge(result.acknowledged)
             if let state = result.state { try await journal.setEngineState(state, expectedAccount: account, refetches: refetches) }
             try await journal.setEpochs(result.epochs)
+            // Only part of iCloud came in: fetch the rest before anything that needs all of it.
+            if !result.complete { again = true; status = "Downloading from iCloud…"; return }
             // What this round did not send: what is new here, and what was past `outgoing`'s limit.
             if !joining.isEmpty || (pending.count < waiting && !result.acknowledged.isEmpty),
                !(await journal.outgoing(enabled: enabled)).isEmpty { again = true }

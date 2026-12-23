@@ -613,11 +613,15 @@ import Foundation
                 if !categories.isEmpty { applied += try await captureAdapter(adapter, categories, journal: journal, merged: true) }
                 guard admitted(token) else { return }
             }
-            try await journal.markApplied(applied, enabled: enabled.filter { !$0.isSecret })
+            try await journal.markApplied(applied, enabled: enabled.filter { !$0.isSecret }, joined: result.complete)
             try await journal.acknowledge(result.acknowledged)
             if let state = result.state { try await journal.setEngineState(state, expectedAccount: account, refetches: refetches) }
             try await journal.setEpochs(result.epochs)
             guard admitted(token) else { return }
+            if !result.complete {
+                // Only part of iCloud came in: nothing that needs all of it, and fetch the rest now.
+                syncAgain = true; status = "Downloading from iCloud…"; return
+            }
             if let firstSpace { library?.dropFirstSpace(firstSpace) }
             // What this round did not send: what is new here, and what was past `outgoing`'s limit.
             if !joining.isEmpty || (pending.count < waiting && !result.acknowledged.isEmpty),
