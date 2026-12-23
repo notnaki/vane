@@ -1306,6 +1306,7 @@ import VaneCore
         panel.didClose = { [weak self] in self?.closeSidePanel($0) }
         panel.openExternal = { [weak panel] in panel?.store?.newBlankTab().navigate(to: $0) }
         web.uiDelegate = panel
+        web.navigationDelegate = panel
         if let window = store.window { configurePageUI(web, context: context, window: window) }
         sidePanels.append(panel)
         web.load(URLRequest(url: url))
