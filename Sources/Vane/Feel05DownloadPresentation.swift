@@ -53,7 +53,10 @@ import Foundation
     func refresh() {
         let next = source.ownedItems.map { item, profileID in
             Row(item: item, profileID: profileID, name: item.name, source: item.source?.absoluteString ?? "",
-                done: item.status == .done, completed: item.completed,
+                // A failed or cancelled row never completes: head it by when it started, as
+                // DownloadLibrary orders it, rather than under "Today" for good.
+                done: item.status == .done,
+                completed: item.completed ?? (item.started == .distantPast ? nil : item.started),
                 image: isImage(item.name))
         }
         if next != rows { rows = next }
