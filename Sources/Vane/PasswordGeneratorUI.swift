@@ -19,12 +19,23 @@ package struct FollowedSubmission {
     /// `Tab.passwordSubmission`'s request, and the offer it became once the Keychain answered.
     let request: UUID
     var offer: UUID?
+    /// Where the password was typed, and when. The page may wait for a code there, then go on.
+    let origin: PasswordOrigin
+    private let submitted: Date
     private(set) var bound = false
     private weak var navigation: AnyObject?
     /// When its last navigation committed. The page it landed on may move on by itself.
-    package var landed: Date?
+    private(set) var landed: Date?
 
-    package init(request: UUID, offer: UUID? = nil) { self.request = request; self.offer = offer }
+    package init(request: UUID, offer: UUID? = nil, origin: PasswordOrigin, now: Date = .now) {
+        self.request = request; self.offer = offer; self.origin = origin; submitted = now
+    }
+
+    /// Its navigation committed at `url`. Still on the site the password was typed on, the
+    /// next one is as good as the first.
+    package mutating func land(at url: URL?, now: Date = .now) {
+        if url.flatMap(PasswordOrigin.init(url:)) == origin { bound = false; navigation = nil } else { landed = now }
+    }
 
     /// A main-frame navigation the page started. The first after the submission is its own, and
     /// so is one from the page it landed on (`mayBeOwn` ended the rest); false for any other,
@@ -38,11 +49,12 @@ package struct FollowedSubmission {
     package func owns(_ navigation: AnyObject?) -> Bool { bound && navigation != nil && self.navigation === navigation }
     /// A main-frame load is allowed while `active` runs. Before the submission's navigation
     /// starts (the form's own load) or while it runs (a redirect), the load may be its own:
-    /// `started` settles which, before anything commits. After it landed, only what the page
-    /// does by itself, soon.
-    package func mayBeOwn(active: AnyObject?, finished: Bool, byUser: Bool, now: Date = .now) -> Bool {
+    /// `started` settles which, before anything commits. A clicked link never is. After it
+    /// landed on another site, only what the page does by itself, soon.
+    package func mayBeOwn(active: AnyObject?, finished: Bool, byUser: Bool, link: Bool = false, now: Date = .now) -> Bool {
         if let landed { return !byUser && now.timeIntervalSince(landed) < 10 }
-        return !bound || (!finished && owns(active))
+        if bound { return !finished && owns(active) }
+        return !link && now.timeIntervalSince(submitted) < 120
     }
 }
 

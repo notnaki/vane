@@ -66,7 +66,8 @@ import Translation
 
     private func added(_ job: Job) async -> (first: Int, texts: [String])? {
         guard job.tab.translation == job.id else { return nil }
-        return await Self.added(to: job.tab.webView, id: job.id)
+        let web = job.tab.webView
+        return await Self.added(to: web, id: job.id) { job.tab.translation == job.id ? web.window != nil : nil }
     }
 
     private func begin() -> Job? {

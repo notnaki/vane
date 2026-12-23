@@ -98,7 +98,9 @@ import vane
 
     private static func added(_ job: Job) async -> (first: Int, texts: [String])? {
         guard shared.tabs[job.tab.id] == job.id, let web = job.tab.existingWeb else { return nil }
-        return await added(to: web, id: job.id)
+        return await added(to: web, id: job.id) {
+            shared.tabs[job.tab.id] == job.id ? web.window != nil : nil
+        }
     }
 
     /// The session is free again; a translation left on screen does not keep it busy.

@@ -70,15 +70,22 @@ extension FollowedSubmission {
     package static func check() -> [(String, Bool)] {
         let now = Date(timeIntervalSince1970: 1_000_000)
         let form = NSObject(), other = NSObject()
-        var follow = FollowedSubmission(request: UUID())
-        let before = follow.mayBeOwn(active: nil, finished: true, byUser: true)
+        let site = URL(string: "https://login.example/code")!, app = URL(string: "https://app.example/")!
+        var follow = FollowedSubmission(request: UUID(), origin: PasswordOrigin(url: site)!, now: now)
+        func isFirst(link: Bool, after: TimeInterval) -> Bool {
+            follow.mayBeOwn(active: nil, finished: true, byUser: true, link: link, now: now.addingTimeInterval(after))
+        }
+        let before = isFirst(link: false, after: 90), strays = isFirst(link: true, after: 1) || isFirst(link: false, after: 300)
         let first = follow.started(form)
         let redirect = follow.mayBeOwn(active: form, finished: false, byUser: true)
         var second = follow
         let another = second.started(other)
         let afterwards = follow.mayBeOwn(active: form, finished: true, byUser: false)
         var landed = follow
-        landed.landed = now
+        landed.land(at: app, now: now)
+        var coded = follow
+        coded.land(at: site, now: now)
+        let onceMore = coded.mayBeOwn(active: form, finished: true, byUser: true, now: now.addingTimeInterval(40)) && coded.started(other)
         func moves(byUser: Bool, after: TimeInterval) -> Bool {
             landed.mayBeOwn(active: form, finished: true, byUser: byUser, now: now.addingTimeInterval(after))
         }
@@ -86,7 +93,9 @@ extension FollowedSubmission {
         let hopped = hop.started(other) && hop.owns(other) && !hop.owns(form)
         return [
             ("the first navigation after a submission is its own", before && first && follow.owns(form)),
+            ("…unless it is a link, or comes much later", !strays),
             ("its cross-origin redirect keeps the offer", redirect),
+            ("a code asked for on the same site comes in between", onceMore),
             ("any other navigation ends it", !another && !follow.owns(other) && !afterwards),
             ("the page it lands on may send itself on", moves(byUser: false, after: 2) && hopped),
             ("…not a link the user clicks there, nor much later",

@@ -2368,8 +2368,9 @@ package struct TitleReveal: Equatable, Sendable {
         if !isPrivate { history.recordNavigation(url, title: w.title ?? "") }
     }
 
-    func allowCertificateNavigation(to url: URL?, byUser: Bool = false) {
-        if followedSubmission?.mayBeOwn(active: navigationState.active, finished: navigationState.finished, byUser: byUser) != true {
+    func allowCertificateNavigation(to url: URL?, byUser: Bool = false, link: Bool = false) {
+        if followedSubmission?.mayBeOwn(active: navigationState.active, finished: navigationState.finished,
+                                        byUser: byUser, link: link) != true {
             followedSubmission = nil
             validatePasswordSubmissionNavigation(to: url)
         }
@@ -2698,7 +2699,7 @@ package struct TitleReveal: Equatable, Sendable {
         // A password's submission lands with its own navigation, wherever that is.
         if followedSubmission?.owns(navigation) == true {
             followSubmission(to: w.url)
-            followedSubmission?.landed = .now
+            followedSubmission?.land(at: w.url)
         } else { followedSubmission = nil }
         validatePasswordSubmissionNavigation(to: w.url)
         forgetPasswordFrames()
@@ -2985,7 +2986,8 @@ package struct TitleReveal: Equatable, Sendable {
                 if #available(macOS 27.0, *) { expectNavigation(navigationAction.mainFrameNavigation) }
                 #endif
                 navigationState.restoringHistory = navigationAction.navigationType == .backForward
-                allowCertificateNavigation(to: navigationAction.request.url, byUser: Popup.userInitiated(navigationAction))
+                allowCertificateNavigation(to: navigationAction.request.url, byUser: Popup.userInitiated(navigationAction),
+                                           link: navigationAction.navigationType == .linkActivated)
             }
             decisionHandler(.allow)
         case .upgrade(let to):
@@ -3388,7 +3390,7 @@ package struct TitleReveal: Equatable, Sendable {
         let page = web, profile = profileID, reader = passwordReader
         passwordSaveReadRequest = request
         passwordSubmission = (request, pageOrigin, .now.addingTimeInterval(300))
-        followedSubmission = pageOrigin == origin ? FollowedSubmission(request: request) : nil
+        followedSubmission = pageOrigin == origin ? FollowedSubmission(request: request, origin: origin) : nil
         passwordSaveReadTask = Task { [weak self, weak page] in
             let outcome: Result<(String?, Passwords.Revision?), Error>
             do { outcome = .success(try await reader.saved(origin: origin, account: account, profileID: profile)) }
@@ -3697,7 +3699,7 @@ package struct TitleReveal: Equatable, Sendable {
         passwordSaveProblem = popup.passwordSaveProblem
         pendingSave = offer
         // It may only now move on to what was signed in to.
-        followedSubmission = FollowedSubmission(request: UUID(), offer: offer.id)
+        followedSubmission = FollowedSubmission(request: UUID(), offer: offer.id, origin: offer.origin)
     }
 }
 

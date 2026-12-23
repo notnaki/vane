@@ -75,11 +75,7 @@ import VaneCore
     /// On main-frame commit and on release: the new document is untranslated and unoffered.
     /// Release also forgets the site answered in the tab.
     static func forget(tab: Tab, released: Bool = false) {
-        if let job = shared.tabs[tab.id] {
-            shared.tabs[tab.id] = nil
-            // Its session waits for more text, and holds the tab and its page while it does.
-            tab.existingWeb?.evaluateJavaScript(stopWaitingJS(job), in: nil, in: world) { _ in }
-        }
+        if shared.tabs[tab.id] != nil { shared.tabs[tab.id] = nil }
         if shared.offers[tab.id] != nil { shared.offers[tab.id] = nil }
         shared.pending = shared.pending.filter { $0.value.tab !== tab }
         if released { shared.answered[tab.id] = nil }

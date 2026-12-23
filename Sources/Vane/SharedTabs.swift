@@ -210,6 +210,8 @@ import WebKit
             refreshPresentation()
             kept.first?.writeStash(space)
         }
+        // A Space saved without a layout keeps its rows' names by address only.
+        TidyTitles.carry([url], from: store.profileID, to: store.profileID, name: tab.workspaceName)
         return true
     }
 

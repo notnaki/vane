@@ -26,6 +26,10 @@ import XCTest
         _ = try await run(PageTranslation.applyJS, ["batch": batch, "id": id.uuidString], in: web)
     }
 
+    private func added(to web: WKWebView, _ id: UUID) async -> (first: Int, texts: [String])? {
+        await PageTranslation.added(to: web, id: id, every: .milliseconds(20)) { true }
+    }
+
     func testTextThePageAddsLaterIsTranslatedAndPutBack() async throws {
         let web = try await page("""
             <!doctype html><body><p id=a> uno </p><p id=menu style="display:none">dos</p><code>kein</code><div id=feed></div></body>
@@ -37,7 +41,7 @@ import XCTest
 
         // Everything the page did while that was being translated comes in one go.
         _ = try await run("feed.innerHTML = '<p>tres</p><code>vier</code>'; menu.style.display = 'block'", in: web)
-        let more = await PageTranslation.added(to: web, id: id)
+        let more = await added(to: web, id)
         XCTAssertEqual(more?.first, 1)
         XCTAssertEqual(more?.texts, ["dos", "tres"])
         try await apply(more?.texts ?? [], from: 1, id, in: web)
@@ -46,7 +50,7 @@ import XCTest
 
         // Nothing new, so it waits: for a line the page writes over, which counts as new, and
         // not for one it puts its own text back into, which has its translation already.
-        async let next = PageTranslation.added(to: web, id: id)
+        async let next = added(to: web, id)
         try await Task.sleep(for: .milliseconds(50))
         _ = try await run("a.firstChild.data = ' uno '; feed.firstChild.firstChild.data = 'cuatro'", in: web)
         let written = await next
@@ -57,7 +61,7 @@ import XCTest
         try await apply(["cuatro"], from: 3, id, in: web)
 
         // Show Original ends the wait and puts everything back, the page's later text included.
-        async let last = PageTranslation.added(to: web, id: id)
+        async let last = added(to: web, id)
         try await Task.sleep(for: .milliseconds(50))
         _ = try await web.evaluateJavaScript(PageTranslation.restoreJS, in: nil, contentWorld: PageTranslation.world)
         let ended = await last
@@ -66,11 +70,34 @@ import XCTest
         XCTAssertEqual(original?.split(whereSeparator: \.isWhitespace), ["uno", "dos", "kein", "cuatro", "vier"])
     }
 
+    /// One walk takes 5,000 texts; the next takes the rest, and the page's own changes with it.
+    func testALongPageIsTranslatedInTurns() async throws {
+        let web = try await page("<!doctype html><body></body>")
+        _ = try await run("document.body.innerHTML = Array.from({ length: 5200 }, (_, i) => `<p>uno ${i}</p>`).join('')", in: web)
+        let id = UUID()
+        let result = try await run(PageTranslation.collectJS, ["id": id.uuidString], in: web) as? [String: Any]
+        XCTAssertEqual((result?["texts"] as? [String])?.count, 5000)
+        let more = await added(to: web, id)
+        XCTAssertEqual(more?.first, 5000)
+        XCTAssertEqual(more?.texts.count, 200)
+        XCTAssertEqual(more?.texts.last, "uno 5199")
+    }
+
+    func testAWaitNobodyWantsAnyMoreEnds() async throws {
+        let web = try await page("<!doctype html><body><p>uno</p></body>")
+        let id = UUID()
+        _ = try await run(PageTranslation.collectJS, ["id": id.uuidString], in: web)
+        var asked = 0
+        let over = await PageTranslation.added(to: web, id: id, every: .milliseconds(10)) { asked += 1; return asked < 3 ? false : nil }
+        XCTAssertNil(over)
+        XCTAssertEqual(asked, 3)
+    }
+
     func testACancelledWaitLetsThePageGo() async throws {
         let web = try await page("<!doctype html><body><p>uno</p></body>")
         let id = UUID()
         _ = try await run(PageTranslation.collectJS, ["id": id.uuidString], in: web)
-        let wait = Task { await PageTranslation.added(to: web, id: id)?.texts }
+        let wait = Task { await added(to: web, id)?.texts }
         try await Task.sleep(for: .milliseconds(100))
         wait.cancel()
         let texts = await wait.value        // an unanswered wait would hang here

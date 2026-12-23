@@ -40,17 +40,20 @@ extension PageTranslating {
         }
     }
 
-    /// The next text `web`'s page adds to the translation tagged `id`, by `addedJS`; nil once
-    /// it is over, or the caller is cancelled.
-    @MainActor public static func added(to web: WKWebView, id: UUID) async -> (first: Int, texts: [String])? {
-        guard !Task.isCancelled else { return nil }
-        let result = await withTaskCancellationHandler {
-            try? await web.callAsyncJavaScript(addedJS, arguments: ["id": id.uuidString], contentWorld: world) as? [String: Any]
-        } onCancel: {
-            Task { @MainActor in web.evaluateJavaScript(stopWaitingJS(id), in: nil, in: world) { _ in } }
+    /// What `web`'s page has added to the translation tagged `id` (`addedJS`), once there is
+    /// some; nil once that translation is over, or the caller is cancelled. Asks every second
+    /// that the page is on screen. (A script left waiting in the page instead would keep WebKit
+    /// from ever resting it in the background.) `onScreen` is nil once nobody wants it.
+    @MainActor public static func added(to web: WKWebView, id: UUID, every pause: Duration = .seconds(1),
+                                        onScreen: () -> Bool?) async -> (first: Int, texts: [String])? {
+        while (try? await Task.sleep(for: pause, tolerance: pause / 2)) != nil, let showing = onScreen() {
+            guard showing else { continue }
+            let result = try? await web.callAsyncJavaScript(addedJS, arguments: ["id": id.uuidString], contentWorld: world) as? [String: Any]
+            guard let first = result?["first"] as? Int, let texts = result?["texts"] as? [String] else { return nil }
+            if !texts.isEmpty { return (first, texts) }
         }
-        guard !Task.isCancelled, let first = result?["first"] as? Int, let texts = result?["texts"] as? [String] else { return nil }
-        return (first, texts)
+        web.evaluateJavaScript(stopAddingJS(id), in: nil, in: world) { _ in }
+        return nil
     }
 
     // MARK: - Languages
@@ -160,8 +163,9 @@ extension PageTranslating {
             if (p.checkVisibility && !p.checkVisibility()) return NodeFilter.FILTER_REJECT;
             return NodeFilter.FILTER_ACCEPT;
           }});
-          for (let n = root.nodeType === 3 && walker.filter.acceptNode(root) === 1 ? root : walker.nextNode();
-               n && texts.length < 5000; n = walker.nextNode()) {
+          let n = root.nodeType === 3 && walker.filter.acceptNode(root) === 1 ? root : walker.nextNode();
+          // The list holds nodes the page has dropped too: a chat left open all day is let go.
+          for (; n && texts.length < 5000 && nodes.length < 20000; n = walker.nextNode()) {
             const d = n.data, start = d.trimStart(), core = start.trimEnd();
             if (core.length > 20000) continue; // ponytail: long paragraphs still translate; only giant blobs are skipped
             if ((total += core.length) > 100000) break;
@@ -169,6 +173,7 @@ extension PageTranslating {
             nodes.push(n); originals.push(d); done.push(d); lead.push(d.slice(0, d.length - start.length));
             trail.push(start.slice(core.length)); texts.push(core);
           }
+          if (n && nodes.length < 20000) texts.cut = true;
           return texts;
         };
         const texts = more(document.body || document.documentElement);
@@ -177,45 +182,45 @@ extension PageTranslating {
         """
     }
 
-    /// Waits for text the page adds, shows or rewrites after the walk (a feed's next items, an
-    /// opened comment, the next page of a site that never loads one), and returns
-    /// `{ first, texts }` once it settles for a moment: the index of the first, for `applyJS`.
-    /// null when the original is shown again, another job has the page, or `stopWaitingJS` ended it.
+    /// The text the page has added, shown or rewritten since the walk, or since this last ran (a
+    /// feed's next items, an opened comment, the next page of a site that never loads one):
+    /// `{ first, texts }`, with the index of the first for `applyJS`. null when the original is
+    /// shown again or another job has the page.
     public static var addedJS: String {
         """
         const t = globalThis.__vaneTranslation;
         if (!t || t.id !== id) return null;
-        return await new Promise(resolve => {
-          const roots = new Set();
-          let timer = 0, pause = 300;
-          const end = value => { observer.disconnect(); clearTimeout(timer); t.stop = null; resolve(value); };
-          const look = () => {
-            timer = 0;
-            const first = t.nodes.length, texts = [], began = performance.now();
-            for (const root of roots) if (root.isConnected) texts.push(...t.more(root));
-            roots.clear();
-            pause = Math.max(300, 20 * (performance.now() - began));  // a page that never stops moving
-            if (texts.length) end({ first, texts });
-          };
+        const page = () => document.body || document.documentElement;
+        if (!t.stop) {
+          t.changed = new Set([page()]);  // what came while the first texts were being translated
           const observer = new MutationObserver(records => {
             for (const r of records) {
-              if (r.type === 'childList') r.addedNodes.forEach(n => roots.add(n)); else roots.add(r.target);
+              if (r.type === 'childList') r.addedNodes.forEach(n => t.changed.add(n)); else t.changed.add(r.target);
             }
-            if (roots.size) timer ||= setTimeout(look, pause);
+            if (t.changed.size > 500) t.changed = new Set([page()]);  // nobody asks while it is out of sight
           });
-          t.stop = () => end(null);
+          t.stop = () => observer.disconnect();
           observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true,
             attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
-          // What came while the last texts were being translated.
-          roots.add(document.body || document.documentElement);
-          look();
-        });
+        }
+        const first = t.nodes.length, texts = [], began = performance.now();
+        if (began < (t.rest || 0)) return { first, texts };
+        const roots = t.changed;
+        t.changed = new Set();
+        for (const root of roots) {
+          if (!root.isConnected) continue;
+          const found = t.more(root);
+          texts.push(...found);
+          if (found.cut) t.changed.add(page());
+        }
+        t.rest = performance.now() + 20 * (performance.now() - began);  // a page that never stops moving
+        return { first, texts };
         """
     }
 
-    /// Ends the wait for the translation tagged `id`, one that has yet to begin included. What
-    /// is translated stays, and `restoreJS` still puts it back.
-    public static func stopWaitingJS(_ id: UUID) -> String {
+    /// Stops watching the page for the translation tagged `id`. What is translated stays, and
+    /// `restoreJS` still puts it back.
+    public static func stopAddingJS(_ id: UUID) -> String {
         "(() => { const t = globalThis.__vaneTranslation; if (t?.id === '\(id.uuidString)') { t.id = null; t.stop?.(); } })();"
     }
 

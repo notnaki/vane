@@ -28,13 +28,7 @@ import WebKit
         didSet { if (reading == nil) != (oldValue == nil) { collapsed = false } }
     }
     /// Translate Page is on: the job whose translation the page shows (`PageTranslator`).
-    var translation: UUID? {
-        didSet {
-            // Its session waits for text the page adds, and holds the page while it does.
-            guard let oldValue, translation == nil else { return }
-            view?.evaluateJavaScript(PageTranslator.stopWaitingJS(oldValue), in: nil, in: PageTranslator.world) { _ in }
-        }
-    }
+    var translation: UUID?
     /// Pulling down past the top of the page, Chrome-style: how far (0…1, armed at 1) and which
     /// action the finger is over: new tab on the left, reload in the middle, close on the right.
     struct Pull: Equatable { var progress: CGFloat; var choice: PullChoice; var dx: CGFloat; var depth: CGFloat = 100 }
@@ -169,11 +163,11 @@ import WebKit
         guard let view else { return }
         restoreState = interactionState
         observations = []
-        // The page comes back untranslated.
-        translation = nil
         view.removeFromSuperview()
         self.view = nil
         progress = 0
+        // The page comes back untranslated.
+        translation = nil
     }
     nonisolated static let statesFolder = Store.directory.appending(path: "states")
     nonisolated static func stateFile(_ id: UUID) -> URL { statesFolder.appending(path: id.uuidString) }
