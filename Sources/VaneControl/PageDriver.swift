@@ -364,6 +364,8 @@ import VaneTools
           const doc = Math.random().toString(36).slice(2) + performance.now().toString(36), keys = new WeakMap(), els = new Map();
           let next = 1;
           const key = el => { let k = keys.get(el); if (!k) { k = next++; keys.set(el, k); els.set(k, new WeakRef(el)); } return k; };
+          // XHTML keeps the source case in tagName; the checks below are uppercase.
+          const tag = el => (el.localName || '').toUpperCase();
           const clean = s => (s || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
           const types = {checkbox: 'checkbox', radio: 'radio', button: 'button', submit: 'button', reset: 'button',
                          image: 'button', range: 'slider', search: 'searchbox', number: 'spinbutton', hidden: null, file: 'button'};
@@ -381,9 +383,9 @@ import VaneTools
             // Not a drawing's own <a>, whose address is not a plain string.
             if (el.localName === 'a' && typeof el.href === 'string') return el.hasAttribute('href') ? 'link' : null;
             if (el.localName === 'input') { const t = (el.type || 'text').toLowerCase(); return t in types ? types[t] : 'textbox'; }
-            if (/^H[1-6]$/.test(el.tagName)) return 'heading';
+            if (/^H[1-6]$/.test(tag(el))) return 'heading';
             if (el.isContentEditable && el.hasAttribute('contenteditable')) return 'textbox';
-            return tags[el.tagName] || null;
+            return tags[tag(el)] || null;
           };
           const name = el => {
             const label = el.getAttribute('aria-label');
@@ -393,7 +395,7 @@ import VaneTools
             if (el.labels?.length) return clean(el.labels[0].innerText);
             if (el.localName === 'img') return clean(el.alt);
             if (el.localName === 'input' && ['submit', 'button', 'reset'].includes(el.type)) return clean(el.value);
-            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return clean(el.placeholder || el.title);
+            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag(el))) return clean(el.placeholder || el.title);
             return clean(el.innerText || el.textContent || el.title);
           };
           // A password field's value is never read out.
@@ -413,7 +415,7 @@ import VaneTools
               const b = el.getBoundingClientRect();
               out.at = b.bottom < 0 ? -1 : b.top > innerHeight ? 1 : 0;
             }
-            if (r === 'heading') out.level = Number(el.tagName[1]) || Number(el.getAttribute('aria-level')) || 0;
+            if (r === 'heading') out.level = Number(tag(el)[1]) || Number(el.getAttribute('aria-level')) || 0;
             if ('value' in el && !secret(el) && ['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider'].includes(r)) out.value = clean(String(el.value));
             if (r === 'checkbox' || r === 'radio' || r === 'switch') out.checked = ticked(el);
             if (el.disabled) out.disabled = true;
@@ -424,7 +426,7 @@ import VaneTools
             const nodes = [];
             const walk = (el, depth) => {
               if (!(el instanceof Element) || el.getAttribute('aria-hidden') === 'true' || !shown(el)) return;
-              if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(el.tagName)) return;
+              if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(tag(el))) return;
               const r = role(el);
               let listed = false;
               if (r && (!onlyInteractive || interactive.has(r))) { nodes.push(describe(el, depth)); listed = true; }
