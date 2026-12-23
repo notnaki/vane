@@ -624,12 +624,15 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 /// never hides — `toggleAll` rebuilds the menu, because its own title is what just changed.
 /// The windows themselves are in the list below it, because AppKit files every titled window
 /// into this menu on its own.
-/// ponytail: not greyed out with none open. NSMenu auto-enables any item whose target
-/// answers its action, so greying this would take a `validateMenuItem:` on Menu.swift's
-/// closure holder — for a row that already does nothing when there is nothing to show.
+/// Titled and greyed as the menu opens, not when it was built: windows un-minimised from the
+/// Dock, or a first Little Vane opened, change `allShowing` without a rebuild, and a stale
+/// "Show All" then hid them.
 @MainActor private func littleArcWindows() -> NSMenuItem {
-    let verb = LittleArc.allShowing ? "Hide" : "Show"
-    return item("\(verb) All Little Vane Windows", "") { LittleArc.toggleAll() }
+    let entry = item("Show All Little Vane Windows", "") { LittleArc.toggleAll() }
+    return validated(entry) { [weak entry] in
+        entry?.title = "\(LittleArc.allShowing ? "Hide" : "Show") All Little Vane Windows"
+        return !LittleArc.windows.isEmpty
+    }
 }
 
 /// Menus carry live state (checkmarks, the bookmarks and history lists), so they are
