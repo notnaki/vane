@@ -829,8 +829,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         }) { Reader.canSaveForOffline(tab: Windows.current?.active, in: Windows.current) },
         validated(item(.readingQueue) { Library.open(.readingQueue, in: Windows.current) }) { Windows.current.map { !$0.isPrivate } ?? false },
         validated(item(.pictureInPicture) { PictureInPicture.toggle(Windows.current?.active) }) { Windows.current?.active != nil },
-        retitled(item(.muteTab) { Windows.current?.active.map(TabAudio.toggleMute) }, enabled: { Windows.current?.active != nil }) {
-            Windows.current?.active.map(TabAudio.isMuted) == true ? "Unmute Tab" : nil
+        retitled(item(.muteTab) { navigationTab().map(TabAudio.toggleMute) }, enabled: { navigationTab() != nil }) {
+            navigationTab().map(TabAudio.isMuted) == true ? "Unmute Tab" : nil
         },
         item(.pauseAllMedia) { PauseAllMedia.run() },
         item(.biggerReaderText) { Reader.adjustFontSize(1, in: Windows.current?.active) },
