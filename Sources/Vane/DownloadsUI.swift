@@ -97,8 +97,8 @@ struct DownloadIcon: View {
 /// path (the file is there and the Finder has an icon for it) or a file extension (it is not,
 /// and the declared type's icon is the best that can be said).
 ///
-/// ponytail: an unbounded dictionary, because the list it serves is capped at
-/// `Downloads.historyLimit` and the icons are shared `NSImage`s the system already holds.
+/// ponytail: a dictionary cleared when it outgrows the list it serves (capped at
+/// `Downloads.historyLimit`); the icons are shared `NSImage`s the system already holds.
 @MainActor enum FileIcons {
     private static var cache: [String: NSImage] = [:]
 
@@ -110,6 +110,8 @@ struct DownloadIcon: View {
         if let hit = cache[key] { return hit }
         let image = path.map { NSWorkspace.shared.icon(forFile: $0) }
             ?? NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data)
+        // Paths of downloads that left the capped list would otherwise stay for the session.
+        if cache.count > 4 * Downloads.historyLimit { cache.removeAll() }
         cache[key] = image
         return image
     }
