@@ -218,8 +218,9 @@ import vane
             let running = isActive(owner, profileID), key = [name, owner, profileID.uuidString]
             calls += 1
             let call = calls
-            // Off the main thread: a long PAC script takes up to a second. `validate` then has its answer.
-            if name == "proxy.settings", let script = pacData(raw) { await Task.detached { _ = try? pacRoute(script) }.value }
+            // Off the main thread: a long PAC script takes up to a second. `validate` then has its
+            // answer, except for one that ran out of time, which would run again there.
+            if name == "proxy.settings", let script = pacData(raw) { try await Task.detached { _ = try pacRoute(script) }.value }
             let value = try setting.validate(raw)
             guard !running || isActive(owner, profileID) else { throw ExtensionHost.Failure("The extension was turned off.") }
             // A later call that finished first stands.

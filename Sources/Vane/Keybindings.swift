@@ -986,14 +986,18 @@ extension NSEvent {
         post(editable(el));
       }
       function later() { setTimeout(send, 0); }
-      function key() { if (ime) send(); }
+      function key(e) {
+        if (!ime) return;
+        if (!e.isComposing) compose(null);
+        send();
+      }
       function leave() { compose(null); post(false); }
       window.__vaneEdit = function () {
         document.addEventListener("focusin", send, true);
         document.addEventListener("focusout", later, true);
         document.addEventListener("compositionstart", composition, true);
         document.addEventListener("compositionend", composition, true);
-        // Removing the field sends nothing at all; the next key finds out.
+        // Removing the field, or emptying an editor, sends nothing at all; the next key finds out.
         window.addEventListener("keydown", key, true);
         window.addEventListener("pagehide", leave);
         window.addEventListener("pageshow", send);
