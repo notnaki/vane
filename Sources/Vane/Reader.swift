@@ -47,7 +47,7 @@ import SwiftUI
         isOn(tab) ? retained[tab.id] : nil
     }
     static func navigationCommitted(_ tab: Tab) { forget(tab: tab) }
-    static func forget(tab: Tab) {
+    package static func forget(tab: Tab) {
         watch[tab.id] = nil; retained[tab.id] = nil; entering[tab.id] = nil
         ReaderState.shared.tabs.remove(tab.id)
     }
@@ -148,7 +148,8 @@ import SwiftUI
         watch[tab.id] = nil
         retained[tab.id] = nil
         let document = tab.readingDocumentGeneration
-        tab.web.evaluateJavaScript("window.__vaneReaderBack?.() ?? false", in: nil, in: world) { [weak tab] result in
+        // Without one, the site has put another of its pages there itself.
+        tab.web.evaluateJavaScript("window.__vaneReaderBack ? window.__vaneReaderBack() : true", in: nil, in: world) { [weak tab] result in
             if case .success(let back) = result, back as? Bool == true { return }
             guard let tab, let web = tab.existingWeb, tab.readingDocumentGeneration == document,
                   !web.isLoading, !isOn(tab) else { return }

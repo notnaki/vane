@@ -42,9 +42,10 @@ extension Reader {
             // way: the back/forward list is never touched, so no forward entries get truncated
             // the way loadHTMLString or loadSimulatedRequest would truncate them, and nothing
             // lands in history. It is also the page itself that is set aside, not a copy:
-            // putting its nodes back runs no script again, and what was typed, played or opened
-            // in them is as it was. Its head stays, only its styles are off: a style sheet put
-            // back into a page is loaded again, and the page is bare until it is there.
+            // putting its nodes back runs no script again, and what was typed or opened in them
+            // is as it was (a frame loads again, and what played is paused). Its head stays, only
+            // its styles are off: a style sheet put back into a page is loaded again, and the
+            // page is bare until it is there.
             // Fragment parsing with <html> as the context element starts in "before head", so
             // head/body parse. The token alone says it is the document the article was read
             // from: its address as the page writes it is not always the one `URL` does.
@@ -58,37 +59,44 @@ extension Reader {
                   const reader = document.createElement('html'), sheet = new CSSStyleSheet();
                   reader.innerHTML = \(jsString(doc));
                   sheet.replaceSync(reader.querySelector('style').textContent);
-                  const article = reader.querySelector('body');
-                  article.translate = \(!PageTranslation.isOn(tab));  // already in the user's language
-                  const page = [...root.childNodes].filter(n => n !== head);
-                  const show = nodes => {
-                    for (const n of [...root.childNodes]) if (n !== head) n.remove();
-                    root.append(...nodes);
-                  };
+                  const article = reader.querySelector('body'), own = new Set(article.childNodes);
+                  article.translate = \(!PageTranslation.isDone(tab));  // already in the user's language
+                  // The site's own router would show its next page inside this one.
+                  article.addEventListener('click', event => event.stopPropagation());
+                  const page = [...root.childNodes].filter(n => n !== head && n.dataset?.vaneZap === undefined);
                   const quiet = () => { for (const s of document.styleSheets) if (!s.disabled) { s.disabled = true; off.push(s); } };
                   const added = new MutationObserver(quiet);
                   if (head) {
                     added.observe(head, { childList: true, subtree: true, characterData: true });
                     head.addEventListener('load', quiet, true);
                   }
-                  show([article]);
+                  for (const n of page) n.remove();
+                  root.append(article);
                   quiet();
                   document.adoptedStyleSheets = [sheet];
                   if (undirected) root.dir = 'auto';
                   scrollTo({ left: 0, top: 0, behavior: 'instant' });
+                  const swapped = new MutationObserver(() => { if (!article.isConnected) back(); });
+                  swapped.observe(root, { childList: true });
                   const back = window.__vaneReaderBack = () => {
                     delete window.__vaneReaderBack;
                     removeEventListener('pagehide', back);
-                    added.disconnect();
+                    added.disconnect(); swapped.disconnect();
                     head?.removeEventListener('load', quiet, true);
                     if (document.documentElement !== root) return false;
-                    show(page);
+                    // The site put another page there itself: that one stays, with its styles.
+                    const mine = article.isConnected;
+                    if (mine) {
+                      const since = [...article.childNodes].filter(n => !own.has(n));  // the page's, meanwhile
+                      article.replaceWith(...page);
+                      document.body?.append(...since);
+                    }
                     for (const s of off) s.disabled = false;
                     document.adoptedStyleSheets = [...adopted, ...[...document.adoptedStyleSheets].filter(s => s !== sheet)];
                     for (const p of ['--r-size', '--r-font', '--r-spacing', '--r-width']) root.style.removeProperty(p);
                     if (undirected) root.removeAttribute('dir');
                     for (const [e, left, top] of scrolled) { e.scrollLeft = left; e.scrollTop = top; }
-                    scrollTo({ left: x, top: y, behavior: 'instant' });
+                    if (mine) scrollTo({ left: x, top: y, behavior: 'instant' });
                     return true;
                   };
                   // Going back to a page kept in memory finds the page, as its commit says.
@@ -96,18 +104,27 @@ extension Reader {
                   return true;
                 })()
                 """, in: web, as: Bool.self)
-            guard replaced == true, entering[id] == token, generation == tab.readingDocumentGeneration, web.url == source else { return }
+            guard replaced == true else { return }
+            guard entering[id] == token, generation == tab.readingDocumentGeneration, web.url == source else {
+                web.evaluateJavaScript("window.__vaneReaderBack?.()", in: nil, in: world) { _ in }
+                return
+            }
 
             ReaderState.shared.tabs.insert(id)
             retained[id] = e
             // The reader document dies with any real navigation — a link the user clicked
             // inside it, a redirect, back/forward — whose commit drops the flag. When the
-            // page's own script moves it, the article stays on screen, but is another address's.
-            watch[id] = tab.web.observe(\.url, options: [.new]) { [weak tab] _, _ in
+            // page's own script moves it, the article stays on screen, but is another address's,
+            // unless the script put its next page there.
+            watch[id] = tab.web.observe(\.url, options: [.new]) { [weak tab] web, _ in
                 MainActor.assumeIsolated {
                     guard tab?.leftPage(source) != false else { return }
-                    watch[id] = nil
                     retained[id] = nil
+                    web.evaluateJavaScript("!window.__vaneReaderBack", in: nil, in: world) { result in
+                        guard let tab, case .success(let gone) = result, gone as? Bool == true,
+                              generation == tab.readingDocumentGeneration else { return }
+                        forget(tab: tab)
+                    }
                 }
             }
         }

@@ -10,7 +10,8 @@ Read, collect, and reshape pages. [Browsing](BROWSING.md) covers everyday naviga
 Choose **View → Show Reader** (<kbd>⌥⌘R</kbd>) or Reader in Page Actions or Site Controls
 to read an article without clutter. **Page Actions → Reading Preferences** sets text size,
 serif type, line spacing, and column width. Your choices apply to every Reader view.
-Exiting Reader puts the page back as you left it.
+Exiting Reader puts the page back as you left it, except that embedded frames load again and
+playing media is paused.
 
 ## Translate Page
 

@@ -340,8 +340,8 @@ import vane
             if (!pw && passwords.length > 1) {
               var news = passwords.filter(function (el) { return passwordPurpose(el) !== 'current'; });
               if (news.length === 3) news = news.slice(1);
-              // Beside a current password, one more field may be a PIN or a memorable word.
-              if (news.length === 1 && !namedPassword(news[0])) return null;
+              // Beside a current password, one more field may be a PIN, a passcode or a memorable word.
+              if (news.length === 1 && (!namedPassword(news[0]) || /pass.?code/i.test(news[0].name + ' ' + news[0].id))) return null;
               if (!news.length || news.length > 3 || news.some(function (el) { return !el.value || el.value !== news[0].value; })) return null;
               pw = news[0];
             }

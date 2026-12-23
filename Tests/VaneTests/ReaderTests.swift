@@ -233,7 +233,10 @@ import XCTest
         Reader.enter(tab)
         try await compatibilityWait { Reader.isOn(tab) }
         // The page's own scripts go on, and may style it: not the article.
-        _ = try await tab.web.evaluateJavaScript("own.append(' p { font-size: 99px !important; }')")
+        _ = try await tab.web.evaluateJavaScript("""
+            own.append(' p { font-size: 99px !important; }');
+            document.body.append(Object.assign(document.createElement('i'), { id: 'toast' }));
+            """)
         let gone = try await tab.web.evaluateJavaScript("""
             [!document.getElementById('note'), scrollY,
              getComputedStyle(document.querySelector('article p')).color === 'rgb(4, 5, 6)',
@@ -249,10 +252,10 @@ import XCTest
         // Asked in the turn after: nothing is loading, and the page is all there.
         let page = try await tab.web.evaluateJavaScript("""
             note.dispatchEvent(new Event('input'));
-            [runs, note.value, box.scrollTop, scrollY, getComputedStyle(note).color, heard, document.title,
+            [runs, note.value, box.scrollTop, scrollY, getComputedStyle(note).color, heard, !!toast.isConnected, document.title,
              document.documentElement.outerHTML.slice(0, 6), document.querySelectorAll('.src').length].join('|')
             """) as? String
-        XCTAssertEqual(page, "1|typed|40|300|rgb(1, 2, 3)|true|Story|<html>|0")
+        XCTAssertEqual(page, "1|typed|40|300|rgb(1, 2, 3)|true|true|Story|<html>|0")
         XCTAssertFalse(tab.web.isLoading)
         XCTAssertEqual(server.requests.filter { $0.hasPrefix("GET /story") }.count, 1)
 
@@ -264,9 +267,27 @@ import XCTest
         try await compatibilityWait { tab.web.url == next && !tab.loading && !tab.web.isLoading }
         tab.back()
         try await compatibilityWait { tab.web.url?.path() == "/story" && !tab.loading && !tab.web.isLoading }
-        let back = try await tab.web.evaluateJavaScript("!!document.getElementById('note')") as? Bool
-        XCTAssertEqual(back, true)
+        let back = try await tab.web.evaluateJavaScript("[window.heard, note.value].join()") as? String
+        XCTAssertEqual(back, "true,typed", "the page kept in memory, not one loaded again")
         XCTAssertFalse(Reader.isOn(tab))
+
+        // A link in the article is not the site's own router's to take. A page the site puts
+        // there by itself ends Reader, and has its styles.
+        Reader.enter(tab)
+        try await compatibilityWait { Reader.isOn(tab) }
+        let routed = try await tab.web.evaluateJavaScript("""
+            document.addEventListener('click', event => { event.preventDefault(); window.routed = true; });
+            document.querySelector('article p').click();
+            const other = document.createElement('body');
+            other.innerHTML = '<p id=note>Another page</p>';
+            document.body.replaceWith(other);
+            history.pushState(null, '', '/other');
+            !!window.routed
+            """) as? Bool
+        XCTAssertEqual(routed, false)
+        try await compatibilityWait { !Reader.isOn(tab) }
+        let other = try await tab.web.evaluateJavaScript("[note.textContent, getComputedStyle(note).color].join('|')") as? String
+        XCTAssertEqual(other, "Another page|rgb(4, 5, 6)")
     }
     func testSplitArticleKeepsSiblingSectionsAndRejectsLongFurniture() async throws {
         let result = try await extraction("<main><div class='article-body'><p>FIRST \(prose)</p></div><div class='article-body'><h2>Continuation</h2><p>LAST \(prose)</p></div><div class='related'><p>RELATED \(prose)</p></div></main>")

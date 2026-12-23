@@ -103,17 +103,25 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         return requested(super.reloadFromOrigin())
     }
 
+    /// Reader ends first: a page that goes back by its own script has to be there to do it.
+    private func leaveReader(for item: WKBackForwardListItem?) {
+        if item != nil, let navigationOwner { Reader.exit(navigationOwner) }
+    }
+
     package override func goBack() -> WKNavigation? {
+        leaveReader(for: backForwardList.backItem)
         navigationOwner?.prepareNavigation(to: backForwardList.backItem?.url)
         return requested(super.goBack(), own: false)
     }
 
     package override func goForward() -> WKNavigation? {
+        leaveReader(for: backForwardList.forwardItem)
         navigationOwner?.prepareNavigation(to: backForwardList.forwardItem?.url)
         return requested(super.goForward(), own: false)
     }
 
     package override func go(to item: WKBackForwardListItem) -> WKNavigation? {
+        leaveReader(for: item)
         navigationOwner?.prepareNavigation(to: item.url)
         return requested(super.go(to: item), own: false)
     }
@@ -2987,7 +2995,8 @@ package struct TitleReveal: Equatable, Sendable {
                 #endif
                 navigationState.restoringHistory = navigationAction.navigationType == .backForward
                 allowCertificateNavigation(to: navigationAction.request.url, byUser: Popup.userInitiated(navigationAction),
-                                           link: navigationAction.navigationType == .linkActivated)
+                                           link: navigationAction.navigationType == .linkActivated
+                                               && !Self.sameDocument(navigationAction, from: committedURL))
             }
             decisionHandler(.allow)
         case .upgrade(let to):
@@ -3589,9 +3598,8 @@ package struct TitleReveal: Equatable, Sendable {
         ToolsHooks.viewSource(self, store)
     }
 
-    // Reader ends first: a page that goes back by its own script has to be there to do it.
-    package func back()    { Reader.exit(self); expectNavigation(existingWeb?.goBack()) }
-    package func forward() { Reader.exit(self); expectNavigation(existingWeb?.goForward()) }
+    package func back()    { expectNavigation(existingWeb?.goBack()) }
+    package func forward() { expectNavigation(existingWeb?.goForward()) }
 
     /// `target="_blank"` and `window.open` — a tab beside this one, or a temporary window for a
     /// popup that asked to be one. See Popups.swift for which, and why.

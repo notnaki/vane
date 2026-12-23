@@ -71,6 +71,10 @@ import VaneCore
     }
 
     package static func isOn(_ tab: Tab?) -> Bool { tab.map { shared.tabs[$0.id] != nil } ?? false }
+    /// On, and no longer filling in.
+    package static func isDone(_ tab: Tab) -> Bool {
+        shared.tabs[tab.id].map { !shared.running.values.contains($0) } ?? false
+    }
     package static func title(for tab: Tab?) -> String { isOn(tab) ? "Show Original" : "Translate Page" }
     /// On main-frame commit and on release: the new document is untranslated and unoffered.
     /// Release also forgets the site answered in the tab.

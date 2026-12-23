@@ -225,14 +225,14 @@ extension PageTranslating {
     }
 
     /// `batch` maps a node's index to its translation. A node the page rewrote meanwhile
-    /// keeps the page's text.
+    /// keeps the page's text; one it took out (or Reader set aside) may come back, and has its own.
     public static var applyJS: String {
         """
         const t = globalThis.__vaneTranslation;
         if (!t || t.id !== id) return;
         for (const [k, text] of Object.entries(batch)) {
           const i = Number(k), n = t.nodes[i];
-          if (!n || !n.isConnected || n.data !== t.originals[i]) continue;
+          if (!n || n.data !== t.originals[i]) continue;
           n.data = t.lead[i] + text + t.trail[i];
           t.done[i] = n.data;
         }

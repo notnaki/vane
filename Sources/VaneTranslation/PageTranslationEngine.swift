@@ -99,7 +99,8 @@ import vane
     private static func added(_ job: Job) async -> (first: Int, texts: [String])? {
         guard shared.tabs[job.tab.id] == job.id, let web = job.tab.existingWeb else { return nil }
         return await added(to: web, id: job.id) {
-            shared.tabs[job.tab.id] == job.id ? web.window != nil : nil
+            shared.tabs[job.tab.id] == job.id
+                ? !web.isOutOfSight && web.window?.occlusionState.contains(.visible) == true : nil
         }
     }
 
