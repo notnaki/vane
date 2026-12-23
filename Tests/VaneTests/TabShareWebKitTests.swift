@@ -1645,7 +1645,8 @@ import XCTest
         let (snapshots, frames, pictures) = (capture.snapshots, capture.accepted, capture.pictures)
         home.palette = .newTab
         try await onlyBlue("Command bar open")
-        XCTAssertGreaterThan(capture.snapshots, snapshots, capture.picture)
+        // Snapshots carry the share meanwhile, at the pace a busy Mac takes them.
+        do { try await until { browser.layoutSubtreeIfNeeded(); return capture.snapshots > snapshots } } catch { XCTFail(capture.picture); throw error }
         home.palette = nil
         try await onlyBlue("Command bar closed")
         source.navigate(to: url)
