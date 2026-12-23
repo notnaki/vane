@@ -816,22 +816,37 @@ private struct BrowserWindowContent: View {
         peekTask = Task {
             // ponytail: polls the pointer every 30ms, the page's WKWebView swallows hover;
             // an event monitor if this ever shows up in a profile.
+            var release = PeekRelease()
             repeat { try? await Task.sleep(for: .milliseconds(30)) }
             // Event tracking: a menu from the sidebar is open, and the panel stays under it.
-            while !Task.isCancelled && (store.barHeld > 0 || RunLoop.main.currentMode == .eventTracking
-                                        || !pointerPastPeek)
+            while !Task.isCancelled && !release.ends(
+                store.barHeld > 0 || RunLoop.main.currentMode == .eventTracking ? .over : peekPointer, at: .now)
             guard !Task.isCancelled else { return }
             peeking = false
         }
     }
 
-    private var pointerPastPeek: Bool {
-        guard let view = store.spaceGesture.sectionsView, let window = view.window else { return true }
+    private var peekPointer: PeekRelease.Pointer {
+        guard let view = store.spaceGesture.sectionsView, let window = view.window else { return .past }
         let edge = view.convert(view.bounds, to: nil).maxX
         let pointer = window.mouseLocationOutsideOfEventStream
         // Out of the window any other way ends it too, rather than polling on unseen.
-        guard let content = window.contentView, content.frame.contains(pointer) else { return true }
-        return pointer.x > edge + Look.peekReleaseDistance
+        guard let content = window.contentView, content.frame.contains(pointer) else { return .outsideWindow }
+        return pointer.x > edge + Look.peekReleaseDistance ? .past : .over
+    }
+}
+
+/// When a peeking sidebar slides away: at once with the pointer well past it on the page,
+/// after `Look.peekLeaveDelay` with the pointer out of the window.
+struct PeekRelease {
+    enum Pointer { case over, past, outsideWindow }
+    private var left: ContinuousClock.Instant?
+
+    mutating func ends(_ pointer: Pointer, at now: ContinuousClock.Instant) -> Bool {
+        guard pointer == .outsideWindow else { left = nil; return pointer == .past }
+        let since = left ?? now
+        left = since
+        return now - since >= Look.peekLeaveDelay
     }
 }
 

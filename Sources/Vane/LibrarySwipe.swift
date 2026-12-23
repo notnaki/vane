@@ -54,7 +54,7 @@ struct LibraryNavigationLayout<Page: View, Sidebar: View, Panel: View>: View {
     var body: some View {
         PaintedLibraryNavigation(gesture: gesture, targetProgress: progress,
             libraryOpen: libraryOpen, sidebarShown: sidebarShown, floating: floating,
-            sidebarServerSliding: slideState.dockedSliding,
+            sidebarServerSliding: slideState.dockedSliding, sidebarSlidingOut: slideState.holdingOut,
             sidebarWidth: sidebarWidth, pageGap: pageGap, panelWidth: panelWidth, palettePresented: palettePresented,
             monitor: monitor, page: page, sidebar: sidebar, panel: panel)
     }
@@ -69,6 +69,7 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
     let sidebarShown: Bool
     let floating: Bool
     let sidebarServerSliding: Bool
+    let sidebarSlidingOut: Bool
     let sidebarWidth: CGFloat
     let pageGap: CGFloat
     let panelWidth: CGFloat
@@ -99,11 +100,11 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
     }
 
     init(gesture: LibraryGesture, targetProgress: CGFloat, libraryOpen: Bool, sidebarShown: Bool,
-         floating: Bool, sidebarServerSliding: Bool, sidebarWidth: CGFloat, pageGap: CGFloat, panelWidth: CGFloat, palettePresented: Bool,
+         floating: Bool, sidebarServerSliding: Bool, sidebarSlidingOut: Bool, sidebarWidth: CGFloat, pageGap: CGFloat, panelWidth: CGFloat, palettePresented: Bool,
          monitor: LibrarySwipeMonitor, page: Page, sidebar: Sidebar, panel: Panel) {
         self.gesture = gesture; self.targetProgress = targetProgress
         self.libraryOpen = libraryOpen; self.sidebarShown = sidebarShown; self.floating = floating
-        self.sidebarServerSliding = sidebarServerSliding
+        self.sidebarServerSliding = sidebarServerSliding; self.sidebarSlidingOut = sidebarSlidingOut
         self.pageGap = pageGap
         self.sidebarWidth = sidebarWidth; self.panelWidth = panelWidth; self.palettePresented = palettePresented
         self.monitor = monitor; self.page = page; self.sidebar = sidebar; self.panel = panel
@@ -220,8 +221,9 @@ private struct PaintedLibraryNavigation<Page: View, Sidebar: View, Panel: View>:
                 .mask {
                     // Mid slide the sidebar's model position is already the destination and
                     // the render server moves it back; a clip here would hide it. The page
-                    // and the panel, stacked above it, cover it instead.
-                    Rectangle().padding(layerSliding ? -10_000
+                    // and the panel, stacked above it, cover it instead. A sidebar sliding
+                    // out is the same: cut here, only its trailing sliver was seen leaving.
+                    Rectangle().padding(layerSliding || sidebarSlidingOut ? -10_000
                         : floating ? -2 * Look.barShadowRadius * (1 - progress) : 0)
                 }
                 // The floating sidebar stays over the card, as at rest; its cut shrinks it.

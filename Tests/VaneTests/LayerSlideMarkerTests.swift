@@ -66,4 +66,51 @@ import XCTest
         store.libraryOpen = true
         XCTAssertTrue(hidden, "under the Library")
     }
+
+    /// A hiding sidebar is laid out offscreen at once and its layer moved back into view, so
+    /// the surface's clip must not cut it at the window's edge: it left only a sliver of its
+    /// trailing edge sliding away over the bared page.
+    func testSidebarSlidingOutIsNotCut() throws {
+        for floating in [true, false] {
+            let monitor = LibrarySwipeMonitor(), state = SidebarSlideState()
+            state.holdingOut = true
+            state.dockedSliding = !floating
+            let host = NSHostingView(rootView: LibraryNavigationLayout(
+                gesture: LibraryGesture(), libraryOpen: false, sidebarShown: false, floating: floating,
+                slideState: state, pageGap: 8, panelWidth: 300, palettePresented: false, monitor: monitor,
+                page: Color.blue, sidebar: Color.red.geometryGroup().offset(x: -400), panel: Color.green)
+                .frame(width: 900, height: 400))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 400),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { window.close() }
+            host.layoutSubtreeIfNeeded()
+            CATransaction.flush()
+
+            let layer = try XCTUnwrap(monitor.slide.sidebarLayers()?.sidebar)
+            let root = try XCTUnwrap(host.layer)
+            // The render server's first frame: the whole layer moved back by the slide.
+            layer.setAffineTransform(CGAffineTransform(translationX: 400, y: 0).concatenating(layer.affineTransform()))
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 900, pixelsHigh: 400,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            root.render(in: try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap)).cgContext)
+            let leading = try XCTUnwrap(bitmap.colorAt(x: 20, y: 200))
+            XCTAssertGreaterThan(leading.redComponent, 0.8, "floating \(floating): \(leading)")
+            XCTAssertLessThan(leading.blueComponent, 0.5, "floating \(floating): \(leading)")
+        }
+    }
+
+    /// Flicking the pointer out of the window and back keeps the edge peek out.
+    func testPeekOutlastsABriefTripOutOfTheWindow() {
+        var release = PeekRelease()
+        let start = ContinuousClock.now
+        XCTAssertFalse(release.ends(.outsideWindow, at: start))
+        XCTAssertFalse(release.ends(.outsideWindow, at: start + .milliseconds(300)))
+        XCTAssertFalse(release.ends(.over, at: start + .milliseconds(330)))
+        XCTAssertFalse(release.ends(.outsideWindow, at: start + .milliseconds(600)), "a new trip starts over")
+        XCTAssertTrue(release.ends(.outsideWindow, at: start + .milliseconds(1_000)))
+        XCTAssertTrue(release.ends(.past, at: start), "past it on the page, it leaves at once")
+    }
 }
