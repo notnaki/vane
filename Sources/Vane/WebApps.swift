@@ -47,8 +47,7 @@ import WebKit
 
     package static func reindex() { cache = nil }
 
-    /// `profile`: the same site added from two profiles makes two apps; a click in a tab
-    /// prefers the app made from that tab's profile.
+    /// `profile`: the tab's, whose links only go to an app made from it.
     package static func app(for url: URL, profile: UUID? = nil) -> Installed? {
         let all = installed
         guard !all.isEmpty else { return nil }

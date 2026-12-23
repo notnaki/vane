@@ -95,17 +95,14 @@ public enum WebAppRules {
         return domains.contains { d == $0 || d.hasSuffix("." + $0) }
     }
 
-    /// The installed app whose scope matches, longest scope first; between equal scopes
-    /// (the same site added from two profiles) the one made from `profile`.
+    /// The installed app whose scope matches, longest scope first. Each app has the login of
+    /// the profile it was made from, so a tab's link only goes to one made from its own
+    /// (`profile`): another profile's would open the page signed in as somebody else. nil for
+    /// a link from another app, which belongs to no profile.
     public static func route(_ url: URL, apps: [(scope: URL, id: String)], profile: String? = nil) -> String? {
-        let mine: ((scope: URL, id: String)) -> Bool = { app in
-            profile.map { app.id == bundleID(scope: app.scope, profile: $0) } ?? false
-        }
-        return apps.filter { inScope(url, scope: $0.scope) }
-            .max { a, b in
-                let la = rawPath(a.scope).count, lb = rawPath(b.scope).count
-                return la != lb ? la < lb : (mine(b) && !mine(a))
-            }?.id
+        apps.filter { app in
+            inScope(url, scope: app.scope) && (profile.map { app.id == bundleID(scope: app.scope, profile: $0) } ?? true)
+        }.max { rawPath($0.scope).count < rawPath($1.scope).count }?.id
     }
 
     // ponytail: a two-level heuristic with the common second-level suffixes, not the full

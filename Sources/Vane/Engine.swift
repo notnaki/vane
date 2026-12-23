@@ -753,6 +753,9 @@ package struct TitleReveal: Equatable, Sendable {
     /// five of them is a home the sixth quietly forgets.
     @Published package var kind: TabKind = .today {
         didSet {
+            // Pinned rows have no idle clock. One unpinned after a month unvisited would be
+            // archived within the minute, so Today's starts as it arrives there.
+            if oldValue != .today, kind == .today { lastQuiet = .now }
             // The name a row wears is frozen against the page it stands for, so it is
             // written and dropped in the same breath as that page — see
             // `TidyTitles.recordPinnedName`. The old home is still in the field on the way
@@ -833,6 +836,9 @@ package struct TitleReveal: Equatable, Sendable {
     /// auto-archive sweep. A tab that played for eight hours has not been idle for eight
     /// hours, and `Archive.idle` starts its clock here. `.distantPast` until it plays.
     package var lastQuiet = Date.distantPast
+    /// What is written down for the next launch: the clock `Archive.idle` reads, which a tab
+    /// still playing has not started.
+    var lastUsed: Date { inMeetCall || TabAudio.isPlaying(self) ? .now : max(lastActive, lastQuiet) }
     /// Where a suspended tab is parked, and the state it comes back with.
     private(set) var parkedURL: URL?
     private var parkedState: Data?
@@ -1547,7 +1553,8 @@ package struct TitleReveal: Equatable, Sendable {
         // A host label is a placeholder, not a name: written down it comes back as the
         // name, and the row is called "github.com" for good. See `TabStore.parkedTitle`.
         let snapshot = Parked(title: TidyTitles.realTitle(title, at: currentURL) ? title : "",
-                              state: parkedState ?? existingWeb?.interactionState as? Data, needsRecovery: needsRecovery)
+                              state: parkedState ?? existingWeb?.interactionState as? Data, needsRecovery: needsRecovery,
+                              lastUsed: lastUsed)
         Tab.captureSnapshots?[ObjectIdentifier(self)] = (self, currentURL, snapshot)
         return snapshot
     }
@@ -1739,6 +1746,7 @@ package struct TitleReveal: Equatable, Sendable {
         parkedURL = url
         parkedState = p.state
         needsRecovery = p.needsRecovery
+        if let used = p.lastUsed { lastActive = Archive.clock(saved: used, notBefore: Prefs.idleClocksStart) }
         titlePlaceholderURL = Files.restorationPlaceholder(for: url)
         suspended = true
         if needsRecovery { release() }
@@ -4717,7 +4725,7 @@ package struct Stash {
             restored.append(tab)
             let parked = Parked(title: entry.title ?? "",
                                 state: entry.state.flatMap { Data(base64Encoded: $0) },
-                                needsRecovery: entry.needsRecovery == true)
+                                needsRecovery: entry.needsRecovery == true, lastUsed: entry.lastUsed)
             let home = entry.home.flatMap(URL.init(string:))
             tab.workspaceName = entry.customName.flatMap {
                 TidyTitles.restoredName($0, at: kind == .today ? url : home ?? url, in: profileID, besides: tab)
@@ -6090,13 +6098,18 @@ package struct Stash {
         // their rendering bridge only after the destination's entire outline and
         // selection are assigned; snapshot/protection revocation stays immediate.
         let leaving = currentSpaceID
+        rebuiltSpace = false
         PerformanceLog.measure(.spaceSwitch, if: { currentSpaceID != leaving }) {
             sidebarObservation.withCompletedChanges {
                 switchSpace(to: requested)
             }
         }
         if currentSpaceID != leaving { Habits.switched(self, to: currentSpaceID) }
+        // Its Today tabs had no `Tab` for the sweep to find until now. Due ones go before the
+        // Space is drawn, not up to a minute into using it.
+        if rebuiltSpace { Archive.sweep([self]) }
     }
+    private var rebuiltSpace = false
 
     private func switchSpace(to requested: Space) {
         // Gestures and menus may hold an older Space value while another window edits it.
@@ -6122,6 +6135,13 @@ package struct Stash {
             Windows.hop(self, to: space)
             return
         }
+        // The `current` didSet stamps the tab you leave behind *within* a Space; leaving the
+        // Space itself goes around it. Without this the page you were reading, and every pane
+        // beside it, would be stashed carrying an idle clock that started when it was first
+        // selected, and the next sweep could unload it minutes after you swiped away. Before the
+        // save, which writes that clock down.
+        let onScreen = Set([current].compactMap { $0 } + (activeSplit?.tabs ?? []))
+        for tab in tabs where onScreen.contains(tab.id) { tab.lastActive = .now }
         saveCurrentSpace()
         // Tabs opened while a profile has no Spaces join the first Space it enters.
         // Keep their objects, folders and selection through the ordinary incoming rebuild.
@@ -6142,12 +6162,6 @@ package struct Stash {
         // Favourites are the profile's, not the Space's, so their tabs stay exactly as they
         // are — Arc's grid does not so much as blink when you swipe between Spaces.
         let leaving = Stash.leaving(tabs.map { (id: $0, kind: $0.kind) })
-        // The `current` didSet stamps the tab you leave behind *within* a Space; leaving the
-        // Space itself goes around it. Without this the page you were reading, and every pane
-        // beside it, would be stashed carrying an idle clock that started when it was first
-        // selected, and the next sweep could unload it minutes after you swiped away.
-        let onScreen = Set([current].compactMap { $0 } + (activeSplit?.tabs ?? []))
-        for tab in leaving where onScreen.contains(tab.id) { tab.lastActive = .now }
         if let id = currentSpaceID, spaces.contains(where: { $0.id == id }) {
             // A split of the Space's own tabs travels whole — nothing is leaving it, the
             // whole thing is being put away. One with a favourite in it is not the Space's
@@ -6211,6 +6225,7 @@ package struct Stash {
             current = kept.current ?? landing(in: space.id)
         } else {
             drop(stash: space.id)       // somebody else edited the Space; start again from disk
+            rebuiltSpace = true
             let parked = Suspension.SpaceState.load(space: space.id, profileID: profileID, in: Store.directory)
             if !restoreWorkspaceLayout(space, parked: parked) {
                 restorePins(urls: space.pinnedTabURLs ?? [], parked: parked)

@@ -1476,6 +1476,7 @@ final class TrafficLightRest: NSView {
                 // The save above still held this window; the next autosave must drop it
                 // even when closing it published nothing (a background window's ×).
                 Session.dirty = true
+                if !store.isPrivate, !AppLifecycle.shared.quitInProgress { Session.closed(profile: store.profileID) }
                 SharedTabs.refreshPresentation()
                 delegates.removeAll { $0 === self }
             }
@@ -2650,8 +2651,10 @@ extension TabStore {
         package var home: String?
         var customName: String?
         var needsRecovery: Bool?
+        /// `Parked.lastUsed`.
+        var lastUsed: Date?
 
-        private enum CodingKeys: String, CodingKey { case id, url, title, state, kind, home, customName, needsRecovery }
+        private enum CodingKeys: String, CodingKey { case id, url, title, state, kind, home, customName, needsRecovery, lastUsed }
 
         package init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -2663,10 +2666,12 @@ extension TabStore {
             customName = try? values.decode(String.self, forKey: .customName)
             home = try? values.decode(String.self, forKey: .home)
             needsRecovery = try? values.decode(Bool.self, forKey: .needsRecovery)
+            lastUsed = try? values.decode(Date.self, forKey: .lastUsed)
         }
 
         package init(id: String? = nil, url: String, title: String? = nil, state: String? = nil,
-             kind: TabKind? = nil, home: String? = nil, customName: String? = nil, needsRecovery: Bool? = nil) {
+             kind: TabKind? = nil, home: String? = nil, customName: String? = nil, needsRecovery: Bool? = nil,
+             lastUsed: Date? = nil) {
             self.id = id
             self.url = url
             self.title = title
@@ -2675,6 +2680,7 @@ extension TabStore {
             self.home = home
             self.customName = customName
             self.needsRecovery = needsRecovery
+            self.lastUsed = lastUsed
         }
     }
 
@@ -2916,6 +2922,23 @@ extension TabStore {
         return RecoverySnapshots.write(updated, to: file, valid: readable)
     }
 
+    /// Profiles whose last window was closed while another profile's stayed open. Their rows
+    /// stay on disk, for switching back to them, but a launch leaves them closed.
+    package static var closedProfiles: Set<UUID> {
+        get { Set((UserDefaults.vane.stringArray(forKey: "closedProfiles") ?? []).compactMap(UUID.init(uuidString:))) }
+        set {
+            guard newValue != closedProfiles else { return }
+            UserDefaults.vane.set(newValue.isEmpty ? nil : newValue.map(\.uuidString), forKey: "closedProfiles")
+        }
+    }
+
+    /// The window is already out of `TabStore.all`.
+    static func closed(profile id: UUID) {
+        let open = TabStore.all.filter { !$0.isPrivate && !$0.isLittle && !$0.isParked }
+        // The last window of all is where the next launch starts, not one put away.
+        if !open.isEmpty, !open.contains(where: { $0.profileID == id }) { closedProfiles.insert(id) }
+    }
+
     /// Every profile's open windows, each into its own file. A profile whose windows are all
     /// closed keeps the session it already had — only profiles with a live window are
     /// rewritten, so quitting from profile B does not erase profile A's session.
@@ -2986,13 +3009,14 @@ extension TabStore {
                     : Parked(title: TabStore.homeTitle(known: tab.history.title(for: u), url: u))
                 return (Entry(id: tab.id.uuidString, url: u.absoluteString, title: snap.title,
                               kind: tab.kind, home: tab.homeURL?.absoluteString, customName: tab.workspaceName,
-                              needsRecovery: tab.needsRecovery ? true : nil), snap.state)
+                              needsRecovery: tab.needsRecovery ? true : nil, lastUsed: tab.lastUsed), snap.state)
             }
             byProfile[store.profileID, default: []]
                 .append((entries, store.savedSplits, store.currentSpaceID?.uuidString ?? "",
                          store.current?.uuidString,
                          store.window.flatMap { $0.styleMask.contains(.fullScreen) ? nil : $0.frameDescriptor }))
         }
+        closedProfiles.subtract(orderedStores.filter { !$0.isPrivate && !$0.isLittle && !$0.isParked }.map(\.profileID))
         for (profileID, windows) in byProfile {
             // Windows are dropped as whole rows, so a window's splits and its Space never
             // end up filed under the next window's tabs.
@@ -3026,8 +3050,9 @@ extension TabStore {
             // Open the active profile last, so its last-used window finishes in front.
             let profiles = manager.profiles.filter { $0.id != manager.active.id } + [manager.active]
             var restored = false
-            for profile in profiles { if restore(profile: profile) { restored = true } }
-            return restored
+            let closed = closedProfiles
+            for profile in profiles where !closed.contains(profile.id) { if restore(profile: profile) { restored = true } }
+            return restored || closed.contains(manager.active.id) && restore(profile: manager.active)
         }
         guard let loaded = load(file(profile.id)) else { return false }
         let snapshot = loaded.snapshot

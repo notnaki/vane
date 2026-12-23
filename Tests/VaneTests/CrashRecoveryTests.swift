@@ -322,6 +322,41 @@ import XCTest
                 XCTAssertNotNil(store.active?.existingWeb, "The selected restored page should load without Open Page")
             }
         }
+        // Closing a profile's last window beside another's closes it for the next launch too,
+        // and keeps its rows for whenever it is opened again.
+        for store in restored where store.profileID == second.id { store.window?.close() }
+        XCTAssertTrue(Session.restore())
+        XCTAssertFalse(TabStore.all.contains { $0.profileID == second.id })
+        XCTAssertTrue(Session.restore(profile: second))
+    }
+
+    func testAProfilePutAwayBesideAnotherIsRememberedUntilItHasAWindowAgain() {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let manager = ProfileManager.shared
+        let work = manager.create(name: "Put away"), home = manager.create(name: "Kept open")
+        let others = TabStore.all, closed = Session.closedProfiles
+        let shown = TabStore(profileID: home.id, session: [])
+        defer {
+            SharedTabs.release(shown.everyTab)
+            TabStore.all = others
+            Session.closedProfiles = closed
+            _ = manager.delete(work.id)
+            _ = manager.delete(home.id)
+        }
+        TabStore.all = [shown]
+        Session.closed(profile: home.id)
+        XCTAssertFalse(Session.closedProfiles.contains(home.id), "one of its windows is still open")
+        Session.closed(profile: work.id)
+        XCTAssertTrue(Session.closedProfiles.contains(work.id))
+        TabStore.all = []
+        Session.closed(profile: home.id)
+        XCTAssertFalse(Session.closedProfiles.contains(home.id), "the last window of all comes back")
+        let again = TabStore(profileID: work.id, session: [])
+        TabStore.all = [again]
+        _ = Session.save()
+        XCTAssertFalse(Session.closedProfiles.contains(work.id))
+        SharedTabs.release(again.everyTab)
     }
 
     func testCorruptPrimaryReadsPreviousSnapshotWithoutReplacingOriginal() throws {

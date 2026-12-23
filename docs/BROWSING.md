@@ -14,8 +14,9 @@ in **Settings → General → Default browser**.
 ## The sidebar
 
 - **Favourites** belong to a profile and appear in every Space of that profile.
-- **Pinned** and **Today** tabs belong to a Space. Today tabs can archive themselves;
-  find them in **Library → Archived Tabs**. Right-click a row to pin or unpin it.
+- **Pinned** and **Today** tabs belong to a Space. Today tabs can archive themselves
+  after a time unused, which includes time Vane was closed; find them in
+  **Library → Archived Tabs**. Right-click a row to pin or unpin it.
 
 Press <kbd>⌘S</kbd> (**Toggle Sidebar**) to show or hide the sidebar. Each window
 remembers its own choice across all its Spaces. Hiding it also closes Library. In full
