@@ -986,11 +986,22 @@ final class TrafficLightRest: NSView {
 
     /// `main` for the menu's own commands: like `current`, nil over a website's dialog,
     /// whose opener ⌘D, ⌃⇥ or ⇧⌘K must not touch.
-    package static var commandTarget: TabStore? { WebsitePopupWindow.owns(NSApp.keyWindow) ? nil : main }
+    package static var commandTarget: TabStore? { overWebsitePopup ? nil : main }
 
     /// A command that needs a window when there is none. Nil over a website's own popup,
     /// where `current` is nil on purpose.
-    package static func openIfNone() -> TabStore? { WebsitePopupWindow.owns(NSApp.keyWindow) ? nil : open() }
+    package static func openIfNone() -> TabStore? { overWebsitePopup ? nil : open() }
+
+    /// The key window is a website's popup, or a sheet or panel hanging off one (its
+    /// upload panel, a resubmit alert), as `current` walks it.
+    private static var overWebsitePopup: Bool {
+        var window = NSApp.keyWindow
+        while let here = window {
+            if WebsitePopupWindow.owns(here) { return true }
+            window = here.sheetParent ?? here.parent
+        }
+        return false
+    }
 
     // MARK: ⌘W
 
