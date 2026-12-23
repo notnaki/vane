@@ -287,6 +287,10 @@ import Foundation
     package static func put(_ base: String, _ profileID: UUID, _ url: String, _ value: String?) {
         var d = dict(base, profileID)
         d[url] = value
+        store(d, base, profileID)
+    }
+
+    private static func store(_ d: [String: String], _ base: String, _ profileID: UUID) {
         let key = ProfileManager.defaultsKey(base, profileID)
         if profileID != Profile.incognito.id {
             if d.isEmpty { UserDefaults.vane.removeObject(forKey: key) }
@@ -391,14 +395,29 @@ import Foundation
     /// the name that browser had for the row.
     package static func recordPinnedName(_ title: String?, for url: URL, in profileID: UUID) {
         let name = title?.trimmingCharacters(in: .whitespacesAndNewlines)
-        // ponytail: the tidy cache's blow-away, same one line and same number. An unpin
-        // clears its own name, so what piles up here is the pins that went while nobody was
-        // watching — a Space deleted from the Library, a profile merged in — and a live row
-        // freezes its name again from its next title (`note`) or its next launch
-        // (`Tab.restore`). Ceiling: a user who really does keep 200 pins loses the frozen
-        // names every time they pin the next one.
-        if dict(pinnedKey, profileID).count > 200 { drop(pinnedKey, profileID) }
+        // An unpin clears its own name, so what piles up here is the pins that went while
+        // nobody was watching — a Space deleted from the Library, a profile merged in.
+        let names = dict(pinnedKey, profileID)
+        if names.count > pinnedNameLimit[profileID] ?? 200 {
+            let pinned = pinnedAddresses(in: profileID), kept = names.filter { pinned.contains($0.key) }
+            pinnedNameLimit[profileID] = kept.count + 200
+            store(kept, pinnedKey, profileID)
+        }
         put(pinnedKey, profileID, url.absoluteString, (name?.isEmpty ?? true) ? nil : name)
+    }
+
+    /// How many names a profile may gather before the ones no row wears are looked for.
+    private static var pinnedNameLimit: [UUID: Int] = [:]
+
+    /// Every address a favourite or pinned row stands for, in any Space, loaded or saved.
+    private static func pinnedAddresses(in profileID: UUID) -> Set<String> {
+        let spaces = ProfileManager.shared.spaces(for: profileID)
+        var found = Set(spaces.flatMap { $0.pinnedURLs + ($0.pinnedTabURLs ?? []) }.map(\.absoluteString))
+        found.formUnion(UserDefaults.vane.stringArray(forKey: TabStore.defaultsKey(.favourite, profileID)) ?? [])
+        for store in TabStore.all where store.profileID == profileID {
+            found.formUnion(store.everyTab.compactMap { $0.homeURL?.absoluteString })
+        }
+        return found
     }
 
     /// Whether a title is the page's own or a stand-in for one that has not arrived. A row

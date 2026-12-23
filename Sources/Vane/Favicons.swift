@@ -272,12 +272,13 @@ import VaneCore
     private func recordMiss(_ key: String, attemptedFallback: Bool, at date: Date = .now) {
         guard attemptedFallback else { return }
         misses[key] = date
-        if misses.count > Self.maxFiles,
+        if misses.count > Self.maxNotes,
            let oldest = misses.min(by: { $0.value < $1.value })?.key { misses[oldest] = nil }
     }
 
     package nonisolated static let maxBytes = 512_000     // an icon that big is a mistake, not an icon
-    package nonisolated static let maxFiles = 300
+    /// Hosts remembered in memory as having no icon, or as being looked at.
+    private nonisolated static let maxNotes = 300
     package nonisolated static let maxPixelDimension = 64
 
     // MARK: Public
@@ -405,7 +406,7 @@ import VaneCore
 
     private func remember(_ declared: [URL], for key: String) {
         discoveries[key] = declared
-        if discoveries.count > Self.maxFiles,
+        if discoveries.count > Self.maxNotes,
            let other = discoveries.keys.first(where: { $0 != key }) {
             discoveries[other] = nil
         }
@@ -660,7 +661,7 @@ import VaneCore
                 self.publishArrival(for: host)
             } else {
                 // ponytail: forgotten wholesale at the cap; the cost is one more failed open.
-                if self.fileless.count >= Self.maxFiles * 8 { self.fileless.removeAll() }
+                if self.fileless.count >= Self.maxNotes * 8 { self.fileless.removeAll() }
                 self.fileless.insert(page)
             }
         }
@@ -729,7 +730,8 @@ import VaneCore
         await Task.detached(priority: .utility) {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             for key in keys { try? data.write(to: directory.appendingPathComponent(key)) }
-            MediaHooks.faviconPrune(directory)
+            // Lists the folder, so not for every icon of a restored session.
+            if Int.random(in: 0..<8) == 0 { MediaHooks.faviconPrune(directory) }
         }.value
     }
 }

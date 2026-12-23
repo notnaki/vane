@@ -174,4 +174,23 @@ private final class IsolatedFaviconProtocol: URLProtocol, @unchecked Sendable {
         await stale.retire().value
         await another.retire().value
     }
+
+    func testPruningDropsTheOldestIconsPastEitherLimit() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for n in 0..<8 {
+            let file = folder.appendingPathComponent("\(n)")
+            try Data(count: 100).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(n))],
+                                                  ofItemAtPath: file.path)
+        }
+        let kept = { try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() }
+        FaviconWork.prune(in: folder, maxFiles: 8, maxBytes: 800)
+        XCTAssertEqual(try kept().count, 8, "at the limit nothing goes")
+        FaviconWork.prune(in: folder, maxFiles: 7, maxBytes: 800)
+        XCTAssertEqual(try kept(), ["5", "6", "7"], "the newest three quarters of the limit stay")
+        FaviconWork.prune(in: folder, maxFiles: 8, maxBytes: 200)
+        XCTAssertEqual(try kept(), ["7"], "bytes count too")
+    }
 }
