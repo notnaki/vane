@@ -2255,6 +2255,8 @@ package struct TitleReveal: Equatable, Sendable {
         guard !isPrivate, options.hasCharacters, let generation = passwordGeneration,
               secureOrigin == generation.origin else { return }
         let page = web, pageURL = page.url, document = readingDocumentGeneration
+        var options = options
+        if let max = generation.maxLength { options.length = min(options.length, max) }
         let password = PasswordGenerator.generate(options: options)
         page.evaluateJavaScript(Autofill.generateJS(password: password, target: generation.target),
                                 in: nil, in: Autofill.world) { [weak self, weak page] result in
@@ -3167,7 +3169,9 @@ package struct TitleReveal: Equatable, Sendable {
             guard PasswordChooser.place(anchor: anchor, in: web.bounds.size, height: 280) != nil else { return }
             passwordChoice = nil
             passwordGenerationProblem = nil
-            passwordGeneration = PasswordGeneration(origin: origin, target: target, anchor: anchor)
+            let max = (body["max"] as? NSNumber)?.intValue ?? -1
+            passwordGeneration = PasswordGeneration(origin: origin, target: target, anchor: anchor,
+                                                    maxLength: max >= 0 ? max : nil)
             return
         }
         if let account = body["usernameStep"] as? String, !account.isEmpty,

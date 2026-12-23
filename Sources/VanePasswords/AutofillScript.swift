@@ -416,7 +416,11 @@ import vane
           // passwords could be current + new; generation must never overwrite both.
           var news = all.filter(function (f) { return passwordPurpose(f) === 'new'; });
           if (!news.includes(el) || news.length > 2) return null;
-          return { root: root, fields: news, field: el };
+          // The shortest password Vane generates is 12 characters; a field that takes fewer
+          // could never be filled, so it gets no generator.
+          var max = news.reduce(function (m, f) { return f.maxLength >= 0 ? Math.min(m, f.maxLength) : m; }, Infinity);
+          if (max < 12) return null;
+          return { root: root, fields: news, field: el, max: max === Infinity ? -1 : max };
         }
         function generationToken(g) {
           return g && documentID + ':new:' + g.fields.map(fieldID).join(':');
@@ -525,7 +529,7 @@ import vane
           if (g) {
             lastGeneration = g;
             var ga = anchor({ pass: el });
-            if (ga) send({ generate: true, target: generationToken(g), x: ga.x, y: ga.y, w: ga.w });
+            if (ga) send({ generate: true, target: generationToken(g), x: ga.x, y: ga.y, w: ga.w, max: g.max });
             return;
           }
           var p = pairFor(el);

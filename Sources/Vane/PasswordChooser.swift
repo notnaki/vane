@@ -49,7 +49,7 @@ package struct PasswordChooser: View {
             if let generation = tab.passwordGeneration,
                let at = PasswordChooser.place(anchor: generation.anchor, in: geo.size, height: 280) {
                 PasswordGenerationCard(website: generation.origin.url.absoluteString,
-                    problem: tab.passwordGenerationProblem, use: { tab.useGeneratedPassword($0) },
+                    problem: tab.passwordGenerationProblem, maxLength: generation.maxLength, use: { tab.useGeneratedPassword($0) },
                     dismiss: { tab.closeChooser(.escape) })
                     .frame(width: min(320, geo.size.width), height: 280, alignment: .top)
                     .offset(x: min(at.x, max(0, geo.size.width - 320)), y: at.y)

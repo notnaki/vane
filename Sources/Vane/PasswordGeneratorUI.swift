@@ -5,6 +5,8 @@ struct PasswordGeneration: Equatable {
     let origin: PasswordOrigin
     let target: String
     let anchor: CGRect
+    /// The new-password fields' `maxlength`, when they set one (never below 12).
+    var maxLength: Int? = nil
 }
 
 /// The password a tab last generated and filled, kept only as a digest with the site it was
@@ -57,6 +59,7 @@ package struct GeneratedSubmission {
 struct PasswordGenerationCard: View {
     let website: String
     var problem: String? = nil
+    var maxLength: Int? = nil
     let use: (PasswordGenerator.Options) -> Void
     let dismiss: () -> Void
     @State private var options = PasswordGenerator.Options()
@@ -82,6 +85,7 @@ struct PasswordGenerationCard: View {
         .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Password generator for \(website)")
+        .onAppear { if let maxLength { options.length = min(options.length, maxLength) } }
     }
 }
 
