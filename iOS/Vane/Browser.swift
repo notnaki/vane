@@ -727,6 +727,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         for tab in tabs where !live.contains(tab.spaceID) { tab.spaceID = fallback; moved = true }
         for index in archived.indices where !live.contains(archived[index].spaceID) { archived[index].spaceID = fallback; moved = true }
         if moved { save(); saveArchive() }
+        // Reopen Closed Tab in Incognito goes back to it, which must not be a Space gone now.
+        if let before = beforeIncognito, !live.contains(before) { beforeIncognito = fallback }
         guard !live.contains(spaceID) else { return }
         // The page on screen moved with its Space's tabs, so it stays on screen.
         if selected != nil { spaceID = fallback } else { switchSpace(fallback) }
