@@ -362,6 +362,8 @@ struct ProfilesPane: View {
         .onChange(of: nameFocused) { if !nameFocused { commitName() } }
         .onChange(of: renameFocused) { if !renameFocused { commitRename() } }
         .onChange(of: manager.profiles) { reload() }
+        // Switching panes or closing Settings removes the fields without a focus change.
+        .onDisappear { commitRename(); commitName() }
     }
 
     // MARK: the list
