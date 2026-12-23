@@ -365,7 +365,9 @@ struct TabShareBar: View {
                 }
                 .padding(.leading, Look.rowInset).padding(.trailing, Look.pillGlyphGap)
                 .frame(height: Look.rowHeight)
-                .background(Look.panelFill)
+                // In a shape: a bare fill spreads up into the title bar's safe area, over the
+                // yellow line.
+                .background(Look.panelFill, in: TabShareOutline.bar(under: shares.sharing(tab.id) != nil && !tab.developer))
                 .overlay(alignment: .bottom) { Divider() }
                 .accessibilityElement(children: .contain)
                 .id(session.id)
@@ -435,6 +437,13 @@ package struct TabShareOutline: ViewModifier {
     package nonisolated static var pageRadius: CGFloat { Look.pageRadius - width }
     let on: Bool
 
+    /// A bar at the top of the card: its top corners follow the line's inner edge when it is
+    /// right `under` the line, which square ones would cover.
+    static func bar(under line: Bool) -> UnevenRoundedRectangle {
+        let radius = line ? pageRadius : 0
+        return UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius)
+    }
+
     package func body(content: Content) -> some View {
         content
             .padding(on ? Self.width : 0)
@@ -450,6 +459,29 @@ package struct TabShareOutline: ViewModifier {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
+    }
+}
+
+/// The same yellow line round the shared tab in the sidebar: its row, its split's row or its
+/// favourite tile. In every row, so like the glyph it observes only the session list.
+struct TabShareRowOutline: View {
+    let tabs: [Tab.ID]
+    let radius: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let sessions = TabShares.shared.sessions
+        let on = !sessions.isEmpty && tabs.contains { TabShares.shared.sharing($0) != nil }
+        ZStack {
+            if on {
+                RoundedRectangle(cornerRadius: radius)
+                    .strokeBorder(.yellow, lineWidth: 2)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion || BatterySaver.shared.isActive ? nil : Look.appear, value: on)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
