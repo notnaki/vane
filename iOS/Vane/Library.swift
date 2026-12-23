@@ -383,7 +383,11 @@ struct RemoteTab: Codable, Equatable, Identifiable {
             ["name": enc(name), "position": enc(nextPosition(all(.spaces).filter { $0.profileID == profile }))])
         return id
     }
-    func renameSpace(_ space: SpaceRow, to name: String) { editSpace(space) { $0["name"] = enc(name) } }
+    func renameSpace(_ space: SpaceRow, to name: String) {
+        // Only spaces typed: the Space would show no name at all (setTheme keeps the old name the same way).
+        guard !name.allSatisfy(\.isWhitespace) else { return }
+        editSpace(space) { $0["name"] = enc(name) }
+    }
 
     /// The same fields the Mac's theme editor writes (`Spaces.setThemeColors`): with new
     /// colours its exact P3 palette is dropped, so the Mac reads these hex ones as the theme.
@@ -413,7 +417,8 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     /// A favourite's or pinned tab's own name; nil goes back to the page's.
     func setCustomName(_ key: String, to name: String?) {
         guard var item = items[key] else { return }
-        item.fields["customName"] = enc(name.flatMap { $0.isEmpty ? nil : $0 })
+        // Only spaces typed counts as cleared, or the row would show no name at all.
+        item.fields["customName"] = enc(name.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 })
         items[key] = item; save(); onEdit()
     }
     /// Deleting a Space takes its pinned tabs with it, here and on every synced device.
