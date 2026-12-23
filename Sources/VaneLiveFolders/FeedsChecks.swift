@@ -74,6 +74,10 @@ extension Feeds {
         assert("an entry keeps its own title, date and link beside its source's, and a relative link counts from the feed",
                planet?.entries.map(\.title) == ["Mine"] && planet?.entries.first?.url == "https://ex.com/blog/post"
                    && planet?.entries.first?.date == date("2026-01-02T00:00:00Z"))
+        let relative = parse(xml("<rss version=\"2.0\"><channel><title>R</title><item><title>r</title><link>posts/r.html</link></item></channel></rss>"),
+                             base: URL(string: "https://ex.com/blog/feed.xml"))
+        assert("an RSS link relative to the feed without a leading slash still makes a row",
+               relative?.entries.map(\.url) == ["https://ex.com/blog/posts/r.html"])
         assert("a bare W3CDTF day is a date, so a dc:date feed still sorts newest first",
                date("2024-12-02") == date("2024-12-02T00:00:00Z") && date("2024-12-02T10:00:00") == nil)
         assert("a page that is not a feed parses to nothing", parse(xml("<html><body>hi</body></html>")) == nil)

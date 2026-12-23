@@ -317,7 +317,7 @@ package enum Feeds {
                 switch name {
                 case "item", "entry": raws.append(current!); current = nil
                 case "title": current?.title = value
-                case "link" where !value.isEmpty: current?.link = value.hasPrefix("/") ? resolve(value) : value
+                case "link" where !value.isEmpty: current?.link = resolve(value)
                 case "guid": current?.guid = value
                 case "pubDate", "published", "updated", "dc:date":
                     if current?.date == nil { current?.date = value }
@@ -326,7 +326,7 @@ package enum Feeds {
             } else {
                 switch name {
                 case "title" where title == nil: title = value
-                case "link" where site == nil && !value.isEmpty: site = value.hasPrefix("/") ? resolve(value) : value
+                case "link" where site == nil && !value.isEmpty: site = resolve(value)
                 default: break
                 }
             }
