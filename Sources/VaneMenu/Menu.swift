@@ -579,6 +579,12 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     return Windows.commandTarget === main ? spaceStore() : nil
 }
 
+@MainActor private final class SpaceTicks: NSObject, NSMenuDelegate {
+    static let shared = SpaceTicks()
+    var refresh: [@MainActor () -> Void] = []
+    func menuNeedsUpdate(_ menu: NSMenu) { refresh.forEach { $0() } }
+}
+
 @MainActor private func spaceItems() -> [NSMenuItem] {
     let store = spaceStore()
     // The strip, not the front window's profile: Arc's Spaces menu lists every profile's
@@ -596,6 +602,11 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             Keybindings.actions[command] = { spaceTarget()?.shown.switchTo(spaceNumber: n + 1); rebuild() }
         }
         return entry
+    }
+    // Ticked again as the menu opens: a Space reached from the media tray or by reopening an
+    // archived tab switches without a rebuild, and left the tick on the Space walked out of.
+    SpaceTicks.shared.refresh = zip(switchers, spaces).map { (entry, space) -> @MainActor () -> Void in
+        { [weak entry] in entry?.state = spaceStore()?.currentSpaceID == space.id ? .on : .off }
     }
     let nav = [
         item(.previousSpace) { spaceTarget()?.shown.cycleSpace(-1); rebuild() },
@@ -827,6 +838,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     // `isEnabled = false` here — so "Previous Space" looked live with one Space, and
     // "New Space" looked live in front of a private window, which has none to make.
     spacesMenu.submenu?.autoenablesItems = false
+    spacesMenu.submenu?.delegate = SpaceTicks.shared
     root.addItem(spacesMenu)
     root.addItem(menu("Tabs", tidyItems()))
     // Arc's Archive menu, in Arc's order — the recent-pages list it replaces now lives in
