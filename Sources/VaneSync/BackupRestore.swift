@@ -94,6 +94,13 @@ package final class BackupRestore {
     }
     package func recoverAtLaunch() throws -> Result {
         let lock = try ownership(); defer { withExtendedLifetime(lock) {} }
+        // A preparation killed mid-way (quit, crash) leaves its staging copy of the whole
+        // incoming backup, and a crash during cleanup a Finished folder; nothing else
+        // ever removes them. No preparation runs yet at launch.
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: recoveryRoot.path)) ?? []
+        where name.hasPrefix("Staging-") || name.hasPrefix("Finished-") {
+            try? FileManager.default.removeItem(at: recoveryRoot.appendingPathComponent(name))
+        }
         guard FileManager.default.fileExists(atPath: pending.path) else { return .none }
         try BackupIO.directory(recoveryRoot); try BackupIO.directory(pending)
         var journal = try readJournal()
