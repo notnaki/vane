@@ -504,9 +504,11 @@ public enum ICloudAccountChangeAdmission {
             try check(ticket)
         }
         do { try await engine.fetchChanges(.init(scope: .zoneIDs(Array(admittedZones)))) }
-        catch let error as CKError where error.code == .operationCancelled && budget.truncated {}
+        catch where budget.truncated {} // Stopped here on purpose; what was kept is whole.
         try check(ticket)
         try throwFailure()
+        // Without a newer token the next pass would fetch the same again, for ever.
+        if budget.truncated, engineState == state { throw ICloudFailure.limitExceeded }
         var fetched = result()
         fetched.complete = !budget.truncated
         return fetched
