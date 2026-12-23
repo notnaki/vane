@@ -621,8 +621,10 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     }
     // Ticked again as the menu opens: a Space reached from the media tray or by reopening an
     // archived tab switches without a rebuild, and left the tick on the Space walked out of.
-    SpaceTicks.shared.refresh = zip(switchers, spaces).map { (entry, space) -> @MainActor () -> Void in
-        { [weak entry] in entry?.state = spaceStore()?.currentSpaceID == space.id ? .on : .off }
+    SpaceTicks.shared.refresh = []
+    for (entry, space) in zip(switchers, spaces) {
+        let id = space.id
+        SpaceTicks.shared.refresh.append { [weak entry] in entry?.state = spaceStore()?.currentSpaceID == id ? .on : .off }
     }
     let nav = [
         item(.previousSpace) { spaceTarget()?.shown.cycleSpace(-1); rebuild() },
