@@ -57,17 +57,18 @@ import WebKit
 
     /// The same, for a SwiftUI drop: `NSItemProvider` only ever answers asynchronously, so
     /// every drop that wants a file has to come back for it.
-    /// ponytail: one provider at a time rather than a barrier over the batch — each file is
-    /// its own tab, so the only thing a barrier would buy is the order of a multi-file drop.
     static func openDropped(_ providers: [NSItemProvider], in store: TabStore) {
         // All of them, in the order they were dragged, handed to `open` at once: one call per
         // file let a Little Vane load each over the last, and the tabs came in whichever order
-        // the loads finished.
+        // the loads finished. The loads start here, while the drop is still being handled.
+        let loads = providers.map { provider in
+            let (stream, done) = AsyncStream<URL?>.makeStream()
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in done.yield(url); done.finish() }
+            return stream
+        }
         Task { @MainActor in
             var urls: [URL] = []
-            for provider in providers {
-                if let url = await TabActions.url(from: provider) { urls.append(url) }
-            }
+            for load in loads { for await url in load { if let url { urls.append(url) } } }
             Files.open(urls, in: store)
         }
     }
