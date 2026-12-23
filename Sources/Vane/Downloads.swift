@@ -1158,11 +1158,17 @@ import VaneCore
         ProfileManager.defaultsKey("downloadAskEveryTime", id)
     }
 
+    /// Whose download settings count: a private window has no pane of its own, so the
+    /// profile in use answers for it.
+    private static func chooser(_ id: UUID) -> UUID {
+        id == Profile.incognito.id ? ProfileManager.activeProfileID : id
+    }
+
     /// Where this profile files its downloads. A stored folder that has since been deleted
     /// or renamed is not an error the user should meet as a failed download.
     package static func directory(for id: UUID, defaults: UserDefaults = .vane,
                           fm: FileManager = .default) -> URL {
-        let key = directoryKey(id)
+        let id = chooser(id), key = directoryKey(id)
         // Older builds saved a path. Upgrade it if it is still accessible (for example,
         // a folder under ~/Downloads); otherwise make the default visible so the user can
         // pick it again. A path outside the sandbox cannot grant itself access.
@@ -1246,7 +1252,7 @@ import VaneCore
     }
 
     package static func askEveryTime(for id: UUID, defaults: UserDefaults = .vane) -> Bool {
-        defaults.bool(forKey: askKey(id))
+        defaults.bool(forKey: askKey(chooser(id)))
     }
 
     package static func setAskEveryTime(_ on: Bool, for id: UUID, defaults: UserDefaults = .vane) {
