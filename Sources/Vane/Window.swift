@@ -1172,6 +1172,11 @@ final class TrafficLightRest: NSView {
             // Beside the window in front, on its screen. A zero point leaves that one where it
             // is and answers with where the next belongs. A Little Vane or a Peek is not a
             // browser window to cascade off: with only one of those open, the saved frame wins.
+            // At its size too, as Safari does: the name below is that window's, so this one
+            // would otherwise keep the 1280×840 it was made with. Not a full-screen one's.
+            if let ahead = front.window, !ahead.styleMask.contains(.fullScreen) {
+                window.setFrame(NSRect(origin: window.frame.origin, size: ahead.frame.size), display: false)
+            }
             window.cascadeTopLeft(from: front.window?.cascadeTopLeft(from: .zero) ?? NSPoint(x: 40, y: 40))
         } else if name.isEmpty || !window.setFrameUsingName(name) {
             window.center()
