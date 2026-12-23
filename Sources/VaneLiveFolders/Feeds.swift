@@ -237,8 +237,9 @@ package enum Feeds {
         if s.count == 10, let d = iso.date(from: s) { return d }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        for format in ["EEE, dd MMM yyyy HH:mm:ss zzz", "dd MMM yyyy HH:mm:ss zzz",
-                       "EEE, dd MMM yyyy HH:mm zzz", "EEE, dd MMM yyyy HH:mm:ss Z"] {
+        // `yy`, not `yyyy`: RFC 822 dates may carry a two-digit year ("02 Dec 24"); `yy` reads both.
+        for format in ["EEE, dd MMM yy HH:mm:ss zzz", "dd MMM yy HH:mm:ss zzz",
+                       "EEE, dd MMM yy HH:mm zzz", "EEE, dd MMM yy HH:mm:ss Z"] {
             f.dateFormat = format
             if let d = f.date(from: s) { return d }
         }
