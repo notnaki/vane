@@ -107,13 +107,13 @@ extension Export {
     /// quote, a newline or edge whitespace; embedded quotes double. Anything less than this
     /// corrupts precisely the passwords you would least like corrupted.
     static func field(_ value: String) -> String {
-        let needsQuotes = value.contains(where: { $0 == "," || $0 == "\"" || $0.isNewline })
+        let needsQuotes = value.unicodeScalars.contains(where: { $0 == "," || $0 == "\"" || Character($0).isNewline })
             || value.hasPrefix(" ") || value.hasSuffix(" ")
         guard needsQuotes else { return value }
-        return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"", options: .literal) + "\""
     }
 
-    /// CRLF because RFC 4180 says so and Excel cares; `CSV.rows` folds it into one grapheme.
+    /// CRLF because RFC 4180 says so and Excel cares; `CSV.rows` reads it as one line break.
     static func csv(_ rows: [[String]]) -> String {
         rows.map { $0.map(field).joined(separator: ",") }.joined(separator: "\r\n") + "\r\n"
     }
