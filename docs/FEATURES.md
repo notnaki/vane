@@ -10,7 +10,7 @@ Read, collect, and reshape pages. [Browsing](BROWSING.md) covers everyday naviga
 Choose **View → Show Reader** (<kbd>⌥⌘R</kbd>) or Reader in Page Actions or Site Controls
 to read an article without clutter. **Page Actions → Reading Preferences** sets text size,
 serif type, line spacing, and column width. Your choices apply to every Reader view.
-Exiting Reader reloads the original page.
+Exiting Reader puts the page back as you left it.
 
 ## Translate Page
 
@@ -250,8 +250,8 @@ Adding the same site again from the same profile rebuilds the app in place.
   images may be missing.
 - Private windows can't save to the Reading Queue, create Easels, or save captures to
   Library. Little Vane windows can't create or open Easels either.
-- Translation works one text block at a time (up to 5,000 per page) and skips iframes,
-  shadow DOM, and text added after translating.
+- Translation works one text block at a time (up to 5,000 per page) and skips iframes
+  and shadow DOM.
 - Full-page captures skip infinite-scroll content that hasn't loaded.
 - Easel images over 8 MB, 16,000 pixels on a side, or 32 megapixels are refused.
 - Boost changes may need redoing when a site changes its markup. CSS `@import` isn't

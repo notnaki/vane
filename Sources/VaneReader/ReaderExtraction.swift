@@ -38,6 +38,8 @@ extension Reader {
             guard entering[id] == token, generation == tab.readingDocumentGeneration,
                   tab.existingWeb === web, web.url == source, !web.isLoading, !isOn(tab) else { return }
             let doc = html(for: e, url: source)
+            // Already translated: its text is not the translator's to go over again.
+            let settled = PageTranslation.isOn(tab)
             // Replacing documentElement.innerHTML is *not* a navigation, which is the whole
             // reason to do it this way: the back/forward list is never touched, so no
             // forward entries get truncated the way loadHTMLString or loadSimulatedRequest
@@ -47,24 +49,40 @@ extension Reader {
                 // The token alone says it is the document the article was read from. Its address
                 // as the page writes it is not always the one `URL` does.
                 "(() => { if (document.readyState !== 'complete' || document.documentElement.__vaneReaderToken !== \(jsString(token.uuidString))) return false;"
-                + "document.documentElement.innerHTML = \(jsString(doc));"
+                + "const root = document.documentElement, page = [...root.childNodes], sheet = new CSSStyleSheet();"
+                + "const x = scrollX, y = scrollY, undirected = !root.dir;"
+                + "const scrolled = [...root.querySelectorAll('*')].filter(e => e.scrollTop || e.scrollLeft).map(e => [e, e.scrollLeft, e.scrollTop]);"
+                + "root.innerHTML = \(jsString(doc));"
+                + (settled ? "document.body.translate = false;" : "")
                 // The page's own policy can refuse an inline style sheet; a constructed one it cannot.
-                + "var style = document.querySelector('style'); if (style && !style.sheet) { var sheet = new CSSStyleSheet(); sheet.replaceSync(style.textContent);"
+                + "const style = document.querySelector('style'); if (style && !style.sheet) { sheet.replaceSync(style.textContent);"
                 + "document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; }"
-                + "if (!document.documentElement.dir) document.documentElement.dir = 'auto';"
-                + "document.scrollingElement && (document.scrollingElement.scrollTop = 0); return true; })()",
+                + "if (undirected) root.dir = 'auto';"
+                + "document.scrollingElement && (document.scrollingElement.scrollTop = 0);"
+                // The page itself, not a copy: moving its nodes back runs no script again, and
+                // what was typed, played or opened in them is as it was. See `exit`.
+                + "const back = window.__vaneReaderBack = () => {"
+                + "delete window.__vaneReaderBack; removeEventListener('pagehide', back);"
+                + "if (document.documentElement !== root) return false;"
+                + "root.replaceChildren(...page);"
+                + "document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet);"
+                + "for (const p of ['--r-size', '--r-font', '--r-spacing', '--r-width']) root.style.removeProperty(p);"
+                + "if (undirected) root.removeAttribute('dir');"
+                + "for (const [e, left, top] of scrolled) { e.scrollLeft = left; e.scrollTop = top; }"
+                + "scrollTo({ left: x, top: y, behavior: 'instant' }); return true; };"
+                // Going back to a page kept in memory finds the page, as its commit says.
+                + "addEventListener('pagehide', back); return true; })()",
                 in: web, as: Bool.self)
             guard replaced == true, entering[id] == token, generation == tab.readingDocumentGeneration, web.url == source else { return }
 
             ReaderState.shared.tabs.insert(id)
             retained[id] = e
             // The reader document dies with any real navigation — a link the user clicked
-            // inside it, a redirect, back/forward. A commit drops the flag; this drops it
-            // when the page's own script moves it.
+            // inside it, a redirect, back/forward — whose commit drops the flag. When the
+            // page's own script moves it, the article stays on screen, but is another address's.
             watch[id] = tab.web.observe(\.url, options: [.new]) { [weak tab] _, _ in
                 MainActor.assumeIsolated {
                     guard tab?.leftPage(source) != false else { return }
-                    ReaderState.shared.tabs.remove(id)
                     watch[id] = nil
                     retained[id] = nil
                 }

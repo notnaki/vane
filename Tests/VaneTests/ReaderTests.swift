@@ -206,6 +206,61 @@ import XCTest
         while tab.web.isLoading, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertFalse(Reader.isOn(tab))
     }
+    /// Reader sets the page aside rather than replacing it: leaving it loads nothing again.
+    func testLeavingReaderPutsThePageItselfBack() async throws {
+        TestEnvironment.prepare(); WebKitStartup.prepare()
+        let server = try NavigationHTTPFixture()
+        defer { server.stop() }
+        try await compatibilityWait { server.port != nil }
+        server.contentTypes["/site.css"] = "text/css"
+        server.pages["/site.css"] = "#note { color: rgb(1, 2, 3); }"
+        server.pages["/next"] = "<title>Next</title>"
+        server.pages["/story"] = """
+            <!doctype html><title>Story</title><link rel=stylesheet href="/site.css">
+            <div id=box style="height: 100px; overflow: auto"><div style="height: 500px"></div></div>
+            <input id=note><article>\((0..<6).map { "<p>Part \($0). \(prose)</p>" }.joined())</article>
+            <div style="height: 3000px"></div>
+            <script>window.runs = (window.runs || 0) + 1; note.oninput = () => { window.heard = true; };</script>
+            """
+        let tab = Tab(isPrivate: true)
+        defer { Reader.forget(tab: tab); tab.tearDown() }
+        tab.web.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+        let story = try server.url("/story")
+        tab.go(story)
+        try await compatibilityWait { tab.web.url == story && !tab.loading && !tab.web.isLoading }
+        _ = try await tab.web.evaluateJavaScript("note.value = 'typed'; box.scrollTop = 40; scrollTo(0, 300)")
+        Reader.enter(tab)
+        try await compatibilityWait { Reader.isOn(tab) }
+        let gone = try await tab.web.evaluateJavaScript("!document.getElementById('note') && scrollY === 0") as? Bool
+        XCTAssertEqual(gone, true)
+        _ = try await tab.web.evaluateJavaScript("history.replaceState(null, '', '/story?part=2')")
+        try await compatibilityWait { tab.web.url?.query() == "part=2" }
+        XCTAssertTrue(Reader.isOn(tab), "the article is still what is on screen")
+
+        Reader.toggle(tab)
+        XCTAssertFalse(Reader.isOn(tab))
+        // Asked in the turn after: nothing is loading, and the page is all there.
+        let page = try await tab.web.evaluateJavaScript("""
+            note.dispatchEvent(new Event('input'));
+            [runs, note.value, box.scrollTop, scrollY, getComputedStyle(note).color, heard, document.title,
+             document.documentElement.outerHTML.slice(0, 6), document.querySelectorAll('.src').length].join('|')
+            """) as? String
+        XCTAssertEqual(page, "1|typed|40|300|rgb(1, 2, 3)|true|Story|<html>|0")
+        XCTAssertFalse(tab.web.isLoading)
+        XCTAssertEqual(server.requests.filter { $0.hasPrefix("GET /story") }.count, 1)
+
+        // Leaving from Reader and coming back finds the page too.
+        Reader.enter(tab)
+        try await compatibilityWait { Reader.isOn(tab) }
+        let next = try server.url("/next")
+        tab.go(next)
+        try await compatibilityWait { tab.web.url == next && !tab.loading && !tab.web.isLoading }
+        tab.back()
+        try await compatibilityWait { tab.web.url?.path() == "/story" && !tab.loading && !tab.web.isLoading }
+        let back = try await tab.web.evaluateJavaScript("!!document.getElementById('note')") as? Bool
+        XCTAssertEqual(back, true)
+        XCTAssertFalse(Reader.isOn(tab))
+    }
     func testSplitArticleKeepsSiblingSectionsAndRejectsLongFurniture() async throws {
         let result = try await extraction("<main><div class='article-body'><p>FIRST \(prose)</p></div><div class='article-body'><h2>Continuation</h2><p>LAST \(prose)</p></div><div class='related'><p>RELATED \(prose)</p></div></main>")
         let text = Reader.plainText(result.nodes)

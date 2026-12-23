@@ -3587,8 +3587,9 @@ package struct TitleReveal: Equatable, Sendable {
         ToolsHooks.viewSource(self, store)
     }
 
-    package func back()    { expectNavigation(existingWeb?.goBack()) }
-    package func forward() { expectNavigation(existingWeb?.goForward()) }
+    // Reader ends first: a page that goes back by its own script has to be there to do it.
+    package func back()    { Reader.exit(self); expectNavigation(existingWeb?.goBack()) }
+    package func forward() { Reader.exit(self); expectNavigation(existingWeb?.goForward()) }
 
     /// `target="_blank"` and `window.open` — a tab beside this one, or a temporary window for a
     /// popup that asked to be one. See Popups.swift for which, and why.
