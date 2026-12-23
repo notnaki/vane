@@ -324,7 +324,7 @@ import WebKit
         alert.addButton(withTitle: "Sign In")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = user
-        guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn, !user.stringValue.isEmpty else {
+        guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn, !(user.stringValue.isEmpty && password.stringValue.isEmpty) else {
             signInRefused.insert(site)
             return (.useCredential, nil)
         }

@@ -305,7 +305,7 @@ enum SitePrefs {
         ask.addTextField { $0.placeholder = "Password"; $0.textContentType = .password; $0.isSecureTextEntry = true }
         let done = Once { [weak self, weak ask] yes in
             self?.questions.closed()
-            guard yes, let fields = ask?.textFields, let user = fields[0].text, !user.isEmpty else {
+            guard yes, let fields = ask?.textFields, let user = fields[0].text, !(user.isEmpty && (fields[1].text ?? "").isEmpty) else {
                 self?.declined.insert(space.host)
                 return completionHandler(.performDefaultHandling, nil)
             }

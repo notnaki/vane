@@ -191,7 +191,8 @@ import vane
         if response == .alertSecondButtonReturn { CertificateTrust.refuse("login " + key, memory: memory) }
         // Aborted: nobody could be asked, or the page has gone.
         guard response != .abort else { return (.cancelAuthenticationChallenge, nil) }
-        guard response == .alertFirstButtonReturn, !user.isEmpty else { return without }
+        // Some routers and printers sign in with a password and a blank username.
+        guard response == .alertFirstButtonReturn, !(user.isEmpty && password.isEmpty) else { return without }
         return (.useCredential, CertificateTrust.loginCredential(user: user,
                                                 password: password))
     }
