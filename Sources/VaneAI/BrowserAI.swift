@@ -123,7 +123,7 @@ import SwiftUI
     private static var inFlight = 0
     private static var limitedUntil: [UUID: Date] = [:]
     private static var pendingRequests: [UUID: Task<String, Error>] = [:]
-    private static func complete(_ connection: AIConnection, prompt: String, tokens: Int, isPrivate: Bool,
+    private static func complete(_ connection: AIConnection, prompt: String, tokens: Int, isPrivate: Bool, timeout: TimeInterval = 8,
                                  isCurrent: @escaping @MainActor () -> Bool) async throws -> String {
         guard !isPrivate, isCurrent() else { throw CancellationError() }
         let id = UUID()
@@ -138,7 +138,7 @@ import SwiftUI
             }
             try Task.checkCancellation()
             guard isCurrent(), let key = key(connection) else { throw CloudAI.Failure.configuration }
-            return try await CloudAI.complete(connection.configuration, key: key, prompt: prompt, tokens: tokens, isPrivate: isPrivate)
+            return try await CloudAI.complete(connection.configuration, key: key, prompt: prompt, tokens: tokens, isPrivate: isPrivate, timeout: timeout)
         }
         pendingRequests[id] = task
         defer { pendingRequests[id] = nil }
@@ -146,13 +146,16 @@ import SwiftUI
     }
     private static func reply<T: Decodable>(_ type: T.Type, feature: AIFeature, isPrivate: Bool = false, prompt: String, tokens: Int,
                                            isCurrent: @escaping @MainActor () -> Bool = { true }) async -> T? {
-        guard !isPrivate, isCurrent(), ready(for: feature), let connection = state.connection(for: feature), inFlight < 2,
+        // The cap keeps background naming, grouping and hover summaries from piling up; a
+        // question the user asked and waits for never loses to them.
+        let background = feature != .askOnPage
+        guard !isPrivate, isCurrent(), ready(for: feature), let connection = state.connection(for: feature), !background || inFlight < 2,
               Date.now >= (limitedUntil[connection.id] ?? .distantPast) else { return nil }
         let revision = revision
-        inFlight += 1
-        defer { inFlight -= 1 }
+        if background { inFlight += 1 }
+        defer { if background { inFlight -= 1 } }
         do {
-            let text = try await complete(connection, prompt: prompt, tokens: tokens, isPrivate: isPrivate) {
+            let text = try await complete(connection, prompt: prompt, tokens: tokens, isPrivate: isPrivate, timeout: background ? 8 : 45) {
                 isCurrent() && enabled && revision == self.revision && state.connection(for: feature) == connection
             }
             guard enabled, revision == self.revision, state.connection(for: feature) == connection, !Task.isCancelled else { return nil }
@@ -166,7 +169,7 @@ import SwiftUI
     static func testConnection(_ connection: AIConnection) async -> String {
         let began = Date.now, revision = revision
         do {
-            let text = try await complete(connection, prompt: #"Return this JSON object exactly: {"text":"Connected"}"#, tokens: 512, isPrivate: false) {
+            let text = try await complete(connection, prompt: #"Return this JSON object exactly: {"text":"Connected"}"#, tokens: 512, isPrivate: false, timeout: 45) {
                 revision == self.revision && state.connections.contains(connection)
             }
             struct Test: Decodable { let text: String }

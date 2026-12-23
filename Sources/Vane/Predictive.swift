@@ -44,6 +44,8 @@ extension Prefs {
         var log = visits[id, default: []].filter { now.timeIntervalSince($0) < window }
         log.append(now)
         visits[id] = log
+        // Closed tabs' logs would otherwise stay for the whole session.
+        if visits.count > 512 { visits = visits.filter { $0.value.last.map { now.timeIntervalSince($0) < window } ?? false } }
     }
 
     /// A window's selected tab changed. Private windows are never learned from.

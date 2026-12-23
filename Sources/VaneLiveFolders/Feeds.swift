@@ -139,6 +139,9 @@ package enum Feeds {
         config.urlCredentialStorage = nil
         config.urlCache = nil
         config.timeoutIntervalForRequest = 20
+        // Request timeouts reset with every byte; a feed that drips forever would keep the
+        // folder busy, refusing even Refresh, until relaunch.
+        config.timeoutIntervalForResource = 60
         let session = URLSession(configuration: config, delegate: Redirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: url)
@@ -229,10 +232,14 @@ package enum Feeds {
         if let d = iso.date(from: s) { return d }
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let d = iso.date(from: s) { return d }
+        // `dc:date` and Atom allow a bare day (W3CDTF): midnight UTC, as the feed gave no time.
+        iso.formatOptions = [.withFullDate]
+        if s.count == 10, let d = iso.date(from: s) { return d }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        for format in ["EEE, dd MMM yyyy HH:mm:ss zzz", "dd MMM yyyy HH:mm:ss zzz",
-                       "EEE, dd MMM yyyy HH:mm zzz", "EEE, dd MMM yyyy HH:mm:ss Z"] {
+        // `yy`, not `yyyy`: RFC 822 dates may carry a two-digit year ("02 Dec 24"); `yy` reads both.
+        for format in ["EEE, dd MMM yy HH:mm:ss zzz", "dd MMM yy HH:mm:ss zzz",
+                       "EEE, dd MMM yy HH:mm zzz", "EEE, dd MMM yy HH:mm:ss Z"] {
             f.dateFormat = format
             if let d = f.date(from: s) { return d }
         }
@@ -311,7 +318,7 @@ package enum Feeds {
                 switch name {
                 case "item", "entry": raws.append(current!); current = nil
                 case "title": current?.title = value
-                case "link" where !value.isEmpty: current?.link = value.hasPrefix("/") ? resolve(value) : value
+                case "link" where !value.isEmpty: current?.link = resolve(value)
                 case "guid": current?.guid = value
                 case "pubDate", "published", "updated", "dc:date":
                     if current?.date == nil { current?.date = value }
@@ -320,7 +327,7 @@ package enum Feeds {
             } else {
                 switch name {
                 case "title" where title == nil: title = value
-                case "link" where site == nil && !value.isEmpty: site = value.hasPrefix("/") ? resolve(value) : value
+                case "link" where site == nil && !value.isEmpty: site = resolve(value)
                 default: break
                 }
             }

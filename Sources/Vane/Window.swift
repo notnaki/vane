@@ -771,6 +771,17 @@ package final class VaneWindow: NSWindow {
                 Self.picksUpWindow(overGround: WindowDragGround.shared.over(in: self, at: at),
                                    onLight: onTrafficLight(at))
             }) {
+                // The ground is the title bar, so a double-click does what System Settings ›
+                // Desktop & Dock says one on a title bar does (AppKit never sees this one).
+                if event.clickCount == 2 {
+                    switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+                    case _ where styleMask.contains(.fullScreen): break     // it would only beep
+                    case "None": break
+                    case "Minimize": performMiniaturize(nil)
+                    default: performZoom(nil)
+                    }
+                    return
+                }
                 // Runs its own event loop until the button comes up, and gives us AppKit's
                 // edge snapping and Spaces handling for nothing.
                 performDrag(with: event)
@@ -976,11 +987,22 @@ final class TrafficLightRest: NSView {
 
     /// `main` for the menu's own commands: like `current`, nil over a website's dialog,
     /// whose opener ⌘D, ⌃⇥ or ⇧⌘K must not touch.
-    package static var commandTarget: TabStore? { WebsitePopupWindow.owns(NSApp.keyWindow) ? nil : main }
+    package static var commandTarget: TabStore? { overWebsitePopup ? nil : main }
 
     /// A command that needs a window when there is none. Nil over a website's own popup,
     /// where `current` is nil on purpose.
-    package static func openIfNone() -> TabStore? { WebsitePopupWindow.owns(NSApp.keyWindow) ? nil : open() }
+    package static func openIfNone() -> TabStore? { overWebsitePopup ? nil : open() }
+
+    /// The key window is a website's popup, or a sheet or panel hanging off one (its
+    /// upload panel, a resubmit alert), as `current` walks it.
+    private static var overWebsitePopup: Bool {
+        var window = NSApp.keyWindow
+        while let here = window {
+            if WebsitePopupWindow.owns(here) { return true }
+            window = here.sheetParent ?? here.parent
+        }
+        return false
+    }
 
     // MARK: ⌘W
 
@@ -1168,11 +1190,16 @@ final class TrafficLightRest: NSView {
         // the first real window off a parked one would lose the saved frame.
         if let frame {
             window.setFrame(from: frame)      // moved onto a screen that is still there
-        } else if TabStore.all.contains(where: { $0 !== store && !$0.isParked }) {
+        } else if let front = Windows.front(TabStore.all.filter({ $0 !== store && !$0.isParked && !$0.isLittle })) {
             // Beside the window in front, on its screen. A zero point leaves that one where it
-            // is and answers with where the next belongs.
-            let front = TabStore.all.filter { $0 !== store && !$0.isParked && !$0.isLittle }
-            window.cascadeTopLeft(from: Windows.front(front)?.window?.cascadeTopLeft(from: .zero) ?? NSPoint(x: 40, y: 40))
+            // is and answers with where the next belongs. A Little Vane or a Peek is not a
+            // browser window to cascade off: with only one of those open, the saved frame wins.
+            // At its size too, as Safari does: the name below is that window's, so this one
+            // would otherwise keep the 1280×840 it was made with. Not a full-screen one's.
+            if let ahead = front.window, !ahead.styleMask.contains(.fullScreen) {
+                window.setFrame(NSRect(origin: window.frame.origin, size: ahead.frame.size), display: false)
+            }
+            window.cascadeTopLeft(from: front.window?.cascadeTopLeft(from: .zero) ?? NSPoint(x: 40, y: 40))
         } else if name.isEmpty || !window.setFrameUsingName(name) {
             window.center()
         }
@@ -1272,6 +1299,9 @@ final class TrafficLightRest: NSView {
         // menu's direct call above. Otherwise its tabs exist only in the parked store until
         // the next session save and a crash before then loses them.
         store.saveCurrentSpace()
+        // A Peek over this window shows the departing profile's page: ⌘O or a ⌘-click in it
+        // would hand that page to the store being parked, out of sight. It goes with it.
+        if Peek.live?.parent === store { Peek.close(animated: false) }
         // A keyboard or menu switch can leave from under the Library. Its visit ends here,
         // or the parked profile would come back with the panel up, or with an opening swipe
         // still to land.
@@ -1443,6 +1473,9 @@ final class TrafficLightRest: NSView {
                     TabStore.all.filter { $0.parkedIn === w }
                 } ?? [])
                 held.forEach(Windows.drop)
+                // The save above still held this window; the next autosave must drop it
+                // even when closing it published nothing (a background window's ×).
+                Session.dirty = true
                 SharedTabs.refreshPresentation()
                 delegates.removeAll { $0 === self }
             }

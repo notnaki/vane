@@ -41,8 +41,8 @@ import XCTest
         downloads.forget(first)
         XCTAssertEqual(trashed, [try XCTUnwrap(first.url)])
         downloads.clearHistory()
-        XCTAssertEqual(trashed.last, second.url)
-        XCTAssertEqual(trashed.count, 2)
+        XCTAssertEqual(trashed.count, 1, "Clear Downloads leaves saved captures alone")
+        XCTAssertTrue(downloads.items.contains { $0 === second })
     }
     func testPrivateCapturesNeverEnterMediaOrPersistFiles() async throws {
         let root = try directory()

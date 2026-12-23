@@ -15,6 +15,8 @@ import VaneCore
         item.lastSuccess = now; item.lastError = nil
         XCTAssertFalse(item.isDue(at: now.addingTimeInterval(86399)))
         XCTAssertTrue(item.isDue(at: now.addingTimeInterval(86400)))
+        // The clock was set back: due at once, not when it catches up.
+        XCTAssertTrue(item.isDue(at: now.addingTimeInterval(-86_400)))
     }
 
     /// A list host streaming an endless body is cut off at the limit, not after the whole timeout.

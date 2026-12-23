@@ -74,7 +74,8 @@ import AppKit
     /// close") can't turn the session file into a write amplifier.
     @discardableResult
     package static func autosave(now: Date = .now) -> Bool {
-        guard now.timeIntervalSince(lastSave) >= interval else { return false }
+        // A clock set back counts as due: otherwise saves stop until it catches up.
+        guard now < lastSave || now.timeIntervalSince(lastSave) >= interval else { return false }
         guard write() else { return false }
         lastSave = now
         return true
@@ -87,7 +88,7 @@ import AppKit
     @discardableResult
     static func autosavePersisted(now: Date = .now) async -> Bool {
         // Slack equal to the timer's tolerance, so a late fire never skips the next cycle.
-        guard !saving, now.timeIntervalSince(lastSave) >= interval - interval / 10 else { return false }
+        guard !saving, now < lastSave || now.timeIntervalSince(lastSave) >= interval - interval / 10 else { return false }
         // Nothing published since the last save: skip serialising every tab's
         // interactionState. Scroll offsets change without a publish, so a full save
         // still runs at least every `cleanSavesSkipped + 1` intervals (5 min).

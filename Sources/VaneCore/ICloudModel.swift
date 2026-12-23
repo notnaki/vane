@@ -307,6 +307,9 @@ public struct ICloudExchange: Sendable {
     public var epochs: [ICloudCategory: String] = [:]
     /// When iCloud last received each record in `received`, by key, where known.
     public var modified: [String: Date] = [:]
+    /// False when iCloud holds more than one exchange brings in: `received` is only part of
+    /// it, nothing was sent, and the caller applies it without joining and syncs again.
+    public var complete = true
     public init(received: [ICloudRecord] = [], acknowledged: [ICloudRecord] = [], state: Data? = nil, reset: Set<ICloudCategory> = [], epochs: [ICloudCategory: String] = [:], modified: [String: Date] = [:]) {
         self.received = received; self.acknowledged = acknowledged; self.state = state; self.reset = reset; self.epochs = epochs; self.modified = modified
     }

@@ -580,7 +580,7 @@ struct TabPage: View {
             }
             .allowsHitTesting(false)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(tab.title), active in another window")
+            .accessibilityLabel("\(TidyTitles.title(for: tab)), active in another window")
         }
     }
 }
@@ -3276,7 +3276,8 @@ private struct Favorites: View {
                                       favouritePreview: dragPreview))
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Favourites")
-            .accessibilityValue("\(pinned.count) pinned")
+            // Favourites only: a row being dragged in has a landing slot in `pinned`, not a tile.
+            .accessibilityValue(favouriteCount(pinned))
         } else if dragPreview.destination != nil {
             // The collapsed seam is sampled above the Space row before this expands.
             ZStack { Color.clear; slot }
@@ -3292,6 +3293,11 @@ private struct Favorites: View {
                 .transition(.tileGrow)
                 .accessibilityLabel("Add First Favourite")
         }
+    }
+
+    private func favouriteCount(_ tiles: [Tab]) -> String {
+        let n = tiles.filter { $0.kind == .favourite }.count
+        return n == 1 ? "1 favourite" : "\(n) favourites"
     }
 
     private var previewTabs: [Tab] {
@@ -3955,7 +3961,7 @@ struct PaneStrip: View {
                         .rowTarget()
                 }
                 .vaneTooltip(TabAudio.isMuted(voice) ? "Unmute Tab" : "Mute Tab")
-                .accessibilityLabel(TabAudio.isMuted(voice) ? "Unmute \(voice.title)" : "Mute \(voice.title)")
+                .accessibilityLabel(TabAudio.isMuted(voice) ? "Unmute \(TidyTitles.title(for: voice))" : "Mute \(TidyTitles.title(for: voice))")
             }
             let closesAll = !selected && hover && !held
             SplitCloseButton(size: Look.rowTarget) { store.closeSplit(split) }
@@ -5575,6 +5581,7 @@ private struct FolderMenu: View {
             Button("Stop Keeping Filled") {
                 LiveFoldersHooks.stopKeepingFilled(store.profileID, folder.id, true)
             }
+            .disabled(store.isFolderLocked(folder.id))
         }
         Divider()
         // ponytail: not in Today, where a folder with nothing in it is removed the moment it
@@ -5592,7 +5599,11 @@ private struct FolderMenu: View {
                 set: { ExtensionTabGroups.setGathers($0, owner: owner, name: name) }))
         }
         Button("Archive All Tabs in Folder") { store.archiveFolder(folder.id, in: shape) }
-            .disabled(store.isFolderLocked(folder.id) || store[keyPath: shape].tabs(in: folder.id).isEmpty)
+            // `archiveFolder` refuses while any subfolder is still locked: grey it out then too.
+            .disabled(store.isFolderLocked(folder.id) || {
+                let rows = store[keyPath: shape].tabs(in: folder.id)
+                return rows.isEmpty || rows.contains { !store.lockedFolders(for: $0).isEmpty }
+            }())
         Divider()
         // Arc calls this Delete Folder; Dissolve says the tabs stay.
         Button("Dissolve Folder") { store.deleteFolder(folder.id, in: shape) }
@@ -6385,7 +6396,11 @@ struct SplitMenu: View {
                 .disabled(lead.currentURL == nil)
             Menu("Move To") {
                 ForEach(TabKind.allCases.filter { $0 != lead.kind && !(store.isPrivate && $0 == .favourite) }, id: \.self) { kind in
-                    Button(TabMenu.name(kind)) { split.tabs.forEach { store.move($0, to: kind) } }
+                    // A favourite pane stays a tile, as a drag of this row leaves it (`sidebarMoveTabs`):
+                    // moving it would take it out of every Space's grid.
+                    Button(TabMenu.name(kind)) {
+                        panes.filter { $0.kind != .favourite }.forEach { store.move($0.id, to: kind) }
+                    }
                 }
             }
         }
@@ -6397,6 +6412,7 @@ struct SplitMenu: View {
                 store.archiveToday(below.map(\.id))
                 axAnnounce("Archived \(below.count) tab\(below.count == 1 ? "" : "s").")
             }
+            .disabled(store.todayBelow(lead.id).isEmpty)
         }
         SidebarExtensionMenu(store: store, tab: lead)
     }
@@ -6760,7 +6776,9 @@ private struct TabRowContent: View {
         .accessibilityAction(named: "Rename Tab") { store.renamingTab = tab.id }
         .accessibilityAction(named: "Duplicate Tab") { TabActions.duplicate(tab, in: store) }
         .accessibilityActions {
-            if !store.isPrivate { Button("Favourite Tab") { store.move(tab.id, to: .favourite) } }
+            if !store.isPrivate && tab.kind != .favourite {
+                Button("Favourite Tab") { store.move(tab.id, to: .favourite) }
+            }
         }
         .accessibilityAction(named: "Close Other Tabs") { closeOthers() }
         .accessibilityAction(named: muted ? "Unmute Tab" : "Mute Tab") {
@@ -6821,8 +6839,10 @@ private struct TabRowContent: View {
     }
 
     private func closeOthers() {
-        // Favourites and pinned tabs are not "other tabs" — they stay whatever happens.
-        store.archiveToday(store.tabs.filter { $0.id != tab.id && $0.kind == .today }.map(\.id))
+        // Favourites and pinned tabs are not "other tabs" — they stay whatever happens, and
+        // neither do the panes of this tab's own split, which are one row with it.
+        let keep = Set(store.split(containing: tab.id)?.tabs ?? [tab.id])
+        store.archiveToday(store.tabs.filter { !keep.contains($0.id) && $0.kind == .today }.map(\.id))
     }
 }
 
@@ -6940,7 +6960,9 @@ package struct TabMenu: View {
             store.archive(tab.id)
         }
         if tab.kind == .today {
+            // The last Today row has nothing below it: say so rather than "Archived 0 tabs."
             Button("Archive Tabs Below") { archiveBelow() }
+                .disabled(store.todayBelow(tab.id).isEmpty)
         }
     }
 
@@ -7381,7 +7403,7 @@ private struct TabRowTrailing: View {
                 }
                 .nativeSidebarKeyboardControl()
                 .vaneTooltip(TabAudio.isMuted(tab) ? "Unmute Tab" : "Mute Tab")
-                .accessibilityLabel(TabAudio.isMuted(tab) ? "Unmute \(tab.title)" : "Mute \(tab.title)")
+                .accessibilityLabel(TabAudio.isMuted(tab) ? "Unmute \(TidyTitles.title(for: tab))" : "Mute \(TidyTitles.title(for: tab))")
             }
             branchCount
             // On a split's row the glyph is about the *pane*, which is closed whatever

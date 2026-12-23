@@ -469,7 +469,8 @@ import WebKit
     /// stale one never sits there holding on to a window it can no longer use.
     private static var recoverable: (Closed, TabStore, Tab)? {
         guard let last = lastClosed, live == nil else { return nil }
-        guard let parent = last.parent, Date.now.timeIntervalSince(last.at) < Look.peekReopen,
+        // A parent parked behind another profile has no window to put the Peek over.
+        guard let parent = last.parent, parent.window != nil, Date.now.timeIntervalSince(last.at) < Look.peekReopen,
               let source = parent.tabs.first(where: { $0.id == last.source })
         else { lastClosed = nil; return nil }
         return (last, parent, source)

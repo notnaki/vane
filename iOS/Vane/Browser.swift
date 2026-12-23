@@ -151,6 +151,8 @@ import WebKit
         guard let view else { return restoreState }
         return view.backForwardList.currentItem == nil ? nil : view.interactionState
     }
+    /// Whether the page is in memory: only then can it be playing.
+    var isLoaded: Bool { view != nil }
     /// Whether the page is playing something now.
     func playing() async -> Bool {
         guard let view else { return false }
@@ -402,7 +404,7 @@ import WebKit
         }
         // ponytail: "enough text" is a 600-character floor; tune if short articles are refused.
         guard blocks.filter({ !$0.heading }).reduce(0, { $0 + $1.text.count }) >= 600 else { return nil }
-        return Article(title: title, site: url.host() ?? "", blocks: blocks)
+        return Article(title: title, site: url.host() ?? "", blocks: blocks, rtl: object["rtl"] as? Bool == true)
     }
 }
 
@@ -410,6 +412,8 @@ struct Article: Hashable, Identifiable {
     var id: Self { self }
     struct Block: Hashable { var heading: Bool; var text: String }
     var title: String, site: String, blocks: [Block]
+    /// Arabic, Hebrew, Persian: set from the right, as the page is.
+    var rtl = false
     /// Picks the element whose paragraphs hold the most text, then reads its headings and
     /// paragraphs in order. ponytail: a cut-down Readability; port the Mac's Reader scoring
     /// if real articles come out wrong.
@@ -439,7 +443,7 @@ struct Article: Hashable, Identifiable {
       if (text) blocks.push({ heading: /^H/.test(node.tagName), text });
     }
     const heading = document.querySelector('h1');
-    return { title: (heading && heading.innerText.trim()) || document.title, blocks };
+    return { title: (heading && heading.innerText.trim()) || document.title, blocks, rtl: getComputedStyle(best).direction === 'rtl' };
     """
 }
 
@@ -660,6 +664,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     }
     func close(_ tab: Tab) {
         tabs.removeAll { $0.id == tab.id }
+        // A translation running for it would keep its page, and any sound it plays, alive until done.
+        tab.translation = nil
         // Kept for Reopen Closed Tab, with its back and forward list; Incognito's go for good.
         if !tab.isPrivate {
             // A tab not shown since relaunch has its list only in its file.
@@ -672,7 +678,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         save()
     }
     func closeTabs(in space: UUID) {
-        for tab in tabs where tab.spaceID == space { try? FileManager.default.removeItem(at: Tab.stateFile(tab.id)) }
+        // As in `close`: a running translation would keep the page, and its sound, alive.
+        for tab in tabs where tab.spaceID == space { tab.translation = nil; try? FileManager.default.removeItem(at: Tab.stateFile(tab.id)) }
         closed.removeAll { $0.saved.spaceID == space }
         tabs.removeAll { $0.spaceID == space }
         forgetPrivateData()
@@ -720,6 +727,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         for tab in tabs where !live.contains(tab.spaceID) { tab.spaceID = fallback; moved = true }
         for index in archived.indices where !live.contains(archived[index].spaceID) { archived[index].spaceID = fallback; moved = true }
         if moved { save(); saveArchive() }
+        // Reopen Closed Tab in Incognito goes back to it, which must not be a Space gone now.
+        if let before = beforeIncognito, !live.contains(before) { beforeIncognito = fallback }
         guard !live.contains(spaceID) else { return }
         // The page on screen moved with its Space's tabs, so it stays on screen.
         if selected != nil { spaceID = fallback } else { switchSpace(fallback) }
@@ -786,13 +795,23 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     var homes: () -> Set<URL>? = { nil }
     /// Archives tabs left unopened longer than `archiveAfter`. Tabs opened from a pinned tab or
     /// favourite stay, as on the Mac, and so does the one on screen.
-    func archiveIdle() {
+    /// A tab still playing (a radio stream left on all night) stays too; `playing` lists those already asked.
+    func archiveIdle(playing: Set<UUID>? = nil) {
         // One removed on another device keeps its tabs no longer, as in `release`.
         if let homes = homes() { for tab in tabs { if let home = tab.home, !homes.contains(home) { tab.home = nil } } }
         guard archiveAfter > 0 else { return }
         let cutoff = Date.now.addingTimeInterval(-archiveAfter)
-        let idle = tabs.filter { !$0.isPrivate && $0.home == nil && $0.id != selectedID && $0.active < cutoff }
+        let idle = tabs.filter { !$0.isPrivate && $0.home == nil && $0.id != selectedID && $0.active < cutoff && !(playing?.contains($0.id) ?? false) }
         guard !idle.isEmpty else { return }
+        // Only a loaded page can play: ask those first, then come back with the answer.
+        if playing == nil, idle.contains(where: \.isLoaded) {
+            Task {
+                var sounding = Set<UUID>()
+                for tab in idle where tab.isLoaded { if await tab.playing() { sounding.insert(tab.id) } }
+                archiveIdle(playing: sounding)
+            }
+            return
+        }
         archived.insert(contentsOf: idle.reversed().map { Archived(id: $0.id, spaceID: $0.spaceID, url: $0.url, title: $0.title, at: .now) }, at: 0)
         // ponytail: newest 500 kept; plenty for a phone's archive.
         archived = Array(archived.prefix(500))

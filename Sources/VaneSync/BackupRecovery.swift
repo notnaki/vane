@@ -20,7 +20,8 @@ enum BackupSchedule {
         guard let lastAttempt else { return true }
         // The hourly timer has 360 s tolerance; without that slack a late fire followed by
         // an on-time one would skip a whole cycle.
-        return now.timeIntervalSince(lastAttempt) >= 3600 - 360
+        // A clock set back counts as due, or points stop until it catches up.
+        return now < lastAttempt || now.timeIntervalSince(lastAttempt) >= 3600 - 360
     }
 }
 

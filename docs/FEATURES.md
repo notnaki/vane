@@ -247,7 +247,7 @@ Adding the same site again from the same profile rebuilds the app in place.
   isn't captured. The queue holds up to 1,000 articles per profile, 20 MB each; some
   images may be missing.
 - Private windows can't save to the Reading Queue, create Easels, or save captures to
-  Library.
+  Library. Little Vane windows can't create or open Easels either.
 - Translation works one text block at a time (up to 5,000 per page) and skips iframes,
   shadow DOM, and text added after translating.
 - Full-page captures skip infinite-scroll content that hasn't loaded.

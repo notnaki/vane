@@ -184,13 +184,18 @@ package enum Palette {
     /// Origins only, never paths, so Return lands on the site rather than one old page of
     /// it. Nil for anything that is not the start of a host, or once it is typed in full.
     static func completeHost(_ typed: String, urls: [String]) -> HostCompletion? {
-        let typed = typed.lowercased()
+        let lowered = typed.lowercased()
+        // A typed `https://` completes too, to sites of that scheme, and stays in the text.
+        let typedScheme = ["https://", "http://"].first { lowered.hasPrefix($0) }
+        let typed = String(lowered.dropFirst(typedScheme?.count ?? 0))
         guard !typed.isEmpty, !typed.contains(where: \.isWhitespace) else { return nil }
         for url in urls {
             guard let parts = URLComponents(string: url), let scheme = parts.scheme,
                   ["http", "https"].contains(scheme.lowercased()),
+                  typedScheme == nil || typedScheme == scheme.lowercased() + "://",
                   let rawHost = parts.host?.lowercased(), !rawHost.isEmpty else { continue }
-            let host = rawHost.hasPrefix("www.") ? String(rawHost.dropFirst(4)) : rawHost
+            // Someone who types the `www.` themselves completes to it, as in Chrome.
+            let host = rawHost.hasPrefix("www.") && !typed.hasPrefix("www.") ? String(rawHost.dropFirst(4)) : rawHost
             let text = host + (parts.port.map { ":\($0)" } ?? "")
             guard text.count > typed.count, text.hasPrefix(typed) else { continue }
             var origin = URLComponents()
@@ -198,7 +203,7 @@ package enum Palette {
             origin.host = rawHost
             origin.port = parts.port
             origin.path = "/"
-            if let destination = origin.url { return HostCompletion(text: text, url: destination) }
+            if let destination = origin.url { return HostCompletion(text: (typedScheme ?? "") + text, url: destination) }
         }
         return nil
     }
@@ -1841,7 +1846,16 @@ private struct PaletteSuggestionWatch: View, Equatable {
     /// else the tab it was opened on. Made only now, so a dismissed bar never leaves an
     /// empty tab behind.
     private func target(inNewTab: Bool = false) -> Tab {
-        if Palette.opensInNewTab(mode: mode, commandHeld: inNewTab, hasActiveTab: store.active != nil) { return store.newBlankTab() }
+        if Palette.opensInNewTab(mode: mode, commandHeld: inNewTab, hasActiveTab: store.active != nil) {
+            // One page per Little Vane (`TabStore.newTab`): ⌘Return there gets a Little Vane of
+            // its own, as `ClosedTabs.Entry.reopen` does, rather than a second page hiding the first.
+            if store.isLittle, store.active != nil {
+                let little = LittleArc.open(nil, isPrivate: store.isPrivate, profileID: store.profileID)
+                little.palette = nil
+                return little.newBlankTab()
+            }
+            return store.newBlankTab()
+        }
         // A Space switch is the user's; within the Space, the tab it opened on or, if a page
         // closed that one, a fresh tab rather than whichever was selected next.
         if openedOn.space == store.currentSpaceID, let id = openedOn.tab {

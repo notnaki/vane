@@ -325,7 +325,7 @@ import VaneCore
             // Validate the source session before promoting stored pixels, including
             // changes missed while no preview was active. Reuse the existing renderer.
             current = nil
-            debounceTask = Task(priority: .background) { [weak self, weak tab] in
+            debounceTask = Task(priority: .utility) { [weak self, weak tab] in
                 guard let self, let tab, let unchanged = await self.sessionUnchanged(id) else { return }
                 if !unchanged {
                     let rect = self.linkRect
@@ -348,7 +348,9 @@ import VaneCore
         publish(p, for: id)
 
         let sleep = debounceSleep
-        debounceTask = Task(priority: .background) { [weak self, weak tab] in
+        // Not `.background`: the card is already open onto this task, and a busy Mac may hold
+        // background-priority sleeps and hops for many seconds (as FavouritePreviews found).
+        debounceTask = Task(priority: .utility) { [weak self, weak tab] in
             try? await sleep(Previews.loadDebounce)
             guard !Task.isCancelled, let self, let tab, self.latest == id,
                   Previews.enabled, !BatterySaver.shared.isActive else { return }
@@ -385,7 +387,7 @@ import VaneCore
             web.customUserAgent = ActAsChrome.userAgent(for: url, profileID: tab.profileID, isPrivate: tab.isPrivate)
             self.navigation = web.load(URLRequest(url: target))
             if !tab.isPrivate { self.monitorSession(id) }
-            self.paintTask = Task(priority: .background) { [weak self] in await self?.paint(id: id, web: web) }
+            self.paintTask = Task(priority: .utility) { [weak self] in await self?.paint(id: id, web: web) }
             // Preparing pixels never speculatively starts inference. Keep its original
             // intent budget, independently of when the page begins painting.
             try? await Task.sleep(for: Previews.summaryDebounce - Previews.loadDebounce)

@@ -340,6 +340,14 @@ package struct Split: Equatable, Sendable {
         let anchor = anchor ?? current
         // A drag can bring a tab from another window: a pane this store does not hold draws nothing.
         guard let anchor, anchor != id, tabs.contains(where: { $0.id == id }) else { return }
+        // Still a pane of a split hidden by a locked folder: leaving it would put the locked
+        // pane on screen, and staying would leave the tab in two splits.
+        guard ![id, anchor].contains(where: { pane in
+            split(containing: pane) == nil && splits.contains { $0.contains(pane) }
+        }) else {
+            Toasts.show("Unlock the folder with this tab’s split first", kind: .info, in: self)
+            return
+        }
         if let existing = split(containing: anchor) {
             // Already a pane of this very split: the ask is only to look at it.
             guard !existing.contains(id) else { focusPane(id); return }
@@ -535,7 +543,12 @@ package struct Split: Equatable, Sendable {
                 split = split.withWeights(weights)
             }
             split.tabs.forEach { taken.insert($0) }
-            if split.tabs.indices.contains(entry.active) {
+            // By id when the file names them: a pane that did not come back shifts every
+            // index after it, and `active` would land on its neighbour.
+            if let savedIDs = entry.ids, savedIDs.indices.contains(entry.active),
+               let want = UUID(uuidString: savedIDs[entry.active]), split.contains(want) {
+                split = split.focusing(want)
+            } else if split.tabs.indices.contains(entry.active) {
                 split = split.focusing(split.tabs[entry.active])
             }
             splits.append(split)

@@ -5,6 +5,8 @@ struct PasswordGeneration: Equatable {
     let origin: PasswordOrigin
     let target: String
     let anchor: CGRect
+    /// The new-password fields' `maxlength`, when they set one (never below 12).
+    var maxLength: Int? = nil
 }
 
 /// The password a tab last generated and filled, kept only as a digest with the site it was
@@ -57,6 +59,7 @@ package struct GeneratedSubmission {
 struct PasswordGenerationCard: View {
     let website: String
     var problem: String? = nil
+    var maxLength: Int? = nil
     let use: (PasswordGenerator.Options) -> Void
     let dismiss: () -> Void
     @State private var options = PasswordGenerator.Options()
@@ -70,7 +73,7 @@ struct PasswordGenerationCard: View {
                     .buttonStyle(.plain).accessibilityLabel("Dismiss password generator")
             }
             Text(website).font(Look.caption).foregroundStyle(Look.inkSecondary).lineLimit(1)
-            PasswordGeneratorOptions(options: $options)
+            PasswordGeneratorOptions(options: $options, maxLength: maxLength)
             if let problem { Text(problem).font(Look.caption).foregroundStyle(Look.warning) }
             Button("Use generated password") { use(options) }
                 .buttonStyle(.borderedProminent).disabled(!options.hasCharacters)
@@ -82,14 +85,17 @@ struct PasswordGenerationCard: View {
         .shadow(color: Look.floatShadow, radius: Look.floatShadowRadius, y: Look.floatShadowY)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Password generator for \(website)")
+        .onAppear { if let maxLength { options.length = min(options.length, maxLength) } }
     }
 }
 
 struct PasswordGeneratorOptions: View {
     @Binding var options: PasswordGenerator.Options
+    /// The longest password the field takes.
+    var maxLength: Int? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: Look.inset) {
-            Stepper("\(options.length) characters", value: $options.length, in: 12...64)
+            Stepper("\(options.length) characters", value: $options.length, in: 12...max(12, min(64, maxLength ?? 64)))
                 .accessibilityLabel("Password length").accessibilityValue("\(options.length) characters")
             HStack {
                 VStack(alignment: .leading) {

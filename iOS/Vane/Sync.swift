@@ -101,8 +101,11 @@ import UIKit
     /// A complete exchange that starts now: waits out one already running, then runs. True when it succeeded.
     func runFresh() async -> Bool {
         // ponytail: polls the busy flag; a continuation list if this ever needs to be instant.
-        while busy { try? await Task.sleep(for: .milliseconds(200)) }
-        await run()
+        // A library that comes in parts takes one exchange per part: all of them, not the first.
+        repeat {
+            while busy { try? await Task.sleep(for: .milliseconds(200)) }
+            await run()
+        } while status == "Downloading from iCloud…"
         return status == "Up to date"
     }
 
@@ -119,6 +122,7 @@ import UIKit
                 journal = try await Task.detached { try ICloudJournal(directory: directory, deviceID: device) }.value
             }
             let journal = journal!
+            if await journal.deviceID != library.deviceID { try await journal.adopt(device: library.deviceID) }
             if try await transport.hasPendingRemovals() { status = "Finish removing iCloud data on your Mac first"; return }
             let account = try await transport.account()
             // A different Apple Account never receives the previous account's library,
@@ -149,14 +153,21 @@ import UIKit
             let before = try await library.capture(enabled)
             try await journal.capture(before, enabled: enabled)
             _ = try await journal.merge(result.received, joining: joining)
+            // As on the Mac: a phone set up from this one's backup writes under this identity.
+            // The next launch takes a new one; this one's rows are then left to the other phone.
+            if await journal.sharesDevice, UserDefaults.standard.string(forKey: "icloud.deviceID") == library.deviceID {
+                UserDefaults.standard.set(UUID().uuidString, forKey: "icloud.deviceID")
+            }
             let items = await journal.items(enabled: enabled), deleted = await journal.deleted(enabled: enabled)
             try await ICloudApplyContext.$baseline.withValue(Dictionary(before.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })) {
                 try await library.apply(items, deleted: deleted, enabled: enabled)
             }
-            try await journal.markApplied(try await library.capture(enabled), enabled: enabled)
+            try await journal.markApplied(try await library.capture(enabled), enabled: enabled, joined: result.complete)
             try await journal.acknowledge(result.acknowledged)
             if let state = result.state { try await journal.setEngineState(state, expectedAccount: account, refetches: refetches) }
             try await journal.setEpochs(result.epochs)
+            // Only part of iCloud came in: fetch the rest before anything that needs all of it.
+            if !result.complete { again = true; status = "Downloading from iCloud…"; return }
             // What this round did not send: what is new here, and what was past `outgoing`'s limit.
             if !joining.isEmpty || (pending.count < waiting && !result.acknowledged.isEmpty),
                !(await journal.outgoing(enabled: enabled)).isEmpty { again = true }

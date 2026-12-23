@@ -312,7 +312,8 @@ import VaneCore
 
     private static func recentlyUpgraded(_ host: String, profileID: UUID, now: Date) -> Bool {
         guard let at = attempts[profileID]?[canonical(host)] else { return false }
-        return now.timeIntervalSince(at) < loopWindow
+        // An attempt dated ahead of the clock (it was set back) is not a bounce happening now.
+        return at <= now && now.timeIntervalSince(at) < loopWindow
     }
 
     private static func noteUpgrade(_ host: String, profileID: UUID, now: Date) {
@@ -328,8 +329,12 @@ import VaneCore
     package static func noteCommitted(_ url: URL?, profileID: UUID = ProfileManager.activeProfileID, now: Date = .now) {
         guard let url, url.scheme?.lowercased() == "https", let host = url.host else { return }
         let key = canonical(host)
-        let recent = (commits[profileID]?[key] ?? []).filter { now.timeIntervalSince($0) < loopWindow } + [now]
+        let recent = (commits[profileID]?[key] ?? []).filter { $0 <= now && now.timeIntervalSince($0) < loopWindow } + [now]
         commits[profileID, default: [:]][key] = recent
+        // Every https host ever committed would otherwise stay here for the whole session.
+        if commits[profileID]?.count ?? 0 > 256 {
+            commits[profileID] = commits[profileID]?.filter { now.timeIntervalSince($0.value.last ?? .distantPast) < loopWindow }
+        }
         if recent.count < 3 { attempts[profileID]?[key] = nil }
     }
     package static var commits: [UUID: [String: [Date]]] = [:]

@@ -13,24 +13,25 @@ package enum CSV {
     /// Validate the whole document before a caller saves any credentials. Errors identify
     /// structure only, never field contents (even a malformed header may contain a secret).
     package static func parse(_ input: String, checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws -> [[String]] {
-        let text = input.hasPrefix("\u{FEFF}") ? String(input.dropFirst()) : input
-        var rows: [[String]] = [], row: [String] = [], field = ""
+        // Unicode scalars, not Characters: a comma or quote followed by a combining mark or a
+        // zero-width joiner is one Character, and the separator would vanish into the field.
+        let text = Array((input.hasPrefix("\u{FEFF}") ? String(input.dropFirst()) : input).unicodeScalars)
+        var rows: [[String]] = [], row: [String] = [], field = String.UnicodeScalarView()
         var quoted = false, closed = false
-        var i = text.startIndex, processed = 0
-        func finishField() { row.append(field); field = ""; closed = false }
-        while i < text.endIndex {
-            if processed & 4095 == 0 { try checkCancellation() }
-            processed += 1
+        var i = 0
+        func finishField() { row.append(String(field)); field = String.UnicodeScalarView(); closed = false }
+        while i < text.count {
+            if i & 4095 == 0 { try checkCancellation() }
             let c = text[i]
             if quoted {
                 if c == "\"" {
-                    let next = text.index(after: i)
-                    if next < text.endIndex, text[next] == "\"" { field.append("\""); i = next }
+                    if i + 1 < text.count, text[i + 1] == "\"" { field.append("\""); i += 1 }
                     else { quoted = false; closed = true }
                 } else { field.append(c) }
             } else if c == "," {
                 finishField()
-            } else if c.isNewline {
+            } else if Character(c).isNewline {
+                if c == "\r", i + 1 < text.count, text[i + 1] == "\n" { i += 1 }
                 finishField(); rows.append(row); row = []
             } else if c == "\"", field.isEmpty, !closed {
                 quoted = true
@@ -40,7 +41,7 @@ package enum CSV {
                 }
                 field.append(c)
             }
-            i = text.index(after: i)
+            i += 1
         }
         guard !quoted else { throw PasswordImport.Failure("The CSV has an unfinished quoted field.") }
         finishField(); rows.append(row)

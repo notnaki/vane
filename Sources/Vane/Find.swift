@@ -522,7 +522,8 @@ private struct FindBarBody: View {
         Task {
             guard store.findOpen else { return }
             await session.run(query, in: tab, forward: forward, fresh: fresh)
-            guard fresh, store.findOpen else { return }
+            // A search superseded by the next keystroke returns early; its count is not its own.
+            guard fresh, store.findOpen, session.query == query else { return }
             axAnnounce(Find.spoken(index: session.index, count: session.count, query: query))
         }
     }

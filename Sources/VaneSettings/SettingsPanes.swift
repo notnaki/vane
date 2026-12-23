@@ -362,6 +362,12 @@ struct ProfilesPane: View {
         .onChange(of: nameFocused) { if !nameFocused { commitName() } }
         .onChange(of: renameFocused) { if !renameFocused { commitRename() } }
         .onChange(of: manager.profiles) { reload() }
+        // Switching panes or closing Settings removes the fields without a focus change. The
+        // window is kept on close, so its view may not disappear: commit on the close too.
+        .onDisappear { commitRename(); commitName() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            if SettingsWindow.holds(note.object as? NSWindow) { commitRename(); commitName() }
+        }
     }
 
     // MARK: the list
@@ -879,6 +885,11 @@ struct SearchPane: View {
                 Footnote("!gh swift searches GitHub. Yours win over the \(Bangs.builtIn.count) built in.")
             }
         }
+        // Custom engines sync through iCloud: an engine another Mac added and chose would
+        // otherwise be missing from the picker, which then shows no engine at all.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if SettingsWindow.holds(note.object as? NSWindow) { engines = Search.all }
+        }
     }
 
     private func addBang() {
@@ -1372,6 +1383,10 @@ struct PrivacyPane: View {
         .onAppear { reload() }
         .onChange(of: profile.id) { reload() }
         .onReceive(SiteChanges.shared.$revision) { _ in reload() }
+        // Site ▸ Block Ads in the menu bar flips the same per-profile switch behind this pane.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if SettingsWindow.holds(note.object as? NSWindow) { reload() }
+        }
         // vane://settings/clearBrowserData and …/siteData arrive with their dialog asked for.
         .onReceive(selection.$privacyRequest) { request in
             guard let request else { return }

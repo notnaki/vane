@@ -33,7 +33,9 @@ extension URLHandling {
                 rest.forEach { window?.newTab($0) }
                 // Behind a private window, it would look like nothing happened.
                 if window?.window?.isMiniaturized == true { window?.window?.deminiaturize(nil) }
-                if window !== Windows.main { window?.window?.makeKeyAndOrderFront(nil) }
+                // Always raised: even the front browser window can sit behind Settings, History
+                // or a Little Vane, which `activate` would bring back as the key window.
+                window?.window?.makeKeyAndOrderFront(nil)
             case .newWindow: Windows.open(urls: rest)
             }
         }
@@ -156,7 +158,13 @@ extension AirTraffic {
     /// Space" for a profile with no Spaces at all reaches here, and doing nothing would eat
     /// the link, so it falls back to a plain window.
     private static func open(_ url: URL, in space: Space?) {
-        guard let space, let window = target(in: space.profileID) else {
+        // A window already showing the Space takes the tab, rather than the front one being
+        // switched over to it (as `ControlMethods.storeShowing` does).
+        let showing = TabStore.all.filter {
+            $0.profileID == space?.profileID && $0.currentSpaceID == space?.id
+                && !$0.isLittle && !$0.isParked && !$0.isPrivate && $0.window != nil
+        }
+        guard let space, let window = Windows.front(showing) ?? target(in: space.profileID) else {
             Windows.open(urls: [url], space: space)
             return
         }

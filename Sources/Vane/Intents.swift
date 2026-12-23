@@ -13,7 +13,7 @@ struct NewSearchIntent: AppIntent {
         AppLifecycle.shared.afterBootstrap {
             // ⌘T, and a window for it to land in when none is open: a new window comes up
             // with its search bar already over it.
-            if let store = Windows.current { store.shown.newTab(nil) } else { Windows.open() }
+            if let store = Windows.current { VaneIntents.reveal(store).newTab(nil) } else { Windows.open() }
         }
         return .result()
     }
@@ -29,7 +29,8 @@ struct OpenURLInVaneIntent: AppIntent {
         let url = try VaneIntents.webURL($url)
         AppLifecycle.shared.afterBootstrap {
             // Never a Private Window: it has no Space and throws the page away.
-            if let store = Windows.main, !store.isPrivate { store.shown.newTab(url) } else { Windows.open(urls: [url]) }
+            // A private window in front still leaves the ordinary one behind it, as for links.
+            if let store = VaneIntents.ordinaryWindow { VaneIntents.reveal(store).newTab(url) } else { Windows.open(urls: [url]) }
         }
         return .result()
     }
@@ -60,7 +61,7 @@ struct SwitchSpaceIntent: AppIntent {
             // Read again here: the Space may have been deleted since Shortcuts listed it.
             guard let space = ProfileManager.shared.allSpaces.first(where: { $0.id == id }) else { return }
             // The Spaces menu's route; a Space of another profile moves the window there.
-            if let store = Windows.main, !store.isPrivate { store.shown.selectSpace(space) }
+            if let store = VaneIntents.ordinaryWindow { VaneIntents.reveal(store).selectSpace(space) }
             else { Windows.open(space: space) }
         }
         return .result()
@@ -86,6 +87,19 @@ struct SpaceQuery: EntityStringQuery {
 }
 
 @MainActor enum VaneIntents {
+    /// The front ordinary window, never a Private Window (no Space, throws the page away):
+    /// `LinkRouting.openReady`'s choice.
+    static var ordinaryWindow: TabStore? {
+        Windows.main.flatMap { $0.isPrivate ? nil : $0 } ?? Windows.current(in: ProfileManager.activeProfileID)
+    }
+
+    /// `shown` raises only while Vane already has a key window; from Shortcuts it has none,
+    /// and activating the app leaves a minimised window in the Dock with the new tab in it.
+    static func reveal(_ store: TabStore) -> TabStore {
+        if store.window?.isMiniaturized == true { store.window?.deminiaturize(nil) }
+        return store.shown
+    }
+
     /// Shortcuts input is another app's input: only real page loads, as on iOS. Stricter
     /// than `URLHandling.normalize`, which also takes the files Finder hands over.
     static func webURL(_ parameter: IntentParameter<URL>) throws -> URL {

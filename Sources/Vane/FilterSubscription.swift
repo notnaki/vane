@@ -18,8 +18,9 @@ package struct FilterSubscription: Codable, Equatable, Identifiable, Sendable {
     package var report: BlockerReport?
 
     package func isDue(at now: Date) -> Bool {
-        if lastError != nil, let lastAttempt { return now.timeIntervalSince(lastAttempt) >= 3600 }
+        // A date ahead of the clock (it was set back) counts as due, or the list waits for it.
+        if lastError != nil, let lastAttempt { return now < lastAttempt || now.timeIntervalSince(lastAttempt) >= 3600 }
         guard let lastSuccess else { return true }
-        return now.timeIntervalSince(lastSuccess) >= 86400
+        return now < lastSuccess || now.timeIntervalSince(lastSuccess) >= 86400
     }
 }

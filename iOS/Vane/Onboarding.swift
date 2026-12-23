@@ -27,7 +27,7 @@ struct Onboarding: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header.frame(height: 44)
+            header.frame(minHeight: 44)
             ScrollView {
                 content
                     .id(step)
@@ -133,7 +133,7 @@ struct Onboarding: View {
                         if on { Task { await sync.run() } }
                     }))
                     .fontWeight(.medium)
-                    .padding(.horizontal, 16).frame(height: 52)
+                    .padding(.horizontal, 16).frame(minHeight: 52)
                     .background(surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
             }
@@ -220,7 +220,7 @@ private struct Ink: ButtonStyle {
     var selected = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.subheadline.weight(.medium))
-            .padding(.horizontal, 18).frame(minWidth: primary ? 0 : nil, maxWidth: selected || !primary ? .infinity : nil).frame(height: 44)
+            .padding(.horizontal, 18).frame(minWidth: primary ? 0 : nil, maxWidth: selected || !primary ? .infinity : nil).frame(minHeight: 44)
             .foregroundStyle(primary ? paper : ink)
             .background((primary ? ink : surface).opacity(configuration.isPressed ? 0.8 : 1), in: Capsule())
             .overlay(Capsule().strokeBorder(primary ? .clear : selected ? ink.opacity(0.6) : line, lineWidth: selected ? 1.4 : 1))

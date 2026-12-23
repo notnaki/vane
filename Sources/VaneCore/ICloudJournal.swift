@@ -287,7 +287,9 @@ public actor ICloudJournal {
     /// deleted; one changed elsewhere since left the restored set as it arrived (`merge`).
     /// Profiles and Spaces cannot come back, nor anything inside them: their deletion is
     /// permanent in iCloud (`ICloudDeletionFence`).
-    public func reassertRestored(_ local: [ICloudItem], enabled: Set<ICloudCategory>) throws {
+    /// `complete: false` after a part of iCloud: the rest of the exchange still comes, and the
+    /// backup wins over that too.
+    public func reassertRestored(_ local: [ICloudItem], enabled: Set<ICloudCategory>, complete: Bool = true) throws {
         guard let restored = state.restored, restored.keys.contains(where: enabled.contains) else { return }
         let present = Dictionary(local.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         var next = state
@@ -309,7 +311,7 @@ public actor ICloudJournal {
                 next.baseline[key] = item; next.observedAbsences?.remove(key)
             }
         }
-        Self.dropRestored(Set(restored.keys).intersection(enabled), in: &next)
+        if complete { Self.dropRestored(Set(restored.keys).intersection(enabled), in: &next) }
         try save(next)
     }
     private static func dropRestored(_ categories: Set<ICloudCategory>, in next: inout State) {
@@ -342,8 +344,7 @@ public actor ICloudJournal {
                     next.baseline.removeValue(forKey: item.key)
                     // The change token is past any smaller copy already in iCloud; fetch
                     // everything again so that copy merges back in.
-                    // ponytail: a full refetch over ICloudLimits.cycleBytes (256 MB) fails with
-                    // limitExceeded; batch it if libraries ever grow past that.
+                    // A refetch larger than one exchange comes in over several (`ICloudFetchBudget`).
                     next.engineState = nil; next.refetches = (next.refetches ?? 0) + 1
                 }
                 continue
@@ -490,10 +491,11 @@ public actor ICloudJournal {
         return out
     }
 
-    public func markApplied(_ items: [ICloudItem], enabled: Set<ICloudCategory>) throws {
+    /// `joined: false` after a part of iCloud: the categories still only take in, next round too.
+    public func markApplied(_ items: [ICloudItem], enabled: Set<ICloudCategory>, joined: Bool = true) throws {
         let items = synced(items)
         var next = state
-        next.joinedCategories = (next.joinedCategories ?? []).union(enabled)
+        if joined { next.joinedCategories = (next.joinedCategories ?? []).union(enabled) }
         let observedBeforeApply = state.baseline
         next.baseline = next.baseline.filter { !enabled.contains($0.value.category) }
         for item in items where enabled.contains(item.category) {

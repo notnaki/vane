@@ -29,7 +29,8 @@ enum LiveFavicon {
         var href = current();
         if (href === last || href.length > \(maxHrefLength)) return;
         last = href;
-        if (href) window.webkit.messageHandlers.\(messageName).postMessage(href);
+        // '' too: a page that clears its badge by removing the link gets its own icon back.
+        window.webkit.messageHandlers.\(messageName).postMessage(href);
       }
       new MutationObserver(function () { if (!timer) timer = setTimeout(check, 100); })
         .observe(head, {childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'rel']});
@@ -49,8 +50,15 @@ enum LiveFavicon {
     @MainActor private static var latest: [UUID: String] = [:]
 
     @MainActor static func receive(_ message: WKScriptMessage, tab: Tab) {
-        guard message.frameInfo.isMainFrame, let href = message.body as? String,
-              let url = URL(page: href), let page = tab.currentURL else { return }
+        guard message.frameInfo.isMainFrame, let href = message.body as? String else { return }
+        // No icon link left: back to the site's own icon (from `Favicons`' memory).
+        if href.isEmpty {
+            guard !tab.loading else { return }
+            latest[tab.id] = href
+            tab.favicons.load(for: tab)
+            return
+        }
+        guard let url = URL(page: href), let page = tab.currentURL else { return }
         // A page that swaps its icon while it loads (GitHub's colour-scheme icon) would
         // show that icon until didFinish's `Favicons.load` puts the row's own back: a
         // visible blink. Before load is `Favicons.load`'s job; this one follows after.

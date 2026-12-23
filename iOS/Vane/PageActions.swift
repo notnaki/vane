@@ -305,7 +305,7 @@ enum SitePrefs {
         ask.addTextField { $0.placeholder = "Password"; $0.textContentType = .password; $0.isSecureTextEntry = true }
         let done = Once { [weak self, weak ask] yes in
             self?.questions.closed()
-            guard yes, let fields = ask?.textFields, let user = fields[0].text, !user.isEmpty else {
+            guard yes, let fields = ask?.textFields, let user = fields[0].text, !(user.isEmpty && (fields[1].text ?? "").isEmpty) else {
                 self?.declined.insert(space.host)
                 return completionHandler(.performDefaultHandling, nil)
             }
@@ -526,7 +526,8 @@ enum SitePrefs {
         let last = Self.safeName((suggestedFilename as NSString).lastPathComponent)
         let (stem, ext) = FileName.parts(last.isEmpty ? "Download" : last)
         var file = Self.folder.appending(path: stem + ext), n = 2
-        while FileManager.default.fileExists(atPath: file.path) {
+        // One still starting has no file on disk yet: two "report.pdf" at once must not share one.
+        while FileManager.default.fileExists(atPath: file.path) || running.values.contains(where: { $0.file == file }) {
             file = Self.folder.appending(path: "\(stem) \(n)\(ext)"); n += 1
         }
         running[ObjectIdentifier(download)]?.file = file
@@ -572,6 +573,7 @@ struct DownloadPill: View {
             let done = item.progress >= 1 && item.file != nil
             HStack(spacing: 10) {
                 Image(systemName: item.failed ? "exclamationmark.circle" : done ? "doc.fill" : "arrow.down.circle")
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name).font(.subheadline.weight(.medium)).lineLimit(1)
                     // No percentage until there is one: a server need not say how long the file is.
@@ -579,6 +581,10 @@ struct DownloadPill: View {
                          : item.progress > 0 ? "Downloading… \(Int(item.progress * 100))%" : "Downloading…")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                // The pill's tap is a gesture, not a button: give VoiceOver and Full Keyboard Access the same open/retry.
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(done || item.retry != nil ? .isButton : [])
+                .accessibilityAction { if done { preview = item.file } else { item.retry?() } }
                 Spacer(minLength: 4)
                 Button { downloads.current = nil } label: { Image(systemName: "xmark").font(.caption.weight(.semibold)) }
                     .accessibilityLabel("Dismiss")

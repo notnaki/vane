@@ -54,6 +54,8 @@ public struct ICloudBackendExchange: Sendable {
     public var state: Data?
     /// When iCloud last received each record in `received`, by key, where known.
     public var modified: [String: Date] = [:]
+    /// False when the fetch stopped at its budget (`ICloudFetchBudget`): `state` covers only `received`.
+    public var complete = true
     public init(received: [ICloudRecord], acknowledged: [ICloudRecord], state: Data? = nil, modified: [String: Date] = [:]) {
         self.received = received; self.acknowledged = acknowledged; self.state = state; self.modified = modified
     }
@@ -62,6 +64,22 @@ public struct ICloudBackendExchange: Sendable {
     public static func noteModified(_ date: Date?, for key: String, in modified: inout [String: Date]) {
         guard let date else { return }
         modified[key] = max(modified[key] ?? date, date)
+    }
+}
+
+/// Which fetched pages one exchange keeps: whole pages while they fit in `budget`, and always
+/// the first, so every pass moves the token on however large one page is. A fetch that stops
+/// here hands back what it kept with the token from before the page it dropped.
+public struct ICloudFetchBudget: Sendable {
+    public let budget: Int
+    public private(set) var kept = 0
+    public private(set) var truncated = false
+    public init(budget: Int = ICloudLimits.cycleBytes / 2) { self.budget = budget }
+    public mutating func admit(_ bytes: Int) -> Bool {
+        guard !truncated else { return false }
+        if kept > 0, kept + bytes > budget { truncated = true; return false }
+        kept += bytes
+        return true
     }
 }
 
@@ -168,6 +186,8 @@ public enum ICloudAccountChangeAdmission {
     private let rebuildInjected: (() -> any ICloudTransportBackend)?
     private var generation: UInt64 = 0
     private var busy = false
+    /// What a fetch may bring in before the exchange stops, applies it and syncs again.
+    var fetchBudget = ICloudLimits.cycleBytes / 2
     private let worker = ICloudTransportWorker()
     private let removals: ICloudRemovalCoordinator
 
@@ -281,7 +301,12 @@ public enum ICloudAccountChangeAdmission {
         try check(ticket)
         let changed = Set(admitted.filter { checked[$0] != current[$0] })
         let active = admitted.subtracting(changed)
-        let outgoing = try await worker.perform {
+        let budget = fetchBudget
+        let (outgoing, partial) = try await worker.perform {
+            var bytes = try fetched.received.reduce(0) { try $0 + JSONEncoder().encode($1).count }
+            // Past the budget, only what came in is applied, and nothing is sent: what is sent
+            // next round merges with all of iCloud, not with a part of it.
+            if !fetched.complete || bytes > budget { return ([ICloudRecord](), true) }
             var remoteByKey: [String: ICloudRecord] = [:]
             for record in fetched.received where active.contains(record.category) {
                 try record.validate()
@@ -292,8 +317,6 @@ public enum ICloudAccountChangeAdmission {
                 guard local.profileID == remote.profileID else { throw ICloudFailure.invalid("An iCloud item changed profile ownership.") }
                 return ICloudRecord.merged(local, remote)
             }
-            var bytes = try fetched.received.reduce(0) { try $0 + JSONEncoder().encode($1).count }
-            guard bytes <= ICloudLimits.cycleBytes else { throw ICloudFailure.limitExceeded }
             for record in outgoing {
                 try record.validate()
                 let size = try JSONEncoder().encode(record).count
@@ -301,7 +324,7 @@ public enum ICloudAccountChangeAdmission {
                 bytes += size
                 guard bytes <= ICloudLimits.cycleBytes else { throw ICloudFailure.limitExceeded }
             }
-            return outgoing
+            return (outgoing, false)
         }
         try check(ticket)
         var sent = ICloudBackendExchange(received: [], acknowledged: [], state: fetched.state)
@@ -312,9 +335,11 @@ public enum ICloudAccountChangeAdmission {
         try check(ticket)
         var finalEpochs = current
         for (category, epoch) in checked { finalEpochs[category] = epoch }
-        return ICloudExchange(received: (fetched.received + sent.received).filter { active.contains($0.category) },
+        var exchanged = ICloudExchange(received: (fetched.received + sent.received).filter { active.contains($0.category) },
                               acknowledged: sent.acknowledged, state: finalState, reset: reset.union(changed), epochs: finalEpochs,
                               modified: fetched.modified.merging(sent.modified, uniquingKeysWith: max))
+        exchanged.complete = !partial
+        return exchanged
     }
     private func check(_ ticket: UInt64) throws {
         guard ticket == generation else { throw ICloudFailure.unavailable("iCloud choices changed. Pending work has been kept.") }
@@ -361,6 +386,7 @@ public enum ICloudAccountChangeAdmission {
     private var engineState: Data?
     private var failure: (any Error)?
     private var transferredBytes = 0
+    private var budget = ICloudFetchBudget()
     private var admittedZones = Set<CKRecordZone.ID>()
     private var categoryZones: [ICloudCategory: CKRecordZone.ID] = [:]
     private var activeAccount: String?
@@ -456,7 +482,7 @@ public enum ICloudAccountChangeAdmission {
         if let engine { await engine.cancelOperations() }
         try check(ticket)
         received = []; modified = [:]; acknowledged = []; queued = [:]; originals = [:]; serverRecords = [:]
-        failure = nil; transferredBytes = 0; revoked = false; engineState = state
+        failure = nil; transferredBytes = 0; budget = ICloudFetchBudget(); revoked = false; engineState = state
         categoryZones = Dictionary(uniqueKeysWithValues: enabled.compactMap { category in epochs[category].map { (category, Self.zone(category, epoch: $0)) } })
         admittedZones = Set(categoryZones.values)
         let serialized = try await worker.perform {
@@ -477,10 +503,15 @@ public enum ICloudAccountChangeAdmission {
             _ = try await database.save(CKRecordZone(zoneID: zone))
             try check(ticket)
         }
-        try await engine.fetchChanges(.init(scope: .zoneIDs(Array(admittedZones))))
+        do { try await engine.fetchChanges(.init(scope: .zoneIDs(Array(admittedZones)))) }
+        catch where budget.truncated {} // Stopped here on purpose; what was kept is whole.
         try check(ticket)
         try throwFailure()
-        return result()
+        // Without a newer token the next pass would fetch the same again, for ever.
+        if budget.truncated, engineState == state { throw ICloudFailure.limitExceeded }
+        var fetched = result()
+        fetched.complete = !budget.truncated
+        return fetched
     }
     func send(_ records: [ICloudRecord], enabled: Set<ICloudCategory>, epochs: [ICloudCategory: String]) async throws -> ICloudBackendExchange {
         let ticket = generation
@@ -553,15 +584,18 @@ public enum ICloudAccountChangeAdmission {
         return prepared.0
     }
     private func decode(_ record: CKRecord) async throws -> ICloudRecord {
+        let decoded = try await decodeCounted(record)
+        transferredBytes += decoded.1
+        guard transferredBytes <= ICloudLimits.cycleBytes else { throw ICloudFailure.limitExceeded }
+        return decoded.0
+    }
+    private func decodeCounted(_ record: CKRecord) async throws -> (ICloudRecord, Int) {
         let zones = categoryZones
-        let decoded = try await worker.perform {
+        return try await worker.perform {
             var bytes = 0
             let value = try ICloudCloudRecordPayload.decode(record, categoryZones: zones, transferredBytes: &bytes)
             return (value, bytes)
         }
-        transferredBytes += decoded.1
-        guard transferredBytes <= ICloudLimits.cycleBytes else { throw ICloudFailure.limitExceeded }
-        return decoded.0
     }
     nonisolated func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
         await consume(event, engine: syncEngine)
@@ -572,6 +606,9 @@ public enum ICloudAccountChangeAdmission {
         do {
             switch event {
             case .stateUpdate(let update):
+                // Events come one at a time, and a state covers only the changes before it:
+                // past a dropped page, the kept token stays behind what was kept.
+                guard !budget.truncated else { return }
                 let data = try await worker.perform { try JSONEncoder().encode(update.stateSerialization) }
                 try check(ticket)
                 engineState = data
@@ -580,11 +617,19 @@ public enum ICloudAccountChangeAdmission {
                     failure = ICloudFailure.accountChanged; revoke()
                 }
             case .fetchedRecordZoneChanges(let changes):
+                guard !budget.truncated else { return }
+                // A whole page or none of it, so the kept token never skips a record.
+                var page: [(CKRecord, ICloudRecord)] = [], pageBytes = 0
                 for modification in changes.modifications {
-                    let value = try await decode(modification.record)
+                    let (value, bytes) = try await decodeCounted(modification.record)
                     try check(ticket)
-                    received.append(value); serverRecords[modification.record.recordID] = modification.record
-                    noteModified(modification.record, value)
+                    page.append((modification.record, value)); pageBytes += bytes
+                }
+                guard budget.admit(pageBytes) else { Task { await engine.cancelOperations() }; return }
+                transferredBytes += pageBytes
+                for (record, value) in page {
+                    received.append(value); serverRecords[record.recordID] = record
+                    noteModified(record, value)
                 }
                 // Entity deletions are tombstones. Physical deletions are only legal
                 // after an epoch reset; active-zone deletion cannot erase local data.
@@ -611,7 +656,7 @@ public enum ICloudAccountChangeAdmission {
                 if let error = changes.failedRecordDeletes.values.first { failure = error }
             case .sentDatabaseChanges(let changes):
                 if let error = changes.failedZoneSaves.first?.error ?? changes.failedZoneDeletes.values.first { failure = error }
-            case .didFetchRecordZoneChanges(let change): if let error = change.error { failure = error }
+            case .didFetchRecordZoneChanges(let change): if let error = change.error, !budget.truncated { failure = error }
             default: break
             }
         } catch { failure = error }

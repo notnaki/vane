@@ -147,6 +147,7 @@ import XCTest
             ("b", ["name": "No pages"])
         ]))
         XCTAssertTrue(script.contains("globalThis.browser"))
+        XCTAssertTrue(script.contains("location.href.split('#')[0]"), "a fragment never stops a page matching")
         XCTAssertTrue(script.contains("fcoeoabgfenejglbffodgkkbkcdhcgfn"))
         XCTAssertTrue(script.contains("Receiving end does not exist"), "an extension that isn't installed fails, as in Chrome")
         func matches(_ pattern: String, _ url: String) throws -> Bool {

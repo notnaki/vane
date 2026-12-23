@@ -1444,8 +1444,10 @@ import vane
             ;(() => {
               const native = globalThis.browser?.runtime;
               if (globalThis.chrome !== undefined || typeof native?.sendMessage !== 'function') return;
+              // Match patterns never see the fragment: `/app` still matches `/app#settings`.
+              const url = location.href.split('#')[0];
               const ids = \(String(decoding: json, as: UTF8.self))
-                .filter(([, patterns]) => patterns.some(pattern => new RegExp(pattern).test(location.href))).map(([id]) => id);
+                .filter(([, patterns]) => patterns.some(pattern => new RegExp(pattern).test(url))).map(([id]) => id);
               if (!ids.length) return;
               let lastError;
               const settle = (promise, callback) => {
@@ -1513,8 +1515,21 @@ import vane
         case .success(let value): ["value": value]
         case .failure(let error): ["error": error.localizedDescription]
         }
-        let data = (try? JSONSerialization.data(withJSONObject: object, options: [.fragmentsAllowed])) ?? Data(#"{"error":"Vane could not encode its answer."}"#.utf8)
+        // A tab title cut mid-emoji holds a lone UTF-16 surrogate, which JSONSerialization
+        // refuses: write it as U+FFFD rather than fail the whole call.
+        let data = (try? JSONSerialization.data(withJSONObject: object, options: [.fragmentsAllowed]))
+            ?? (try? JSONSerialization.data(withJSONObject: wellFormed(object), options: [.fragmentsAllowed]))
+            ?? Data(#"{"error":"Vane could not encode its answer."}"#.utf8)
         return marker + String(decoding: data, as: UTF8.self)
+    }
+
+    nonisolated private static func wellFormed(_ value: Any) -> Any {
+        switch value {
+        case let text as String: return String(decoding: Array(text.utf8), as: UTF8.self)
+        case let object as [String: Any]: return object.mapValues { wellFormed($0) }
+        case let list as [Any]: return list.map { wellFormed($0) }
+        default: return value
+        }
     }
 
     static func configure(_ configuration: WKWebViewConfiguration) {

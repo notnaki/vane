@@ -52,7 +52,8 @@ import WebKit
             "interactionSounds", "linkPreviews", "peekLinks", "libraryHoverCategory", "tabPreviews", "favouritePreviews",
             "favouritePreviews.github", "favouritePreviews.gmail", "favouritePreviews.calendar", "autoPiP",
             "externalLinks", "optionCommandClickLittleVane", "shiftClickPeek", "userAgent", "inspector",
-            AIConnections.preferenceKey, "appleAI", "tidyTabs", "tidyPreview", "tidyDownloads", "tidyTitles", "instantLinks", "aiAssistant", AIChat.enabledKey],
+            AIConnections.preferenceKey, "appleAI", "tidyTabs", "tidyPreview", "tidyDownloads", "tidyTitles", "instantLinks", "aiAssistant", AIChat.enabledKey,
+            "askOnPage"],
         // Permissions, certificate exceptions and HTTPS bypasses remain local decisions.
         .siteSettings: ["siteZoom"]
     ]
@@ -326,6 +327,12 @@ import WebKit
         }
         // Re-encode typed blobs so future/unknown fields cannot smuggle paths, grants
         // or credentials through an otherwise allowlisted data-valued preference.
+        // Settings' Homepage field stores what was typed ("example.com") until Return is
+        // pressed; validation below wants a full http(s) address, so send the one it means.
+        if key == "homepage", let string = value as? String, !string.isEmpty,
+           URL(string: string)?.scheme == nil, let url = Search.address(string) {
+            return url.absoluteString
+        }
         if key == "customSearchEngines", let data = value as? Data {
             return try Self.json(JSONDecoder().decode([SearchEngine].self, from: data))
         }

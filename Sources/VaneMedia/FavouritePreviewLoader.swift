@@ -108,12 +108,14 @@ import vane
         guard let web, let context, continuation != nil, !finished || reads < 48 else { finish(.unavailable); return }
         reads += 1; polling = true
         let ticket = generation, adapter = DOMFavouritePreviewAdapter(service: context.service)
-        web.evaluateJavaScript(adapter.script, in: nil, in: .defaultClient) { [weak self] result in
+        // Well-formed strings, as in `extraction`: a lone surrogate (a snippet cut mid-emoji)
+        // makes the whole result unreadable.
+        web.evaluateJavaScript("JSON.stringify(\(adapter.script), (k, x) => typeof x === 'string' ? x.toWellFormed() : x)",
+                               in: nil, in: .defaultClient) { [weak self] result in
             guard let self, self.generation == ticket else { return }
             var parsed = FavouritePreviewResult.unavailable
-            if case .success(let value) = result,
-               let data = try? JSONSerialization.data(withJSONObject: value),
-               let extraction = try? JSONDecoder().decode(FavouritePreviewExtraction.self, from: data) {
+            if case .success(let value) = result, let raw = value as? String,
+               let extraction = try? JSONDecoder().decode(FavouritePreviewExtraction.self, from: Data(raw.utf8)) {
                 parsed = adapter.parse(extraction)
             }
             // Google's apps render after parsing and may fill lists in batches or draw the account

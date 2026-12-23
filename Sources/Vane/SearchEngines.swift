@@ -175,7 +175,11 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
 
     /// `//` after the colon settles it. Without it the scheme has to be one we know, or
     /// `localhost:3000` and `swift:generics` would both parse as a scheme.
-    nonisolated private static func explicitScheme(_ s: String) -> URL? {
+    nonisolated private static func explicitScheme(_ input: String) -> URL? {
+        // A URL wrapped over two lines (pasted from a mail or a terminal) is one address: the
+        // URL Standard drops every tab and line break before parsing, as Chrome and Safari do.
+        // Escaping them instead loaded the path with "%0A" in it.
+        let s = input.filter { $0 != "\t" && !$0.isNewline }
         guard let colon = s.firstIndex(of: ":") else { return nil }
         let scheme = s[..<colon].lowercased()
         guard let first = scheme.first, first.isLetter,

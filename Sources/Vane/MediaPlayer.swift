@@ -249,12 +249,12 @@ package enum MediaTray {
       var prompted = new WeakSet(), heard = new WeakSet();
       function counts(el) {
         if (pipMedia && el === pipMedia.deref()) { return true; }
-        if (el.tagName !== 'AUDIO') { return !el.muted || heard.has(el); }
+        if (el.localName !== 'audio') { return !el.muted || heard.has(el); }
         return el.loop || el.duration >= \(Int(notificationLength)) || prompted.has(el);
       }
       function hear(ev) {
         var el = ev.target;
-        if (el && el.tagName === 'VIDEO' && !el.muted && !el.paused) { heard.add(el); }
+        if (el && el.localName === 'video' && !el.muted && !el.paused) { heard.add(el); }
       }
       document.addEventListener('play', function (ev) {
         var ua = navigator.userActivation;
@@ -317,7 +317,7 @@ package enum MediaTray {
         }
         post({
           source: source, hasMedia: !!e, ended: !!(e && e.ended),
-          video: !!(e && e.tagName === 'VIDEO' && e.videoWidth),
+          video: !!(e && e.localName === 'video' && e.videoWidth),
           title: m && m.title ? String(m.title) : '',
           artist: m && m.artist ? String(m.artist) : '',
           playing: e ? !e.paused && !e.ended && counts(e) : !!(ms && ms.playbackState === 'playing'),
@@ -351,6 +351,19 @@ package enum MediaTray {
             configurable: true,
             get: function () { return desc.get.call(this); },
             set: function (v) { desc.set.call(this, v); report(); }
+          });
+        }
+      });
+      // A radio page changes the song by writing `metadata.title` in place, and the session
+      // shows it (the spec's "update metadata"); so does this.
+      var meta = window.MediaMetadata && MediaMetadata.prototype;
+      ['title', 'artist'].forEach(function (name) {
+        var desc = meta && Object.getOwnPropertyDescriptor(meta, name);
+        if (desc && desc.set && desc.configurable) {
+          Object.defineProperty(meta, name, {
+            configurable: true, enumerable: desc.enumerable,
+            get: desc.get,
+            set: function (v) { desc.set.call(this, v); if (ms && ms.metadata === this) { report(); } }
           });
         }
       });

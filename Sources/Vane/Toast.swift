@@ -137,7 +137,14 @@ import SwiftUI
                      spoken: String? = nil, action: (title: String, run: @MainActor () -> Void)? = nil,
                      in store: TabStore? = Windows.current, replacingCurrent: Bool = true,
                      raisedByPage: Bool = false) {
-        guard replacingCurrent || shared.queue.latest == nil else { return }
+        // A pill owned by a window that has closed is drawn nowhere; it must not hold off
+        // a page notice in the windows that are left (an Undo waits for ever under VoiceOver).
+        let blocking = shared.queue.latest.map { toast in
+            toast.owner.map { owner in
+                TabStore.all.contains { !$0.isParked && ObjectIdentifier($0) == owner }
+            } ?? true
+        } ?? false
+        guard replacingCurrent || !blocking else { return }
         shared.put(Toast(text: text, action: action,
                          owner: store.map(ObjectIdentifier.init),
                          armedAt: raisedByPage ? .now + SitePermissionPrompt.armDelay : nil,
@@ -915,7 +922,9 @@ extension TabStore {
         if restorable {
             undo = ("Undo", { [weak self] in
                 guard let self, let url else { return }
-                if let reopenEntry { _ = ClosedTabs.take(reopenEntry) }
+                // Gone from the stack: ⇧⌘T already brought this page back, and Undo would
+                // open it a second time.
+                if let reopenEntry, ClosedTabs.take(reopenEntry) == nil { return }
                 if let entry = Archive.shared(for: profileID).entries
                     .first(where: { $0.url == url.absoluteString }) {
                     unarchive(entry)

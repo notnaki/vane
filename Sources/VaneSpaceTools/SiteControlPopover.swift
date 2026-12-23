@@ -184,7 +184,11 @@ struct SiteControlPopover: View {
             ShareTile(tab: tab)
             if let boost = row(.boost) {
                 SiteTile(glyph: "paintbrush.pointed", label: boost.title, help: boost.title,
-                         on: tab.currentURL.flatMap(SiteBoosts.origin).map { SiteBoosts.value(origin: $0, tab: tab) != SiteBoost() } ?? false,
+                         // Lit only while the Boost is applied: a turned-off one keeps its settings but changes nothing.
+                         on: tab.currentURL.flatMap(SiteBoosts.origin).map { origin -> Bool in
+                             let value = SiteBoosts.value(origin: origin, tab: tab)
+                             return value.enabled && value != SiteBoost()
+                         } ?? false,
                          inert: false, dark: true, toggles: true) { afterDismiss(.boost) }
             }
             if let capture = row(.capture) {

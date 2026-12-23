@@ -64,6 +64,10 @@ import WebKit
 
     func applicationDidFinishLaunching(_ note: Notification) {
         window.makeKeyAndOrderFront(nil)
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
+            self?.printRefused = false
+            return event
+        }
         // The login goes in before the first load, so the page opens signed in. Opens that
         // arrive meanwhile still queue (`launched` is false until the first load starts).
         Task {
@@ -115,7 +119,7 @@ import WebKit
     func windowWillClose(_ note: Notification) {
         guard let closing = note.object as? NSWindow else { return }
         if closing === window { closed = true; web.pauseAllMediaPlayback(completionHandler: nil) }
-        else { popups[closing] = nil }
+        else if let child = popups.removeValue(forKey: closing) { lastCrashReload[ObjectIdentifier(child)] = nil }
     }
 
     func windowDidBecomeKey(_ note: Notification) {
@@ -169,10 +173,21 @@ import WebKit
 
     func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         download.delegate = self
+        closeIfBlankPopup(w)
     }
 
     func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
+        closeIfBlankPopup(w)
+    }
+
+    /// A pop-up opened only to fetch a file would otherwise stay open, empty, as in Chrome
+    /// it does not. One that showed a page first is left alone.
+    func closeIfBlankPopup(_ w: WKWebView) {
+        guard w !== web, w.backForwardList.currentItem.map({ $0.url.absoluteString == "about:blank" }) ?? true,
+              let popup = popups.first(where: { $0.value === w })?.key else { return }
+        // After WebKit's callback returns, as Vane's tabs do: not while it is still using the view.
+        Task { @MainActor in popup.close() }
     }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
@@ -206,17 +221,32 @@ import WebKit
     }
 
     func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
-        if w === web, let title = w.title, !title.isEmpty { window.subtitle = title }
+        guard let title = w.title, !title.isEmpty else { return }
+        if w === web { window.subtitle = title }
+        // A pop-up's window is otherwise untitled in the Window menu, Mission Control and VoiceOver.
+        else if let popup = popups.first(where: { $0.value === w })?.key { popup.title = title }
     }
 
-    /// The app's own page could not load (offline, say). Shown at the address that failed, so
-    /// Reload tries it again.
+    /// When each page (the app's own or a pop-up's) last crashed and was reloaded.
+    var lastCrashReload: [ObjectIdentifier: Date] = [:]
+
+    /// The page's process died (a crash, or macOS reclaiming memory): WebKit leaves a blank
+    /// window. Reload it as Safari does, but not a page that crashes again straight away.
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
+        guard w === web || popups.values.contains(where: { $0 === w }) else { return }
+        if let last = lastCrashReload[ObjectIdentifier(w)], Date().timeIntervalSince(last) < 10 { return }
+        lastCrashReload[ObjectIdentifier(w)] = Date()
+        w.reload()
+    }
+
+    /// The app's own page, or a pop-up's, could not load (offline, say). Shown at the address
+    /// that failed, so Reload tries it again.
     func webView(_ w: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         let e = error as NSError
         // Replaced by another load, turned into a download, or handled elsewhere.
         if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled { return }
         if e.domain == "WebKitErrorDomain", [102, 204].contains(e.code) { return }
-        guard w === web, let url = e.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+        guard let url = e.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         func escape(_ text: String) -> String {
             text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
@@ -235,7 +265,41 @@ import WebKit
     /// Sites whose sign-in was cancelled, until a page starts loading again.
     var signInRefused: Set<String> = []
 
-    func webView(_ w: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { signInRefused = [] }
+    func webView(_ w: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        signInRefused = []
+        printRefused = false
+    }
+
+    /// A page's print panel closed: until the next click, key press or page load its `print()`
+    /// is ignored, so a page printing in a loop cannot hold the app.
+    var printRefused = false
+
+    /// A page's own `window.print()` (a site's Print button). WebKit has no public delegate
+    /// call for it, and without one it does nothing. As in Vane's tabs (PageDialogs.swift).
+    @objc(_webView:printFrame:pdfFirstPageSize:completionHandler:)
+    func printFrame(_ w: WKWebView, frame: AnyObject, firstPage: CGSize,
+                    completionHandler: @escaping @MainActor () -> Void) {
+        let selector = NSSelectorFromString("_printOperationWithPrintInfo:forFrame:")
+        guard !printRefused, printDone == nil, let window = w.window, window.isVisible, window.attachedSheet == nil,
+              w.responds(to: selector),
+              let operation = w.perform(selector, with: NSPrintInfo.shared, with: frame)?
+                  .takeUnretainedValue() as? NSPrintOperation else { completionHandler(); return }
+        // WebKit hands back a print view with no size; left alone it prints a blank sheet.
+        operation.view?.frame = w.bounds
+        printDone = completionHandler
+        operation.runModal(for: window, delegate: self,
+                           didRun: #selector(printOperationDidRun(_:success:contextInfo:)), contextInfo: nil)
+    }
+
+    /// The page stands still until its print panel is answered.
+    var printDone: (@MainActor () -> Void)?
+
+    @objc func printOperationDidRun(_ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        printRefused = true
+        let done = printDone
+        printDone = nil
+        done?()
+    }
 
     /// HTTP Basic, Digest and NTLM (a router, an intranet page): WebKit turns these down
     /// unless its delegate asks. Only the page's own site may ask, not something in it.
@@ -267,7 +331,7 @@ import WebKit
         alert.addButton(withTitle: "Sign In")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = user
-        guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn, !user.stringValue.isEmpty else {
+        guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn, !(user.stringValue.isEmpty && password.stringValue.isEmpty) else {
             signInRefused.insert(site)
             return (.useCredential, nil)
         }

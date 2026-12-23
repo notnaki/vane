@@ -25,10 +25,11 @@ package enum Export {
     /// `&` first, or every entity written after it gets double-escaped. Quotes are escaped
     /// because the same helper writes attribute values; apostrophes are left alone, which is
     /// safe inside double-quoted attributes and is what Chrome's own export does.
+    /// `.literal`: a plain search treats `<` + U+0301 as one character and skips it.
     package static func escape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;")
-         .replacingOccurrences(of: "<", with: "&lt;")
-         .replacingOccurrences(of: ">", with: "&gt;")
-         .replacingOccurrences(of: "\"", with: "&quot;")
+        s.replacingOccurrences(of: "&", with: "&amp;", options: .literal)
+         .replacingOccurrences(of: "<", with: "&lt;", options: .literal)
+         .replacingOccurrences(of: ">", with: "&gt;", options: .literal)
+         .replacingOccurrences(of: "\"", with: "&quot;", options: .literal)
     }
 }

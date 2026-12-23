@@ -90,7 +90,8 @@ extension Downloads {
         var evicted: [Item] = []
         var finished = 0
         for i in items {
-            if i.status.isLive { keep.append(i); continue }
+            // A capture saved to Media is a kept file, not history: evicting its row would trash it.
+            if i.status.isLive || isCapture(i) { keep.append(i); continue }
             finished += 1
             if finished <= Self.historyLimit { keep.append(i) } else { evicted.append(i) }
         }
@@ -109,9 +110,11 @@ extension Downloads {
 
     /// Clears the history. Running and paused rows stay: the list is the only handle on
     /// them, and "clear" should not silently throw away a resumable transfer.
+    /// Captures saved to Media stay too: they are kept files, and dropping their rows would trash them.
     func clearHistory() {
-        for i in items where !i.status.isLive { drop(i) }
-        items = items.filter(\.status.isLive)
+        let keep = items.filter { $0.status.isLive || isCapture($0) }
+        for i in items where !i.status.isLive && !isCapture(i) { drop(i) }
+        items = keep
         // The user asked for the history gone, so no copy of an unreadable list is kept
         // either, whether this save would make one or an earlier one already did.
         listUnreadable = false
@@ -165,7 +168,7 @@ extension Downloads {
                 total: Int64(png.count), received: Int64(png.count), state: "done", completed: .now, started: .now))
             var finished = 0
             let candidate = ([item] + items).filter { row in
-                if row.status.isLive { return true }
+                if row.status.isLive || isCapture(row) { return true }
                 finished += 1
                 return finished <= Self.historyLimit
             }

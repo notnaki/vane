@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import ImageIO
 import UniformTypeIdentifiers
@@ -1371,8 +1372,10 @@ private struct ArchivedTabsPane: View {
     private var request: Request {
         Request(revision: archives.revision, query: library.query(in: store), littleOnly: library.littleArcOnly,
                 profileIDs: store.isPrivate ? [] : library.profileFilters[.archived, default: []],
-                day: Calendar.current.startOfDay(for: .now))
+                day: day)
     }
+    /// Kept in state so the body is asked again at midnight, when "Today" becomes "Yesterday".
+    @State private var day = Calendar.current.startOfDay(for: .now)
 
     var body: some View {
         LibraryColumn {
@@ -1406,6 +1409,9 @@ private struct ArchivedTabsPane: View {
                         .allowsHitTesting(false)
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+            day = Calendar.current.startOfDay(for: .now)
         }
         .task(id: Refresh(request: request, open: store.libraryOpen)) {
             let asked = request
@@ -1656,6 +1662,8 @@ private struct DownloadsPane: View {
         .onChange(of: library.query(in: store)) { refresh() }
         .onChange(of: library.completedOnly) { refresh() }
         .onChange(of: library.profileFilters[.downloads]) { refresh() }
+        // "Today" and "Yesterday" move at midnight even when no download changes.
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in refresh() }
     }
 }
 
@@ -1713,7 +1721,8 @@ private struct DownloadVerbs: View {
             }
         }
         Divider()
-        Button("Remove from List") { downloads.forget(item) }
+        // A saved capture's file goes with its row (`Downloads.drop`), so say so.
+        Button(downloads.isCapture(item) ? "Move to Trash" : "Remove from List") { downloads.forget(item) }
     }
 }
 

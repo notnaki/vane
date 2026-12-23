@@ -114,7 +114,7 @@ import WebKit
 }
 
 /// One open panel: an extension page for one tab, or for a whole window when `tabID` is nil.
-@MainActor package final class ExtensionSidePanel: NSObject, WKUIDelegate {
+@MainActor package final class ExtensionSidePanel: NSObject, WKUIDelegate, WKNavigationDelegate {
     package let context: WKWebExtensionContext
     package let web: WKWebView
     package let tabID: Tab.ID?
@@ -137,6 +137,16 @@ import WebKit
 
     /// The page's own `window.close()` is how an extension dismisses its panel.
     package func webViewDidClose(_ webView: WKWebView) { didClose?(self) }
+
+    /// When the panel's page last crashed and was reloaded.
+    private var lastCrashReload: Date?
+
+    /// A crashed page leaves the panel blank; reload it, but not one that crashes again at once.
+    package func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if let last = lastCrashReload, Date().timeIntervalSince(last) < 10 { return }
+        lastCrashReload = Date()
+        if webView.url == nil { webView.load(URLRequest(url: page)) } else { webView.reload() }
+    }
 
     /// A panel has no tabs of its own; its new-window links belong in the browser.
     package func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,

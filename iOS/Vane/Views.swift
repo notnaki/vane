@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import LocalAuthentication
 
@@ -85,7 +86,8 @@ struct RootView: View {
                 }
                 // Reader is a mode of the tab: the article takes the page's place, under the same bar.
                 if let article = tab.reading {
-                    ReaderView(article: article).padding(.bottom, Look.barRoom).transition(.opacity)
+                    // Its own per tab: another tab's article opens at its top, not at the scroll of the one before.
+                    ReaderView(article: article).id(tab.id).padding(.bottom, Look.barRoom).transition(.opacity)
                 }
             } else {
                 ZStack {
@@ -667,7 +669,7 @@ struct TabSwitcher: View {
         .alert("New Space", isPresented: $creating) {
             TextField("Name", text: $name)
             Button("Create") {
-                guard !name.isEmpty else { return }
+                guard !name.allSatisfy(\.isWhitespace) else { return }
                 browser.switchSpace(library.addSpace(name, profile: space.flatMap { $0.isIncognito ? nil : $0.profileID } ?? Local.profile))
             }
             Button("Cancel", role: .cancel) {}
@@ -902,6 +904,8 @@ struct TabCard: View {
         })
         .accessibilityElement(children: .combine)
         .accessibilityLabel(tab.title)
+        // The label above replaces the combined children, so the pin/star mark is said here.
+        .accessibilityValue(pin != nil ? "Pinned" : favourite != nil ? "Favourite" : "")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { browser.select(tab) }
         .accessibilityAction(named: "Close Tab") { close() }
@@ -1275,7 +1279,10 @@ struct FolderView: View {
                 }
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).opacity(0.5)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .accessibilityHidden(true)
             }
+            // The chevron's turn is the only sign it is open.
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             if expanded {
                 VStack(spacing: 2) {
                     ForEach(folder.folders) { FolderView(folder: $0, open: open) }
@@ -1353,6 +1360,8 @@ struct ReaderView: View {
             }
             .padding(.horizontal, 24).padding(.top, 12).padding(.bottom, Look.barHeight + 40)
             .frame(maxWidth: 680, alignment: .leading).frame(maxWidth: .infinity)
+            // The app itself is left to right, and Text lines up with that, not with its script.
+            .environment(\.layoutDirection, article.rtl ? .rightToLeft : .leftToRight)
         }
         // Text scrolls away under an opaque strip instead of running through the clock.
         .scrollEdgeEffectStyle(.hard, for: .top)
@@ -1368,7 +1377,8 @@ struct BookmarksView: View {
         let profile = library.publishingProfile(for: browser.spaceID) ?? Local.profile
         let groups = library.bookmarks(profile: profile)
             List {
-                ForEach(groups, id: \.folder) { group in
+                // By a row, not the folder name: two Mac folders may share a name. Every group has a row.
+                ForEach(groups, id: \.links.first?.id) { group in
                     Section(group.folder ?? "Bookmarks") {
                         ForEach(group.links) { link in
                             Button { browser.open(link.url); onOpen() } label: {
@@ -1607,7 +1617,10 @@ struct HistoryView: View {
     @Environment(Browser.self) private var browser
     @Environment(Library.self) private var library
     @State private var query = ""
+    /// Read in the body so the sections are named again at midnight, when "Today" becomes "Yesterday".
+    @State private var today = Calendar.current.startOfDay(for: .now)
     var body: some View {
+        let _ = today
         let visits = query.isEmpty ? Array(browser.allHistory.prefix(500)) : browser.suggestions(for: query, limit: 200)
         // By day, newest first, as Safari lists it.
         // Only this device's own visits can go one by one; synced ones clear from Settings.
@@ -1640,6 +1653,9 @@ struct HistoryView: View {
         .searchable(text: $query)
         .overlay { if browser.allHistory.isEmpty { ContentUnavailableView("No History", systemImage: "clock") } }
         .navigationTitle("History")
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+            today = Calendar.current.startOfDay(for: .now)
+        }
     }
 }
 
@@ -1750,7 +1766,7 @@ struct SpaceSwitcher: View {
         .alert("New Space", isPresented: $creating) {
             TextField("Name", text: $name)
             Button("Create") {
-                guard !name.isEmpty else { return }
+                guard !name.allSatisfy(\.isWhitespace) else { return }
                 let profile = library.space(browser.spaceID).flatMap { $0.isIncognito ? nil : $0.profileID } ?? Local.profile
                 browser.switchSpace(library.addSpace(name, profile: profile)); dismiss()
             }

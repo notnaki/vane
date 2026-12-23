@@ -49,7 +49,9 @@ import SwiftUI
         self.tab = tab
         self.origin = origin
         self.opener = opener
-        let visible = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1000, height: 800)
+        // The opener's display: a sign-in pop-up belongs with the window that asked for it.
+        let screen = (origin?.window ?? NSApp.keyWindow)?.screen ?? NSScreen.main
+        let visible = screen?.visibleFrame.size ?? NSSize(width: 1000, height: 800)
         let size = Self.contentSize(width: features?.width?.doubleValue,
                                     height: features?.height?.doubleValue, available: visible)
         let window = WebsiteDialogWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -115,7 +117,7 @@ import SwiftUI
         observation = tab.$address.receive(on: RunLoop.main).sink { [weak self] address in
             self?.showLocation(URL(string: address))
         }
-        window.center()
+        window.center(on: screen)
         content.layoutSubtreeIfNeeded()
     }
 
@@ -174,5 +176,15 @@ private final class WebsiteDialogWindow: NSWindow {
         if event.type == .keyDown, event.keyCode == 53,
            MainActor.assumeIsolated({ PasswordChooser.dismiss(in: self) }) { return }
         super.sendEvent(event)
+    }
+}
+
+extension NSWindow {
+    /// `center()`, on a display of the caller's choice: a window made at the origin otherwise
+    /// opens on the primary one. As AppKit does, a quarter of the free height goes above it.
+    func center(on screen: NSScreen?) {
+        guard let area = screen?.visibleFrame else { return center() }
+        let free = area.height - frame.height
+        setFrameOrigin(NSPoint(x: area.midX - frame.width / 2, y: area.minY + (free > 0 ? free * 0.75 : free)))
     }
 }

@@ -40,7 +40,8 @@ import Translation
             if let source, await LanguageAvailability().status(from: source, to: target) == .unsupported {
                 problem = "Translation from \(Self.name(of: source)) isn't available"; return
             }
-            guard tab.url == url else { return }
+            // Closed (or put away) while the languages were checked: its page must not live on for this.
+            guard tab.url == url, web.window != nil else { return }
             pending = Job(tab: tab, id: id, texts: texts)
             let next = TranslationSession.Configuration(source: source, target: target)
             // An equal configuration would not restart the task; invalidating it does.

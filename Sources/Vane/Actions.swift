@@ -114,7 +114,7 @@ extension PaletteCommand {
             if tab.canGoBack { out.append(PaletteCommand(.back, icon: "chevron.left")) }
             if tab.canGoForward { out.append(PaletteCommand(.forward, icon: "chevron.right")) }
             out += [
-                PaletteCommand(.showReader, icon: "doc.plaintext", title: "Reader Mode"),
+                PaletteCommand(.showReader, icon: "doc.plaintext", title: Reader.isOn(tab) ? "Exit Reader Mode" : "Reader Mode"),
                 PaletteCommand(.translatePage, icon: "translate", title: PageTranslation.title(for: tab)),
                 PaletteCommand(.pictureInPicture, icon: "pip"),
                 PaletteCommand(.muteTab, icon: TabAudio.isMuted(tab) ? "speaker.wave.2" : "speaker.slash",
@@ -123,12 +123,8 @@ extension PaletteCommand {
                 PaletteCommand(.zoomOut, icon: "minus.magnifyingglass"),
                 PaletteCommand(.actualSize, icon: "1.magnifyingglass"),
                 PaletteCommand(.sharePage, icon: "square.and.arrow.up", title: "Share…"),
-                // No Print row. `.printPage` is dispatched down the responder chain as
-                // `printView:`, and nothing in that chain prints the *page* — ⌘P off the
-                // menu prints the window's chrome today, and out of the bar it printed the
-                // command bar itself. Save Page As is the row that actually produces the
-                // document. Restore this the day Print goes through
-                // `WKWebView.printOperation(with:)`, which is Menu.swift's fix to make.
+                // File ▸ Print's own closure: the page's print operation, see PagePrinting.
+                PaletteCommand(.printPage, icon: "printer"),
                 PaletteCommand(.savePageAs, icon: "square.and.arrow.down"),
                 PaletteCommand(.addToDock, icon: "dock.rectangle"),
                 PaletteCommand("Rename Tab", icon: "pencil") { TabActions.renameTab(tab) },

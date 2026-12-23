@@ -125,9 +125,11 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
       document.addEventListener('contextmenu', event => {
         if (!event.isTrusted) return;
         const link = event.composedPath().find(node =>
-          node instanceof Element && node.matches('a[href], area[href]'));
+          node instanceof Element && node.matches('a[href], area[href], a[*|href]'));
+        // An SVG link's href is an object, and `xlink:href` alone has no plain `href`.
+        const href = link && (typeof link.href === 'string' ? link.href : link.href.baseVal);
         webkit.messageHandlers.vanelinkcontext.postMessage({
-          url: link ? new URL(link.getAttribute('href'), link.baseURI).href : '',
+          url: link ? new URL(href, link.baseURI).href : '',
           filename: link instanceof HTMLAnchorElement ? (link.getAttribute('download') || '') : '',
           at: Date.now()
         });
@@ -157,6 +159,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     var openDestination: ((URL, Destination) -> Void)?
     var canOpenSplit: (() -> Bool)?
     var saveLink: ((URL, String?) -> Void)?
+    var searchText: ((String) -> Void)?
     private var contextFilename: String?
     private var contextSourceURL: URL?
     private var originalItems: [(item: NSMenuItem, title: String)] = []
@@ -199,6 +202,13 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
             menu.removeAllItems()
             DispatchQueue.main.async { menu.cancelTrackingWithoutAnimation() }
             return
+        }
+        // WebKit's own item hands the selection to a macOS service that searches in Safari.
+        if searchText != nil, responds(to: Self.copySelection),
+           let item = menu.items.first(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierSearchWeb" }) {
+            item.title = "Search with \(Search.current.name)"
+            item.target = self
+            item.action = #selector(searchSelection(_:))
         }
         if activeMenu !== menu {
             originalItems = menu.items.map { ($0, $0.title) }
@@ -266,7 +276,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         let save = NSMenuItem(title: "Save Link As…", action: #selector(saveLinkAs(_:)), keyEquivalent: "")
         save.target = self
         save.representedObject = ["url": contextLink, "filename": contextFilename ?? ""] as [String: Any]
-        save.isEnabled = saveLink != nil
+        save.isEnabled = saveLink != nil && !contextLink.isFileURL
         menu.addItem(save)
         let copy = NSMenuItem(title: "Copy Link Address", action: #selector(copyLinkAddress(_:)), keyEquivalent: "")
         copy.target = self
@@ -296,7 +306,10 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     }
 
     package func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(saveLinkAs(_:)) { return saveLink != nil }
+        if item.action == #selector(saveLinkAs(_:)) {
+            // `saveLinkAs` refuses file: links (a local page linking a local file).
+            return saveLink != nil && ((item.representedObject as? [String: Any])?["url"] as? URL)?.isFileURL != true
+        }
         if item.action == #selector(openLink(_:)), let id = item.identifier?.rawValue,
            let destination = Destination(rawValue: id) {
             if destination == .tab { return openBackground != nil }
@@ -318,6 +331,17 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         guard let request = sender.representedObject as? [String: Any],
               let url = request["url"] as? URL, !url.isFileURL else { return }
         saveLink?(url, request["filename"] as? String)
+    }
+
+    private static let copySelection = #selector(NSServicesMenuRequestor.writeSelection(to:types:))
+
+    /// The selection as Services would get it: from whichever frame it is in.
+    @objc private func searchSelection(_ sender: NSMenuItem) {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        // WebKit gives text only under its old name, and nothing for `.string`.
+        _ = perform(Self.copySelection, with: board, with: ["NSStringPboardType"])
+        if let text = board.string(forType: .string) { searchText?(text) }
     }
 
     @objc private func copyLinkAddress(_ sender: NSMenuItem) {
@@ -571,7 +595,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// redirects may use http. Anything else this tab loads ends it.
     private var portalChain = false
     @Published package var canGoBack = false
-    @Published var canGoForward = false
+    @Published package var canGoForward = false
     /// A password the page just submitted, waiting on the user to approve saving it.
     @Published var pendingSave: PendingSave? {
         didSet {
@@ -739,6 +763,9 @@ package struct TitleReveal: Equatable, Sendable {
             // window's pins would be writing one *and* clearing the ordinary profile's name
             // for the same url on the way out. `TidyTitles.refresh` stands aside for the
             // same reason.
+            // Between Pinned and Favourites the row still stands for the page it was pinned
+            // at: re-reading home from where it wandered lost that page and its name.
+            if oldValue != .today, kind != .today, homeURL != nil { return }
             let remembering = !isPrivate
             // Only when no other row is still standing for that page: the names are per
             // profile, and the same page can be pinned in two Spaces — or in two windows —
@@ -1044,6 +1071,9 @@ package struct TitleReveal: Equatable, Sendable {
             linkView.canOpenSplit = { [weak self] in
                 guard let self else { return false }
                 return onOpenInSplit != nil && linkSplitIsFull?() != true
+            }
+            linkView.searchText = { [weak self] text in
+                if let url = Search.search(text) { self?.onOpenBeside?(url, true) }
             }
             linkView.saveLink = { [weak self] url, filename in
                 guard let self else { return }
@@ -1601,6 +1631,9 @@ package struct TitleReveal: Equatable, Sendable {
         certificateDestinationURL = nil
         certificateNavigation = nil
         MediaState.shared.forget(id)
+        // The page that said it was in PiP is going; a waking tab restores without a commit
+        // to clear it, and a stale flag keeps it out of the media tray and off auto-unload.
+        pictureInPicture = false
         NativePiPHostBridge.unregister(id)
         TabShareHooks.released(self)
         guard let old = existingWeb else { return }
@@ -1618,6 +1651,7 @@ package struct TitleReveal: Equatable, Sendable {
             linkView.openDestination = nil
             linkView.canOpenSplit = nil
             linkView.saveLink = nil
+            linkView.searchText = nil
         }
         DevicesHooks.detach(old)
         old.uiDelegate = nil
@@ -2255,6 +2289,8 @@ package struct TitleReveal: Equatable, Sendable {
         guard !isPrivate, options.hasCharacters, let generation = passwordGeneration,
               secureOrigin == generation.origin else { return }
         let page = web, pageURL = page.url, document = readingDocumentGeneration
+        var options = options
+        if let max = generation.maxLength { options.length = min(options.length, max) }
         let password = PasswordGenerator.generate(options: options)
         page.evaluateJavaScript(Autofill.generateJS(password: password, target: generation.target),
                                 in: nil, in: Autofill.world) { [weak self, weak page] result in
@@ -2431,6 +2467,17 @@ package struct TitleReveal: Equatable, Sendable {
         loading = false
         extensions.setNeedsSync()
         // No error page: this document committed, and what arrived of it is still worth reading.
+        recordStoppedVisit(in: w)
+    }
+
+    /// A committed page that never finishes (Stop once it is on screen, `window.stop()`, a body
+    /// cut off midway) is still a visit: didFinish, where History and a pinned tab's saved
+    /// record follow the page, never comes for it.
+    private func recordStoppedVisit(in w: WKWebView) {
+        guard let url = w.url else { return }
+        navigationState.lastHistoryURL = displayingNavigationError ? nil : url
+        if !displayingNavigationError, !isPrivate { history.recordNavigation(url, title: w.title ?? "") }
+        if stays { TabStore.savePins(owning: self) }
     }
 
     package func webView(_ w: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -3167,7 +3214,9 @@ package struct TitleReveal: Equatable, Sendable {
             guard PasswordChooser.place(anchor: anchor, in: web.bounds.size, height: 280) != nil else { return }
             passwordChoice = nil
             passwordGenerationProblem = nil
-            passwordGeneration = PasswordGeneration(origin: origin, target: target, anchor: anchor)
+            let max = (body["max"] as? NSNumber)?.intValue ?? -1
+            passwordGeneration = PasswordGeneration(origin: origin, target: target, anchor: anchor,
+                                                    maxLength: max >= 0 ? max : nil)
             return
         }
         if let account = body["usernameStep"] as? String, !account.isEmpty,
@@ -3455,7 +3504,9 @@ package struct TitleReveal: Equatable, Sendable {
         case .review(var updated):
             updated.page = offer.page
             pendingSave = updated
-            passwordSaveProblem = "A saved login exists or changed since this offer. Review it before choosing Update."
+            passwordSaveProblem = updated.update
+                ? "A saved login exists or changed since this offer. Review it before choosing Update."
+                : "The saved login was deleted since this offer. Choose Save to keep this password."
         case .saved:
             passwordSaveProblem = nil
             axAnnounce(offer.update ? "Password updated." : "Password saved.")
@@ -3500,6 +3551,8 @@ package struct TitleReveal: Equatable, Sendable {
         else if easelSession == nil, vanePage == nil { expectNavigation(existingWeb?.reloadFromOrigin()) }
     }
     func stop() {
+        // Loading but no longer provisional: the page committed and is on screen.
+        let committedUnfinished = loading && !provisional
         if !navigationState.finished { stoppedLoad = navigationState.active }
         navigationState.invalidate(preservingDocument: true)
         readingDocumentGeneration = UUID()
@@ -3511,7 +3564,10 @@ package struct TitleReveal: Equatable, Sendable {
         loading = false
         httpsUpgraded = []
         continuedWithoutWorker = false
-        if let w = existingWeb { reconcileIdleDocument(in: w) }
+        if let w = existingWeb {
+            if committedUnfinished { recordStoppedVisit(in: w) }
+            reconcileIdleDocument(in: w)
+        }
     }
 
     /// ⌥⌘U. The work is VaneTools' (`ToolsHooks.viewSource`): a menu action, never per frame.
@@ -4516,8 +4572,10 @@ package struct Stash {
             let tab = newBlankTab()
             return tab.routeVanePage(page) ? tab : nil
         }
+        // `newTab` opens nothing while quitting: the last row then is someone else's tab.
+        let before = tabs.last
         newTab(url)
-        return tabs.last
+        return tabs.last === before ? nil : tabs.last
     }
 
     package func newTab(_ url: URL?) {
@@ -5247,7 +5305,9 @@ package struct Stash {
     /// comes back pinned to the wander rather than to where it started. The undo of a pin is
     /// a pin, which is exactly what the strip shows.
     private func repin(_ id: Tab.ID, spot: Pins.Spot?) {
-        guard tabs.contains(where: { $0.id == id }) else { return }
+        // Still in Today, where the unpin left it: one favourited or pinned again since the
+        // toast went up is somewhere the user put it, and the undo must not take it back out.
+        guard tabs.first(where: { $0.id == id })?.kind == .today else { return }
         move(id, to: .pinned)          // which also `syncShapes`, so the row exists to place
         // Back in its folder at the index it had, and nothing else in the section touched.
         // A folder that has gone in the meantime takes the row to the end of the section
@@ -5696,6 +5756,16 @@ package struct Stash {
     package func update(space: Space) {
         // Whatever a drag was previewing has just been written down, or superseded.
         if previewSpace?.id == space.id { previewSpace = nil }
+        // Every caller edits the look or the name off a copy taken when its editor opened.
+        // The tabs are the stored record's: tabs opened, closed or synced since then stay.
+        // A Space deleted or moved to another profile meanwhile is not written back.
+        guard let stored = ProfileManager.shared.spaces(for: space.profileID).first(where: { $0.id == space.id })
+        else { spaceRevision += 1; applySpaceAppearance(); return }
+        var space = space
+        space.tabURLs = stored.tabURLs
+        space.pinnedURLs = stored.pinnedURLs
+        space.pinnedTabURLs = stored.pinnedTabURLs
+        space.layout = stored.layout
         ProfileManager.shared.updateSpace(space)
         spaceRevision += 1
         applySpaceAppearance()

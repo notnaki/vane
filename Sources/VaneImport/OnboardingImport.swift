@@ -292,7 +292,7 @@ import vane
             for (index, profile) in profiles.enumerated() {
                 try Task.checkCancellation()
                 guard token == generation else { return }
-                status = "Reading \(profile.browser) · \(profile.profile)…"
+                status = "Reading \(profile.browser) · \(profile.label)…"
                 // The complete Arc importer also brings its browser library; don't show
                 // duplicate per-profile Arc choices beside the full installation.
                 if profile.browser != "Arc" || !candidates.contains(where: { $0.id == "arc" }) {
@@ -300,9 +300,9 @@ import vane
                         let source = try await ImportWork.run { try readSource(profile) }
                         try Task.checkCancellation()
                         guard token == generation else { return }
-                        if let issue = source.issue { recordIssue(browser: profile.browser, profile: profile.profile, error: issue) }
+                        if let issue = source.issue { recordIssue(browser: profile.browser, profile: profile.label, error: issue) }
                         if !source.visits.isEmpty || !source.bookmarks.isEmpty {
-                            candidates.append(Candidate(id: profile.path.path, browser: profile.browser, profile: profile.profile,
+                            candidates.append(Candidate(id: profile.path.path, browser: profile.browser, profile: profile.label,
                                 spaces: 0, tabs: 0, bookmarks: source.bookmarks.count, history: source.visits.count,
                                 passwords: 0, cookies: 0, payload: .browser(source)))
                         }
@@ -310,7 +310,7 @@ import vane
                     catch {
                         try Task.checkCancellation()
                         guard token == generation else { return }
-                        recordIssue(browser: profile.browser, profile: profile.profile, error: error)
+                        recordIssue(browser: profile.browser, profile: profile.label, error: error)
                     }
                 }
                 try Task.checkCancellation()

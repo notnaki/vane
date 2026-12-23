@@ -1171,6 +1171,9 @@ package final class StoreConnection {
 
     /// One row per page, last visited first; every word in its address or title.
     func historyPages(_ words: [String], from start: Date, to end: Date, limit: Int) -> [HistoryPage] {
+        // SQLite's LIKE folds case only for ASCII, so words with other letters ("ü" vs "Ü") are matched here after the query.
+        let folded = words.filter { !$0.allSatisfy(\.isASCII) }
+        let words = words.filter { $0.allSatisfy(\.isASCII) }
         let escaped = words.map { "%" + $0.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
             .replacingOccurrences(of: "_", with: "\\_") + "%" }
         let match = escaped.map { _ in " AND (url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')" }.joined()
@@ -1184,12 +1187,17 @@ package final class StoreConnection {
               (SELECT COUNT(*) FROM visits o WHERE o.url = v.url)
             FROM visits v WHERE at >= ? AND at < ?\(match)
             GROUP BY url ORDER BY m DESC LIMIT ?
-            """, [start.timeIntervalSince1970, end.timeIntervalSince1970] + escaped.flatMap { [$0, $0] } + [limit]) {
+            """, [start.timeIntervalSince1970, end.timeIntervalSince1970] + escaped.flatMap { [$0, $0] } + [folded.isEmpty ? limit : -1]) {
             out.append(HistoryPage(id: sqlite3_column_int64($0, 4), url: self.text($0, 0), title: self.text($0, 2),
                                    last: Date(timeIntervalSince1970: sqlite3_column_double($0, 3)),
                                    count: Int(sqlite3_column_int64($0, 5))))
         }
-        return out
+        guard !folded.isEmpty else { return out }
+        let matched = out.filter { page in
+            folded.allSatisfy { page.url.range(of: $0, options: .caseInsensitive) != nil
+                || page.title.range(of: $0, options: .caseInsensitive) != nil }
+        }
+        return Array(matched.prefix(limit))
     }
 
     /// Chrome's URL row: its id is the page's first surviving visit.
@@ -1242,7 +1250,7 @@ package final class StoreConnection {
     func addBookmarks(_ marks: [(url: URL, title: String)], to folderID: String?) -> Int {
         let now = Date.now.timeIntervalSince1970
         let folder: Any = folderID.map { (folderAliases[$0] ?? $0) as Any } ?? NSNull()
-        return batch("INSERT OR IGNORE INTO bookmarks (url, title, at, folder_id) VALUES (?, ?, ?, ?)",
+        return batch("INSERT OR IGNORE INTO bookmarks (url, title, at, folder_id) VALUES (?, ?, ?, (SELECT id FROM bookmark_folders WHERE id = ?))",
                      rows: marks.filter { $0.url.scheme == "http" || $0.url.scheme == "https" }
                         .map { [$0.url.absoluteString, $0.title, now, folder] })
     }
@@ -1299,8 +1307,16 @@ package final class StoreConnection {
         return BookmarkFolder(id: id, name: name, position: position)
     }
 
+    /// SQLite's NOCASE folds ASCII only, so "Über" and "über" can both exist: the folder with
+    /// the very same name comes first, or bookmarks would be filed into the other one.
+    private func bookmarkFolder(matching name: String) -> BookmarkFolder? {
+        let folders = bookmarkFolders()
+        return folders.first { $0.name == name }
+            ?? folders.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
     func ensureBookmarkFolder(named name: String, id: String) -> Bool {
-        if let existing = bookmarkFolders().first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+        if let existing = bookmarkFolder(matching: name) {
             folderAliases[id] = existing.id
             return true
         }
@@ -1312,7 +1328,7 @@ package final class StoreConnection {
     /// on one folder instead of each Mac filing the other's bookmarks back under its own.
     /// Runs inside the caller's transaction.
     package func mergeICloudBookmarkFolder(named name: String, id: String) -> Bool {
-        guard let existing = bookmarkFolders().first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+        guard let existing = bookmarkFolder(matching: name) else {
             return createBookmarkFolder(named: name, id: id) != nil
         }
         var taken = false
@@ -1358,7 +1374,8 @@ package final class StoreConnection {
                   [url.absoluteString, id], { _ in collision = true }) else { return false }
         guard !collision else { return rejectSemantic("That URL is already bookmarked.") }
         let folder: Any = folderID.map { (folderAliases[$0] ?? $0) as Any } ?? NSNull()
-        return run("UPDATE bookmarks SET url = ?, title = ?, folder_id = ? WHERE id = ?",
+        // A folder deleted meanwhile (other window, iCloud) leaves the page in Unfiled, not in no list.
+        return run("UPDATE bookmarks SET url = ?, title = ?, folder_id = (SELECT id FROM bookmark_folders WHERE id = ?) WHERE id = ?",
                    [url.absoluteString, title.trimmingCharacters(in: .whitespacesAndNewlines),
                     folder, id])
     }
@@ -1370,7 +1387,7 @@ package final class StoreConnection {
         return transaction {
             for chunk in marks.chunked(max: self.variableChunkSize(reserving: 1)) {
                 let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ",")
-                guard self.run("UPDATE bookmarks SET folder_id = ? WHERE id IN (\(placeholders))",
+                guard self.run("UPDATE bookmarks SET folder_id = (SELECT id FROM bookmark_folders WHERE id = ?) WHERE id IN (\(placeholders))",
                                [folder] + chunk.map { $0 as Any }) else { return false }
             }
             return true
@@ -1427,7 +1444,7 @@ package final class StoreConnection {
         transaction {
             for mark in bookmarks {
                 let folder: Any = mark.folderID.map { (self.folderAliases[$0] ?? $0) as Any } ?? NSNull()
-                guard self.run("INSERT OR IGNORE INTO bookmarks (url, title, at, folder_id) VALUES (?, ?, ?, ?)",
+                guard self.run("INSERT OR IGNORE INTO bookmarks (url, title, at, folder_id) VALUES (?, ?, ?, (SELECT id FROM bookmark_folders WHERE id = ?))",
                                [mark.url, mark.title, mark.at.timeIntervalSince1970, folder]),
                       let saved = self.bookmark(url: mark.url) else { return false }
                 self.bookmarkAliases[mark.id] = saved.id

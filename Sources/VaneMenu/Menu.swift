@@ -13,12 +13,19 @@ import VaneLinks
 }
 
 /// A toggle whose title says what choosing it will do now; nil is its ordinary title.
-@MainActor private func retitled(_ entry: NSMenuItem, _ title: @escaping @MainActor () -> String?) -> NSMenuItem {
+@MainActor private func retitled(_ entry: NSMenuItem,
+                                  enabled: @escaping @MainActor () -> Bool = { true },
+                                  _ title: @escaping @MainActor () -> String?) -> NSMenuItem {
     let ordinary = entry.title
     return validated(entry) { [weak entry] in
         entry?.title = title() ?? ordinary
-        return true
+        return enabled()
     }
+}
+
+/// Greyed in a window showing no page (no tabs, or every tab closed), where it does nothing.
+@MainActor private func onPage(_ entry: NSMenuItem) -> NSMenuItem {
+    validated(entry) { Windows.current?.active?.currentURL != nil }
 }
 
 @MainActor private func item(_ title: String, _ key: String,
@@ -50,7 +57,8 @@ import VaneLinks
 /// reached whatever view was first responder — the sidebar's chrome, or the command bar's
 /// field — so this asks the active tab's web view for its own print operation instead.
 @MainActor private func printPage() {
-    guard let web = Windows.current?.active?.existingWeb else { return }
+    // A website pop-up's own page first: receipts and tickets are often opened in one to print.
+    guard let web = navigationTab()?.existingWeb else { return }
     ToolsHooks.printPage(web)
 }
 
@@ -126,13 +134,20 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 
 @MainActor private func developItems() -> [NSMenuItem] {
     let inspector = item(.showWebInspector) {
-        Inspector.show(Windows.current?.active?.existingWeb)
+        Inspector.show(navigationTab()?.existingWeb)
     }
     let console = item(.showJavaScriptConsole) {
-        Inspector.showConsole(Windows.current?.active?.existingWeb)
+        Inspector.showConsole(navigationTab()?.existingWeb)
     }
     let developer = item(.toggleDeveloperMode) {
         if let tab = Windows.current?.active { DeveloperMode.toggle(tab) }
+    }
+    // A per-tab mode: the tick says whether the page in front has it, as the command bar's
+    // Turn On / Turn Off does.
+    validated(developer) { [weak developer] in
+        let tab = Windows.current?.active
+        developer?.state = tab?.developer == true ? .on : .off
+        return tab != nil
     }
     // The SPI is the only way in from a menu item; without it, say so rather than
     // offering a item that quietly does nothing.
@@ -220,8 +235,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     [
 
         item(.fillPassword) {
-            (WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active)?
-                .fillPassword(announcing: true)
+            navigationTab()?.fillPassword(announcing: true)
         },
         item(.importPasswords) { ImportHooks.choosePasswords(ProfileManager.activeProfileID) },
         .separator(),
@@ -443,7 +457,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             store.selection.clear()
             store.current = tabs[index].id
             store.focusPage(from: previousPage)
-            axAnnounce("\(tabs[index].title), tab \(index + 1) of \(tabs.count)")
+            // The name the sidebar row shows, as the ⌃⇥ switcher says it.
+            axAnnounce("\(TidyTitles.title(for: tabs[index])), tab \(index + 1) of \(tabs.count)")
         }
     }
     let search = [
@@ -510,7 +525,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 /// defaults to, written by WebKit itself. A "Page Source"/"PDF" picker is three more code
 /// paths for a menu item nobody visits twice.
 @MainActor private func savePageAs() {
-    guard let tab = Windows.current?.active else { return }
+    guard let tab = navigationTab() else { return }
     PageSaving.save(tab)
 }
 
@@ -529,6 +544,11 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 /// Arc's Archive menu opens the Library at a section, and each row means a different one.
 @MainActor private func showLibrary(_ section: LibrarySection) {
     Library.open(section, in: Windows.current ?? Windows.openIfNone())
+}
+
+/// The page Back, Forward and Zoom act on: a website pop-up's own, like Reload's.
+@MainActor private func navigationTab() -> Tab? {
+    WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active
 }
 
 /// ⇧⌘L, which is a toggle in Arc: the keystroke that opened the Library closes it again.
@@ -574,6 +594,12 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     return Windows.commandTarget === main ? spaceStore() : nil
 }
 
+@MainActor private final class SpaceTicks: NSObject, NSMenuDelegate {
+    static let shared = SpaceTicks()
+    var refresh: [@MainActor () -> Void] = []
+    func menuNeedsUpdate(_ menu: NSMenu) { refresh.forEach { $0() } }
+}
+
 @MainActor private func spaceItems() -> [NSMenuItem] {
     let store = spaceStore()
     // The strip, not the front window's profile: Arc's Spaces menu lists every profile's
@@ -591,6 +617,13 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             Keybindings.actions[command] = { spaceTarget()?.shown.switchTo(spaceNumber: n + 1); rebuild() }
         }
         return entry
+    }
+    // Ticked again as the menu opens: a Space reached from the media tray or by reopening an
+    // archived tab switches without a rebuild, and left the tick on the Space walked out of.
+    SpaceTicks.shared.refresh = []
+    for (entry, space) in zip(switchers, spaces) {
+        let id = space.id
+        SpaceTicks.shared.refresh.append { [weak entry] in entry?.state = spaceStore()?.currentSpaceID == id ? .on : .off }
     }
     let nav = [
         item(.previousSpace) { spaceTarget()?.shown.cycleSpace(-1); rebuild() },
@@ -620,15 +653,17 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 
 /// Arc's Window ▸ Show All Little Arc Windows: they all come to the front together, or they
 /// all get out of the way together. The title says which of the two it will do, so "Show"
-/// never hides — `toggleAll` rebuilds the menu, because its own title is what just changed.
-/// The windows themselves are in the list below it, because AppKit files every titled window
+/// never hides. The windows themselves are in the list below it, because AppKit files every titled window
 /// into this menu on its own.
-/// ponytail: not greyed out with none open. NSMenu auto-enables any item whose target
-/// answers its action, so greying this would take a `validateMenuItem:` on Menu.swift's
-/// closure holder — for a row that already does nothing when there is nothing to show.
+/// Titled and greyed as the menu opens, not when it was built: windows un-minimised from the
+/// Dock, or a first Little Vane opened, change `allShowing` without a rebuild, and a stale
+/// "Show All" then hid them.
 @MainActor private func littleArcWindows() -> NSMenuItem {
-    let verb = LittleArc.allShowing ? "Hide" : "Show"
-    return item("\(verb) All Little Vane Windows", "") { LittleArc.toggleAll() }
+    let entry = item("Show All Little Vane Windows", "") { LittleArc.toggleAll() }
+    return validated(entry) { [weak entry] in
+        entry?.title = "\(LittleArc.allShowing ? "Hide" : "Show") All Little Vane Windows"
+        return !LittleArc.windows.isEmpty
+    }
 }
 
 /// Menus carry live state (checkmarks, the bookmarks and history lists), so they are
@@ -711,9 +746,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         validated(item(.captureFullPage) { EaselHooks.capture(Windows.current?.active, true) }) {
             PageCapture.available(Windows.current?.active)
         },
-        item(.savePageAs) { savePageAs() },
-        item(.printPage) { printPage() },
-        item(.sharePage) { sharePage() },
+        validated(item(.savePageAs) { savePageAs() }) { navigationTab()?.currentURL != nil },
+        validated(item(.printPage) { printPage() }) { navigationTab()?.existingWeb != nil },
+        onPage(item(.sharePage) { sharePage() }),
         validated(item(.addToDock) { AddToDock.addToDock(Windows.current?.active) }) {
             AddToDock.canAdd(Windows.current?.active)
         },
@@ -774,33 +809,39 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         standard("Start Dictation…", NSSelectorFromString("startDictation:")),
     ]))
     root.addItem(menu("View", [
-        item(.reload) { Windows.current?.active?.reload() },
-        item(.hardReload) { Windows.current?.active?.hardReload() },
-        item(.toggleSidebar) { Windows.current?.toggleSidebar() },
+        // A website pop-up's own page: `current` is nil over it so nothing behind is touched.
+        item(.reload) { navigationTab()?.reload() },
+        item(.hardReload) { navigationTab()?.hardReload() },
+        // A Little Vane or a Peek has no sidebar to show, as the command bar already knows.
+        validated(item(.toggleSidebar) { Windows.current.flatMap { $0.isLittle ? nil : $0 }?.toggleSidebar() }) {
+            Windows.current.map { !$0.isLittle } ?? false
+        },
         toolbarItem(),
         item(.nextFocusArea) {
             guard let store = Windows.current, store.window === NSApp.keyWindow else { return }
             store.focusNextArea()
         },
-        item(.copyPageURL) { copyPageURL() },
+        onPage(item(.copyPageURL) { copyPageURL() }),
         .separator(),
-        item(.actualSize) { Windows.current?.active.map(Zoom.reset) },
-        item(.zoomIn) { Windows.current?.active.map(Zoom.zoomIn) },
-        item(.zoomOut) { Windows.current?.active.map(Zoom.zoomOut) },
+        validated(item(.actualSize) { navigationTab().map(Zoom.reset) }) { navigationTab() != nil },
+        validated(item(.zoomIn) { navigationTab().map(Zoom.zoomIn) }) { navigationTab() != nil },
+        validated(item(.zoomOut) { navigationTab().map(Zoom.zoomOut) }) { navigationTab() != nil },
         .separator(),
         retitled(item(.fullScreen) { NSApp.keyWindow?.toggleFullScreen(nil) }) {
             NSApp.keyWindow?.styleMask.contains(.fullScreen) == true ? "Exit Full Screen" : nil
         },
         .separator(),
-        item(.showReader) { Windows.current?.active.map(Reader.toggle) },
+        retitled(item(.showReader) { Windows.current?.active.map(Reader.toggle) }, enabled: { Windows.current?.active != nil }) {
+            Windows.current?.active.map(Reader.isOn) == true ? "Hide Reader" : nil
+        },
         translatePageItem(),
         validated(item(.saveForOffline) {
             if let store = Windows.current, let tab = store.active { Task { await ReaderHooks.saveForOffline(tab, store) } }
         }) { Reader.canSaveForOffline(tab: Windows.current?.active, in: Windows.current) },
         validated(item(.readingQueue) { Library.open(.readingQueue, in: Windows.current) }) { Windows.current.map { !$0.isPrivate } ?? false },
-        item(.pictureInPicture) { PictureInPicture.toggle(Windows.current?.active) },
-        retitled(item(.muteTab) { Windows.current?.active.map(TabAudio.toggleMute) }) {
-            Windows.current?.active.map(TabAudio.isMuted) == true ? "Unmute Tab" : nil
+        validated(item(.pictureInPicture) { PictureInPicture.toggle(Windows.current?.active) }) { Windows.current?.active != nil },
+        retitled(item(.muteTab) { navigationTab().map(TabAudio.toggleMute) }, enabled: { navigationTab() != nil }) {
+            navigationTab().map(TabAudio.isMuted) == true ? "Unmute Tab" : nil
         },
         item(.pauseAllMedia) { PauseAllMedia.run() },
         item(.biggerReaderText) { Reader.adjustFontSize(1, in: Windows.current?.active) },
@@ -817,23 +858,29 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     // `isEnabled = false` here — so "Previous Space" looked live with one Space, and
     // "New Space" looked live in front of a private window, which has none to make.
     spacesMenu.submenu?.autoenablesItems = false
+    spacesMenu.submenu?.delegate = SpaceTicks.shared
     root.addItem(spacesMenu)
     root.addItem(menu("Tabs", tidyItems()))
     // Arc's Archive menu, in Arc's order — the recent-pages list it replaces now lives in
     // the History window, where it can be searched instead of being the last 25 rows of a
     // menu nobody can scroll.
     root.addItem(menu("Archive", [
-        item(.back) { Windows.current?.active?.back() },
-        item(.forward) { Windows.current?.active?.forward() },
+        // Like Reload: a website pop-up's own page, and greyed with nowhere to go.
+        validated(item(.back) { navigationTab()?.back() }) { navigationTab()?.canGoBack == true },
+        validated(item(.forward) { navigationTab()?.forward() }) { navigationTab()?.canGoForward == true },
         .separator(),
         item(.viewArchive) { showLibrary(.archived) },
         item(.viewHistory) { HistoryWindow.show() },
         item(.showDownloads) { showLibrary(.downloads) },
         .separator(),
-        item(.reopenClosedTab) {
+        validated(item(.reopenClosedTab) {
             if let shown = Windows.main?.shown {
                 if let closed = ClosedTabs.pop(profileID: shown.isPrivate ? nil : shown.profileID) { closed.reopen(in: shown) }
             } else if let closed = ClosedTabs.pop() { closed.reopen(in: Windows.open()) }
+        }) {
+            // Greyed by the same rule `pop` picks by: nothing closed in this profile, nothing to reopen.
+            guard let shown = Windows.main?.shown, !shown.isPrivate else { return !ClosedTabs.stack.isEmpty }
+            return ClosedTabs.stack.contains { $0.profileID == shown.profileID }
         },
         // Deliberately without a key equivalent: the shortcuts that would fit — ⌘Z, ⇧⌘T —
         // already mean something the user would rather keep, and a page's own undo is not
@@ -843,7 +890,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         item("Export History (JSON)…", "") { ToolsHooks.export(.historyJSON, ProfileManager.activeProfileID) },
         item("Export History (CSV)…", "") { ToolsHooks.export(.historyCSV, ProfileManager.activeProfileID) },
         .separator(),
-        item(.clearArchive) {
+        validated(item(.clearArchive) {
             guard let store = Windows.main else { return }
             let archive = Archive.shared(for: store.profileID)
             let a = NSAlert()
@@ -854,7 +901,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             a.addButton(withTitle: "Clear"); a.addButton(withTitle: "Cancel")
             a.buttons.first?.hasDestructiveAction = true
             if a.runModal() == .alertFirstButtonReturn { archive.clear() }
-        },
+        }) { Windows.main.map { !Archive.shared(for: $0.profileID).entries.isEmpty } ?? false },
         item(.clearHistory) {
             let a = NSAlert()
             a.messageText = "Clear all browsing history?"
@@ -875,7 +922,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
                 let profileID = Windows.current?.profileID ?? ProfileManager.activeProfileID
                 Windows.current?.active?.toggleBookmark(); rebuild()
                 BookmarkManager.refresh(profileID: profileID)
-            }) { Windows.current?.active?.bookmarked == true ? "Remove Bookmark" : nil },
+            }, enabled: { Windows.current?.active?.currentURL != nil }) { Windows.current?.active?.bookmarked == true ? "Remove Bookmark" : nil },
             item("Manage Bookmarks…", "") { BookmarkManager.show(profileID: BookmarkManager.currentActionProfile) },
             item("Import Bookmarks…", "") { ImportHooks.chooseBookmarks(BookmarkManager.currentActionProfile) },
             item("Export Bookmarks…", "") { ToolsHooks.export(.bookmarks, BookmarkManager.currentActionProfile) },
