@@ -151,6 +151,8 @@ import WebKit
         guard let view else { return restoreState }
         return view.backForwardList.currentItem == nil ? nil : view.interactionState
     }
+    /// Whether the page is in memory: only then can it be playing.
+    var isLoaded: Bool { view != nil }
     /// Whether the page is playing something now.
     func playing() async -> Bool {
         guard let view else { return false }
@@ -790,13 +792,23 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     var homes: () -> Set<URL>? = { nil }
     /// Archives tabs left unopened longer than `archiveAfter`. Tabs opened from a pinned tab or
     /// favourite stay, as on the Mac, and so does the one on screen.
-    func archiveIdle() {
+    /// A tab still playing (a radio stream left on all night) stays too; `playing` lists those already asked.
+    func archiveIdle(playing: Set<UUID>? = nil) {
         // One removed on another device keeps its tabs no longer, as in `release`.
         if let homes = homes() { for tab in tabs { if let home = tab.home, !homes.contains(home) { tab.home = nil } } }
         guard archiveAfter > 0 else { return }
         let cutoff = Date.now.addingTimeInterval(-archiveAfter)
-        let idle = tabs.filter { !$0.isPrivate && $0.home == nil && $0.id != selectedID && $0.active < cutoff }
+        let idle = tabs.filter { !$0.isPrivate && $0.home == nil && $0.id != selectedID && $0.active < cutoff && !(playing?.contains($0.id) ?? false) }
         guard !idle.isEmpty else { return }
+        // Only a loaded page can play: ask those first, then come back with the answer.
+        if playing == nil, idle.contains(where: \.isLoaded) {
+            Task {
+                var sounding = Set<UUID>()
+                for tab in idle where tab.isLoaded { if await tab.playing() { sounding.insert(tab.id) } }
+                archiveIdle(playing: sounding)
+            }
+            return
+        }
         archived.insert(contentsOf: idle.reversed().map { Archived(id: $0.id, spaceID: $0.spaceID, url: $0.url, title: $0.title, at: .now) }, at: 0)
         // ponytail: newest 500 kept; plenty for a phone's archive.
         archived = Array(archived.prefix(500))
