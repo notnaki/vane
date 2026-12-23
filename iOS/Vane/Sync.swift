@@ -30,9 +30,10 @@ import UIKit
         if available && enabled { status = "Waiting to sync" }
     }
 
-    /// Coalesces a burst of local edits into one exchange.
+    /// Coalesces a burst of local edits into one exchange, two seconds after the first of them:
+    /// a steady run of edits must not hold it back for as long as it lasts.
     func soon() {
-        debounce?.cancel()
+        guard debounce == nil else { return }
         debounce = Task {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }

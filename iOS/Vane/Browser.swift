@@ -793,6 +793,9 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
             guard let self, let tab else { return }
             guard !tab.isPrivate else { return }
             if let recorded = tab.recorded, recorded.url == tab.url {
+                // A title that still changes long after the page loaded is a clock or a "(1) New
+                // message": not what the page is called, and nothing to sync each second.
+                if recorded.at.timeIntervalSinceNow < -10 { self.save(sync: false); return }
                 // Same page, new title: its row keeps its place, and one you deleted stays deleted.
                 if let index = self.history.firstIndex(where: { $0.at == recorded.at && $0.url == recorded.url }), self.history[index].title != tab.title {
                     self.history[index].title = tab.title

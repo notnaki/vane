@@ -115,10 +115,18 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         let base: Set<ICloudCategory> = [.profiles, .spaces, .favourites, .pinnedTabs, .sidebarFolders, .bookmarks, .openTabs]
         return syncHistory ? base.union([.history]) : base
     }
-    private(set) var items: [String: ICloudItem] = [:] { didSet { historyCache = nil } }
-    /// `syncedHistory`, decoded and sorted once per change to the records rather than on every read
-    /// (search reads it on each keystroke).
-    @ObservationIgnored private var historyCache: [Visit]?
+    private(set) var items: [String: ICloudItem] = [:] { didSet { kept = [:] } }
+    /// What the views read, decoded and sorted once per change to the records rather than on
+    /// every redraw or keystroke.
+    @ObservationIgnored private var kept: [String: Any] = [:]
+    private func once<T>(_ name: String, _ make: ([String: ICloudItem]) -> T) -> T {
+        // Read through the observed property, so views reading this still update when records change.
+        let items = self.items
+        if let value = kept[name] as? T { return value }
+        let value = make(items)
+        kept[name] = value
+        return value
+    }
     let deviceID: String
     var deviceName = "iPhone"
     /// This device's open tabs, published as its own `openTabs` records.
@@ -157,11 +165,15 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     }
     private func position(_ item: ICloudItem) -> Int { value(item, "position", Int.self) ?? .max }
     private func all(_ category: ICloudCategory) -> [ICloudItem] {
-        items.values.filter { $0.category == category }.sorted { (position($0), $0.id) < (position($1), $1.id) }
+        once("all|\(category.rawValue)") { items in
+            items.values.filter { $0.category == category }.map { (position($0), $0) }
+                .sorted { ($0.0, $0.1.id) < ($1.0, $1.1.id) }.map(\.1)
+        }
     }
 
     /// Synced profiles in the Mac's order, then this phone's own.
-    var spaces: [SpaceRow] {
+    var spaces: [SpaceRow] { once("spaces", readSpaces) }
+    private func readSpaces(_ items: [String: ICloudItem]) -> [SpaceRow] {
         let order = Dictionary(all(.profiles).enumerated().compactMap { index, item in item.profileID.map { ($0, index) } }, uniquingKeysWith: min)
         // The Mac's global Space order, when it has one, wins over per-profile positions.
         let global = items.values.first(where: \.isSpaceOrder).flatMap { value($0, "ids", [UUID].self) } ?? []
@@ -181,6 +193,9 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     /// The Spaces a profile's favourites are shared by.
     func spaceIDs(profile: UUID) -> [UUID] { spaces.filter { $0.profileID == profile }.map(\.id) }
     func favourites(profile: UUID) -> [LinkRow] {
+        once("favourites|\(profile)") { _ in readFavourites(profile: profile) }
+    }
+    private func readFavourites(profile: UUID) -> [LinkRow] {
         all(.favourites).filter { $0.profileID == profile }.compactMap { item in
             guard let raw = value(item, "url", String.self), let url = URL(string: raw) else { return nil }
             let host = url.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
@@ -190,7 +205,12 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     /// Pinned tabs not inside a folder.
     func pinned(space: UUID) -> [LinkRow] { pinnedRows(space: space, folder: nil) }
     private func pinnedRows(space: UUID, folder: UUID?) -> [LinkRow] {
-        all(.pinnedTabs).filter { $0.parentID == space.uuidString && value($0, "parentFolderID", UUID?.self) ?? nil == folder }.compactMap(pinnedRow)
+        let filed: [UUID?: [LinkRow]] = once("pins|\(space)") { _ in
+            all(.pinnedTabs).filter { $0.parentID == space.uuidString }.reduce(into: [:]) { filed, item in
+                if let row = pinnedRow(item) { filed[value(item, "parentFolderID", UUID?.self) ?? nil, default: []].append(row) }
+            }
+        }
+        return filed[folder] ?? []
     }
     private func pinnedRow(_ item: ICloudItem) -> LinkRow? {
         guard let url = value(item, "url", URL.self) else { return nil }
@@ -201,7 +221,11 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     }
     /// This page's pin, whatever folder it's in. A locked folder keeps what it holds to itself.
     func pin(_ url: URL, space: UUID) -> LinkRow? {
-        all(.pinnedTabs).first { $0.parentID == space.uuidString && value($0, "url", URL.self) == url && !inLockedFolder($0) }.flatMap(pinnedRow)
+        let pins: [URL: LinkRow] = once("pinned|\(space)") { _ in
+            all(.pinnedTabs).filter { $0.parentID == space.uuidString && !inLockedFolder($0) }.compactMap(pinnedRow)
+                .reduce(into: [:]) { pins, row in if pins[row.url] == nil { pins[row.url] = row } }
+        }
+        return pins[url]
     }
     private func inLockedFolder(_ item: ICloudItem, depth: Int = 0) -> Bool {
         guard depth < 10, let parent = value(item, "parentFolderID", UUID?.self) ?? nil,
@@ -210,7 +234,8 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     }
     /// The Pinned section's folders, then Today's, nested as on the Mac: at most three levels
     /// (`Pins.maxDepth`), however deep a synced or imported chain goes.
-    func folders(space: UUID, parent: UUID? = nil, depth: Int = 0) -> [FolderRow] {
+    func folders(space: UUID) -> [FolderRow] { once("folders|\(space)") { _ in folders(space: space, parent: nil, depth: 0) } }
+    private func folders(space: UUID, parent: UUID?, depth: Int) -> [FolderRow] {
         guard depth <= MacBackup.maxDepth else { return [] }
         let rows = all(.sidebarFolders).filter {
             $0.parentID == space.uuidString && (value($0, "parentFolderID", UUID?.self) ?? nil) == parent
@@ -256,17 +281,13 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         all(.bookmarks).first { $0.profileID == profile && value($0, "url", String.self) == url.absoluteString }?.key
     }
     /// History synced from other devices, newest first.
-    var syncedHistory: [Visit] {
-        // Read through the observed property, so views reading this still update when records change.
-        let items = self.items
-        if let historyCache { return historyCache }
+    var syncedHistory: [Visit] { once("history", readHistory) }
+    private func readHistory(_ items: [String: ICloudItem]) -> [Visit] {
         // This device's own visits are already in its local history.
-        let visits = items.values.filter { $0.category == .history && !$0.id.hasPrefix(deviceID + "|") }.compactMap { item -> Visit? in
+        items.values.filter { $0.category == .history && !$0.id.hasPrefix(deviceID + "|") }.compactMap { item -> Visit? in
             guard let raw = value(item, "url", String.self), let url = URL(string: raw), let at = value(item, "at", Double.self) else { return nil }
             return Visit(url: url, title: value(item, "title", String.self) ?? raw, at: Date(timeIntervalSince1970: at))
         }.sorted { $0.at > $1.at }
-        historyCache = visits
-        return visits
     }
 
     /// Other devices' open tabs, by device name.
@@ -331,10 +352,10 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     func addVisit(_ url: URL, title: String, profile: UUID) {
         guard syncHistory else { return }
         let item = ICloudItem(category: .history, id: "\(deviceID)|\(UUID().uuidString)", profileID: profile, parentID: nil, fields: page(url, title))
-        // `syncedHistory` leaves this device's own visits out, so it stays as it was.
-        let cache = historyCache
+        // `syncedHistory` leaves this device's own visits out, and nothing else reads history.
+        let same = kept
         items[item.key] = item
-        historyCache = cache
+        kept = same
         save(); onEdit()
     }
     /// Clearing history here clears synced history everywhere it syncs.
