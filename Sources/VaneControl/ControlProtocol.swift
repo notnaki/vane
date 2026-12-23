@@ -82,11 +82,23 @@ package enum ControlReply {
     }
 
     private static func encode(_ object: [String: Any]) -> Data {
+        // A page title cut mid-emoji holds a lone UTF-16 surrogate, which JSONSerialization
+        // refuses: write it as U+FFFD rather than lose the whole answer.
+        let object = JSONSerialization.isValidJSONObject(object) ? object : wellFormed(object) as? [String: Any] ?? object
         let safe = JSONSerialization.isValidJSONObject(object) ? object
             : ["id": object["id"] ?? 0, "result": String(describing: object["result"] ?? "")]
         var data = (try? JSONSerialization.data(withJSONObject: safe, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
         data.append(0x0A)
         return data
+    }
+
+    private static func wellFormed(_ value: Any) -> Any {
+        switch value {
+        case let text as String: return String(decoding: Array(text.utf8), as: UTF8.self)
+        case let object as [String: Any]: return object.mapValues { wellFormed($0) }
+        case let list as [Any]: return list.map { wellFormed($0) }
+        default: return value
+        }
     }
 }
 
