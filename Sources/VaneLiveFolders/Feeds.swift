@@ -139,6 +139,9 @@ package enum Feeds {
         config.urlCredentialStorage = nil
         config.urlCache = nil
         config.timeoutIntervalForRequest = 20
+        // Request timeouts reset with every byte; a feed that drips forever would keep the
+        // folder busy, refusing even Refresh, until relaunch.
+        config.timeoutIntervalForResource = 60
         let session = URLSession(configuration: config, delegate: Redirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: url)
