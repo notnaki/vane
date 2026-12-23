@@ -93,6 +93,12 @@ struct EaselLiveView: NSViewRepresentable {
             guard let url = action.request.url, EaselItem.webURL(url.absoluteString) != nil else {
                 decisionHandler(.cancel); return
             }
+            // A target=_blank link the user clicks: the preview has no windows, so a browser tab.
+            if action.targetFrame == nil, action.navigationType == .linkActivated, !action.shouldPerformDownload {
+                decisionHandler(.cancel)
+                SavedReaderLivePage.open(url, profileID: profileID)
+                return
+            }
             guard action.targetFrame != nil, !action.shouldPerformDownload else { decisionHandler(.cancel); return }
             if action.targetFrame?.isMainFrame == true, action.navigationType == .linkActivated,
                Self.leaves(url, committed: committed) {
