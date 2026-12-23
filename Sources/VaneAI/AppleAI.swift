@@ -631,7 +631,11 @@ import FoundationModels
         let work = Task {
             do {
                 for try await snapshot in s.streamResponse(to: p, options: options) { continuation.yield(snapshot.content) }
-            } catch {}
+            } catch {
+                // Cut off mid-answer (watchdog, guardrail, context): retract the partial, as
+                // `summarizeStream` does, so it reads as no answer rather than a whole one.
+                continuation.yield("")
+            }
             continuation.finish()
             release(.ask, token)
         }
