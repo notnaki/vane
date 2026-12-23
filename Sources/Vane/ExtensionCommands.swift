@@ -10,7 +10,7 @@ import WebKit
               NSApp.modalWindow == nil, let window = event.window, window.isKeyWindow,
               window.attachedSheet == nil,
               let store = TabStore.all.first(where: { $0.window === window && !$0.isParked && !$0.isLittle }),
-              !store.isPrivate, let tab = store.active, !store.isTabLocked(tab.id),
+              let tab = store.active, !store.isTabLocked(tab.id),
               let key = Keybinding(event: event),
               browserConflict(for: key) == nil else { return false }
         // Option and Shift can produce text (including accents). Command/Control
@@ -20,7 +20,9 @@ import WebKit
         let host = ExtensionHost.host(for: store.profileID)
         // Sorting by the persistent installation path keeps duplicate shortcuts stable
         // across restart. Details disclose the collision for both extensions.
-        for (_, context) in host.loaded.sorted(by: { $0.path < $1.path }) where context.isLoaded {
+        // A private window runs only the extensions let into private browsing, as its toolbar shows.
+        for (_, context) in host.loaded.sorted(by: { $0.path < $1.path })
+            where context.isLoaded && (!store.isPrivate || context.hasAccessToPrivateData) {
             guard let command = command(for: event, in: context) else { continue }
             host.sync()
             // The action's shortcut is a press of its button: the popup, `onClicked`, or
