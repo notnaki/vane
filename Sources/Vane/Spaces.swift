@@ -204,7 +204,9 @@ package enum Spaces {
         guard spaces.contains(where: { !$0.pinnedURLs.isEmpty }) else {
             return existing
         }
-        let merged = mergedFavourites(existing: existing, perSpace: spaces.map(\.pinnedURLs))
+        // Uncapped: the old grids are cleared below, so a cap here would delete tiles the
+        // grid itself (which takes more than twelve) would have kept.
+        let merged = mergedFavourites(existing: existing, perSpace: spaces.map(\.pinnedURLs), cap: .max)
         UserDefaults.vane.set(merged.map(\.absoluteString), forKey: key)
         var cleared = spaces
         for i in cleared.indices { cleared[i].pinnedURLs = [] }
