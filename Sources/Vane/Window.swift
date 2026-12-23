@@ -775,6 +775,7 @@ package final class VaneWindow: NSWindow {
                 // Desktop & Dock says one on a title bar does (AppKit never sees this one).
                 if event.clickCount == 2 {
                     switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+                    case _ where styleMask.contains(.fullScreen): break     // it would only beep
                     case "None": break
                     case "Minimize": performMiniaturize(nil)
                     default: performZoom(nil)
