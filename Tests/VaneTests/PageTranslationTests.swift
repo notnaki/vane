@@ -50,7 +50,7 @@ import XCTest
 
         // Nothing new, so it waits: for a line the page writes over, which counts as new, and
         // not for one it puts its own text back into, which has its translation already.
-        async let next = added(to: web, id)
+        async let next = PageTranslation.added(to: web, id: id, every: .milliseconds(20)) { true }
         try await Task.sleep(for: .milliseconds(50))
         _ = try await run("a.firstChild.data = ' uno '; feed.firstChild.firstChild.data = 'cuatro'", in: web)
         let written = await next
@@ -61,7 +61,7 @@ import XCTest
         try await apply(["cuatro"], from: 3, id, in: web)
 
         // Show Original ends the wait and puts everything back, the page's later text included.
-        async let last = added(to: web, id)
+        async let last = PageTranslation.added(to: web, id: id, every: .milliseconds(20)) { true }
         try await Task.sleep(for: .milliseconds(50))
         _ = try await web.evaluateJavaScript(PageTranslation.restoreJS, in: nil, contentWorld: PageTranslation.world)
         let ended = await last
