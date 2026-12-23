@@ -178,6 +178,30 @@ import XCTest
         XCTAssertTrue(store.tabs.elementsEqual([stays, there], by: ===))
     }
 
+    /// A Space edited from elsewhere while a window keeps it, by the Library or another Mac,
+    /// comes back as edited, around the pages still open in it.
+    func testAHiddenSpaceEditedElsewhereKeepsThePagesItStillHas() throws {
+        let store = store()
+        let first = try XCTUnwrap(store.currentSpace)
+        let second = ProfileManager.shared.createSpace(name: "Second", in: store.profileID)
+        let tabs = ["pin", "gone", "left", "right"].map { name -> Tab in
+            let tab = store.newBlankTab(focus: false)
+            tab.park(url: URL(string: "https://example.test/\(name)")!, Parked(title: name))
+            if name == "pin" { store.move(tab.id, to: .pinned) }
+            return tab
+        }
+        store.splits = [try XCTUnwrap(Split(tabs: [tabs[2].id, tabs[3].id]))]
+        store.switchTo(space: second)
+        var edited = try XCTUnwrap(ProfileManager.shared.spaces(for: store.profileID).first { $0.id == first.id })
+        edited.tabURLs = ["left", "new", "right"].map { URL(string: "https://example.test/\($0)")! }
+        XCTAssertTrue(ProfileManager.shared.updateSpace(edited))
+        store.switchTo(space: edited)
+        XCTAssertEqual(store.tabs.map { $0.currentURL?.lastPathComponent }, ["pin", "left", "new", "right"])
+        XCTAssertTrue(store.tabs[0] === tabs[0] && store.tabs[1] === tabs[2] && store.tabs[3] === tabs[3])
+        XCTAssertEqual(store.splits.map(\.tabs), [[tabs[2].id, tabs[3].id]])
+        XCTAssertFalse(TabStore.all.flatMap(\.everyTab).contains { $0 === tabs[1] })
+    }
+
     /// The video being watched is asked to pop out, as it is when only the tab changes: every
     /// pane of a split, and nothing that was not on screen.
     func testLeavingASpaceAsksTheVideoOnScreenToPopOut() throws {

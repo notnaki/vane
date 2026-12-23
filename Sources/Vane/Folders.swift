@@ -1310,7 +1310,7 @@ package nonisolated static func pinOrder(shape: Pins?, urls: [URL]) -> [URL] {
     /// Everything a window has to do to bring the Pinned section up: the tabs, in the saved
     /// order, and the folders around them.
     @discardableResult
-    func restorePins(urls: [URL], parked: [String: Parked]) -> [Tab] {
+    func restorePins(urls: [URL], parked: [String: Parked], reusing open: [Tab] = []) -> [Tab] {
         // Only a window that was actually handed the pinned rows owns the section. A private
         // window and a Little Arc are handed none by design, and so is the second Space-less
         // window of a profile — reading the shape in any of them would draw the folders as
@@ -1320,7 +1320,7 @@ package nonisolated static func pinOrder(shape: Pins?, urls: [URL]) -> [URL] {
             : TabStore.savedShape(space: currentSpaceID, profileID: profileID)
         let shape = urls.isEmpty && saved?.tabs.isEmpty == false ? nil : saved
         let order = TabStore.pinOrder(shape: shape, urls: urls)
-        let made = restore(order, as: .pinned, parked: parked)
+        let made = restore(order, as: .pinned, parked: parked, reusing: open)
         adopt(\.pins, saved: shape, tabs: zip(order, made).map { (url: $0, tab: $1) })
         return made
     }

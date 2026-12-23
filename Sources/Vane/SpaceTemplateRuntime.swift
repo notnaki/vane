@@ -50,14 +50,17 @@ extension TabStore {
 
     /// Legacy readers use the URL lists; this reader additionally restores distinct rows.
     @discardableResult
-    func restoreWorkspaceLayout(_ space: Space, parked: [String: Parked]) -> Bool {
+    func restoreWorkspaceLayout(_ space: Space, parked: [String: Parked], reusing open: [Tab] = []) -> Bool {
         guard let layout = space.layout, layout.matches(space), (try? layout.validate()) != nil else { return false }
         let restored = layout.tabs.map { page in
-            let tab = makeBlankTab(as: page.kind, id: page.id)
+            let live = open.first { $0.id == page.id && $0.kind == page.kind && $0.pinnedURL == page.savedURL }
+            let tab = live ?? makeBlankTab(as: page.kind, id: page.id)
             // None saved: named by its address, like any other row. "" is the page's own title.
             tab.workspaceName = page.customName.flatMap { TidyTitles.restoredName($0, at: page.savedURL, in: profileID, besides: tab) }
-            tab.restore(url: page.url, home: page.home,
-                        parked: parked[page.savedURL.absoluteString] ?? Parked(title: page.title))
+            if live == nil {
+                tab.restore(url: page.url, home: page.home,
+                            parked: parked[page.savedURL.absoluteString] ?? Parked(title: page.title))
+            }
             return tab
         }
         Motion.list {

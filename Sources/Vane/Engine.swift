@@ -3728,7 +3728,7 @@ package struct Stash {
     /// What `saveCurrentSpace` had just written for this Space, read back off the disk. It is
     /// checked again on the way in: anything that edited the Space from somewhere else — Move
     /// to Space, a Library edit, another window saving it — moves this on, and a stash that no
-    /// longer describes what is on disk is thrown away rather than drawn over the top of it.
+    /// longer describes what is on disk gives way to it, less the pages the two still share.
     /// Nil for a stash that was never on disk, which matches nothing.
     package var fingerprint: SpaceFingerprint?
     /// When its tabs' clocks were last written down. See `TabStore.saveStashesInUse`.
@@ -4558,18 +4558,18 @@ package struct Stash {
     /// eight of them at launch are eight processes for pages nobody is looking at.
     /// `parked` may carry the state each one was last on.
     @discardableResult
-    package func restore(_ urls: [URL], as kind: TabKind, parked: [String: Parked]) -> [Tab] {
+    package func restore(_ urls: [URL], as kind: TabKind, parked: [String: Parked], reusing open: [Tab] = []) -> [Tab] {
         guard !urls.isEmpty else { return [] }
         if sharingReady { SharedTabs.flush() }
         var seen = Set<Tab.ID>()
-        var favourites = (kind == .favourite && sharesTabs
-            ? tabs.filter { $0.kind == .favourite } + SharedTabs.favourites(for: self) : [])
+        var live = (kind == .favourite && sharesTabs
+            ? tabs.filter { $0.kind == .favourite } + SharedTabs.favourites(for: self) : open.filter { $0.kind == kind })
             .filter { seen.insert($0.id).inserted }  // peers share tile objects: each once
         // Restore off-strip, then publish the finished collection. Interactive insertion
         // rescans shapes and invalidates every browser observer once per saved row.
         let restored = urls.map { url -> Tab in
-            // Each live tile answers for one entry, so two favourites on the same url stay two.
-            if let i = favourites.firstIndex(where: { $0.pinnedURL == url }) { return favourites.remove(at: i) }
+            // Each live tab answers for one entry, so two favourites on the same url stay two.
+            if let i = live.firstIndex(where: { $0.pinnedURL == url }) { return live.remove(at: i) }
             let tab = makeBlankTab(as: kind)
             let saved = parked[url.absoluteString] ?? Parked()
             tab.restore(url: saved.page ?? url, home: kind == .today ? nil : url, parked: saved)
@@ -6287,11 +6287,16 @@ package struct Stash {
             splits += kept.splits
             current = kept.current ?? landing(in: space.id)
         } else {
-            drop(stash: space.id)       // somebody else edited the Space; start again from disk
+            // Somebody else edited the Space: a Library edit, a pin made on another Mac. Start
+            // again from disk, around the pages still open in it.
+            let left = stashes.removeValue(forKey: space.id), open = left?.tabs ?? []
+            defer { SharedTabs.release(open) }  // the ones the edit took out
             let parked = Suspension.SpaceState.load(space: space.id, profileID: profileID, in: Store.directory)
-            if !restoreWorkspaceLayout(space, parked: parked) {
-                restorePins(urls: space.pinnedTabURLs ?? [], parked: parked)
-                let restored = restore(space.tabURLs, as: .today, parked: parked)
+            if !restoreWorkspaceLayout(space, parked: parked, reusing: open) {
+                restorePins(urls: space.pinnedTabURLs ?? [], parked: parked, reusing: open)
+                let restored = restore(space.tabURLs, as: .today, parked: parked, reusing: open)
+                let ids = Set(tabs.map(\.id))
+                splits += left?.splits.filter { $0.tabs.allSatisfy(ids.contains) } ?? []
                 adoptTodayShape(tabs: zip(space.tabURLs, restored).map { (url: $0, tab: $1) })
                 // Arc lands on the tab this Space was left on; `Spaces.landing` is the ladder down
                 // to the first Today tab, the first pinned row, and finally an empty pill.
