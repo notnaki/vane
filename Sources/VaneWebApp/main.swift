@@ -119,7 +119,7 @@ import WebKit
     func windowWillClose(_ note: Notification) {
         guard let closing = note.object as? NSWindow else { return }
         if closing === window { closed = true; web.pauseAllMediaPlayback(completionHandler: nil) }
-        else { popups[closing] = nil }
+        else if let child = popups.removeValue(forKey: closing) { lastCrashReload[ObjectIdentifier(child)] = nil }
     }
 
     func windowDidBecomeKey(_ note: Notification) {
@@ -224,26 +224,26 @@ import WebKit
         if w === web, let title = w.title, !title.isEmpty { window.subtitle = title }
     }
 
-    /// When the page last crashed and was reloaded.
-    var lastCrashReload: Date?
+    /// When each page (the app's own or a pop-up's) last crashed and was reloaded.
+    var lastCrashReload: [ObjectIdentifier: Date] = [:]
 
     /// The page's process died (a crash, or macOS reclaiming memory): WebKit leaves a blank
     /// window. Reload it as Safari does, but not a page that crashes again straight away.
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
-        guard w === web else { return }
-        if let last = lastCrashReload, Date().timeIntervalSince(last) < 10 { return }
-        lastCrashReload = Date()
+        guard w === web || popups.values.contains(where: { $0 === w }) else { return }
+        if let last = lastCrashReload[ObjectIdentifier(w)], Date().timeIntervalSince(last) < 10 { return }
+        lastCrashReload[ObjectIdentifier(w)] = Date()
         w.reload()
     }
 
-    /// The app's own page could not load (offline, say). Shown at the address that failed, so
-    /// Reload tries it again.
+    /// The app's own page, or a pop-up's, could not load (offline, say). Shown at the address
+    /// that failed, so Reload tries it again.
     func webView(_ w: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         let e = error as NSError
         // Replaced by another load, turned into a download, or handled elsewhere.
         if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled { return }
         if e.domain == "WebKitErrorDomain", [102, 204].contains(e.code) { return }
-        guard w === web, let url = e.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+        guard let url = e.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         func escape(_ text: String) -> String {
             text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
