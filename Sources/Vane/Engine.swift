@@ -2439,6 +2439,17 @@ package struct TitleReveal: Equatable, Sendable {
         loading = false
         extensions.setNeedsSync()
         // No error page: this document committed, and what arrived of it is still worth reading.
+        recordStoppedVisit(in: w)
+    }
+
+    /// A committed page that never finishes (Stop once it is on screen, `window.stop()`, a body
+    /// cut off midway) is still a visit: didFinish, where History and a pinned tab's saved
+    /// record follow the page, never comes for it.
+    private func recordStoppedVisit(in w: WKWebView) {
+        guard let url = w.url else { return }
+        navigationState.lastHistoryURL = displayingNavigationError ? nil : url
+        if !displayingNavigationError, !isPrivate { history.recordNavigation(url, title: w.title ?? "") }
+        if stays { TabStore.savePins(owning: self) }
     }
 
     package func webView(_ w: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -3510,6 +3521,8 @@ package struct TitleReveal: Equatable, Sendable {
         else if easelSession == nil, vanePage == nil { expectNavigation(existingWeb?.reloadFromOrigin()) }
     }
     func stop() {
+        // Loading but no longer provisional: the page committed and is on screen.
+        let committedUnfinished = loading && !provisional
         if !navigationState.finished { stoppedLoad = navigationState.active }
         navigationState.invalidate(preservingDocument: true)
         readingDocumentGeneration = UUID()
@@ -3521,7 +3534,10 @@ package struct TitleReveal: Equatable, Sendable {
         loading = false
         httpsUpgraded = []
         continuedWithoutWorker = false
-        if let w = existingWeb { reconcileIdleDocument(in: w) }
+        if let w = existingWeb {
+            if committedUnfinished { recordStoppedVisit(in: w) }
+            reconcileIdleDocument(in: w)
+        }
     }
 
     /// ⌥⌘U. The work is VaneTools' (`ToolsHooks.viewSource`): a menu action, never per frame.
