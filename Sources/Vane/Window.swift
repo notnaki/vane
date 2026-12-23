@@ -1338,6 +1338,7 @@ final class TrafficLightRest: NSView {
         // A Space deleted while this store was parked leaves it pointing at one that is not
         // on disk, and an ordinary window always shows a real Space.
         arriving.resolveStaleSpace()
+        let parkedOn = arriving.current
         arriving.switchTo(space: space)         // a no-op for a store built into it just now
         if arriving.spaceArrival == nil { Habits.switched(arriving, to: arriving.currentSpaceID) }
         if arriving.tabArrival == nil { Habits.selected(arriving, tab: arriving.current) }
@@ -1355,6 +1356,12 @@ final class TrafficLightRest: NSView {
         // The parked profile is intentionally absent from SharedTabs' visible-window
         // election. Its outgoing panes still need their call departure considered.
         store.onScreenTabs.forEach(CallPopout.presentationChanged)
+        // A playing video pops out as it does on any other way out of a tab, and comes home to
+        // the page this window is back on. A page arrived at by selection has been told already.
+        for tab in store.onScreenTabs where tab.existingWeb != nil { PictureInPicture.enterIfPlaying(tab) }
+        if arriving.current == parkedOn {
+            for tab in arriving.onScreenTabs where tab.existingWeb != nil { PictureInPicture.exitIfAuto(tab) }
+        }
         // Also set synchronously: a cached host may already have observed this title while
         // its profile was parked and had no window to update.
         window.title = WindowTitle.current(in: arriving)

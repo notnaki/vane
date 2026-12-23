@@ -79,6 +79,20 @@ import XCTest
         XCTAssertEqual(names(), ["read"])
     }
 
+    /// The video being watched is asked to pop out, as it is when only the tab changes: every
+    /// pane of a split, and nothing that was not on screen.
+    func testLeavingASpaceAsksTheVideoOnScreenToPopOut() {
+        let store = store()
+        let other = ProfileManager.shared.createSpace(name: "Other", in: store.profileID)
+        let tabs = (0..<3).map { _ in store.newBlankTab(focus: false) }
+        tabs.forEach { _ = $0.web }
+        store.splits = [Split(tabs: [tabs[0].id, tabs[1].id])]
+        store.current = tabs[0].id
+        MediaState.shared.asking = []
+        store.switchTo(space: other)
+        XCTAssertEqual(MediaState.shared.asking, PictureInPicture.autoEnabled ? [tabs[0].id, tabs[1].id] : [])
+    }
+
     func testMovingTabsIntoAndOutOfColdTemplateSpaceKeepsDetailedLayout() throws {
         let source = store(), copy = try coldCopy(in: source)
         let incoming = source.newBlankTab(focus: false)

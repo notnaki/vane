@@ -242,9 +242,10 @@ has play/pause, 15-second skips, a seek bar, and **Back to Tab**. Drag the seek 
 upward for finer scrubbing. Minimise it to keep listening from a small player in the
 sidebar.
 
-Leaving a tab with a playing video pops it out automatically. Muted videos, such as
-decorative background loops, are skipped. Turn this off in **Settings → General → Media
-and Notifications → Automatically enter Picture in Picture**.
+Leaving a tab with a playing video pops it out automatically, also when you leave it by
+switching Space or profile. Muted videos, such as decorative background loops, are
+skipped. Turn this off in **Settings → General → Media and Notifications → Automatically
+enter Picture in Picture**.
 
 **Pause All Media** (**View** menu or command bar) pauses everything playing in every
 window, Space, and profile, without switching tabs or waking sleeping ones. It never

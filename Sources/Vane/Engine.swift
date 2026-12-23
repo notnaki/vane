@@ -4002,8 +4002,12 @@ package struct Stash {
                 for old in leftPanes where old.existingWeb != nil && !isTabLocked(old.id) {
                     PictureInPicture.enterIfPlaying(old)
                 }
-                if let selectedTab, selectedTab.existingWeb != nil {
-                    PictureInPicture.exitIfAuto(selectedTab)
+                // Every pane arrived at, as every pane left was asked.
+                let arrived = splits.first { split in
+                    current.map(split.contains) == true && oldValue.map(split.contains) != true
+                }.map { split in tabs.filter { split.contains($0.id) } } ?? [selectedTab].compactMap { $0 }
+                for tab in arrived where tab.existingWeb != nil && !isTabLocked(tab.id) {
+                    PictureInPicture.exitIfAuto(tab)
                 }
             }
             extensions.sync()
@@ -6098,6 +6102,7 @@ package struct Stash {
         // their rendering bridge only after the destination's entire outline and
         // selection are assigned; snapshot/protection revocation stays immediate.
         let leaving = currentSpaceID
+        let watched = onScreenTabs
         rebuiltSpace = false
         PerformanceLog.measure(.spaceSwitch, if: { currentSpaceID != leaving }) {
             sidebarObservation.withCompletedChanges {
@@ -6105,6 +6110,13 @@ package struct Stash {
             }
         }
         if currentSpaceID != leaving { Habits.switched(self, to: currentSpaceID) }
+        // A video being watched pops out here too. `current`'s didSet looks for the tab it is
+        // leaving in the strip, and a Space's tabs are out of it before the selection moves.
+        if currentSpaceID != leaving {
+            for tab in watched where tab.existingWeb != nil && !tabs.contains(where: { $0 === tab }) {
+                PictureInPicture.enterIfPlaying(tab)
+            }
+        }
         // Its Today tabs had no `Tab` for the sweep to find until now. Due ones go before the
         // Space is drawn, not up to a minute into using it.
         if rebuiltSpace { Archive.sweep([self]) }
