@@ -331,6 +331,10 @@ import VaneCore
         let key = canonical(host)
         let recent = (commits[profileID]?[key] ?? []).filter { $0 <= now && now.timeIntervalSince($0) < loopWindow } + [now]
         commits[profileID, default: [:]][key] = recent
+        // Every https host ever committed would otherwise stay here for the whole session.
+        if commits[profileID]?.count ?? 0 > 256 {
+            commits[profileID] = commits[profileID]?.filter { now.timeIntervalSince($0.value.last ?? .distantPast) < loopWindow }
+        }
         if recent.count < 3 { attempts[profileID]?[key] = nil }
     }
     package static var commits: [UUID: [String: [Date]]] = [:]
