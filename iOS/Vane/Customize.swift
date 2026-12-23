@@ -6,6 +6,8 @@ struct ThemeEditor: View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var draft: SpaceRow
+    /// The Space as the editor opened it, so Done writes only what was changed here.
+    private let original: SpaceRow
     @State private var slot = 0
     @State private var emoji = ""
 
@@ -14,6 +16,7 @@ struct ThemeEditor: View {
         // The colour the Space already shows: Vane's own when it has none.
         if space.palette.isEmpty { space.colors = [SpaceRow.plainHex] }
         _draft = State(initialValue: space)
+        original = space
     }
 
     var body: some View {
@@ -33,7 +36,7 @@ struct ThemeEditor: View {
             .navigationTitle("Theme").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { library.setTheme(draft); library.themeDraft = nil; dismiss() }.fontWeight(.semibold) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { library.setTheme(edited); library.themeDraft = nil; dismiss() }.fontWeight(.semibold) }
             }
         }
         .tint(.primary)
@@ -46,6 +49,21 @@ struct ThemeEditor: View {
             library.themeDraft = live
         }
         .onDisappear { library.themeDraft = nil }
+    }
+
+    /// What was changed here, over the Space as it is now: a rename or new icon synced from
+    /// the Mac while the editor was open is kept, not put back.
+    private var edited: SpaceRow {
+        // Not `library.space`, which answers with the draft itself while editing.
+        guard var space = library.spaces.first(where: { $0.id == draft.id }) else { return draft }
+        // One without colours keeps the editor's stand-in, which `setTheme` knows isn't a choice.
+        if draft.palette != original.palette || space.palette.isEmpty { space.colors = draft.colors; space.colorHex = draft.colorHex }
+        if draft.tint != original.tint { space.tint = draft.tint }
+        if draft.grain != original.grain { space.grain = draft.grain }
+        if draft.appearance != original.appearance { space.appearance = draft.appearance }
+        if draft.icon != original.icon { space.icon = draft.icon }
+        if draft.name != original.name { space.name = draft.name }
+        return space
     }
 
     /// The device's own appearance (the scene's, under the window's Space override), for Automatic.
