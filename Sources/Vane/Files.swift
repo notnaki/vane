@@ -60,11 +60,15 @@ import WebKit
     /// ponytail: one provider at a time rather than a barrier over the batch — each file is
     /// its own tab, so the only thing a barrier would buy is the order of a multi-file drop.
     static func openDropped(_ providers: [NSItemProvider], in store: TabStore) {
-        for provider in providers {
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                guard let url else { return }
-                Task { @MainActor in Files.open([url], in: store) }
+        // All of them, in the order they were dragged, handed to `open` at once: one call per
+        // file let a Little Vane load each over the last, and the tabs came in whichever order
+        // the loads finished.
+        Task { @MainActor in
+            var urls: [URL] = []
+            for provider in providers {
+                if let url = await TabActions.url(from: provider) { urls.append(url) }
             }
+            Files.open(urls, in: store)
         }
     }
 
