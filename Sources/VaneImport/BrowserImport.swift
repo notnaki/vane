@@ -907,11 +907,17 @@ extension BrowserImport {
     /// Safari stores a title on each visit, so retain each visit and its own title.
     private static func safariHistory(_ file: URL) throws -> [(url: String, title: String, at: Date)] {
         var out: [(url: String, title: String, at: Date)] = []
-        try query(file, """
-            SELECT i.url, v.title, v.visit_time FROM history_items i
-            JOIN history_visits v ON v.history_item = i.id
-            ORDER BY v.visit_time DESC
-            """) { out.append((text($0, 0), text($0, 1), safariTime(sqlite3_column_double($0, 2)))) }
+        try snapshot(file, copying: true) { db in
+            // A visit that redirected on (t.co, tracking hops) names its destination; Safari's
+            // History leaves it out, as Chrome and Firefox do with their `hidden` rows above.
+            let shown = try hasColumn("redirect_destination", of: "history_visits", in: db, file: file)
+                ? "v.redirect_destination IS NULL" : "1"
+            try query(db: db, file: file, sql: """
+                SELECT i.url, v.title, v.visit_time FROM history_items i
+                JOIN history_visits v ON v.history_item = i.id WHERE \(shown)
+                ORDER BY v.visit_time DESC
+                """) { out.append((text($0, 0), text($0, 1), safariTime(sqlite3_column_double($0, 2)))) }
+        }
         return out
     }
 
