@@ -1379,6 +1379,10 @@ struct PrivacyPane: View {
         .onAppear { reload() }
         .onChange(of: profile.id) { reload() }
         .onReceive(SiteChanges.shared.$revision) { _ in reload() }
+        // Site ▸ Block Ads in the menu bar flips the same per-profile switch behind this pane.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if SettingsWindow.holds(note.object as? NSWindow) { reload() }
+        }
         // vane://settings/clearBrowserData and …/siteData arrive with their dialog asked for.
         .onReceive(selection.$privacyRequest) { request in
             guard let request else { return }
