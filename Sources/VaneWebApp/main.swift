@@ -209,6 +209,18 @@ import WebKit
         if w === web, let title = w.title, !title.isEmpty { window.subtitle = title }
     }
 
+    /// When the page last crashed and was reloaded.
+    var lastCrashReload: Date?
+
+    /// The page's process died (a crash, or macOS reclaiming memory): WebKit leaves a blank
+    /// window. Reload it as Safari does, but not a page that crashes again straight away.
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
+        guard w === web else { return }
+        if let last = lastCrashReload, Date().timeIntervalSince(last) < 10 { return }
+        lastCrashReload = Date()
+        w.reload()
+    }
+
     /// The app's own page could not load (offline, say). Shown at the address that failed, so
     /// Reload tries it again.
     func webView(_ w: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
