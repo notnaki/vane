@@ -11,8 +11,9 @@ enum Extras {
     // MARK: Events
 
     /// Long-polls `events.wait` and hands `each` every event, for ever. Vane quitting is
-    /// waited out (the numbering starts again with it); only the first connection must work.
-    static func stream(_ names: [String], directories: [String], each: ([String: Any]) throws -> Void) throws -> Never {
+    /// waited out (the numbering starts again with it); only the first connection must work,
+    /// unless `waits`: a LaunchAgent starts before anyone has opened Vane.
+    static func stream(_ names: [String], directories: [String], waits: Bool = false, each: ([String: Any]) throws -> Void) throws -> Never {
         if let unknown = names.first(where: { !events.contains($0) }) {
             throw CLI.Failure.refused("no event \(unknown); events: \(events.joined(separator: ", "))")
         }
@@ -22,8 +23,8 @@ enum Extras {
             if let after, let launch { params["after"] = after; params["launch"] = launch; params["run"] = run ?? 0 }
             let reply: [String: Any]
             do { reply = try CLI.send(CLI.Call(method: "events.wait", params: params), directories: directories) } catch CLI.Failure.unreachable(let m) {
-                guard connected else { throw CLI.Failure.unreachable(m) }
-                if !away { FileHandle.standardError.write(Data("vane: Vane went away; waiting for it\n".utf8)) }
+                guard connected || waits else { throw CLI.Failure.unreachable(m) }
+                if !away { FileHandle.standardError.write(Data("vane: \(connected ? "Vane went away" : m); waiting for it\n".utf8)) }
                 away = true
                 // `after`, `launch` and `run` are kept: Vane says what was missed when it answers again.
                 Thread.sleep(forTimeInterval: 2)

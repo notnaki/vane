@@ -264,9 +264,9 @@ you're offline, reconnect and choose **Try Again**.
 
 ## Updates
 
-Choose **Vane → Check for Updates…**. If a check or download fails, choose **Retry**. A
-downloaded update installs when you choose **Restart** in the update pill, which appears in
-every Space.
+Choose **Vane → Check for Updates…**. If a check or download fails, choose **Retry**. Once an
+update is in place, choose **Restart and Update** in the update pill, which appears in every
+Space, or just quit Vane: the new version opens next time.
 
 ## Shortcuts and keyboard navigation
 

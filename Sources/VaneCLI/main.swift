@@ -123,7 +123,7 @@ do {
             try Extras.save(hooks, home: home)
         case "run":
             guard !hooks.isEmpty else { throw CLI.Failure.refused("no hooks; `vane hooks install NAME EVENT -- PROGRAM` adds one") }
-            try Extras.stream(Array(Set(hooks.values.flatMap(\.events))), directories: directories) { event in
+            try Extras.stream(Array(Set(hooks.values.flatMap(\.events))), directories: directories, waits: true) { event in
                 for hook in hooks.values where hook.events.contains(event["event"] as? String ?? "") { Extras.run(hook.command, for: event) }
             }
         default: throw CLI.Failure.refused("usage: vane hooks list | install NAME EVENT[,EVENT…] -- PROGRAM [ARG…] | uninstall NAME | run")

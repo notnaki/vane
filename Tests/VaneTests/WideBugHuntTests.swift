@@ -4,6 +4,7 @@ import XCTest
 @testable import vane
 @testable import VaneSync
 @testable import VaneControl
+@testable import VaneExtensions
 import VaneCore
 
 /// Regression checks for the December 2026 bug hunt. Windowless.
@@ -418,5 +419,12 @@ import VaneCore
             change()
             XCTAssertGreaterThan(SiteChanges.shared.revision, before)
         }
+    }
+
+    func testAStoreCheckWithoutANetworkIsNotAnExtensionProblem() {
+        XCTAssertTrue(ExtensionHost.isConnectionLoss(URLError(.notConnectedToInternet)))
+        XCTAssertTrue(ExtensionHost.isConnectionLoss(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)))
+        XCTAssertFalse(ExtensionHost.isConnectionLoss(URLError(.serverCertificateUntrusted)))
+        XCTAssertFalse(ExtensionHost.isConnectionLoss(CancellationError()))
     }
 }

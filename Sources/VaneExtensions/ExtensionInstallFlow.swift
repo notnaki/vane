@@ -183,6 +183,12 @@ extension ExtensionHost {
         }
     }
 
+    nonisolated static func isConnectionLoss(_ error: Error) -> Bool {
+        let codes: [URLError.Code] = [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost,
+                                      .dnsLookupFailed, .cannotConnectToHost, .timedOut]
+        return (error as? URLError).map { codes.contains($0.code) } ?? false
+    }
+
     func checkStoreUpdates() {
         guard !invalidated else { return }
         let now = Date()
@@ -194,6 +200,9 @@ extension ExtensionHost {
                 guard let self, !invalidated else { return }
                 do { _ = try await installStore(source, automatic: true, review: { _ in false }) }
                 catch is CancellationError { }
+                // The Mac woke before its network did: nothing is wrong with the extension,
+                // and the next hourly tick asks again.
+                catch where Self.isConnectionLoss(error) { storeCheckDates[path] = nil }
                 catch {
                     if !invalidated, records[path]?.identity == record.identity {
                         failures[path] = "The store update could not be checked. The accepted version is retained. " + error.localizedDescription

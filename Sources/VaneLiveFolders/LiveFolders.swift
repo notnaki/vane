@@ -604,6 +604,8 @@ package enum GitHubOAuth {
     var failing: Set<UUID> { state.failing }
 
     private var last: [UUID: Date] = [:]
+    /// Folders whose newest automatic refresh reached nothing. See `retriesQuietly`.
+    private var missed: Set<UUID> = []
     private var busy: Set<UUID> = []
     /// Whether the profile has already been told the token is missing. One toast, not one
     /// every five minutes.
@@ -1031,6 +1033,7 @@ package enum GitHubOAuth {
         state.rows[folder] = nil
         departures[folder] = nil
         state.failing.remove(folder)
+        missed.remove(folder)
         last[folder] = nil
     }
 
@@ -1145,7 +1148,7 @@ package enum GitHubOAuth {
                 guard live()[folder] == query else { return }
             }
             guard credentialVersion == version, !signingOut else { return }
-            receive(answer, for: folder, token: requestedToken, details: details)
+            receive(answer, for: folder, token: requestedToken, details: details, automatic: !force)
         }
     }
 
@@ -1165,16 +1168,27 @@ package enum GitHubOAuth {
         Task {
             let answer = await Feeds.fetch(url)
             finished(folder, asked: .feed(feed))
-            receive(answer, for: folder, feed: feed)
+            receive(answer, for: folder, feed: feed, automatic: !force)
         }
     }
 
+    /// The first refresh in a row that reaches nothing says nothing and is asked again at the
+    /// next tick: a Mac waking up refreshes before its Wi-Fi is back. The second one says so.
+    private func retriesQuietly(_ trouble: GitHub.Trouble, _ folder: UUID, automatic: Bool) -> Bool {
+        guard automatic, trouble == .offline, !failing.contains(folder), missed.insert(folder).inserted
+        else { return false }
+        last[folder] = nil
+        return true
+    }
+
     /// `receive`, for a feed: the same hold while the folder is mid fold/unfold, no token.
-    func receive(_ answer: Result<Feeds.Parsed, GitHub.Trouble>, for folder: UUID, feed: FeedSource) {
+    func receive(_ answer: Result<Feeds.Parsed, GitHub.Trouble>, for folder: UUID, feed: FeedSource,
+                 automatic: Bool = false) {
         // Edited or deleted while the reply was in the air: it answers a question nobody asks now.
         guard live()[folder] == .feed(feed) else { return }
         switch answer {
         case .failure(let trouble):
+            if retriesQuietly(trouble, folder, automatic: automatic) { return }
             if state.failing.insert(folder).inserted { say(trouble.feedSays) }
         case .success(let parsed):
             let wait = (stores().map(\.folderDisclosureSettles).max() ?? 0) - ProcessInfo.processInfo.systemUptime
@@ -1190,6 +1204,7 @@ package enum GitHubOAuth {
                 return
             }
             held[folder] = nil
+            missed.remove(folder)
             state.failing.remove(folder)
             let entries = Feeds.newest(parsed).map {
                 GitHub.PR(url: $0.url, title: $0.title, draft: false, repo: "", number: 0,
@@ -1240,13 +1255,14 @@ package enum GitHubOAuth {
     /// Apply a refresh response without treating it as permission to erase credentials.
     /// Keep retrying on the ordinary clock; a later success can recover a transient refusal.
     func receive(_ answer: Result<[GitHub.PR], GitHub.Trouble>, for folder: UUID, token: String,
-                 details: [String: GitHub.Row] = [:]) {
+                 details: [String: GitHub.Row] = [:], automatic: Bool = false) {
         // A sign-in may have completed after the request (or its retry) started. Neither
         // an old failure nor an old account's successful result belongs to that sign-in.
         guard let current = signIn else { state.failing.insert(folder); return }
         guard current.token == token else { return }
         switch answer {
         case .failure(let trouble):
+            if retriesQuietly(trouble, folder, automatic: automatic) { return }
             credential.record(trouble: trouble, token: token)
             needsReconnect = credential.needsReconnect
             if state.failing.insert(folder).inserted { say(trouble.says) }
@@ -1272,6 +1288,7 @@ package enum GitHubOAuth {
             held[folder] = nil
             credential.record(trouble: nil, token: token)
             needsReconnect = credential.needsReconnect
+            missed.remove(folder)
             state.failing.remove(folder)
             apply(prs, to: folder, details: details)
         }

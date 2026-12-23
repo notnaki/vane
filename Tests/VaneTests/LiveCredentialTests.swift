@@ -79,6 +79,23 @@ import XCTest
         }
     }
 
+    func testTheFirstAutomaticMissStaysQuietAndTheSecondSaysSo() {
+        TestEnvironment.prepare()
+        let live = CredentialFixture().instance()
+        let folder = UUID(), token = "nonsecret-fixture"
+        live.receive(.failure(.offline), for: folder, token: token, automatic: true)
+        XCTAssertFalse(live.failing.contains(folder), "a Mac waking up has no Wi-Fi yet")
+        live.receive(.failure(.offline), for: folder, token: token, automatic: true)
+        XCTAssertTrue(live.failing.contains(folder))
+        live.receive(.success([]), for: folder, token: token, automatic: true)
+        XCTAssertFalse(live.failing.contains(folder))
+        live.receive(.failure(.refused(500)), for: folder, token: token, automatic: true)
+        XCTAssertTrue(live.failing.contains(folder), "an answer is not a lost connection")
+        live.receive(.success([]), for: folder, token: token)
+        live.receive(.failure(.offline), for: folder, token: token)
+        XCTAssertTrue(live.failing.contains(folder), "Refresh Now always says")
+    }
+
     func testLateOldResponseCannotChangeReplacementConnection() {
         TestEnvironment.prepare()
         let fixture = CredentialFixture()

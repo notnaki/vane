@@ -39,7 +39,7 @@ a matching team. Unsigned, modified or mismatched packages are refused.
 - **Site Controls** shows every installed extension as a tile. Turned-off ones are dimmed;
   click one to turn it on.
 - On the Extensions page, search and filter by **All**, **Enabled**, **Disabled** or
-  **Needs Attention**. Select one for its details, **Open Options…**, keyboard commands
+  **Needs Attention**. Select one for its details, **Extension options**, keyboard commands
   and compatibility notes.
 - **Disable** stops it and survives restart. **Remove…** deletes Vane's copy, its
   approval and its stored data; your original folder stays. Reinstalling starts fresh.
@@ -308,8 +308,8 @@ requests, since they have no team ID, so try them in a build signed with your te
 With Settings → Advanced → Developer → **Allow agents to control Vane** on, agents running
 as you can drive Vane from a terminal with `Vane.app/Contents/Helpers/vane`: open tabs,
 read pages, click, type and take screenshots. A pill with **Stop** shows at the top of the page while an agent
-uses a page or a tab. It can't quit Vane, delete data, install extensions or change privacy
-and security settings, but its `eval` command can read anything a page can, passwords typed into it
+uses a page or a tab. It can't quit Vane, delete data (except the cookies and storage of the site
+a tab is on), install extensions or change privacy and security settings, but its `eval` command can read anything a page can, passwords typed into it
 included, which is why the switch is off by default. See [the `vane` CLI](CLI.md).
 
 ## Live Folders

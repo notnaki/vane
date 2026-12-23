@@ -90,7 +90,7 @@ Site Controls. Click a highlighted element or drag a rectangle; <kbd>Return</kbd
 the visible page and <kbd>Esc</kbd> cancels. Choose **Full Page** (or **File → Capture
 Full Page**) to include everything below the fold.
 
-The menu beside the capture offers **Copy**, **Save PNG…**, **Share…**, **Edit…**,
+The menu beside the capture offers **Copy**, **Save…**, **Share…**, **Edit…**,
 **Retake**, **Save to Library**, and sending to a new or existing Easel. **Edit** adds
 crop, pen, arrows, rectangles, and text. Saved captures appear in **Library → Media**. No
 screen-recording permission is needed.

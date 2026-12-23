@@ -17,7 +17,7 @@ A profile keeps its own Spaces, history, bookmarks, passwords, cookies and websi
 storage, and extensions. Favourites are shared within a profile.
 
 - **Create, rename or delete:** **Settings → Profiles**. Use **+** to add, the pencil to
-  rename, **Manage Profile and Spaces** for its Spaces, and **−** to delete.
+  rename, **Manage Spaces…** for its Spaces, and **−** to delete.
 - **Switch:** **Spaces → Profiles**, or pick one of the profile's Spaces.
 
 Deleting a profile removes its history, bookmarks, passwords, cookies, archived tabs and
@@ -325,7 +325,7 @@ covers only the certificate you accepted.
 - Website Data can't show per-site disk usage; WebKit doesn't report it.
 - Clearing site data while the site is open can be undone by the page writing it back.
 - Cookie import reads Chromium cookie schemas 23 and 24 with macOS `v10` encryption;
-  other formats, and Firefox and Safari cookies, are reported as unsupported.
+  other formats, and Safari cookies, are reported as unsupported.
 - Bookmark imports flatten nested folders into one `Parent / Child` folder and skip empty
   folders. History CSV and JSON are export-only.
 - iCloud sync between two Macs hasn't been verified; see

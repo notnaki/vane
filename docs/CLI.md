@@ -121,7 +121,7 @@ vane events page.load --json           # one JSON object per line
 vane on tab.opened,page.load -- ./notify.sh   # runs once per event, the event's JSON on stdin
 vane hooks install log tab.navigated -- tee -a ~/vane.log
 vane hooks list | uninstall NAME
-vane hooks run                         # runs every installed hook while Vane is open
+vane hooks run                         # runs every installed hook, waiting while Vane isn't open
 ```
 
 Events: `tab.opened`, `tab.closed`, `tab.navigated`, `tab.activated`, `space.changed`,
@@ -131,7 +131,7 @@ Events: `tab.opened`, `tab.closed`, `tab.navigated`, `tab.activated`, `space.cha
 vouch for what happened meanwhile they say `some events were missed` on stderr. A program runs
 with `VANE_EVENT` set, one event at a time. Vane's sandbox can't start your programs, so hooks
 live in `~/.config/vane/hooks.json` and the client runs them: start `vane hooks run` yourself,
-or from a LaunchAgent. Vane notices changes by comparing its tabs 4 times a second while
+or from a LaunchAgent (it waits for Vane to open). Vane notices changes by comparing its tabs 4 times a second while
 someone listens, so a page that loads in under 250 ms shows `tab.navigated` without
 `page.load`.
 

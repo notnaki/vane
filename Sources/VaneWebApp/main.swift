@@ -99,7 +99,10 @@ import WebKit
                 let json = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
                 let cookies = WebAppRules.decodeCookies(json)
                 if !launched { launchCookies += cookies }
-                else { Task { await importCookies(cookies); web.load(URLRequest(url: start)) } }
+                else {
+                    window.makeKeyAndOrderFront(nil)
+                    Task { await importCookies(cookies); web.load(URLRequest(url: start)) }
+                }
             } else if WebAppRules.inScope(url, scope: scope) {
                 if !launched { launchURL = url }
                 else { web.load(URLRequest(url: url)); window.makeKeyAndOrderFront(nil) }
@@ -117,6 +120,20 @@ import WebKit
 
     func windowDidBecomeKey(_ note: Notification) {
         if note.object as? NSWindow === window { closed = false }
+    }
+
+    /// A file cut short by quitting looks like a whole one, so ask, and leave none behind.
+    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard !downloads.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Quit and stop downloading?"
+        alert.informativeText = "Files that haven’t finished downloading are deleted."
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        // Only what is still running now: the question may have been up for a while.
+        for file in downloads.values { try? FileManager.default.removeItem(at: file) }
+        return .terminateNow
     }
 
     // MARK: Navigation
@@ -164,7 +181,7 @@ import WebKit
         let name = FileName.safe((suggestedFilename as NSString).lastPathComponent)
         let (stem, ext) = FileName.parts(name.isEmpty ? "download" : name)
         var target = folder.appendingPathComponent(stem + ext), n = 2
-        while FileManager.default.fileExists(atPath: target.path) {
+        while FileManager.default.fileExists(atPath: target.path) || downloads.values.contains(target) {
             target = folder.appendingPathComponent("\(stem) \(n)\(ext)"); n += 1
         }
         downloads[ObjectIdentifier(download)] = target
@@ -179,6 +196,8 @@ import WebKit
 
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
         let file = downloads.removeValue(forKey: ObjectIdentifier(download))
+        // WebKit writes under the real name, and nothing here can resume it.
+        if let file { try? FileManager.default.removeItem(at: file) }
         guard (error as NSError).code != NSURLErrorCancelled else { return }
         let alert = NSAlert()
         alert.messageText = "Couldn’t download \(file.map { "“\($0.lastPathComponent)”" } ?? "the file")"
@@ -209,6 +228,50 @@ import WebKit
             </head><body><p>\(escape(url.host ?? "This page")) couldn’t be opened.</p><p>\(escape(e.localizedDescription))</p>
             <p><a href="\(escape(url.absoluteString))" onclick="location.reload(); return false">Try Again</a></p></body></html>
             """)
+    }
+
+    // MARK: The browser's own sign-in
+
+    /// Sites whose sign-in was cancelled, until a page starts loading again.
+    var signInRefused: Set<String> = []
+
+    func webView(_ w: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { signInRefused = [] }
+
+    /// HTTP Basic, Digest and NTLM (a router, an intranet page): WebKit turns these down
+    /// unless its delegate asks. Only the page's own site may ask, not something in it.
+    func webView(_ w: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let space = challenge.protectionSpace
+        guard !space.isProxy(), [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest,
+                                 NSURLAuthenticationMethodNTLM].contains(space.authenticationMethod)
+        else { return (.performDefaultHandling, nil) }
+        let site = "\(space.protocol ?? "")://\(space.host):\(space.port)"
+        // Going on without a login shows the site's own refusal, as in Vane.
+        guard let page = w.url, let origin = URL(string: site), WebAppRules.inScope(page, scope: origin),
+              !signInRefused.contains(site), let window = w.window, window.isVisible
+        else { return (.useCredential, nil) }
+        let alert = NSAlert()
+        alert.messageText = "“\(space.host)” requires a username and password"
+        alert.informativeText = [challenge.previousFailureCount > 0 ? "The last attempt was rejected." : nil,
+                                 space.protocol == "http" ? "This connection is not encrypted, so the password is sent in the clear." : nil]
+            .compactMap { $0 }.joined(separator: "\n")
+        let user = NSTextField(frame: NSRect(x: 0, y: 32, width: 260, height: 24))
+        user.placeholderString = "Username"
+        let password = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        password.placeholderString = "Password"
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 56))
+        box.addSubview(user)
+        box.addSubview(password)
+        user.nextKeyView = password
+        alert.accessoryView = box
+        alert.addButton(withTitle: "Sign In")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = user
+        guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn, !user.stringValue.isEmpty else {
+            signInRefused.insert(site)
+            return (.useCredential, nil)
+        }
+        return (.useCredential, URLCredential(user: user.stringValue, password: password.stringValue, persistence: .forSession))
     }
 
     // MARK: Pages the site opens
