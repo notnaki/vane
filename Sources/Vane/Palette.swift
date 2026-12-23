@@ -190,7 +190,8 @@ package enum Palette {
             guard let parts = URLComponents(string: url), let scheme = parts.scheme,
                   ["http", "https"].contains(scheme.lowercased()),
                   let rawHost = parts.host?.lowercased(), !rawHost.isEmpty else { continue }
-            let host = rawHost.hasPrefix("www.") ? String(rawHost.dropFirst(4)) : rawHost
+            // Someone who types the `www.` themselves completes to it, as in Chrome.
+            let host = rawHost.hasPrefix("www.") && !typed.hasPrefix("www.") ? String(rawHost.dropFirst(4)) : rawHost
             let text = host + (parts.port.map { ":\($0)" } ?? "")
             guard text.count > typed.count, text.hasPrefix(typed) else { continue }
             var origin = URLComponents()
