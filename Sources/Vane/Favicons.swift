@@ -615,6 +615,8 @@ import VaneCore
         guard url.scheme?.hasPrefix("http") == true,
               let host = url.host?.lowercased(), !host.isEmpty else { return nil }
         let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        // Every favicon arrival runs this for every open tab; most hosts need no mapping.
+        if bare.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 46 || $0 == 45 }) { return bare }
         return String(bare.map { c in
             (c.isASCII && (c.isLetter || c.isNumber)) || c == "." || c == "-" ? c : "_"
         })
