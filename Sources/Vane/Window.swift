@@ -1272,6 +1272,9 @@ final class TrafficLightRest: NSView {
         // menu's direct call above. Otherwise its tabs exist only in the parked store until
         // the next session save and a crash before then loses them.
         store.saveCurrentSpace()
+        // A Peek over this window shows the departing profile's page: ⌘O or a ⌘-click in it
+        // would hand that page to the store being parked, out of sight. It goes with it.
+        if Peek.live?.parent === store { Peek.close(animated: false) }
         // A keyboard or menu switch can leave from under the Library. Its visit ends here,
         // or the parked profile would come back with the panel up, or with an opening swipe
         // still to land.
