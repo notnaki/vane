@@ -1,5 +1,4 @@
 import SwiftUI
-import CryptoKit
 
 struct PasswordGeneration: Equatable {
     let origin: PasswordOrigin
@@ -9,50 +8,42 @@ struct PasswordGeneration: Equatable {
     var maxLength: Int? = nil
 }
 
-/// The password a tab last generated and filled, kept only as a digest with the site it was
-/// for, so a submission of exactly that password can be told apart from a typed one.
-package struct GeneratedPasswordMemory {
-    let origin: PasswordOrigin
-    private let digest: Data
-    let expires: Date
-    package init(origin: PasswordOrigin, password: String, now: Date = .now) {
-        self.origin = origin
-        digest = Data(SHA256.hash(data: Data(password.utf8)))
-        expires = now.addingTimeInterval(15 * 60)
-    }
-    package func matches(origin: PasswordOrigin, password: String, now: Date = .now) -> Bool {
-        origin == self.origin && now < expires && Data(SHA256.hash(data: Data(password.utf8))) == digest
-    }
-}
-
-/// A submission of a password the tab generated, while the main-frame navigation it started
-/// runs. A signup often ends in a redirect to another origin (accounts → app). An ordinary
-/// save offer ends at the first cross-origin load; this one follows its own navigation to the
-/// page it lands on, because losing it loses the only copy of the password. Only a navigation
-/// the page starts can be its own: a load Vane starts (address bar, reload, history) ends the
-/// following before it begins (`Tab.prepareNavigation`). Any other navigation ends it too, and
-/// the ordinary rules apply again.
-package struct GeneratedSubmission {
+/// A submitted password, while the main-frame navigations it set off run. A sign-in often ends
+/// at another origin (login → app): by a redirect, by the page's own script, or through a page
+/// whose form sends itself on (SAML). A save offer otherwise ends at the first load from another
+/// origin; this one follows to wherever the sign-in lands. Only a navigation the page starts can
+/// be its own: a load Vane starts (address bar, reload, history) ends the following before it
+/// begins (`Tab.prepareNavigation`). Any other navigation ends it too, and the ordinary rules
+/// apply again.
+package struct FollowedSubmission {
     /// `Tab.passwordSubmission`'s request, and the offer it became once the Keychain answered.
     let request: UUID
     var offer: UUID?
     private(set) var bound = false
     private weak var navigation: AnyObject?
+    /// When its last navigation committed. The page it landed on may move on by itself.
+    var landed: Date?
 
-    package init(request: UUID) { self.request = request }
+    package init(request: UUID, offer: UUID? = nil) { self.request = request; self.offer = offer }
 
-    /// A main-frame navigation the page started. The first after the submission is its own;
-    /// false for any other, which ends following.
+    /// A main-frame navigation the page started. The first after the submission is its own, and
+    /// so is one from the page it landed on (`mayBeOwn` ended the rest); false for any other,
+    /// which ends following.
     package mutating func started(_ navigation: AnyObject) -> Bool {
-        guard bound else { bound = true; self.navigation = navigation; return true }
-        return self.navigation === navigation
+        if bound, landed == nil { return self.navigation === navigation }
+        bound = true; landed = nil; self.navigation = navigation
+        return true
     }
     /// Whether `navigation` is the submission's own.
     package func owns(_ navigation: AnyObject?) -> Bool { bound && navigation != nil && self.navigation === navigation }
     /// A main-frame load is allowed while `active` runs. Before the submission's navigation
     /// starts (the form's own load) or while it runs (a redirect), the load may be its own:
-    /// `started` settles which, before anything commits.
-    package func mayBeOwn(active: AnyObject?, finished: Bool) -> Bool { !bound || (!finished && owns(active)) }
+    /// `started` settles which, before anything commits. After it landed, only what the page
+    /// does by itself, soon.
+    package func mayBeOwn(active: AnyObject?, finished: Bool, byUser: Bool, now: Date = .now) -> Bool {
+        if let landed { return !byUser && now.timeIntervalSince(landed) < 10 }
+        return !bound || (!finished && owns(active))
+    }
 }
 
 /// Appears only beside a focused new-password field. No secret is retained in the card.

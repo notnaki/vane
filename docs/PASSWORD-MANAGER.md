@@ -163,6 +163,10 @@ New accounts never silently replace existing accounts. Correcting a draft onto a
 account, or finding a changed Keychain revision, requires another explicit update review.
 Keychain errors retain the draft and offer recovery guidance. Unanswered offers expire
 after five minutes and disappear when navigating to another origin or releasing the page.
+An offer does follow the sign-in itself to another origin: through the submitted form's
+redirects, and through pages it lands on that send themselves on within ten seconds. It is
+always for the site the password was typed on, which the card names. When a sign-in pop-up
+closes itself, its offer moves to the page that opened it.
 Never suppresses future offers for the originating hostname in that profile. Reverse it
 with Allow saving under Never Saved in Settings → Passwords.
 

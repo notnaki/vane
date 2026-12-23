@@ -66,27 +66,31 @@ extension Passwords {
     }
 }
 
-extension GeneratedSubmission {
+extension FollowedSubmission {
     package static func check() -> [(String, Bool)] {
-        let site = PasswordOrigin(host: "accounts.example"), now = Date(timeIntervalSince1970: 1_000_000)
-        let memory = GeneratedPasswordMemory(origin: site, password: "Generated-1", now: now)
+        let now = Date(timeIntervalSince1970: 1_000_000)
         let form = NSObject(), other = NSObject()
-        var follow = GeneratedSubmission(request: UUID())
-        let before = follow.mayBeOwn(active: nil, finished: true)
+        var follow = FollowedSubmission(request: UUID())
+        let before = follow.mayBeOwn(active: nil, finished: true, byUser: true)
         let first = follow.started(form)
-        let redirect = follow.mayBeOwn(active: form, finished: false)
+        let redirect = follow.mayBeOwn(active: form, finished: false, byUser: true)
         var second = follow
         let another = second.started(other)
-        let afterwards = follow.mayBeOwn(active: form, finished: true)
+        let afterwards = follow.mayBeOwn(active: form, finished: true, byUser: false)
+        var landed = follow
+        landed.landed = now
+        func moves(byUser: Bool, after: TimeInterval) -> Bool {
+            landed.mayBeOwn(active: form, finished: true, byUser: byUser, now: now.addingTimeInterval(after))
+        }
+        var hop = landed
+        let hopped = hop.started(other) && hop.owns(other) && !hop.owns(form)
         return [
-            ("a submitted generated password is recognised", memory.matches(origin: site, password: "Generated-1", now: now)),
-            ("…not a typed one, another site's, or after it expires",
-             !memory.matches(origin: site, password: "typed", now: now)
-                && !memory.matches(origin: PasswordOrigin(host: "other.example"), password: "Generated-1", now: now)
-                && !memory.matches(origin: site, password: "Generated-1", now: now.addingTimeInterval(16 * 60))),
-            ("the first navigation after a generated submission is its own", before && first && follow.owns(form)),
+            ("the first navigation after a submission is its own", before && first && follow.owns(form)),
             ("its cross-origin redirect keeps the offer", redirect),
             ("any other navigation ends it", !another && !follow.owns(other) && !afterwards),
+            ("the page it lands on may send itself on", moves(byUser: false, after: 2) && hopped),
+            ("…not a link the user clicks there, nor much later",
+             !moves(byUser: true, after: 2) && !moves(byUser: false, after: 20)),
         ]
     }
 }

@@ -650,10 +650,8 @@ package struct TitleReveal: Equatable, Sendable {
     private var passwordSaveReadRequest = UUID()
     /// `origin` is the top-level page the submission was made on; a navigation away ends it.
     private var passwordSubmission: (request: UUID, origin: PasswordOrigin, expires: Date)?
-    /// The last password this tab generated and filled; a submission of it is followed across
-    /// its own navigation's redirects (`GeneratedSubmission`), not dropped at another origin.
-    private var generatedPassword: GeneratedPasswordMemory?
-    private var generatedSubmission: GeneratedSubmission?
+    /// It and its offer are followed to the page the sign-in lands on, not dropped at another origin.
+    private var followedSubmission: FollowedSubmission?
     /// A cross-origin frame that owns a login (a sign-in widget in an iframe), keyed by the
     /// isolated script's target for it. Its origin is WebKit's, from the frame's
     /// `WKFrameInfo`, and is the only origin its credentials are read, filled or saved for.
@@ -1409,8 +1407,8 @@ package struct TitleReveal: Equatable, Sendable {
 
     fileprivate func prepareNavigation(to url: URL?, reload: Bool = false) {
         // Vane started this load (address bar, reload, history, an extension), not the page:
-        // it is never a generated password submission's own navigation.
-        generatedSubmission = nil
+        // it is never a password submission's own navigation.
+        followedSubmission = nil
         guard !tornDown, !suspended, let url else { return }
         httpsOnlyContinuation = nil
         // Anything you load yourself ends the way to a Wi-Fi login page; the check's own load doesn't.
@@ -1626,7 +1624,7 @@ package struct TitleReveal: Equatable, Sendable {
         passwordReadTask?.cancel(); passwordSaveReadTask?.cancel()
         passwordReadRequest = UUID(); passwordSaveReadRequest = UUID()
         passwordSubmission = nil
-        generatedSubmission = nil; generatedPassword = nil
+        followedSubmission = nil
         forgetPasswordFrames()
         viewSourceTask?.cancel(); viewSourceRequest = UUID()
         readingDocumentGeneration = UUID()
@@ -2313,7 +2311,6 @@ package struct TitleReveal: Equatable, Sendable {
                   self.readingDocumentGeneration == document,
                   self.secureOrigin == generation.origin, self.passwordGeneration == generation else { return }
             if case .success(let value) = result, value as? Bool == true {
-                self.generatedPassword = GeneratedPasswordMemory(origin: generation.origin, password: password)
                 self.lastFilledAt = .now
                 self.closeChooser(.filled)
                 axAnnounce("Generated password filled. Review the form before submitting.")
@@ -2371,8 +2368,9 @@ package struct TitleReveal: Equatable, Sendable {
         if !isPrivate { history.recordNavigation(url, title: w.title ?? "") }
     }
 
-    func allowCertificateNavigation(to url: URL?) {
-        if generatedSubmission?.mayBeOwn(active: navigationState.active, finished: navigationState.finished) != true {
+    func allowCertificateNavigation(to url: URL?, byUser: Bool = false) {
+        if followedSubmission?.mayBeOwn(active: navigationState.active, finished: navigationState.finished, byUser: byUser) != true {
+            followedSubmission = nil
             validatePasswordSubmissionNavigation(to: url)
         }
         navigationState.cancelPrompt()
@@ -2432,9 +2430,9 @@ package struct TitleReveal: Equatable, Sendable {
         #endif
         provisional = true
         retitleTask?.cancel()
-        if var follow = generatedSubmission {
-            if follow.started(navigation) { generatedSubmission = follow }
-            else { generatedSubmission = nil; validatePasswordSubmissionNavigation(to: w.url) }
+        if var follow = followedSubmission {
+            if follow.started(navigation) { followedSubmission = follow }
+            else { followedSubmission = nil; validatePasswordSubmissionNavigation(to: w.url) }
         }
         // A fill waiting on Touch ID belongs to the page that asked; cancelling it takes the
         // prompt down, so approving it afterwards cannot open the window for nothing.
@@ -2555,7 +2553,7 @@ package struct TitleReveal: Equatable, Sendable {
         guard ownsNavigation(navigation, in: w) else { return }
         certificateNavigation = navigation
         certificateDestinationURL = w.url
-        if generatedSubmission?.owns(navigation) == true { followGeneratedSubmission(to: w.url) }
+        if followedSubmission?.owns(navigation) == true { followSubmission(to: w.url) }
         else { validatePasswordSubmissionNavigation(to: w.url) }
     }
 
@@ -2697,11 +2695,11 @@ package struct TitleReveal: Equatable, Sendable {
         Zoom.apply(to: self)
         DeveloperMode.apply(to: self)   // localhost → deployed site, and back
         closeChooser(.navigate)       // a redirect lands here without a fresh provisional
-        // A generated password's submission lands with its own navigation, wherever that is.
-        if let follow = generatedSubmission {
-            if follow.owns(navigation) { followGeneratedSubmission(to: w.url) }
-            generatedSubmission = nil
-        }
+        // A password's submission lands with its own navigation, wherever that is.
+        if followedSubmission?.owns(navigation) == true {
+            followSubmission(to: w.url)
+            followedSubmission?.landed = .now
+        } else { followedSubmission = nil }
         validatePasswordSubmissionNavigation(to: w.url)
         forgetPasswordFrames()
         if let offer = pendingSave, offer.pageOrigin != secureOrigin { pendingSave = nil; passwordSaveProblem = nil }
@@ -2773,10 +2771,10 @@ package struct TitleReveal: Equatable, Sendable {
             #endif
             let n = self.actAsChromeRetries + 1
             let downloads = self.autoDownloads   // the page's own navigation, re-issued
-            let follow = self.generatedSubmission   // still the page's, though Vane re-loads it
+            let follow = self.followedSubmission   // still the page's, though Vane re-loads it
             self.expectNavigation(w.load(retry))   // requested() marks it ours and resets the count
             self.autoDownloads = downloads
-            self.generatedSubmission = follow
+            self.followedSubmission = follow
             self.actAsChromeRetries = n
         }
     }
@@ -2987,7 +2985,7 @@ package struct TitleReveal: Equatable, Sendable {
                 if #available(macOS 27.0, *) { expectNavigation(navigationAction.mainFrameNavigation) }
                 #endif
                 navigationState.restoringHistory = navigationAction.navigationType == .backForward
-                allowCertificateNavigation(to: navigationAction.request.url)
+                allowCertificateNavigation(to: navigationAction.request.url, byUser: Popup.userInitiated(navigationAction))
             }
             decisionHandler(.allow)
         case .upgrade(let to):
@@ -3390,15 +3388,14 @@ package struct TitleReveal: Equatable, Sendable {
         let page = web, profile = profileID, reader = passwordReader
         passwordSaveReadRequest = request
         passwordSubmission = (request, pageOrigin, .now.addingTimeInterval(300))
-        generatedSubmission = pageOrigin == origin && generatedPassword?.matches(origin: origin, password: password) == true
-            ? GeneratedSubmission(request: request) : nil
+        followedSubmission = pageOrigin == origin ? FollowedSubmission(request: request) : nil
         passwordSaveReadTask = Task { [weak self, weak page] in
             let outcome: Result<(String?, Passwords.Revision?), Error>
             do { outcome = .success(try await reader.saved(origin: origin, account: account, profileID: profile)) }
             catch { outcome = .failure(error) }
-            // The page the offer lives on: where it was submitted, or where a generated
-            // password's own navigation has since gone, which may still be loading.
-            let following = self?.generatedSubmission?.request == request
+            // The page the offer lives on: where it was submitted, or where its own
+            // navigation has since gone, which may still be loading.
+            let following = self?.followedSubmission?.request == request
             guard let self, let page, !Task.isCancelled, !self.tornDown, !self.suspended,
                   !self.isPrivate, self.profileID == profile, self.existingWeb === page,
                   Passwords.offersSaving(profileID: profile),
@@ -3428,16 +3425,16 @@ package struct TitleReveal: Equatable, Sendable {
                 self.pendingSave = PendingSave(attempt: attempt, port: origin.port,
                     host: host, account: account, password: password, page: pageOrigin == origin ? nil : pageOrigin)
             }
-            if following { self.generatedSubmission?.offer = self.pendingSave?.id }
+            if following { self.followedSubmission?.offer = self.pendingSave?.id }
         }
     }
 
-    /// The generated password's own navigation moved to `url`: its submission and offer move
+    /// The submission's own navigation moved to `url`: it and its offer move
     /// with it. A page that is not HTTPS ends the following, and the ordinary check applies.
-    private func followGeneratedSubmission(to url: URL?) {
-        guard let follow = generatedSubmission, let landed = url.flatMap(PasswordOrigin.init(url:)),
+    private func followSubmission(to url: URL?) {
+        guard let follow = followedSubmission, let landed = url.flatMap(PasswordOrigin.init(url:)),
               landed.scheme == "https" else {
-            generatedSubmission = nil; validatePasswordSubmissionNavigation(to: url); return
+            followedSubmission = nil; validatePasswordSubmissionNavigation(to: url); return
         }
         if passwordSubmission?.request == follow.request { passwordSubmission?.origin = landed }
         if let offer = pendingSave, offer.id == follow.offer {
@@ -3681,7 +3678,25 @@ package struct TitleReveal: Equatable, Sendable {
     /// sitting in the sidebar for the user to tidy up.
     package func webViewDidClose(_ w: WKWebView) {
         guard w === existingWeb, !tornDown, !suspended else { return }
-        onClose?()
+        // A sign-in pop-up closes itself once it is done, often before the Keychain has said
+        // whether the password is new. Its save offer goes to the page that opened it.
+        guard passwordSubmission != nil || pendingSave != nil, let opener = extensionParent else { onClose?(); return }
+        Task { [weak self] in
+            for _ in 0..<40 where self?.passwordSubmission != nil { try? await Task.sleep(for: .milliseconds(25)) }
+            guard let self, !tornDown else { return }
+            opener.takeSaveOffer(from: self)
+            onClose?()
+        }
+    }
+
+    private func takeSaveOffer(from popup: Tab) {
+        guard var offer = popup.pendingSave, pendingSave == nil, !tornDown, !suspended, !isPrivate,
+              profileID == popup.profileID, let here = secureOrigin else { return }
+        offer.page = here == offer.origin ? nil : here
+        passwordSaveProblem = popup.passwordSaveProblem
+        pendingSave = offer
+        // It may only now move on to what was signed in to.
+        followedSubmission = FollowedSubmission(request: UUID(), offer: offer.id)
     }
 }
 

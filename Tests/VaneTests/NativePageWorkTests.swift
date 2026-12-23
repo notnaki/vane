@@ -36,11 +36,10 @@ private final class PasswordReadGate: @unchecked Sendable {
         catch is CancellationError { }
     }
 
-    private func loadedTab(reader: Passwords.Reader) async throws -> Tab {
+    private func loadedTab(reader: Passwords.Reader, profile: UUID = UUID()) async throws -> Tab {
         TestEnvironment.prepare()
         _ = NSApplication.shared
         WebKitStartup.prepare()
-        let profile = UUID()
         nativeFixtureProfiles.insert(profile)
         let tab = Tab(profileID: profile)
         tab.passwordReader = reader
@@ -173,17 +172,76 @@ private final class PasswordReadGate: @unchecked Sendable {
         defer { tab.tearDown() }
         tab.offerSubmittedPassword(origin: .init(host: "worker.invalid"), account: "ada", password: "submitted fixture", attempt: "one")
         await fulfillment(of: [gate.entered], timeout: 2)
-        tab.web.loadSimulatedRequest(URLRequest(url: URL(string: "https://worker.invalid/account")!), responseHTML: "<p>Signed in</p>")
-        let deadline = Date.now.addingTimeInterval(3)
-        while tab.web.isLoading || tab.web.url?.path != "/account" {
-            if Date.now > deadline { return XCTFail("redirect fixture did not load") }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        try await show("https://worker.invalid/account", in: tab)
         gate.release.signal()
+        let deadline = Date.now.addingTimeInterval(3)
         while tab.pendingSave == nil, Date.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(tab.pendingSave?.account, "ada")
         XCTAssertEqual(tab.pendingSave?.password, "submitted fixture")
         XCTAssertEqual(tab.pendingSave?.attempt, "one")
+    }
+
+    /// What a page the sign-in went to looks like, without a network.
+    private func show(_ address: String, in tab: Tab) async throws {
+        let url = URL(string: address)!, deadline = Date.now.addingTimeInterval(5)
+        tab.web.loadSimulatedRequest(URLRequest(url: url), responseHTML: "<p>Signed in</p>")
+        while tab.web.isLoading || tab.web.url != url {
+            if Date.now > deadline { return XCTFail("\(address) did not load") }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    func testSaveOfferFollowsItsSignInToAnotherSite() async throws {
+        let gate = PasswordReadGate()
+        var reader = Passwords.Reader()
+        reader.matches = { _, _ in [] }
+        reader.password = { _, _, _ in gate.wait(); return nil }
+        reader.revision = { _, _, _ in nil }
+        let tab = try await loadedTab(reader: reader)
+        defer { tab.tearDown() }
+        let site = PasswordOrigin(host: "worker.invalid")
+        tab.offerSubmittedPassword(origin: site, account: "ada", password: "submitted fixture", attempt: "one")
+        await fulfillment(of: [gate.entered], timeout: 2)
+        // It lands on a page of another site before the Keychain answers.
+        try await show("https://relay.invalid/", in: tab)
+        gate.release.signal()
+        let deadline = Date.now.addingTimeInterval(3)
+        while tab.pendingSave == nil, Date.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        let offer = try XCTUnwrap(tab.pendingSave)
+        XCTAssertEqual(offer.origin, site, "for the site it was typed on")
+        XCTAssertEqual(offer.page?.host, "relay.invalid")
+        // That page sends itself on, then the user goes somewhere else.
+        try await show("https://app.invalid/", in: tab)
+        XCTAssertEqual(tab.pendingSave?.id, offer.id)
+        XCTAssertEqual(tab.pendingSave?.page?.host, "app.invalid")
+        tab.allowCertificateNavigation(to: URL(string: "https://elsewhere.invalid/"), byUser: true)
+        try await show("https://elsewhere.invalid/", in: tab)
+        XCTAssertNil(tab.pendingSave)
+    }
+
+    func testAPopUpThatClosesItselfLeavesItsOfferWithItsOpener() async throws {
+        let gate = PasswordReadGate()
+        var reader = Passwords.Reader()
+        reader.matches = { _, _ in [] }
+        reader.password = { _, _, _ in gate.wait(); return nil }
+        reader.revision = { _, _, _ in nil }
+        let opener = try await loadedTab(reader: reader)
+        let popup = try await loadedTab(reader: reader, profile: opener.profileID)
+        defer { opener.tearDown(); popup.tearDown() }
+        try await show("https://shop.invalid/", in: opener)
+        popup.extensionParent = opener
+        var closed = false
+        popup.onClose = { closed = true }
+        popup.offerSubmittedPassword(origin: .init(host: "worker.invalid"), account: "ada", password: "submitted fixture", attempt: "one")
+        await fulfillment(of: [gate.entered], timeout: 2)
+        popup.webViewDidClose(popup.web)
+        XCTAssertFalse(closed, "the Keychain has not answered")
+        gate.release.signal()
+        let deadline = Date.now.addingTimeInterval(3)
+        while !closed, Date.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(closed)
+        XCTAssertEqual(opener.pendingSave?.host, "worker.invalid")
+        XCTAssertEqual(opener.pendingSave?.page?.host, "shop.invalid")
     }
 
     func testCrossOriginNavigationPermanentlyRevokesDelayedSubmission() async throws {
@@ -196,10 +254,11 @@ private final class PasswordReadGate: @unchecked Sendable {
         defer { tab.tearDown() }
         tab.offerSubmittedPassword(origin: .init(host: "worker.invalid"), account: "ada", password: "submitted fixture", attempt: "one")
         await fulfillment(of: [gate.entered], timeout: 2)
+        try await show("https://worker.invalid/account", in: tab)
         // Even returning to the original origin before the service responds must not
-        // restore authorization revoked by the intervening main-frame navigation.
-        tab.allowCertificateNavigation(to: URL(string: "https://other.invalid/"))
-        tab.allowCertificateNavigation(to: URL(string: "https://worker.invalid/account"))
+        // restore authorization revoked by the user going elsewhere in between.
+        tab.allowCertificateNavigation(to: URL(string: "https://other.invalid/"), byUser: true)
+        tab.allowCertificateNavigation(to: URL(string: "https://worker.invalid/account"), byUser: true)
         gate.release.signal()
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertNil(tab.pendingSave)
