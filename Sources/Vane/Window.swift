@@ -771,6 +771,16 @@ package final class VaneWindow: NSWindow {
                 Self.picksUpWindow(overGround: WindowDragGround.shared.over(in: self, at: at),
                                    onLight: onTrafficLight(at))
             }) {
+                // The ground is the title bar, so a double-click does what System Settings ›
+                // Desktop & Dock says one on a title bar does (AppKit never sees this one).
+                if event.clickCount == 2 {
+                    switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+                    case "None": break
+                    case "Minimize": performMiniaturize(nil)
+                    default: performZoom(nil)
+                    }
+                    return
+                }
                 // Runs its own event loop until the button comes up, and gives us AppKit's
                 // edge snapping and Spaces handling for nothing.
                 performDrag(with: event)
