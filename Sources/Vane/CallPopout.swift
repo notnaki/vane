@@ -26,7 +26,7 @@ import WebKit
 
     static func holds(_ web: WKWebView) -> Bool { sessions.values.contains { $0.web === web } }
 
-    private static func visibleInBrowser(_ tab: Tab, excluding excluded: NSWindow? = nil) -> Bool {
+    static func visibleInBrowser(_ tab: Tab, excluding excluded: NSWindow? = nil) -> Bool {
         TabStore.all.contains { store in
             guard let window = store.window, window !== excluded, window.isVisible,
                   !window.isMiniaturized, store.profileVisible else { return false }

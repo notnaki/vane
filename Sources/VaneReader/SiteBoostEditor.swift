@@ -65,6 +65,10 @@ extension SiteBoostEditor {
                 guard let self else { return }
                 if id != self.tab.id { self.panel.close() }
             }.store(in: &subscriptions)
+            // The window moved on to another profile's Space, with this page parked behind it.
+            store.$profileVisible.dropFirst().sink { [weak self] visible in
+                if !visible { self?.panel.close() }
+            }.store(in: &subscriptions)
         }
     }
     func focus() { panel.makeKeyAndOrderFront(nil) }

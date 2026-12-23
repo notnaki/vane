@@ -103,7 +103,7 @@ extension Prefs {
     /// frame. Encode off the main thread; only the newest snapshot is written, and never
     /// after `forget` (a deleted profile must not get its list back).
     private func save() {
-        // A deleted profile's window stays until relaunch, and asks for a new list.
+        // A deleted profile's window can still ask for a new list on its way out.
         guard profileID != Profile.incognito.id, !ProfileManager.shared.wasDeleted(profileID) else { return }
         Self.flushAtQuit
         saveGeneration &+= 1

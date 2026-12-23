@@ -97,11 +97,11 @@ import vane
         var now = Seen()
         for found in ControlMethods.everyTab() {
             now.tabs[found.tab.id] = (found.tab.currentURL?.absoluteString ?? "", found.tab.loading)
-            if found.store.current == found.tab.id && found.store.window != nil {
-                now.active.insert(Pair(window: found.store.windowID, tab: found.tab.id))
-            }
         }
-        for store in ControlMethods.stores() where store.window != nil { now.spaces[store.windowID] = store.currentSpaceID }
+        for store in ControlMethods.stores() where store.window != nil {
+            now.spaces[store.windowID] = store.currentSpaceID
+            if let id = store.current, now.tabs[id] != nil, !store.isTabLocked(id) { now.active.insert(Pair(window: store.windowID, tab: id)) }
+        }
         for profile in Set(ControlMethods.stores().map(\.profileID)) {
             now.downloads[profile] = Set(Downloads.manager(for: profile).items.filter { $0.state == .done }.map(\.id))
         }

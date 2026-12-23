@@ -242,7 +242,8 @@ import WebKit
         #endif
         guard let web = tab.existingWeb, frame.webView === web, !tab.suspended else { return }
         // A website's sized popup belongs to no store; its card is a sheet on its own window.
-        let store = TabStore.all.first { $0.active === tab && $0.profileVisible }
+        let holders = TabStore.all.filter { $0.active === tab && $0.profileVisible }
+        let store = holders.first { $0.ownsPage(tab) } ?? holders.first   // the window with the live page
         let popup = store == nil ? WebsitePopupWindow.live.first { $0.tab === tab }?.window : nil
         guard store.map({ $0.externalApp == nil }) ?? (popup.map { $0.attachedSheet == nil } ?? false) else { return }
         let origin = frame.securityOrigin

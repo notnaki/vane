@@ -1057,7 +1057,7 @@ final class TrafficLightRest: NSView {
     }
 
     /// The key window, else the one in front, else the newest.
-    private static func front(_ stores: [TabStore]) -> TabStore? {
+    package static func front(_ stores: [TabStore]) -> TabStore? {
         if stores.count < 2 { return stores.first }
         if let key = stores.first(where: { $0.window?.isKeyWindow == true }) { return key }
         let ordered = (NSApp as NSApplication?)?.orderedWindows ?? []
@@ -1323,6 +1323,32 @@ final class TrafficLightRest: NSView {
         return arriving
     }
 
+    /// Take a store's pages down: see `Tab.tearDown`. Every Space it was keeping alive
+    /// behind its own goes too — see `Stash`.
+    fileprivate static func drop(_ store: TabStore) {
+        let pages = store.everyTab
+        Library.shared.forgetPrivateQuery(in: store)
+        TabStore.all.removeAll { $0 === store }
+        SharedTabs.release(pages, excluding: store)
+        store.extensions.sync()
+        // After the removal, so it can see whether this was the profile's last window: the
+        // live folders' timer must not outlive the sidebar drawing them.
+        LiveFoldersHooks.forgetProfile(store.profileID)
+    }
+
+    /// A deleted profile's pages go with it, as its pop-ups do: nothing done in them could be
+    /// kept. A window showing it moves on to the profile that is active now.
+    static func forget(profileID: UUID) {
+        let going = TabStore.all.filter { $0.profileID == profileID && ($0.window != nil || $0.isParked) }
+        guard !going.isEmpty else { return }
+        let space = Spaces.resolve(nil, for: ProfileManager.shared.active)
+        for store in going {
+            if let window = store.window, store.isLittle || space.flatMap({ hop(store, to: $0) }) == nil { window.close() }
+            if TabStore.all.contains(where: { $0 === store }) { drop(store) }
+        }
+        SharedTabs.refreshPresentation()
+    }
+
     /// The store this window is holding for `profileID` behind the one it is showing, if it
     /// has been in that profile before.
     private static func parked(_ profileID: UUID, in window: NSWindow) -> TabStore? {
@@ -1404,19 +1430,7 @@ final class TrafficLightRest: NSView {
                 let held = [store] + (window.map { w in
                     TabStore.all.filter { $0.parkedIn === w }
                 } ?? [])
-                for one in held {
-                    // Take the pages down with the window: see `Tab.tearDown`. Every Space
-                    // the store was keeping alive behind its own goes too — see `Stash`.
-                    let pages = one.everyTab
-                    Library.shared.forgetPrivateQuery(in: one)
-                    TabStore.all.removeAll { $0 === one }
-                    SharedTabs.release(pages, excluding: one)
-                    one.extensions.sync()
-                    // After the removal, so it can see whether this was the profile's last
-                    // window: the live folders' timer must not outlive the sidebar drawing
-                    // them.
-                    LiveFoldersHooks.forgetProfile(one.profileID)
-                }
+                held.forEach(Windows.drop)
                 SharedTabs.refreshPresentation()
                 delegates.removeAll { $0 === self }
             }
@@ -2896,8 +2910,8 @@ extension TabStore {
         // Nothing private is written down, and neither is a Little Arc: it is a link
         // someone followed once, not a window to come back up in.
         for store in orderedStores where !store.isPrivate && !store.isLittle {
-            // Deleted profiles can keep a visible window until relaunch. Their retired
-            // destinations intentionally reject writes and are no longer session owners.
+            // A deleted profile's store can still be on its way out. Its retired
+            // destinations intentionally reject writes and it is no longer a session owner.
             guard !SessionPersistence.shared.isRetired(file(store.profileID)) else { continue }
             if !store.saveCurrentSpace() { succeeded = false }
             // A store parked behind another profile in the same window has just had its Space

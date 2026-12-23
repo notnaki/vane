@@ -38,6 +38,22 @@ import XCTest
         return navigation
     }
 
+    /// Password fill stood aside for the load Stop had ended, on a page that never left.
+    func testStopEndsTheLoadThePageWasLeavingFor() async throws {
+        server.pages["/login"] = "<title>Login</title><a id='slow' href='/held'>Slow</a>"
+        try await load("/login")
+        server.heldPaths.insert("/held")
+        defer { server.heldPaths.remove("/held") }
+        let elsewhere = try server.url("/elsewhere"), login = try server.url("/login")
+        _ = try await tab.web.evaluateJavaScript("document.getElementById('slow').click()")
+        try await compatibilityWait { self.server.requests.contains { $0.hasPrefix("GET /held ") } && self.tab.loading }
+        XCTAssertFalse(tab.leftPage(elsewhere), "a load is under way")
+        tab.stop()
+        try await compatibilityWait { self.tab.leftPage(elsewhere) }
+        XCTAssertEqual(tab.address, login.absoluteString)
+        XCTAssertFalse(tab.leftPage(login))
+    }
+
     func testPOSTReloadRequiresConsentInsteadOfRepeatingSubmission() async throws {
         server.pages["/form"] = "<title>Form</title><form method='post' action='/submit'><input name='value' value='once'></form>"
         try await load("/form")

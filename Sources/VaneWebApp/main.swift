@@ -273,7 +273,7 @@ import WebKit
     /// Vane would route the page straight back here (it is in this app's scope), so it
     /// skips routing for urls a web app sends to itself; see URLHandling.
     @objc func openInVane(_ sender: Any?) {
-        guard let url = web.url,
+        guard let url = front.url,
               let vane = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.github.notnaki.vane")
         else { return }
         NSWorkspace.shared.open([url], withApplicationAt: vane, configuration: NSWorkspace.OpenConfiguration())
@@ -287,9 +287,11 @@ import WebKit
         operation.runModal(for: key, delegate: nil, didRun: nil, contextInfo: nil)
     }
     @objc func goHome(_ sender: Any?) { web.load(URLRequest(url: start)) }
-    @objc func zoomIn(_ sender: Any?) { web.pageZoom = min(web.pageZoom + 0.1, 3) }
-    @objc func zoomOut(_ sender: Any?) { web.pageZoom = max(web.pageZoom - 0.1, 0.5) }
-    @objc func actualSize(_ sender: Any?) { web.pageZoom = 1 }
+    /// The page these commands mean: a pop-up's when its window is in front.
+    private var front: WKWebView { NSApp.keyWindow.flatMap { popups[$0] } ?? web }
+    @objc func zoomIn(_ sender: Any?) { front.pageZoom = min(front.pageZoom + 0.1, 3) }
+    @objc func zoomOut(_ sender: Any?) { front.pageZoom = max(front.pageZoom - 0.1, 0.5) }
+    @objc func actualSize(_ sender: Any?) { front.pageZoom = 1 }
 
     func menu() -> NSMenu {
         let name = ProcessInfo.processInfo.processName

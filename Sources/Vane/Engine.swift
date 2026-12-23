@@ -3634,6 +3634,15 @@ package struct Stash {
     /// that reaches in here. It goes out of the order, out of both folder shapes, and out of
     /// whatever split it was a pane of; a split down to one pane stops being a split, exactly
     /// as `dropPane` decides it on screen.
+    /// A page opened by one of these tabs, beside it. An opener inside a folder keeps it out.
+    @MainActor mutating func insert(_ tab: Tab, beside opener: Tab.ID) {
+        let at = TabStore.insertionIndexBeside(current: tabs.firstIndex { $0.id == opener }, kinds: tabs.map(\.kind))
+        tabs.insert(tab, at: min(at, tabs.count))
+        todayShape.sync(tabs: tabs.filter { $0.kind == .today }.map(\.id.uuidString))
+        let loose = todayShape.entries.contains { $0.tab == opener.uuidString && $0.parent == nil }
+        todayShape.insert(tab.id.uuidString, after: loose ? opener.uuidString : nil)
+    }
+
     @MainActor mutating func remove(_ id: Tab.ID) -> Tab? {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return nil }
         let tab = tabs.remove(at: i)
@@ -3859,17 +3868,17 @@ package struct Stash {
             // Selecting a tab is what wakes it, and it has to happen here rather than in a
             // Task: SwiftUI reads `tab.web` on this same turn of the run loop.
             if let t = selectedTab { t.lastActive = .now; t.resume() }
+            // A split being left: every pane was on screen, not only the focused one.
+            let leftPanes = previousTab.map { old in
+                split(containing: old.id).flatMap { $0.contains(current ?? old.id) ? nil : $0 }
+                    .map { $0.tabs.compactMap { id in tabs.first { $0.id == id } } } ?? [old]
+            } ?? []
             // The tab being left behind starts its idle clock now, not when it was opened.
             if let old = previousTab {
                 old.lastActive = .now
                 // Whatever the sidebar does now: a hidden sidebar can still be peeked open.
                 // `refreshPreviewSnapshot` itself stands down while previews are off.
-                if oldValue != current {
-                    // A split being left: every pane was on screen, not only the focused one.
-                    let left = split(containing: old.id).flatMap { $0.contains(current ?? old.id) ? nil : $0 }
-                    let panes = left.map { $0.tabs.compactMap { id in tabs.first { $0.id == id } } } ?? [old]
-                    panes.forEach { $0.refreshPreviewSnapshot() }
-                }
+                if oldValue != current { leftPanes.forEach { $0.refreshPreviewSnapshot() } }
                 if oldValue != current {
                     old.easelSession?.liveItems.removeAll()
                     if let web = old.existingWeb { FullscreenNotice.hide(over: web, immediately: true) }
@@ -3888,7 +3897,7 @@ package struct Stash {
             if oldValue != current {
                 // PiP's script runner demands `tab.web`. Blank rows have no media;
                 // selecting or leaving one must not create an otherwise unused page.
-                if let old = previousTab, old.existingWeb != nil, !isTabLocked(old.id) {
+                for old in leftPanes where old.existingWeb != nil && !isTabLocked(old.id) {
                     PictureInPicture.enterIfPlaying(old)
                 }
                 if let selectedTab, selectedTab.existingWeb != nil {
@@ -4448,7 +4457,7 @@ package struct Stash {
         return tabs.first { $0.id == current && !isTabLocked($0.id) }
     }
     /// What the card is drawing: the active tab, or every pane of its split.
-    var onScreenTabs: [Tab] {
+    package var onScreenTabs: [Tab] {
         let ids = activeSplit?.tabs ?? [current].compactMap { $0 }
         return ids.compactMap { id in tabs.first { $0.id == id && !isTabLocked(id) } }
     }
@@ -4656,6 +4665,20 @@ package struct Stash {
         return grid + mine.filter { !TabAddress.restorable($0.pinnedURL) } + restored.filter { $0.kind != .favourite }
     }
 
+    /// A link from a page with no strip of its own: a Little Vane's, or a pop-up's that
+    /// outlived the window it came from. An ordinary window of the same profile and privacy.
+    private static func openOutside(_ url: URL, profileID: UUID, isPrivate: Bool, focus: Bool) {
+        if let target = Windows.current(in: profileID, isPrivate: isPrivate) {
+            target.openBeside(url, focus: focus)
+            if focus { target.window?.makeKeyAndOrderFront(nil) }
+        } else if isPrivate {
+            Windows.open(isPrivate: true, urls: [url], focus: focus)
+        } else if let profile = ProfileManager.shared.profiles.first(where: { $0.id == profileID }) {
+            // Do not fall back to the globally selected profile if this one vanished.
+            Windows.open(isPrivate: isPrivate, urls: [url], profile: profile, focus: focus)
+        }
+    }
+
     /// Everything a tab asks its window for. Split out of `newBlankTab` because one tab is
     /// not made here at all: a popup, whose web view WebKit builds and hands to the
     /// delegate. It needs exactly the same wiring, and a second copy of this list is how
@@ -4667,12 +4690,18 @@ package struct Stash {
         // the bottom of a list of thirty tabs — and it is what the user just asked for, so
         // it takes focus where a ⌘-click does not. Out of a Little Arc there is no list to
         // be beside, and a page that escaped into the sidebar is not what was clicked.
-        t.onOpenBeside = { [weak self] u, focus in
-            guard let self else { return }
+        t.onOpenBeside = { [weak self, isPrivate, profileID] u, focus in
+            guard let self, TabStore.all.contains(where: { $0 === self }) else {
+                Self.openOutside(u, profileID: profileID, isPrivate: isPrivate, focus: focus)
+                return
+            }
             if isLittle { LittleArc.open(u, isPrivate: isPrivate, profileID: profileID) } else { openBeside(u, focus: focus) }
         }
-        t.onOpenLinkInBackground = { [weak self] url in
-            guard let self else { return }
+        t.onOpenLinkInBackground = { [weak self, isPrivate, profileID] url in
+            guard let self, TabStore.all.contains(where: { $0 === self }) else {
+                Self.openOutside(url, profileID: profileID, isPrivate: isPrivate, focus: false)
+                return
+            }
             if !isLittle {
                 openBeside(url, focus: false)
                 return
@@ -4688,17 +4717,11 @@ package struct Stash {
                         targetIsLittle: session.parent.isLittle) else { return nil }
                 return session.parent
             }
-            if let target = peekParent ?? Windows.current(in: profileID, isPrivate: isPrivate) {
-                target.openBeside(url, focus: false)
-            } else if isPrivate {
-                Windows.open(isPrivate: true, urls: [url], focus: false)
-            } else if let profile = ProfileManager.shared.profiles.first(where: { $0.id == profileID }) {
-                // Do not fall back to the globally selected profile if this one vanished.
-                Windows.open(isPrivate: isPrivate, urls: [url], profile: profile, focus: false)
-            }
+            if let peekParent { peekParent.openBeside(url, focus: false) }
+            else { Self.openOutside(url, profileID: profileID, isPrivate: isPrivate, focus: false) }
         }
-        t.onOpenContextLink = { [weak self, weak t] url, destination in
-            guard let self, let t else { return }
+        t.onOpenContextLink = { [weak t, isPrivate, profileID] url, destination in
+            guard let t else { return }
             switch destination {
             case .tab: t.onOpenLinkInBackground?(url)
             case .split: t.onOpenInSplit?(url)

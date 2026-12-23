@@ -592,6 +592,7 @@ package struct Space: Identifiable, Codable, Equatable {
         WebsitePopupWindow.forget(profileID: id)
         profiles = remaining
         activeID = nextActiveID
+        if !sandboxed { Windows.forget(profileID: id) }
         forgetLibraryPreferences(for: id)
         Tab.discardPreparedFirstPage(for: id)
         FavouritePreviews.shared.forget(profileID: id)
@@ -623,6 +624,7 @@ package struct Space: Identifiable, Codable, Equatable {
         WebsitePopupWindow.forget(profileID: id)
         profiles = remaining
         activeID = nextActiveID
+        if !sandboxed { Windows.forget(profileID: id) }
         forgetLibraryPreferences(for: id)
         // Invalidate documents before yielding to credential/database workers. A stale
         // window must not enqueue new content for a profile already absent on disk.

@@ -1,7 +1,9 @@
 import AppKit
+import WebKit
 import XCTest
 @testable import vane
 @testable import VaneSync
+@testable import VaneControl
 import VaneCore
 
 /// Regression checks for the December 2026 bug hunt. Windowless.
@@ -197,5 +199,59 @@ import VaneCore
         pin.title = "Inbox (4)"
         let changed = try await title()
         XCTAssertEqual(changed, "Inbox (4)")
+    }
+
+    /// A store showing one Space with a live Today tab kept in another behind it.
+    private func hidden() throws -> (store: TabStore, tab: Tab, spaces: [Space]) {
+        let store = self.store()
+        let tab = store.makeBlankTab(as: .today)
+        tab.restore(url: try XCTUnwrap(URL(string: "https://calls.example/")), home: nil, parked: Parked(title: "Calls"))
+        store.tabs = [tab]
+        store.syncShapes()
+        store.current = tab.id
+        XCTAssertTrue(store.saveCurrentSpace())
+        let first = try XCTUnwrap(store.currentSpace)
+        let other = ProfileManager.shared.createSpace(name: "Other", in: store.profileID)
+        store.switchTo(space: other)
+        XCTAssertEqual(store.space(stashing: tab.id), first.id)
+        return (store, tab, [first, other])
+    }
+
+    /// `window.open` from a Space behind the window lands there, not in the page being read.
+    func testAPopupFromAHiddenSpaceStaysInThatSpace() throws {
+        let (store, opener, spaces) = try hidden()
+        let reading = store.current, shown = store.tabs.map(\.id)
+        let web = store.popup(WKWebViewConfiguration(), placement: .tab(focus: true), opener: opener.id)
+        XCTAssertEqual(store.current, reading)
+        XCTAssertEqual(store.tabs.map(\.id), shown)
+        let kept = try XCTUnwrap(store.stashes[spaces[0].id])
+        XCTAssertEqual(kept.tabs.count, 2)
+        XCTAssertTrue(kept.tabs[1].existingWeb === web)
+        XCTAssertEqual(kept.todayShape.tabs, kept.tabs.map(\.id.uuidString))
+        XCTAssertEqual(kept.fingerprint, store.fingerprint(of: spaces[0].id), "its pages are still the Space's")
+    }
+
+    /// A sign-in tab that closed itself behind the window came back at the next launch.
+    func testATabThatClosedItselfInAHiddenSpaceIsNotSaved() throws {
+        let (store, tab, spaces) = try hidden()
+        store.closedByScript(tab.id)
+        let saved = try XCTUnwrap(ProfileManager.shared.spaces(for: store.profileID).first { $0.id == spaces[0].id })
+        XCTAssertEqual(saved.tabURLs, [])
+    }
+
+    /// Windows of one profile hold the same tabs; an agent sees each once.
+    func testAnAgentSeesATabSharedByTwoWindowsOnce() throws {
+        let (store, tab, spaces) = try hidden()
+        let second = open(store.profileID, spaces[0], session: nil)
+        XCTAssertTrue(second.tabs.contains { $0 === tab }, "both hold the same tab")
+        XCTAssertEqual(ControlMethods.everyTab().filter { $0.tab === tab }.count, 1)
+    }
+
+    func testDeletingAProfileTakesItsParkedPagesDown() throws {
+        let (store, tab, _) = try hidden()
+        store.parkedIn = NSWindow()
+        XCTAssertTrue(ProfileManager.shared.delete(store.profileID))
+        XCTAssertFalse(TabStore.all.contains { $0 === store })
+        XCTAssertTrue(tab.tornDown)
     }
 }

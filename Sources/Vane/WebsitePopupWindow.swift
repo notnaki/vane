@@ -88,6 +88,9 @@ import SwiftUI
         ])
         // Keep profile-scoped link actions, but replace the tab-store close/popup owners.
         origin?.wire(tab)
+        // It is in no strip, so there is nothing to split with, and a Peek would open over
+        // the window behind it.
+        tab.onOpenInSplit = nil; tab.linkSplitIsFull = nil; tab.onPeek = nil
         tab.onPopup = { [weak self] configuration, placement, features in
             guard let self else { return nil }
             if case .tab = placement, let origin = self.origin {

@@ -4136,7 +4136,9 @@ struct TabDrop: DropDelegate {
         }
         // The dragged row's own slot takes the drop too, and answers "nothing to do".
         // Accept it as a no-op rather than forwarding the drop to the view underneath.
-        return Dragging.shared.tab != nil || acceptsLink(info)
+        // Another window's tab is in no section here: refuse it, so its row flies back.
+        if let tab = Dragging.shared.tab { return store.tabs.contains { $0.id == tab } }
+        return acceptsLink(info)
     }
     func dropEntered(info: DropInfo) { track(info) }
     func dropUpdated(info: DropInfo) -> DropProposal? {
@@ -5406,7 +5408,7 @@ struct FolderDisclosure: View {
 /// The icon of the extension that made a folder, once that extension has loaded.
 private struct ExtensionFolderBadge: View {
     let owner: String
-    @ObservedObject private var host = ExtensionHost.shared
+    @ObservedObject var host: ExtensionHost
 
     var body: some View {
         if let image = host.icon(owner: owner) {
@@ -5511,7 +5513,7 @@ struct FolderGlyph: View {
                 }
             } else if let owner = folder.extensionOwner {
                 // An extension's folder wears its icon, as a live folder wears GitHub's.
-                let badge = ExtensionFolderBadge(owner: owner)
+                let badge = ExtensionFolderBadge(owner: owner, host: live.map { .host(for: $0.profileID) } ?? .shared)
                 if faceArtwork {
                     badge.opacity(arrivalMark ? 0 : 1)
                         .offset(FolderFace.badgeOffset)
@@ -5622,7 +5624,7 @@ private struct FolderDrop: DropDelegate {
         if let dragged = Dragging.shared.folder {
             return dragged != folder.id && store.canDrag(folder: dragged, into: shape)
         }
-        return Dragging.shared.tab != nil
+        return Dragging.shared.tab.map { tab in store.tabs.contains { $0.id == tab } } ?? false
     }
     func dropEntered(info: DropInfo) { track(info) }
     func dropUpdated(info: DropInfo) -> DropProposal? {
