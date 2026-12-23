@@ -1713,7 +1713,8 @@ private struct DownloadVerbs: View {
             }
         }
         Divider()
-        Button("Remove from List") { downloads.forget(item) }
+        // A saved capture's file goes with its row (`Downloads.drop`), so say so.
+        Button(downloads.isCapture(item) ? "Move to Trash" : "Remove from List") { downloads.forget(item) }
     }
 }
 
