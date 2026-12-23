@@ -86,7 +86,8 @@ struct RootView: View {
                 }
                 // Reader is a mode of the tab: the article takes the page's place, under the same bar.
                 if let article = tab.reading {
-                    ReaderView(article: article).padding(.bottom, Look.barRoom).transition(.opacity)
+                    // Its own per tab: another tab's article opens at its top, not at the scroll of the one before.
+                    ReaderView(article: article).id(tab.id).padding(.bottom, Look.barRoom).transition(.opacity)
                 }
             } else {
                 ZStack {
