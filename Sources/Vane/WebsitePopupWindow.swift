@@ -6,7 +6,7 @@ import SwiftUI
 /// A website-owned dialog. It owns its page, never a sidebar, Space or saved session.
 /// Retain the controller until native or scripted close tears down only this web view.
 @MainActor package final class WebsitePopupWindow: NSWindowController, NSWindowDelegate {
-    private static var live: [WebsitePopupWindow] = []
+    private(set) static var live: [WebsitePopupWindow] = []
     let tab: Tab
     private weak var origin: TabStore?
     private let opener: Tab.ID?
@@ -101,7 +101,11 @@ import SwiftUI
         }
         tab.onClose = { [weak self] in
             // Never free the page while WebKit is still in webViewDidClose.
-            Task { @MainActor [weak self] in self?.window?.performClose(nil) }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                ExternalApps.dismiss(for: self.tab)   // a window with a sheet up refuses to close
+                self.window?.performClose(nil)
+            }
         }
         // The tab's committed address, never WebKit's provisional url: a popup that sends
         // itself somewhere slow must not wear that site's name over its own page.
@@ -154,6 +158,8 @@ private struct WebsitePopupPage: View {
                     .overlay(alignment: .top) { LoadingBar(tab: tab, onPage: true, accessible: true).padding(.top, Look.loadingInset) }
                     .overlay(alignment: .topLeading) { PasswordChooser(tab: tab) }
                     .overlay(alignment: .topTrailing) { PasswordOffer(tab: tab).padding(12) }
+            } else if tab.needsRecovery {
+                ToolsHooks.pageRecovery(tab)
             }
         }
     }

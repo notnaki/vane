@@ -83,6 +83,37 @@ final class EaselWorkerGate: @unchecked Sendable {
         XCTAssertEqual(store.board(board.id)?.title, "Original"); XCTAssertNil(store.error)
         XCTAssertFalse(store.canUndo(board.id)); XCTAssertTrue(store.canRedo(board.id))
     }
+    func testRefusedEditLeavesNothingUnsaved() async throws {
+        let store = EaselStore(profileID: UUID(), directory: try root(), background: true)
+        var board = try await store.createAsync(title: "Full")
+        board.items = (0..<257).map { _ in .init(kind: .note, text: "Note") }
+        do { try await store.saveAsync(board); XCTFail("One item too many was saved") } catch {}
+        XCTAssertNotNil(store.error)
+        try await store.flush()
+        let kept = try await store.snapshotAsync(board.id)
+        XCTAssertTrue(kept.items.isEmpty)
+    }
+    func testTypingANameIsOneUndoStep() async throws {
+        let store = EaselStore(profileID: UUID(), directory: try root(), background: true)
+        let id = try await store.createAsync(title: "Before").id
+        for text in ["P", "Pl", "Plan"] { try await store.mutateAsync(id, merging: "title") { $0.title = text } }
+        try await store.mutateAsync(id) { $0.title = "Another" }
+        try await store.undoAsync(id)
+        XCTAssertEqual(store.board(id)?.title, "Plan")
+        try await store.undoAsync(id)
+        XCTAssertEqual(store.board(id)?.title, "Before")
+    }
+    func testUndoCannotTakeBackAnotherMacsEdit() async throws {
+        let store = EaselStore(profileID: UUID(), directory: try root(), background: true)
+        var board = try await store.createAsync(title: "Shared")
+        board.items = [.init(kind: .note, text: "Here")]
+        try await store.saveAsync(board)
+        let saved = try XCTUnwrap(store.board(board.id))
+        var remote = saved; remote.items.append(.init(kind: .note, text: "There"))
+        try await store.mergeICloudBoard(remote, expected: saved)
+        try await store.undoAsync(board.id)
+        XCTAssertEqual(store.board(board.id)?.items.map(\.text), ["Here", "There"])
+    }
     func testRetiredPendingWriteCannotResurrectOrDeleteReplacementRepository() async throws {
         let directory = try root(), profile = UUID(), gate = EaselWorkerGate("save")
         let store = EaselStore.shared(profileID: profile, directory: directory, inspection: gate.inspect)

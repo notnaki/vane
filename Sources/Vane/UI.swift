@@ -3911,7 +3911,10 @@ struct PaneStrip: View {
         .contentShape(.rect)
         .searchGatedHover($hovering, enabled: isEnabled)
         .onChange(of: isEnabled) { _, enabled in if !enabled { hovering = false } }
-        .onTapGesture { store.focusPane(split.activeTab) }
+        .onTapGesture {
+            let mods = NSEvent.modifierFlags
+            store.clickPane(split.activeTab, command: mods.contains(.command), shift: mods.contains(.shift))
+        }
         .environment(\.rowHovering, isEnabled && hover)
     }
 
@@ -4021,7 +4024,7 @@ private struct PanePill: View {
                     .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
             if closable {
-                SplitCloseButton(size: Look.rowHeight - Look.paneInset * 4) { store.close(tab.id) }
+                SplitCloseButton(size: Look.rowHeight - Look.paneInset * 4) { store.archive(tab.id) }
                     .padding(.leading, -Look.paneInset)
                     .vaneTooltip("Close Pane", shortcut: Keybindings.binding(for: .closeTab).display)
                 .accessibilityLabel("Close pane " + TidyTitles.title(for: tab))
@@ -4047,7 +4050,10 @@ private struct PanePill: View {
             }
         }
         .contentShape(.rect)
-        .onTapGesture { store.focusPane(tab.id) }
+        .onTapGesture {
+            let mods = NSEvent.modifierFlags
+            store.clickPane(tab.id, command: mods.contains(.command), shift: mods.contains(.shift))
+        }
         .vaneKeyboardAction(enabled: !previewing && !held && store.renamingTab != tab.id,
                             radius: Look.panePillRadius) { store.focusPane(tab.id) }
         .simultaneousGesture(TapGesture(count: 2).onEnded { store.renamingTab = tab.id })
@@ -4145,7 +4151,7 @@ struct TabDrop: DropDelegate {
     }
 
     private func acceptsLink(_ info: DropInfo) -> Bool {
-        !Dragging.shared.active && into == .favourite
+        !Dragging.shared.active && into == .favourite && !store.isPrivate && !store.isLittle
             && !info.hasItemsConforming(to: [Dragging.tabType])
             && !info.hasItemsConforming(to: [.fileURL])
             && info.hasItemsConforming(to: [.url])
@@ -4280,7 +4286,8 @@ struct TabDrop: DropDelegate {
     /// Whether dropping onto this row would make a split anyone wants. A full one has no
     /// room; a pane of the dragged tab's own split is already beside it.
     private func canSplit(with target: Tab) -> Bool {
-        guard Dragging.shared.folder == nil, let id = Dragging.shared.tab else { return false }
+        guard Dragging.shared.folder == nil, let id = Dragging.shared.tab,
+              store.tabs.contains(where: { $0.id == id }) else { return false }
         if store.split(containing: id)?.contains(target.id) == true { return false }
         let panes = store.split(containing: target.id)?.tabs.count ?? 1
         let coming = max(Dragging.shared.tabs.count, 1)
@@ -4531,7 +4538,11 @@ private struct SpaceMenu: View {
         // Arc's "Manage Spaces…" opens the Library's Spaces view — every Space's pages side
         // by side, draggable between columns — rather than a settings pane.
         Button("Manage Spaces…") { Library.open(.spaces, in: store) }
-        Button("Organize Tabs…") { store.organizationSheet = true }
+        Button("Organize Tabs…") {
+            // One turn later, as `newLiveFolder`: another profile's window has just been swapped in.
+            let target = spaceMenuTarget(space, from: store)
+            DispatchQueue.main.async { target?.organizationSheet = true }
+        }
         Button("Save Space as Template…") {
             spaceMenuTarget(space, from: store)?.showWorkspaceTemplates(saving: true)
         }
@@ -6272,7 +6283,7 @@ private struct SplitRow: View {
         // exactly as `TabRow` is.
         .contextMenu {
             if ticked, store.selection.count > 1 {
-                BulkMenu(store: store, count: store.selection.count, kind: lead.kind)
+                BulkMenu(store: store, count: store.selectedPages.count, kind: lead.kind)
                 SidebarExtensionMenu(store: store, tab: active)
             } else {
                 SplitMenu(store: store, split: split)
@@ -6286,12 +6297,16 @@ private struct SplitRow: View {
         .accessibilityLabel("Split View")
         .accessibilityValue(axValue(panes.count, title, ticked))
         .accessibilityAddTraits(selected || ticked ? .isSelected : [])
-        .accessibilityAction(named: "Next Pane") { store.focusNextPane() }
+        .accessibilityAction(named: "Next Pane") {
+            let next = split.next()
+            store.focusPane(next.activeTab)
+            axAnnounce("Pane \(next.active + 1) of \(next.tabs.count).")
+        }
         .accessibilityAction(named: "Swap") { store.swapPanes(split) }
         .accessibilityAction(named: "Rotate Split") { store.rotateSplit(split) }
         .accessibilityAction(named: "Separate All Tabs") { store.separateSplit(split) }
         .accessibilityAction(named: "Close Pane") {
-            if let active { store.close(active.id) }
+            if let active { store.archive(active.id) }
         }
     }
 }
@@ -6352,8 +6367,7 @@ struct SplitMenu: View {
         Button("Archive Item") { store.closeSplit(split) }
         if let lead, lead.kind == .today {
             Button("Archive Tabs Below") {
-                guard let i = store.tabs.lastIndex(where: { split.contains($0.id) }) else { return }
-                let below = store.tabs[(i + 1)...].filter { $0.kind == .today && !split.contains($0.id) }
+                let below = store.todayBelow(lead.id)
                 store.archiveToday(below.map(\.id))
                 axAnnounce("Archived \(below.count) tab\(below.count == 1 ? "" : "s").")
             }
@@ -6714,7 +6728,9 @@ private struct TabRowContent: View {
         }
         .accessibilityAction(named: "Rename Tab") { store.renamingTab = tab.id }
         .accessibilityAction(named: "Duplicate Tab") { TabActions.duplicate(tab, in: store) }
-        .accessibilityAction(named: "Favourite Tab") { store.move(tab.id, to: .favourite) }
+        .accessibilityActions {
+            if !store.isPrivate { Button("Favourite Tab") { store.move(tab.id, to: .favourite) } }
+        }
         .accessibilityAction(named: "Close Other Tabs") { closeOthers() }
         .accessibilityAction(named: muted ? "Unmute Tab" : "Mute Tab") {
             TabAudio.toggleMute(tab)
@@ -6793,7 +6809,7 @@ struct SidebarTabContextMenu: View {
         // remains the clicked pane, independently of that row's lead tab.
         let row = store.split(containing: tab.id).flatMap { store.leadPane($0) } ?? tab.id
         if store.selection.contains(row), store.selection.count > 1 {
-            BulkMenu(store: store, count: store.selection.count, kind: store.selection.section ?? tab.kind)
+            BulkMenu(store: store, count: store.selectedPages.count, kind: store.selection.section ?? tab.kind)
             SidebarExtensionMenu(store: store, tab: tab)
         } else {
             TabMenu(store: store, tab: tab)
@@ -6914,8 +6930,7 @@ package struct TabMenu: View {
 
     /// Arc's "Archive Tabs Below": everything after this one in Today, and nothing above it.
     private func archiveBelow() {
-        guard let i = store.tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-        let below = store.tabs[(i + 1)...].filter { $0.kind == .today }
+        let below = store.todayBelow(tab.id)
         store.archiveToday(below.map(\.id))
         axAnnounce("Archived \(below.count) tab\(below.count == 1 ? "" : "s").")
     }
@@ -7369,7 +7384,7 @@ private struct TabRowTrailing: View {
     private func closeButton(_ closing: Tab) -> some View {
         let glyph = TabRowGlyph.decide(kind: closing.kind, suspended: closing.suspended,
                                        pane: pane, atHome: closing.atHome)
-        return Button { store.close(closing.id) } label: {
+        return Button { store.archive(closing.id) } label: {   // ⌘W, as its tooltip says
                 SpaceIcon(glyph.symbol)
                     .font(.system(size: 13, weight: .semibold))
                     .rowTarget()

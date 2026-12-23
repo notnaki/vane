@@ -240,9 +240,11 @@ import WebKit
         #if DEBUG
         offersForTesting.append((url.absoluteString, userInitiated))
         #endif
-        guard let web = tab.existingWeb, frame.webView === web, !tab.suspended,
-              let store = TabStore.all.first(where: { $0.active === tab && $0.profileVisible }),
-              store.externalApp == nil else { return }
+        guard let web = tab.existingWeb, frame.webView === web, !tab.suspended else { return }
+        // A website's sized popup belongs to no store; its card is a sheet on its own window.
+        let store = TabStore.all.first { $0.active === tab && $0.profileVisible }
+        let popup = store == nil ? WebsitePopupWindow.live.first { $0.tab === tab }?.window : nil
+        guard store.map({ $0.externalApp == nil }) ?? (popup.map { $0.attachedSheet == nil } ?? false) else { return }
         let origin = frame.securityOrigin
         let scope = Scope(scheme: origin.protocol, host: origin.host, port: origin.port,
                           profileID: tab.profileID, privateTabID: tab.isPrivate ? tab.id : nil)
@@ -258,10 +260,11 @@ import WebKit
             let app = handler(for: url)
             let topOrigin = Scope(url: web.backForwardList.currentItem?.url ?? web.url,
                                   profileID: tab.profileID)?.origin ?? "an unknown origin"
-            store.externalApp = Prompt(url: url, scope: scope, tabID: tab.id,
-                                       documentID: tab.readingDocumentGeneration,
-                                       scheme: scheme, app: app, name: name(of: app),
-                                       embeddedOn: frame.isMainFrame ? nil : topOrigin)
+            let prompt = Prompt(url: url, scope: scope, tabID: tab.id,
+                                documentID: tab.readingDocumentGeneration,
+                                scheme: scheme, app: app, name: name(of: app),
+                                embeddedOn: frame.isMainFrame ? nil : topOrigin)
+            if let store { store.externalApp = prompt } else if let popup { ask(prompt, on: popup, tab: tab) }
         }
     }
 
@@ -282,7 +285,28 @@ import WebKit
         // An old SwiftUI button action must not approve a new document or prompt.
         guard store.externalApp?.id == prompt.id, accepts(answer, raisedAt: prompt.raisedAt) else { return }
         store.externalApp = nil
-        guard let tab = store.active, tab.id == prompt.tabID, tab.existingWeb != nil, !tab.suspended,
+        guard let tab = store.active else { return }
+        finish(prompt, answer, tab: tab)
+    }
+
+    /// The card on a website popup, told apart from any other sheet there.
+    private final class PopupCard: NSWindow {}
+
+    private static func ask(_ prompt: Prompt, on window: NSWindow, tab: Tab) {
+        let sheet = PopupCard(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        sheet.isReleasedWhenClosed = false
+        sheet.contentViewController = NSHostingController(rootView: LinksHooks.externalAppCard(prompt) {
+            [weak window, weak sheet, weak tab] answer in
+            guard let window, let sheet, let tab, window.attachedSheet === sheet,
+                  accepts(answer, raisedAt: prompt.raisedAt) else { return }
+            window.endSheet(sheet)
+            finish(prompt, answer, tab: tab)
+        })
+        window.beginSheet(sheet)
+    }
+
+    private static func finish(_ prompt: Prompt, _ answer: Answer, tab: Tab) {
+        guard tab.id == prompt.tabID, tab.existingWeb != nil, !tab.suspended,
               tab.readingDocumentGeneration == prompt.documentID else { return }
         switch answer {
         case .cancel:
@@ -306,6 +330,8 @@ import WebKit
         for store in TabStore.all where store.externalApp?.tabID == tab.id {
             store.externalApp = nil
         }
+        if let popup = WebsitePopupWindow.live.first(where: { $0.tab === tab })?.window,
+           let card = popup.attachedSheet as? PopupCard { popup.endSheet(card) }
     }
 }
 

@@ -39,12 +39,12 @@ import UniformTypeIdentifiers
         return true
     }
     package func waitForEdits() async { if let pending { await pending.value } }
-    @discardableResult package func edit(_ change: @escaping @MainActor (inout EaselBoard) -> Void) -> Bool {
+    @discardableResult package func edit(merging: String? = nil, _ change: @escaping @MainActor (inout EaselBoard) -> Void) -> Bool {
         if repository.background {
             guard selected != nil else { return false }
             return performAsync { [self] in
                 guard let selected else { throw EaselStore.Failure.missing }
-                try await repository.mutateAsync(selected, change)
+                try await repository.mutateAsync(selected, merging: merging, change)
                 pruneLiveItems()
             }
         }

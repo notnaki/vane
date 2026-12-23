@@ -689,7 +689,7 @@ extension ArcImport {
             // owns it above. Matching another Arc profile by name onto it would merge two
             // Arc profiles' spaces into one, so only other Vane profiles can match by name.
             if let existing = profiles
-                .first(where: { $0.id != ProfileManager.defaultID
+                .first(where: { $0.id != ProfileManager.defaultID && !out.values.contains($0.id)
                     && $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
                 out[directory] = existing.id
             } else {
@@ -738,10 +738,13 @@ extension ArcImport {
                                          counts: inout Counts) async throws -> UUID? {
         let before = ProfileManager.shared.spaces(for: profileID)
         var replacing: (id: UUID, index: Int, showing: [TabStore])?
-        if let i = before.firstIndex(where: { $0.id != placeholder && $0.name.caseInsensitiveCompare(arc.title) == .orderedSame }) {
-            // Two Arc Spaces sharing a name (untitled ones all read "Space") must not replace
-            // each other: only a Space that was there before this run is replaced.
-            guard update, !createdThisRun.contains(before[i].id) else { counts.spacesSkipped += 1; return nil }
+        if let i = before.firstIndex(where: { 
+            // Two Arc Spaces sharing a name (untitled ones all read "Space") are two Spaces:
+            // only one that was there before this run is a duplicate, or is replaced.
+            $0.id != placeholder && !createdThisRun.contains($0.id)
+                && $0.name.caseInsensitiveCompare(arc.title) == .orderedSame
+        }) {
+            guard update else { counts.spacesSkipped += 1; return nil }
             let old = before[i].id
             let showing = TabStore.all.filter { $0.profileID == profileID && $0.currentSpaceID == old }
             // No cancellation check between the delete and the write below: a delete with
@@ -780,8 +783,14 @@ extension ArcImport {
         space.icon = arc.icon ?? space.icon
         space.pinnedTabURLs = pinnedURLs
         space.tabURLs = todayURLs
-        let workspace = layout(pinned: arc.pinned, today: arc.today)
-        if arc.hasSplitViews || !workspace.splits.isEmpty { space.layout = workspace }
+        var workspace = layout(pinned: arc.pinned, today: arc.today)
+        // Only the layout says a name is the user's own, which the page's title may not replace.
+        if arc.hasSplitViews || !workspace.splits.isEmpty {
+            space.layout = workspace
+        } else if workspace.tabs.contains(where: { $0.customName?.isEmpty == false }) {
+            for i in workspace.tabs.indices where workspace.tabs[i].customName == "" { workspace.tabs[i].customName = nil }
+            space.layout = workspace
+        }
         arc.theme?.apply(to: &space)
         ProfileManager.shared.updateSpace(space)
 
@@ -1120,11 +1129,13 @@ extension ArcImport {
         }
         try check()
         let placeholder = profileID == ProfileManager.defaultID ? emptyPlaceholder(in: profileID) : nil
-        var gained: Set<UUID> = []
+        var gained: Set<UUID> = [], created: Set<UUID> = []
         defer { refreshSpaces(afterImporting: gained) }
         for space in sidebar.spaces {
             try check()
-            if try await write(space, into: profileID, ignoring: placeholder, counts: &counts) != nil {
+            if let id = try await write(space, into: profileID, ignoring: placeholder, createdThisRun: created,
+                                        counts: &counts) {
+                created.insert(id)
                 gained.insert(profileID)
             }
         }
@@ -1250,6 +1261,9 @@ extension ArcImport {
         if c.spacesUpdated > 0 { updated.append("\(c.spacesUpdated) space\(c.spacesUpdated == 1 ? "" : "s")") }
         if c.passwordsUpdated > 0 { updated.append("\(c.passwordsUpdated) password\(c.passwordsUpdated == 1 ? "" : "s")") }
         var tail = c.sidebarWarnings.messages
+        if c.spacesSkipped > 0 {
+            tail.append("\(c.spacesSkipped) Space\(c.spacesSkipped == 1 ? "" : "s") already existed by name and \(c.spacesSkipped == 1 ? "was" : "were") kept.")
+        }
         if c.spacesNotReplaced > 0 {
             tail.append("\(c.spacesNotReplaced) Space\(c.spacesNotReplaced == 1 ? " was" : "s were") not replaced (a locked folder stayed locked, or saving failed); \(c.spacesNotReplaced == 1 ? "it was" : "they were") kept as \(c.spacesNotReplaced == 1 ? "it was" : "they were").")
         }

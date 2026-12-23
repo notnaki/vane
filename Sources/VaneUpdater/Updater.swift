@@ -86,7 +86,15 @@ enum Release {
         for root in applicationsFolders(home: home) where path.hasPrefix(root + "/") {
             return (path, false)
         }
-        return ("/Applications/" + (path as NSString).lastPathComponent, true)
+        // Always by its own name: "Vane 2.app" out of Downloads is still Vane, and a release
+        // holds nothing but a Vane.app.
+        return ("/Applications/Vane.app", true)
+    }
+
+    /// A copy the user renamed where it is installed cannot be updated: the release's bundle is
+    /// looked up by the destination's name, and the installer service refuses any other.
+    static func replaceable(_ destination: String) -> Bool {
+        (destination as NSString).lastPathComponent == "Vane.app"
     }
 
     /// A bundle's `CFBundleShortVersionString`, read straight off disk. No launching, no
@@ -396,6 +404,10 @@ extension Release {
                     dest("/Users/ada/Desktop/vane/Vane.app") == ("/Applications/Vane.app", true)))
         out.append(("...and so is a copy still running off its disk image",
                     dest("/Volumes/Vane/Vane.app") == ("/Applications/Vane.app", true)))
+        out.append(("...by its own name, whatever the copy was renamed to",
+                    dest("/Users/ada/Downloads/Vane 2.app") == ("/Applications/Vane.app", true)))
+        out.append(("an installed copy that was renamed is not offered an update it cannot install",
+                    replaceable("/Applications/Vane.app") && !replaceable(dest("/Applications/Vane Old.app").path)))
         out.append(("a folder that merely ends in Applications is not one of them",
                     dest("/Users/ada/Old Applications/Vane.app").moved))
         out.append(("an app filed in a folder inside Applications is already installed",
@@ -899,9 +911,10 @@ extension Release {
         // one at the destination — see `Release.offerable`. Measuring it against the running
         // copy alone armed offers that `install` would later refuse, which cost a whole zip
         // per press and came back every half hour.
+        let destination = Self.destinationBundle
         let newer = tag.flatMap {
-            Release.offerable(tag: $0, running: Self.currentVersion,
-                              installed: Self.destinationBundle.version)
+            Release.replaceable(destination.url.path)
+                ? Release.offerable(tag: $0, running: Self.currentVersion, installed: destination.version) : nil
         }
         switch Release.answer(newer: newer, manual: !silent, reachable: true) {
         case .upToDate:

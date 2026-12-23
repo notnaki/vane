@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 @testable import Vane
 
@@ -64,5 +65,88 @@ final class AppLinkTests: XCTestCase {
         questions.answered(yes: true)
         questions.committed()
         XCTAssertTrue(questions.mayAsk(tapped: false), "A new page may ask again")
+        questions.answered(yes: false)
+        XCTAssertTrue(questions.mayAsk(tapped: true))
+        questions.closed()
+        XCTAssertFalse(questions.mayAsk(tapped: false), "An alert() doesn't lift the hush")
+        XCTAssertTrue(questions.mayAsk(tapped: true))
+        questions.answered(yes: true)
+        XCTAssertTrue(questions.mayAsk(tapped: false), "A site you just let through may offer its download")
     }
+
+    /// Cancelling a download must not leave the address bar, Reload or a new-window link dead.
+    @MainActor func testWhatYouAskForCountsAsATapOnce() {
+        let delegate = PageDelegate(), web = WKWebView()
+        let url = URL(string: "https://example.com/file.zip")!
+        let tab = Tab(.init(id: UUID(), spaceID: Local.space, url: url, title: ""))
+        delegate.tab = tab
+        let load = FakeAction(.other, user: false), reload = FakeAction(.reload, user: false)
+        for action in [load, reload] {
+            _ = Unmanaged.passRetained(action)
+            tab.typed = url
+            delegate.webView(web, decidePolicyFor: action, preferences: WKWebpagePreferences()) { _, _ in }
+            XCTAssertTrue(delegate.tapped)
+            delegate.webView(web, decidePolicyFor: action, preferences: WKWebpagePreferences()) { _, _ in }
+            XCTAssertFalse(delegate.tapped, "The page repeating it is the page's own")
+        }
+    }
+
+    @MainActor func testPageDialogsNameTheirSiteAndAlwaysAnswer() async throws {
+        XCTAssertEqual(PageDelegate.speaker(host: "shop.example", page: "shop.example", mainFrame: true), "shop.example says")
+        XCTAssertEqual(PageDelegate.speaker(host: "ad.example", page: "shop.example", mainFrame: false), "An embedded page on “shop.example” says")
+        // Not on screen: WebKit still gets each answer, or the page's script would hang.
+        let tab = Tab(.init(id: UUID(), spaceID: Local.space, url: URL(string: "about:blank")!, title: ""))
+        let result = try await tab.webView.evaluateJavaScript("alert('a'); String(confirm('b')) + prompt('c')") as? String
+        XCTAssertEqual(result, "falsenull")
+    }
+
+    @MainActor func testMobileAndDesktopAreBothRemembered() {
+        let url = URL(string: "https://\(UUID().uuidString.lowercased()).example/")!
+        let saved = ["desktopSites", "mobileSites"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        defer { for (key, value) in saved { UserDefaults.standard.set(value, forKey: key) } }
+        XCTAssertNil(SitePrefs.desktop(url))
+        SitePrefs.setDesktop(true, for: url)
+        XCTAssertEqual(SitePrefs.desktop(url), true)
+        SitePrefs.setDesktop(false, for: url)
+        XCTAssertEqual(SitePrefs.desktop(url), false)
+    }
+
+    @MainActor func testOnlyAddressesOpenAsAddresses() {
+        let browser = Browser()
+        for text in ["3.14", "v1.2", "ada@example.com", "hello", "swift 6.2 concurrency"] {
+            XCTAssertEqual(browser.destination(for: text), browser.engine.url(for: text), text)
+        }
+        for text in ["example.com", "example.com:8080/a?b=c", "localhost:3000", "192.168.1.1", "[::1]:80"] {
+            XCTAssertEqual(browser.destination(for: text)?.absoluteString, "https://" + text)
+        }
+    }
+
+    /// The answer to a tapped link is judged by that tap; a script's load after it isn't.
+    @MainActor func testADownloadRemembersTheTapThatLedToIt() {
+        let delegate = PageDelegate(), web = WKWebView()
+        let link = FakeAction(.linkActivated, user: true), script = FakeAction(.other, user: false), redirect = FakeAction(.other, user: false, redirect: true)
+        // WebKit's classes can't be freed when made by hand.
+        for action in [link, script, redirect] { _ = Unmanaged.passRetained(action) }
+        func decide(_ action: WKNavigationAction) {
+            delegate.webView(web, decidePolicyFor: action, preferences: WKWebpagePreferences()) { _, _ in }
+        }
+        decide(link)
+        XCTAssertTrue(delegate.tapped)
+        decide(redirect)
+        XCTAssertTrue(delegate.tapped, "A redirect is still the tapped load")
+        decide(script)
+        XCTAssertFalse(delegate.tapped)
+    }
+}
+
+/// A main-frame navigation as WebKit would report it.
+private final class FakeAction: WKNavigationAction {
+    private let type: WKNavigationType, user: Bool, redirected: Bool
+    init(_ type: WKNavigationType, user: Bool, redirect: Bool = false) { self.type = type; self.user = user; redirected = redirect; super.init() }
+    override var navigationType: WKNavigationType { type }
+    override var request: URLRequest { URLRequest(url: URL(string: "https://example.com/file.zip")!) }
+    override var targetFrame: WKFrameInfo? { nil }
+    override var shouldPerformDownload: Bool { false }
+    @objc(_isUserInitiated) func isUserInitiated() -> Bool { user }
+    @objc(_isRedirect) func isRedirect() -> Bool { redirected }
 }

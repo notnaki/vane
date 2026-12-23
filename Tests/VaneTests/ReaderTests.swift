@@ -32,6 +32,22 @@ import XCTest
         XCTAssertEqual(probe["words"], result.words)
         return result
     }
+    func testSpacesUnspacedLanguagesAndLazyImagesSurvive() async throws {
+        let headed = try await extraction("<article>\n<!-- entry --> <header>x</header> <h1>My long headline</h1><p>\(prose)</p><p>\(prose)</p></article>")
+        XCTAssertFalse(Reader.plainText(headed.nodes).contains("My long headline"), "the title above the article already says it")
+
+        let joined = try await extraction("<article><p><em>Hello</em> <strong>world</strong> by <a href='/a'>Ada</a> <a href='/b'>Bob</a></p><p>\(prose)</p><p>\(prose)</p></article>")
+        XCTAssertTrue(Reader.plainText(joined.nodes).contains("Hello world by Ada Bob"))
+
+        let japanese = String(repeating: "これは読みやすい記事の本文です、詳細と根拠があります。", count: 40)
+        let article = try await extraction("<article><p>\(japanese)</p><p>\(japanese)</p></article>")
+        XCTAssertTrue(Reader.isEnough(words: article.words))
+
+        let pixel = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="
+        let lazy = try await extraction("<article><p>\(prose)</p><p>\(prose)</p><img src='\(pixel)' data-srcset='/big.jpg 1x, /bigger.jpg 2x'><img src='\(pixel)' data-src='/other.jpg'><p>\(prose)</p></article>")
+        let html = Reader.render(lazy.nodes, base: nil)
+        XCTAssertTrue(html.contains("https://reader.test/big.jpg") && html.contains("https://reader.test/other.jpg"), html)
+    }
     func testPageJSONSerializerCannotForgeReaderExtraction() async throws {
         let web = try await fixture("""
             <article><h1>Original article</h1><p>ORIGINAL \(prose)</p></article>

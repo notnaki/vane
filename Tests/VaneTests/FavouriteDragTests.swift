@@ -147,7 +147,7 @@ import XCTest
         XCTAssertEqual(store.tabs.map(\.id), original)
     }
 
-    private func makeStore(isPrivate: Bool = true) -> TabStore {
+    private func makeStore(isPrivate: Bool = false) -> TabStore {
         _ = NSApplication.shared
         let store = TabStore(isPrivate: isPrivate, profileID: UUID())
         store.tabs = (0..<3).map { _ in Tab(isPrivate: isPrivate, profileID: store.profileID) }

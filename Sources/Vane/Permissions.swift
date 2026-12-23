@@ -387,6 +387,16 @@ import WebKit
         effective(scope: scope, type: type) == nil && effective(scope: scope, type: type, tabID: tabID) == true
     }
 
+    /// Forget one saved answer and leave the site's others alone.
+    package static func reset(_ grant: Grant) {
+        cancelPrompts(scope: grant.scope, type: grant.type)
+        revoke(scope: grant.scope, type: grant.type)
+        for id in Array(onceAnswers.keys) {
+            onceAnswers[id]?[grant.scope]?.remove(grant.type)
+        }
+        forget(scope: grant.scope, type: grant.type)
+    }
+
     package static func reset(scope: Scope) {
         cancelPrompts(scope: scope)
         revoke(scope: scope)
@@ -420,13 +430,14 @@ import WebKit
 
     package struct Grant: Identifiable, Equatable, Sendable {
         package let scope: Scope
+        let type: Kind
         package let what: String
         package let allowed: Bool
         package var id: String { scope.origin + "." + what }
     }
 
     /// Old host-only keys cannot safely map to one origin or profile, so they are ignored.
-    package static func parse(key: String) -> (scope: Scope, what: String)? {
+    package static func parse(key: String) -> (scope: Scope, type: Kind, what: String)? {
         guard key.hasPrefix(prefix) else { return nil }
         let fields = key.dropFirst(prefix.count)
             .split(separator: ".", maxSplits: 4, omittingEmptySubsequences: false)
@@ -434,24 +445,23 @@ import WebKit
               let port = Int(fields[3]),
               let scope = Scope(scheme: String(fields[2]), host: String(fields[4]),
                                 port: port, profileID: profileID) else { return nil }
-        let what: String
-        switch fields[1] {
-        case "camera": what = "Camera"
-        case "microphone": what = "Microphone"
-        case "cameraAndMicrophone": what = "Camera and microphone"
-        case "location": what = "Location"
-        case "popups": what = "Pop-ups"
-        case "notifications": what = "Notifications"
-        default: return nil
+        guard let type = Kind(rawValue: String(fields[1])) else { return nil }
+        let what = switch type {
+        case .camera: "Camera"
+        case .microphone: "Microphone"
+        case .cameraAndMicrophone: "Camera and microphone"
+        case .location: "Location"
+        case .popups: "Pop-ups"
+        case .notifications: "Notifications"
         }
-        return (scope, what)
+        return (scope, type, what)
     }
 
     package static func all(profileID: UUID) -> [Grant] {
         defaults.dictionaryRepresentation().compactMap { name, value in
             guard let parsed = parse(key: name), parsed.scope.profileID == profileID,
                   let allowed = value as? Bool else { return nil }
-            return Grant(scope: parsed.scope, what: parsed.what, allowed: allowed)
+            return Grant(scope: parsed.scope, type: parsed.type, what: parsed.what, allowed: allowed)
         }
         .sorted { $0.id < $1.id }
     }

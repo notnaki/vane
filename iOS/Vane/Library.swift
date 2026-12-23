@@ -28,6 +28,8 @@ struct SpaceRow: Identifiable, Hashable {
     /// Incognito, as on the Mac: black, never saved, never synced.
     static let incognito = SpaceRow(id: Profile.incognito.id, profileID: Profile.incognito.id, name: "Incognito",
                                     icon: "eyeglasses", colorHex: "#000000", appearance: "dark")
+    /// What a Space without a colour of its own shows.
+    static let plainHex = "#6E7DD2"
     var palette: [String] { colors ?? colorHex.map { [$0] } ?? [] }
 }
 struct LinkRow: Identifiable, Hashable {
@@ -81,10 +83,17 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     /// After synced changes that can remove Spaces, so tabs in one that's gone can move to one that's left.
     var onSpacesChanged: () -> Void = {}
     private let file = Store.directory.appending(path: "library.json")
+    /// The saved library couldn't be read, so this one began empty. Kept across launches until
+    /// `restore`: captured before that, everything missing would read as deleted here and
+    /// iCloud would delete it on every device.
+    private(set) var lost = UserDefaults.standard.bool(forKey: "libraryLost")
+    /// The last save failed (a full disk): what's on disk is older than `items`.
+    @ObservationIgnored private var unsaved = false
 
     init(deviceID: String) {
         self.deviceID = deviceID
-        if let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode([String: ICloudItem].self, from: data) { items = saved }
+        do { items = try JSONDecoder().decode([String: ICloudItem].self, from: Data(contentsOf: file)) }
+        catch { if FileManager.default.fileExists(atPath: file.path) { setLost(true) } }
         keepASpace()
     }
     /// There is always a Space to be in, as when the app first opens.
@@ -132,11 +141,21 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     /// Pinned tabs not inside a folder.
     func pinned(space: UUID) -> [LinkRow] { pinnedRows(space: space, folder: nil) }
     private func pinnedRows(space: UUID, folder: UUID?) -> [LinkRow] {
-        all(.pinnedTabs).filter { $0.parentID == space.uuidString && value($0, "parentFolderID", UUID?.self) ?? nil == folder }.compactMap { item in
-            guard let url = value(item, "url", URL.self) else { return nil }
-            let title = value(item, "customName", String.self) ?? value(item, "title", String.self)
-            return LinkRow(id: item.key, url: url, title: title.flatMap { $0.isEmpty ? nil : $0 } ?? url.host() ?? url.absoluteString)
-        }
+        all(.pinnedTabs).filter { $0.parentID == space.uuidString && value($0, "parentFolderID", UUID?.self) ?? nil == folder }.compactMap(pinnedRow)
+    }
+    private func pinnedRow(_ item: ICloudItem) -> LinkRow? {
+        guard let url = value(item, "url", URL.self) else { return nil }
+        let title = value(item, "customName", String.self) ?? value(item, "title", String.self)
+        return LinkRow(id: item.key, url: url, title: title.flatMap { $0.isEmpty ? nil : $0 } ?? url.host() ?? url.absoluteString)
+    }
+    /// This page's pin, whatever folder it's in. A locked folder keeps what it holds to itself.
+    func pin(_ url: URL, space: UUID) -> LinkRow? {
+        all(.pinnedTabs).first { $0.parentID == space.uuidString && value($0, "url", URL.self) == url && !inLockedFolder($0) }.flatMap(pinnedRow)
+    }
+    private func inLockedFolder(_ item: ICloudItem, depth: Int = 0) -> Bool {
+        guard depth < 10, let parent = value(item, "parentFolderID", UUID?.self) ?? nil,
+              let folder = items[ICloudIdentity.recordKey(category: .sidebarFolders, id: parent.uuidString, profileID: item.profileID)] else { return false }
+        return value(folder, "requiresAuthentication", Bool.self) == true || inLockedFolder(folder, depth: depth + 1)
     }
     /// The Pinned section's folders, then Today's, nested as on the Mac: at most three levels
     /// (`Pins.maxDepth`), however deep a synced or imported chain goes.
@@ -232,17 +251,24 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     }
     func remove(_ key: String) { items[key] = nil; save(); onEdit() }
 
+    /// After the last one: positions have gaps, and a Space's run over its foldered pins too.
+    private func nextPosition(_ items: [ICloudItem]) -> Int {
+        (items.map(position).filter { $0 < .max }.max() ?? -1) + 1
+    }
+    /// Only web pages can be kept: a `blob:` page means nothing on another device, and a Mac
+    /// refuses the whole sync over one.
+    static func canKeep(_ url: URL) -> Bool { ["http", "https"].contains(url.scheme?.lowercased() ?? "") }
     func addFavourite(_ url: URL, profile: UUID) {
         let raw = url.absoluteString
-        guard !favourites(profile: profile).contains(where: { $0.url == url }) else { return }
+        guard Self.canKeep(url), !favourites(profile: profile).contains(where: { $0.url == url }) else { return }
         put(.favourites, id: Self.stable("\(profile)|\(raw)"), profile: profile, parent: nil,
-            ["url": enc(raw), "position": enc(favourites(profile: profile).count), "customName": enc(String?.none)])
+            ["url": enc(raw), "position": enc(nextPosition(all(.favourites).filter { $0.profileID == profile })), "customName": enc(String?.none)])
     }
     func addPinned(_ url: URL, title: String, space: SpaceRow) {
-        guard !pinned(space: space.id).contains(where: { $0.url == url }) else { return }
+        guard Self.canKeep(url), pin(url, space: space.id) == nil else { return }
         put(.pinnedTabs, id: UUID().uuidString, profile: space.profileID, parent: space.id.uuidString,
-            ["url": enc(url), "title": enc(title), "customName": enc(String?.none), "position": enc(pinned(space: space.id).count),
-             "spaceID": enc(space.id), "parentFolderID": enc(UUID?.none)])
+            ["url": enc(url), "title": enc(title), "customName": enc(String?.none),
+             "position": enc(nextPosition(all(.pinnedTabs).filter { $0.parentID == space.id.uuidString })), "spaceID": enc(space.id), "parentFolderID": enc(UUID?.none)])
     }
     /// Bookmark and history fields are written the way the Mac's Store writes them
     /// (JSONSerialization), so the Mac's read-back is byte-identical and sends no echo.
@@ -272,24 +298,29 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     @discardableResult func addSpace(_ name: String, profile: UUID) -> UUID {
         let id = UUID()
         put(.spaces, id: id.uuidString, profile: profile, parent: nil,
-            ["name": enc(name), "position": enc(spaces.filter { $0.profileID == profile }.count)])
+            ["name": enc(name), "position": enc(nextPosition(all(.spaces).filter { $0.profileID == profile }))])
         return id
     }
     func renameSpace(_ space: SpaceRow, to name: String) { editSpace(space) { $0["name"] = enc(name) } }
 
-    /// The same fields the Mac's theme editor writes (`Spaces.setThemeColors`): its exact
-    /// P3 palette is dropped, so the Mac reads these hex colours as the theme.
+    /// The same fields the Mac's theme editor writes (`Spaces.setThemeColors`): with new
+    /// colours its exact P3 palette is dropped, so the Mac reads these hex ones as the theme.
     func setTheme(_ space: SpaceRow) {
         let colors = Array(space.palette.prefix(3))
+        let old = spaces.first { $0.id == space.id }?.palette ?? []
+        // The editor shows Vane's own colour for a Space without one; left alone, that isn't a choice.
+        let recoloured = colors != Array((old.isEmpty ? [SpaceRow.plainHex] : old).prefix(3))
         editSpace(space) { fields in
-            fields["colors"] = colors.isEmpty ? nil : enc(colors)
-            fields["colorHex"] = colors.first.map(enc)
-            fields["themePalette"] = nil; fields["themeHarmony"] = nil
+            if recoloured {
+                fields["colors"] = colors.isEmpty ? nil : enc(colors)
+                fields["colorHex"] = colors.first.map(enc)
+                fields["themePalette"] = nil; fields["themeHarmony"] = nil
+            }
             fields["tint"] = space.tint.map(enc)
             fields["grain"] = space.grain.map(enc)
             fields["appearance"] = space.appearance.map(enc)
             fields["icon"] = space.icon.flatMap { $0.isEmpty ? nil : enc($0) }
-            fields["name"] = enc(space.name)
+            if !space.name.allSatisfy(\.isWhitespace) { fields["name"] = enc(space.name) }
         }
     }
     private func editSpace(_ space: SpaceRow, _ change: (inout [String: Data]) -> Void) {
@@ -315,7 +346,14 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     private func isOwnTab(_ item: ICloudItem) -> Bool { item.category == .openTabs && item.id.hasPrefix(deviceID + "|") }
 
     func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
-        var out = items.values.filter { enabled.contains($0.category) && $0.profileID != Local.profile && !isOwnTab($0) }
+        guard !lost else { throw ICloudFailure.storage("Vane couldn't read its library, so nothing was synced.") }
+        // The next launch reads the disk: anything synced but not on it would look deleted then.
+        if unsaved { try write() }
+        // A page kept before `canKeep` goes, here and from iCloud.
+        var out = items.values.filter { item in
+            enabled.contains(item.category) && item.profileID != Local.profile && !isOwnTab(item)
+                && !([.favourites, .pinnedTabs].contains(item.category) && value(item, "url", URL.self).map(Self.canKeep) == false)
+        }
         if enabled.contains(.openTabs) {
             out += try ownTabs().map { tab in
                 ICloudItem(category: .openTabs, id: tab.id, profileID: tab.profileID, parentID: tab.spaceID?.uuidString, fields: try ICloudItem.encodedFields(tab))
@@ -374,10 +412,21 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         onSpacesChanged()
     }
 
+    private func setLost(_ on: Bool) { lost = on; UserDefaults.standard.set(on, forKey: "libraryLost") }
+    /// After the saved library couldn't be read: the sync journal's copy of every synced record, back in place.
+    func restore(_ records: [ICloudItem]) {
+        items.merge(records.map { ($0.key, $0) }) { mine, _ in mine }
+        setLost(false)
+        save()
+        onSpacesChanged()
+    }
+
     // ponytail: rewrites the whole file on each edit; with history sync on that is every
     // visit. Debounce or move to SQLite if large synced histories make this measurable.
-    private func save() {
-        try? FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(items).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    private func save() { do { try write() } catch { unsaved = true } }
+    private func write() throws {
+        try FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(items).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        unsaved = false
     }
 }

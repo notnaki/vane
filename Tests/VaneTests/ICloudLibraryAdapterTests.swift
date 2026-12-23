@@ -381,6 +381,96 @@ import VaneCore
         XCTAssertTrue(store.managedBookmarks().isEmpty)
     }
 
+    func testASpaceValueClearedOnAnotherDeviceClearsHere() async throws {
+        let (_, _, manager, adapter) = try fixture()
+        let pid = manager.profiles[0].id
+        var space = manager.createSpace(name: "Themed", in: pid)
+        space.appearance = "light"; space.icon = "leaf"; space.pinnedTabURLs = [URL(string: "https://pin.example")!]
+        XCTAssertTrue(manager.updateSpace(space))
+        let baseline = try await adapter.capture([.spaces])
+        var incoming = try XCTUnwrap(baseline.first { $0.id == space.id.uuidString })
+        incoming.fields["appearance"] = nil
+        try await ICloudApplyContext.$baseline.withValue(Dictionary(uniqueKeysWithValues: baseline.map { ($0.key, $0) })) {
+            try await adapter.apply([incoming], deleted: [], enabled: [.spaces])
+        }
+        var saved = try XCTUnwrap(manager.spaces(for: pid).first { $0.id == space.id })
+        XCTAssertNil(saved.appearance, "back to following the browser, as on the other device")
+        XCTAssertEqual(saved.icon, "leaf")
+        XCTAssertEqual(saved.pinnedTabURLs, space.pinnedTabURLs)
+        // Changed here since the last sync: the local edit wins.
+        saved.icon = "star"; XCTAssertTrue(manager.updateSpace(saved))
+        incoming.fields["icon"] = nil
+        try await ICloudApplyContext.$baseline.withValue(Dictionary(uniqueKeysWithValues: baseline.map { ($0.key, $0) })) {
+            try await adapter.apply([incoming], deleted: [], enabled: [.spaces])
+        }
+        XCTAssertEqual(manager.spaces(for: pid).first { $0.id == space.id }?.icon, "star")
+    }
+
+    func testAFolderNestedTooDeepByTwoMacsGoesToTheTop() async throws {
+        let (_, defaults, manager, adapter) = try fixture()
+        let pid = manager.profiles[0].id
+        let space = manager.createSpace(name: "Deep", in: pid)
+        let chain = (0...Pins.maxDepth).map { Folder(name: "\($0)") }, lone = Folder(name: "Lone")
+        let shape = Pins(entries: chain.enumerated().map { index, folder in
+            .init(row: .folder(folder), parent: index == 0 ? nil : chain[index - 1].id)
+        } + [.init(row: .folder(lone), parent: nil)])
+        let key = TabStore.shapeKey(.pinned, space: space.id, profileID: pid)
+        defaults.set(try JSONEncoder().encode(shape), forKey: key)
+        let captured = try await adapter.capture([.sidebarFolders])
+        var moved = try XCTUnwrap(captured.first { $0.id == lone.id.uuidString })
+        moved.fields["parentFolderID"] = try JSONEncoder().encode(chain[Pins.maxDepth].id)
+        try await adapter.apply([moved], deleted: [], enabled: [.sidebarFolders])
+        let after = try await adapter.capture([.sidebarFolders])
+        let saved = try XCTUnwrap(after.first { $0.id == lone.id.uuidString })
+        XCTAssertNil(try saved.fields["parentFolderID"].flatMap { try JSONDecoder().decode(UUID?.self, from: $0) })
+    }
+
+    func testPinnedTabsAndFoldersKeepTheirOrder() async throws {
+        let enabled: Set<ICloudCategory> = [.profiles, .spaces, .pinnedTabs, .sidebarFolders]
+        let first = Folder(name: "First"), second = Folder(name: "Second")
+        // The same address twice, folders with loose tabs between and after them.
+        let pages = ["a", "b", "same", "c", "same", "d"].map {
+            let url = URL(string: "https://example.com/\($0)")!
+            return SpaceLayout.Page(id: UUID(), url: url, kind: .pinned, title: $0, home: url)
+        }
+        func tab(_ index: Int, in folder: Folder? = nil) -> Pins.Entry { .init(row: .tab(pages[index].id.uuidString), parent: folder?.id) }
+        func top(_ folder: Folder) -> Pins.Entry { .init(row: .folder(folder)) }
+        func save(_ entries: [Pins.Entry], space: Space, in manager: ProfileManager) {
+            var space = space
+            let pins = Pins(entries: entries)
+            let tabs = pins.tabs.map { id in pages.first { $0.id.uuidString == id }! }
+            space.pinnedTabURLs = tabs.map(\.savedURL)
+            space.layout = SpaceLayout(tabs: tabs, pins: pins, today: Pins(), splits: [])
+            XCTAssertTrue(manager.updateSpace(space))
+        }
+        let (_, _, manager, adapter) = try fixture()
+        let pid = manager.profiles[0].id
+        let space = manager.createSpace(name: "Pins", in: pid)
+        let (_, _, otherManager, other) = try fixture()
+        func rows(_ manager: ProfileManager) -> [String] {
+            (manager.spaces(for: pid).first { $0.id == space.id }?.layout?.pins.entries ?? []).map { "\($0.id) \($0.parent?.uuidString ?? "-")" }
+        }
+        let orders: [[Pins.Entry]] = [
+            [top(first), tab(0, in: first), tab(1, in: first), tab(2), top(second), tab(3, in: second), tab(4), tab(5)],
+            // Loose tabs reordered, one tab out of a folder, one into the other, folders swapped.
+            [tab(5), top(second), tab(3, in: second), tab(0, in: second), tab(4), tab(1), tab(2), top(first)],
+            [top(first), top(second), tab(2), tab(0), tab(1), tab(3), tab(4), tab(5)],
+        ]
+        for entries in orders {
+            save(entries, space: space, in: manager)
+            let expected = entries.map { "\($0.id) \($0.parent?.uuidString ?? "-")" }
+            let captured = try await adapter.capture(enabled)
+            XCTAssertEqual(rows(manager), expected)
+            try await adapter.apply(captured, deleted: [], enabled: enabled)
+            XCTAssertEqual(rows(manager), expected, "Applying what is already here moves nothing")
+            try await other.apply(captured, deleted: [], enabled: enabled)
+            XCTAssertEqual(rows(otherManager), expected, "The other Mac shows the same order")
+            let readback = try await other.capture(enabled)
+            XCTAssertEqual(readback.filter { $0.category == .pinnedTabs || $0.category == .sidebarFolders }.map(\.id),
+                           captured.filter { $0.category == .pinnedTabs || $0.category == .sidebarFolders }.map(\.id))
+        }
+    }
+
     func testKnownBaselineEntitiesDeletedLocallyAreNotRecreatedByStaleApply() async throws {
         let (_, defaults, manager, adapter) = try fixture()
         let pid = manager.profiles[0].id

@@ -96,7 +96,11 @@ import vane
             queueMicrotask(() => withLastError(error, callback));
           };
           Object.defineProperty(storage, 'managed', {configurable: true, value: Object.freeze({
-            get: read(() => ({})), getKeys: read(() => []), getBytesInUse: read(() => 0),
+            // Nothing is managed, so a query with defaults gets its own defaults back.
+            get: (...args) => {
+              const query = args[0];
+              return read(() => query && typeof query === 'object' && !Array.isArray(query) ? {...query} : {})(...args);
+            }, getKeys: read(() => []), getBytesInUse: read(() => 0),
             set: readOnly, remove: readOnly, clear: readOnly, setAccessLevel: readOnly,
             onChanged: Object.freeze({addListener() {}, removeListener() {}, hasListener: () => false, hasListeners: () => false})
           })});
@@ -426,9 +430,16 @@ import vane
                   request.signal.throwIfAborted();
                   const body = ['GET', 'HEAD'].includes(request.method) ? null : encode(await request.clone().arrayBuffer());
                   const aborted = new Promise((resolve, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason), {once: true}));
-                  const reply = await Promise.race([ask('fetch', {url: request.url, method: request.method, headers: [...request.headers], body, ua: navigator.userAgent}), aborted]);
+                  const reply = await Promise.race([ask('fetch', {url: request.url, method: request.method, headers: [...request.headers], body, redirect: request.redirect, ua: navigator.userAgent}), aborted]);
                   // Not a site the extension may access: WebKit's answer, as before.
                   if (reply === null) return nativeFetch(request);
+                  // As `redirect: 'manual'` gives a page: that it was redirected, not where to.
+                  if (reply.redirected === 'manual') {
+                    const response = Response.error();
+                    Object.defineProperties(response, {type: {value: 'opaqueredirect'}, url: {value: reply.url}});
+                    return response;
+                  }
+                  if (reply.redirected) throw new TypeError('Failed to fetch');
                   const response = new Response([101, 103, 204, 205, 304].includes(reply.status) || request.method === 'HEAD' ? null : decode(reply.body),
                                                 {status: reply.status, statusText: reply.statusText, headers: reply.headers});
                   Object.defineProperties(response, {url: {value: reply.url}, redirected: {value: reply.url !== request.url}});
@@ -840,7 +851,7 @@ import vane
                 // Only use URLs WebKit revealed to this extension. Suspend history changes
                 // until a pending navigation commits or fails, keeping the previous document on failure.
                 const documents = new Map(), history = new Map(), fragments = new Map(), navigating = new Set();
-                let subscription = 0;
+                let subscription = 0, seeding = false;
                 const committed = details => {
                   if (details.frameId !== 0) return;
                   navigating.delete(details.tabId);
@@ -857,9 +868,14 @@ import vane
                     return value.some(item => Array.isArray(item) ? item[0] <= port && port <= item[1] : item === port);
                   }
                   const parts = {host: url.hostname, path: url.pathname, query: url.search.slice(1), url: url.href.split('#')[0]};
+                  if (key === 'urlMatches' || key === 'originAndPathMatches') {
+                    try { return new RegExp(value).test(key === 'urlMatches' ? parts.url : url.origin + url.pathname); } catch { return false; }
+                  }
                   const field = /^(host|path|query|url)(Equals|Contains|Prefix|Suffix)$/.exec(key);
                   if (!field) return false;
-                  const text = parts[field[1]];
+                  // Chrome puts a dot before the host here, so '.example.com' finds example.com too.
+                  const dotted = field[1] === 'host' && (field[2] === 'Contains' || field[2] === 'Suffix');
+                  const text = (dotted ? '.' : '') + parts[field[1]];
                   switch (field[2]) {
                     case 'Equals': return text === value;
                     case 'Contains': return text.includes(value);
@@ -868,12 +884,19 @@ import vane
                   }
                 });
                 const updated = (tabId, change, tab) => {
-                  const doc = documents.get(tabId);
-                  if (navigating.has(tabId) || !doc || !change.url || change.url === doc.url || (change.status ?? tab?.status) === 'loading') return;
+                  let doc = documents.get(tabId);
+                  // This change can be what woke the worker, or beat `query` to the new address.
+                  // The address before it is then unknown; the change itself is not.
+                  const unknown = doc ? doc.seeded && change.url === doc.url : seeding;
+                  if (navigating.has(tabId) || !(doc || unknown) || !change.url || (change.url === doc?.url && !unknown)
+                      || (change.status ?? tab?.status) === 'loading') return;
                   let next, previous;
-                  try { next = new URL(change.url); previous = new URL(doc.url); } catch { return; }
-                  if (next.protocol !== previous.protocol || next.host !== previous.host) return;
-                  const listeners = next.href.split('#')[0] === previous.href.split('#')[0] ? fragments : history;
+                  try { next = new URL(change.url); previous = unknown ? null : new URL(doc.url); } catch { return; }
+                  if (previous ? next.protocol !== previous.protocol || next.host !== previous.host : !/^https?:$/.test(next.protocol)) return;
+                  const sameDocument = previous ? next.href.split('#')[0] === previous.href.split('#')[0] : next.hash !== '';
+                  const listeners = sameDocument ? fragments : history;
+                  if (!doc) documents.set(tabId, doc = {});
+                  doc.seeded = false;
                   doc.url = change.url;
                   const details = {tabId, frameId: 0, parentFrameId: -1, frameType: 'outermost_frame',
                     url: change.url, timeStamp: Date.now(), ...(doc.documentId ? {documentId: doc.documentId} : {})};
@@ -890,11 +913,15 @@ import vane
                       for (const [source, handler] of sources) source.addListener(handler);
                       // Workers can start after a tab committed. Never overwrite a newer commit.
                       const token = ++subscription;
-                      if (api.tabs.query) api.tabs.query({}).then(tabs => {
-                        if (token !== subscription) return;
-                        for (const {id, url} of tabs)
-                          if (url && !documents.has(id)) documents.set(id, {url});
-                      }).catch(() => {});
+                      if (api.tabs.query) {
+                        seeding = true;
+                        api.tabs.query({}).then(tabs => {
+                          if (token !== subscription) return;
+                          seeding = false;
+                          for (const {id, url} of tabs)
+                            if (url && !documents.has(id)) documents.set(id, {url, seeded: true});
+                        }).catch(() => { if (token === subscription) seeding = false; });
+                      }
                     }
                     listeners.set(listener, filter?.url);
                   },

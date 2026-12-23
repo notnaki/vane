@@ -30,7 +30,13 @@ import SwiftUI
     }
     static var namespace: String? { Store.overrideDirectory.map { UserDefaults.suiteName(forDataDir: $0) } }
     static var revision: Int { UserDefaults.vane.integer(forKey: "aiSettingsRevision") }
-    static func save(_ state: AIConnections) { state.save(UserDefaults.vane); settingsChanged() }
+    static func save(_ state: AIConnections) {
+        let changed = Self.state.features(differingFrom: state)
+        state.save(UserDefaults.vane)
+        // A renamed or unused connection changes no answer.
+        if !changed.isEmpty { settingsChanged(names: changed.contains(.tabTitles)) }
+    }
+    private static func namesTabs(_ connection: AIConnection) -> Bool { state.connection(for: .tabTitles)?.id == connection.id }
     static func key(_ connection: AIConnection) -> String? { AIKeys.read(account: connection.credentialAccount, namespace: namespace) }
     static func credentials(_ connection: AIConnection) -> ChatGPTOAuth.Credentials? { ChatGPTOAuth.Credentials.restore(key(connection)) }
     static func hasKey(_ connection: AIConnection) -> Bool { key(connection) != nil }
@@ -56,22 +62,22 @@ import SwiftUI
         let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard connection.provider != .chatGPT, ChatGPTOAuth.safeToken(key) else { return false }
         guard AIKeys.save(key, account: connection.credentialAccount, namespace: namespace) == errSecSuccess else { return false }
-        settingsChanged(); return true
+        settingsChanged(names: namesTabs(connection)); return true
     }
     static func removeKey(_ connection: AIConnection) -> Bool {
         guard AIKeys.remove(account: connection.credentialAccount, namespace: namespace) == errSecSuccess else { return false }
         sessions.removeValue(forKey: sessionID(connection))?.invalidate()
-        settingsChanged(); return true
+        settingsChanged(names: namesTabs(connection)); return true
     }
     static func remove(_ connection: AIConnection) -> Bool {
         guard removeKey(connection) else { return false }
         var next = state; next.remove(connection.id); save(next); return true
     }
-    static func settingsChanged() {
+    static func settingsChanged(names: Bool = true) {
         UserDefaults.vane.set(revision + 1, forKey: "aiSettingsRevision")
         pendingRequests.values.forEach { $0.cancel() }
         limitedUntil.removeAll()
-        TidyTitles.invalidateGeneratedNames()
+        if names { TidyTitles.invalidateGeneratedNames() }
     }
     static var hostID: String {
         if let saved = UserDefaults.vane.string(forKey: "chatGPTHostID") { return saved }
@@ -101,6 +107,7 @@ import SwiftUI
         var updated = original; updated.registration = registration
         // A model always comes from the account's catalog, selected explicitly in settings.
         var next = state; next.update(updated); save(next)
+        settingsChanged(names: namesTabs(original))
         sessions.removeValue(forKey: sessionID(original))?.invalidate()
         return true
     }

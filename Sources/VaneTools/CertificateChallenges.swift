@@ -50,7 +50,7 @@ import vane
             return await serverTrust(challenge, tab: tab, web: web)
         case NSURLAuthenticationMethodClientCertificate:
             return await clientCertificate(challenge, tab: tab, web: web, identities: clientIdentities)
-        case NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest:
+        case NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM:
             return await login(challenge, tab: tab, web: web)
         default:
             return (.performDefaultHandling, nil)
@@ -132,7 +132,8 @@ import vane
         let h = hints(for: cert)
         let fault = CertificateTrust.fault(status: outcome.status, hints: h)
         // An HTTPS-only (HSTS) host: no way through, and no exception from before it asked.
-        if CertificateTrust.isHSTS(host, profileID: tab.profileID) { return (.cancelAuthenticationChallenge, nil) }
+        // WebKit refuses it, not a cancel: a cancelled load shows no error page and no Wi-Fi login.
+        if CertificateTrust.isHSTS(host, profileID: tab.profileID) { return (.performDefaultHandling, nil) }
         if CertificateTrust.trusted(scope: scope, fingerprint: fp, fault: fault,
                    privateMemory: tab.isPrivate ? memory.exceptions : nil) {
             memory.excepted.insert(scope)
@@ -162,11 +163,10 @@ import vane
             refuse: { CertificateTrust.refuse("cert " + host, memory: memory) })
     }
 
-    // MARK: - HTTP Basic / Digest
+    // MARK: - HTTP Basic / Digest / NTLM
 
-    /// The credential answers this challenge only. WebKit's profile data store may reuse the
-    /// authenticated connection, but Vane never puts the password in process-wide session
-    /// credential storage or the login keychain.
+    /// WebKit keeps the credential in the profile's own data store, in memory, for the rest of
+    /// the session or until its cookies are cleared. Never in the login keychain.
     private static func login(_ challenge: URLAuthenticationChallenge, tab: Tab, web: WKWebView) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let space = challenge.protectionSpace
@@ -195,7 +195,12 @@ import vane
     private static func present(_ alert: StyledAlert, tab: Tab, web: WKWebView,
                                 memory: CertificateTrust.Memory) async -> NSApplication.ModalResponse {
         guard memory.prompt == nil, let window = web.window,
-              !web.isOutOfSight, window.attachedSheet == nil else { return .abort }
+              !web.isOutOfSight, window.attachedSheet == nil else {
+            // A page that never showed anything would stay blank; a shown page's own
+            // request just goes without.
+            if memory.prompt == nil { tab.askWhenShown() }
+            return .abort
+        }
         let generation = memory.generation
         memory.prompt = alert
         memory.window = window

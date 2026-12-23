@@ -145,7 +145,7 @@ extension ExtensionHost {
         switch operation {
         case "tabs.discard":
             let tab = try named()
-            let active = TabStore.all.contains { $0.current == tab.id }
+            let active = Suspension.Membership(stores: TabStore.all).isActive(tab)
             if arguments["probe"] as? Bool == true {
                 return active || tab.suspended || tab.existingWeb == nil ? NSNull() : tab.lastActive.timeIntervalSince1970
             }

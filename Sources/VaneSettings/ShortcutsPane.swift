@@ -65,6 +65,10 @@ import VaneSettingsKit
         .padding(.top, Look.inset * 2)
         .onAppear { revision += 1 }
         .onDisappear { stopRecording() }
+        // Another window's menus refill the map a recording empties, so the next key would run.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            if recording != nil, SettingsWindow.holds(note.object as? NSWindow) { stopRecording() }
+        }
         .vaneMotionPolicy()
     }
 
@@ -403,10 +407,19 @@ import VaneSettingsKit
         edited = command
         revision += 1
         notes[command] = Self.alsoUsedBy(others).map { Note(text: $0, bad: false) }
+        refreshConflicts()
         stopRecording()
         axAnnounce(binding.isAssigned
                    ? "Shortcut for \(command.title) set to \(binding.display)."
                    : "Shortcut for \(command.title) cleared.")
+    }
+
+    /// Changing one command's keys can end another's conflict.
+    private func refreshConflicts() {
+        for (command, note) in notes where !note.bad {
+            let others = Keybindings.conflicts(Keybindings.binding(for: command)).filter { $0 != command }
+            notes[command] = Self.alsoUsedBy(others).map { Note(text: $0, bad: false) }
+        }
     }
 
     private func reset(_ command: Command) {
@@ -416,6 +429,7 @@ import VaneSettingsKit
         edited = command
         revision += 1
         notes[command] = nil
+        refreshConflicts()
         axAnnounce("Shortcut for \(command.title) reset to "
                    + "\(Keybindings.binding(for: command).display).")
     }

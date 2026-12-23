@@ -24,10 +24,16 @@ extension URLHandling {
         // `hasWindow` is read after the rules have run: a rule that just opened the first
         // window is exactly why the link under it should become a tab in it.
         if !rest.isEmpty {
-            switch LittleArc.route(preferLittle: Prefs.openLinksInLittleArc,
-                                   hasWindow: Windows.main != nil) {
+            // Never a private window, as in `AirTraffic.target`.
+            let window = Windows.main.flatMap { $0.isPrivate ? nil : $0 }
+                ?? Windows.current(in: ProfileManager.activeProfileID)
+            switch LittleArc.route(preferLittle: Prefs.openLinksInLittleArc, hasWindow: window != nil) {
             case .little:    rest.forEach { LittleArc.open($0) }
-            case .tab:       rest.forEach { Windows.main?.newTab($0) }
+            case .tab:
+                rest.forEach { window?.newTab($0) }
+                // Behind a private window, it would look like nothing happened.
+                if window?.window?.isMiniaturized == true { window?.window?.deminiaturize(nil) }
+                if window !== Windows.main { window?.window?.makeKeyAndOrderFront(nil) }
             case .newWindow: Windows.open(urls: rest)
             }
         }
@@ -114,12 +120,14 @@ extension AirTraffic {
     package static func hand(_ url: URL) -> Bool {
         let profile = ProfileManager.shared.active
         let spaces = ProfileManager.shared.spaces(for: profile.id)
-        guard let destination = route(url: url, rules: rules, spaces: spaces) else { return false }
+        // A rule may name a Space of any profile: an Arc import brings one rule list for all.
+        let everywhere = ProfileManager.shared.profiles.flatMap { ProfileManager.shared.spaces(for: $0.id) }
+        guard let destination = route(url: url, rules: rules, spaces: everywhere) else { return false }
         switch destination {
         case .littleArc:
             LittleArc.open(url)
         case .space(let id):
-            open(url, in: spaces.first { $0.id == id })
+            open(url, in: everywhere.first { $0.id == id })
         case .mostRecentSpace:
             // "Most recent" means the Space the user is *looking at*, and only failing that
             // the one the profile was last left in — the same order `LittleArc.spaceMenu`
@@ -154,6 +162,7 @@ extension AirTraffic {
         }
         if window.currentSpaceID != space.id { window.switchTo(space: space) }
         window.newTab(url)
+        if window.window?.isMiniaturized == true { window.window?.deminiaturize(nil) }
         window.window?.makeKeyAndOrderFront(nil)
     }
 }

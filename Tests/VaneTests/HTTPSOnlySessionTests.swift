@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 import XCTest
 @testable import vane
 
@@ -50,10 +51,49 @@ import XCTest
         XCTAssertFalse(HTTPSOnly.isExcepted(host: "probe.example", profileID: normal), "Expired after a week")
     }
 
+    func testTheInterstitialOffersGoBackOnlyWhenThereIsSomewhereToGo() async throws {
+        let web = WKWebView(), sentinel = try XCTUnwrap(HTTPSOnly.sentinel(for: http))
+        func offered() -> Bool { HTTPSOnly.interstitial(for: http, sentinel: sentinel, in: web).contains("Go Back</button>") }
+        func show(_ url: URL) async throws {
+            web.loadSimulatedRequest(URLRequest(url: url), responseHTML: "<p>\(url)</p>")
+            try await compatibilityWait { web.url == url && !web.isLoading }
+        }
+        XCTAssertFalse(offered(), "A new tab has no page behind it")
+        try await show(http)
+        XCTAssertFalse(offered(), "The same address again replaces its entry")
+        try await show(try XCTUnwrap(URL(string: "https://first.example/")))
+        XCTAssertTrue(offered())
+        let fresh = WKWebView()
+        let first = try XCTUnwrap(URL(string: "https://first.example/"))
+        fresh.loadSimulatedRequest(URLRequest(url: first), responseHTML: "<p>first</p>")
+        try await compatibilityWait { fresh.url == first && !fresh.isLoading }
+        XCTAssertFalse(fresh.canGoBack)
+        XCTAssertTrue(HTTPSOnly.interstitial(for: http, sentinel: sentinel, in: fresh).contains("Go Back</button>"))
+        fresh.loadSimulatedRequest(URLRequest(url: http), responseHTML: "<p>interstitial</p>")
+        try await compatibilityWait { fresh.url == self.http && !fresh.isLoading }
+        XCTAssertTrue(fresh.canGoBack, "The page on screen is what the interstitial goes back to")
+    }
+
     func testOnlyTheTabFollowingAPortalCheckSkipsTheUpgrade() {
         XCTAssertEqual(HTTPSOnly.decide(url: http, isMainFrame: true, profileID: normal, portal: true, now: now), .allow)
         XCTAssertEqual(HTTPSOnly.decide(url: http, isMainFrame: true, profileID: normal, now: now), .upgrade(https),
                        "every other tab keeps HTTPS-Only while a portal is suspected")
+    }
+
+    func testOnlyABounceIsMistakenForABrokenHTTPSSite() {
+        XCTAssertEqual(HTTPSOnly.decide(url: http, isMainFrame: true, profileID: normal, fresh: true, now: now), .upgrade(https))
+        XCTAssertEqual(HTTPSOnly.decide(url: http, isMainFrame: true, profileID: normal, fresh: true, now: now), .upgrade(https),
+                       "a second tab opening the same site has not been bounced")
+        XCTAssertEqual(HTTPSOnly.decide(url: http, isMainFrame: true, profileID: normal, clicked: true, now: now), .upgrade(https),
+                       "clicking the link again is not a bounce either")
+        XCTAssertEqual(HTTPSOnly.decide(url: http, isMainFrame: true, profileID: normal, now: now), .block(http))
+        HTTPSOnly.forgetLoopState()
+        for _ in 0..<3 {
+            _ = HTTPSOnly.decide(url: http, isMainFrame: true, profileID: normal, clicked: true, now: now)
+            HTTPSOnly.noteCommitted(https, profileID: normal, now: now)
+        }
+        XCTAssertEqual(HTTPSOnly.decide(url: http, isMainFrame: true, profileID: normal, clicked: true, now: now), .block(http),
+                       "a page that keeps clicking its way back to http is a loop")
     }
 
     func testUpgradeAttemptsStayWithinTheirBrowsingSession() {

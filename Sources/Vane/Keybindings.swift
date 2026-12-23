@@ -547,11 +547,18 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         set {
             cached = newValue
             if let d = try? JSONEncoder().encode(newValue) { defaults.set(d, forKey: storeKey) }
+            NotificationCenter.default.post(name: changed, object: nil)
         }
     }
 
     /// Adopt a portable table written by iCloud through the same defaults owner.
-    package static func reloadICloudPreferences() { cached = nil }
+    package static func reloadICloudPreferences() {
+        cached = nil
+        NotificationCenter.default.post(name: changed, object: nil)
+    }
+
+    /// Some command's keys changed: whatever shows them outside a menu reads them again.
+    static let changed = Notification.Name("VaneKeybindingsChanged")
 
     // MARK: Bindings
 

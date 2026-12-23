@@ -239,7 +239,7 @@ import vane
                 let records = layout.tabs.map { page in
                     Record(id: page.id, url: page.url, home: page.home, kind: page.kind,
                            parked: parked[page.savedURL.absoluteString] ?? Parked(title: page.title),
-                           tab: nil, customName: page.customName ?? "")
+                           tab: nil, customName: page.customName)
                 }
                 let splits = layout.splits.compactMap { saved -> Split? in
                     guard let ids = saved.ids?.compactMap(UUID.init(uuidString:)),
@@ -334,7 +334,7 @@ import vane
             after: Dictionary(uniqueKeysWithValues: capture().filter { affected.contains($0.space.id) }.map { ($0.space.id, $0.mark) }),
             previousArchive: previous,
             addedArchive: archive.entries.filter { entry in selected.contains { $0.url.absoluteString == entry.url } })
-        finished("Archived \(selected.count) tabs", toast: "\(selected.count) tab\(selected.count == 1 ? "" : "s") archived", icon: "archivebox")
+        finished("Archived \(selected.count) tab\(selected.count == 1 ? "" : "s")", toast: "\(selected.count) tab\(selected.count == 1 ? "" : "s") archived", icon: "archivebox")
         return true
     }
 
@@ -503,6 +503,8 @@ import vane
             return false
         }
         for state in states {
+            // A row that left must not lend its id to the next one like it.
+            Self.diskIDs = Self.diskIDs.filter { $0.key.profile != profileID || $0.key.space != state.space.id }
             var counts: [DiskKey: Int] = [:]
             let byID = Dictionary(uniqueKeysWithValues: state.records.map { ($0.id.uuidString, $0.savedURL?.absoluteString) })
             for (kind, shape) in [(TabKind.pinned, state.pins), (.today, state.today)] {
@@ -567,7 +569,7 @@ import vane
             after: published,
             previousArchive: previous,
             addedArchive: archive.entries.filter { entry in selected.contains { $0.url.absoluteString == entry.url } })
-        finished("Archived \(selected.count) tabs", toast: "\(selected.count) tab\(selected.count == 1 ? "" : "s") archived", icon: "archivebox")
+        finished("Archived \(selected.count) tab\(selected.count == 1 ? "" : "s")", toast: "\(selected.count) tab\(selected.count == 1 ? "" : "s") archived", icon: "archivebox")
         return true
     }
 
@@ -754,6 +756,8 @@ import vane
             return nil
         }
         for state in states {
+            // A row that left must not lend its id to the next one like it.
+            Self.diskIDs = Self.diskIDs.filter { $0.key.profile != profileID || $0.key.space != state.space.id }
             var counts: [DiskKey: Int] = [:]
             let byID = Dictionary(uniqueKeysWithValues: state.records.map { ($0.id.uuidString, $0.savedURL?.absoluteString) })
             for (kind, shape) in [(TabKind.pinned, state.pins), (.today, state.today)] {

@@ -89,7 +89,7 @@ import VanePasswords
         Crash.stopAutosave()
         await SyncHooks.suspendICloud()
         FavouritePreviews.shared.preferencesChanged()
-        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        let types = WKWebsiteDataStore.allWebsiteDataTypes().union(["_WKWebsiteDataTypeCredentials"])
         for id in ProfileManager.shared.profiles.map(\.id) {
             FavouritePreviews.shared.beginClearing(profileID: id)
             defer { FavouritePreviews.shared.endClearing(profileID: id) }

@@ -193,6 +193,16 @@ import XCTest
         XCTAssertNil(SitePermissions.effective(scope: s, type: .microphone, tabID: id))
     }
 
+    func testForgettingOneAnswerKeepsTheSitesOthers() throws {
+        let s = scope()
+        SitePermissions.set(scope: s, type: .camera, answer: true)
+        SitePermissions.set(scope: s, type: .notifications, answer: false)
+        let grants = SitePermissions.all(profileID: s.profileID).filter { $0.scope == s }
+        SitePermissions.reset(try XCTUnwrap(grants.first { $0.what == "Notifications" }))
+        XCTAssertNil(SitePermissions.effective(scope: s, type: .notifications))
+        XCTAssertEqual(SitePermissions.effective(scope: s, type: .camera), true)
+    }
+
     func testClosingWindowCancelsPendingPopup() async throws {
         let host = window(), id = tabID(), s = scope()
         var result: WKPermissionDecision?

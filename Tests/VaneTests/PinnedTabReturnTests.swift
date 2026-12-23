@@ -37,6 +37,31 @@ import XCTest
         }
     }
 
+    func testClosingAPinLeavesItLoadedInAnotherWindowShowingIt() {
+        withStore { store in
+            withStore { peer in
+                let pin = store.newBlankTab(focus: false, as: .pinned)
+                pin.park(url: home, Parked())
+                peer.tabs = [pin]
+                store.current = pin.id
+                peer.current = pin.id
+                XCTAssertFalse(pin.suspended)
+
+                store.close(pin.id)
+                XCTAssertFalse(pin.suspended, "the other window is showing it")
+                XCTAssertNil(store.current)
+
+                pin.suspend()
+                pin.park(url: away, Parked())
+                pin.resume()
+                store.current = pin.id
+                store.close(pin.id)
+                XCTAssertEqual(pin.currentURL, home)
+                XCTAssertFalse(pin.suspended, "sent home, and loaded there for the other window")
+            }
+        }
+    }
+
     func testSeparateRestoresPinAndOpensAwayURLAtHeadOfToday() throws {
         for selected in [false, true] {
             try withStore { store in

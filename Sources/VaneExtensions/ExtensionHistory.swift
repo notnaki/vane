@@ -29,6 +29,17 @@ import vane
           }});
         """#
 
+    /// A URL as Chrome and WebKit write it, which is how pages are stored: `HTTPS://Example.com`
+    /// is `https://example.com/`. For bookmarks too.
+    nonisolated static func normalized(_ url: URL) -> URL {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: true), let host = parts.encodedHost, !host.isEmpty else { return url }
+        parts.scheme = parts.scheme?.lowercased()
+        parts.encodedHost = host.lowercased()
+        if parts.percentEncodedPath.isEmpty { parts.percentEncodedPath = "/" }
+        return parts.url ?? url
+    }
+    nonisolated static func normalized(_ url: String) -> String { URL(string: url).map { normalized($0).absoluteString } ?? url }
+
     nonisolated static func item(_ page: HistoryPage) -> [String: Any] {
         ["id": String(page.id), "url": page.url, "title": page.title, "lastVisitTime": page.last.chromeTime,
          "visitCount": page.count, "typedCount": 0]
@@ -51,7 +62,7 @@ import vane
         guard let text = arguments["url"] as? String, let url = URL(string: text), url.scheme != nil else {
             throw ExtensionHost.Failure("Invalid URL.")
         }
-        return url.absoluteString
+        return ExtensionHistoryAPI.normalized(url).absoluteString
     }
 
     private func time(_ value: Any?, _ name: String) throws -> Date {

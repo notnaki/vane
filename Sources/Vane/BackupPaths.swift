@@ -124,6 +124,10 @@ package enum BackupIO: ICloudRemovalStorage {
     package static func writeSelected(_ data: Data, _ url: URL) throws {
         try checkFile(url, mayBeMissing: true)
         let existed = FileManager.default.fileExists(atPath: url.path)
+        // Writing in place empties the old file first: not onto a disk the new one won't fit.
+        // ponytail: a disk pulled out mid-write still loses the old copy.
+        if existed, let room = try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey, .fileSizeKey]),
+           let free = room.volumeAvailableCapacity, free + (room.fileSize ?? 0) < data.count { throw CocoaError(.fileWriteOutOfSpace) }
         let fd = open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw posixError() }
         // The create mode only applies to a new file; an overwritten one keeps its own.

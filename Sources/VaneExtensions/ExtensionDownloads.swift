@@ -168,6 +168,7 @@ import vane
             erase(query, callback) {
               return answer(call('list').then(items => call('erase', {ids: search(items, query).map(item => item.id)})), callback);
             },
+            removeFile: each('removeFile'),
             // The host decides whether the user just clicked; nothing reported here counts.
             open: each('open'),
             show(id) { quiet(call('show', {id})); },
@@ -295,6 +296,8 @@ import vane
             let item = try item(arguments)
             guard item.status == .done else { throw ExtensionHost.Failure("Download must be complete.") }
             manager.open(item)
+        case "removeFile":
+            try Self.removeFile(try item(arguments), in: manager)
         case "show":
             manager.reveal(try item(arguments))
         case "showDefaultFolder":
@@ -315,6 +318,21 @@ import vane
             throw ExtensionHost.Failure("Vane does not answer downloads.\(operation).")
         }
         return NSNull()
+    }
+
+    /// To the Trash, not gone as in Chrome: it can be any file in the list, and the user may
+    /// want it back. The row stays, as Chrome's does, and says the file is missing.
+    static func removeFile(_ item: Downloads.Item, in manager: Downloads,
+                           trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) throws {
+        guard item.status == .done || item.status == .missing else { throw ExtensionHost.Failure("Download must be complete.") }
+        guard item.status == .done, let file = manager.restoredDestination(item),
+              (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { throw ExtensionHost.Failure("Download file already deleted.") }
+        do { try trash(file) } catch { throw ExtensionHost.Failure("The file could not be moved to the Trash.") }
+        item.status = .missing
+        item.state = .failed(Downloads.missingText)
+        // A grant for the file itself follows it into the Trash, and the row would come back.
+        if item.destinationBookmarkIsFile == true { item.destinationBookmark = nil }
+        manager.save()
     }
 
     private func path(_ arguments: [String: Any]) throws -> [String]? {

@@ -199,7 +199,15 @@ import FoundationModels
     /// Two tabs are not a grouping problem.
     static let minimumTabsToGroup = 4
 
-    static func words(in s: String) -> Int { s.split(whereSeparator: \.isWhitespace).count }
+    /// The system's word breaks: Chinese, Japanese and Thai put no spaces between words.
+    static func words(in s: String) -> Int { wordList(s).count }
+    private static func wordList(_ s: String) -> [String] {
+        var out: [String] = []
+        s.enumerateSubstrings(in: s.startIndex..., options: .byWords) { word, _, _, _ in
+            if let word { out.append(word) }
+        }
+        return out
+    }
 
     /// The text to send, or nil when the input is too thin to spend a model call on.
     /// Deliberately does *not* consider availability, so `check()` can prove the short
@@ -224,9 +232,12 @@ import FoundationModels
         let s = stem.lowercased()
         if s.isEmpty { return true }
         if ["download", "file", "attachment", "document", "untitled", "index", "tmp"].contains(s) { return true }
-        let letters = s.filter(\.isLetter)
+        let letters = stem.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).filter(\.isLetter)
         if letters.isEmpty { return true }                                   // all digits
-        if !letters.contains(where: { "aeiouy".contains($0) }) { return true } // no vowels
+        // No vowels, which only says something about English letters, and not about a short
+        // acronym, alone or with a year or a version ("CV", "CV_2026", "HTML5").
+        if letters.allSatisfy(\.isASCII), !letters.contains(where: { "aeiouy".contains($0) }),
+           stem.range(of: #"^[A-Z]{1,5}(\d|[ _-]?(19|20)\d\d)?$"#, options: .regularExpression) == nil { return true }
         // Hashes and uuids are long and made entirely of hex digits.
         if s.count >= 8, s.allSatisfy({ $0.isHexDigit || $0 == "-" }) { return true }
         return false
@@ -427,9 +438,10 @@ import FoundationModels
     /// rejection costs one summary and a false acceptance costs the whole defence.
     static func grounded(_ answer: String, in source: String, overlap: Double = 0.5) -> Bool {
         func terms(_ s: String) -> [String] {
-            s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+            wordList(s.lowercased()).flatMap { $0.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init) }
         }
-        let long = terms(answer).filter { $0.count >= 4 }
+        // Four letters skips "the" and "for"; a Chinese or Japanese word is whole at two.
+        let long = terms(answer).filter { $0.count >= ($0.unicodeScalars.contains { $0.value >= 0x2E80 } ? 2 : 4) }
         guard !long.isEmpty else { return false }
         let vocabulary = Set(terms(source))
         return Double(long.filter(vocabulary.contains).count) / Double(long.count) >= overlap
@@ -885,6 +897,13 @@ import FoundationModels
                isOpaque("download") && isOpaque("8f3a1c2e9b") && isOpaque("20260901") && isOpaque(""))
         assert("a name that already reads like words is left alone",
                !isOpaque("quarterly-report") && !isOpaque("Invoice 2026"))
+        assert("a name in another alphabet, with accents, or a short acronym is a name",
+               !isOpaque("Договор") && !isOpaque("Özgür") && !isOpaque("CV") && isOpaque("xkcd")
+               && !isOpaque("CV_2026") && !isOpaque("HTML5") && isOpaque("DSC_0042"))
+        let forecast = "東京の天気は今日も晴れで、気温は二十五度まで上がる見込みです。午後からは雲が増えるでしょう。"
+        assert("Japanese has words, and an answer from the page is grounded in it",
+               words(in: forecast) >= 15 && grounded("東京は晴れ、気温は二十五度の見込みです。", in: forecast)
+               && !grounded("大阪で野球の試合が中止になりました。", in: forecast))
 
         return out
     }

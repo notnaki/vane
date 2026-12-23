@@ -106,7 +106,7 @@ import vane
     func append(_ event: [Any]) {
         items.append((next, event))
         next += 1
-        if items.count > 256 { items.removeFirst(items.count - 256) }
+        if items.count > 4096 { items.removeFirst(items.count - 4096) }
         let woken = waiters.values
         waiters = [:]
         for waiter in woken { waiter.timer.cancel(); waiter.waiter.resume() }
@@ -160,7 +160,7 @@ import vane
             throw ExtensionHost.Failure("This extension has not requested the \(namespace) permission.")
         }
         switch namespace {
-        case "bookmarks": return name == "watch" ? await bookmarks.watch(arguments) : try bookmarks.answer(name, arguments)
+        case "bookmarks": return name == "watch" ? await bookmarks.watch(arguments) : try await bookmarks.answer(name, arguments)
         case "history": return name == "watch" ? await history.watch(arguments) : try history.answer(name, arguments)
         case "topSites": return Store.store(for: profileID).mostVisited(limit: 20).map { ["url": $0.url, "title": $0.title] }
         case "sessions":

@@ -106,6 +106,9 @@ struct NativeTopRow: NSViewRepresentable {
             .removeDuplicates()
             .sink { [weak self] in self?.dragging = $0; self?.refreshTooltips() }
             .store(in: &appWatch)
+        NotificationCenter.default.publisher(for: Keybindings.changed)
+            .sink { [weak self] _ in self?.refreshTooltips() }
+            .store(in: &appWatch)
         refreshEnabled()
         refreshTooltips()
     }

@@ -22,6 +22,7 @@ import vane
         if cookies {
             types.formUnion([
                 WKWebsiteDataTypeCookies,
+                "_WKWebsiteDataTypeCredentials",      // HTTP logins, private to WebKit
                 WKWebsiteDataTypeLocalStorage,
                 WKWebsiteDataTypeSessionStorage,
                 WKWebsiteDataTypeIndexedDBDatabases,

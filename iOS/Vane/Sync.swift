@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 /// The Mac's `ICloudController.performSync`, minus Keychain secrets, extensions and removal UI.
 /// The journal, transport and conflict rules are the Mac's own files.
@@ -33,7 +33,29 @@ import Foundation
     /// Coalesces a burst of local edits into one exchange.
     func soon() {
         debounce?.cancel()
-        debounce = Task { try? await Task.sleep(for: .seconds(2)); if !Task.isCancelled { await run() } }
+        debounce = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            debounce = nil
+            await run()
+        }
+    }
+
+    /// Leaving the app: edits still waiting (or on their way) go now, in the time iOS allows
+    /// for that, rather than when Vane is next opened.
+    func finishInBackground() {
+        guard enabled, available, debounce != nil || busy else { return }
+        debounce?.cancel(); debounce = nil
+        endBackground()
+        let mine = UIApplication.shared.beginBackgroundTask { [weak self] in self?.endBackground() }
+        background = mine
+        Task { _ = await runFresh(); if background == mine { endBackground() } }
+    }
+    private var background = UIBackgroundTaskIdentifier.invalid
+    private func endBackground() {
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
     }
 
     /// Every record iCloud has exchanged with this phone, live or deleted. One of these that
@@ -98,9 +120,11 @@ import Foundation
             let journal = journal!
             if try await transport.hasPendingRemovals() { status = "Finish removing iCloud data on your Mac first"; return }
             let account = try await transport.account()
-            // A different Apple Account never receives the previous account's library.
-            if await journal.resets(for: account) { library.dropSynced(enabled) }
+            // A different Apple Account never receives the previous account's library,
+            // nor the categories switched off just now: they could be switched on again later.
+            if await journal.resets(for: account) { library.dropSynced(Set(ICloudCategory.allCases)) }
             try await journal.bindAccount(account, allowMerge: true)
+            if library.lost { library.restore(await journal.items(enabled: Set(ICloudCategory.allCases))) }
             try await journal.capture(try await library.capture(enabled), enabled: enabled)
             try await journal.mergeFences(try await transport.exchangeFences(await journal.deletionFences()))
             status = "Syncing…"

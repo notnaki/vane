@@ -11,11 +11,11 @@ import WebKit
 /// match, out of how many, so the count is ours: one pass over the page's text nodes, and
 /// a position we walk ourselves as the user goes next and previous.
 ///
-/// ponytail: a counting script rather than a second find engine. Ceiling: it counts inside
-/// the main frame's text nodes only, so text split across two elements ("<b>Git</b>Hub"),
-/// text inside an iframe, and text inside a shadow root are not counted the way WebKit
-/// finds them. Fixing that properly means reimplementing WebKit's own text iterator; the
-/// day the count is wrong often enough to matter, the fix is `_countStringMatches` SPI.
+/// The total is WebKit's own (`FindMatchCounter`), so it covers exactly what next and previous
+/// visit. The position is ours, since WebKit can only number its steps, not the selection.
+/// ponytail: the position script reads the main frame's text nodes only. Ceiling: when text
+/// split across elements ("<b>Git</b>Hub"), in an iframe or in a shadow root makes its total
+/// differ from WebKit's, the position is stepped from the last one instead of measured.
 @MainActor package final class Find: ObservableObject {
     package init() {}
 
@@ -29,6 +29,8 @@ import WebKit
     /// The question Ask opens with: the find query, when the bar's Ask pill was used.
     package var askDraft = ""
     let ask = AskOnPage()
+    /// ⌘G is opening the bar and searches itself; the field filling in must not start over.
+    var stepping = false
     /// The last query WebKit searched and found nothing for. A count of 0 can also mean "not
     /// searched yet" (a reopened bar, a tab switch), so only this says Ask may be offered.
     /// Keyed to the document it was searched in: a navigation leaves it behind.
@@ -43,6 +45,7 @@ import WebKit
     /// happened to land last — "1 of 2", from the "b" nobody meant to search for. Every run
     /// takes a ticket, and a run whose ticket has been superseded writes nothing.
     private var generation = 0
+    private let counter = FindMatchCounter()
 
     // MARK: Sessions
 
@@ -107,7 +110,26 @@ import WebKit
         """
         (function (q) {
           if (!q || !document.body) { return [0, 0]; }
-          var needle = q.toLowerCase();
+          // What WebKit treats as the same text: any case, accents (unless the query has
+          // some), curly quotes, no-break and repeated spaces. `at` maps back to the node.
+          var accented = /\\p{M}/u.test(q.normalize('NFD'));
+          var plain = function (s) {
+            s = s.replace(/\\s+/g, ' ').replace(/[\\u2018\\u2019]/g, "'").replace(/[\\u201C\\u201D]/g, '"');
+            return (accented ? s : s.normalize('NFD').replace(/\\p{M}/gu, '')).toLowerCase();
+          };
+          var map = function (s) {
+            var text = '', at = [], from = 0;
+            for (var c of s) {
+              var f = plain(c);
+              if (f === ' ' && text.endsWith(' ')) { f = ''; }
+              for (var i = 0; i < f.length; i++) { at.push(from); }
+              text += f;
+              from += c.length;
+            }
+            return { text: text, at: at };
+          };
+          var needle = plain(q);
+          if (!needle) { return [0, 0]; }
           var sel = window.getSelection();
           var mark = (sel && sel.rangeCount) ? sel.getRangeAt(0) : null;
           var walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
@@ -122,17 +144,20 @@ import WebKit
           var node, total = 0, upTo = 0;
           var here = mark ? document.createRange() : null;
           while ((node = walk.nextNode())) {
-            var hay = node.nodeValue.toLowerCase(), at = 0;
-            while ((at = hay.indexOf(needle, at)) !== -1) {
+            // Everything past this line is only for text that matches.
+            if (!plain(node.nodeValue).includes(needle)) { continue; }
+            // WebKit never lands on what isn't drawn.
+            if (!node.parentElement || !node.parentElement.checkVisibility({ visibilityProperty: true })) { continue; }
+            var hay = map(node.nodeValue);
+            for (var at = hay.text.indexOf(needle); at !== -1; at = hay.text.indexOf(needle, at + needle.length)) {
               total++;
               if (mark) {
-                here.setStart(node, at);
-                here.setEnd(node, at);
+                here.setStart(node, hay.at[at]);
+                here.setEnd(node, hay.at[at]);
                 // Every match that starts at or before the selection, the current one
                 // included: that count is the position of the current one.
                 if (here.compareBoundaryPoints(Range.START_TO_START, mark) <= 0) { upTo++; }
               }
-              at += needle.length;
             }
           }
           return [total, upTo];
@@ -181,18 +206,23 @@ import WebKit
             return
         }
         missed = nil
-        let answer = await Self.measure(text, in: web)
+        let measured = await Self.measure(text, in: web)
+        let total = await counter.count(text, in: web)
         guard current() else { return }
-        guard let measured = answer, measured.count > 0 else {
-            // A page the walker cannot read the way WebKit does — a PDF, a shadow root, an
-            // iframe — still has a highlighted match, so say so rather than "0 matches",
-            // and fall back to stepping the position ourselves.
-            count = max(count, 1)
-            index = fresh ? 1 : Self.step(index: index, count: count, forward: forward)
-            return
-        }
-        count = measured.count
-        index = max(1, measured.index)
+        (index, count) = Self.position(measured: measured, total: total, index: index, count: count,
+                                       forward: forward, fresh: fresh)
+    }
+
+    /// Which match, of how many. WebKit's total wins; our measured position is trusted while
+    /// the script saw the same matches. A page it cannot read the way WebKit does (a PDF, a
+    /// shadow root, an iframe) still has a highlighted match, so that steps the position
+    /// from the last one rather than saying "0 matches".
+    static func position(measured: (count: Int, index: Int)?, total: Int?, index: Int, count: Int,
+                         forward: Bool, fresh: Bool) -> (index: Int, count: Int) {
+        let seen = measured ?? (count: 0, index: 0)
+        let all = max(1, total ?? (seen.count > 0 ? seen.count : count))
+        if seen.index > 0, fresh || seen.count == all { return (min(seen.index, all), all) }
+        return (fresh ? 1 : step(index: index, count: all, forward: forward), all)
     }
 
     static func searchable(_ tab: Tab?) -> Bool {
@@ -251,14 +281,58 @@ import WebKit
             return
         }
         let text = session.query
-        if !store.findOpen { store.openFind() }
+        if !store.findOpen {
+            // The bar fills its field as it opens, which would start a second search of its own.
+            session.stepping = true
+            store.openFind()
+        }
         Task {
-            guard store.findOpen else { return }
+            guard store.findOpen else { session.stepping = false; return }
             await session.run(text, in: tab, forward: forward)
         }
     }
 
     // MARK: Offline check
+}
+
+/// WebKit's own count of a page's matches, which its public find never says.
+@MainActor final class FindMatchCounter: NSObject {
+    private static let limit = 10_000
+    private var waiting: (text: String, done: CheckedContinuation<Int?, Never>)?
+
+    /// Nil when WebKit cannot say: the SPI is gone, the page's process died, or a newer
+    /// count replaced this one.
+    func count(_ text: String, in web: WKWebView) async -> Int? {
+        let ask = NSSelectorFromString("_countStringMatches:options:maxCount:")
+        let listen = NSSelectorFromString("_setFindDelegate:")
+        guard web.responds(to: ask), web.responds(to: listen) else { return nil }
+        answer(nil)
+        web.perform(listen, with: self)     // weak
+        let timeout = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+            self?.answer(nil)
+        }
+        defer { timeout.cancel() }
+        return await withCheckedContinuation { done in
+            waiting = (text, done)
+            typealias Count = @convention(c) (AnyObject, Selector, NSString, UInt, UInt) -> Void
+            let caseInsensitive: UInt = 1
+            unsafeBitCast(web.method(for: ask), to: Count.self)(web, ask, text as NSString, caseInsensitive, UInt(Self.limit))
+        }
+    }
+
+    private func answer(_ count: Int?) {
+        let done = waiting?.done
+        waiting = nil
+        done?.resume(returning: count)
+    }
+
+    /// Past the limit WebKit answers with a sentinel larger than it.
+    @objc(_webView:didCountMatches:forString:)
+    private func counted(_ web: WKWebView, _ matches: UInt, _ text: String) {
+        guard waiting?.text == text else { return }
+        answer(Int(min(matches, UInt(Self.limit))))
+    }
 }
 
 // MARK: - The bar
@@ -363,7 +437,11 @@ private struct FindBarBody: View {
         }
         .animation(Motion.reduced ? nil : Look.quick, value: offersAsk)
         // Live, like every other find bar: each keystroke searches from the top again.
-        .onChange(of: text) { search(forward: true, fresh: true) }
+        .onChange(of: text) {
+            let stepping = session.stepping && text == session.query
+            session.stepping = false
+            if !stepping { search(forward: true, fresh: true) }
+        }
         .onExitCommand { close() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Find on page")

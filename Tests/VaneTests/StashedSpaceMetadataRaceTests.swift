@@ -35,6 +35,58 @@ import XCTest
         }
     }
 
+    /// A tab archived, or gone elsewhere, while its Space was hidden must not come back with a
+    /// tab moved into that Space.
+    func testMovingATabIntoAHiddenSpaceSavesItsLiveTabsFirst() async throws {
+        let (store, hidden, tab, url, _) = try await fixture()
+        let later = URL(string: "https://stash-metadata.invalid/later")!
+        tab.park(url: later, Parked(title: "Navigated while hidden"))
+        let moving = vane.Tab(profileID: store.profileID)
+        let page = URL(string: "https://stash-metadata.invalid/moved")!
+        moving.park(url: page, Parked(title: "Moved"))
+        store.tabs = [moving]
+        store.syncShapes()
+
+        await Spaces.moveAsync(moving.id, to: hidden.id, as: .today, from: store)
+
+        let saved = try XCTUnwrap(ProfileManager.shared.spaces(for: store.profileID).first { $0.id == hidden.id })
+        XCTAssertEqual(Set(saved.tabURLs), [later, page])
+        XCTAssertFalse(saved.tabURLs.contains(url))
+        XCTAssertTrue(store.tabs.isEmpty)
+    }
+
+    /// Relaunch trusts a closed profile's session row over the Space's saved list, and dropped
+    /// a tab moved in since.
+    func testATabMovedToAClosedProfileOutlivesItsOldSessionRow() async throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let source = ProfileManager.shared.create(name: "Move source"), target = ProfileManager.shared.create(name: "Move target")
+        let from = Space(name: "From", profileID: source.id), to = Space(name: "To", profileID: target.id)
+        XCTAssertTrue(ProfileManager.shared.saveSpaces([from], for: source.id))
+        XCTAssertTrue(ProfileManager.shared.saveSpaces([to], for: target.id))
+        for id in [source.id, target.id] { Suspension.SpaceState.registerNewProfile(profileID: id, in: Store.directory) }
+        let row = try XCTUnwrap(Session.encode([[.init(url: "https://move.invalid/old")]], spaces: [to.id.uuidString]))
+        let file = ProfileManager.sessionURL(for: target.id, in: Store.directory)
+        XCTAssertTrue(RecoverySnapshots.write(row, to: file, valid: Session.readable))
+        let store = TabStore(profileID: source.id, space: from, session: [])
+        addTeardownBlock { @MainActor in
+            store.dropStashes(); SharedTabs.release(store.tabs)
+            TabStore.all.removeAll { $0 === store }
+            for id in [source.id, target.id] { _ = ProfileManager.shared.delete(id) }
+        }
+        let page = URL(string: "https://move.invalid/page")!, tab = vane.Tab(profileID: source.id)
+        tab.park(url: page, Parked(title: "Page"))
+        store.tabs = [tab]
+        store.syncShapes()
+        TidyTitles.rename(page, in: source.id, to: "My name")
+
+        await Spaces.moveAsync(tab.id, to: to.id, as: .pinned, from: store)
+
+        XCTAssertEqual(ProfileManager.shared.spaces(for: target.id).first?.pinnedTabURLs, [page])
+        XCTAssertTrue(Session.decode(try Data(contentsOf: file)).isEmpty, "The old row would win at launch")
+        XCTAssertEqual(TidyTitles.override(for: page, in: target.id), "My name")
+    }
+
     func testRenameAndAppearanceSurviveBlockedStashSave() async throws {
         let (store, hidden, _, url, _) = try await fixture()
         let entered = expectation(description: "persistence lane held"), release = DispatchSemaphore(value: 0)

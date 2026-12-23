@@ -63,16 +63,16 @@ import WebKit
     private var view: WKWebView?
     private var observations: [NSKeyValueObservation] = []
     var onChange: () -> Void = {}
-    /// A page finished loading: the moment its URL and title are both settled.
-    var onLoaded: () -> Void = {}
-    /// The last URL reported as a visit, so reloads and subresource loads don't repeat it.
-    var visited: URL?
+    /// This tab's latest row in the device's history: a title that arrives late updates it.
+    @ObservationIgnored var recorded: Visit?
+    /// The page last committed here, so a reload keeps its title and another page doesn't inherit it.
+    @ObservationIgnored private var committed: URL
 
     /// Incognito tabs keep nothing: no history, not saved or synced, and their cookies and
     /// website data live in memory until the last one closes.
     var isPrivate: Bool { spaceID == SpaceRow.incognito.id }
 
-    init(_ saved: Saved) { id = saved.id; spaceID = saved.spaceID; url = saved.url; title = saved.title; home = saved.home; active = saved.active ?? .now }
+    init(_ saved: Saved) { id = saved.id; spaceID = saved.spaceID; url = saved.url; committed = saved.url; title = saved.title; home = saved.home; active = saved.active ?? .now }
     var saved: Saved { Saved(id: id, spaceID: spaceID, url: url, title: title, home: home, active: active) }
 
     var webView: WKWebView {
@@ -124,7 +124,7 @@ import WebKit
             web.observe(\.canGoBack) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoBack = web.canGoBack } },
             web.observe(\.canGoForward) { [weak self] web, _ in MainActor.assumeIsolated { self?.canGoForward = web.canGoForward } },
             web.scrollView.observe(\.contentOffset) { [weak self] scroll, _ in MainActor.assumeIsolated { self?.scrolled(scroll) } },
-            web.observe(\.isLoading) { [weak self] web, _ in MainActor.assumeIsolated { if !web.isLoading { if let u = web.url, u != self?.url { self?.show(u) }; self?.progress = 0; self?.onLoaded(); self?.sampleEdges(); self?.sampleSoon(after: 1.2) } } },
+            web.observe(\.isLoading) { [weak self] web, _ in MainActor.assumeIsolated { if !web.isLoading { if let u = web.url, u != self?.url { self?.show(u) }; self?.progress = 0; self?.sampleEdges(); self?.sampleSoon(after: 1.2) } } },
         ]
         // Back where it was, with its back and forward list: a reopened tab, one put away under
         // memory pressure, or one from before a relaunch. Otherwise its address, fresh.
@@ -136,11 +136,15 @@ import WebKit
 
     /// WebKit's own record of the page and its back and forward list (`interactionState`).
     @ObservationIgnored var restoreState: Any?
-    var interactionState: Any? { view?.interactionState ?? restoreState }
+    /// Nil when nothing has committed: restoring a state without pages would show a blank tab instead of loading its address.
+    var interactionState: Any? {
+        guard let view else { return restoreState }
+        return view.backForwardList.currentItem == nil ? nil : view.interactionState
+    }
     /// Lets the web view go, keeping its picture and history so it comes back as it was when next shown.
     func unload() {
         guard let view else { return }
-        restoreState = view.interactionState
+        restoreState = interactionState
         observations = []
         view.removeFromSuperview()
         self.view = nil
@@ -249,6 +253,19 @@ import WebKit
         }
     }
 
+    /// Reload, for the page on screen; a tab whose first load failed has none, so it loads its address again.
+    func reload() {
+        // Asked for here, so its questions ask even after a Cancel.
+        typed = webView.url ?? url; guessed = false
+        if webView.url != nil { webView.reload() } else { webView.load(URLRequest(url: url)) }
+    }
+
+    /// Find on Page searches the page itself, so Reader steps aside.
+    func find() {
+        reading = nil
+        webView.findInteraction?.presentFindNavigator(showingReplace: false)
+    }
+
     /// Set when the web content process died while the tab was out of view.
     @ObservationIgnored var recoverWhenShown = false
     @ObservationIgnored private var lastRecovery = Date.distantPast
@@ -256,9 +273,9 @@ import WebKit
     /// again within 10 s stays as it is, so a page that always crashes can't reload forever.
     func recover() {
         recoverWhenShown = false
-        guard let view, Date.now.timeIntervalSince(lastRecovery) > 10 else { return }
+        guard view != nil, Date.now.timeIntervalSince(lastRecovery) > 10 else { return }
         lastRecovery = .now
-        if view.url != nil { view.reload() } else { view.load(URLRequest(url: url)) }
+        reload()
     }
 
     private func scrolled(_ scroll: UIScrollView) {
@@ -296,10 +313,21 @@ import WebKit
         return loading && origin(url) != origin(shown)
     }
 
+    /// A page committed. A different one has its own title, or its host until (or unless, as with a PDF) it has one.
+    func commit(_ u: URL, title: String?) {
+        // A fresh page, or the same one reloaded: in its own language either way.
+        translation = nil
+        if u != committed { self.title = title.flatMap { $0.isEmpty ? nil : $0 } ?? u.host() ?? u.absoluteString }
+        committed = u
+        show(u)
+    }
+
     /// The page on screen changed address: committed, or moved within its own site.
     func show(_ u: URL) {
         // Going to another page leaves Reader and Translate Page; a same-document one gets its own text back.
         if u != url {
+            // The history saved at the last trip to the background ends on the page before this one.
+            try? FileManager.default.removeItem(at: Self.stateFile(id))
             reading = nil
             if translation != nil {
                 translation = nil
@@ -455,9 +483,32 @@ final class PopupOpener: NSObject, WKUIDelegate {
         guard let url = navigationAction.request.url else { return nil }
         let scheme = url.scheme?.lowercased() ?? ""
         // blob: too from the page itself — a PDF it just made — which WebKit lets it open anyway.
-        if navigationAction.sourceFrame.isMainFrame, ["http", "https", "blob"].contains(scheme) { webView.load(navigationAction.request) }
+        if navigationAction.sourceFrame.isMainFrame, ["http", "https", "blob"].contains(scheme) {
+            // The load below no longer carries the tap that asked for it.
+            if PageDelegate.tapped(navigationAction), let tab = (webView.navigationDelegate as? PageDelegate)?.tab {
+                tab.typed = url; tab.guessed = false
+            }
+            webView.load(navigationAction.request)
+        }
         else if ["http", "https"].contains(scheme) { PopupOpener.shared.openInNewTab(url) }
         return nil
+    }
+
+    // Without these WebKit answers for you: alert() is lost and confirm() is always Cancel.
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor () -> Void) {
+        guard let page = webView.navigationDelegate as? PageDelegate else { return completionHandler() }
+        page.dialog(message, from: frame, in: webView, cancellable: false) { _ in completionHandler() }
+    }
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor (Bool) -> Void) {
+        guard let page = webView.navigationDelegate as? PageDelegate else { return completionHandler(false) }
+        page.dialog(message, from: frame, in: webView) { completionHandler($0 != nil) }
+    }
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) {
+        guard let page = webView.navigationDelegate as? PageDelegate else { return completionHandler(nil) }
+        page.dialog(prompt, from: frame, in: webView, field: defaultText ?? "", then: completionHandler)
     }
 }
 
@@ -480,12 +531,15 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     var editing: Editing?
     /// What's typed in the address field while editing.
     var query = ""
-    /// When a link from another app last arrived, so search doesn't open over it.
+    /// When a link from another app last arrived, so search doesn't open over it and open sheets step aside.
     var externalOpen: Date?
     /// The Space to go back to when Incognito is switched off.
     private(set) var beforeIncognito: UUID?
+    /// The page on screen then, to return to when the search sheet's switch goes on and off again.
+    private var tabBeforeIncognito: UUID?
     var onTabsChanged: () -> Void = {}
-    var onVisit: (Tab) -> Void = { _ in }
+    /// A page visited, and the Space it was in.
+    var onVisit: (Visit, UUID) -> Void = { _, _ in }
     /// History from other devices, when history sync is on.
     var syncedHistory: () -> [Visit] = { [] }
     /// Both lists are kept newest first, so they're merged rather than sorted again on every keystroke.
@@ -625,14 +679,18 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         for tab in tabs where !live.contains(tab.spaceID) { tab.spaceID = fallback; moved = true }
         for index in archived.indices where !live.contains(archived[index].spaceID) { archived[index].spaceID = fallback; moved = true }
         if moved { save(); saveArchive() }
-        if !live.contains(spaceID) { switchSpace(fallback) }
+        guard !live.contains(spaceID) else { return }
+        // The page on screen moved with its Space's tabs, so it stays on screen.
+        if selected != nil { spaceID = fallback } else { switchSpace(fallback) }
     }
     /// On the Spaces home you stay on the home; on a page you land on that Space's last tab.
     func switchSpace(_ id: UUID) {
         let home = selectedID == nil
-        if id == SpaceRow.incognito.id, spaceID != id { beforeIncognito = spaceID }
+        // Leaving Incognito with the search sheet open is its switch: back to the page under the sheet.
+        let back = editing != nil && spaceID == SpaceRow.incognito.id ? tabs.first { $0.id == tabBeforeIncognito && $0.spaceID == id } : nil
+        if id == SpaceRow.incognito.id, spaceID != id { beforeIncognito = spaceID; tabBeforeIncognito = selectedID }
         spaceID = id
-        select(home ? nil : spaceTabs.last)
+        select(back ?? (home ? nil : spaceTabs.last))
     }
 
     /// Opens what was picked or typed in the address field, then closes it.
@@ -661,8 +719,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     /// An address typed without a scheme: https first.
     private static func guess(_ text: String) -> URL? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.contains(" "), text.contains("."), let url = URL(string: "https://" + text), url.host()?.contains(".") == true else { return nil }
-        return url
+        return AddressText.looksLikeHost(text) ? URL(string: "https://" + text) : nil
     }
     func suggestions(for text: String, limit: Int = 8) -> [Visit] {
         guard !text.isEmpty else { return [] }
@@ -728,25 +785,37 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
             guard let self, let tab else { return }
             switch choice {
             case .newTab: self.editing = .newTab
-            case .reload: tab.webView.reload()
+            case .reload: tab.reload()
             // Back in place first, so the closing page fades out whole rather than shifted down.
             case .close: tab.pull = nil; withAnimation(.smooth(duration: 0.3)) { self.close(tab) }
             }
         }
-        tab.onLoaded = { [weak self, weak tab] in
-            guard let self, let tab, !tab.isPrivate, ["http", "https"].contains(tab.url.scheme ?? ""), tab.visited != tab.url else { return }
-            tab.visited = tab.url
-            self.onVisit(tab)
-        }
         tab.onChange = { [weak self, weak tab] in
             guard let self, let tab else { return }
             guard !tab.isPrivate else { return }
-            if ["http", "https"].contains(tab.url.scheme ?? ""), self.history.first?.url != tab.url || self.history.first?.title != tab.title {
+            if let recorded = tab.recorded, recorded.url == tab.url {
+                // Same page, new title: its row keeps its place, and one you deleted stays deleted.
+                if let index = self.history.firstIndex(where: { $0.at == recorded.at && $0.url == recorded.url }), self.history[index].title != tab.title {
+                    self.history[index].title = tab.title
+                    self.saveHistory()
+                }
+            } else if ["http", "https"].contains(tab.url.scheme ?? "") {
                 if self.history.first?.url == tab.url { self.history.removeFirst() }
-                self.history.insert(Visit(url: tab.url, title: tab.title, at: .now), at: 0)
+                let visit = Visit(url: tab.url, title: tab.title, at: .now)
+                tab.recorded = visit
+                self.history.insert(visit, at: 0)
                 // ponytail: capped flat list; move to SQLite if history search gets slow.
                 if self.history.count > 5000 { self.history.removeLast(self.history.count - 5000) }
                 self.saveHistory()
+                // Published a moment later, once the page has its title (unless you deleted it meanwhile).
+                let space = tab.spaceID
+                Task { [weak self, weak tab] in
+                    try? await Task.sleep(for: .seconds(1))
+                    // Passed through already: a page rewriting its address as you scroll is one visit.
+                    if let recorded = tab?.recorded, recorded.at != visit.at { return }
+                    guard let self, let settled = self.history.first(where: { $0.at == visit.at && $0.url == visit.url }) else { return }
+                    self.onVisit(settled, space)
+                }
             }
             self.save()
         }

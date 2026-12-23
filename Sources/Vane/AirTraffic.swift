@@ -117,14 +117,21 @@ import UniformTypeIdentifiers
     nonisolated static func matches(url: URL, rule: Rule) -> Bool {
         let pattern = rule.pattern.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !pattern.isEmpty else { return false }
-        let full = matchable(url)
+        // As it was sent and as it reads: a rule says `münchen.de` or `Übung`, a url
+        // `xn--mnchen-3ya.de` or `%C3%9Cbung`.
+        let full = matchable(url), parts = URLComponents(string: full)
+        let hosts = [parts?.encodedHost, parts?.host].compactMap { $0 }
+        var readable = full
+        if hosts.count == 2 { readable = readable.replacingOccurrences(of: "//" + hosts[0], with: "//" + hosts[1]) }
+        let texts = [full, readable.removingPercentEncoding ?? readable]
         switch rule.match {
         case .contains:
-            return full.range(of: pattern, options: .caseInsensitive) != nil
+            return texts.contains { $0.range(of: pattern, options: .caseInsensitive) != nil }
         case .isEqualTo:
-            let host = url.host() ?? ""
-            return host.compare(pattern, options: .caseInsensitive) == .orderedSame
-                || full == pattern
+            // `https://github.com` and `https://github.com/` are one page.
+            func site(_ text: String) -> String { text.hasSuffix("/") && text.split(separator: "/").count == 2 ? String(text.dropLast()) : text }
+            return hosts.contains { $0.compare(pattern, options: .caseInsensitive) == .orderedSame }
+                || texts.contains { site($0) == site(pattern) }
         }
     }
 

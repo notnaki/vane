@@ -370,6 +370,11 @@ extension AirTraffic {
                 == .littleArc),
             ("\u{201C}is equal to\u{201D} is not \u{201C}contains\u{201D}",
              route(url: gh, rules: [rule(.isEqualTo, "github", .littleArc)], spaces: spaces) == nil),
+            ("a rule in the user's own letters matches the encoded url",
+             [("münchen.de", Match.isEqualTo), ("münchen.de", .contains), ("Übung", .contains), ("https://münchen.de/Übung", .isEqualTo)]
+                .allSatisfy { route(url: URL(string: "https://münchen.de/Übung")!, rules: [rule($0.1, $0.0, .littleArc)], spaces: spaces) == .littleArc }),
+            ("a site's address matches with or without its last slash",
+             route(url: URL(string: "https://github.com/")!, rules: [rule(.isEqualTo, "https://github.com", .littleArc)], spaces: spaces) == .littleArc),
             ("a path is compared case-sensitively, unlike a host",
              route(url: ex, rules: [rule(.isEqualTo, "https://example.com/a", .littleArc)],
                    spaces: spaces) == nil),

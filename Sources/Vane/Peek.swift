@@ -359,6 +359,8 @@ import WebKit
         let at: Date
     }
     private static var lastClosed: Closed?
+    /// The last private window has gone: its Peek is not put back, so its page is not kept.
+    static func forgetPrivate() { if lastClosed?.parent?.isPrivate != false { lastClosed = nil } }
 
     // MARK: - Closing
 
@@ -641,7 +643,7 @@ private struct PeekView: View {
             // Arc's Peek is the page and nothing else: no strip above it. Where it is
             // stays one hover away on the Close button, and in Site Controls once ⌘O'd.
             if let tab = store.active {
-                WebView(web: tab.web, blank: shown.blank).id(tab.id)
+                PeekPage(tab: tab, blank: shown.blank).id(tab.id)
                     .overlay(alignment: .topLeading) { PasswordChooser(tab: tab) }
                     .overlay(alignment: .topTrailing) {
                         VStack(alignment: .trailing, spacing: 8) {
@@ -772,5 +774,17 @@ private struct PeekBadgeIcon: View {
                 }
             }
             .animation(Motion.reduced ? nil : Look.quick, value: page.favicon)
+    }
+}
+
+/// The peeked page, or the way back when its process died.
+private struct PeekPage: View {
+    @ObservedObject var tab: Tab
+    let blank: NSColor?
+
+    var body: some View {
+        if tab.needsRecovery { ToolsHooks.pageRecovery(tab) }
+        // A closing Peek must not make its page a new web view.
+        else if !tab.tornDown { WebView(web: tab.web, blank: blank) }
     }
 }

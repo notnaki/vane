@@ -10,6 +10,8 @@ import Foundation
         ActAsChrome.endPrivateSession()
         SettingsHooks.closePrivateWebsiteData()
         Blocker.endPrivateSession()
+        Previews.shared.endPrivateSession()
+        Peek.forgetPrivate()
         _ = Favicons.forget(Profile.incognito.id)
         Store.forget(Profile.incognito.id)   // in-memory history and bookmarks
     }

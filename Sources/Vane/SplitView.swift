@@ -338,7 +338,8 @@ package struct Split: Equatable, Sendable {
     package func addPane(_ id: Tab.ID, beside anchor: Tab.ID? = nil, at end: Split.Slot? = nil,
                  side: Landing.Side = .trailing) {
         let anchor = anchor ?? current
-        guard let anchor, anchor != id else { return }
+        // A drag can bring a tab from another window: a pane this store does not hold draws nothing.
+        guard let anchor, anchor != id, tabs.contains(where: { $0.id == id }) else { return }
         if let existing = split(containing: anchor) {
             // Already a pane of this very split: the ask is only to look at it.
             guard !existing.contains(id) else { focusPane(id); return }
@@ -459,8 +460,9 @@ package struct Split: Equatable, Sendable {
     /// "Swap": the panes change places. Named rather than assumed, so the sidebar row's own
     /// menu can swap a split the keyboard is not currently in.
     package func swapPanes(_ split: Split? = nil) {
-        guard let split = split ?? activeSplit else { return }
-        replace(split.swapped(), keyedOn: split.activeTab)
+        // Live, as in `rotateSplit`.
+        guard let split = split ?? activeSplit, let live = self.split(containing: split.activeTab) else { return }
+        replace(live.swapped(), keyedOn: split.activeTab)
     }
 
     func resizeSplit(divider: Int, from base: [Double], by delta: Double) {
@@ -495,7 +497,9 @@ package struct Split: Equatable, Sendable {
             // Kept as (pane index, url) pairs rather than urls alone: dropping a blank pane
             // shifts every pane after it, and `active` is an index into the panes.
             let kept: [(pane: Int, url: String)] = split.tabs.enumerated().compactMap { i, id in
-                guard let url = tabs.first(where: { $0.id == id })?.currentURL else { return nil }
+                // Nor is a pane the session leaves out, or the rest would not fit it any more.
+                guard let tab = tabs.first(where: { $0.id == id }), let url = tab.currentURL,
+                      TabAddress.restorable(url) || (tab.stays && TabAddress.restorable(tab.homeURL)) else { return nil }
                 return (i, url.absoluteString)
             }
             guard kept.count >= 2 else { return nil }

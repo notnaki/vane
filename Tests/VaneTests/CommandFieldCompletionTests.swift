@@ -66,6 +66,39 @@ import XCTest
         }
     }
 
+    func testCompletionWaitsForAnInputMethodToFinish() {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let input = Input("")
+        let coordinator = CommandField(text: Binding(get: { input.text }, set: { input.text = $0 }),
+                                       prompt: "", selectAll: false, label: "", hint: "",
+                                       completion: "github.com", onKey: { _ in true }).makeCoordinator()
+        let field = CommandField.BarField(string: "")
+        field.frame = NSRect(x: 20, y: 20, width: 300, height: 24)
+        field.delegate = coordinator
+        window.contentView?.addSubview(field)
+        window.makeFirstResponder(field)
+        guard let editor = field.currentEditor() as? NSTextView else { return XCTFail("no field editor") }
+
+        editor.setMarkedText("git", selectedRange: NSRange(location: 3, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        // Suggestions arriving redraw the field while the query is still what it was.
+        coordinator.show(in: field)
+        XCTAssertEqual(editor.string, "git", "a redraw must leave text still being composed alone")
+        XCTAssertTrue(editor.hasMarkedText())
+
+        editor.insertText("git", replacementRange: editor.markedRange())
+        XCTAssertFalse(editor.hasMarkedText())
+        coordinator.show(in: field)
+        XCTAssertEqual(editor.string, "github.com", "the field shows what Return opens")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 3, length: 7))
+        XCTAssertEqual(input.text, "git")
+    }
+
     /// The stand-in's symbol names AppKit's password AutoFill check, which is how the
     /// field knows who is asking for its neighbours.
     @inline(never) private func NSAutoFillHeuristicControllerStandIn(_ field: CommandField.BarField) -> (NSView?, NSView?) {

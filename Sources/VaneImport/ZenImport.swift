@@ -180,7 +180,7 @@ enum ZenImport {
                 }
                 guard let url = (isPinned ? web(home?["url"]) : nil) ?? web(entry["url"]) else { continue }
                 let title = (isPinned ? home?["title"] as? String : nil) ?? entry["title"] as? String ?? ""
-                let dedupe = (tab["zenPinnedId"] as? String) ?? "\(tab["zenWorkspace"] as? String ?? "")|\(isPinned)|\(url.absoluteString)"
+                let dedupe = (tab["zenPinnedId"] as? String) ?? "\(tab["zenWorkspace"] as? String ?? "")|\(isPinned)|\(tab["groupId"] as? String ?? "")|\(url.absoluteString)"
                 guard seenTab.insert(dedupe).inserted else { continue }
 
                 if truthy(tab["zenEssential"]) {

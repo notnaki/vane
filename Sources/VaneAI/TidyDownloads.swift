@@ -79,8 +79,9 @@ import vane
     /// A cache-buster or content hash bolted onto an otherwise fine name:
     /// `quarterly-report-8f3a1c2e9b4d.pdf`. Twelve characters is the floor deliberately —
     /// eight would eat `statement-20260901`, and losing a date is worse than keeping a hash.
+    /// All digits is a timestamp or a reference number, and stays.
     private static func withoutTrailingHash(_ s: String) -> String {
-        guard let r = s.range(of: #"[ _.-][0-9a-fA-F]{12,}$"#, options: .regularExpression),
+        guard let r = s.range(of: #"[ _.-](?=[0-9]*[a-fA-F])[0-9a-fA-F]{12,}$"#, options: .regularExpression),
               s[..<r.lowerBound].contains(where: \.isLetter) else { return s }
         return String(s[..<r.lowerBound])
     }
@@ -93,7 +94,8 @@ import vane
         if s.isEmpty { return true }
         if placeholders.contains(s.lowercased()) { return true }
         // Query-string leftovers: "id=887494876", "attachment;filename".
-        if s.contains("=") || s.contains(";") || s.contains("&") { return true }
+        // Not every "&": "R&D budget" is a name.
+        if s.range(of: #"^\S*[\w\]%-]=\S*$|;\s*filename"#, options: .regularExpression) != nil { return true }
         // Everything else — all digits, vowel-less, uuid, sha1, "untitled" — AppleAI already
         // decides, and two files disagreeing about what "opaque" means would be a bug.
         return AIHooks.isOpaque(s)
@@ -154,7 +156,9 @@ import vane
             // Already descriptive. Leave it exactly as the server sent it — unless decoding
             // or a stripped cache-buster genuinely improved it.
             guard tidied != stem else { return nil }
-            return safeName(stem: tidied, extension: suffix)
+            // Its dots were the server's own; only a name with an extension keeps them, so
+            // none of them can become one.
+            return safeName(stem: tidied, extension: suffix, keepingDots: !suffix.isEmpty)
         }
         guard let better = fromTitle(pageTitle) ?? sourceURL.flatMap(fromURL),
               let out = safeName(stem: better, extension: suffix),
@@ -252,19 +256,21 @@ import vane
     ///
     /// Guarantees, each of which is asserted in `check()`:
     /// * no path separator (`/`, `\`, `:`) and no NUL — cannot escape the directory,
-    /// * no `.` **anywhere** in the stem — so no leading dot (hidden file), no `..`
+    /// * no `.` **anywhere** in the stem (unless `keepingDots`, where interior ones stay in
+    ///   front of a real extension) — so no leading dot (hidden file), no `..`
     ///   (traversal), and no second extension: a page cannot turn `invoice.pdf` into
     ///   `invoice.pdf.command`, because the only dot in the result is the one we put back,
     /// * the extension is the caller's, verbatim, so how the file opens never changes,
     /// * bounded in *bytes*, not characters, because that is what the filesystem counts,
     /// * never empty, never a bare "." or "..", never starting with "-".
-    static func safeName(stem: String, extension suffix: String) -> String? {
+    static func safeName(stem: String, extension suffix: String, keepingDots: Bool = false) -> String? {
         // Control characters, zero-width joiners and the model's fence markers.
         var s = AIHooks.sanitize(stem)
         for bad in ["/", "\\", ":", "\u{0}"] { s = s.replacingOccurrences(of: bad, with: " ") }
-        s = s.replacingOccurrences(of: ".", with: " ")
+        s = keepingDots && !suffix.isEmpty
+            ? s.replacing(/\.{2,}/, with: " ") : s.replacingOccurrences(of: ".", with: " ")
         s = s.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
-        let edges = CharacterSet(charactersIn: " -_")
+        let edges = CharacterSet(charactersIn: keepingDots ? " -_." : " -_")
         s = s.trimmingCharacters(in: edges)
         guard !s.isEmpty else { return nil }
 
@@ -354,9 +360,9 @@ import vane
         // either a no-op or a self-collision, and neither is worth doing.
         guard newName.compare(current, options: .caseInsensitive) != .orderedSame else { return false }
         // Belt and braces: whatever produced newName, it does not get to be a path.
-        guard let safe = safeName(stem: (newName as NSString).deletingPathExtension,
-                                  extension: (newName as NSString).pathExtension),
-              safe == newName else { return false }
+        let safe = newName
+        guard safeName(stem: (newName as NSString).deletingPathExtension,
+                       extension: (newName as NSString).pathExtension, keepingDots: true) == newName else { return false }
 
         let to = Downloads.uniqueDestination(in: from.deletingLastPathComponent(), suggested: safe)
         guard to.pathExtension == from.pathExtension,
@@ -493,6 +499,12 @@ import vane
                safeName(stem: "notes", extension: "PDF") == "notes.PDF")
         assert("something absurd in the extension slot is refused, not written",
                safeName(stem: "notes", extension: String(repeating: "x", count: 40)) == nil)
+
+        assert("a version number survives being decoded",
+               clean(suggested: "Report%20v1.2.pdf", pageTitle: nil, sourceURL: nil) == "Report v1.2.pdf")
+        assert("a decoded dot never becomes an extension",
+               clean(suggested: "my%20payload%2Ecommand", pageTitle: nil, sourceURL: nil) == "my payload command")
+        assert("an ampersand is not a query string", !isJunk("R&D budget") && isJunk("id=887494876") && isJunk("a=1&b=2"))
 
         // --- Dangerous names. A page wrote every one of these. ---
         let traversal = safeName(stem: "../../etc/passwd", extension: "pdf")

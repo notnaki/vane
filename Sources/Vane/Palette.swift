@@ -622,20 +622,7 @@ package struct CommandField: NSViewRepresentable {
         // The coordinator holds a copy of this struct, so refresh it or the callbacks below
         // keep calling into the state the view had when it was first made.
         context.coordinator.parent = self
-        let shown = completion.flatMap { full -> String? in
-            guard full.count > text.count, full.lowercased().hasPrefix(text.lowercased()) else { return nil }
-            return text + full.dropFirst(text.count)
-        } ?? text
-        if f.stringValue != shown {
-            // Placing the tail moves the selection too; that is not the user moving it.
-            context.coordinator.showsCompletion = false
-            f.stringValue = shown
-            if shown != text, let editor = f.currentEditor() {
-                let start = (text as NSString).length
-                editor.selectedRange = NSRange(location: start, length: (shown as NSString).length - start)
-            }
-        }
-        context.coordinator.showsCompletion = shown != text
+        context.coordinator.show(in: f)
         (f as? BarField)?.closedKeyLoop = closedKeyLoop
         if f.font != font { f.font = font }
         if let textColor, f.textColor != textColor { f.textColor = textColor }
@@ -663,6 +650,28 @@ package struct CommandField: NSViewRepresentable {
         /// The field holds `parent.text` plus a selected completion tail.
         var showsCompletion = false
         init(_ parent: CommandField) { self.parent = parent }
+
+        /// Puts the text and its completion tail in the field.
+        func show(in f: NSTextField) {
+            let text = parent.text
+            // An input method (Pinyin, Kana, a dead key) is still composing: rewriting the
+            // field now would commit or wipe the half-typed text. Wait for it to finish.
+            if (f.currentEditor() as? NSTextView)?.hasMarkedText() == true { showsCompletion = false; return }
+            let shown = parent.completion.flatMap { full -> String? in
+                guard full.count > text.count, full.lowercased().hasPrefix(text.lowercased()) else { return nil }
+                return text + full.dropFirst(text.count)
+            } ?? text
+            if f.stringValue != shown {
+                // Placing the tail moves the selection too; that is not the user moving it.
+                showsCompletion = false
+                f.stringValue = shown
+                if shown != text, let editor = f.currentEditor() {
+                    let start = (text as NSString).length
+                    editor.selectedRange = NSRange(location: start, length: (shown as NSString).length - start)
+                }
+            }
+            showsCompletion = shown != text
+        }
 
         private weak var pendingField: NSTextField?
         private var focusGeneration = 0
@@ -742,6 +751,8 @@ package struct CommandField: NSViewRepresentable {
                 _ = parent.onKey(.dismissCompletion)
                 return
             }
+            // Text an input method just committed as it stood: nothing else redraws the tail.
+            guard f.stringValue != parent.text else { show(in: f); return }
             parent.text = f.stringValue
         }
 
@@ -1406,11 +1417,21 @@ private struct PaletteSuggestionWatch: View, Equatable {
         return spaceCatalog.spaces(for: store.profileID, manager: profileManager, preview: store.previewSpace)
     }
 
+    /// The stores the bar searches, each with its window's number among the ordinary windows:
+    /// 0 where there is only one, or it is not one of them. A window holds several stores.
     static func sources(for store: TabStore) -> [(offset: Int, element: TabStore)] {
-        TabStore.all.enumerated().filter { _, other in
+        var windows: [NSWindow] = []
+        for other in TabStore.all where !other.isPrivate && !other.isLittle {
+            if let window = other.window ?? other.parkedIn, !windows.contains(where: { $0 === window }) { windows.append(window) }
+        }
+        return TabStore.all.filter { other in
             Palette.tabSourceAllowed(profileID: store.profileID, isPrivate: store.isPrivate,
                 ownWindow: other === store, sourceProfileID: other.profileID,
                 sourcePrivate: other.isPrivate, sourceLittle: other.isLittle)
+        }.map { other in
+            let window = other.window ?? other.parkedIn
+            let number = windows.count > 1 ? windows.firstIndex { $0 === window }.map { $0 + 1 } ?? 0 : 0
+            return (offset: number, element: other)
         }
     }
 
@@ -1704,10 +1725,11 @@ private struct PaletteSuggestionWatch: View, Equatable {
             guard actionsOnly else { close(); break }
             actionsOnly = false
             axAnnounce("Actions filter off.")
+            if mode != .tabs { store.suggest(typed) }
             refresh()
         case .shiftEnter:
             // Instant Links: skip the results page and open what it would have led to.
-            if keyword != nil { activate(); break }
+            if keyword != nil || actionsOnly { activate(); break }
             guard mode == .address || mode == .newTab, !typed.isEmpty else { return false }
             let tab = target()
             close()
@@ -1803,6 +1825,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             return true
         }
         axAnnounce("Removed from history.")
+        firstLetterVisits = ("", [])
         forgotten = (rows[index].id, index)
         // The suggestion list is the store's, and it is what has just changed underneath.
         store.suggest(typed, scopedTo: activeBang)
@@ -1908,7 +1931,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
             var fresh = Feel03PaletteLayout<PaletteRow>()
             // Ranked as tabs; only the rows that can be shown are built.
             func matchingTabs() -> [TabSource] {
-                Palette.rankPages(query, sources, title: \.tab.title, url: \.tab.address)
+                Palette.rankPages(query, sources, title: \.searched, url: \.tab.address)
             }
             if actionsOnly {
                 // ⇥: the catalogue and nothing else, so the bar reads as one list of verbs.
@@ -1938,7 +1961,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 // A tab row's detail is "address — Window n" when there are several windows.
                 let tabs = matchingTabs()
                 let isStrong = Palette.strongMatcher(typed)
-                let strongFlags = tabs.map { isStrong($0.tab.title, $0.tab.address) }
+                let strongFlags = tabs.map { isStrong($0.name, $0.tab.address) || ($0.name != $0.tab.title && isStrong($0.tab.title, $0.tab.address)) }
                 let strong = zip(tabs, strongFlags).filter(\.1).map(\.0)
                 let weak = zip(tabs, strongFlags).filter { !$0.1 }.map(\.0)
                 // Not in a Little Vane (#996): its bar is a search for *this* window, and a
@@ -2026,9 +2049,9 @@ private struct PaletteSuggestionWatch: View, Equatable {
               firstLetterVisits.query != letter else { return }
         let history = store.history
         Task {
-            let pages = await history.suggestAsync(letter)
+            let pages = await history.mostVisitedAsync(startingWith: letter)
             guard typed == letter else { return }
-            firstLetterVisits = (letter, pages.map(\.url))
+            firstLetterVisits = (letter, pages)
             refresh(reset: false, rebuildLocal: false)
         }
     }
@@ -2164,20 +2187,23 @@ private struct PaletteSuggestionWatch: View, Equatable {
         let tab: Tab
         let owner: TabStore
         let place: String
+        /// What the sidebar calls it: a rename, or the tidied title.
+        let name: String
+        /// The page's own title still finds a renamed tab.
+        let searched: String
     }
 
     /// Other ordinary windows in this profile are searchable. Private and Little Vane
     /// tabs are visible only in their own window; private searches never read other windows.
     private func tabSources() -> [TabSource] {
         var out: [TabSource] = []
-        let manyWindows = TabStore.all.count > 1
-        for (w, other) in TabStore.all.enumerated()
-        where Palette.tabSourceAllowed(profileID: store.profileID, isPrivate: store.isPrivate,
-                                       ownWindow: other === store, sourceProfileID: other.profileID,
-                                       sourcePrivate: other.isPrivate, sourceLittle: other.isLittle)
-            && (tabSpaceID == nil || other.currentSpaceID == tabSpaceID) {
-            let place = manyWindows ? "Window \(w + 1)" : ""
-            out += other.accessibleTabs.map { TabSource(tab: $0, owner: other, place: place) }
+        for (number, other) in Self.sources(for: store) where tabSpaceID == nil || other.currentSpaceID == tabSpaceID {
+            let place = number > 0 ? "Window \(number)" : ""
+            out += other.accessibleTabs.map { tab in
+                let name = TidyTitles.title(for: tab)
+                return TabSource(tab: tab, owner: other, place: place, name: name,
+                                 searched: name == tab.title ? name : name + " " + tab.title)
+            }
         }
         return out
     }
@@ -2191,7 +2217,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
         let detail = [tab.address, place].filter { !$0.isEmpty }.joined(separator: " — ")
         let isCurrent = owner === store && tab.id == store.current
         return PaletteRow(id: Feel03TabContent.rowID(tab.id, owner: owner), icon: "square.on.square",
-                          image: tab.favicon, title: tab.title, detail: detail, matchURL: tab.address,
+                          image: tab.favicon, title: TidyTitles.title(for: tab), detail: detail, matchURL: tab.address,
                           subtitle: Palette.tabSubtitle(address: tab.currentURL?.absoluteString ?? tab.address,
                                                         place: place),
                           trailing: isCurrent ? "" : "Switch to Tab", kind: "Open tab") { [weak tab, weak owner] _ in

@@ -163,7 +163,11 @@ struct SiteIcon: View {
             }
         }
         .frame(width: size, height: size)
-        .task(id: host) { image = await SiteIcons.icon(for: host) }
+        .task(id: host) {
+            let found = await SiteIcons.icon(for: host)
+            // Moved on to another site meanwhile: this icon isn't that one's.
+            if !Task.isCancelled { image = found }
+        }
     }
 }
 

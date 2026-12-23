@@ -39,6 +39,75 @@ import XCTest
         XCTAssertEqual(events.first?[1] as? String, "b")
     }
 
+    func testRemovingAFolderIsOneEventWithItsContents() throws {
+        let old: [String: [String: Any]] = [
+            "F": ["id": "F", "parentId": "2", "index": 0, "title": "Folder"],
+            "G": ["id": "G", "parentId": "F", "index": 1, "title": "Inner"],
+            "3": ["id": "3", "parentId": "F", "index": 0, "title": "A", "url": "https://a.example/"],
+            "4": ["id": "4", "parentId": "G", "index": 0, "title": "B", "url": "https://b.example/"]
+        ]
+        let events = ExtensionBookmarksAPI.events(from: old, to: [:])
+        XCTAssertEqual(events.map { "\($0[0]):\($0[1])" }, ["onRemoved:F"])
+        let node = try XCTUnwrap((events.first?[2] as? [String: Any])?["node"] as? [String: Any])
+        let children = try XCTUnwrap(node["children"] as? [[String: Any]])
+        XCTAssertEqual(children.map { $0["id"] as? String }, ["3", "G"])
+        XCTAssertEqual((children[1]["children"] as? [[String: Any]])?.map { $0["id"] as? String }, ["4"])
+        XCTAssertNil(children[0]["children"], "A page is no folder")
+    }
+
+    func testURLsAreComparedAsChromeWritesThem() {
+        for (raw, wanted) in [("HTTPS://Example.COM", "https://example.com/"), ("https://example.com?Q=A", "https://example.com/?Q=A"),
+                              ("https://example.com/Path%20A#F", "https://example.com/Path%20A#F"), ("http://User@Host.test:8080/x", "http://User@host.test:8080/x"),
+                              ("https://xn--bcher-kva.example/", "https://xn--bcher-kva.example/"), ("about:blank", "about:blank")] {
+            XCTAssertEqual(ExtensionHistoryAPI.normalized(raw), wanted)
+        }
+    }
+
+    private func scratchStore() throws -> Store {
+        TestEnvironment.prepare()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("vane-extension-browsing-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        return Store(path: directory.appendingPathComponent("vane.db").path)
+    }
+
+    func testBookmarksMoveAndSearchAsInChrome() async throws {
+        let profile = UUID(), bookmarks = ExtensionBookmarks(store: try scratchStore(), profileID: profile)
+        defer { UserDefaults.vane.removeObject(forKey: ProfileManager.defaultsKey("extensionBookmarkTree", profile)) }
+        var ids: [String] = []
+        for name in ["a", "b", "c", "d"] {
+            let node = try await bookmarks.answer("create", ["title": name, "url": "HTTPS://\(name).Example"]) as? [String: Any]
+            XCTAssertEqual(node?["url"] as? String, "https://\(name).example/")
+            ids.append(try XCTUnwrap(node?["id"] as? String))
+        }
+        func order() async throws -> [String] {
+            (try await bookmarks.answer("children", ["id": "2"]) as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }
+        }
+        // The index counts the list with the node still in it: 2 is before "c".
+        let moved = try await bookmarks.answer("move", ["id": ids[0], "index": 2]) as? [String: Any]
+        XCTAssertEqual(moved?["index"] as? Int, 1)
+        var now = try await order()
+        XCTAssertEqual(now, ["b", "a", "c", "d"])
+        _ = try await bookmarks.answer("move", ["id": ids[0], "index": 4])
+        now = try await order()
+        XCTAssertEqual(now, ["b", "c", "d", "a"])
+        _ = try await bookmarks.answer("move", ["id": ids[0], "index": 1])
+        now = try await order()
+        XCTAssertEqual(now, ["b", "a", "c", "d"])
+        for url in ["https://a.example", "https://A.example/"] {
+            let found = try await bookmarks.answer("search", ["url": url]) as? [[String: Any]]
+            XCTAssertEqual(found?.map { $0["title"] as? String }, ["a"], url)
+        }
+    }
+
+    func testHistoryFindsAndDeletesAURLHoweverItIsWritten() throws {
+        let store = try scratchStore(), history = ExtensionHistory(store: store)
+        XCTAssertTrue(store.record(try XCTUnwrap(URL(string: "https://example.com/")), title: "Example"))
+        XCTAssertEqual((try history.answer("visits", ["url": "HTTPS://Example.com"]) as? [Any])?.count, 1)
+        _ = try history.answer("deleteUrl", ["url": "https://example.com"])
+        XCTAssertTrue(store.history(limit: 5).isEmpty)
+    }
+
     func testOriginsMatchWebKitsSiteRecords() {
         XCTAssertTrue(ExtensionBrowsingDataAPI.matches("example.com", host: "example.com"))
         XCTAssertTrue(ExtensionBrowsingDataAPI.matches("example.com", host: "WWW.Example.com"))

@@ -12,7 +12,8 @@ import XCTest
                                   home: "https://snapshot.invalid/home", customName: "Custom", needsRecovery: true)
         let split = Split.Saved(urls: [entry.url, "https://snapshot.invalid/other"], vertical: false, active: 1)
         let data = try XCTUnwrap(Session.encode([[entry], []], splits: [[split], []],
-                                               spaces: [space.uuidString, ""], selected: [id.uuidString, nil]))
+                                               spaces: [space.uuidString, ""], selected: [id.uuidString, nil],
+                                               frames: ["10 20 900 700 0 0 1512 944 ", nil]))
         var reads: [URL] = []
         let loaded = try XCTUnwrap(Session.load(file, read: { url in reads.append(url); return data }))
         XCTAssertEqual(reads, [file])
@@ -20,6 +21,7 @@ import XCTest
         XCTAssertEqual(loaded.snapshot.windows, [[entry], []])
         XCTAssertEqual(loaded.snapshot.spaces, [space, nil])
         XCTAssertEqual(loaded.snapshot.selected, [id, nil])
+        XCTAssertEqual(loaded.snapshot.frames, ["10 20 900 700 0 0 1512 944 ", nil])
         XCTAssertEqual(loaded.snapshot.splits.first?.first?.urls, split.urls)
         XCTAssertEqual(loaded.snapshot.splits.first?.first?.active, 1)
         XCTAssertTrue(loaded.snapshot.hasIdentityFormat)
@@ -113,6 +115,40 @@ import XCTest
         }
     }
 
+
+    /// An extension that updates sends its pinned pages to about:blank, and a local file is
+    /// not restorable either. The pin still has a home to come back at.
+    func testAPinOnAPageThatCannotComeBackIsSavedAtItsHome() async throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let manager = ProfileManager.shared
+        let profile = manager.create(name: "Session pin fixture").id
+        let space = Space(name: "Pins", profileID: profile)
+        XCTAssertTrue(manager.saveSpaces([space], for: profile))
+        let store = TabStore(profileID: profile, space: space, session: [])
+        defer {
+            let owned = store.everyTab
+            store.dropStashes()
+            TabStore.all.removeAll { $0 === store }
+            SharedTabs.release(owned)
+            Store.forget(profile)
+            manager.delete(profile)
+        }
+        let home = URL(string: "https://pin.invalid/home")!, blank = URL(string: "about:blank")!
+        let pin = store.newBlankTab(focus: false, as: .pinned)
+        pin.park(url: home, Parked(title: "Home"))
+        pin.park(url: blank, Parked())
+        let today = store.newBlankTab(focus: false)
+        today.park(url: blank, Parked())
+
+        XCTAssertTrue(Session.enqueueSave())
+        let flushed = await Session.flushPersistence()
+        XCTAssertTrue(flushed)
+        let rows = try XCTUnwrap(Session.load(ProfileManager.sessionURL(for: profile, in: Store.directory))).snapshot.windows.flatMap { $0 }
+        XCTAssertEqual(rows.map(\.id), [pin.id.uuidString])
+        XCTAssertEqual(rows.map(\.url), [home.absoluteString])
+        XCTAssertNil(rows.first?.state)
+    }
 
     /// The autosave reads each tab once and base64-encodes on the persistence lane. The
     /// quit/backup boundary (`flushPersistence`) must still find every row's exact state,

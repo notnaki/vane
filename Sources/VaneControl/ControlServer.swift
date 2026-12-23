@@ -25,7 +25,7 @@ import vane
     package static func install() {
         ControlHooks.setAgentControl = setAllowed
         AgentControlActivity.shared.stop = stop
-        ControlHooks.tabClosed = { ControlUploads.forget(tab: $0) }
+        ControlHooks.tabClosed = { ControlUploads.forget(tab: $0); PageDriver.forget(tab: $0) }
         ControlUploads.removeLeftovers()
     }
 

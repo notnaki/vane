@@ -303,6 +303,7 @@ import SwiftUI
         let snapshot = store.profileID == moved.profileID ? page.snapshot : page.snapshot.withoutInteractionState
         moved.park(url: page.url, snapshot)
         moved.resume()
+        target.palette = nil
         target.current = moved.id
         target.window?.makeKeyAndOrderFront(nil)
         axAnnounce(saying)
@@ -426,6 +427,7 @@ struct LittleArcView: View {
         .onChange(of: profiles.profiles) { LittleArc.refreshDestination(for: store) }
         .vaneMotionPolicy()
         .modifier(PageTranslationHost(store: store))
+        .externalAppPrompt(store)
         .environmentObject(store.spaceGesture)
         .background { WindowTitleSync() }
     }

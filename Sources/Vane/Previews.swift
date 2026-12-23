@@ -225,6 +225,11 @@ import WebKit
 
     isolated deinit { sessionTask?.cancel(); metadataTask?.cancel() }
 
+    /// Pictures and the warm page of a private window's links go with the window.
+    func endPrivateSession() {
+        if cacheScope?.privateTab != nil { retireSession(); cacheScope = nil }
+    }
+
     private func retireSession() {
         cache = Cache(); sessionCookies = nil
         cancel()

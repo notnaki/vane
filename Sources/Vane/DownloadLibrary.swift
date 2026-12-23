@@ -82,6 +82,9 @@ import Foundation
         managers.first { manager in manager.items.contains { $0 === item } }
     }
 
-    func clear() { managers.forEach { $0.clear() } }
+    /// Empty means every profile, as the Library's filter has it.
+    func clear(profileIDs: Set<UUID> = []) {
+        for manager in managers where profileIDs.isEmpty || profileIDs.contains(manager.profileID) { manager.clear() }
+    }
     func refreshMissing() { managers.forEach { $0.refreshMissing() } }
 }

@@ -23,7 +23,7 @@ import vane
         let csp = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'\">"
         let details = article.hasQueueMetadata == false ? "Article details not synced" : article.capturedAt.formatted(date: .abbreviated, time: .shortened)
         let notice = "<p class=\"by\">Saved copy · \(Reader.esc(details))\(article.missingImages > 0 ? " · Some images were unavailable" : "")</p>"
-        return "<!doctype html><html>" + html.replacingOccurrences(of: "<head>", with: "<head>" + csp)
+        return "<!doctype html><html dir=\"auto\">" + html.replacingOccurrences(of: "<head>", with: "<head>" + csp)
             .replacingOccurrences(of: "<header>", with: "<header>" + notice) + "</html>"
     }
 }

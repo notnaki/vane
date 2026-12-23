@@ -27,6 +27,17 @@ import VaneCore
         XCTAssertEqual(prefs["archivedTabs"] as? Data, Data([1, 2, 3]))
         XCTAssertFalse(capture.files.contains { $0.name.hasSuffix(".db") })
     }
+    func testSettingsTabsAndDeletedEaselsDoNotStopABackup() throws {
+        let f = try fixture(), manager = f.seed(), id = manager.active.id
+        let easels = EaselStore(profileID: id, directory: f.root)
+        let kept = try easels.create(title: "Kept")
+        let space = Space(name: "Here", profileID: id,
+                          tabURLs: [URL(string: "vane://settings/passwords")!, EaselAddress.url(UUID()), EaselAddress.url(kept.id)])
+        XCTAssertTrue(manager.saveSpaces([space], for: id))
+        XCTAssertEqual(try f.library.validate(f.library.capture(reason: .manual)).profiles.first?.tabs, 3)
+        XCTAssertTrue(manager.saveSpaces([Space(name: "Bad", profileID: id, tabURLs: [URL(string: "file:///secret")!])], for: id))
+        XCTAssertThrowsError(try f.library.capture(reason: .manual))
+    }
     func testSQLiteSnapshotIncludesUncheckpointedWAL() throws {
         let f = try fixture(), manager = f.seed(), store = f.database(manager.active.id)
         _ = store.addBookmarks([(URL(string: "https://wal.example")!, "WAL")])

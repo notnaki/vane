@@ -904,9 +904,9 @@ import vane
             let opened = try opened()
             let key = try changing(opened)
             defer { session.changing.remove(key) }
+            // As in Chrome, claims and alternates outlive a reset: IOUSBLib keeps the interfaces
+            // open, and the page keeps its own list of them.
             guard await opened.transport.reset(), still(opened) else { throw .network("Unable to reset the device.") }
-            session.open[entryID]?.claimed = []
-            session.open[entryID]?.alternates = [:]
         default: throw .type("Unknown USB operation.")
         }
         return nil

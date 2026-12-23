@@ -115,7 +115,9 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         guard let bytes = item.fields[key] else { throw CocoaError(.fileReadCorruptFile) }
         return try JSONDecoder().decode(type, from: bytes)
     }
-    private func merging<T: Codable>(_ item: ICloudItem, into value: T) throws -> T {
+    /// `original`: the record as it arrived, when `item` is a patch of it. An optional field
+    /// it no longer has was cleared on the other device (a Space back to "Follow browser").
+    private func merging<T: Codable>(_ item: ICloudItem, into value: T, original: ICloudItem? = nil) throws -> T {
         var object = try fields(value)
         var current = object
         // Routing metadata isn't part of the Codable native value. Its actual value
@@ -124,9 +126,16 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             current[key] = ICloudApplyContext.baseline[item.key]?.fields[key]
         }
         object.merge(ICloudApplyContext.reconcile(item, current: current).fields) { _, remote in remote }
+        if let original, let before = ICloudApplyContext.baseline[item.key]?.fields {
+            for (key, old) in before where original.fields[key] == nil && !Self.localSpaceFields.contains(key) && object[key] == old {
+                object[key] = nil
+            }
+        }
         return try ICloudItem(category: item.category, id: item.id, profileID: item.profileID,
             parentID: item.parentID, fields: object).decode(T.self)
     }
+    /// Never taken from a Space's record: each has a category of its own, or none.
+    private static let localSpaceFields: Set<String> = ["tabURLs", "pinnedURLs", "pinnedTabURLs", "layout", "id", "profileID"]
     private func spaceFenceKey(_ profile: UUID, _ id: UUID) -> String {
         ICloudDeletionFence(kind: .space, profileID: profile, id: id.uuidString).key
     }
@@ -222,6 +231,9 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         guard await SessionPersistence.shared.flush() else { throw CocoaError(.fileWriteUnknown) }
         try profiles.commitICloudProfiles()
     }
+
+    /// Where this apply's pinned folders belong, by Space. See `settleFolders`.
+    private var folderPlaces: [UUID: (profile: UUID, places: [UUID: Int])] = [:]
 
     private func ensureLayout(_ original: Space) throws -> Space {
         if original.layout != nil { return original }
@@ -428,7 +440,9 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             }
             deletedSpaces.insert(spaceFenceKey(pid, sid)); remoteItems.removeAll { $0.profileID == pid && $0.parentID.flatMap(UUID.init(uuidString:)) == sid }
         }
+        let before = profiles.sandboxed ? [:] : Dictionary(uniqueKeysWithValues: try profiles.profiles.map { ($0.id, try committedSpaces(for: $0.id)) })
         let admitted = items.filter { enabled.contains($0.category) && $0.profileID != Profile.incognito.id }
+        folderPlaces = [:]
         let ordered = admitted.sorted {
             if priority($0) != priority($1) { return priority($0) < priority($1) }
             let left = $0.fields["position"].flatMap { try? JSONDecoder().decode(Int.self, from: $0) } ?? 0
@@ -438,81 +452,96 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         // Once, not per item: a scan of the whole baseline for every row of a profile this
         // Mac deleted made a large batch quadratic.
         let syncedProfiles = Self.profileIDs(in: ICloudApplyContext.baseline)
-        for item in ordered {
-            try ICloudApplyContext.check()
-            guard let pid = item.profileID, !deletedProfiles.contains(pid), !profiles.wasDeleted(pid) else { continue }
-            if let parent = item.parentID.flatMap(UUID.init(uuidString:)), deletedSpaces.contains(spaceFenceKey(pid, parent)) { continue }
-            if syncedProfiles.contains(pid), !profiles.profiles.contains(where: { $0.id == pid }) { continue }
-            try profiles.ensureICloudProfile(pid)
+        // Bookmarks and visits wait on their database. They go before those: from the first Space,
+        // folder or pin written here to `reconcileLiveLibrary` nothing may suspend, or a window
+        // saving in between writes its old sidebar back over the new one, for every Mac.
+        // Profiles go before both, or a long history would leave a new one a nameless
+        // placeholder until it was all in.
+        func pass(_ item: ICloudItem) -> Int {
             switch item.category {
-            case .profiles:
-                guard UUID(uuidString: item.id) == pid else { throw CocoaError(.fileReadCorruptFile) }
-                let existing = profiles.profiles.first { $0.id == pid }!
-                var current = try fields(existing)
-                current["position"] = try data(profiles.profiles.firstIndex { $0.id == pid } ?? 0)
-                var patch = ICloudApplyContext.reconcile(item, current: current)
-                patch.fields["id"] = try data(pid)
-                try profiles.mergeICloudProfile(try merging(patch, into: existing), position: try patch.fields["position"].map { try JSONDecoder().decode(Int.self, from: $0) })
-            case .spaces:
-                guard let sid = UUID(uuidString: item.id) else { throw CocoaError(.fileReadCorruptFile) }
-                var all = try committedSpaces(for: pid)
-                let old = all.first { $0.id == sid } ?? Space(id: sid, name: "Synced Space", profileID: pid)
-                if !all.contains(where: { $0.id == sid }), ICloudApplyContext.baseline[item.key] != nil { continue }
-                var current = try fields(old)
-                current["position"] = try data(all.firstIndex { $0.id == sid } ?? all.count)
-                var patch = ICloudApplyContext.reconcile(item, current: current)
-                for key in ["tabURLs", "pinnedURLs", "pinnedTabURLs", "layout", "id", "profileID"] { patch.fields[key] = nil }
-                let updated = try merging(patch, into: old)
-                let previous = all.firstIndex { $0.id == sid } ?? all.count
-                all.removeAll { $0.id == sid }
-                let position = try patch.fields["position"].map { try JSONDecoder().decode(Int.self, from: $0) } ?? previous
-                all.insert(updated, at: min(max(0, position), all.count))
+            case .profiles: 0
+            case .bookmarks, .history: 1
+            default: 2
+            }
+        }
+        for current in 0...2 {
+            for item in ordered where pass(item) == current {
                 try ICloudApplyContext.check()
-        guard try saveSpaces(all, for: pid) else { throw CocoaError(.fileWriteUnknown) }
-                try profiles.markICloudPlaceholder(sid, category: "spaces", placeholder: false, profileID: pid)
-            case .bookmarks, .history:
-                // Every sync applies every record; one this Mac already holds exactly would be
-                // a database transaction that changes nothing.
-                if ICloudApplyContext.baseline[item.key] == item { continue }
-                try await localStore(for: pid).applyICloud(item, deleting: false, namespace: accountNamespace ?? "")
-            case .favourites:
-                try applyFavourite(item, deleting: false)
-            case .pinnedTabs, .sidebarFolders:
-                try applySpaceChild(item, deleting: false)
-            case .spaceTemplates:
-                guard let id = UUID(uuidString: item.id) else { throw CocoaError(.fileReadCorruptFile) }
-                let library = WorkspaceTemplates(manager: profiles)
-                let existing = try library.load(profile: pid).first { $0.id == id }
-                if existing == nil, ICloudApplyContext.baseline[item.key] != nil { continue }
-                let template: WorkspaceTemplate = try existing.map { try merging(item, into: $0) } ?? item.decode(WorkspaceTemplate.self)
-                guard template.profileID == pid, template.id == id else { throw CocoaError(.fileReadCorruptFile) }
-                try library.mergeICloudTemplate(template, id: id, profile: pid)
-            case .openTabs, .recentlyClosedTabs, .downloadHistory:
-                try applyRemote(item)
-            default: break
+                guard let pid = item.profileID, !deletedProfiles.contains(pid), !profiles.wasDeleted(pid) else { continue }
+                if let parent = item.parentID.flatMap(UUID.init(uuidString:)), deletedSpaces.contains(spaceFenceKey(pid, parent)) { continue }
+                if syncedProfiles.contains(pid), !profiles.profiles.contains(where: { $0.id == pid }) { continue }
+                try profiles.ensureICloudProfile(pid)
+                switch item.category {
+                case .profiles:
+                    guard UUID(uuidString: item.id) == pid else { throw CocoaError(.fileReadCorruptFile) }
+                    let existing = profiles.profiles.first { $0.id == pid }!
+                    var current = try fields(existing)
+                    current["position"] = try data(profiles.profiles.firstIndex { $0.id == pid } ?? 0)
+                    var patch = ICloudApplyContext.reconcile(item, current: current)
+                    patch.fields["id"] = try data(pid)
+                    try profiles.mergeICloudProfile(try merging(patch, into: existing, original: item), position: try patch.fields["position"].map { try JSONDecoder().decode(Int.self, from: $0) })
+                case .spaces:
+                    guard let sid = UUID(uuidString: item.id) else { throw CocoaError(.fileReadCorruptFile) }
+                    var all = try committedSpaces(for: pid)
+                    let old = all.first { $0.id == sid } ?? Space(id: sid, name: "Synced Space", profileID: pid)
+                    if !all.contains(where: { $0.id == sid }), ICloudApplyContext.baseline[item.key] != nil { continue }
+                    var current = try fields(old)
+                    current["position"] = try data(all.firstIndex { $0.id == sid } ?? all.count)
+                    var patch = ICloudApplyContext.reconcile(item, current: current)
+                    for key in Self.localSpaceFields { patch.fields[key] = nil }
+                    let updated = try merging(patch, into: old, original: item)
+                    let previous = all.firstIndex { $0.id == sid } ?? all.count
+                    all.removeAll { $0.id == sid }
+                    let position = try patch.fields["position"].map { try JSONDecoder().decode(Int.self, from: $0) } ?? previous
+                    all.insert(updated, at: min(max(0, position), all.count))
+                    try ICloudApplyContext.check()
+                    guard try saveSpaces(all, for: pid) else { throw CocoaError(.fileWriteUnknown) }
+                    try profiles.markICloudPlaceholder(sid, category: "spaces", placeholder: false, profileID: pid)
+                case .bookmarks, .history:
+                    // Every sync applies every record; one this Mac already holds exactly would be
+                    // a database transaction that changes nothing.
+                    if ICloudApplyContext.baseline[item.key] == item { continue }
+                    try await localStore(for: pid).applyICloud(item, deleting: false, namespace: accountNamespace ?? "")
+                case .favourites:
+                    try applyFavourite(item, deleting: false)
+                case .pinnedTabs, .sidebarFolders:
+                    try applySpaceChild(item, deleting: false)
+                case .spaceTemplates:
+                    guard let id = UUID(uuidString: item.id) else { throw CocoaError(.fileReadCorruptFile) }
+                    let library = WorkspaceTemplates(manager: profiles)
+                    let existing = try library.load(profile: pid).first { $0.id == id }
+                    if existing == nil, ICloudApplyContext.baseline[item.key] != nil { continue }
+                    let template: WorkspaceTemplate = try existing.map { try merging(item, into: $0) } ?? item.decode(WorkspaceTemplate.self)
+                    guard template.profileID == pid, template.id == id else { throw CocoaError(.fileReadCorruptFile) }
+                    try library.mergeICloudTemplate(template, id: id, profile: pid)
+                case .openTabs, .recentlyClosedTabs, .downloadHistory:
+                    try applyRemote(item)
+                default: break
+                }
+            }
+            for item in deleted where enabled.contains(item.category) && item.category != .profiles && item.category != .spaces && pass(item) == current {
+                try ICloudApplyContext.check()
+                guard let pid = item.profileID, pid != Profile.incognito.id,
+                      profiles.profiles.contains(where: { $0.id == pid }) else { continue }
+                switch item.category {
+                case .bookmarks, .history:
+                    // Likewise a visit long gone here. Bookmark deletions still run: they also
+                    // retire the identity's aliases.
+                    if item.category == .history, ICloudApplyContext.baselineIsComplete,
+                       ICloudApplyContext.baseline[item.key] == nil { continue }
+                    try await localStore(for: pid).applyICloud(item, deleting: true, namespace: accountNamespace ?? "")
+                case .favourites: try applyFavourite(item, deleting: true)
+                case .pinnedTabs, .sidebarFolders: try applySpaceChild(item, deleting: true)
+                case .spaceTemplates:
+                    guard let id = UUID(uuidString: item.id) else { throw CocoaError(.fileReadCorruptFile) }
+                    try WorkspaceTemplates(manager: profiles).mergeICloudTemplate(nil, id: id, profile: pid)
+                case .openTabs, .recentlyClosedTabs, .downloadHistory:
+                    remoteItems.removeAll { $0.key == item.key }
+                default: break
+                }
             }
         }
-        for item in deleted where enabled.contains(item.category) && item.category != .profiles && item.category != .spaces {
-            try ICloudApplyContext.check()
-            guard let pid = item.profileID, pid != Profile.incognito.id,
-                  profiles.profiles.contains(where: { $0.id == pid }) else { continue }
-            switch item.category {
-            case .bookmarks, .history:
-                // Likewise a visit long gone here. Bookmark deletions still run: they also
-                // retire the identity's aliases.
-                if item.category == .history, ICloudApplyContext.baselineIsComplete,
-                   ICloudApplyContext.baseline[item.key] == nil { continue }
-                try await localStore(for: pid).applyICloud(item, deleting: true, namespace: accountNamespace ?? "")
-            case .favourites: try applyFavourite(item, deleting: true)
-            case .pinnedTabs, .sidebarFolders: try applySpaceChild(item, deleting: true)
-            case .spaceTemplates:
-                guard let id = UUID(uuidString: item.id) else { throw CocoaError(.fileReadCorruptFile) }
-                try WorkspaceTemplates(manager: profiles).mergeICloudTemplate(nil, id: id, profile: pid)
-            case .openTabs, .recentlyClosedTabs, .downloadHistory:
-                remoteItems.removeAll { $0.key == item.key }
-            default: break
-            }
-        }
+        try settleFolders()
         if let spaceOrder {
             try ICloudApplyContext.check()
             guard profiles.saveSpaceOrder(spaceOrder) else { throw CocoaError(.fileWriteUnknown) }
@@ -520,7 +549,14 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         try ICloudApplyContext.check()
         try saveRemote(); try publishRemote()
         remoteCommitted = true
-        if !profiles.sandboxed { reconcileLiveLibrary(enabled) }
+        guard !profiles.sandboxed else { return }
+        reconcileLiveLibrary(enabled)
+        for (pid, old) in before where profiles.profiles.contains(where: { $0.id == pid }) {
+            for space in try committedSpaces(for: pid)
+            where old.contains(where: { $0.id == space.id && $0.pinnedTabURLs != space.pinnedTabURLs }) {
+                await Session.forgetIfClosed(space: space.id, in: pid)
+            }
+        }
     }
 
     private func reconcileLiveLibrary(_ enabled: Set<ICloudCategory>) {
@@ -564,7 +600,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             item.fields = current.merging(ICloudApplyContext.reconcile(item, current: current).fields) { _, incoming in incoming }
         }
         let raw = try field(item, "url", String.self)
-        guard web(URL(string: raw)) else { throw CocoaError(.fileReadCorruptFile) }
+        // Skipped, not refused: a refused record stops every later sync here.
+        guard web(URL(string: raw)) else { return }
         all.removeAll { $0 == raw }
         if !deleting {
             let position = try field(item, "position", Int.self)
@@ -583,9 +620,35 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         guard defaults.stringArray(forKey: key) == all else { throw CocoaError(.fileWriteUnknown) }
     }
 
+    /// A folder's position counts the pinned tabs above it, which arrive after the folders.
+    /// With both in, each goes to its place, if that agrees with the order of the tabs.
+    private func settleFolders() throws {
+        defer { folderPlaces = [:] }
+        for (sid, (pid, places)) in folderPlaces {
+            var all = try committedSpaces(for: pid)
+            guard let index = all.firstIndex(where: { $0.id == sid }), var layout = all[index].layout else { continue }
+            var pins = layout.pins
+            for (id, place) in places.sorted(by: { $0.value < $1.value }) where pins.index(of: id) != place {
+                guard let current = pins.index(of: id) else { continue }
+                let parent = pins.entries[current].parent
+                var rows = pins.lift(folder: id)
+                rows[0].parent = parent
+                pins.entries.insert(contentsOf: rows, at: min(max(0, place), pins.entries.count))
+            }
+            let order = layout.tabs.filter { $0.kind == .pinned }.map(\.id.uuidString)
+            guard pins != layout.pins, pins.isNested, pins.tabs == order else { continue }
+            layout.pins = pins
+            all[index].layout = layout
+            try ICloudApplyContext.check()
+            guard try saveSpaces(all, for: pid) else { throw CocoaError(.fileWriteUnknown) }
+            defaults.set(try data(pins), forKey: TabStore.shapeKey(.pinned, space: sid, profileID: pid))
+        }
+    }
+
     private func applySpaceChild(_ source: ICloudItem, deleting: Bool) throws {
         var item = source
         guard let pid = item.profileID, let sid = item.parentID.flatMap(UUID.init(uuidString:)), (deleting || !deletedSpaces.contains(spaceFenceKey(pid, sid))) else { return }
+        if item.category == .pinnedTabs, let url = try? field(item, "url", URL.self), !web(url) { return }    // as for Favourites
         var all = try committedSpaces(for: pid)
         if !all.contains(where: { $0.id == sid }), deleting || ICloudApplyContext.baseline[item.key] != nil { return }
         if !all.contains(where: { $0.id == sid }) { try profiles.markICloudPlaceholder(sid, category: "spaces", placeholder: true, profileID: pid) }
@@ -607,9 +670,11 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                 current["spaceID"] = try data(sid); current["section"] = try data(currentKind.rawValue)
                 current["position"] = try data(currentShape.index(of: id) ?? 0)
                 current["parentFolderID"] = try data(currentShape.entries.first { $0.folder?.id == id }?.parent)
-            } else if let page = space.layout?.tabs.first(where: { $0.id.uuidString == item.id && $0.kind == .pinned }) {
+            } else if let pages = space.layout?.tabs.filter({ $0.kind == .pinned }),
+                      let order = pages.firstIndex(where: { $0.id.uuidString == item.id }) {
+                let page = pages[order]
                 current = ["url": try data(page.savedURL), "title": try data(page.title), "customName": try data(page.customName),
-                    "position": try data((space.pinnedTabURLs ?? []).firstIndex(of: page.savedURL) ?? 0), "spaceID": try data(sid),
+                    "position": try data(order), "spaceID": try data(sid),
                     "parentFolderID": try data(currentShape.entries.first { $0.tab == item.id || $0.tab == page.savedURL.absoluteString }?.parent)]
             }
             if current.isEmpty, ICloudApplyContext.baseline[item.key] != nil { return }
@@ -654,15 +719,20 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                 // Remote changes never grant a local unlock or remove existing protection.
                 if old?.requiresAuthentication == true { folder.requiresAuthentication = true }
                 folder.id = id; folder.owned = nil; folder.dismissed = nil
-                let parent = try item.fields["parentFolderID"].flatMap { try JSONDecoder().decode(UUID?.self, from: $0) }
+                var parent = try item.fields["parentFolderID"].flatMap { try JSONDecoder().decode(UUID?.self, from: $0) }
                 var position = try item.fields["position"].map { try JSONDecoder().decode(Int.self, from: $0) } ?? oldPosition
                 if let parent, let parentIndex = shape.index(of: parent) {
-                    guard parent != id, !shape.ancestors(of: parentIndex).contains(id), shape.depth(of: parentIndex) < Pins.maxDepth else { throw CocoaError(.fileReadCorruptFile) }
-                    position = max(position, parentIndex + 1)
+                    guard parent != id, !shape.ancestors(of: parentIndex).contains(id) else { throw CocoaError(.fileReadCorruptFile) }
+                    // Two Macs' moves, each fine alone, can nest too deep together. Refusing the
+                    // record would stop every later sync here, so the folder goes to the top.
+                    if shape.depth(of: parentIndex) < Pins.maxDepth { position = max(position, parentIndex + 1) }
+                    else { position = shape.entries.count }
                 }
+                if let index = parent.flatMap(shape.index(of:)), shape.depth(of: index) >= Pins.maxDepth { parent = nil }
                 let entry = Pins.Entry(row: .folder(folder), parent: parent.flatMap { shape.folder($0) == nil ? nil : $0 })
                 if subtree.isEmpty { subtree = [entry] } else { subtree[0] = entry }
                 shape.entries.insert(contentsOf: subtree, at: min(max(0, position), shape.entries.count))
+                if kind == .pinned { folderPlaces[sid, default: (pid, [:])].places[id] = position }
                 try profiles.markICloudPlaceholder(id, category: "folders", placeholder: false, profileID: pid)
             }
         } else {
@@ -673,7 +743,10 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             let oldIndex = existingPages.firstIndex { $0.id.uuidString == item.id }
             let previousURL = oldIndex.map { existingPages[$0].savedURL }
             if let oldIndex, urls.indices.contains(oldIndex) { urls.remove(at: oldIndex) }
-            shape.entries.removeAll { $0.tab == item.id || (previousURL != nil && $0.tab == previousURL?.absoluteString) }
+            func isRow(_ entry: Pins.Entry) -> Bool { entry.tab == item.id || (previousURL != nil && entry.tab == previousURL?.absoluteString) }
+            let oldRow = shape.entries.first(where: isRow)
+            let oldRank = shape.entries.filter { $0.tab != nil }.firstIndex(where: isRow)
+            if deleting { shape.entries.removeAll(where: isRow) }
             if !deleting {
                 let position = try field(item, "position", Int.self)
                 urls.insert(url, at: min(max(0, position), urls.count))
@@ -683,7 +756,16 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                     var placeholder = Folder(id: parent, name: "Synced folder"); placeholder.requiresAuthentication = true
                     shape.entries.append(Pins.Entry(row: .folder(placeholder), parent: nil))
                 }
-                shape.entries.insert(Pins.Entry(row: .tab(UUID(uuidString: item.id) == nil ? url.absoluteString : item.id), parent: parent.flatMap { shape.folder($0) == nil ? nil : $0 }), at: min(max(parent.flatMap { shape.index(of: $0).map { $0 + 1 } } ?? 0, oldIndex ?? position), shape.entries.count))
+                let row = Pins.Row.tab(UUID(uuidString: item.id) == nil ? url.absoluteString : item.id)
+                if let oldRow, oldRow.parent == parent, oldRank == position, let index = shape.entries.firstIndex(where: isRow) {
+                    // Already there. Every sync applies every record, so an unchanged row must not move.
+                    shape.entries[index].row = row
+                } else {
+                    shape.entries.removeAll(where: isRow)
+                    var entry = oldRow ?? Pins.Entry(row: row)
+                    entry.row = row; entry.parent = parent
+                    shape.entries.insert(entry, at: shape.slot(rank: position, parent: parent))
+                }
             }
             space.pinnedTabURLs = urls
         }
@@ -692,12 +774,17 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         if var layout = space.layout {
             if kind == .pinned {
                 if item.category == .pinnedTabs, let id = UUID(uuidString: item.id), let url = try? field(item, "url", URL.self) {
+                    let existing = layout.tabs.first { $0.id == id }
                     layout.tabs.removeAll { $0.id == id }
                     if !deleting {
                         let title = try field(item, "title", String.self)
                         let customName = try item.fields["customName"].flatMap { try JSONDecoder().decode(String?.self, from: $0) }
                         let position = try field(item, "position", Int.self)
-                        layout.tabs.insert(.init(id: id, url: url, kind: .pinned, title: title, customName: customName, home: url), at: min(max(0, position), layout.tabs.count))
+                        var page = existing ?? .init(id: id, url: url, kind: .pinned, title: title)
+                        // Where this Mac has the pin open stays, unless the pin itself changed.
+                        if page.savedURL != url { page.url = url }
+                        page.kind = .pinned; page.title = title; page.customName = customName; page.home = url
+                        layout.tabs.insert(page, at: min(max(0, position), layout.tabs.count))
                     }
                 }
                 layout = layout.reconciled(with: space)
@@ -878,12 +965,12 @@ private extension TabStore {
             let current = updated.filter { $0.kind == .pinned }
             let replacement = layout.tabs.filter { $0.kind == .pinned }.map { page in
                 if let old = current.first(where: { $0.id == page.id }) {
-                    old.workspaceName = TidyTitles.restoredName(page.customName ?? "", at: page.savedURL, in: profileID, besides: old)
+                    old.workspaceName = page.customName.flatMap { TidyTitles.restoredName($0, at: page.savedURL, in: profileID, besides: old) }
                     return old
                 }
                 let tab = makeBlankTab(as: .pinned, id: page.id)
                 tab.restore(url: page.url, home: page.savedURL, parked: Parked(title: page.title))
-                tab.workspaceName = TidyTitles.restoredName(page.customName ?? "", at: page.savedURL, in: profileID, besides: tab)
+                tab.workspaceName = page.customName.flatMap { TidyTitles.restoredName($0, at: page.savedURL, in: profileID, besides: tab) }
                 return tab
             }
             let kept = Set(replacement.map(\.id))

@@ -1254,6 +1254,20 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         try await wait { capture.messages.contains { $0["password"] as? String == "typed-secret" } }
     }
 
+    func testPasswordTheUserMadeVisibleIsStillOffered() async throws {
+        let (web, capture) = try await fixture("<form><input autocomplete=username value=ada><input id=password type=password value=fixture-secret></form>")
+        _ = try await js(web, "password.type='text'; document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()")
+        try await wait { capture.messages.contains { $0["password"] as? String == "fixture-secret" && $0["account"] as? String == "ada" } }
+    }
+
+    func testAShownPasswordIsNeverTheAccountName() async throws {
+        let (web, capture) = try await fixture("<form><input name='user[email]' value=ada@example.test><input id=a name='user[password]' type=password value=fixture-secret><input id=b name='user[password_confirmation]' type=password value=fixture-secret></form>")
+        _ = try await js(web, "a.type=b.type='text'; document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()")
+        try await wait { capture.messages.contains { $0["password"] as? String == "fixture-secret" } }
+        expectFalse(capture.messages.contains { $0["account"] as? String == "fixture-secret" })
+        expectTrue(capture.messages.contains { $0["account"] as? String == "ada@example.test" })
+    }
+
     func testMismatchedNewPasswordConfirmationDoesNotOffer() async throws {
         let (web, capture) = try await fixture("<form><input autocomplete=username value=ada><input type=password autocomplete=new-password value=first><input type=password autocomplete=new-password value=second></form>")
         _ = try await js(web, "document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()")

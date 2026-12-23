@@ -333,6 +333,21 @@ import Foundation
         if trimmedName?.isEmpty ?? true { put(lockedRenameKey, profileID, url.absoluteString, nil) }
     }
 
+    /// A page moving to another Space or profile takes its names along, unless its address
+    /// has some there. `name` is the row's own, which wins over its address's; "" is the
+    /// page's own title.
+    package static func carry(_ urls: [URL], from source: UUID, to destination: UUID, name: String? = nil) {
+        for url in urls {
+            let typed = name ?? portableOverride(for: url, in: source, besides: nil)
+            if let typed, !typed.isEmpty, override(for: url, in: destination) == nil {
+                rename(url, in: destination, to: typed)
+            }
+            if pinnedName(for: url, in: destination) == nil, let pinned = pinnedName(for: url, in: source) {
+                recordPinnedName(pinned, for: url, in: destination)
+            }
+        }
+    }
+
     package static func rename(_ tab: Tab, to name: String?) {
         if tab.workspaceName != nil {
             tab.workspaceName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

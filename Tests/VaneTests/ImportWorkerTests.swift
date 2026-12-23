@@ -5,6 +5,7 @@ import SQLite3
 @testable import VanePasswords
 @testable import VaneTools
 @testable import VaneImport
+@testable import VaneExtensions
 
 @MainActor final class ImportWorkerTests: XCTestCase {
     func testRepeatedUnclosedAnchorsRejectWithoutRepeatedSuffixScanning() throws {
@@ -75,7 +76,7 @@ import SQLite3
         XCTAssertTrue(store.record(page, title: "Before title"))
         XCTAssertTrue(store.retitle(page, title: "After title"))
         let folder = try XCTUnwrap(store.createBookmarkFolder(named: "Queued"))
-        XCTAssertEqual(store.addBookmarks([(page, "Queued page")], to: folder.id), 0)
+        XCTAssertEqual(store.addBookmarks([(page, "Queued page")], to: folder.id), 1)
         XCTAssertTrue(store.toggleBookmark(imported, title: "Temporary"))
         XCTAssertFalse(store.toggleBookmark(imported, title: "Temporary"))
         try sql(lock, "COMMIT")
@@ -86,6 +87,31 @@ import SQLite3
         XCTAssertEqual(store.history(limit: 20).first { $0.url == page.absoluteString }?.title, "After title")
         XCTAssertEqual(store.managedBookmarks().first?.folderID, folder.id)
         XCTAssertFalse(store.isBookmarked(imported))
+    }
+
+    func testAnExtensionsBookmarkMadeDuringAnImportWaitsForItsRow() async throws {
+        let (store, file) = try fixture()
+        let lock = try open(file)
+        defer { sqlite3_close(lock) }
+        let profile = UUID()
+        defer { UserDefaults.vane.removeObject(forKey: ProfileManager.defaultsKey("extensionBookmarkTree", profile)) }
+        let bookmarks = ExtensionBookmarks(store: store, profileID: profile)
+        try sql(lock, "BEGIN IMMEDIATE")
+        let task = Task { try await store.importBrowserDataAsync(visits: [], bookmarks: []) }
+        await waitForGate(store)
+        let created = Task {
+            let node = try await bookmarks.answer("create", ["title": "Queued", "url": "https://queued.invalid/"]) as? [String: Any]
+            return [node?["title"] as? String, node?["id"] as? String]
+        }
+        // Let `create` queue its write, and answer another call while it waits.
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !store.isBookmarked(URL(string: "https://queued.invalid/")!), ContinuousClock.now < deadline { await Task.yield() }
+        _ = try await bookmarks.answer("tree", ["id": "0"])
+        try sql(lock, "COMMIT")
+        _ = try await task.value
+        let node = try await created.value
+        XCTAssertEqual(node, ["Queued", store.managedBookmarks().first.map { ExtensionBookmarksAPI.id($0.id) }])
+        XCTAssertNil(store.lastHistoryError)
     }
 
     func testFailedAtomicImportRollsBackBothCategoriesAndStillReplaysNavigation() async throws {

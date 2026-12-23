@@ -321,7 +321,7 @@ package struct BackupLibrary: @unchecked Sendable {
         }
         var summaries: [BackupPreview.ProfileSummary] = []
         let queueCounts = try ReadingQueueFiles.validateBackup(files: files, profileIDs: ids)
-        var allSpaces = Set<UUID>(), allBoards = Set<UUID>()
+        var allSpaces = Set<UUID>(), allBoards = Set<UUID>(), deletedBoards = Set<UUID>()
         for profile in disk.profiles {
             let suffix = ProfileManager.suffix(profile.id)
             // Boosts live inside preferences rather than a standalone profile file.
@@ -353,16 +353,25 @@ package struct BackupLibrary: @unchecked Sendable {
                 }
                 boards = easels.boards
             } else { boards = [] }
-            let boardIDs = Set(boards.map(\.id))
+            let boardIDs = Set(boards.map(\.id)), hasEasels = files["easels-\(profile.id.uuidString).json"] != nil
+            // A deleted Easel's tab stays, as "Easel unavailable". An absent Easel file, or a
+            // board that is another profile's (below), says the library itself is wrong.
+            func check(_ url: URL) throws {
+                try validateURL(url)
+                guard let id = EaselAddress.boardID(url), !boardIDs.contains(id) else { return }
+                guard hasEasels else { throw BackupError.invalid("A tab references a missing Easel.") }
+                deletedBoards.insert(id)
+            }
+            func check(_ string: String) throws { try check(savedURL(string)) }
             for space in spaces {
-                for url in space.tabURLs + space.pinnedURLs + (space.pinnedTabURLs ?? []) { try validateURL(url, boards: boardIDs) }
+                for url in space.tabURLs + space.pinnedURLs + (space.pinnedTabURLs ?? []) { try check(url) }
                 if let layout = space.layout {
                     do { try layout.validate() }
                     catch { throw BackupError.invalid("Invalid Space layout.") }
                     guard layout.matches(space) else { throw BackupError.invalid("The Space layout does not match its saved tabs.") }
                     for page in layout.tabs {
-                        try validateURL(page.url, boards: boardIDs)
-                        if let home = page.home { try validateURL(home, boards: boardIDs) }
+                        try check(page.url)
+                        if let home = page.home { try check(home) }
                     }
                 }
             }
@@ -373,9 +382,9 @@ package struct BackupLibrary: @unchecked Sendable {
                 for (space, rows) in sidecar {
                     guard UUID(uuidString: space) != nil else { throw BackupError.invalid("Invalid Space state identity.") }
                     for (url, row) in rows {
-                        try validateURLString(url, boards: nil)
+                        try validateURL(savedURL(url))
                         if let state = row.s, Data(base64Encoded: state) == nil { throw BackupError.invalid("Invalid tab state.") }
-                        if let page = row.u { try validateURLString(page, boards: nil) }
+                        if let page = row.u { try validateURL(savedURL(page)) }
                     }
                 }
             }
@@ -387,8 +396,8 @@ package struct BackupLibrary: @unchecked Sendable {
                     throw BackupError.invalid("A saved window belongs to an unknown Space.")
                 }
                 for entry in sessions.flatMap({ $0 }) {
-                    try validateURLString(entry.url, boards: boardIDs)
-                    if let home = entry.home { try validateURLString(home, boards: boardIDs) }
+                    try check(entry.url)
+                    if let home = entry.home { try check(home) }
                     if let state = entry.state, Data(base64Encoded: state) == nil { throw BackupError.invalid("Invalid session state.") }
                 }
             }
@@ -397,12 +406,13 @@ package struct BackupLibrary: @unchecked Sendable {
                 throw BackupError.invalid("Invalid favourite tabs.")
             }
             let favourites = preferences[favouriteKey] as? [String] ?? []
-            for url in favourites { try validateURLString(url, boards: boardIDs) }
+            for url in favourites { try check(url) }
             let databaseCounts = try files["vane\(suffix).db"].map(BackupSQLite.counts)
             summaries.append(.init(id: profile.id, name: profile.name, spaces: spaces.count,
                                    tabs: tabCount(spaces: spaces, sessions: sessions, windowSpaces: sessionSpaces, favourites: favourites),
                                    bookmarks: databaseCounts?.bookmarks ?? 0, history: databaseCounts?.history ?? 0, easels: boards.count, readingQueue: queueCounts[profile.id] ?? 0))
         }
+        guard deletedBoards.isDisjoint(with: allBoards) else { throw BackupError.invalid("A tab references a missing Easel.") }
         let external = preferences.keys.contains { $0.hasPrefix("extensionPaths") || $0.hasPrefix("downloadFolder") || $0 == "blockerLists" }
         return BackupPreview(profiles: summaries, settings: preferences.count, hasExternalFolders: external)
     }
@@ -411,17 +421,15 @@ package struct BackupLibrary: @unchecked Sendable {
         do { return try JSONDecoder().decode(type, from: data) }
         catch { throw BackupError.invalid("\(label) contains invalid saved data.") }
     }
-    private func validateURLString(_ string: String, boards: Set<UUID>?) throws {
+    private func savedURL(_ string: String) throws -> URL {
         guard let url = URL(string: string) else { throw BackupError.invalid("Invalid saved tab address.") }
-        try validateURL(url, boards: boards)
+        return url
     }
-    private func validateURL(_ url: URL, boards: Set<UUID>?) throws {
-        if let id = EaselAddress.boardID(url) {
-            if let boards, !boards.contains(id) { throw BackupError.invalid("A tab references a missing Easel.") }
-        } else {
-            guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false else {
-                throw BackupError.invalid("Unsupported saved tab address.")
-            }
+    private func validateURL(_ url: URL) throws {
+        // The same addresses a tab saves: `TabAddress.restorable`.
+        guard EaselAddress.boardID(url) != nil || VanePage(url) != nil
+                || ["http", "https"].contains(url.scheme?.lowercased() ?? "") && url.host?.isEmpty == false else {
+            throw BackupError.invalid("Unsupported saved tab address.")
         }
     }
     private func tabCount(spaces: [Space], sessions: [[Session.Entry]], windowSpaces: [UUID?], favourites: [String]) -> Int {

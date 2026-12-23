@@ -10,6 +10,17 @@ final class SearchSuggestionTests: XCTestCase {
         XCTAssertEqual(SearchEngine.parseSuggestions(Data(#"["q",[\#(Array(repeating: #""x""#, count: 9).joined(separator: ","))]]"#.utf8)).count, 5)
     }
 
+    /// A completion's row searches for it, even when typing the same text would open an address.
+    @MainActor func testACompletionThatLooksLikeAnAddressIsSearched() throws {
+        let browser = Browser()
+        XCTAssertEqual(browser.destination(for: "node.js")?.absoluteString, "https://node.js")
+        browser.editing = .newTab
+        browser.go(browser.engine.url(for: "node.js"))
+        let tab = try XCTUnwrap(browser.selected)
+        XCTAssertTrue(tab.url.absoluteString.contains("?q=node.js"))
+        browser.close(tab)
+    }
+
     func testOnlyPlainQueriesAreSent() {
         XCTAssertTrue(SearchEngine.mayAsk("weather vane"))
         XCTAssertTrue(SearchEngine.mayAsk("node.js tutorial"))

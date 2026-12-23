@@ -238,10 +238,13 @@ extension BrowserImport {
             .sorted { $0.profile < $1.profile }
     }
 
+    /// Bookmarks kept in the Google Account by someone signed in without sync, beside the local ones.
+    private static let accountBookmarks = "AccountBookmarks"
+
     private static func chromiumProfile(_ browser: String, _ dir: URL, _ profile: String) -> BrowserProfile? {
         let fm = FileManager.default
         let h = fm.fileExists(atPath: dir.appendingPathComponent("History").path)
-        let b = fm.fileExists(atPath: dir.appendingPathComponent("Bookmarks").path)
+        let b = ["Bookmarks", accountBookmarks].contains { fm.fileExists(atPath: dir.appendingPathComponent($0).path) }
         guard h || b || ChromiumCookies.file(at: dir) != nil else { return nil }
         return BrowserProfile(browser: browser, profile: profile, path: dir,
                               hasHistory: h, hasBookmarks: b)
@@ -287,12 +290,14 @@ extension BrowserImport {
             if p.hasHistory {
                 try snapshot(places) { db in
                     let hasVisits = try hasTable("moz_historyvisits", in: db, file: places)
+                    // Redirect hops and embedded frames, which Firefox never shows either.
+                    let shown = try hasColumn("hidden", of: "moz_places", in: db, file: places) ? "hidden = 0" : "1"
                     let sql = hasVisits ? """
                         SELECT p.url, p.title, v.visit_date FROM moz_historyvisits v
-                        JOIN moz_places p ON p.id = v.place_id ORDER BY v.visit_date DESC
+                        JOIN moz_places p ON p.id = v.place_id WHERE \(shown) ORDER BY v.visit_date DESC
                         """ : """
                         SELECT url, title, last_visit_date FROM moz_places
-                        WHERE last_visit_date IS NOT NULL AND visit_count > 0 ORDER BY last_visit_date DESC
+                        WHERE last_visit_date IS NOT NULL AND visit_count > 0 AND \(shown) ORDER BY last_visit_date DESC
                         """
                     try query(db: db, file: places, sql: sql) {
                         visits.append((text($0, 0), text($0, 1), firefoxTime(sqlite3_column_int64($0, 2))))
@@ -308,12 +313,14 @@ extension BrowserImport {
                 let file = p.path.appendingPathComponent("History")
                 try snapshot(file) { db in
                     let hasVisits = try hasTable("visits", in: db, file: file)
+                    // As above: Chrome's History leaves these out.
+                    let shown = try hasColumn("hidden", of: "urls", in: db, file: file) ? "hidden = 0" : "1"
                     let sql = hasVisits ? """
                         SELECT u.url, u.title, v.visit_time FROM visits v
-                        JOIN urls u ON u.id = v.url WHERE v.visit_time > 0 ORDER BY v.visit_time DESC
+                        JOIN urls u ON u.id = v.url WHERE v.visit_time > 0 AND \(shown) ORDER BY v.visit_time DESC
                         """ : """
                         SELECT url, title, last_visit_time FROM urls
-                        WHERE last_visit_time > 0 ORDER BY last_visit_time DESC
+                        WHERE last_visit_time > 0 AND \(shown) ORDER BY last_visit_time DESC
                         """
                     try query(db: db, file: file, sql: sql) {
                         visits.append((text($0, 0), text($0, 1), chromiumTime(sqlite3_column_int64($0, 2))))
@@ -321,7 +328,12 @@ extension BrowserImport {
                 }
             }
             if p.hasBookmarks {
-                marks = try checkedChromiumBookmarks(read(p.path.appendingPathComponent("Bookmarks")))
+                let files = ["Bookmarks", accountBookmarks].map(p.path.appendingPathComponent)
+                    .filter { FileManager.default.fileExists(atPath: $0.path) }
+                // Neither there: read the first anyway, for its error.
+                for file in files.isEmpty ? [p.path.appendingPathComponent("Bookmarks")] : files {
+                    marks += try checkedChromiumBookmarks(read(file))
+                }
             }
         }
 
@@ -626,6 +638,12 @@ extension BrowserImport {
         var found = false
         // Names here are fixed schema constants, never user input.
         try query(db: db, file: file, sql: "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '\(name)'") { _ in found = true }
+        return found
+    }
+
+    private static func hasColumn(_ name: String, of table: String, in db: OpaquePointer, file: URL) throws -> Bool {
+        var found = false
+        try query(db: db, file: file, sql: "SELECT 1 FROM pragma_table_info('\(table)') WHERE name = '\(name)'") { _ in found = true }
         return found
     }
 

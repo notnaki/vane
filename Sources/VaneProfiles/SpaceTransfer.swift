@@ -42,6 +42,7 @@ extension ProfileManager {
         }
         _ = Suspension.SpaceState.remove(space: id, profileID: source, in: directory)
         TabStore.forgetStashes(space: id, profileID: source)
+        if defaults === UserDefaults.vane { TidyTitles.carry(moved.tabURLs + (moved.pinnedTabURLs ?? []), from: source, to: destination) }
         return moved
     }
 
@@ -90,6 +91,7 @@ extension ProfileManager {
         }
         _ = await Suspension.SpaceState.removeAsync(space: id, profileID: source, in: directory)
         TabStore.forgetStashes(space: id, profileID: source)
+        if defaults === UserDefaults.vane { TidyTitles.carry(moved.tabURLs + (moved.pinnedTabURLs ?? []), from: source, to: destination) }
         return moved
     }
 }

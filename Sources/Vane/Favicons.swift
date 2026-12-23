@@ -574,7 +574,7 @@ import WebKit
                 guard let text = value as? NSString, text.length <= 8192 else { return nil }
                 entry[key] = String(text)
             }
-            guard let href = entry["href"], href.utf8.count <= 8192, let url = URL(string: href),
+            guard let href = entry["href"], href.utf8.count <= 8192, let url = URL(page: href),
                   ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
             return Declaration(url: url, rel: entry["rel"] ?? "icon", sizes: entry["sizes"] ?? "", type: entry["type"] ?? "")
         }

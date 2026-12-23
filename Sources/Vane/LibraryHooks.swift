@@ -6,7 +6,7 @@ import Foundation
 @MainActor package enum LibraryHooks {
     /// `Library.moveAsync`: move a page between two Spaces' cards.
     package static var moveAsync: (_ url: URL, _ source: UUID, _ target: UUID, _ pinned: Bool,
-                                   _ profile: UUID, _ occurrence: LibraryOccurrence?) async -> Void = { _, _, _, _, _, _ in }
+                                   _ profile: UUID, _ occurrence: LibraryOccurrence?) async -> Bool = { _, _, _, _, _, _ in false }
     /// `Archive.sweep`: auto-archive one window's idle Today tabs.
     package static var archiveIdleToday: (_ store: TabStore, _ now: Date, _ after: TimeInterval) -> Void = { _, _, _ in }
     /// `Suspension.sweep` / `relieve` / `suspendIfEligible` (VaneLibrary's `SuspensionSweep`):

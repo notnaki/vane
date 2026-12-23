@@ -269,9 +269,11 @@ import Foundation
 
     /// Extension capture reuses the journal's baseline items rather than caching its own copies.
     private func captureAdapter(_ adapter: any ICloudAdapter, _ categories: Set<ICloudCategory>,
-                                journal: ICloudJournal) async throws -> [ICloudItem] {
+                                journal: ICloudJournal, merged: Bool = false) async throws -> [ICloudItem] {
         guard categories.contains(.extensions) else { return try await adapter.capture(categories) }
-        let baseline = await journal.baseline(.extensions)
+        // After an apply, what was just merged: the baseline is still the copy from before it.
+        let baseline = merged ? Dictionary(await journal.items(enabled: [.extensions]).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+            : await journal.baseline(.extensions)
         return try await ICloudPreferencesAdapter.$extensionBaseline.withValue(baseline) { try await adapter.capture(categories) }
     }
 
@@ -579,7 +581,7 @@ import Foundation
             var applied: [ICloudItem] = []
             for adapter in adapters {
                 let categories = enabled.intersection(adapter.categories)
-                if !categories.isEmpty { applied += try await captureAdapter(adapter, categories, journal: journal) }
+                if !categories.isEmpty { applied += try await captureAdapter(adapter, categories, journal: journal, merged: true) }
                 guard admitted(token) else { return }
             }
             try await journal.markApplied(applied, enabled: enabled.filter { !$0.isSecret })

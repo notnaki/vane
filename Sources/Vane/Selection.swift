@@ -159,12 +159,44 @@ extension TabStore {
             .compactMap { id in tabs.first { $0.id == id } }
     }
 
+    /// What a bulk action acts on: every page of every ticked row. A split is one row, so
+    /// ticking it ticks all its panes, as dragging it carries them all.
+    var selectedPages: [Tab] {
+        selectedTabs.flatMap { tab -> [Tab] in
+            guard tab.kind != .favourite, let split = split(containing: tab.id) else { return [tab] }
+            return tabs.filter { split.contains($0.id) && $0.kind != .favourite }
+        }
+    }
+
+    /// The row a tab is drawn in: a split's panes share the lead pane's.
+    private func row(of id: Tab.ID) -> Tab.ID { split(containing: id).flatMap(leadPane) ?? id }
+
+    /// Today's pages drawn below a row, for "Archive Tabs Below". A split is drawn at its lead
+    /// pane, so its other panes go by that row, wherever they are in the strip.
+    func todayBelow(_ id: Tab.ID) -> [Tab] {
+        let place = Dictionary(tabs.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        guard let here = place[row(of: id)] else { return [] }
+        return tabs.filter { $0.kind == .today && (place[row(of: $0.id)] ?? 0) > here }
+    }
+
+    /// A pane of a split row was clicked: `TabActions.rowClick`, as on any other row. ⌘ and ⇧
+    /// are about the whole row; anything else shows the pane.
+    func clickPane(_ id: Tab.ID, command: Bool, shift: Bool) {
+        switch TabActions.rowClick(option: false, command: command, shift: shift, isCurrent: current == id) {
+        case .tick: toggleSelection(row(of: id))
+        case .range: extendSelection(to: row(of: id))
+        case .show, .split, .little:
+            selection.clear()
+            focusPane(id)
+        }
+    }
+
     /// A row was clicked with ⌘ down. The tab on screen is already selected in every sense
     /// the sidebar shows, so the first ⌘-click adds to it rather than starting from nothing —
     /// the way ⌘-clicking a second icon in Finder gives you two, not one.
     func toggleSelection(_ id: Tab.ID) {
         let rows = section(of: id)
-        if selection.isEmpty, let here = current, here != id, rows.ids.contains(here) {
+        if selection.isEmpty, let here = current.map(row(of:)), here != id, rows.ids.contains(here) {
             selection.toggle(here, in: rows)
         }
         selection.toggle(id, in: rows)
@@ -174,7 +206,7 @@ extension TabStore {
     /// A row was clicked with ⇧ down. With nothing selected yet the run starts at the tab
     /// the user is looking at, which is the row Arc ranges from too.
     func extendSelection(to id: Tab.ID) {
-        selection.range(anchor: current, to: id, in: section(of: id))
+        selection.range(anchor: current.map(row(of:)), to: id, in: section(of: id))
         axAnnounce(selection.announcement)
     }
 
@@ -215,14 +247,16 @@ extension TabStore {
     /// ⌘W with a selection, and "Archive N Tabs". Today leaves as one batch;
     /// pinned rows retain their individual unload/unpin behavior.
     func archiveSelection() {
-        let ids = selectedTabs.map(\.id)
+        let pages = selectedPages, ids = pages.map(\.id)
         guard !ids.isEmpty else { return }
-        let today = selectedTabs.allSatisfy { $0.kind == .today }
+        let today = pages.allSatisfy { $0.kind == .today }
+        // Asked before any of them close: the last pane of a split is still a pane.
+        let panes = Set(ids.filter { split(containing: $0) != nil })
         Motion.animate(Look.tabClose) {
             sidebarObservation.withCompletedChanges {
                 selection.clear()
                 if today { archiveToday(ids) }
-                else { ids.forEach { archive($0) } }
+                else { ids.forEach { archive($0, asPane: panes.contains($0)) } }
             }
         }
         axAnnounce("Archived \(ids.count) tab\(ids.count == 1 ? "" : "s").")
@@ -232,7 +266,7 @@ extension TabStore {
     /// clamping, the folder bookkeeping and the saved rows all happen exactly as they do
     /// for one tab.
     func moveSelection(to kind: TabKind) {
-        let ids = selectedTabs.map(\.id)
+        let ids = selectedPages.map(\.id)
         guard !ids.isEmpty else { return }
         TabStore.bulkMoveOrder(ids, to: kind).forEach { move($0, to: kind) }
         // ponytail: Favourites are tiles, and a tile does not draw the row fill — a selection
@@ -252,7 +286,7 @@ extension TabStore {
 
     /// "Move to Folder ▸". Pinned only: a folder holds pinned rows and nothing else.
     func moveSelection(into folder: UUID) {
-        let ids = selectedTabs.map(\.id)
+        let ids = selectedPages.map(\.id)
         guard !ids.isEmpty else { return }
         ids.forEach { move($0, into: folder) }
         selectionLanded(ids, in: .pinned)
@@ -261,7 +295,7 @@ extension TabStore {
 
     /// "Move N Tabs to Space ▸". The tabs leave this window, so the selection goes with them.
     func moveSelection(toSpace space: UUID, as kind: TabKind) {
-        moveTabs(selectedTabs.map(\.id), toSpace: space, as: kind)
+        moveTabs(selectedPages.map(\.id), toSpace: space, as: kind)
     }
 
     func moveTabs(_ ids: [UUID], toSpace space: UUID, as kind: TabKind) {
@@ -283,7 +317,7 @@ extension TabStore {
     /// "Copy N Links": one url per line, in the order the rows are drawn — which is what
     /// makes the clipboard paste as a list rather than as a set.
     func copySelectionLinks() {
-        let urls = selectedTabs.compactMap(\.currentURL).map(\.absoluteString)
+        let urls = selectedPages.compactMap(\.currentURL).map(\.absoluteString)
         guard !urls.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(urls.joined(separator: "\n"), forType: .string)
@@ -413,9 +447,9 @@ struct BulkMenu: View {
             store.moveSelection(to: kind == .pinned ? .today : .pinned)
         }
         if let shape = TabStore.shape(of: kind),
-           store.selectedTabs.contains(where: { store[keyPath: shape].filed.contains($0.id.uuidString) }) {
+           store.selectedPages.contains(where: { store[keyPath: shape].filed.contains($0.id.uuidString) }) {
             Button("Remove from Folder") {
-                store.dropAtSectionRoot(store.selectedTabs.map(\.id), into: kind)
+                store.dropAtSectionRoot(store.selectedPages.map(\.id), into: kind)
             }
         }
         if kind == .pinned {
@@ -457,7 +491,7 @@ private struct MoveSelectionToSpaceMenu: View {
                     }
                 }
             }
-            .disabled(!store.selectedTabs.contains {
+            .disabled(!store.selectedPages.contains {
                 TabAddress.restorable($0.currentURL)
             })
         }

@@ -91,7 +91,7 @@ package enum ArcImport {
             func page(_ url: URL, _ title: String, customName: String?, parent: UUID?) -> UUID {
                 let id = UUID()
                 layout.tabs.append(.init(id: id, url: url, kind: kind, title: title,
-                                         customName: customName,
+                                         customName: customName ?? "",   // Arc shows the page's own title
                                          home: kind == .pinned ? url : nil))
                 shape.entries.append(.init(row: .tab(id.uuidString), parent: parent))
                 return id

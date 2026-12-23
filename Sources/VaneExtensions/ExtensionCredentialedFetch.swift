@@ -43,6 +43,9 @@ extension ExtensionHost {
             }
             if [301, 302, 303, 307, 308].contains(http.statusCode),
                let next = http.value(forHTTPHeaderField: "Location").flatMap({ URL(string: $0, relativeTo: url)?.absoluteURL }) {
+                if let redirect = arguments["redirect"] as? String, redirect != "follow" {
+                    return ["redirected": redirect, "url": url.absoluteString]
+                }
                 guard allowed(next) else { throw Failure("Redirected to a site the extension may not access.") }
                 if (http.statusCode == 303 && method.uppercased() != "HEAD")
                     || ([301, 302].contains(http.statusCode) && method.uppercased() == "POST") {
@@ -54,7 +57,7 @@ extension ExtensionHost {
                 url = next
                 continue
             }
-            return ["status": http.statusCode, "statusText": HTTPURLResponse.localizedString(forStatusCode: http.statusCode).capitalized,
+            return ["status": http.statusCode, "statusText": http.statusCode == 200 ? "OK" : HTTPURLResponse.localizedString(forStatusCode: http.statusCode).capitalized,
                     "headers": fields.filter { $0.key.lowercased() != "set-cookie" }.map { [$0.key, $0.value] },
                     "body": data.base64EncodedString(), "url": url.absoluteString]
         }

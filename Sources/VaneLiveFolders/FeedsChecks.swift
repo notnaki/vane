@@ -66,6 +66,14 @@ extension Feeds {
         assert("a permalink guid stands in for a missing link, an opaque one does not",
                guid?.entries.map(\.url) == ["https://ex.com/g"])
 
+        let marked = parse(xml(#"<feed xmlns="http://www.w3.org/2005/Atom"><title>M</title><entry><title type="xhtml"><div>A <b>B</b> C</div></title><link href="https://ex.com/m"/></entry></feed>"#),
+                           base: URL(string: "https://ex.com/feed.xml")!)
+        assert("an XHTML title is all of its words", marked?.entries.first?.title == "A B C")
+        let planet = parse(xml(#"<feed xmlns="http://www.w3.org/2005/Atom" xml:base="/blog/"><title>P</title><entry><title>Mine</title><link href="post"/><updated>2026-01-02T00:00:00Z</updated><source><title>Theirs</title><link href="https://other.com"/><updated>2020-01-01T00:00:00Z</updated></source></entry></feed>"#),
+                           base: URL(string: "https://ex.com/feed.xml"))
+        assert("an entry keeps its own title, date and link beside its source's, and a relative link counts from the feed",
+               planet?.entries.map(\.title) == ["Mine"] && planet?.entries.first?.url == "https://ex.com/blog/post"
+                   && planet?.entries.first?.date == date("2026-01-02T00:00:00Z"))
         assert("a page that is not a feed parses to nothing", parse(xml("<html><body>hi</body></html>")) == nil)
         assert("…and neither do arbitrary bytes", parse(Data([0xff, 0x00, 0x13])) == nil)
 

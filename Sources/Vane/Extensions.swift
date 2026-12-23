@@ -955,7 +955,23 @@ import VaneCore
     private var announcedTabs: Set<Tab.ID> = []
     private var focusedWindow: ObjectIdentifier?
     private var activeTabs: [ObjectIdentifier: Tab.ID] = [:]
-    private var tabState: [Tab.ID: String] = [:]
+    /// What `tabs.onUpdated` has last been told about each tab.
+    private struct TabFacts {
+        let title: String, url: URL?
+        let loading, pinned, muted, playing: Bool
+
+        func changes(from old: TabFacts) -> WKWebExtension.TabChangedProperties {
+            var out: WKWebExtension.TabChangedProperties = []
+            if title != old.title { out.insert(.title) }
+            if url != old.url { out.insert(.URL) }
+            if loading != old.loading { out.insert(.loading) }
+            if pinned != old.pinned { out.insert(.pinned) }
+            if muted != old.muted { out.insert(.muted) }
+            if playing != old.playing { out.insert(.playingAudio) }
+            return out
+        }
+    }
+    private var tabState: [Tab.ID: TabFacts] = [:]
     private var tabPositions: [Tab.ID: (window: ObjectIdentifier, index: Int)] = [:]
     private var selectedTabs: [ObjectIdentifier: Set<Tab.ID>] = [:]
 
@@ -976,6 +992,14 @@ import VaneCore
         // Arc is a page passing through and has no row for an extension to act on.
         myStores.first { !$0.isLittle && $0.window?.isKeyWindow == true }
             ?? actionWindows.values.first { $0.window.isKeyWindow }?.parentStore
+    }
+
+    /// Where a tab an extension opens from this window goes. A Little Vane holds one page and
+    /// has no strip to find a second one in, so it goes to an ordinary window.
+    package func strip(for store: TabStore) -> TabStore {
+        guard store.isLittle else { return store }
+        return Windows.current(in: profileID, isPrivate: store.isPrivate)
+            ?? Windows.open(isPrivate: store.isPrivate, profile: ProfileManager.shared.profiles.first { $0.id == profileID })
     }
 
     private var syncScheduled = false
@@ -1037,21 +1061,29 @@ import VaneCore
         // presentation owner once, rather than oscillating between mirrored strips.
         var visited: Set<Tab.ID> = []
         for store in stores {
+            // A tab whose index only shifted because another opened, closed or moved past it
+            // has not moved: Chrome reports the one that did.
+            let now = store.accessibleTabs.map(\.id).filter { tabPositions[$0]?.window == ObjectIdentifier(store) }
+            let before = now.sorted { tabPositions[$0]!.index < tabPositions[$1]!.index }
+            let moved = before == now ? [] : Set(now.difference(from: before).insertions.map { change -> Tab.ID in
+                switch change { case .insert(_, let id, _), .remove(_, let id, _): id }
+            })
             for (index, tab) in store.accessibleTabs.enumerated() {
                 guard holders[ObjectIdentifier(tab)] === store, visited.insert(tab.id).inserted else { continue }
                 let shim = adapter(for: tab, in: store)
                 let position = (window: ObjectIdentifier(store), index: index)
                 if announcedTabs.insert(tab.id).inserted {
                     controller.didOpenTab(shim)
-                } else if let previous = tabPositions[tab.id], previous.window != position.window || previous.index != index {
+                } else if let previous = tabPositions[tab.id], previous.window != position.window || moved.contains(tab.id) {
                     controller.didMoveTab(shim, from: previous.index, in: windowShims[previous.window])
                 }
                 tabPositions[tab.id] = position
-                let state = tab.title + "\u{0}" + (tab.currentURL?.absoluteString ?? "")
-                    + "\u{0}" + (tab.extensionLoading ? "L" : "")
-                let previous = tabState.updateValue(state, forKey: tab.id)
-                if let previous, previous != state {
-                    controller.didChangeTabProperties([.title, .URL, .loading], for: shim)
+                let state = TabFacts(title: tab.title, url: tab.currentURL, loading: tab.extensionLoading,
+                                     pinned: tab.stays, muted: TabAudio.isMuted(tab), playing: TabAudio.isPlaying(tab))
+                // Only what changed: WebKit passes every flag on, and `status` or `url` beside
+                // a new title reads to an extension as a navigation.
+                if let changes = tabState.updateValue(state, forKey: tab.id).map(state.changes(from:)), !changes.isEmpty {
+                    controller.didChangeTabProperties(changes, for: shim)
                 }
             }
             let key = ObjectIdentifier(store)
@@ -1623,14 +1655,38 @@ private extension Tab {
 
     func isPrivate(for context: WKWebExtensionContext) -> Bool { accessible && (tab?.isPrivate ?? false) }
 
+    /// Favourites are pinned tabs to an extension: both stay, first in the strip, so "close
+    /// all unpinned tabs" must leave them.
+    package func isPinned(for context: WKWebExtensionContext) -> Bool { accessible && (tab?.stays ?? false) }
+
+    package func setPinned(_ pinned: Bool, for context: WKWebExtensionContext) async throws {
+        guard accessible, let tab, let store else { throw ExtensionHost.Failure("This tab is locked or closed.") }
+        guard !store.isLittle else { throw ExtensionHost.Failure("A Little Vane window has no pinned tabs.") }
+        guard pinned != tab.stays else { return }
+        store.move(tab.id, to: pinned ? .pinned : .today)
+        ExtensionHost.host(for: store.profileID).sync()
+    }
+
+    /// Chrome's `audible`: media running, heard or muted.
+    package func isPlayingAudio(for context: WKWebExtensionContext) -> Bool { accessible && tab.map(TabAudio.isPlaying) == true }
+
+    package func isMuted(for context: WKWebExtensionContext) -> Bool { accessible && tab.map { TabAudio.isMuted($0) } == true }
+
+    package func setMuted(_ muted: Bool, for context: WKWebExtensionContext) async throws {
+        guard accessible, let tab else { throw ExtensionHost.Failure("This tab is locked or closed.") }
+        // A sleeping tab has no page to mute; it reads the map when it wakes.
+        if tab.existingWeb == nil { TabAudio.setMuted(tab.id, muted) } else { TabAudio.setMuted(tab, muted) }
+        ExtensionHost.host(for: tab.profileID).sync()
+    }
+
     /// activeTab is the permission almost every extension actually relies on.
     package func shouldGrantPermissionsOnUserGesture(for context: WKWebExtensionContext) -> Bool { accessible }
 
     package func activate(for context: WKWebExtensionContext) async throws {
         guard accessible else { throw ExtensionHost.Failure("This tab is locked or closed.") }
         guard let tab, let store else { return }
+        // As in Chrome, the window stays where it is: `windows.update` is what focuses it.
         store.current = tab.id
-        store.window?.makeKeyAndOrderFront(nil)
         ExtensionHost.host(for: store.profileID).sync()
     }
 
@@ -1668,10 +1724,11 @@ private extension Tab {
     package func duplicate(using configuration: WKWebExtension.TabConfiguration,
                    for context: WKWebExtensionContext) async throws -> (any WKWebExtensionTab)? {
         guard accessible else { throw ExtensionHost.Failure("This tab is locked or closed.") }
-        guard let store, let url = tab?.currentURL else { return nil }
+        guard let source = store, let url = tab?.currentURL else { return nil }
+        let host = ExtensionHost.host(for: source.profileID)
+        let store = host.strip(for: source)
         let copy = store.newBlankTab()
         copy.navigate(to: url)
-        let host = ExtensionHost.host(for: store.profileID)
         host.sync()
         return host.adapter(for: copy, in: store)
     }
@@ -1717,6 +1774,7 @@ private extension Tab {
         case .fullscreen: if !full { window.toggleFullScreen(nil) }
         default:          if full { window.toggleFullScreen(nil) }
                           if window.isMiniaturized { window.deminiaturize(nil) }
+                          if !full, window.isZoomed { window.zoom(nil) }
         }
     }
 

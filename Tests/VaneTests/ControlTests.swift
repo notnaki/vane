@@ -608,6 +608,23 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(ControlUploads.name(nil), "upload")
     }
 
+    @MainActor func testUploadsWhoseNamesDifferOnlyInCaseAreBothCopied() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("vane-upload-\(UUID().uuidString)"), tab = UUID()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder); ControlUploads.forget(tab: tab) }
+        let descriptors = try ["one", "two"].map { text in
+            let file = folder.appendingPathComponent(text)
+            try Data(text.utf8).write(to: file)
+            return open(file.path, O_RDONLY)
+        }
+        defer { descriptors.forEach { close($0) } }
+        var request = ControlRequest(id: 1, method: "browse.upload", params: ["files": [["name": "A.txt", "fd": 0], ["name": "a.txt", "fd": 1]]])
+        request.descriptors = descriptors
+        let copies = try await ControlUploads.receive(request, for: tab)
+        XCTAssertEqual(copies.map(\.lastPathComponent), ["A.txt", "2-a.txt"])
+        XCTAssertEqual(try copies.map { try String(contentsOf: $0, encoding: .utf8) }, ["one", "two"])
+    }
+
     func testPassedFilesAreReadableAfterTheSenderClosesThem() throws {
         // The server's side of fd passing, over a real socket pair: the descriptor that
         // arrives reads the file even once the sender has closed its own.

@@ -12,6 +12,15 @@ import VaneLinks
     return entry
 }
 
+/// A toggle whose title says what choosing it will do now; nil is its ordinary title.
+@MainActor private func retitled(_ entry: NSMenuItem, _ title: @escaping @MainActor () -> String?) -> NSMenuItem {
+    let ordinary = entry.title
+    return validated(entry) { [weak entry] in
+        entry?.title = title() ?? ordinary
+        return true
+    }
+}
+
 @MainActor private func item(_ title: String, _ key: String,
                   _ mods: NSEvent.ModifierFlags = .command,
                   _ run: @escaping () -> Void) -> NSMenuItem {
@@ -484,6 +493,14 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 
 // MARK: - File
 
+/// ⌘T and ⌘L. With no window they open one, which already has its bar up if its Space is
+/// empty: asking for the bar again would close it.
+@MainActor private func openCommandBar(_ mode: PaletteMode?) {
+    let existing = Windows.current
+    guard let store = existing ?? Windows.openIfNone(), existing != nil || store.palette == nil else { return }
+    if let mode { store.shown.openPalette(mode) } else { store.shown.newTab(nil) }
+}
+
 /// ⌘O. A local file opens in a tab of its own; `loadFileURL` is the only load a WKWebView
 /// will accept for a file url, and it needs the read access spelled out.
 @MainActor private func openFile() {
@@ -494,6 +511,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     panel.message = "Open a file in a new tab"
     guard panel.runModal() == .OK, let url = panel.url else { return }
     let store = Windows.current ?? Windows.open()
+    store.palette = nil // an empty window opens with its bar up
     store.newBlankTab(loading: url)
 }
 
@@ -663,7 +681,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         // `.shown` throughout this menu: a command that makes or shows a tab brings the
         // window it lands in forward, so the tab is not opened behind Settings. See
         // `TabStore.shown`.
-        item(.newTab) { Windows.current?.shown.newTab(nil) },
+        item(.newTab) { openCommandBar(nil) },
         item(.newWindow) { Windows.open() },
         item(.newPrivateWindow) { Windows.open(isPrivate: true) },
         validated(item(.newEasel) { EaselWindow.open(in: Windows.current, create: true) }) { EaselWindow.canOpen },
@@ -674,7 +692,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         // — a Little Arc with no url comes up with its command bar over an empty page.
         item(.newLittleArc) { LittleArc.open(nil) },
         .separator(),
-        item(.openLocation) { Windows.current?.shown.openPalette(.address) },
+        item(.openLocation) { openCommandBar(.address) },
         item(.openFile) { openFile() },
         .separator(),
         // Arc's ⌘W: a Today tab is archived rather than destroyed, and a favourite or a
@@ -775,7 +793,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         item(.zoomIn) { Windows.current?.active.map(Zoom.zoomIn) },
         item(.zoomOut) { Windows.current?.active.map(Zoom.zoomOut) },
         .separator(),
-        item(.fullScreen) { NSApp.keyWindow?.toggleFullScreen(nil) },
+        retitled(item(.fullScreen) { NSApp.keyWindow?.toggleFullScreen(nil) }) {
+            NSApp.keyWindow?.styleMask.contains(.fullScreen) == true ? "Exit Full Screen" : nil
+        },
         .separator(),
         item(.showReader) { Windows.current?.active.map(Reader.toggle) },
         translatePageItem(),
@@ -784,7 +804,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         }) { Reader.canSaveForOffline(tab: Windows.current?.active, in: Windows.current) },
         validated(item(.readingQueue) { Library.open(.readingQueue, in: Windows.current) }) { Windows.current.map { !$0.isPrivate } ?? false },
         item(.pictureInPicture) { PictureInPicture.toggle(Windows.current?.active) },
-        item(.muteTab) { Windows.current?.active.map(TabAudio.toggleMute) },
+        retitled(item(.muteTab) { Windows.current?.active.map(TabAudio.toggleMute) }) {
+            Windows.current?.active.map(TabAudio.isMuted) == true ? "Unmute Tab" : nil
+        },
         item(.pauseAllMedia) { PauseAllMedia.run() },
         item(.biggerReaderText) { Reader.adjustFontSize(1, in: Windows.current?.active) },
         item(.smallerReaderText) { Reader.adjustFontSize(-1, in: Windows.current?.active) },
@@ -844,7 +866,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             a.informativeText = HistoryWindow.clearAllText
             a.addButton(withTitle: "Clear"); a.addButton(withTitle: "Cancel")
             if a.runModal() == .alertFirstButtonReturn {
-                let history = Store.store(for: Windows.current?.profileID ?? ProfileManager.activeProfileID)
+                // A private window has no history of its own to clear.
+                let window = Windows.current.flatMap { $0.isPrivate ? nil : $0 }
+                let history = Store.store(for: window?.profileID ?? ProfileManager.activeProfileID)
                 Task { _ = await HistoryWindow.clearAll(history) }
             }
         },
@@ -852,11 +876,11 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         // Arc has no Bookmarks menu; what Vane imports from other browsers lives here.
         menu("Bookmarks", [
 
-            item(.bookmarkPage) {
+            retitled(item(.bookmarkPage) {
                 let profileID = Windows.current?.profileID ?? ProfileManager.activeProfileID
                 Windows.current?.active?.toggleBookmark(); rebuild()
                 BookmarkManager.refresh(profileID: profileID)
-            },
+            }) { Windows.current?.active?.bookmarked == true ? "Remove Bookmark" : nil },
             item("Manage Bookmarks…", "") { BookmarkManager.show(profileID: BookmarkManager.currentActionProfile) },
             item("Import Bookmarks…", "") { ImportHooks.chooseBookmarks(BookmarkManager.currentActionProfile) },
             item("Export Bookmarks…", "") { ToolsHooks.export(.bookmarks, BookmarkManager.currentActionProfile) },
@@ -866,7 +890,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
                 guard let url = URL(string: b.url) else { return }
                 let profileID = BookmarkManager.currentActionProfile
                 let target = BookmarkManager.browserWindow(for: profileID)
-                target?.shown.active?.navigate(to: url)
+                if let store = target?.shown {
+                    if let tab = store.active { tab.navigate(to: url) } else { store.newTab(url) }
+                }
             }
         }),
     ]))

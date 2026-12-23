@@ -77,6 +77,7 @@ import vane
         },
         Method(name: "tabs.close", summary: "tab", .acts) { request in
             let (tab, store) = try tab(request.require("tab"))
+            try onStrip(tab, store)
             store.close(tab.id)
             return nil
         },
@@ -99,12 +100,15 @@ import vane
         },
         Method(name: "tabs.move", summary: "tab, space | folder | pin | unpin", .acts) { request in
             let (tab, store) = try tab(request.require("tab"))
+            try onStrip(tab, store)
             if let name = request.string("space") {
-                await Spaces.moveAsync(tab.id, to: try space(named: name).id, as: .today, from: store)
-            } else if let name = request.string("folder") {
-                guard store.tabs.contains(where: { $0.id == tab.id }) else {
-                    throw ControlError.refused("\(label(tab: tab)) isn't in its window's current Space; activate it first")
+                let target = try space(named: name)
+                guard target.id != store.currentSpaceID else { return nil }
+                await Spaces.moveAsync(tab.id, to: target.id, as: .today, from: store)
+                guard !store.tabs.contains(where: { $0 === tab }) else {
+                    throw ControlError.refused("\(label(tab: tab)) can't be moved to \(target.name)")
                 }
+            } else if let name = request.string("folder") {
                 store.move(tab.id, into: try folder(named: name, in: store))
             } else if request.bool("pin") {
                 store.move(tab.id, to: .pinned)
@@ -264,6 +268,13 @@ import vane
                                       active: $0.store.current == $0.tab.id && $0.store.window != nil, lastActive: $0.tab.lastActive)
         }, exact: acts)]
         return (found.tab, found.store)
+    }
+
+    /// `tab` also finds tabs in Spaces behind the window, which closing and moving don't reach.
+    private static func onStrip(_ tab: Tab, _ store: TabStore) throws {
+        guard store.tabs.contains(where: { $0.id == tab.id }) else {
+            throw ControlError.refused("\(label(tab: tab)) isn't in its window's current Space; activate it first")
+        }
     }
 
     /// The same page, whether or not either spelling ends its host with `/`.

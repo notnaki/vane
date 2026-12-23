@@ -83,23 +83,27 @@ extension Library {
     /// UI transfers persist the destination before removing the source row. The synchronous
     /// counterpart (`Library.move`) remains available to offline layout checks.
     static func moveAsync(_ url: URL, from source: UUID, to target: UUID,
-                          pinned: Bool, profile: UUID, occurrence: LibraryOccurrence? = nil) async {
+                          pinned: Bool, profile: UUID, occurrence: LibraryOccurrence? = nil) async -> Bool {
+        // One at a time per profile: a second drag waits for the first rather than being dropped.
+        while Library.movingProfiles.contains(profile) { await Library.waitForMoves() }
         guard !AppLifecycle.shared.persistenceExitInProgress,
               Library.canMove(from: source, to: target, profile: profile),
-              Library.movingProfiles.insert(profile).inserted else { return }
+              Library.movingProfiles.insert(profile).inserted else { return false }
         defer { Library.endMove(profile) }
         let kind: TabKind = pinned ? .pinned : .today
         if let live = Library.owner(of: source) {
-            guard let tab = Library.liveTab(url, kind: kind, occurrence: occurrence, in: live) else { return }
+            guard let tab = Library.liveTab(url, kind: kind, occurrence: occurrence, in: live) else { return false }
             await Spaces.moveAsync(tab.id, to: target, as: kind, from: live)
-            return
+            return !live.tabs.contains { $0 === tab }
         }
+        // As in `Spaces.moveTab`: the live Space behind a window is newer than its saved list.
+        for owner in TabStore.all where !owner.isPrivate { _ = await owner.saveStashedSpaceAsync(target) }
         await Suspension.SpaceState.prepare(profiles: [profile], in: Store.directory)
         let manager = ProfileManager.shared
         let original = manager.spaces(for: profile)
         guard let from = original.first(where: { $0.id == source }),
               var to = original.first(where: { $0.id == target }),
-              Library.removing(url, kind: kind, from: from, occurrence: occurrence) != nil else { return }
+              Library.removing(url, kind: kind, from: from, occurrence: occurrence) != nil else { return false }
         var parked = Suspension.SpaceState.load(space: source, profileID: profile, in: Store.directory)
         let carried = parked[url.absoluteString]
         let into = Library.owner(of: target)
@@ -107,42 +111,44 @@ extension Library {
             let opened = into.newTabFromApp(url)
             if pinned, let id = opened?.id { into.move(id, to: .pinned) }
             guard into.saveCurrentSpace(), await SessionPersistence.shared.flush() else {
-                Toasts.show("Couldn’t save Space", kind: .error, in: into); return
+                Toasts.show("Couldn’t save Space", kind: .error, in: into); return false
             }
         } else {
             let previousLanding = Suspension.SpaceState.load(space: target, profileID: profile, in: Store.directory)
             var landing = previousLanding
             if let carried { landing[url.absoluteString] = Parked(title: carried.title) }
             guard await Suspension.SpaceState.saveAsync(landing, space: target, profileID: profile, in: Store.directory) else {
-                Toasts.show("Couldn’t save Space", kind: .error); return
+                Toasts.show("Couldn’t save Space", kind: .error); return false
             }
             // A live owner or another metadata edit supersedes this captured transfer.
             guard manager.spaces(for: profile) == original, Library.owner(of: target) == nil, Library.owner(of: source) == nil else {
                 // Keep any newer sidecar publication. A title-only orphan row is safe;
                 // rolling back a captured document could overwrite a newer live edit.
-                Toasts.show("Space changed mid-move", kind: .error, detail: "Try again."); return
+                Toasts.show("Space changed mid-move", kind: .error, detail: "Try again."); return false
             }
             switch kind {
             case .pinned: to.pinnedTabURLs = Spaces.appending(url, to: to.pinnedTabURLs ?? [])
             default: to.tabURLs = Spaces.appending(url, to: to.tabURLs)
             }
-            guard manager.updateSpace(to) else { return }
+            guard manager.updateSpace(to) else { return false }
         }
         // The destination is durable. Re-resolve the source before removing anything,
         // keeping a concurrently edited or newly opened source intact.
         guard Library.owner(of: source) == nil,
               manager.spaces(for: profile).first(where: { $0.id == source }) == from else {
-            Toasts.show("Space changed mid-move", kind: .error, detail: "Its original tab was kept."); return
+            Toasts.show("Space changed mid-move", kind: .error, detail: "Its original tab was kept."); return false
         }
         // Protection can change independently of Space metadata during either await.
         guard let removal = Library.removing(url, kind: kind, from: from, occurrence: occurrence),
-              Library.commit(removal, kind: kind) else { return }
+              Library.commit(removal, kind: kind) else { return false }
         if !(removal.space.tabURLs + (removal.space.pinnedTabURLs ?? [])).contains(url) {
             parked.removeValue(forKey: url.absoluteString)
         }
         if !(await Suspension.SpaceState.saveAsync(parked, space: source, profileID: profile, in: Store.directory)) {
             Toasts.show("Tab moved", kind: .error, detail: "Its old saved state couldn’t be removed.")
         }
+        for id in [source, target] { await Session.forgetIfClosed(space: id, in: profile) }
         for store in TabStore.all where store.profileID == profile { store.spacesChanged() }
+        return true
     }
 }

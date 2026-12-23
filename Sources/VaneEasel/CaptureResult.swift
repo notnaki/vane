@@ -64,10 +64,10 @@ import UniformTypeIdentifiers
         if let tab, let web = tab.existingWeb {
             observations = [
                 web.observe(\.isLoading) { [weak self] web, _ in
-                    MainActor.assumeIsolated { if web.isLoading { self?.close() } }
+                    MainActor.assumeIsolated { if web.isLoading { self?.pageChanged() } }
                 },
-                web.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.close() } },
-                web.observe(\.pageZoom) { [weak self] _, _ in MainActor.assumeIsolated { self?.close() } },
+                web.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.pageChanged() } },
+                web.observe(\.pageZoom) { [weak self] _, _ in MainActor.assumeIsolated { self?.pageChanged() } },
             ]
             store?.$current.sink { [weak self] id in
                 if id != tab.id { self?.close() }
@@ -188,6 +188,11 @@ import UniformTypeIdentifiers
                 else { self.state.error = "Couldn’t add the capture to that Easel. Try again." }
             }
         }
+    }
+
+    /// The picture is of a page that is gone. One being drawn on is the user's by now.
+    private func pageChanged() {
+        if editorPanel == nil { close() }
     }
 
     func close() {

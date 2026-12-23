@@ -1,9 +1,12 @@
 import AppKit
 import Combine
 import QuartzCore
+import SwiftUI
 import XCTest
 @testable import vane
 @testable import VaneSpaceTools
+
+private typealias Tab = vane.Tab   // not SwiftUI.Tab
 
 @MainActor final class SidebarHousekeepingTests: XCTestCase {
     private func fixture(count: Int = 12, isPrivate: Bool = false, spaceID: UUID? = nil) -> (TabStore, [Tab]) {
@@ -50,6 +53,78 @@ import XCTest
         XCTAssertEqual(Archive.shared(for: store.profileID).entries.count, 5)
         XCTAssertTrue(tabs.prefix(3).allSatisfy { !$0.tornDown })
         XCTAssertTrue(tabs.dropFirst(3).allSatisfy(\.tornDown))
+    }
+
+    func testArchiveTabsBelowFollowsTheDrawnRows() throws {
+        let (store, tabs) = fixture(count: 4)
+        // [0|3] draws one row, at the top; 1 and 2 are under it.
+        store.addPane(tabs[3].id, beside: tabs[0].id)
+        XCTAssertEqual(store.todayBelow(tabs[1].id).map(\.id), [tabs[2].id], "a pane drawn above is not below")
+        XCTAssertEqual(store.todayBelow(tabs[0].id).map(\.id), [tabs[1].id, tabs[2].id])
+        XCTAssertEqual(store.todayBelow(tabs[3].id).map(\.id), [tabs[1].id, tabs[2].id])
+    }
+
+    func testATabFromAnotherWindowIsNotAPane() {
+        let (store, tabs) = fixture(count: 2)
+        store.current = tabs[0].id
+        store.addPane(UUID(), beside: tabs[0].id)
+        XCTAssertTrue(store.splits.isEmpty)
+        XCTAssertEqual(store.current, tabs[0].id)
+    }
+
+    func testNextTabFromAnEmptyPageAndNoPrivateFavourites() {
+        let (store, tabs) = fixture(count: 3)
+        store.cycle(1)
+        XCTAssertEqual(store.current, tabs[0].id)
+        store.current = nil
+        store.cycle(-1)
+        XCTAssertEqual(store.current, tabs[2].id)
+        let (hidden, pages) = fixture(count: 1, isPrivate: true)
+        hidden.move(pages[0].id, to: .favourite)
+        XCTAssertEqual(pages[0].kind, .today, "a private window saves nothing, Favourites least of all")
+    }
+
+    func testAFolderTooDeepToMoveLeavesTheTargetFolded() throws {
+        let (store, _) = fixture(count: 0)
+        var chain: [Folder] = (0...Pins.maxDepth).map { Folder(name: "\($0)") }
+        chain[Pins.maxDepth].collapsed = true
+        let lone = Folder(name: "Lone")
+        store.pins = Pins(entries: chain.enumerated().map { index, folder in
+            .init(row: .folder(folder), parent: index == 0 ? nil : chain[index - 1].id)
+        } + [.init(row: .folder(lone))])
+        store.move(folder: lone.id, into: chain[Pins.maxDepth].id)
+        XCTAssertNil(store.pins.folder(holding: lone.id.uuidString))
+        XCTAssertEqual(store.pins.folder(chain[Pins.maxDepth].id)?.collapsed, true)
+        store.move(folder: lone.id, into: chain[0].id)
+        XCTAssertEqual(store.pins.folder(holding: lone.id.uuidString)?.id, chain[0].id)
+    }
+
+    func testAWindowClosedUnderAnOpenSearchBarFreesItsStore() async throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        weak var released: TabStore?
+        try await {
+            let store = TabStore(profileID: UUID(), session: [])
+            released = store
+            for index in 0..<4 {
+                store.newBlankTab(focus: index == 0).park(url: URL(string: "https://example.test/\(index)")!, Parked(title: "Page \(index)"))
+            }
+            store.palette = .newTab
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless,
+                                  backing: .buffered, defer: true)   // never ordered in
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: PaletteView(mode: .newTab) {}
+                .environmentObject(store).environmentObject(ProfileManager.shared))
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(500))   // the rows arrive
+            let pages = store.everyTab
+            TabStore.all.removeAll { $0 === store }
+            SharedTabs.release(pages, excluding: store)
+            window.contentView = nil
+            Store.forget(store.profileID)
+        }()
+        for _ in 0..<500 where released != nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNil(released)
     }
 
     func testReopenClosedTabStaysInItsProfile() {
@@ -130,13 +205,53 @@ import XCTest
                        "Hidden Space retirement must retain its existing no-Reopen behavior")
     }
 
-    func testAutoArchiveBatchesSharedPagesBeforeChoosingPeerSplitSurvivor() {
-        let (store, tabs) = fixture(count: 4, spaceID: UUID())
+    func testAutoArchiveLeavesEveryPaneOnScreenInAnyWindow() {
+        let (store, tabs) = fixture(count: 5, spaceID: UUID())
         let oldAfter = Prefs.archiveAfter
         Prefs.archiveAfter = 3600
         defer { Prefs.archiveAfter = oldAfter }
+        store.splits = [Split(tabs: [tabs[0].id, tabs[1].id])!]
+        store.current = tabs[0].id
+        let peer = TabStore(profileID: store.profileID,
+            space: Space(id: store.currentSpaceID!, name: "Peer", profileID: store.profileID), session: [])
+        peer.sharingReady = false
+        peer.tabs = tabs
+        peer.syncShapes()
+        peer.current = tabs[2].id
+        addTeardownBlock { @MainActor in peer.dropStashes(); TabStore.all.removeAll { $0 === peer } }
         let now = Date.now
         tabs.forEach { $0.lastActive = now.addingTimeInterval(-7200) }
+
+        Archive.sweep(now: now)
+
+        XCTAssertEqual(store.tabs.map(\.id), Array(tabs.prefix(3)).map(\.id),
+                       "the unfocused pane and the other window's page are being read")
+    }
+
+    func testTickingASplitRowActsOnEveryPane() {
+        let (store, tabs) = fixture(count: 5, spaceID: UUID())
+        store.splits = [Split(tabs: [tabs[1].id, tabs[2].id])!]
+        store.current = tabs[4].id
+        store.clickPane(tabs[2].id, command: true, shift: false)
+        XCTAssertEqual(store.selection.ids, [tabs[1].id, tabs[4].id], "a command-click on either pane ticks the row")
+        store.moveSelection(to: .pinned)
+        XCTAssertEqual(Set(store.tabs.filter { $0.kind == .pinned }.map(\.id)), [tabs[1].id, tabs[2].id, tabs[4].id])
+
+        store.clickPane(tabs[2].id, command: false, shift: false)
+        XCTAssertTrue(store.selection.isEmpty, "a plain click ends the selection, as on any row")
+        XCTAssertEqual(store.current, tabs[2].id)
+
+        store.clickPane(tabs[1].id, command: false, shift: true)
+        XCTAssertFalse(store.selection.isEmpty)
+        store.selection.clear()
+        store.current = tabs[0].id
+        store.clickPane(tabs[2].id, command: true, shift: false)
+        XCTAssertEqual(store.selectedPages.map(\.id), [tabs[1].id, tabs[2].id])
+    }
+
+    func testAutoArchiveBatchesSharedPagesBeforeChoosingPeerSplitSurvivor() {
+        let (store, tabs) = fixture(count: 4, spaceID: UUID())
+        let now = Date.now
         tabs[3].kind = .pinned
         store.syncShapes()
         let peer = TabStore(profileID: store.profileID,
@@ -160,7 +275,7 @@ import XCTest
         ]
         defer { subscriptions.forEach { $0.cancel() } }
 
-        Archive.sweep(now: now)
+        store.archiveToday(tabs.map(\.id))
 
         XCTAssertEqual(archives, 1, "Shared identities must be persisted only once")
         XCTAssertEqual(outlines, [[tabs[3].id]])

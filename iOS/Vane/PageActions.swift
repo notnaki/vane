@@ -18,12 +18,23 @@ enum SitePrefs {
     @MainActor static func applyZoom(_ zoom: CGFloat, to web: WKWebView) {
         web.evaluateJavaScript("document.documentElement && (document.documentElement.style.webkitTextSizeAdjust = '\(Int((zoom * 100).rounded()))%')")
     }
-    static func desktop(_ url: URL) -> Bool { UserDefaults.standard.stringArray(forKey: "desktopSites")?.contains(url.host() ?? "") == true }
+    /// The site you asked for: desktop, mobile, or nil for whichever this device gets by itself.
+    static func desktop(_ url: URL) -> Bool? {
+        func has(_ key: String) -> Bool { UserDefaults.standard.stringArray(forKey: key)?.contains(url.host() ?? "") == true }
+        return has("desktopSites") ? true : has("mobileSites") ? false : nil
+    }
     static func setDesktop(_ on: Bool, for url: URL) {
         guard let host = url.host() else { return }
-        var all = Set(UserDefaults.standard.stringArray(forKey: "desktopSites") ?? [])
-        if on { all.insert(host) } else { all.remove(host) }
-        UserDefaults.standard.set(all.sorted(), forKey: "desktopSites")
+        for (key, member) in [("desktopSites", on), ("mobileSites", !on)] {
+            var all = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+            if member { all.insert(host) } else { all.remove(host) }
+            UserDefaults.standard.set(all.sorted(), forKey: key)
+        }
+    }
+    /// WebKit's `.recommended` is the desktop site on every iPad but the mini (744 or 768 points across).
+    @MainActor static func desktopByDefault(_ web: WKWebView) -> Bool {
+        guard web.traitCollection.userInterfaceIdiom == .pad, let screen = web.window?.screen.bounds else { return false }
+        return min(screen.width, screen.height) > 768
     }
     /// Sites you chose to open over plain http, asked once per host.
     static func insecureAllowed(_ host: String) -> Bool { UserDefaults.standard.stringArray(forKey: "insecureSites")?.contains(host) == true }
@@ -76,7 +87,9 @@ enum SitePrefs {
             showing = true
             return true
         }
-        mutating func answered(yes: Bool) { showing = false; if !yes { hushed = true } }
+        mutating func answered(yes: Bool) { showing = false; hushed = !yes }
+        /// One the hush isn't about (alert(), a sign-in) is done: a page can't lift the hush with an alert().
+        mutating func closed() { showing = false }
         mutating func committed() { hushed = false }
     }
     private var questions = Questions()
@@ -84,6 +97,13 @@ enum SitePrefs {
     private var portalChain = false
     /// Main-frame loads started, so a late answer acts only on the load it was about.
     private var loads = 0
+    /// Sites whose dialogs you turned off, until the tab closes, and when the last one closed.
+    private var silenced: Set<String> = []
+    private var lastDialog = Date.distantPast
+    /// Sites whose sign-in you cancelled, until you go somewhere yourself.
+    private var declined: Set<String> = []
+    /// The page load under way began with a tap (or in the address bar), so a download it turns into asks even after a Cancel.
+    private(set) var tapped = false
     /// A link activation in the page itself opens its app. A link inside an embedded frame
     /// (an ad, say) or a page sending itself there asks first, as in Safari. A frame that
     /// nobody activated never does. "Tapped" is a link or form navigation the user started
@@ -112,7 +132,7 @@ enum SitePrefs {
         let port = { (u: URL) in u.port ?? (scheme == "https" ? 443 : 80) }
         return a.host()?.lowercased() == b.host()?.lowercased() && port(a) == port(b)
     }
-    private static func tapped(_ action: WKNavigationAction) -> Bool {
+    static func tapped(_ action: WKNavigationAction) -> Bool {
         [.linkActivated, .formSubmitted].contains(action.navigationType) && userInitiated(action)
     }
 
@@ -132,13 +152,13 @@ enum SitePrefs {
                 let ask = UIAlertController(title: "Open in another app?",
                                             message: "\(site.isEmpty ? "This page" : site) wants to open \(url.scheme ?? "a link") in another app.",
                                             preferredStyle: .alert)
-                ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.questions.answered(yes: false) }
-                })
-                ask.addAction(UIAlertAction(title: "Open", style: .default) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.questions.answered(yes: true); UIApplication.shared.open(url) }
-                })
-                MacBackupImport.present(ask)
+                let done = Once { [weak self] yes in
+                    self?.questions.answered(yes: yes)
+                    if yes { UIApplication.shared.open(url) }
+                }
+                ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { done(false) } })
+                ask.addAction(UIAlertAction(title: "Open", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
+                Self.show(ask, done)
             }
             return decisionHandler(.cancel, preferences)
         }
@@ -146,6 +166,14 @@ enum SitePrefs {
         // failure can't be offered over http. A redirect of the typed load is still that load.
         if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action), !Self.sameSite(url, tab?.typed) {
             tab?.typed = nil; tab?.guessed = false
+        }
+        // What you typed, reloaded or tapped open in a new window asks as a tap does. Spent on this
+        // load: one that never commits (a cancelled download) would leave the page free to ask again.
+        if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action) {
+            let vouched = [.other, .reload].contains(action.navigationType) && Self.sameSite(url, tab?.typed)
+            if vouched { tab?.typed = nil }
+            tapped = vouched || Self.tapped(action)
+            if tapped { declined = [] }
         }
         // Only the portal check and its redirects skip the question: anything else this tab loads ends the chain.
         if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action), url.host()?.lowercased() != CaptivePortal.probe.host() {
@@ -155,19 +183,16 @@ enum SitePrefs {
            let host = url.host()?.lowercased(), !insecureAllowed(host) {
             // A plain http page asks first, rather than load without a word or fail.
             decisionHandler(.cancel, preferences)
-            // A page's own navigation is hushed after a Cancel; one from the address bar (once: a page
-            // sending itself there again doesn't count) always asks.
-            let typed = action.navigationType == .other && Self.sameSite(url, tab?.typed)
-            if typed { tab?.typed = nil }
-            askInsecure(host, tapped: typed || Self.tapped(action)) { [weak webView] in webView?.load(action.request) }
+            // A page's own navigation is hushed after a Cancel; yours always asks.
+            askInsecure(host, tapped: tapped) { [weak webView] in webView?.load(action.request) }
             return
         }
         if action.targetFrame?.isMainFrame != false {
             let desktop = tab?.desktop ?? SitePrefs.desktop(url)
-            preferences.preferredContentMode = desktop ? .desktop : .recommended
+            preferences.preferredContentMode = desktop.map { $0 ? .desktop : .mobile } ?? .recommended
             // WebKit appends the phone suffix to its Mac user agent too, so a desktop request
             // sends Safari's Mac one whole instead.
-            let agent = desktop ? Tab.desktopUserAgent : nil
+            let agent = desktop == true ? Tab.desktopUserAgent : nil
             if webView.customUserAgent != agent { webView.customUserAgent = agent }
         }
         guard action.shouldPerformDownload else { return decisionHandler(Self.allowHere, preferences) }
@@ -182,6 +207,19 @@ enum SitePrefs {
         init(_ answer: @escaping @MainActor (Bool) -> Void) { self.answer = answer }
         @MainActor func callAsFunction(_ yes: Bool) { let a = answer; answer = nil; a?(yes) }
         deinit { if let answer { MainActor.assumeIsolated { answer(false) } } }
+    }
+    /// Shows a question; one that goes without a tap (with the sheet it sat on, or never shown)
+    /// counts as Cancel. Watched for, because UIKit keeps a dismissed alert alive.
+    private static func show(_ ask: UIAlertController, _ done: Once) {
+        MacBackupImport.present(ask)
+        Task {
+            // It may be waiting for the window, or for another screen to finish leaving.
+            for _ in 0..<10 where ask.presentingViewController == nil { try? await Task.sleep(for: .seconds(0.5)) }
+            while ask.presentingViewController != nil { try? await Task.sleep(for: .seconds(0.5)) }
+            // A tapped button answers once the alert is gone; it comes first.
+            try? await Task.sleep(for: .seconds(0.5))
+            done(false)
+        }
     }
     /// `site` is the frame that asked: an ad frame's download must not read as the page's.
     private func confirmDownload(_ name: String, from site: String?, tapped: Bool = false,
@@ -198,13 +236,16 @@ enum SitePrefs {
             }
         })
         ask.addAction(UIAlertAction(title: "Download", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
-        MacBackupImport.present(ask)
+        Self.show(ask, done)
     }
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         let attachment = ((response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased().hasPrefix("attachment")
-        guard response.isForMainFrame, attachment || !response.canShowMIMEType else { return decisionHandler(.allow) }
-        confirmDownload(Downloads.safeName(response.response.suggestedFilename ?? ""), from: webView.url?.host()) { decisionHandler($0 ? .download : .cancel) }
+        guard attachment || !response.canShowMIMEType else { return decisionHandler(.allow) }
+        // Sites download through a hidden frame too; that one goes by where the file comes from.
+        let main = response.isForMainFrame
+        confirmDownload(Downloads.safeName(response.response.suggestedFilename ?? ""),
+                        from: (main ? webView.url : response.response.url)?.host(), tapped: main && tapped) { decisionHandler($0 ? .download : .cancel) }
     }
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { began(download, in: webView) }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { began(download, in: webView) }
@@ -212,6 +253,62 @@ enum SitePrefs {
         Downloads.shared.start(download)
         // A tab opened straight onto a file has nothing to show: it goes, as in Safari.
         if webView.backForwardList.currentItem == nil, let tab { tab.onDownloadOnly() }
+    }
+    /// Who a page's dialog is from, as on the Mac: a frame inside the page can't pass as the page.
+    nonisolated static func speaker(host: String, page: String, mainFrame: Bool) -> String {
+        if mainFrame { return host.isEmpty ? "This page says" : "\(host) says" }
+        return page.isEmpty ? "An embedded page says" : "An embedded page on “\(page)” says"
+    }
+    /// alert(), confirm() and prompt(): nil for Cancel, else what was typed (nothing, without a
+    /// field). One right after another offers to turn the site's dialogs off, so a page that
+    /// keeps opening them can't hold the tab.
+    func dialog(_ message: String, from frame: WKFrameInfo, in webView: WKWebView, cancellable: Bool = true, field: String? = nil,
+                then answer: @escaping @MainActor (String?) -> Void) {
+        let page = tab?.url.host() ?? ""
+        guard webView.window != nil, !silenced.contains(page), questions.mayAsk(tapped: true) else { return answer(nil) }
+        let ask = UIAlertController(title: Self.speaker(host: frame.securityOrigin.host, page: page, mainFrame: frame.isMainFrame),
+                                    message: String(message.prefix(1024)), preferredStyle: .alert)
+        if let field { ask.addTextField { $0.text = field } }
+        let done = Once { [weak self, weak ask] yes in
+            self?.questions.closed()
+            self?.lastDialog = .now
+            answer(yes ? ask?.textFields?.first?.text ?? "" : nil)
+        }
+        if cancellable { ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { done(false) } }) }
+        ask.addAction(UIAlertAction(title: "OK", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
+        if Date.now.timeIntervalSince(lastDialog) < 10 {
+            ask.addAction(UIAlertAction(title: "Block Dialogs from This Site", style: .destructive) { [weak self] _ in
+                MainActor.assumeIsolated { self?.silenced.insert(page); done(false) }
+            })
+        }
+        Self.show(ask, done)
+    }
+    /// A site's own username and password prompt (a router, a staging site). Only for the page's
+    /// own address: a picture from elsewhere can't ask for a password here. Anything not answered
+    /// falls to WebKit, which shows the site's refusal.
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        let site = URL(string: "\(space.protocol ?? "")://\(space.host.contains(":") ? "[\(space.host)]" : space.host):\(space.port)")
+        guard [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest].contains(space.authenticationMethod),
+              !space.isProxy(), let site, Self.sameSite(site, webView.url), webView.window != nil,
+              !declined.contains(space.host), questions.mayAsk(tapped: true) else { return completionHandler(.performDefaultHandling, nil) }
+        let notes = [challenge.previousFailureCount > 0 ? "That username or password wasn't accepted." : nil,
+                     space.protocol == "http" ? "This connection isn't secure, so others on this network could see your password." : nil]
+        let ask = UIAlertController(title: "Sign in to \(space.host)", message: notes.compactMap { $0 }.joined(separator: "\n"), preferredStyle: .alert)
+        ask.addTextField { $0.placeholder = "Username"; $0.textContentType = .username; $0.autocapitalizationType = .none; $0.autocorrectionType = .no }
+        ask.addTextField { $0.placeholder = "Password"; $0.textContentType = .password; $0.isSecureTextEntry = true }
+        let done = Once { [weak self, weak ask] yes in
+            self?.questions.closed()
+            guard yes, let fields = ask?.textFields, let user = fields[0].text, !user.isEmpty else {
+                self?.declined.insert(space.host)
+                return completionHandler(.performDefaultHandling, nil)
+            }
+            completionHandler(.useCredential, URLCredential(user: user, password: fields[1].text ?? "", persistence: .forSession))
+        }
+        ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { done(false) } })
+        ask.addAction(UIAlertAction(title: "Sign In", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
+        Self.show(ask, done)
     }
     private func insecureAllowed(_ host: String) -> Bool {
         // The portal check and the login page it redirects to are http by nature: no question for those.
@@ -224,7 +321,7 @@ enum SitePrefs {
     private func askInsecure(_ host: String, title: String = "This site isn't secure", tapped: Bool,
                              then load: @escaping @MainActor () -> Void) {
         guard questions.mayAsk(tapped: tapped) else { return }
-        // Gone without an answer (dismissed with the sheet it sat on, or never shown) counts as Cancel.
+        // Gone without an answer counts as Cancel (see `show`).
         let done = Once { [weak self] yes in
             self?.questions.answered(yes: yes)
             if yes { self?.allowInsecure(host); load() }
@@ -234,7 +331,7 @@ enum SitePrefs {
                                     preferredStyle: .alert)
         ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { done(false) } })
         ask.addAction(UIAlertAction(title: "Continue", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
-        MacBackupImport.present(ask)
+        Self.show(ask, done)
     }
     /// An address typed without a scheme goes to https first. When nothing answers there (the
     /// site has no https at all), offer its plain http version, as Safari does. Only then: a
@@ -247,6 +344,7 @@ enum SitePrefs {
         let guessed = tab?.guessed == true
         tab?.typed = nil; tab?.guessed = false
         portalChain = false
+        let tapped = tapped
         // The check takes up to 5 s: by then you may have gone elsewhere, and this tab is left alone.
         let load = loads
         let still = { [weak self, weak webView] () -> WKWebView? in
@@ -260,21 +358,33 @@ enum SitePrefs {
             webView.load(URLRequest(url: portal))
             return true
         }, otherwise: { [weak self] in
-            guard let self, guessed, let webView = still() else { return }
-            self.offerHTTP(after: error, in: webView)
+            guard let self, let webView = still() else { return }
+            if !guessed || !self.offerHTTP(after: e, in: webView) { self.tellFailed(e, in: webView, tapped: tapped) }
         })
     }
-    private func offerHTTP(after error: any Error, in webView: WKWebView) {
-        let error = error as NSError
+    /// The page never came: say why, rather than leave a blank or unchanged page. Hushed like a
+    /// download after the first, so a page sending itself to dead addresses can't keep it coming.
+    private func tellFailed(_ error: NSError, in webView: WKWebView, tapped: Bool) {
+        guard error.domain == NSURLErrorDomain, webView.window != nil, questions.mayAsk(tapped: tapped) else { return }
+        let host = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.host()
+        let tell = UIAlertController(title: "Couldn’t open \(host ?? "this page")", message: error.localizedDescription, preferredStyle: .alert)
+        // Nothing was declined: only a page's own failed load hushes what it asks next.
+        let done = Once { [weak self] _ in self?.questions.answered(yes: tapped) }
+        tell.addAction(UIAlertAction(title: "OK", style: .default) { _ in MainActor.assumeIsolated { done(false) } })
+        Self.show(tell, done)
+    }
+    /// False when http isn't worth trying.
+    private func offerHTTP(after error: NSError, in webView: WKWebView) -> Bool {
         guard error.domain == NSURLErrorDomain, Self.httpFallbackCodes.contains(error.code),
               let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL, url.scheme?.lowercased() == "https",
               let host = url.host()?.lowercased(),
-              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
         parts.scheme = "http"
         if parts.port == 443 { parts.port = nil }
-        guard let http = parts.url else { return }
-        if insecureAllowed(host) { webView.load(URLRequest(url: http)); return }
+        guard let http = parts.url else { return false }
+        if insecureAllowed(host) { webView.load(URLRequest(url: http)); return true }
         askInsecure(host, title: "Open the not secure version?", tapped: true) { [weak webView] in webView?.load(URLRequest(url: http)) }
+        return true
     }
     /// Nothing answered on https. Not a certificate error: that's someone answering, maybe not the site.
     nonisolated static let httpFallbackCodes: Set<Int> = [
@@ -288,7 +398,7 @@ enum SitePrefs {
         portalChain = false
         // A new page starts with the bar out, whatever the last one's scroll left it at.
         tab?.collapsed = false
-        if let url = webView.url { tab?.show(url) }
+        if let url = webView.url { tab?.commit(url, title: webView.title) }
     }
     /// The page's web content process went away (memory pressure, a crash): the tab on screen
     /// reloads now; one out of view reloads when it's next shown, rather than staying blank.

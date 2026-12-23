@@ -86,6 +86,15 @@ package struct AIConnections: Codable, Equatable, Sendable {
         guard let id = routes[feature.rawValue] else { return nil }
         return connections.first { $0.id == id }
     }
+    /// Features that would now be answered differently. A connection's own name says nothing.
+    package func features(differingFrom other: Self) -> [AIFeature] {
+        func answering(_ state: Self, _ feature: AIFeature) -> AIConnection? {
+            var connection = state.connection(for: feature)
+            connection?.name = ""
+            return connection
+        }
+        return AIFeature.allCases.filter { answering(self, $0) != answering(other, $0) }
+    }
     package mutating func route(_ feature: AIFeature, to id: UUID?) {
         routes[feature.rawValue] = id
     }

@@ -566,6 +566,64 @@ import XCTest
         XCTAssertEqual(result as? String, #"[[["history","https://example.test/okLate",null],["history","https://example.test/ok","doc"],["hash","https://example.test/ok#fragment",0],["history","https://example.test/okResume","doc"]],0]"#)
     }
 
+    /// A worker woken by the change hears of it before, or just after, the open tabs are known.
+    func testSameDocumentNavigationThatWokeTheWorkerIsReported() async throws {
+        let web = WKWebView()
+        let result = try await web.callAsyncJavaScript("""
+            const event = () => {
+              const callbacks = new Set();
+              return {addListener: f => callbacks.add(f), removeListener: f => callbacks.delete(f), fire: (...args) => callbacks.forEach(f => f(...args))};
+            };
+            const nav = {onCommitted: event(), onBeforeNavigate: event(), onErrorOccurred: event()};
+            const tabs = {onUpdated: event(), onRemoved: event(), query: async () => [1, 2, 3].map(id => ({id, url: `https://example.test/${id}`}))};
+            globalThis.chrome = {runtime: {getManifest: () => ({manifest_version: 3, permissions: ['webNavigation', 'storage']})}, webNavigation: nav, tabs,
+                                 storage: {local: {}}};
+            \(ExtensionChromiumGaps.script)
+            const results = [];
+            nav.onHistoryStateUpdated.addListener(d => results.push('history ' + d.url));
+            nav.onReferenceFragmentUpdated.addListener(d => results.push('hash ' + d.url));
+            const change = (id, path = id, status = 'complete') => tabs.onUpdated.fire(id, {url: `https://example.test/${path}`, status});
+            change(1); change(1); change(1, '1#a'); change(4, '4', 'loading');
+            for (let turn = 0; turn < 10; turn++) await null;
+            change(2); change(2); change(3, 'three'); change(5);
+            const defaults = {policy: 'none'}, managed = await chrome.storage.managed.get(defaults);
+            return [...results, JSON.stringify(managed), managed === defaults, JSON.stringify(await chrome.storage.managed.get('policy'))].join('\\n');
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(result as? String, """
+            history https://example.test/1
+            hash https://example.test/1#a
+            history https://example.test/2
+            history https://example.test/three
+            {"policy":"none"}
+            false
+            {}
+            """)
+    }
+
+    func testNavigationURLFiltersFollowChrome() async throws {
+        let web = WKWebView()
+        let result = try await web.callAsyncJavaScript("""
+            const event = () => {
+              const callbacks = new Set();
+              return {addListener: f => callbacks.add(f), removeListener: f => callbacks.delete(f), fire: (...args) => callbacks.forEach(f => f(...args))};
+            };
+            const nav = {onCommitted: event()}, tabs = {onUpdated: event(), onRemoved: event()};
+            globalThis.chrome = {runtime: {getManifest: () => ({manifest_version: 3, permissions: ['webNavigation']})}, webNavigation: nav, tabs};
+            \(ExtensionChromiumGaps.script)
+            const matched = [];
+            const filters = {
+              url: {urlMatches: 'watch\\\\?v=1$'}, urlHash: {urlMatches: '#part'}, badURL: {urlMatches: '('},
+              path: {originAndPathMatches: '^https://example\\\\.test/watch$'}, pathQuery: {originAndPathMatches: 'v=1'}, badPath: {originAndPathMatches: '['},
+              suffix: {hostSuffix: '.example.test'}, contains: {hostContains: '.exam'}, equals: {hostEquals: 'example.test'}, dotted: {hostEquals: '.example.test'},
+            };
+            for (const [name, filter] of Object.entries(filters)) nav.onHistoryStateUpdated.addListener(() => matched.push(name), {url: [filter]});
+            nav.onCommitted.fire({frameId: 0, tabId: 9, url: 'https://example.test/'});
+            tabs.onUpdated.fire(9, {url: 'https://example.test/watch?v=1#part', status: 'complete'});
+            return matched.join(' ');
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(result as? String, "url path suffix contains equals")
+    }
+
     func testCallbackAdaptersCanEnumerateInheritedMethodsWithoutAddingPermissions() throws {
         for script in [ExtensionChromiumGaps.script, ExtensionChromiumGaps.contentScript] {
             let js = try XCTUnwrap(JSContext())

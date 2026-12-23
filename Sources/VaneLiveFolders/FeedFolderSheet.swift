@@ -16,6 +16,7 @@ struct FeedFolderSheet: View {
     @State private var saved: FeedSource?
     @State private var problem: String?
     @State private var checking = false
+    @State private var lookup: Task<Void, Never>?
     @State private var hidden: [String] = []
     @State private var showHidden = false
 
@@ -56,7 +57,7 @@ struct FeedFolderSheet: View {
 
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { lookup?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
                 Button(checking ? "Finding Feed…" : editing == nil ? "Create Folder" : "Save") { commit() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(checking || TabActions.cleanName(address) == nil)
@@ -65,6 +66,7 @@ struct FeedFolderSheet: View {
         .padding(Look.paneMargin)
         .frame(width: 480)
         .onAppear(perform: load)
+        .onDisappear { lookup?.cancel() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(editing == nil ? "New Feed Folder" : "Edit Live Folder")
     }
@@ -83,8 +85,10 @@ struct FeedFolderSheet: View {
         if let saved, typed == saved.url { finish(saved); return }
         checking = true
         problem = nil
-        Task {
-            switch await Feeds.resolve(typed) {
+        lookup = Task {
+            let found = await Feeds.resolve(typed)
+            guard !Task.isCancelled else { return }     // cancelled: no folder after all
+            switch found {
             case .success(let (source, _)): finish(source)
             case .failure(let trouble): problem = Feeds.problem(creating: trouble)
             }

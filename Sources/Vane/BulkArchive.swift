@@ -44,6 +44,7 @@ extension TabStore {
                     if stashes[space]?.remove(removing) == true { changedStash = true }
                 }
                 if changedStash { sidebarPreviewInvalidated.send() }
+                Set(doomed.compactMap(\.stashed)).forEach(writeStash)
                 for item in doomed {
                     item.tab.tearDown()
                     if item.stashed == nil {

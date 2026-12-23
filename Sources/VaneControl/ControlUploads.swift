@@ -78,8 +78,8 @@ import vane
         var chunk = [UInt8](repeating: 0, count: 1 << 20)
         return try sources.map { source in
             var name = source.name, n = 1
-            while used.contains(name) { n += 1; name = "\(n)-" + source.name }
-            used.insert(name)
+            // The volume ignores case: "A.txt" and "a.txt" are one file.
+            while !used.insert(name.lowercased()).inserted { n += 1; name = "\(n)-" + source.name }
             let url = folder.appendingPathComponent(name)
             func failed() -> ControlError { ControlError("failed", "could not copy \(name): \(String(cString: strerror(errno)))") }
             // The folder isn't made again here: one swept because its tab closed stays gone.

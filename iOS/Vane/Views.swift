@@ -200,8 +200,14 @@ struct RootView: View {
         }
         .onChange(of: phase) { _, phase in
             if phase == .background { away = .now }
-            if phase == .active, let away, Date.now.timeIntervalSince(away) > 5 * 60, onboarded { search() }
+            if phase == .active, let left = away {
+                // Spent: Control Centre over the page later isn't coming back to Vane.
+                away = nil
+                if Date.now.timeIntervalSince(left) > 5 * 60, onboarded { search() }
+            }
         }
+        // A link from another app shows its page, not a sheet left open over it.
+        .onChange(of: browser.externalOpen) { settings = false; mac = false; archive = false; themeDemo = false; switcherDemo = false }
         .task { if onboarded { search() }; demo() }
         .userActivity(NSUserActivityTypeBrowsingWeb, isActive: browser.selected.map { !$0.isPrivate && ["http", "https"].contains($0.url.scheme ?? "") } ?? false) { activity in
             activity.webpageURL = browser.selected?.url
@@ -328,6 +334,7 @@ struct BottomBar: View {
                 bar.transition(.opacity.combined(with: .offset(y: 12)))
             }
         }
+        .onChange(of: browser.externalOpen) { sharing = false }
         .sheet(isPresented: $sharing) { if let url = browser.selected?.url { ShareSheet(items: browser.selected.map(shareItems) ?? [url]).presentationDetents([.medium, .large]) } }
     }
 
@@ -353,7 +360,7 @@ struct BottomBar: View {
             Group {
                 if let tab { TabStack(tab: tab, previous: browser.previous) } else {
                     round("desktopcomputer", label: "Your Mac", action: openMac)
-                        .disabled(library.remoteTabs.isEmpty && library.bookmarks(profile: space?.profileID ?? Local.profile).isEmpty)
+                        .disabled(library.remoteTabs.isEmpty && library.bookmarks(profile: library.publishingProfile(for: browser.spaceID) ?? Local.profile).isEmpty)
                 }
             }
             .frame(width: 52, alignment: .leading)
@@ -502,14 +509,14 @@ struct PageMenu: View {
             HStack(spacing: 8) {
                 tile("Back", "chevron.backward") { tab.webView.goBack() }.disabled(!tab.canGoBack)
                 tile("Forward", "chevron.forward") { tab.webView.goForward() }.disabled(!tab.canGoForward)
-                tile("Reload", "arrow.clockwise") { tab.webView.reload(); close() }
+                tile("Reload", "arrow.clockwise") { tab.reload(); close() }
                 tile("Share", "square.and.arrow.up") { close(); MacBackupImport.present(UIActivityViewController(activityItems: shareItems(tab), applicationActivities: nil)) }
             }
             VStack(spacing: 0) {
-                if !space.isIncognito {
+                if !space.isIncognito, Library.canKeep(tab.url) {
                     // Each way to keep the page, filled when it already is one; tapping again undoes it.
                     let favourite = library.favourites(profile: space.profileID).first { $0.url == tab.url }
-                    let pin = library.pinned(space: space.id).first { $0.url == tab.url }
+                    let pin = library.pin(tab.url, space: space.id)
                     item(favourite == nil ? "Add to Favourites" : "Remove from Favourites", favourite == nil ? "star" : "star.fill") {
                         if let favourite { library.remove(favourite.id); browser.release(favourite.url) }
                         else { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab); Self.confirm() }
@@ -528,15 +535,13 @@ struct PageMenu: View {
                 }
                 item(tab.translation == nil ? "Translate Page" : "Show Original", "translate") { PageTranslator.shared.toggle(tab) }
                 textSize
-                let desktop = tab.desktop ?? SitePrefs.desktop(tab.url)
+                let desktop = tab.desktop ?? SitePrefs.desktop(tab.url) ?? SitePrefs.desktopByDefault(tab.webView)
                 item(desktop ? "Request Mobile Site" : "Request Desktop Site", desktop ? "iphone" : "desktopcomputer") {
                     // Incognito remembers it for this tab only.
                     if tab.isPrivate { tab.desktop = !desktop } else { SitePrefs.setDesktop(!desktop, for: tab.url) }
-                    tab.webView.reload()
+                    tab.reload()
                 }
-                item("Find on Page", "text.magnifyingglass") {
-                    tab.webView.findInteraction?.presentFindNavigator(showingReplace: false)
-                }
+                item("Find on Page", "text.magnifyingglass") { tab.find() }
                 item("Close Tab", "xmark", role: .destructive) { withAnimation(.smooth(duration: 0.3)) { browser.close(tab) } }
             }
         }
@@ -643,6 +648,7 @@ struct TabSwitcher: View {
                 carousel(tabs)
             }
         }
+        .onChange(of: browser.externalOpen) { switching = false; theming = false }
         .sheet(isPresented: $switching) { SpaceSwitcher() }
         .sheet(isPresented: $theming) { if let space { ThemeEditor(space: space) } }
         .alert("Rename", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
@@ -825,7 +831,7 @@ struct TabCard: View {
     var body: some View {
         let space = library.space(tab.spaceID)
         let keeps = space.map { !$0.isIncognito } ?? false
-        let pin = keeps ? library.pinned(space: tab.spaceID).first { $0.url == tab.url } : nil
+        let pin = keeps ? library.pin(tab.url, space: tab.spaceID) : nil
         let favourite = keeps ? space.flatMap { s in library.favourites(profile: s.profileID).first { $0.url == tab.url } } : nil
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -860,7 +866,7 @@ struct TabCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .onTapGesture { browser.select(tab) }
             .contextMenu {
-                if let space, keeps {
+                if let space, keeps, Library.canKeep(tab.url) {
                     if let favourite {
                         Button("Remove from Favourites", systemImage: "star.slash") { library.remove(favourite.id); browser.release(favourite.url) }
                     } else {
@@ -1086,7 +1092,7 @@ struct SearchSheet: View {
                     icon: AnyView(Image(systemName: search ? "magnifyingglass" : "arrow.up.right"))) { browser.go(typed: text) }
             }
             ForEach(completions.filter { $0.caseInsensitiveCompare(text) != .orderedSame }, id: \.self) { phrase in
-                Row(title: phrase, icon: AnyView(Image(systemName: "magnifyingglass").opacity(0.5))) { browser.go(typed: phrase) } trailing: {
+                Row(title: phrase, icon: AnyView(Image(systemName: "magnifyingglass").opacity(0.5))) { browser.go(browser.engine.url(for: phrase)) } trailing: {
                     // Safari's arrow: the phrase into the field, to keep typing from it.
                     Button { browser.query = phrase + " "; selection = nil } label: {
                         Image(systemName: "arrow.up.left").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
@@ -1113,7 +1119,7 @@ struct MacView: View {
     @Environment(Browser.self) private var browser
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        let profile = library.space(browser.spaceID).flatMap { $0.isIncognito ? nil : $0.profileID } ?? Local.profile
+        let profile = library.publishingProfile(for: browser.spaceID) ?? Local.profile
         NavigationStack {
             List {
                 if !library.bookmarks(profile: profile).isEmpty {
@@ -1353,7 +1359,7 @@ struct BookmarksView: View {
     @Environment(Browser.self) private var browser
     let onOpen: () -> Void
     var body: some View {
-        let profile = library.spaces.first { $0.id == browser.spaceID }?.profileID ?? Local.profile
+        let profile = library.publishingProfile(for: browser.spaceID) ?? Local.profile
         let groups = library.bookmarks(profile: profile)
             List {
                 ForEach(groups, id: \.folder) { group in
@@ -1389,7 +1395,7 @@ struct BookmarksView: View {
     static func start(_ url: URL, library: Library, sync: Sync, confirm: Bool = false) {
         if confirm {
             let ask = UIAlertController(title: "Import “\(url.deletingPathExtension().lastPathComponent)”?",
-                message: "Its Spaces, pinned tabs and bookmarks are added to Vane\(sync.enabled ? " and your other devices" : "").",
+                message: "Its Spaces, favourites, pinned tabs and folders are added to Vane\(sync.enabled ? " and your other devices" : "").",
                 preferredStyle: .alert)
             ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { discardInboxCopy(url) } })
             ask.addAction(UIAlertAction(title: "Import", style: .default) { _ in

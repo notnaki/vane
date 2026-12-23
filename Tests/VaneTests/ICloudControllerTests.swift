@@ -1,5 +1,6 @@
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 @testable import VaneSync
 import VaneCore
 
@@ -36,6 +37,40 @@ import VaneCore
         XCTAssertNil(controller.lastError)
         XCTAssertTrue(transport.sent.isEmpty, "Unapplied values from the old account must not be uploaded")
         XCTAssertEqual(adapter.pendingExtensionCount, 0)
+    }
+
+    /// Both Macs have it from the Web Store. The one still on the older version keeps it, and
+    /// must not send that back over the newer one, or the two would take turns for good.
+    func testANewerStoreExtensionFromAnotherMacIsNotAnsweredWithTheOlderOne() async throws {
+        let (directory, defaults) = try fixture()
+        let profile = UUID(), webStore = try ChromeWebStore(input: String(repeating: "abcdefgh", count: 4))
+        func install(_ version: String, on mac: String) throws -> ICloudPreferencesAdapter {
+            let folder = directory.appendingPathComponent(mac), source = folder.appendingPathComponent("unpacked")
+            try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+            try Data(#"{"manifest_version":3,"name":"Store","version":"\#(version)"}"#.utf8).write(to: source.appendingPathComponent("manifest.json"))
+            let store = ExtensionCodeStore(profileID: profile, directory: folder), none = ExtensionAccess(permissions: [], sites: [])
+            let stage = try store.stage(source)
+            try store.save([webStore.key: .init(identity: UUID().uuidString, revision: stage.revision, sourcePath: webStore.key, name: "Store",
+                version: version, summary: "", required: none, optional: none, compatibility: [], store: webStore)])
+            return ICloudPreferencesAdapter(directory: folder, defaults: defaults, profileIDs: { [profile] })
+        }
+        let transport = ControllerCloud()
+        let controller = ICloudController(directory: directory, defaults: defaults, transport: transport,
+            adapters: [try install("1.9", on: "here")], recovery: {})
+        for category in ICloudCategory.allCases { controller.setEnabled(category == .extensions, for: category) }
+        await controller.setMasterEnabled(true)
+        XCTAssertNil(controller.lastError)
+        XCTAssertEqual(transport.sent.count, 1)
+        let other = try ICloudJournal(directory: directory.appendingPathComponent("journal"))
+        _ = try await other.merge(transport.sent)
+        try await other.markApplied(await other.items(enabled: [.extensions]), enabled: [.extensions])
+        try await other.capture(try await install("1.10", on: "there").capture([.extensions]), enabled: [.extensions])
+        transport.received = await other.pending(enabled: [.extensions])
+        XCTAssertEqual(transport.received.count, 1)
+        transport.sent = []
+        for _ in 0..<3 { await controller.syncNow() }
+        XCTAssertNil(controller.lastError)
+        XCTAssertTrue(transport.sent.isEmpty)
     }
 
     func testMasterDefaultsOffAndDoesNotContactCloud() async throws {

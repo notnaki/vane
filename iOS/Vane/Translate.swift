@@ -16,6 +16,8 @@ import Translation
     struct Job: Sendable { let tab: Tab; let id: UUID; let texts: [String] }
 
     func toggle(_ tab: Tab) {
+        // It changes the page itself, so Reader steps aside.
+        tab.reading = nil
         let web = tab.webView
         if tab.translation != nil {
             tab.translation = nil

@@ -94,8 +94,13 @@ import WebKit
                 for key in keys.sorted() {
                     let localKey = profile.map { ProfileManager.defaultsKey(key, $0) } ?? key
                     guard let object = defaults.object(forKey: localKey) else { continue }
-                    let value = try Self.encodePreference(object, key: key)
-                    result.append(ICloudItem(category: category, id: Self.itemID(key, profile: profile), profileID: profile,
+                    let id = Self.itemID(key, profile: profile)
+                    // A value other Macs can't use (a homepage that is a local file) stays on
+                    // this one. It must not stop everything else from syncing.
+                    guard let value = try? Self.encodePreference(object, key: key) else {
+                        result.append(.unsyncable(category: category, id: id, profileID: profile)); continue
+                    }
+                    result.append(ICloudItem(category: category, id: id, profileID: profile,
                         parentID: nil, fields: ["value": value]))
                 }
             }
@@ -129,6 +134,7 @@ import WebKit
 
     package func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
         try ICloudApplyContext.check()
+        let shortcuts = defaults.data(forKey: Keybindings.storeKey)
         var pending: [PendingPreference] = []
         // Validate the selected child before creating an opaque missing parent.
         for (rows, isDeletion) in [(items, false), (deleted, true)] {
@@ -197,6 +203,9 @@ import WebKit
                 if table.isEmpty { defaults.removeObject(forKey: local) }
                 else { defaults.set(table, forKey: local) }
             } else if write.deleted {
+                // Not syncable, as below: this Mac keeps its own.
+                if let object = defaults.object(forKey: local),
+                   (try? Self.encodePreference(object, key: write.baseKey)) == nil { continue }
                 try ICloudApplyContext.check()
                 if write.baseKey == AIConnections.preferenceKey {
                     let retained = try ICloudAIConnections.merge(AIConnections(), into: ICloudAIConnections.local(defaults))
@@ -207,9 +216,12 @@ import WebKit
                     if updatesOwners, write.baseKey == "appleAI" { AIHooks.settingsChanged() }
                 }
             } else {
-                let current: [String: Data] = try defaults.object(forKey: local).map {
-                    ["value": try Self.encodePreference($0, key: write.baseKey)]
-                } ?? [:]
+                var current: [String: Data] = [:]
+                if let object = defaults.object(forKey: local) {
+                    // Not syncable, as in `capture`: this Mac keeps its own.
+                    guard let value = try? Self.encodePreference(object, key: write.baseKey) else { continue }
+                    current = ["value": value]
+                }
                 let patch = ICloudApplyContext.reconcile(item, current: current)
                 guard let value = patch.fields["value"] else { continue }
                 let decoded = try Self.decodePreference(value, key: write.baseKey)
@@ -228,8 +240,10 @@ import WebKit
         if !pending.isEmpty, !defaults.synchronize() {
             throw ICloudFailure.storage("Portable preferences could not be saved. Pending iCloud changes have been retained.")
         }
-        if updatesOwners, pending.contains(where: { $0.item.category == .keyboardShortcuts }) {
+        // Every sync applies every record: only a real change, or it undoes a shortcut being recorded.
+        if updatesOwners, defaults.data(forKey: Keybindings.storeKey) != shortcuts {
             Keybindings.reloadICloudPreferences()
+            rebuild()   // the menus hold the old keys
         }
     }
 
@@ -413,6 +427,15 @@ import WebKit
     /// Only the digest is kept: a hit reuses the journal's baseline item when it still matches.
     nonisolated private static let builtExtensionItems = Mutex<[String: (digest: String, built: Date)]>([:])
 
+    /// Each Mac keeps its own Web Store installation up to date, so the copy in iCloud is
+    /// replaced only by a newer version, not by every Mac's own in turn.
+    nonisolated private static func storeCopy(_ item: ICloudItem, isCurrentFor record: ExtensionCodeStore.Record) -> Bool {
+        guard let mine = record.store?.id, let package = try? item.decode(ExtensionPackage.self), package.storeID == mine else { return false }
+        let manifest = package.resources["manifest.json"].flatMap { try? JSONSerialization.jsonObject(with: $0, options: .json5Allowed) }
+        guard let version = (manifest as? [String: Any])?["version"] as? String else { return true }
+        return version.compare(record.version, options: .numeric) != .orderedAscending
+    }
+
     nonisolated static func fieldsDigest(_ fields: [String: Data]) -> String {
         var hash = SHA256()
         for (key, value) in fields.sorted(by: { $0.key < $1.key }) {
@@ -447,7 +470,8 @@ import WebKit
                    let base = baseline[recordKey], base.parentID == nil, fieldsDigest(base.fields) == hit.digest {
                     item = base; seen[key] = hit
                 } else if let built = try extensionItem(record, profile: profile, store: store) {
-                    item = built; seen[key] = (fieldsDigest(item.fields), Date())
+                    item = baseline[recordKey].flatMap { storeCopy($0, isCurrentFor: record) ? $0 : nil } ?? built
+                    seen[key] = (fieldsDigest(item.fields), Date())
                 } else {
                     // Too large for one CloudKit record: it stays installed and does not sync.
                     item = .unsyncable(category: .extensions, id: id, profileID: profile); seen[key] = ("", Date())
@@ -522,6 +546,9 @@ import WebKit
         try checkProfile(profile)
         // A local package too large to sync is never replaced by the copy in iCloud.
         if initial.unsyncable || initial.item?.fields == incoming.fields { return }
+        // Nor is this Mac's own Web Store installation, which its reviewed updates come to
+        // anyway: the copy would turn it off here on every update made on another Mac.
+        if let installed = initial.record?.store?.id, installed == package.storeID { return }
         let stage: ExtensionCodeStore.Stage
         let manifestRoot: URL
         let safari: SafariExtensionSource?

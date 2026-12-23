@@ -3,6 +3,15 @@ import XCTest
 @testable import VaneAI
 
 @MainActor final class BrowserAIStateMemoTests: XCTestCase {
+    func testOnlyARoutedConnectionsAnswersCountAsChanged() {
+        var state = AIConnections(); state.connections = [AIConnection(provider: .groq), AIConnection(provider: .custom)]
+        state.route(.askOnPage, to: state.connections[0].id)
+        var next = state
+        next.connections[0].name = "Renamed"; next.connections[1].model = "other"
+        XCTAssertEqual(state.features(differingFrom: next), [])
+        next.connections[0].model = "other"
+        XCTAssertEqual(state.features(differingFrom: next), [.askOnPage])
+    }
     func testStateFollowsStoredBytesAfterMemoisation() {
         TestEnvironment.prepare()
         let key = AIConnections.preferenceKey

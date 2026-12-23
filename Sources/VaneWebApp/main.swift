@@ -20,6 +20,8 @@ import WebKit
     /// handed over. Both arrive through `application(_:open:)`, which AppKit calls *before*
     /// `applicationDidFinishLaunching` when a link or Add to Dock launched the app.
     var launched = false
+    /// The main window was closed; it is kept, and shown again from the Dock.
+    var closed = false
     var launchURL: URL?
     var launchCookies: [HTTPCookie] = []
 
@@ -34,6 +36,11 @@ import WebKit
         NSApp.mainMenu = menu()
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = true
+        // Without this the user agent names no browser, and sites call it unsupported.
+        let safari = Bundle(path: "/Applications/Safari.app")?
+            .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            ?? "\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).0"
+        config.applicationNameForUserAgent = "Version/\(safari) Safari/605.1.15"
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
@@ -74,7 +81,11 @@ import WebKit
     }
 
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { window.makeKeyAndOrderFront(nil) }
+        if !hasVisibleWindows {
+            // Closed, not minimised: a fresh start, as when it was first opened.
+            if closed { web.load(URLRequest(url: start)) }
+            window.makeKeyAndOrderFront(nil)
+        }
         return true
     }
 
@@ -97,8 +108,13 @@ import WebKit
     }
 
     func windowWillClose(_ note: Notification) {
-        guard let closing = note.object as? NSWindow, closing !== window else { return }
-        popups[closing] = nil
+        guard let closing = note.object as? NSWindow else { return }
+        if closing === window { closed = true; web.pauseAllMediaPlayback(completionHandler: nil) }
+        else { popups[closing] = nil }
+    }
+
+    func windowDidBecomeKey(_ note: Notification) {
+        if note.object as? NSWindow === window { closed = false }
     }
 
     // MARK: Navigation
@@ -129,7 +145,7 @@ import WebKit
 
     func webView(_ w: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
-        decisionHandler(response.canShowMIMEType ? .allow : .download)
+        decisionHandler(WebAppRules.downloads(response.response, canShow: response.canShowMIMEType) ? .download : .allow)
     }
 
     func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -157,12 +173,35 @@ import WebKit
         if w === web, let title = w.title, !title.isEmpty { window.subtitle = title }
     }
 
+    /// The app's own page could not load (offline, say). Shown at the address that failed, so
+    /// Reload tries it again.
+    func webView(_ w: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        let e = error as NSError
+        // Replaced by another load, turned into a download, or handled elsewhere.
+        if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled { return }
+        if e.domain == "WebKitErrorDomain", [102, 204].contains(e.code) { return }
+        guard w === web, let url = e.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+        func escape(_ text: String) -> String {
+            text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: "\"", with: "&quot;")
+        }
+        w.loadSimulatedRequest(URLRequest(url: url), responseHTML: """
+            <!doctype html><html><head><meta charset="utf-8"><title>\(escape(url.host ?? ""))</title>
+            <style>:root { color-scheme: light dark } body { font: 15px -apple-system; text-align: center; margin: 30vh 2em 0 }</style>
+            </head><body><p>\(escape(url.host ?? "This page")) couldn’t be opened.</p><p>\(escape(e.localizedDescription))</p>
+            <p><a href="\(escape(url.absoluteString))" onclick="location.reload(); return false">Try Again</a></p></body></html>
+            """)
+    }
+
     // MARK: Pages the site opens
 
     func webView(_ w: WKWebView, createWebViewWith config: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // A plain link with target=_blank: in scope it stays here, else the browser.
-        if action.navigationType == .linkActivated, let url = action.request.url {
+        // A page's own blob: or data: opens as a window: nothing else can open one.
+        if action.navigationType == .linkActivated, let url = action.request.url,
+           ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             if WebAppRules.inScope(url, scope: scope) { web.load(action.request) }
             else { NSWorkspace.shared.open(url) }
             return nil
@@ -199,6 +238,17 @@ import WebKit
         return alert.runModal() == .alertFirstButtonReturn
     }
 
+    func webView(_ w: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo) async -> String? {
+        let alert = NSAlert(); alert.messageText = prompt
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = defaultText ?? ""
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+    }
+
     func webView(_ w: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                  initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
         let panel = NSOpenPanel()
@@ -227,6 +277,14 @@ import WebKit
               let vane = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.github.notnaki.vane")
         else { return }
         NSWorkspace.shared.open([url], withApplicationAt: vane, configuration: NSWorkspace.OpenConfiguration())
+    }
+    /// The page's own print operation: `NSView.printView` prints only what WebKit has drawn.
+    @objc func printPage(_ sender: Any?) {
+        guard let key = NSApp.keyWindow, let page = key === window ? web : popups[key] else { return }
+        let operation = page.printOperation(with: .shared)
+        // WebKit hands back a print view with no size; left alone it prints a blank sheet.
+        operation.view?.frame = page.bounds
+        operation.runModal(for: key, delegate: nil, didRun: nil, contextInfo: nil)
     }
     @objc func goHome(_ sender: Any?) { web.load(URLRequest(url: start)) }
     @objc func zoomIn(_ sender: Any?) { web.pageZoom = min(web.pageZoom + 0.1, 3) }
@@ -262,7 +320,7 @@ import WebKit
         ]))
         root.addItem(sub("File", [
             it("Close Window", #selector(NSWindow.performClose(_:)), "w"),
-            it("Print…", #selector(NSView.printView(_:)), "p"),
+            it("Print…", #selector(printPage(_:)), "p", target: self),
         ]))
         root.addItem(sub("Edit", [
             it("Undo", Selector(("undo:")), "z"),

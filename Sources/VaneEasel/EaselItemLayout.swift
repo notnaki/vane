@@ -50,6 +50,7 @@ import vane
         guard let first = points.first, let last = points.last else { return nil }
         let click = hypot(last.x - first.x, last.y - first.y) < 4
         guard kind == .text || points.count > 1 else { return nil }
+        if click, kind == .arrow || kind == .line { return nil }
         let relevant = kind == .drawing ? points : [first, last]
         let margin = kind == .text ? 0.0 : 4.0
         let minX = max(0, (relevant.map(\.x).min() ?? 0) - margin)

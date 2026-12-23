@@ -326,7 +326,9 @@ import vane
                     }
                 case "close":
                     if let id = (body["id"] as? NSNumber)?.intValue, let document = body["document"] as? String,
-                       let identifier = shown[tab.id]?.removeValue(forKey: WebNotificationService.key(document, id)) {
+                       let identifier = shown[tab.id]?.removeValue(forKey: WebNotificationService.key(document, id)),
+                       // A newer one with the same tag replaced it on screen and has its place.
+                       !shown.values.contains(where: { $0.values.contains(identifier) }) {
                         remove([identifier])
                     }
                     replyHandler(nil, nil)

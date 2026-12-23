@@ -145,7 +145,7 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
         }
     }
 
-    @MainActor func testStoreImportRetiresTheOldRecoveryKeyAndDeletionRemovesTheNewOne() async throws {
+    @MainActor func testStoreInstallationIsKeptOnImportAndRemovedOnDeletion() async throws {
         try await fixture { root, defaults, profile in
             let source = try ChromeWebStore(input: String(repeating: "b", count: 32))
             let folder = root.appendingPathComponent("code")
@@ -168,17 +168,15 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
             defaults.set([identity + "." + source.id], forKey: hosts)
             let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] })
             let rows = try await adapter.capture([.extensions])
-            // Identical packages are intentionally ignored. Give the local copy a
-            // different revision so applying the captured package exercises rekeying.
+            // Identical packages are ignored anyway: give the local copy a different revision.
             try Data("local".utf8).write(to: folder.appendingPathComponent("local.txt"))
             record.revision = try store.stage(folder).revision
             try store.save([source.key: record])
             try await adapter.apply(rows, deleted: [], enabled: [.extensions])
             let imported = try XCTUnwrap(store.records().first)
-            XCTAssertNotEqual(imported.key, source.key)
-            XCTAssertEqual(imported.value.pageHost, record.pageHost)
-            XCTAssertEqual(defaults.dictionary(forKey: ids) as? [String: String], [imported.key: identity])
-            XCTAssertNil(defaults.dictionary(forKey: names)?[source.key])
+            XCTAssertEqual(imported.key, source.key)
+            XCTAssertEqual(imported.value.revision, record.revision)
+            XCTAssertEqual(defaults.dictionary(forKey: ids) as? [String: String], [source.key: identity])
             try await adapter.apply([], deleted: rows, enabled: [.extensions])
             XCTAssertTrue(try store.records().isEmpty)
             XCTAssertEqual(defaults.dictionary(forKey: ids)?.count, 0)
@@ -228,6 +226,22 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
             do { try await adapter.apply([item], deleted: [], enabled: [.search]); XCTFail("Oversize input must not overwrite a setting") }
             catch { }
             XCTAssertEqual(defaults.string(forKey: "searchEngine"), "google")
+        }
+    }
+
+    @MainActor func testAValueOtherMacsCannotUseStaysHereWithoutStoppingSync() async throws {
+        try await fixture { root, defaults, profile in
+            defaults.set("about:blank", forKey: "homepage")
+            defaults.set("google", forKey: "searchEngine")
+            let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] })
+            let items = try await adapter.capture([.search])
+            XCTAssertEqual(items.first { $0.id == "homepage" }?.isUnsyncable, true, "present, so not a deletion")
+            XCTAssertEqual(items.first { $0.id == "searchEngine" }?.isUnsyncable, false)
+
+            let value = try PropertyListSerialization.data(fromPropertyList: "https://example.com", format: .binary, options: 0)
+            try await adapter.apply([ICloudItem(category: .search, id: "homepage", profileID: nil, parentID: nil,
+                                                fields: ["value": value])], deleted: [], enabled: [.search])
+            XCTAssertEqual(defaults.string(forKey: "homepage"), "about:blank")
         }
     }
 
@@ -302,6 +316,40 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
             gate.open()
             try await task.value
             XCTAssertEqual(defaults.integer(forKey: "readerFontSize"), 20)
+        }
+    }
+
+    /// Both Macs installed it from the store: each keeps its own copy, on, and iCloud keeps the newest.
+    @MainActor func testStoreExtensionUpdatedOnAnotherMacStaysOnHere() async throws {
+        try await fixture { root, defaults, profile in
+            let webStore = try ChromeWebStore(input: String(repeating: "abcdefgh", count: 4))
+            @MainActor func install(_ version: String, on mac: String) throws -> ICloudPreferencesAdapter {
+                let folder = root.appendingPathComponent(mac), source = folder.appendingPathComponent("unpacked-" + version)
+                try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+                try Data(#"{"manifest_version":3,"name":"Store","version":"\#(version)"}"#.utf8).write(to: source.appendingPathComponent("manifest.json"))
+                let store = ExtensionCodeStore(profileID: profile, directory: folder)
+                let stage = try store.stage(source)
+                try store.save([webStore.key: .init(identity: UUID().uuidString, revision: stage.revision, sourcePath: webStore.key, name: "Store",
+                    version: version, summary: "", required: .init(permissions: [], sites: []), optional: .init(permissions: [], sites: []),
+                    compatibility: [], store: webStore)])
+                return ICloudPreferencesAdapter(directory: folder, defaults: defaults, profileIDs: { [profile] })
+            }
+            let older = try install("1.9", on: "older"), newer = try install("1.10", on: "newer")
+            let incoming = try await newer.capture([.extensions])
+            try await older.apply(incoming, deleted: [], enabled: [.extensions])
+            let kept = try ExtensionCodeStore(profileID: profile, directory: root.appendingPathComponent("older")).records()
+            XCTAssertEqual(kept.mapValues(\.version), [webStore.key: "1.9"])
+            XCTAssertNotNil(kept[webStore.key]?.store)
+            XCTAssertNil(defaults.stringArray(forKey: ProfileManager.defaultsKey(ExtensionHost.disabledKey, profile)))
+            @MainActor func upload(_ adapter: ICloudPreferencesAdapter, over base: [ICloudItem]) async throws -> [ICloudItem] {
+                try await ICloudPreferencesAdapter.$extensionBaseline.withValue(Dictionary(uniqueKeysWithValues: base.map { ($0.key, $0) })) {
+                    try await adapter.capture([.extensions])
+                }
+            }
+            let held = try await upload(older, over: incoming)
+            XCTAssertEqual(held, incoming, "An older copy is not sent back over a newer one")
+            let updated = try await upload(newer, over: try await older.capture([.extensions]))
+            XCTAssertEqual(updated, incoming)
         }
     }
 

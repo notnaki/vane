@@ -393,8 +393,12 @@ import vane
     /// The chooser's answer. Picking a device again refreshes its grant rather than adding one.
     @discardableResult static func grant(_ device: SerialDevice, scope: Scope) -> Grant {
         var all = grants(scope: scope)
+        let devices = SerialDevices.shared.devices
         let grant: Grant
-        if let index = all.firstIndex(where: { $0.matches(device) }) {
+        // Boards and multi-port adapters can share a serial number: a grant follows its serial
+        // to a new path only once its own path has left.
+        if let index = all.firstIndex(where: { $0.path == device.path && $0.matches(device) })
+            ?? all.firstIndex(where: { grant in grant.matches(device) && !devices.contains { $0.path == grant.path && grant.matches($0) } }) {
             all[index].path = device.path
             all[index].name = device.label
             grant = all[index]
@@ -446,9 +450,16 @@ import vane
 
     /// The granted devices that are plugged in, each with the node to open.
     private static func present(scope: Scope) -> [(grant: Grant, device: SerialDevice)] {
-        let devices = SerialDevices.shared.devices
-        return grants(scope: scope).compactMap { grant in
-            devices.first(where: grant.matches).map { (grant, $0) }
+        present(grants(scope: scope), among: SerialDevices.shared.devices)
+    }
+
+    /// Each grant's own path first. By serial number it takes only a device that is not at
+    /// another grant's path: two ports can share one serial number.
+    static func present(_ grants: [Grant], among devices: [SerialDevice]) -> [(grant: Grant, device: SerialDevice)] {
+        func own(_ grant: Grant) -> SerialDevice? { devices.first { $0.path == grant.path && grant.matches($0) } }
+        var taken = Set(grants.compactMap { own($0)?.path })
+        return grants.compactMap { grant in
+            (own(grant) ?? devices.first { grant.matches($0) && !taken.contains($0.path) }).map { taken.insert($0.path); return (grant, $0) }
         }
     }
 

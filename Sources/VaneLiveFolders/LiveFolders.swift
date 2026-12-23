@@ -1097,7 +1097,7 @@ package enum GitHubOAuth {
             if query.showsChecks, case .success(let prs) = answer {
                 answer = .success(await LiveFolders.withChecks(prs, token: requestedToken))
             }
-            defer { busy.remove(folder) }
+            defer { finished(folder, asked: query) }
             // A late result must not re-enter Keychain after sign-out or replacement.
             guard credentialVersion == version, !signingOut else { return }
             var details: [String: GitHub.Row] = [:]
@@ -1140,6 +1140,13 @@ package enum GitHubOAuth {
         }
     }
 
+    /// A folder edited while its request was in the air had its own refresh turned away as
+    /// busy, and this answer is to the old question: ask the new one now.
+    private func finished(_ folder: UUID, asked: LiveSource) {
+        busy.remove(folder)
+        if let now = live()[folder], now != asked { refreshNow(folder) }
+    }
+
     private func refreshFeed(_ folder: UUID, _ feed: FeedSource, force: Bool) {
         guard !busy.contains(folder),
               force || GitHub.due(last: last[folder], now: .now, every: LiveFolders.feedMinimum),
@@ -1148,7 +1155,7 @@ package enum GitHubOAuth {
         last[folder] = .now
         Task {
             let answer = await Feeds.fetch(url)
-            busy.remove(folder)
+            finished(folder, asked: .feed(feed))
             receive(answer, for: folder, feed: feed)
         }
     }

@@ -95,11 +95,7 @@ extension BrowsingData {
                     completion(false)
                     return
                 }
-                // The visited hosts also live on as favicon file names and ⌘⇧T entries.
-                if options.range == .everything {
-                    ClosedTabs.forget(profileID: profileID)
-                    _ = Favicons.forget(profileID, keeping: Favicons.kept(for: profileID))
-                }
+                if options.range == .everything { HistoryWindow.forgetTraces(profileID) }
             }
             // Shared app-opening permissions are not profile website storage.
             let types = dataTypes(cookies: options.cookies, cache: options.cache)
