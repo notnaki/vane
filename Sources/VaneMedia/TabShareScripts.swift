@@ -1020,7 +1020,8 @@ import vane
               });
               const cloneTrack = function clone() {
                 const copy = apply(native.clone, this, arguments), d = dressed.get(this);
-                if (d && shares.get(d.share.id) === d.share) dress(d.share, copy, d.video, d.constraints);
+                // A stopped track's clone is born ended: it must not hold the share open.
+                if (d && !d.stopped && shares.get(d.share.id) === d.share) dress(d.share, copy, d.video, d.constraints);
                 return copy;
               };
               replace(T, 'clone', 0, cloneTrack);
