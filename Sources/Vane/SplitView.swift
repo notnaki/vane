@@ -535,7 +535,12 @@ package struct Split: Equatable, Sendable {
                 split = split.withWeights(weights)
             }
             split.tabs.forEach { taken.insert($0) }
-            if split.tabs.indices.contains(entry.active) {
+            // By id when the file names them: a pane that did not come back shifts every
+            // index after it, and `active` would land on its neighbour.
+            if let savedIDs = entry.ids, savedIDs.indices.contains(entry.active),
+               let want = UUID(uuidString: savedIDs[entry.active]), split.contains(want) {
+                split = split.focusing(want)
+            } else if split.tabs.indices.contains(entry.active) {
                 split = split.focusing(split.tabs[entry.active])
             }
             splits.append(split)
