@@ -140,7 +140,8 @@ if args.first == "import" {
         else { URLHandling.open([u]) }
     } else if backupLaunchResult == .restored {
         if !Session.restore() { Windows.open() }
-    } else if !Prefs.restoreSession || !Crash.offerRestore() {
+    // Whoever chose to be asked after a crash is, also with reopening at launch off.
+    } else if !(Prefs.restoreSession || (Crash.crashed && Prefs.afterCrash == "ask")) || !Crash.offerRestore() {
         Windows.open()
     }
 
