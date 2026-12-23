@@ -125,9 +125,11 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
       document.addEventListener('contextmenu', event => {
         if (!event.isTrusted) return;
         const link = event.composedPath().find(node =>
-          node instanceof Element && node.matches('a[href], area[href]'));
+          node instanceof Element && node.matches('a[href], area[href], a[*|href]'));
+        // An SVG link's href is an object, and `xlink:href` alone has no plain `href`.
+        const href = link && (typeof link.href === 'string' ? link.href : link.href.baseVal);
         webkit.messageHandlers.vanelinkcontext.postMessage({
-          url: link ? new URL(link.getAttribute('href'), link.baseURI).href : '',
+          url: link ? new URL(href, link.baseURI).href : '',
           filename: link instanceof HTMLAnchorElement ? (link.getAttribute('download') || '') : '',
           at: Date.now()
         });
