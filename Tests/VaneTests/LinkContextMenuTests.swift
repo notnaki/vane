@@ -47,6 +47,26 @@ import XCTest
         XCTAssertEqual(opened.count, 5, "A split that filled while the menu was open must not open another tab")
     }
 
+    /// WebKit's own item searches in Safari; Vane's hands the selected text to `searchText`.
+    func testSearchItemSearchesTheSelectionInVane() async throws {
+        let (view, menu, event) = fixture()
+        let native = menu.addItem(withTitle: "Search with Google", action: nil, keyEquivalent: "")
+        native.identifier = .init("WKMenuItemIdentifierSearchWeb")
+        var searched: String?
+        view.searchText = { searched = $0 }
+        view.loadHTMLString("<p>Gr\u{FC}\u{DF}e &amp; world</p>", baseURL: nil)
+        let select = "const p = document.querySelector('p'); if (p) getSelection().selectAllChildren(p); getSelection().toString()"
+        for _ in 0..<100 {
+            if let text = try? await view.evaluateJavaScript(select) as? String, !text.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        view.willOpenMenu(menu, with: event)
+        let item = try XCTUnwrap(menu.items.first { $0.identifier == native.identifier })
+        XCTAssertEqual(item.title, "Search with \(Search.current.name)")
+        _ = view.perform(try XCTUnwrap(item.action), with: item)
+        XCTAssertEqual(searched, "Gr\u{FC}\u{DF}e & world")
+    }
+
     func testSaveActionUsesCapturedURLWithoutNavigating() throws {
         let (view, menu, event) = fixture()
         let clicked = URL(string: "https://example.test/report.pdf")!
