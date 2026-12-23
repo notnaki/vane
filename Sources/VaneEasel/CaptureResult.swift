@@ -303,7 +303,8 @@ import UniformTypeIdentifiers
               let focus = window?.firstResponder as? NSView, focus.isDescendant(of: self)
         else { return super.performKeyEquivalent(with: event) }
         switch event.chordCharacters?.lowercased() {
-        case "c": copyCapture?()
+        // Text selected in "Send To…" is what is being copied.
+        case "c" where (focus as? NSText)?.selectedRange.length ?? 0 == 0: copyCapture?()
         case "s": saveCapture?()
         case "e": editCapture?()
         default: return super.performKeyEquivalent(with: event)

@@ -121,7 +121,7 @@ import XCTest
         let left = try XCTUnwrap(store.currentSpaceID)
         let tab = store.newBlankTab(focus: false)
         tab.park(url: URL(string: "https://example.test/radio")!, Parked(title: "Radio"))
-        let old = Date.now.addingTimeInterval(-86_400)
+        let old = Date.now.addingTimeInterval(-21_600)     // six hours: twelve would archive it here
         tab.lastActive = old
         store.switchTo(space: ProfileManager.shared.createSpace(name: "Other", in: store.profileID))
         func saved() -> Date? {
@@ -132,7 +132,7 @@ import XCTest
         XCTAssertEqual(try XCTUnwrap(saved()).timeIntervalSince(old), 0, accuracy: 1, "nothing has been used since")
         tab.lastQuiet = .now            // the music stopped just now
         store.saveStashesInUse()
-        XCTAssertGreaterThan(try XCTUnwrap(saved()), old.addingTimeInterval(80_000))
+        XCTAssertGreaterThan(try XCTUnwrap(saved()), old.addingTimeInterval(20_000))
         XCTAssertTrue(store.stashes[left]?.tabs.contains { $0 === tab } == true)
     }
 

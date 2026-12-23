@@ -766,6 +766,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     /// The view holding the keyboard, when it has ⌘ keys of its own (`TakesCommandKeys`), gets
     /// them ahead of the browser's.
     static func overlayTakes(_ event: NSEvent, in window: NSWindow?) -> Bool {
+        guard event.modifierFlags.contains(.command) else { return false }
         var view = window?.firstResponder as? NSView
         while let v = view {
             if v is any TakesCommandKeys { return v.performKeyEquivalent(with: event) }

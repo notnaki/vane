@@ -14,8 +14,9 @@ import XCTest
     }
     /// The browser's key monitor runs before AppKit could offer the overlay its own keys.
     func testAFinishedCaptureKeepsItsOwnCommandKeys() throws {
+        TestEnvironment.prepare()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless,
-                              backing: .buffered, defer: true)
+                              backing: .buffered, defer: false)     // never shown; a deferred one has no number
         window.isReleasedWhenClosed = false
         let overlay = CaptureResultOverlay(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         window.contentView?.addSubview(overlay)
