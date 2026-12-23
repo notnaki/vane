@@ -193,8 +193,10 @@ extension ExtensionHost {
         guard !invalidated else { return }
         let now = Date()
         for (path, record) in records {
-            guard let source = record.store, operations[path] == nil, restoring[path] == nil,
-                  now.timeIntervalSince(storeCheckDates[path] ?? source.checkedAt ?? .distantPast) >= 86_400 else { continue }
+            guard let source = record.store, operations[path] == nil, restoring[path] == nil else { continue }
+            let checked = storeCheckDates[path] ?? source.checkedAt ?? .distantPast
+            // A check dated ahead of the clock (it was set back) is due, not a wait until then.
+            guard now < checked || now.timeIntervalSince(checked) >= 86_400 else { continue }
             storeCheckDates[path] = now
             Task { [weak self] in
                 guard let self, !invalidated else { return }
