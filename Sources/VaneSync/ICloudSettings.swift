@@ -236,7 +236,7 @@ struct ICloudSettings: View {
                 .font(.title2.weight(.semibold))
             Text(item == .selectAll
                  ? "This includes browsing history, passwords, AI API keys, and extension sync data. Extensions can put sensitive values in their sync storage."
-                 : "Vane will save a local recovery point, then merge the selected local data with this Apple Account’s iCloud data. Your existing library is kept.")
+                 : "Vane will save a local recovery point, then merge the selected local data with this Apple Account’s iCloud data. Your existing library is kept. Where both have a setting, iCloud’s is used.")
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {

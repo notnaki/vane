@@ -39,7 +39,7 @@ a matching team. Unsigned, modified or mismatched packages are refused.
 - **Site Controls** shows every installed extension as a tile. Turned-off ones are dimmed;
   click one to turn it on.
 - On the Extensions page, search and filter by **All**, **Enabled**, **Disabled** or
-  **Needs Attention**. Select one for its details, **Open Options…**, keyboard commands
+  **Needs Attention**. Select one for its details, **Extension options**, keyboard commands
   and compatibility notes.
 - **Disable** stops it and survives restart. **Remove…** deletes Vane's copy, its
   approval and its stored data; your original folder stays. Reinstalling starts fresh.
@@ -112,6 +112,7 @@ These extensions were checked with unmodified packages; see
 | `chrome.privacy`, `chrome.proxy`, `chrome.fontSettings` | Search suggestions, offering to save passwords, and a per-profile veto on predictive loading; one proxy server (HTTP, HTTPS or SOCKS5) for the profile; and a minimum font size. An extension's value lasts while it runs; turn it off or remove it and yours comes back. |
 | System and speech | `system.cpu`, `system.memory`, `system.storage` and `system.display` read the Mac's details. `power` keeps the Mac or its display awake until the extension lets go or stops. `idle` reports active, idle or locked. `tts` speaks with macOS voices, and voices from `ttsEngine` extensions are offered too. `i18n.detectLanguage` guesses a text's language. `storage.managed` is empty. |
 | Chromium-only names | `management.getSelf`, `alarms` promises and others exist so extensions start. Chrome's enums and constants are filled in too. |
+| Menus and alarms | Kept across launches, as in Chrome, where an extension makes them once at install. `runtime.onInstalled` says `install` only once. |
 | Native messaging | Extensions that declare `nativeMessaging` get Chrome's "Specified native messaging host not found." error, so ones that expect a desktop app (like Bitwarden) carry on. No desktop app is contacted. Turn it off with **Disable Error-Only Mode** in Manage Extensions → Compatibility. |
 
 These additions apply to Chrome Web Store and folder packages. Safari app extensions get
@@ -307,8 +308,8 @@ requests, since they have no team ID, so try them in a build signed with your te
 With Settings → Advanced → Developer → **Allow agents to control Vane** on, agents running
 as you can drive Vane from a terminal with `Vane.app/Contents/Helpers/vane`: open tabs,
 read pages, click, type and take screenshots. A pill with **Stop** shows at the top of the page while an agent
-uses a page or a tab. It can't quit Vane, delete data, install extensions or change privacy
-and security settings, but its `eval` command can read anything a page can, passwords typed into it
+uses a page or a tab. It can't quit Vane, delete data (except the cookies and storage of the site
+a tab is on), install extensions or change privacy and security settings, but its `eval` command can read anything a page can, passwords typed into it
 included, which is why the switch is off by default. See [the `vane` CLI](CLI.md).
 
 ## Live Folders
@@ -405,6 +406,9 @@ The extension's tabs sit next to Elements and Console.
 - **`chrome.debugger`** supports evaluating script, screenshots, mouse, keys and
   navigation; other protocol commands fail. **`chrome.tabGroups`** colours aren't shown,
   groups stay in one window, and `tabs.onUpdated` doesn't report group changes.
+  `tabs.move` moves only Today tabs. A **`chrome.alarms`** alarm doesn't count the time the Mac
+  is asleep, so one due then goes off late. An unpacked extension that calls `runtime.reload`
+  isn't told `update`.
   **`chrome.sidePanel`** forgets its options when the extension reloads.
   **`chrome.downloads`** never fires `onDeterminingFilename`, treats a `prompt` name clash
   as "add a number", marks nothing as dangerous, and renumbers downloads after a relaunch.

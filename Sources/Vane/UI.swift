@@ -2794,7 +2794,6 @@ private struct PillBody: View {
         guard let u = tab?.currentURL else { return }
         CleanLink.copy(u)
         store.feedback.copied(u)
-        axAnnounce("Link copied.")
         Toasts.show("Copied URL", icon: .symbol("link"), in: store)
     }
 }
@@ -3410,7 +3409,7 @@ private struct FavoriteTile: View {
                 guard hovering, (try? await Task.sleep(for: Look.goHomeBadgeDelay)) != nil else { return }
                 lingering = true
             }
-            .onTapGesture { InteractionSounds.play(.press); store.selection.clear(); store.current = tab.id }
+            .onTapGesture { InteractionSounds.play(.press); store.selection.clear(); store.current = tab.id; store.focusPage() }
             .vaneKeyboardAction(enabled: store.renamingTab != tab.id, requestFocus: $previewFocusRequested,
                 previewAction: {
                     guard let url = tab.homeURL ?? tab.currentURL, let service = FavouritePreviewService.resolve(url),
@@ -3715,7 +3714,7 @@ private struct FavoriteTile: View {
     /// button comes up, so the drop gets `releaseGrace` to end the drag itself first;
     /// only a drag nobody received is cancelled.
     func endIfReleased() {
-        guard active, !releasePending, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+        guard !endIfEscaped(), active, !releasePending, NSEvent.pressedMouseButtons & 1 == 0 else { return }
         releasePending = true
         let ending = session
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.releaseGrace) { [weak self] in
@@ -3725,6 +3724,12 @@ private struct FavoriteTile: View {
                 self.cancelAfterTracking()
             }
         }
+    }
+    /// Escape ends AppKit's drag inside its own event loop, where no monitor here hears it.
+    @discardableResult func endIfEscaped() -> Bool {
+        guard active, CGEventSource.keyState(.combinedSessionState, key: 53) else { return false }
+        cancel()
+        return true
     }
     static let releaseGrace: TimeInterval = 0.4
     private var releasePending = false
@@ -4140,7 +4145,9 @@ struct TabDrop: DropDelegate {
         }
         // The dragged row's own slot takes the drop too, and answers "nothing to do".
         // Accept it as a no-op rather than forwarding the drop to the view underneath.
-        return Dragging.shared.tab != nil || acceptsLink(info)
+        // Another window's tab is in no section here: refuse it, so its row flies back.
+        if let tab = Dragging.shared.tab { return store.tabs.contains { $0.id == tab } }
+        return acceptsLink(info)
     }
     func dropEntered(info: DropInfo) { track(info) }
     func dropUpdated(info: DropInfo) -> DropProposal? {
@@ -5410,7 +5417,7 @@ struct FolderDisclosure: View {
 /// The icon of the extension that made a folder, once that extension has loaded.
 private struct ExtensionFolderBadge: View {
     let owner: String
-    @ObservedObject private var host = ExtensionHost.shared
+    @ObservedObject var host: ExtensionHost
 
     var body: some View {
         if let image = host.icon(owner: owner) {
@@ -5515,7 +5522,7 @@ struct FolderGlyph: View {
                 }
             } else if let owner = folder.extensionOwner {
                 // An extension's folder wears its icon, as a live folder wears GitHub's.
-                let badge = ExtensionFolderBadge(owner: owner)
+                let badge = ExtensionFolderBadge(owner: owner, host: live.map { .host(for: $0.profileID) } ?? .shared)
                 if faceArtwork {
                     badge.opacity(arrivalMark ? 0 : 1)
                         .offset(FolderFace.badgeOffset)
@@ -5626,7 +5633,7 @@ private struct FolderDrop: DropDelegate {
         if let dragged = Dragging.shared.folder {
             return dragged != folder.id && store.canDrag(folder: dragged, into: shape)
         }
-        return Dragging.shared.tab != nil
+        return Dragging.shared.tab.map { tab in store.tabs.contains { $0.id == tab } } ?? false
     }
     func dropEntered(info: DropInfo) { track(info) }
     func dropUpdated(info: DropInfo) -> DropProposal? {
@@ -6347,7 +6354,7 @@ struct SplitMenu: View {
     var body: some View {
         let panes = split.tabs.compactMap { id in store.tabs.first { $0.id == id } }
         let lead = panes.first { $0.id == split.activeTab } ?? panes.first
-        let urls = panes.compactMap(\.currentURL)
+        let urls = panes.compactMap(\.currentURL).map(CleanLink.shareURL)
         ShareLink(items: urls) { Text("Share Split View…") }
             .disabled(urls.isEmpty)
         Divider()
@@ -6404,14 +6411,14 @@ private struct PaneOptions: View {
         Button("Separate from Split View") { store.dropPane(tab.id) }
         Divider()
         if let url = tab.currentURL {
-            ShareLink(item: url) { Text("Share") }
+            ShareLink(item: CleanLink.shareURL(for: url)) { Text("Share") }
         }
         Button(TabAudio.isMuted(tab) ? "Unmute" : "Mute") { TabAudio.toggleMute(tab) }
             .disabled(!tab.audible && !TabAudio.isMuted(tab))
-        Button("Copy Link") { copy(tab.currentURL?.absoluteString) }
+        Button("Copy Link") { copy(tab.currentURL.map(CleanLink.string(for:))) }
             .disabled(tab.currentURL == nil)
         Button("Copy Link as Markdown") {
-            copy(tab.currentURL.map { "[\(TidyTitles.title(for: tab))](\($0.absoluteString))" })
+            copy(tab.currentURL.map { "[\(TidyTitles.title(for: tab))](\(CleanLink.string(for: $0)))" })
         }
         .disabled(tab.currentURL == nil)
         Divider()
@@ -6796,6 +6803,7 @@ private struct TabRowContent: View {
         case .show:
             store.selection.clear()
             store.current = tab.id
+            store.focusPage()       // from Settings or an Easel, no page hands it the keyboard
         case .split:  store.addPane(tab.id)
         case .tick:   store.toggleSelection(tab.id)
         case .range:  store.extendSelection(to: tab.id)
@@ -6947,8 +6955,7 @@ package struct TabMenu: View {
 
     private func copyLink() {
         guard let u = tab.currentURL else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(u.absoluteString, forType: .string)
+        CleanLink.copy(u)
         axAnnounce("Link copied.")
     }
 

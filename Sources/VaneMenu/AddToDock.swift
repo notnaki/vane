@@ -16,10 +16,15 @@ import WebKit
         return scheme == "http" || scheme == "https"
     }
 
+    /// Tabs whose name and icon are still being fetched, or whose sheet is up.
+    private static var adding = Set<Tab.ID>()
+
     static func addToDock(_ tab: Tab?) {
-        guard let tab, canAdd(tab), let web = tab.existingWeb, let pageURL = tab.currentURL else { return }
+        guard let tab, canAdd(tab), let web = tab.existingWeb, let pageURL = tab.currentURL,
+              adding.insert(tab.id).inserted else { return }
         let window = web.window ?? NSApp.keyWindow
         Task { @MainActor in
+            defer { adding.remove(tab.id) }
             let page = await PageInfo.read(web, pageURL: pageURL, fallbackTitle: tab.title)
             let image = await page.icon() ?? tab.favicon
             let tile = Tile.render(image, letter: page.name)
@@ -181,16 +186,19 @@ import WebKit
             .compactMap { Int($0.split(separator: "x").first ?? "") }.max() ?? 0
     }
 
+    /// The sheet waits for these: a server that does not answer costs seconds, not a minute.
+    private static func request(_ url: URL) -> URLRequest { URLRequest(url: url, timeoutInterval: 5) }
+
     private static func fetchJSON(_ url: URL) async -> [String: Any]? {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              let (data, _) = try? await URLSession.shared.data(from: url), data.count < 1_000_000 else { return nil }
+              let (data, _) = try? await URLSession.shared.data(for: Self.request(url)), data.count < 1_000_000 else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
     /// The first candidate that loads as an image, biggest first.
     func icon() async -> NSImage? {
         for url in iconCandidates.prefix(6) where ["http", "https", "data"].contains(url.scheme?.lowercased() ?? "") {
-            if let (data, _) = try? await URLSession.shared.data(from: url), data.count < 5_000_000,
+            if let (data, _) = try? await URLSession.shared.data(for: Self.request(url)), data.count < 5_000_000,
                let image = NSImage(data: data), image.size.width >= 16 { return image }
         }
         return nil

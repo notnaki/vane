@@ -54,8 +54,10 @@ package struct Keybinding: Codable, Hashable, Sendable {
 
     /// From a key-down event, so a recorder view can capture one. Nil for events that
     /// carry no character at all (modifier presses, dead keys).
-    package init?(event: NSEvent) {
-        guard let chars = event.charactersIgnoringModifiers, !chars.isEmpty else { return nil }
+    /// `plain` reads the letter on the key instead of the layout's ⌘ letter.
+    package init?(event: NSEvent, plain: Bool = false) {
+        guard let chars = plain ? event.charactersIgnoringModifiers : event.chordCharacters,
+              !chars.isEmpty else { return nil }
         var mods: Mods = []
         let flags = event.modifierFlags
         if flags.contains(.control) { mods.insert(.control) }
@@ -63,6 +65,24 @@ package struct Keybinding: Codable, Hashable, Sendable {
         if flags.contains(.shift)   { mods.insert(.shift) }
         if flags.contains(.command) { mods.insert(.command) }
         self.init(chars, mods)
+    }
+
+    /// The character a chord is, given what `charactersIgnoringModifiers` says (`plain`) and
+    /// what the layout makes of the same key under other modifiers (`apply`).
+    ///
+    /// Many layouts have a second map for ⌘: Latin letters on Russian, Greek, Hebrew or
+    /// Arabic, QWERTY on "Dvorak – QWERTY ⌘". AppKit's menus and every other app go by that
+    /// one. A layout without its own keeps `plain`, since German and others drop ⇧ under ⌘.
+    static func chord(plain: String, flags: NSEvent.ModifierFlags,
+                      apply: (NSEvent.ModifierFlags) -> String?) -> String {
+        let shift = flags.intersection(.shift)
+        // ⌃ and ⌥ chords borrow ⌘'s letters only where the key has no Latin one.
+        guard flags.contains(.command) || !flags.isDisjoint(with: [.control, .option]) && !plain.allSatisfy(\.isASCII),
+              // An event made by hand holds characters its key code does not.
+              apply(shift)?.lowercased() == plain.lowercased(),
+              let bare = apply([]), let mapped = apply(.command), mapped != bare,
+              let chars = apply(shift.union(.command)), !chars.isEmpty else { return plain }
+        return chars
     }
 
     package var isAssigned: Bool { !key.isEmpty }
@@ -558,7 +578,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     }
 
     /// Some command's keys changed: whatever shows them outside a menu reads them again.
-    static let changed = Notification.Name("VaneKeybindingsChanged")
+    package static let changed = Notification.Name("VaneKeybindingsChanged")
 
     // MARK: Bindings
 
@@ -629,6 +649,14 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     package static func command(for binding: Keybinding) -> Command? {
         guard binding.isAssigned else { return nil }
         return Command.allCases.first { Keybindings.binding(for: $0) == binding }
+    }
+
+    /// A shortcut recorded before chords followed the layout's ⌘ letters was saved as the
+    /// letter on the key, "й", and keeps working — unless the chord is one the system owns.
+    static func recorded(_ chord: Keybinding, plain: Keybinding) -> Keybinding {
+        guard plain != chord, !plain.key.allSatisfy(\.isASCII),
+              reserved(chord) == nil, command(for: plain) != nil else { return chord }
+        return plain
     }
 
     /// A second chord for a command, on top of the one the menu shows and the Shortcuts pane
@@ -771,7 +799,9 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     ///   NSEvent.addLocalMonitorForEvents(matching: .keyDown) { Keybindings.handle($0) ? nil : $0 }
     /// True means "consumed" — the caller must swallow the event.
     package static func handle(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown, let b = Keybinding(event: event) else { return false }
+        guard event.type == .keyDown, let chord = Keybinding(event: event),
+              let plain = Keybinding(event: event, plain: true) else { return false }
+        let b = recorded(chord, plain: plain)
         guard runs(modal: NSApp.modalWindow != nil, sheet: sheetIsUp) else { return false }
         // The global shortcut monitor runs before a popup's local event handler.
         // Never archive the underlying tab when the action popup owns the key.
@@ -816,6 +846,13 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         return true
     }
 
+    /// An input method is part-way through a word there, so Escape is its own: it drops the
+    /// conversion, and must not also close a Peek or stop a load.
+    static func composing(in window: NSWindow?) -> Bool {
+        if let tab = focusedTab(in: window) { return tab.composing }
+        return (window?.firstResponder as? NSTextView)?.hasMarkedText() == true
+    }
+
     /// The tab whose page holds the keyboard, by walking up from the first responder to the
     /// WKWebView it lives inside. Not "the window's current tab": a split view has two live
     /// pages, and only the one being typed in may keep the chord.
@@ -857,6 +894,15 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     }
 }
 
+extension NSEvent {
+    /// What a shortcut check compares, in place of `charactersIgnoringModifiers`. Key events
+    /// only, as that one. See `Keybinding.chord`.
+    package var chordCharacters: String? {
+        guard let plain = charactersIgnoringModifiers else { return nil }
+        return Keybinding.chord(plain: plain, flags: modifierFlags) { self.characters(byApplyingModifiers: $0) }
+    }
+}
+
 // MARK: - Is the page being typed into
 
 /// Whether the page has a caret in something of its own — an input, a textarea, a
@@ -884,6 +930,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
 /// (which clears the set); and a page whose frames block user scripts reports nothing.
 @MainActor package enum PageFocus {
     static let messageName = "vaneedit"
+    static let composingSuffix = ":ime"
 
     /// Out of the page's reach — see the note above.
     static let world = WKContentWorld.vane
@@ -895,7 +942,9 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     /// goes, and `pageshow` restores it when WebKit brings back a cached document.
     package static let script = """
     (function () {
-      if (window.__vaneEdit) return; window.__vaneEdit = true;
+      // Run again in the same document after document.open(), which rich-text editors build
+      // their frames with and which removes every listener. Adding one twice does nothing.
+      if (window.__vaneEdit) return window.__vaneEdit();
       var frame = "f" + Math.random().toString(36).slice(2) + Date.now().toString(36);
       var last = null;
       var plain = " button submit reset checkbox radio file image range color hidden ";
@@ -908,25 +957,51 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         }
         return !!el.isContentEditable;
       }
+      function tell(what, v) {
+        try {
+          webkit.messageHandlers.\(messageName).postMessage({ frame: frame + what, editable: v });
+        } catch (e) {}
+      }
+      function active() {
+        var el = document.activeElement;
+        while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+        return el;
+      }
       function post(v) {
         if (v === last) return;
         last = v;
-        try {
-          webkit.messageHandlers.\(messageName).postMessage({ frame: frame, editable: v });
-        } catch (e) {}
+        tell("", v);
       }
+      // An input method composing in this frame, told as a frame of its own: the field it is
+      // in, since WebKit sends no `compositionend` when the page hides or disables that field.
+      var ime = null;
+      function compose(el) {
+        if (!el !== !ime) tell("\(composingSuffix)", !!el);
+        ime = el;
+      }
+      function composition(e) { if (e.isTrusted) compose(e.type === "compositionstart" ? active() : null); }
       function send() {
-        var el = document.activeElement;
-        while (el && el.shadowRoot && el.shadowRoot.activeElement) {
-          el = el.shadowRoot.activeElement;
-        }
+        var el = active();
+        if (ime && el !== ime) compose(null);
         post(editable(el));
       }
-      document.addEventListener("focusin", send, true);
-      document.addEventListener("focusout", function () { setTimeout(send, 0); }, true);
-      window.addEventListener("pagehide", function () { post(false); });
-      window.addEventListener("pageshow", send);
-      send();
+      function later() { setTimeout(send, 0); }
+      function key() { if (ime) send(); }
+      function leave() { compose(null); post(false); }
+      window.__vaneEdit = function () {
+        document.addEventListener("focusin", send, true);
+        document.addEventListener("focusout", later, true);
+        document.addEventListener("compositionstart", composition, true);
+        document.addEventListener("compositionend", composition, true);
+        // Removing the field sends nothing at all; the next key finds out.
+        // ponytail: an editor its page empties keeps the word until it ends or focus moves. WebKit
+        // still says `isComposing` there; following the word's text node would tell.
+        window.addEventListener("keydown", key, true);
+        window.addEventListener("pagehide", leave);
+        window.addEventListener("pageshow", send);
+        send();
+      };
+      window.__vaneEdit();
     })();
     """
 

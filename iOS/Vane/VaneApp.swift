@@ -2,7 +2,10 @@ import SwiftUI
 import AVFoundation
 
 @main struct VaneApp: App {
-    @State private var model = AppModel.shared
+    /// Made when the app first shows something, not when iOS starts it ahead of time: after a
+    /// restart that can be before the phone is unlocked, when neither files nor settings can be read.
+    private var model: AppModel { .shared }
+    private var browser: Browser { model.browser }
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
@@ -20,11 +23,10 @@ import AVFoundation
         .onChange(of: phase) { _, phase in
             if phase == .active { model.browser.archiveIdle(); Task { await model.sync.run() } }
             // Pending tab and history writes land before the app can be suspended.
-            if phase == .background { model.browser.flush(wait: true); model.sync.finishInBackground() }
+            if phase == .background { model.browser.flush(wait: true); model.library.flush(); model.sync.finishInBackground() }
         }
         // A hardware keyboard on iPad (and iPhone): the Mac's shortcuts, listed when ⌘ is held.
         .commands {
-            let browser = model.browser
             CommandGroup(replacing: .newItem) {
                 Button("New Tab") { browser.editing = .newTab }.keyboardShortcut("t")
                 Button("Open Location") { browser.editing = browser.selected == nil ? .newTab : .current }.keyboardShortcut("l")
@@ -63,8 +65,9 @@ import AVFoundation
         }
         library.onSpacesChanged()
         library.onEdit = { sync.soon() }
+        browser.homes = { library.homes }
         browser.onVisit = { visit, space in
-            if let profile = library.publishingProfile(for: space) { library.addVisit(visit.url, title: visit.title, profile: profile) }
+            if sync.enabled, let profile = library.publishingProfile(for: space) { library.addVisit(visit.url, title: visit.title, profile: profile) }
         }
         browser.syncedHistory = { library.syncHistory ? library.syncedHistory : [] }
         browser.onTabsChanged = { sync.soon() }

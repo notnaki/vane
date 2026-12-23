@@ -89,8 +89,8 @@ package struct BookmarkImportResult: Equatable, Sendable {
 @MainActor package final class Store {
     package static let historyChanged = Notification.Name("vane.historyChanged")
     package static let historySaveStateChanged = Notification.Name("vane.historySaveStateChanged")
-    /// Any write to this store landed (history or bookmarks): what `chrome.bookmarks` watches.
-    package static let wrote = Notification.Name("vane.storeWrote")
+    /// Bookmarks or their folders may have changed: what `chrome.bookmarks` watches.
+    package static let bookmarksChanged = Notification.Name("vane.bookmarksChanged")
     /// Pages whose last visit went: `urls`, or `all` when history was cleared outright.
     package static let visitsRemoved = Notification.Name("vane.visitsRemoved")
 
@@ -212,6 +212,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
     private let frequentReader: LocalSuggestionReader
     private let historyReader: LocalSuggestionReader
     private let bookmarkReader: LocalSuggestionReader?
+    private let extensionReader: StoreReader?
     private var workerWrites = 0
     private var iCloudApplies = 0
     private var discarding = false
@@ -255,6 +256,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         frequentReader = LocalSuggestionReader(path: path)
         historyReader = LocalSuggestionReader(path: path)
         bookmarkReader = requested == ":memory:" ? nil : LocalSuggestionReader(path: path)
+        extensionReader = requested == ":memory:" ? nil : StoreReader(path: path)
         if retired {
             discarding = true
             lifetime.cancel()
@@ -265,7 +267,10 @@ package struct BookmarkImportResult: Equatable, Sendable {
     private var gated: Bool { Self.admissionPaused || workerWrites > 0 || replaying || !pending.isEmpty }
 
     private func publish() {
-        NotificationCenter.default.post(name: Self.wrote, object: self)
+        if connection.bookmarksDidChange {
+            connection.bookmarksDidChange = false
+            NotificationCenter.default.post(name: Self.bookmarksChanged, object: self)
+        }
         lastHistoryError = connection.lastHistoryError
         if connection.historyDidChange {
             connection.historyDidChange = false
@@ -305,7 +310,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
             let waiters = replayWaiters; replayWaiters.removeAll()
             for waiter in waiters { waiter.resume() }
             if hadSaveState { NotificationCenter.default.post(name: Self.historySaveStateChanged, object: self) }
-            if replayed { NotificationCenter.default.post(name: Self.wrote, object: self) }
+            if replayed { NotificationCenter.default.post(name: Self.bookmarksChanged, object: self) }
         }
         while !pending.isEmpty {
             let writes = pending
@@ -398,7 +403,10 @@ package struct BookmarkImportResult: Equatable, Sendable {
         activeImports[identity] = nil
         finishWorkerWrite()
         if let value = result.value {
-            if value.bookmarks.imported > 0, let profileID { BookmarkManager.refresh(profileID: profileID) }
+            if value.bookmarks.imported > 0 {
+                if let profileID { BookmarkManager.refresh(profileID: profileID) }
+                NotificationCenter.default.post(name: Self.bookmarksChanged, object: self)
+            }
             if value.history > 0 { NotificationCenter.default.post(name: Self.historyChanged, object: self) }
             return value
         }
@@ -722,14 +730,20 @@ package struct BookmarkImportResult: Equatable, Sendable {
         return Array(ordered.prefix(maximum))
     }
     package func suggest(_ query: String, limit: Int = 8) -> [Suggestion] { connection.suggest(query, limit: limit) }
-    // `chrome.history` and `chrome.topSites`; see ExtensionHistory.swift.
-    package func historyPages(_ words: [String], from start: Date, to end: Date, limit: Int) -> [HistoryPage] {
-        connection.historyPages(words, from: start, to: end, limit: limit)
+    // `chrome.history` and `chrome.topSites`; see ExtensionHistory.swift. The two that go through
+    // all of history read off the main thread: a second or so with years of it.
+    package func historyPages(_ words: [String], from start: Date, to end: Date, limit: Int) async -> [HistoryPage] {
+        await extensionRead { $0.historyPages(words, from: start, to: end, limit: limit) }
+    }
+    package func mostVisited(limit: Int) async -> [Suggestion] { await extensionRead { $0.mostVisited(limit: limit) } }
+    private func extensionRead<T: Sendable>(_ body: @escaping @Sendable (StoreConnection) -> [T]) async -> [T] {
+        guard !discarding, let extensionReader else { return body(connection) }
+        let found = await extensionReader.read(body)
+        return discarding ? [] : found
     }
     package func historyPage(_ url: String) -> HistoryPage? { connection.historyPage(url) }
     package func visits(to url: String) -> [Visit] { connection.visits("url = ?1 ORDER BY at, id", [url]) }
     package func visits(after id: Int64) -> [Visit] { connection.visits("id > ?1 ORDER BY id LIMIT 500", [id]) }
-    package func mostVisited(limit: Int) -> [Suggestion] { connection.mostVisited(limit: limit) }
     package func lastVisitID() -> Int64 { connection.visits("1 ORDER BY id DESC LIMIT 1", []).first?.id ?? 0 }
     package static func discardFrequentSiteRankings() async {
         for store in Array(cache.values) { await store.discardFrequentSiteRankingIfDisabled() }
@@ -786,6 +800,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
 package final class StoreConnection {
     package private(set) var db: OpaquePointer?
     package var historyDidChange = false
+    var bookmarksDidChange = false
     package var folderAliases: [String: String] = [:]
     var bookmarkAliases: [Int64: Int64] = [:]
     var semanticRejection: String?
@@ -816,6 +831,11 @@ package final class StoreConnection {
             if self.text($0, 1) == "folder_id" { hasFolder = true }
         })
         if !hasFolder { exec("ALTER TABLE bookmarks ADD COLUMN folder_id TEXT") }
+        // `bookmarks` and `bookmark_folders`, whichever statement writes them.
+        sqlite3_update_hook(db, { owner, _, _, table, _ in
+            guard let owner, let table, strncmp(table, "bookmark", 8) == 0 else { return }
+            Unmanaged<StoreConnection>.fromOpaque(owner).takeUnretainedValue().bookmarksDidChange = true
+        }, Unmanaged.passUnretained(self).toOpaque())
     }
 
     deinit { sqlite3_close(db) }
@@ -1156,7 +1176,6 @@ package final class StoreConnection {
         let match = escaped.map { _ in " AND (url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')" }.joined()
         var out: [HistoryPage] = []
         // One statement, each page's whole-history fields (as `historyPage`) by the url index.
-        // ponytail: on the calling thread; `maxResults: 0` over a huge history is one long query.
         run("""
             SELECT url, MAX(at) AS m,
               (SELECT title FROM visits o WHERE o.url = v.url ORDER BY o.at DESC LIMIT 1),
@@ -1440,6 +1459,13 @@ package final class StoreImportCancellation: @unchecked Sendable {
     package var isCancelled: Bool { lock.withLock { cancelled } }
 }
 
+/// Whole-history reads for extensions, each on a connection of its own.
+private actor StoreReader {
+    private let path: String
+    init(path: String) { self.path = path }
+    func read<T: Sendable>(_ body: @Sendable (StoreConnection) -> T) -> T { body(StoreConnection(path: path, initialize: false)) }
+}
+
 private actor StoreBulkWriter {
     private let path: String
     private var folderAliases: [String: String] = [:]
@@ -1663,7 +1689,10 @@ extension Store {
             throw error
         }
         if item.category == .history { NotificationCenter.default.post(name: Self.historyChanged, object: self) }
-        if let profileID, item.category == .bookmarks { BookmarkManager.refresh(profileID: profileID) }
+        if item.category == .bookmarks {
+            if let profileID { BookmarkManager.refresh(profileID: profileID) }
+            NotificationCenter.default.post(name: Self.bookmarksChanged, object: self)
+        }
     }
 
 }

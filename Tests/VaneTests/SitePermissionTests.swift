@@ -270,6 +270,9 @@ import XCTest
         let navigation = try XCTUnwrap(tab.web.loadHTMLString("fixture", baseURL: nil))
         _ = try await answer(s, type: .camera, tabID: tab.id, response: .alertFirstButtonReturn)
         tab.webView(tab.web, didStartProvisionalNavigation: navigation)
+        XCTAssertEqual(SitePermissions.effective(scope: s, type: .camera, tabID: tab.id), true,
+                       "it may be a download, with the page and its call still there")
+        tab.webView(tab.web, didCommit: navigation)
         XCTAssertNil(SitePermissions.effective(scope: s, type: .camera, tabID: tab.id))
         _ = try await answer(s, type: .camera, tabID: tab.id, response: .alertFirstButtonReturn)
         tab.tearDown()

@@ -413,6 +413,12 @@ final class ControlTests: XCTestCase {
             guard case CLI.Failure.refused(let message)? = $0 as? CLI.Failure else { return XCTFail("\($0)") }
             XCTAssertTrue(message.contains("--dubble"))
         }
+        for words in [["close", "t3", "t4"], ["move", "t3", "--space", "Work", "--pin"], ["move", "t3"], ["windows", "--space", "Work"],
+                      ["open", "a.com", "--pin"], ["browse", "screenshot", "out.png"], ["browse", "click", "#a", "#b"],
+                      ["browse", "click", "#a", "--text", "x"], ["tabs", "--max", "abc"], ["browse", "back", "--help"], ["settings", "sounds"]] {
+            XCTAssertThrowsError(try CLI.call(for: CLI.parse(words), stdin: { "" }), "refused, not half done: \(words)")
+        }
+        XCTAssertEqual(try call("browse", "wait", "--load", "networkidle").method, "browse.wait")
         XCTAssertThrowsError(try call("browse", "fill", "#q", "-foo"))
         XCTAssertEqual(try call("browse", "fill", "#q", "--", "-foo", "bar").params["text"] as? String, "-foo bar",
                        "text that starts with - goes after --")

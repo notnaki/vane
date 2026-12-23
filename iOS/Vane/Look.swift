@@ -25,7 +25,6 @@ enum Look {
     /// "Streamlined" is the Mac's denser interface style; read at launch, as there.
     static let streamlined = UserDefaults.standard.string(forKey: "interfaceStyle") == "streamlined"
     static let rowHeight: CGFloat = streamlined ? 38 : 46
-    static let tileHeight: CGFloat = streamlined ? 50 : 58
     static let defaultTint = 0.8
     /// Pairs with com.apple.developer.web-browser in project.yml: without it iOS never lists Vane
     /// as a browser, so offering the setting would mislead.

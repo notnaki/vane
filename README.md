@@ -59,6 +59,9 @@ Or install it with [Homebrew](https://brew.sh):
 brew install --cask notnaki/tap/vane
 ```
 
+On a Mac account that isn't an administrator, put Vane in the Applications folder in your
+home folder instead; it can't update itself in the shared one.
+
 Vane updates itself, however you installed it. Choose **Vane → Check for Updates…** to
 check now. To try early builds, switch **Settings → General → Update channel** to **Nightly**; switching back
 to **Stable** waits for the next stable release rather than downgrading.

@@ -40,12 +40,12 @@ final class AppLinkTests: XCTestCase {
     }
 
     func testAnAddressOnlyShowsOnceItsPageCommits() {
-        let shown = URL(string: "https://evil.example/")!
-        XCTAssertTrue(Tab.pending(URL(string: "https://bank.example:81/")!, shown: shown, loading: true))
-        XCTAssertFalse(Tab.pending(URL(string: "https://evil.example/next")!, shown: shown, loading: true))
-        XCTAssertFalse(Tab.pending(URL(string: "https://bank.example/")!, shown: shown, loading: false))
-        XCTAssertTrue(Tab.pending(URL(string: "https://evil.example/")!, shown: URL(string: "http://evil.example/")!, loading: true))
-        XCTAssertTrue(Tab.pending(URL(string: "https://evil.example:8443/")!, shown: shown, loading: true))
+        let shown = URL(string: "https://evil.example/")!, next = URL(string: "https://evil.example/next")!
+        XCTAssertTrue(Tab.pending(URL(string: "https://bank.example:81/")!, loading: true, current: shown))
+        XCTAssertTrue(Tab.pending(next, loading: true, current: shown), "a page of the same site is not there yet either")
+        XCTAssertFalse(Tab.pending(next, loading: true, current: next), "the page moved there itself")
+        XCTAssertFalse(Tab.pending(URL(string: "https://bank.example/")!, loading: false, current: shown))
+        XCTAssertTrue(Tab.pending(shown, loading: true, current: nil), "a new tab's address, before its page")
     }
 
     func testDownloadNamesCannotHideTheirTypeOrBeHidden() {

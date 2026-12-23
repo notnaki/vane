@@ -259,10 +259,15 @@ extension Export {
         alert.accessoryView = field
         // Cancel first, so it is the default button and Return does nothing dangerous.
         alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Export Passwords")
-        alert.buttons.last?.hasDestructiveAction = true
-        guard alert.runModal() == .alertSecondButtonReturn else { return false }
-        return field.stringValue.trimmingCharacters(in: .whitespaces).uppercased() == "EXPORT"
+        let export = alert.addButton(withTitle: "Export Passwords")
+        export.hasDestructiveAction = true
+        export.isEnabled = false
+        func typed() -> Bool { field.stringValue.trimmingCharacters(in: .whitespaces).uppercased() == "EXPORT" }
+        // Never a press that closes the card and exports nothing.
+        let watcher = EraseEverything.Watcher { export.isEnabled = typed() }
+        field.delegate = watcher
+        alert.window.initialFirstResponder = field
+        return withExtendedLifetime(watcher) { alert.runModal() == .alertSecondButtonReturn && typed() }
     }
 
     @MainActor static func chooseAndExport(_ kind: Kind,

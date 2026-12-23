@@ -36,7 +36,7 @@ import VaneLiveFolders
             all.map { ["name": $0.name, "summary": $0.summary, "touch": $0.touch.rawValue] }
         },
         Method(name: "tabs.list", summary: "tabs [space]", .reads) { request in
-            let space = try request.string("space").map(space(named:))
+            let space: Space? = try request.string("space").map { try Self.space(named: $0) }
             return everyTab().filter { space == nil || $0.space?.id == space?.id }.map(describe)
         },
         Method(name: "windows.list", summary: "browser windows", .reads) { _ in
@@ -52,7 +52,7 @@ import VaneLiveFolders
         Method(name: "tabs.open", summary: "url [space] [background] [new]", .acts) { request in
             let url = try webURL(request.require("url"))
             let background = request.bool("background")
-            let space = try request.string("space").map(space(named:))
+            let space: Space? = try request.string("space").map { try Self.space(named: $0) }
             // A tab already showing the url is reused, unless `new`: only one of the profile
             // the new tab would open in (the Space's, else the front window's).
             let profile = space?.profileID ?? front(little: false)?.profileID
@@ -103,7 +103,7 @@ import VaneLiveFolders
             let (tab, store) = try tab(request.require("tab"))
             try onStrip(tab, store)
             if let name = request.string("space") {
-                let target = try space(named: name)
+                let target = try space(named: name, in: store.profileID)
                 guard target.id != store.currentSpaceID else { return nil }
                 await Spaces.moveAsync(tab.id, to: target.id, as: .today, from: store)
                 guard !store.tabs.contains(where: { $0 === tab }) else {
@@ -245,9 +245,6 @@ import VaneLiveFolders
         return "t\(n)"
     }
 
-    /// A tab's `t3` if it was ever given one, without giving it one: a closed tab's, say.
-    static func existingLabel(_ id: UUID) -> String? { tabLabels[id].map { "t\($0)" } }
-
     static func label(window store: TabStore) -> String {
         if let n = windowLabels[store.windowID] { return "w\(n)" }
         let n = windowLabels.count + 1
@@ -263,12 +260,33 @@ import VaneLiveFolders
     /// `Windows.main` both hand back a private window when it is in front.
     static func front(little: Bool = true) -> TabStore? {
         let open = stores().filter { !$0.isParked && $0.window != nil && (little || !$0.isLittle) }
-        return open.first { $0.window?.isKeyWindow == true } ?? open.last { !$0.isLittle } ?? open.last
+        // Asked from a terminal, so usually no window is key: the one in front, not the newest.
+        let ordinary = open.filter { !$0.isLittle }
+        return open.first { $0.window?.isKeyWindow == true } ?? Windows.front(ordinary.isEmpty ? open : ordinary)
     }
 
     struct Located { let tab: Tab; let store: TabStore; let space: Space? }
 
+    /// Each tab once. Windows of one profile hold the same tabs; the one showing it counts.
     static func everyTab() -> [Located] {
+        func distance(_ found: Located) -> Int {
+            guard found.store.window != nil, found.store.tabs.contains(where: { $0 === found.tab }) else { return 3 }
+            guard found.store.onScreenTabs.contains(where: { $0 === found.tab }) else { return 2 }
+            return found.store.ownsPage(found.tab) ? 0 : 1
+        }
+        var rows: [Located] = [], at: [ObjectIdentifier: Int] = [:]
+        for found in everyHeldTab() {
+            if let i = at[ObjectIdentifier(found.tab)] {
+                if distance(found) < distance(rows[i]) { rows[i] = found }
+            } else {
+                at[ObjectIdentifier(found.tab)] = rows.count
+                rows.append(found)
+            }
+        }
+        return rows
+    }
+
+    private static func everyHeldTab() -> [Located] {
         stores().flatMap { store in
             // A locked folder's tabs don't exist for an agent, as for extensions.
             store.everyTab.filter { !store.isTabLocked($0.id) }.map { tab in
@@ -363,10 +381,12 @@ import VaneLiveFolders
         ProfileManager.shared.profiles.flatMap { ProfileManager.shared.spaces(for: $0.id) }
     }
 
-    static func space(named name: String) throws -> Space {
-        let spaces = allSpaces()
+    /// Profiles can each have a Space of this name: `profile`'s comes first, else the front window's.
+    static func space(named name: String, in profile: UUID? = nil) throws -> Space {
+        let spaces = allSpaces(), profile = profile ?? front(little: false)?.profileID
+        let named = spaces.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
         guard let space = spaces.first(where: { $0.id.uuidString == name })
-                ?? spaces.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+                ?? named.first(where: { $0.profileID == profile }) ?? named.first else {
             throw ControlError("no_space", "no Space \(name); `vane spaces` lists them")
         }
         return space
@@ -382,10 +402,10 @@ import VaneLiveFolders
         return store
     }
 
-    /// Only web addresses: no javascript:, file: or Vane's own pages. A bare host gets https.
+    /// Only web addresses: no javascript:, file: or Vane's own pages. One without a scheme gets
+    /// the address bar's: http for a host on this Mac or network, https otherwise.
     static func webURL(_ text: String) throws -> URL {
-        let candidate = text.contains("://") || text.hasPrefix("about:") ? text : "https://" + text
-        guard let url = URL(string: candidate), let scheme = url.scheme?.lowercased(),
+        guard let url = Search.address(text), let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme) || url.absoluteString == "about:blank" else {
             throw ControlError.refused("only http, https and about:blank can be opened")
         }

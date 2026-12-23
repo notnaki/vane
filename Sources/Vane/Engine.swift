@@ -566,7 +566,7 @@ package struct TitleReveal: Equatable, Sendable {
     private var certificateNavigation: WKNavigation?
     private var httpsOnlyContinuation: (target: URL, sentinel: URL)?
     /// Hosts HTTPS-Only sent to https in this tab since the user last asked for a page here.
-    private var httpsUpgraded: Set<String> = []
+    var httpsUpgraded: Set<String> = []
     /// Following the captive-portal check to the network's login page: the check and its
     /// redirects may use http. Anything else this tab loads ends it.
     private var portalChain = false
@@ -709,6 +709,8 @@ package struct TitleReveal: Equatable, Sendable {
     var editableFrames: Set<String> = []
     /// Anywhere in this page is being typed into.
     var editableFocused: Bool { !editableFrames.isEmpty }
+    /// An input method (Kana, Pinyin…) is part-way through a word in this page.
+    var composing: Bool { editableFrames.contains { $0.hasSuffix(PageFocus.composingSuffix) } }
     /// `web.pageZoom`, republished: the pill's zoom chip. Zoom.swift writes it.
     @Published var zoom = 1.0
     /// WebKit's `hasOnlySecureContent` and whether `serverTrust` evaluates — the pill's
@@ -766,7 +768,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// the saved list *is* the home — and a live folder's row both get one.
     @Published package private(set) var homeURL: URL?
     /// "Replace Pinned URL with Current": the page this row is on becomes the page it stands for.
-    func replaceHome(with url: URL) { homeURL = url }
+    package func replaceHome(with url: URL) { homeURL = url }
     /// Whether this row is on the page it stands for. Always true for a row with no home.
     /// See `TabRowGlyph.decide`, which turns a wandered parked row's × back into "go home".
     package var atHome: Bool { TabStore.goesHome(home: homeURL, at: currentURL) == nil }
@@ -1114,13 +1116,14 @@ package struct TitleReveal: Equatable, Sendable {
                     self.reconcileIdleDocument(in: w)
                     self.scheduleTitleSettle(for: w)
                     self.settleStrandedLoad(in: w)
+                    self.extensions.setNeedsSync()
                 }
             },
             web.observe(\.url, options: [.new]) { [weak self] w, _ in
                 MainActor.assumeIsolated {
                     guard let self, self.existingWeb === w, !self.suspended, !self.tornDown else { return }
                     if !self.provisional {
-                        self.showCommitted(w)
+                        self.showCommitted(w, sameDocument: self.committedURL != nil)
                         self.recordSameDocumentVisit(in: w)
                     } else {
                         self.reconcileIdleDocument(in: w)
@@ -1220,6 +1223,7 @@ package struct TitleReveal: Equatable, Sendable {
                   self.loading, !observedWeb.isLoading else { return }
             self.progress = 1
             self.loading = false
+            self.extensions.setNeedsSync()
         }
     }
 
@@ -1284,10 +1288,37 @@ package struct TitleReveal: Equatable, Sendable {
     /// while the old document is still showing, so a page that sends itself somewhere slow
     /// would otherwise put that site's address over its own content.
     private var committedURL: URL?
+
+    /// Documents this tab has shown and same-document moves, for `tabs.onUpdated`, and
+    /// whether the last was one of the latter. Counted while an extension runs.
+    private(set) var extensionCommits = 0
+    /// Nil until the first document arrives, however long ago its address was asked for.
+    var extensionURL: URL? { existingWeb != nil && committedURL == nil ? nil : currentURL }
+    package private(set) var extensionMovedInDocument = false
+    /// Up for a moment after each: WebKit reads whether a tab is loading 25 ms after it is
+    /// told so, and by then a fast page, or a move within one, is done.
+    private(set) var extensionCommitting: Task<Void, Never>?
+
+    private func noteExtensionCommit(sameDocument: Bool) {
+        guard !extensions.loaded.isEmpty else { return }
+        extensionCommits += 1
+        extensionMovedInDocument = sameDocument
+        extensionCommitting?.cancel()
+        extensionCommitting = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, let self else { return }
+            self.extensionCommitting = nil
+            self.extensions.setNeedsSync()
+        }
+        extensions.setNeedsSync()
+    }
+
     /// Preserve an explicit first request/restored row without mistaking a later
     /// provisional destination for the document already on screen.
     private var initialRequestedURL: URL?
-    private var provisional = false
+    private var provisional = false { didSet { if provisional { stoppedLoad = nil } } }
+    /// The load Stop ended, until its failure arrives or something else is asked for.
+    private weak var stoppedLoad: WKNavigation?
     /// What armed `provisional`: the url Vane asked for, or the main-frame action allowed.
     private var provisionalTarget: URL?
     /// Whether the main-frame action last allowed was a plain GET, safe to ask for again.
@@ -1325,7 +1356,8 @@ package struct TitleReveal: Equatable, Sendable {
         return bare(now) != bare(source)
     }
 
-    private func showCommitted(_ w: WKWebView) {
+    private func showCommitted(_ w: WKWebView, sameDocument: Bool = false) {
+        if !sameDocument || w.url != committedURL { noteExtensionCommit(sameDocument: sameDocument) }
         committedURL = w.url
         Session.dirty = true   // not published, and `address` skips while the bar is edited
         if committedURL != nil { initialRequestedURL = nil }
@@ -1373,7 +1405,7 @@ package struct TitleReveal: Equatable, Sendable {
                   URL(page: raw) == expected else { return }
             // Keep the guard armed: an idle beforeunload prompt may still choose Leave.
             // A later owned commit/finish/failure, rather than this read, releases it.
-            self.showCommitted(w)
+            self.showCommitted(w, sameDocument: true)
             self.recordSameDocumentVisit(in: w)
             self.extensions.setNeedsSync()
         }
@@ -1747,7 +1779,6 @@ package struct TitleReveal: Equatable, Sendable {
         suspended = false
         parkedState = nil
         parkedURL = nil
-        httpsUpgraded = []
         go(url)
     }
 
@@ -2036,7 +2067,7 @@ package struct TitleReveal: Equatable, Sendable {
                       self.readingDocumentGeneration == document, self.passwordOriginCurrent(origin, frame: frame),
                       self.passwordReadRequest == request else { return }
                 self.passwordSaveProblem = error.localizedDescription
-                if announcing { Toasts.show("Couldn’t read saved passwords", kind: .error, detail: error.localizedDescription); axAnnounce(error.localizedDescription) }
+                if announcing { Toasts.show("Couldn’t read saved passwords", kind: .error, detail: error.localizedDescription) }
             }
         }
     }
@@ -2176,7 +2207,7 @@ package struct TitleReveal: Equatable, Sendable {
                       self.readingDocumentGeneration == document, self.passwordOriginCurrent(login.origin, frame: frame),
                       self.passwordReadRequest == request else { return }
                 self.passwordSaveProblem = error.localizedDescription
-                if !automatic { Toasts.show("Couldn’t fill password", kind: .error, detail: error.localizedDescription); axAnnounce(error.localizedDescription) }
+                if !automatic { Toasts.show("Couldn’t fill password", kind: .error, detail: error.localizedDescription) }
             }
         }
     }
@@ -2398,6 +2429,7 @@ package struct TitleReveal: Equatable, Sendable {
         navigationState.finished = true
         finishCertificateNavigation(navigation, in: w)
         loading = false
+        extensions.setNeedsSync()
         // No error page: this document committed, and what arrived of it is still worth reading.
     }
 
@@ -2408,7 +2440,22 @@ package struct TitleReveal: Equatable, Sendable {
         #endif
         // Only the current navigation's failure means nothing is pending: a superseded
         // load fails after its replacement was allowed.
-        guard ownsNavigation(navigation, in: w) else { return }
+        guard ownsNavigation(navigation, in: w) else {
+            // Stop had retired it already. Only now has WebKit's url fallen back as well.
+            if w === existingWeb, let navigation, navigation === stoppedLoad {
+                stoppedLoad = nil
+                provisional = false
+                provisionalTarget = nil
+                // Nothing committed yet: the typed address stays, to correct or try again. The
+                // page's own url, not the one it came with: its script may have changed it since.
+                // A tab stopped while waking has no page to fall back to, and keeps its address.
+                if committedURL != nil, w.url != nil {
+                    showCommitted(w, sameDocument: true)
+                    recordSameDocumentVisit(in: w)
+                }
+            }
+            return
+        }
         DiagnosticLog.shared.record(.provisionalNavigationFailed, code: (error as NSError).code, isPrivate: isPrivate)
         TabShareHooks.responseAbandoned(self)
         #if DEBUG
@@ -2420,6 +2467,7 @@ package struct TitleReveal: Equatable, Sendable {
         navigationState.finished = true
         finishCertificateNavigation(navigation, in: w)
         loading = false
+        extensions.setNeedsSync()
         if continueWithoutWorker(after: error, navigation: navigation, in: w) { return }
         continuedWithoutWorker = false
         show(error, in: w, requested: provisionalTarget)
@@ -3452,6 +3500,7 @@ package struct TitleReveal: Equatable, Sendable {
         else if easelSession == nil, vanePage == nil { expectNavigation(existingWeb?.reloadFromOrigin()) }
     }
     func stop() {
+        if !navigationState.finished { stoppedLoad = navigationState.active }
         navigationState.invalidate(preservingDocument: true)
         readingDocumentGeneration = UUID()
         passwordContinuationFill = nil
@@ -3623,6 +3672,15 @@ package struct Stash {
     /// that reaches in here. It goes out of the order, out of both folder shapes, and out of
     /// whatever split it was a pane of; a split down to one pane stops being a split, exactly
     /// as `dropPane` decides it on screen.
+    /// A page opened by one of these tabs, beside it. An opener inside a folder keeps it out.
+    @MainActor mutating func insert(_ tab: Tab, beside opener: Tab.ID) {
+        let at = TabStore.insertionIndexBeside(current: tabs.firstIndex { $0.id == opener }, kinds: tabs.map(\.kind))
+        tabs.insert(tab, at: min(at, tabs.count))
+        todayShape.sync(tabs: tabs.filter { $0.kind == .today }.map(\.id.uuidString))
+        let loose = todayShape.entries.contains { $0.tab == opener.uuidString && $0.parent == nil }
+        todayShape.insert(tab.id.uuidString, after: loose ? opener.uuidString : nil)
+    }
+
     @MainActor mutating func remove(_ id: Tab.ID) -> Tab? {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return nil }
         let tab = tabs.remove(at: i)
@@ -3848,17 +3906,17 @@ package struct Stash {
             // Selecting a tab is what wakes it, and it has to happen here rather than in a
             // Task: SwiftUI reads `tab.web` on this same turn of the run loop.
             if let t = selectedTab { t.lastActive = .now; t.resume() }
+            // A split being left: every pane was on screen, not only the focused one.
+            let leftPanes = previousTab.map { old in
+                split(containing: old.id).flatMap { $0.contains(current ?? old.id) ? nil : $0 }
+                    .map { $0.tabs.compactMap { id in tabs.first { $0.id == id } } } ?? [old]
+            } ?? []
             // The tab being left behind starts its idle clock now, not when it was opened.
             if let old = previousTab {
                 old.lastActive = .now
                 // Whatever the sidebar does now: a hidden sidebar can still be peeked open.
                 // `refreshPreviewSnapshot` itself stands down while previews are off.
-                if oldValue != current {
-                    // A split being left: every pane was on screen, not only the focused one.
-                    let left = split(containing: old.id).flatMap { $0.contains(current ?? old.id) ? nil : $0 }
-                    let panes = left.map { $0.tabs.compactMap { id in tabs.first { $0.id == id } } } ?? [old]
-                    panes.forEach { $0.refreshPreviewSnapshot() }
-                }
+                if oldValue != current { leftPanes.forEach { $0.refreshPreviewSnapshot() } }
                 if oldValue != current {
                     old.easelSession?.liveItems.removeAll()
                     if let web = old.existingWeb { FullscreenNotice.hide(over: web, immediately: true) }
@@ -3877,7 +3935,7 @@ package struct Stash {
             if oldValue != current {
                 // PiP's script runner demands `tab.web`. Blank rows have no media;
                 // selecting or leaving one must not create an otherwise unused page.
-                if let old = previousTab, old.existingWeb != nil, !isTabLocked(old.id) {
+                for old in leftPanes where old.existingWeb != nil && !isTabLocked(old.id) {
                     PictureInPicture.enterIfPlaying(old)
                 }
                 if let selectedTab, selectedTab.existingWeb != nil {
@@ -4023,7 +4081,7 @@ package struct Stash {
     /// What `$palette` was: the current value on subscription, then every set, sent
     /// before the store changes.
     var palettePublisher: AnyPublisher<PaletteMode?, Never> { windowChrome.palettePublisher.eraseToAnyPublisher() }
-    /// Little Vane and Peek with the toolbar auto-hidden: each bump brings the bar back for
+    /// Little Vane with the toolbar auto-hidden: each bump brings the bar back for
     /// a moment (a shortcut acted on it), and a nonzero hold keeps it up while its Open in
     /// menu, an extension popup or a permission prompt is open. See `CompactBar`.
     @Published package var barReveal = 0
@@ -4437,7 +4495,7 @@ package struct Stash {
         return tabs.first { $0.id == current && !isTabLocked($0.id) }
     }
     /// What the card is drawing: the active tab, or every pane of its split.
-    var onScreenTabs: [Tab] {
+    package var onScreenTabs: [Tab] {
         let ids = activeSplit?.tabs ?? [current].compactMap { $0 }
         return ids.compactMap { id in tabs.first { $0.id == id && !isTabLocked(id) } }
     }
@@ -4610,6 +4668,7 @@ package struct Stash {
             if kind == .today { today.append((url, tab)) }
             if kind == .pinned { pinned.append((entry.home.flatMap(URL.init(string:)) ?? url, tab)) }
         }
+        restored = savedFavourites(over: restored)
         // Stable section grouping matches interactive end-of-section insertion without
         // rebuilding a growing kind array and shifting rows once per entry.
         tabs = TabKind.allCases.flatMap { kind in restored.filter { $0.kind == kind } }
@@ -4620,6 +4679,41 @@ package struct Stash {
             adoptTodayShape(tabs: today)
         } else {
             syncShapes()
+        }
+    }
+
+    /// The favourites are the profile's, written on every edit; this window's own row may be
+    /// older. iCloud or an import can change them while no window is open, and the old grid
+    /// would be written (and synced) back over the change.
+    private func savedFavourites(over restored: [Tab]) -> [Tab] {
+        guard !isPrivate, !isLittle,
+              UserDefaults.vane.object(forKey: TabStore.defaultsKey(.favourite, profileID)) != nil else { return restored }
+        var mine = restored.filter { $0.kind == .favourite }
+        let ids = Set(mine.map(\.id))
+        var peers = sharesTabs ? SharedTabs.favourites(for: self).filter { !ids.contains($0.id) } : []
+        let grid = Spaces.favourites(for: profileID).map { url -> Tab in
+            // One for one, so two favourites on the same url stay two.
+            if let i = mine.firstIndex(where: { $0.pinnedURL == url }) { return mine.remove(at: i) }
+            if let i = peers.firstIndex(where: { $0.pinnedURL == url }) { return peers.remove(at: i) }
+            let tab = makeBlankTab(as: .favourite)
+            tab.restore(url: url, home: url, parked: Parked())
+            return tab
+        }
+        // The saved list never holds a page it can't reopen, so its absence says nothing.
+        return grid + mine.filter { !TabAddress.restorable($0.pinnedURL) } + restored.filter { $0.kind != .favourite }
+    }
+
+    /// A link from a page with no strip of its own: a Little Vane's, or a pop-up's that
+    /// outlived the window it came from. An ordinary window of the same profile and privacy.
+    private static func openOutside(_ url: URL, profileID: UUID, isPrivate: Bool, focus: Bool) {
+        if let target = Windows.current(in: profileID, isPrivate: isPrivate) {
+            target.openBeside(url, focus: focus)
+            if focus { target.window?.makeKeyAndOrderFront(nil) }
+        } else if isPrivate {
+            Windows.open(isPrivate: true, urls: [url], focus: focus)
+        } else if let profile = ProfileManager.shared.profiles.first(where: { $0.id == profileID }) {
+            // Do not fall back to the globally selected profile if this one vanished.
+            Windows.open(isPrivate: isPrivate, urls: [url], profile: profile, focus: focus)
         }
     }
 
@@ -4634,12 +4728,18 @@ package struct Stash {
         // the bottom of a list of thirty tabs — and it is what the user just asked for, so
         // it takes focus where a ⌘-click does not. Out of a Little Arc there is no list to
         // be beside, and a page that escaped into the sidebar is not what was clicked.
-        t.onOpenBeside = { [weak self] u, focus in
-            guard let self else { return }
+        t.onOpenBeside = { [weak self, isPrivate, profileID] u, focus in
+            guard let self, TabStore.all.contains(where: { $0 === self }) else {
+                Self.openOutside(u, profileID: profileID, isPrivate: isPrivate, focus: focus)
+                return
+            }
             if isLittle { LittleArc.open(u, isPrivate: isPrivate, profileID: profileID) } else { openBeside(u, focus: focus) }
         }
-        t.onOpenLinkInBackground = { [weak self] url in
-            guard let self else { return }
+        t.onOpenLinkInBackground = { [weak self, isPrivate, profileID] url in
+            guard let self, TabStore.all.contains(where: { $0 === self }) else {
+                Self.openOutside(url, profileID: profileID, isPrivate: isPrivate, focus: false)
+                return
+            }
             if !isLittle {
                 openBeside(url, focus: false)
                 return
@@ -4655,17 +4755,11 @@ package struct Stash {
                         targetIsLittle: session.parent.isLittle) else { return nil }
                 return session.parent
             }
-            if let target = peekParent ?? Windows.current(in: profileID, isPrivate: isPrivate) {
-                target.openBeside(url, focus: false)
-            } else if isPrivate {
-                Windows.open(isPrivate: true, urls: [url], focus: false)
-            } else if let profile = ProfileManager.shared.profiles.first(where: { $0.id == profileID }) {
-                // Do not fall back to the globally selected profile if this one vanished.
-                Windows.open(isPrivate: isPrivate, urls: [url], profile: profile, focus: false)
-            }
+            if let peekParent { peekParent.openBeside(url, focus: false) }
+            else { Self.openOutside(url, profileID: profileID, isPrivate: isPrivate, focus: false) }
         }
-        t.onOpenContextLink = { [weak self, weak t] url, destination in
-            guard let self, let t else { return }
+        t.onOpenContextLink = { [weak t, isPrivate, profileID] url, destination in
+            guard let t else { return }
             switch destination {
             case .tab: t.onOpenLinkInBackground?(url)
             case .split: t.onOpenInSplit?(url)
@@ -4869,6 +4963,10 @@ package struct Stash {
     private func closeNow(_ id: Tab.ID, byScript: Bool, asPane: Bool, moving: Bool) {
         SharedTabs.flush()
         guard !isTabLocked(id), let i = tabs.firstIndex(where: { $0.id == id }) else { return }
+        // The page closed had the keyboard and is gone before the next one is up, so nothing
+        // hands it on by itself.
+        let shown = current == id
+        defer { if shown { focusPage() } }
         let tab = tabs[i]
         // A pinned row's × — and ⌘W on it — is a two-step, and this is the one place that
         // decides which step it is: the page goes first, the pin only after that. See
@@ -5942,6 +6040,9 @@ package struct Stash {
         // put a Space's tabs in a window that writes nothing back, and claim in the footer
         // to be showing a Space it can never save.
         guard !isLittle, !isPrivate, space.id != currentSpaceID else { return }
+        // A rename ends with the Space on screen, or its field is back, holding the keyboard,
+        // the next time this Space is.
+        renamingSpace = nil
         // A Space's profileID is the only link to its profile, and a store still never shows
         // another profile's tabs — everything it is built out of is that profile's. But the
         // strip runs across profiles, so a Space over the boundary is somewhere this *window*

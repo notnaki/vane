@@ -44,8 +44,8 @@ Actions. Click the address to edit it. In Split View each pane gets its own stri
 the sidebar hidden, the strip also holds the window buttons and the sidebar button, and
 you can drag it to move the window. The setting applies to every window.
 
-Little Vane and Peek keep their own bar. To hide it until you point at the top edge, turn
-on **Settings → Links → Auto-hide toolbar in Little Vane and Peek**.
+Little Vane keeps its own bar. To hide it until you point at the top edge, turn on
+**Settings → Links → Auto-hide toolbar in Little Vane**.
 
 ## Site Controls
 
@@ -264,9 +264,9 @@ you're offline, reconnect and choose **Try Again**.
 
 ## Updates
 
-Choose **Vane → Check for Updates…**. If a check or download fails, choose **Retry**. A
-downloaded update installs when you choose **Restart** in the update pill, which appears in
-every Space.
+Choose **Vane → Check for Updates…**. If a check or download fails, choose **Retry**. Once an
+update is in place, choose **Restart and Update** in the update pill, which appears in every
+Space, or just quit Vane: the new version opens next time.
 
 ## Shortcuts and keyboard navigation
 

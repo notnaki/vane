@@ -1,5 +1,6 @@
 import Foundation
 import vane
+import VaneCore
 
 /// `chrome.history` and `chrome.topSites` over the profile's history. Vane keeps visits,
 /// not Chrome's URL table: a page's `id` is its first remaining visit's, every visit is a
@@ -38,7 +39,7 @@ import vane
         if parts.percentEncodedPath.isEmpty { parts.percentEncodedPath = "/" }
         return parts.url ?? url
     }
-    nonisolated static func normalized(_ url: String) -> String { URL(string: url).map { normalized($0).absoluteString } ?? url }
+    nonisolated static func normalized(_ url: String) -> String { URL(page: url).map { normalized($0).absoluteString } ?? url }
 
     nonisolated static func item(_ page: HistoryPage) -> [String: Any] {
         ["id": String(page.id), "url": page.url, "title": page.title, "lastVisitTime": page.last.chromeTime,
@@ -59,7 +60,7 @@ import vane
     init(store: Store) { self.store = store }
 
     private func url(_ arguments: [String: Any]) throws -> String {
-        guard let text = arguments["url"] as? String, let url = URL(string: text), url.scheme != nil else {
+        guard let text = arguments["url"] as? String, let url = URL(page: text), url.scheme != nil else {
             throw ExtensionHost.Failure("Invalid URL.")
         }
         return ExtensionHistoryAPI.normalized(url).absoluteString
@@ -75,7 +76,7 @@ import vane
         return NSNull()
     }
 
-    func answer(_ operation: String, _ arguments: [String: Any]) throws -> Any {
+    func answer(_ operation: String, _ arguments: [String: Any]) async throws -> Any {
         switch operation {
         case "search":
             let words = (arguments["text"] as? String ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
@@ -83,7 +84,7 @@ import vane
             let end = try arguments["endTime"].map { try time($0, "endTime") } ?? .distantFuture
             // Chrome's default is 100; 0 means no limit.
             let limit = (arguments["maxResults"] as? NSNumber)?.intValue ?? 100
-            return store.historyPages(words, from: start, to: end, limit: limit > 0 ? limit : .max).map(ExtensionHistoryAPI.item)
+            return await store.historyPages(words, from: start, to: end, limit: limit > 0 ? limit : .max).map(ExtensionHistoryAPI.item)
         case "visits":
             let url = try url(arguments)
             guard let page = store.historyPage(url) else { return [Any]() }

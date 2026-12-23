@@ -5,12 +5,12 @@ import vane
 
 /// The odd members missing from namespaces WebKit already has: `tabs.discard`, `highlight`
 /// and the zoom settings; `action`'s badge text colour; `permissions`' host access requests;
-/// the `when` each alarm asked for (`ExtensionChromiumGaps.script`); and calls that answer as Chrome does for an extension outside the store or outside
+/// and calls that answer as Chrome does for an extension outside the store or outside
 /// ChromeOS kiosk mode. Each uses what Vane has: its tab unloading, its sidebar selection,
 /// its per-site zoom, its badge, Site Control's access switch and its store updater.
 @MainActor package enum ExtensionExtrasAPI {
     package nonisolated static func handles(_ operation: String) -> Bool {
-        ["tabs.", "action.", "permissions.", "runtime.", "alarms."].contains { operation.hasPrefix($0) }
+        ["tabs.", "action.", "permissions.", "runtime."].contains { operation.hasPrefix($0) }
     }
 
     /// Chrome's own words for its kiosk-only calls.
@@ -153,6 +153,8 @@ extension ExtensionHost {
             tab.suspend()
             sync()
             return tab.suspended
+        case "tabs.movedInDocument":
+            return try named().extensionMovedInDocument
         case "tabs.splitToken":
             return try tabGroups.resolve(shim, for: context).tab.id.uuidString
         case "tabs.createSplit":
@@ -215,15 +217,6 @@ extension ExtensionHost {
             try extras.removeRequest(context, tab: try named(), pattern: arguments["pattern"] as? String)
             objectWillChange.send()
             return NSNull()
-        case "alarms.when":
-            // An alarm a minute past its time has fired, or moved on to its next period.
-            let id = ObjectIdentifier(context), now = Date.now.chromeTime
-            var times = (extras.alarmTimes[id] ?? [:]).filter { $0.value > now - 60_000 }
-            times[arguments["name"] as? String ?? ""] = (arguments["when"] as? NSNumber)?.doubleValue
-            extras.alarmTimes[id] = times
-            return NSNull()
-        case "alarms.times":
-            return extras.alarmTimes[ObjectIdentifier(context)] ?? [:]
         case "runtime.requestUpdateCheck":
             // Vane updates store extensions from the store; it has nowhere to look for others.
             guard let path = path(of: context), let source = storeSource(for: path) else { return ["status": "no_update"] }

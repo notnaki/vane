@@ -70,6 +70,15 @@ import XCTest
         XCTAssertEqual(Updater.action(for: .failed("v99.0.0"))?.title, "Releases")
         XCTAssertTrue(Updater.mayArm(tag: "v99.0.0", over: .failed(nil), working: false))
         XCTAssertFalse(Updater.mayArm(tag: "v99.0.0", over: .failed("v99.0.0"), working: false))
+        // A Mac that won't let Vane write to its folder: refused the same way, and says why.
+        let denied = NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError,
+                             userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))])
+        XCTAssertTrue(Release.isBlockedInstall(denied))
+        XCTAssertFalse(Release.isBlockedInstall(NSError(domain: "x", code: 1, userInfo: [UpdateInstaller.permanentFailureKey: true])))
+        XCTAssertFalse(Updater.mayArm(tag: "v99.0.0", over: .blocked("v99.0.0"), working: false))
+        XCTAssertTrue(Updater.mayArm(tag: "v99.0.0", over: .blocked("v99.0.0"), working: false, manual: true))
+        XCTAssertEqual(Updater.action(for: .blocked("v99.0.0"))?.title, "Releases")
+        XCTAssertTrue(Updater.status(for: .blocked("v99.0.0"))?.contains("Ask an administrator") == true)
         // The card's closed pill says where the update got to; offer and relaunch need only the title.
         XCTAssertEqual(Updater.status(for: .downloading(0.42)), "Downloading… 42%")
         XCTAssertEqual(Updater.status(for: .failed(nil)), "Update failed")

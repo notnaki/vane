@@ -161,8 +161,8 @@ import vane
         }
         switch namespace {
         case "bookmarks": return name == "watch" ? await bookmarks.watch(arguments) : try await bookmarks.answer(name, arguments)
-        case "history": return name == "watch" ? await history.watch(arguments) : try history.answer(name, arguments)
-        case "topSites": return Store.store(for: profileID).mostVisited(limit: 20).map { ["url": $0.url, "title": $0.title] }
+        case "history": return name == "watch" ? await history.watch(arguments) : try await history.answer(name, arguments)
+        case "topSites": return await Store.store(for: profileID).mostVisited(limit: 20).map { ["url": $0.url, "title": $0.title] }
         case "sessions":
             return name == "watch" ? await sessions.watch(arguments) : try sessions.answer(name, arguments, for: context, window: window)
         case "browsingData": return try await ExtensionBrowsingDataAPI.answer(name, arguments, profileID: profileID)

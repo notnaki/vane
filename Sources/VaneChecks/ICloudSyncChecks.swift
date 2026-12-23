@@ -153,6 +153,7 @@ enum ICloudSyncChecks {
         guard let defaults = UserDefaults(suiteName: suite) else { return [("a scratch preferences suite opens", false)] }
         // Sync on, for History and Easels only.
         defaults.set(true, forKey: "icloud.enabled")
+        defaults.set("local", forKey: "icloud.deviceID")   // the seeded journal's
         for category in ICloudCategory.allCases { defaults.set([.history, .easels].contains(category), forKey: "icloud.category." + category.rawValue) }
         var result: [(String, Bool)] = []
         let manager = ProfileManager(directory: root, sandboxed: true)
@@ -187,6 +188,7 @@ enum ICloudSyncChecks {
         try await seed.capture(synced + [later, removed, gone, tab, c, d, e, f], enabled: seeded)
         let shared = await seed.pending(enabled: seeded)
         try await seed.acknowledge(shared)
+        try await seed.markApplied(synced + [later, removed, gone, tab, c, d, e, f], enabled: seeded)
         // After the backup, another Mac deleted c and edited e; this Mac never heard.
         let other = try ICloudJournal(directory: root.appendingPathComponent("other"), deviceID: "other")
         try await other.merge(shared)
@@ -251,7 +253,7 @@ enum ICloudSyncChecks {
         transport.incoming = unheard
         transport.modified = [c.key: Date().addingTimeInterval(-3600), e.key: Date().addingTimeInterval(3600)]
         await controller.syncNow()
-        let firstSent = Set(transport.sent.map(\.key))
+        let firstSent = Set((transport.exchanges.first ?? []).map(\.key))
         let first = try await baseline()
         let journal = try ICloudJournal(directory: root, deviceID: "local")
         let fences = await journal.deletionFences()
@@ -267,7 +269,7 @@ enum ICloudSyncChecks {
         result.append(("…and one deleted after the restore stays deleted", easels.items[d.key] == nil))
         result.append(("…and nothing restored is sent before the exchange puts it back", firstSent.isDisjoint(with: [c.key, d.key, e.key])))
 
-        // The next sync sends what the first one put back; the other Mac takes it.
+        // What the first exchange put back goes with the next one; the other Mac takes it.
         transport.incoming = []; transport.modified = [:]
         await controller.syncNow()
         try await other.merge(transport.sent)
@@ -364,11 +366,12 @@ enum ICloudSyncChecks {
 @MainActor private final class RestoreCheckTransport: ICloudTransport {
     var incoming: [ICloudRecord] = []
     var modified: [String: Date] = [:]
-    private(set) var sent: [ICloudRecord] = []
+    private(set) var exchanges: [[ICloudRecord]] = []
+    var sent: [ICloudRecord] { exchanges.flatMap { $0 } }
     func account() async throws -> String { "restore-check" }
     func exchange(pending: [ICloudRecord], enabled: Set<ICloudCategory>, state: Data?, epochs: [ICloudCategory: String],
                   persistState: @escaping @Sendable (Data) async throws -> Void) async throws -> ICloudExchange {
-        sent += pending
+        exchanges.append(pending)
         return ICloudExchange(received: incoming, acknowledged: pending, state: Data([1]), modified: modified)
     }
     func remove(_ categories: Set<ICloudCategory>) async throws { throw ICloudFailure.unavailable("offline check") }

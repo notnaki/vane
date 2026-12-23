@@ -2,6 +2,7 @@ import AppKit
 import SQLite3
 import SwiftUI
 import vane
+import VaneCore
 
 /// One detected profile directory. `path` is the directory that holds the data files, so
 /// callers never have to know a vendor's layout.
@@ -261,34 +262,48 @@ extension BrowserImport {
     struct Source: Sendable {
         let visits: [(url: URL, title: String, at: Date)]
         let bookmarks: [BookmarkImportItem]
+        /// Why one of the two is missing: History could not be read, but the bookmarks could.
+        var issue: (any Error)?
+    }
+
+    /// `error` for an alert, with what to do about a file its browser holds on to.
+    static func advice(_ error: any Error, browser: String) -> String {
+        (error as? Failure)?.kind == .busy ? "Quit \(browser) and import again. " + error.localizedDescription : error.localizedDescription
     }
 
     static func readSource(from p: BrowserProfile) throws -> Source {
         var visits: [(url: String, title: String, at: Date)] = []
         var marks: [NativeBookmark] = []
+        var issue: (any Error)?, anyRead = false
+        /// History or the bookmarks: either alone is worth importing.
+        func part(_ read: () throws -> Void) throws {
+            do { try read(); anyRead = true }
+            catch is CancellationError { throw CancellationError() }
+            catch { issue = issue ?? error }
+        }
 
         switch family(of: p) {
         case .indie(let indie):
             let library = try indie.read(p.path)
             return Source(visits: library.history, bookmarks: library.bookmarks)
         case .orion:
-            if p.hasHistory {
+            if p.hasHistory { try part {
                 let file = p.path.appendingPathComponent("history")
                 try query(file, """
                     SELECT i.URL, i.TITLE, strftime('%s', v.VISIT_TIME) FROM history_items i
                     JOIN visits v ON v.HISTORY_ITEM_ID = i.ID
                     WHERE strftime('%s', v.VISIT_TIME) IS NOT NULL ORDER BY v.VISIT_TIME DESC
                     """) { visits.append((text($0, 0), text($0, 1), Date(timeIntervalSince1970: sqlite3_column_double($0, 2)))) }
-            }
-            if p.hasBookmarks { marks = try orionBookmarks(p.path.appendingPathComponent("favourites.plist")) }
+            } }
+            if p.hasBookmarks { try part { marks = try orionBookmarks(p.path.appendingPathComponent("favourites.plist")) } }
         case .safari:
-            if p.hasBookmarks { marks = try safariBookmarksFile(p.path.appendingPathComponent("Bookmarks.plist")) }
-            if p.hasHistory { visits = try safariHistory(p.path.appendingPathComponent("History.db")) }
+            if p.hasBookmarks { try part { marks = try safariBookmarksFile(p.path.appendingPathComponent("Bookmarks.plist")) } }
+            if p.hasHistory { try part { visits = try safariHistory(p.path.appendingPathComponent("History.db")) } }
 
         case .firefox:
             let places = p.path.appendingPathComponent("places.sqlite")
-            if p.hasHistory {
-                try snapshot(places) { db in
+            if p.hasHistory { try part {
+                try snapshot(places, copying: true) { db in
                     let hasVisits = try hasTable("moz_historyvisits", in: db, file: places)
                     // Redirect hops and embedded frames, which Firefox never shows either.
                     let shown = try hasColumn("hidden", of: "moz_places", in: db, file: places) ? "hidden = 0" : "1"
@@ -303,15 +318,13 @@ extension BrowserImport {
                         visits.append((text($0, 0), text($0, 1), firefoxTime(sqlite3_column_int64($0, 2))))
                     }
                 }
-            }
-            if p.hasBookmarks {
-                marks = try firefoxBookmarks(places)
-            }
+            } }
+            if p.hasBookmarks { try part { marks = try firefoxBookmarks(places) } }
 
         case .chromium:
-            if p.hasHistory {
+            if p.hasHistory { try part {
                 let file = p.path.appendingPathComponent("History")
-                try snapshot(file) { db in
+                try snapshot(file, copying: true) { db in
                     let hasVisits = try hasTable("visits", in: db, file: file)
                     // As above: Chrome's History leaves these out.
                     let shown = try hasColumn("hidden", of: "urls", in: db, file: file) ? "hidden = 0" : "1"
@@ -326,16 +339,17 @@ extension BrowserImport {
                         visits.append((text($0, 0), text($0, 1), chromiumTime(sqlite3_column_int64($0, 2))))
                     }
                 }
-            }
-            if p.hasBookmarks {
+            } }
+            if p.hasBookmarks { try part {
                 let files = ["Bookmarks", accountBookmarks].map(p.path.appendingPathComponent)
                     .filter { FileManager.default.fileExists(atPath: $0.path) }
                 // Neither there: read the first anyway, for its error.
                 for file in files.isEmpty ? [p.path.appendingPathComponent("Bookmarks")] : files {
                     marks += try checkedChromiumBookmarks(read(file))
                 }
-            }
+            } }
         }
+        if let issue, !anyRead { throw issue }
 
         // Arc replacements on Chromium keep some of their own too (Crest's per-Space history,
         // Magnetite's per-Space bookmarks) beside the Chromium profile.
@@ -350,22 +364,23 @@ extension BrowserImport {
             extra = (try? indie.read(folder)) ?? IndieImport.Library()
         }
         let history = visits.compactMap { visit -> (url: URL, title: String, at: Date)? in
-            guard let url = URL(string: visit.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+            guard let url = URL(page: visit.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                   url.host?.isEmpty == false else { return nil }
             return (url, visit.title, visit.at)
         }
         let bookmarks = marks.compactMap { mark -> BookmarkImportItem? in
-            guard let url = URL(string: mark.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+            guard let url = URL(page: mark.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                   url.host?.isEmpty == false else { return nil }
             return BookmarkImportItem(url: url, title: mark.title, folder: mark.folder, at: mark.at)
         }
-        return Source(visits: history + extra.history, bookmarks: bookmarks + extra.bookmarks)
+        return Source(visits: history + extra.history, bookmarks: bookmarks + extra.bookmarks, issue: issue)
     }
 
     @MainActor static func importAll(from p: BrowserProfile,
                                      profileID: UUID = ProfileManager.activeProfileID) throws
         -> (history: Int, bookmarks: Int) {
         let source = try readSource(from: p)
+        if let issue = source.issue { throw issue }
         let store = Store.store(for: profileID)
         guard let result = store.importBrowserData(visits: source.visits, bookmarks: source.bookmarks) else {
             throw Failure("Could not save imported history and bookmarks. " + (store.lastHistoryError ?? "Try again."))
@@ -375,13 +390,13 @@ extension BrowserImport {
 
     @MainActor static func importAllAsync(from p: BrowserProfile, profileID: UUID,
                                            admission: ImportOperations.Admission? = nil) async throws
-        -> (history: Int, bookmarks: Int) {
+        -> (history: Int, bookmarks: Int, issue: (any Error)?) {
         try await ImportOperations.run(admission) { accepted in
             let destination = Store.store(for: profileID)
             let source = try await ImportWork.run { try readSource(from: p) }
             try Task.checkCancellation()
             let result = try await destination.importBrowserDataAsync(visits: source.visits, bookmarks: source.bookmarks, admission: accepted)
-            return (result.history, result.bookmarks.imported)
+            return (result.history, result.bookmarks.imported, source.issue)
         }
     }
 
@@ -398,6 +413,7 @@ extension BrowserImport {
     struct ReviewedResult {
         var history = 0
         var bookmarks = 0
+        var libraryIssue: String?
         var sessions: ChromiumCookies.Report?
         var sessionsIssue: String?
         /// Zen only: Spaces, pinned tabs, folders and Essentials.
@@ -423,6 +439,7 @@ extension BrowserImport {
                 let committed = try await destination.importBrowserDataAsync(visits: data.visits, bookmarks: data.bookmarks, admission: admission)
                 result.history = committed.history
                 result.bookmarks = committed.bookmarks.imported
+                result.libraryIssue = data.issue.map { advice($0, browser: source.browser) }
             }
             if includeTabs, let readTabs = tabReader(for: source) {
                 var sidebar: ArcSidebar?
@@ -498,7 +515,7 @@ extension BrowserImport {
             } catch is CancellationError {
                 result.sessions = .init(skipped: rowCount, stopped: true)
             } catch {
-                result.sessionsIssue = "Cookies were not imported. " + error.localizedDescription
+                result.sessionsIssue = "Cookies were not imported. " + advice(error, browser: source.browser)
             }
             return result
         }
@@ -522,7 +539,7 @@ extension BrowserImport {
         } catch is CancellationError {
             result.sessions = .init(stopped: true)
         } catch {
-            result.sessionsIssue = "Cookies were not imported. " + error.localizedDescription
+            result.sessionsIssue = "Cookies were not imported. " + advice(error, browser: source.browser)
         }
     }
 
@@ -692,7 +709,7 @@ extension BrowserImport {
     }
 
     private static func firefoxBookmarks(_ file: URL) throws -> [NativeBookmark] {
-        try snapshot(file) { db in
+        try snapshot(file, copying: true) { db in
             var columns = Set<String>()
             try query(db: db, file: file, sql: "PRAGMA table_info(moz_bookmarks)") { columns.insert(text($0, 1)) }
             let dateColumn = columns.contains("dateAdded") ? "b.dateAdded" : "NULL"
@@ -918,31 +935,60 @@ extension BrowserImport {
     }
 
     /// SQLite's backup API makes a consistent snapshot, including committed WAL rows,
-    /// while the source browser is running. The source connection is read-only and the
-    /// snapshot lives in memory, so no credential database is copied to temporary files.
+    /// while the source browser is running, if it lets go of the file between writes. The
+    /// source connection is read-only and the snapshot lives in memory. Chromium and Firefox
+    /// hold theirs for as long as they run: `copying` then reads a temporary copy, never asked
+    /// for a database of passwords or cookies, so no credentials are copied to other files.
     nonisolated static func query(_ file: URL, _ sql: String, _ row: (OpaquePointer) -> Void) throws {
-        try snapshot(file) { db in try query(db: db, file: file, sql: sql, row) }
+        try snapshot(file, copying: true) { db in try query(db: db, file: file, sql: sql, row) }
     }
 
-    nonisolated static func snapshot<Value>(_ file: URL, _ read: (OpaquePointer) throws -> Value) throws -> Value {
+    nonisolated static func snapshot<Value>(_ file: URL, copying: Bool = false,
+                                            _ read: (OpaquePointer) throws -> Value) throws -> Value {
         try guardReadable(file)
-        do { return try snapshot(file, immutable: false, read) }
+        do { return try snapshot(file, flags: SQLITE_OPEN_READONLY, read) }
+        catch let failure as Failure where failure.kind == .busy && copying {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("import-" + UUID().uuidString)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            defer { try? FileManager.default.removeItem(at: folder) }
+            // Written to, for the browser's unfinished transactions to be undone in it.
+            return try snapshot(copy(file, into: folder), flags: SQLITE_OPEN_READWRITE, read)
+        }
         catch let failure as Failure where failure.code & 0xff == SQLITE_CANTOPEN
             && !FileManager.default.fileExists(atPath: file.path + "-wal") {
             // A WAL database whose browser has quit has no -wal/-shm beside it, and a
             // read-only open must create the -shm: the sandbox's read-only exception says
             // no. No -wal means no writer, so the file alone is the whole database.
-            return try snapshot(file, immutable: true, read)
+            return try snapshot(file, flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, read)
         }
     }
 
-    nonisolated private static func snapshot<Value>(_ file: URL, immutable: Bool,
+    /// The database with its log beside it, taken again if the browser wrote meanwhile.
+    nonisolated private static func copy(_ file: URL, into folder: URL) throws -> URL {
+        let fm = FileManager.default
+        let parts = ["", "-wal", "-journal"].map { (from: file.path + $0, to: folder.appendingPathComponent(file.lastPathComponent + $0).path) }
+        func state() -> [String] {
+            parts.map { part in
+                guard let values = try? fm.attributesOfItem(atPath: part.from) else { return "" }
+                return "\(values[.size] ?? 0) \((values[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0)"
+            }
+        }
+        for _ in 0..<5 {
+            let before = state()
+            for part in parts {
+                try? fm.removeItem(atPath: part.to)
+                if fm.fileExists(atPath: part.from) { try fm.copyItem(atPath: part.from, toPath: part.to) }
+            }
+            if state() == before { return folder.appendingPathComponent(file.lastPathComponent) }
+        }
+        throw snapshotFailure(file, code: SQLITE_BUSY)
+    }
+
+    nonisolated private static func snapshot<Value>(_ file: URL, flags: Int32,
                                                     _ read: (OpaquePointer) throws -> Value) throws -> Value {
         var source: OpaquePointer?
         defer { sqlite3_close(source) }
-        let opened = immutable
-            ? sqlite3_open_v2(file.absoluteString + "?immutable=1", &source, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil)
-            : sqlite3_open_v2(file.path, &source, SQLITE_OPEN_READONLY, nil)
+        let opened = sqlite3_open_v2(flags & SQLITE_OPEN_URI == 0 ? file.path : file.absoluteString + "?immutable=1", &source, flags, nil)
         guard opened == SQLITE_OK else {
             throw snapshotFailure(file, code: opened)
         }
@@ -1162,7 +1208,7 @@ extension BrowserImport {
                 done.messageText = "Imported from \(chosen.browser)"
                 done.accessory = AnyView(StyledAlertRows(rows: resultRows(result, includeSessions: includeSessions,
                     includeLibrary: includeLibrary)))
-                if result.sessionsIssue != nil || result.layoutIssue != nil || (result.sessions?.failed ?? 0) > 0 {
+                if result.libraryIssue != nil || result.sessionsIssue != nil || result.layoutIssue != nil || (result.sessions?.failed ?? 0) > 0 {
                     done.symbol = "exclamationmark.triangle"
                 }
             } catch is CancellationError {
@@ -1172,7 +1218,7 @@ extension BrowserImport {
             } catch {
                 done.symbol = "exclamationmark.triangle"
                 done.messageText = "Could not import from \(chosen.browser)."
-                done.informativeText = error.localizedDescription
+                done.informativeText = advice(error, browser: chosen.browser)
             }
             progress.close()
             done.runModal()
@@ -1208,6 +1254,7 @@ extension BrowserImport {
                 rows.append(.init("minus", "\(layout.spacesSkipped.formatted()) Spaces already existed by name and were kept as they were"))
             }
         }
+        if let issue = result.libraryIssue { rows.append(.init("exclamationmark.triangle", issue, tint: .orange)) }
         if let issue = result.layoutIssue { rows.append(.init("exclamationmark.triangle", issue, tint: .orange)) }
         if let issue = result.sessionsIssue { rows.append(.init("exclamationmark.triangle", issue, tint: .orange)) }
         if includeSessions { rows.append(.init("info.circle", "Cookies do not guarantee sign-in. Some sites require signing in again.")) }

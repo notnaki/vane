@@ -400,7 +400,6 @@ struct NativePillEnvironment: Equatable {
         guard let store, let u = tab?.currentURL else { return }
         CleanLink.copy(u)
         store.feedback.copied(u)
-        axAnnounce("Link copied.")
         Toasts.show("Copied URL", icon: .symbol("link"), in: store)
     }
 

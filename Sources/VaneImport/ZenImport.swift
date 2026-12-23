@@ -2,6 +2,7 @@ import Compression
 import Foundation
 import SQLite3
 import vane
+import VaneCore
 
 /// Zen's sidebar — Spaces, their pinned tabs and folders, open tabs, and Essentials — read
 /// into the same `ArcSidebar` the Arc import writes, so a Zen Space comes up through exactly
@@ -97,7 +98,7 @@ enum ZenImport {
     }
 
     private static func web(_ raw: Any?) -> URL? {
-        guard let raw = raw as? String, let url = URL(string: raw),
+        guard let raw = raw as? String, let url = URL(page: raw),
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false else { return nil }
         return url
     }
@@ -257,7 +258,7 @@ enum ZenImport {
         let isZen = ["zen-sessions.jsonlz4", "zen-themes.json", "zen-keyboard-shortcuts.json"]
             .contains { fm.fileExists(atPath: profile.appendingPathComponent($0).path) }
         if isZen, fm.fileExists(atPath: places.path) {
-            try? BrowserImport.snapshot(places) { db in
+            try? BrowserImport.snapshot(places, copying: true) { db in
                 if (try? tableExists("zen_workspaces", db)) == true {
                     try? BrowserImport.query(db: db, file: places, sql:
                         "SELECT uuid, name, icon, position, theme_colors, theme_opacity, theme_texture FROM zen_workspaces ORDER BY position") { st in

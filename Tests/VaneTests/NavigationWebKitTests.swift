@@ -38,6 +38,40 @@ import XCTest
         return navigation
     }
 
+    /// Password fill stood aside for the load Stop had ended, on a page that never left.
+    func testStopEndsTheLoadThePageWasLeavingFor() async throws {
+        server.pages["/login"] = "<title>Login</title><a id='slow' href='/held'>Slow</a>"
+        try await load("/login")
+        server.heldPaths.insert("/held")
+        defer { server.heldPaths.remove("/held") }
+        let elsewhere = try server.url("/elsewhere"), login = try server.url("/login")
+        _ = try await tab.web.evaluateJavaScript("document.getElementById('slow').click()")
+        try await compatibilityWait { self.server.requests.contains { $0.hasPrefix("GET /held ") } && self.tab.loading }
+        XCTAssertFalse(tab.leftPage(elsewhere), "a load is under way")
+        tab.stop()
+        try await compatibilityWait { self.tab.leftPage(elsewhere) }
+        XCTAssertEqual(tab.address, login.absoluteString)
+        XCTAssertFalse(tab.leftPage(login))
+    }
+
+    /// A waking tab names its page before anything of it has arrived. Stopped there, WebKit has
+    /// no url left, and a tab without one is not saved.
+    func testStopKeepsTheAddressOfATabThatWasWaking() async throws {
+        let sleeper = try server.url("/sleeper")
+        try await load("/sleeper")
+        tab.suspend()
+        XCTAssertTrue(tab.suspended)
+        server.heldPaths.insert("/sleeper")
+        defer { server.heldPaths.remove("/sleeper") }
+        tab.resume()
+        try await compatibilityWait { self.server.requests.filter { $0.hasPrefix("GET /sleeper ") }.count == 2 && self.tab.loading }
+        tab.stop()
+        try await compatibilityWait { !self.tab.web.isLoading && self.tab.web.url == nil }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(tab.currentURL, sleeper)
+        XCTAssertEqual(tab.address, sleeper.absoluteString)
+    }
+
     func testPOSTReloadRequiresConsentInsteadOfRepeatingSubmission() async throws {
         server.pages["/form"] = "<title>Form</title><form method='post' action='/submit'><input name='value' value='once'></form>"
         try await load("/form")
@@ -492,7 +526,8 @@ import XCTest
     }
 
     func testRestoringSimulatedHTTPSFailureDoesNotRegainSecureClaim() async throws {
-        let failed = URL(string: "https://unreachable.invalid/restore")!
+        // Refused at once: a made-up name fails only as fast as the machine's DNS says no.
+        let failed = URL(string: "https://127.0.0.1:2/restore")!
         tab.show(URLError(.cannotConnectToHost, userInfo: [NSURLErrorFailingURLErrorKey: failed]), in: tab.web)
         try await compatibilityWait { self.tab.title == "Connection refused" && !self.tab.loading }
         let restored = Tab(isPrivate: true, profileID: UUID())

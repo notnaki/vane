@@ -323,7 +323,7 @@ import SwiftUI
     package static func handleKey(_ event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard event.type == .keyDown, mods.contains(.command),
-              event.charactersIgnoringModifiers?.lowercased() == "o",
+              event.chordCharacters?.lowercased() == "o",
               let store = store(of: NSApp.keyWindow) else { return false }
         switch mods {
         case [.command]:            openInCurrentSpace(store)
@@ -460,7 +460,7 @@ struct LittleArcBar: View {
 
 // MARK: - Auto-hidden toolbar
 
-/// Settings › Links › "Auto-hide toolbar in Little Vane and Peek". Off by default, and off
+/// Settings › Links › "Auto-hide toolbar in Little Vane". Off by default, and off
 /// is exactly the old layout: the bar above, the page under it. On, the page takes the bar's
 /// room and the bar slides down over it — never pushing it — from the window's top edge.
 /// Website dialogs (`WebsitePopupWindow`) keep their origin strip regardless.

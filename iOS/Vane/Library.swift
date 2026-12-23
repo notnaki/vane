@@ -5,6 +5,50 @@ import CryptoKit
 /// The two names the shared Mac sync files expect from the app around them.
 enum Store {
     static let directory = URL.applicationSupportDirectory.appending(path: "Vane", directoryHint: .isDirectory)
+
+    /// Files that are there but could not be read at launch (the phone not unlocked since it
+    /// started). Never written over by this run, which began without what they hold.
+    nonisolated(unsafe) private static var unread: Set<URL> = []
+    private static let lock = NSLock()
+
+    /// A file's bytes; nil when there is none, or it can't be read now.
+    static func read(_ file: URL) -> Data? {
+        do { return try Data(contentsOf: file) }
+        catch {
+            if FileManager.default.fileExists(atPath: file.path) { lock.withLock { _ = unread.insert(file) } }
+            return nil
+        }
+    }
+    /// A saved list. An entry this version can't read is left out rather than taking the rest
+    /// with it, and the file as it was is kept beside it, since the next save replaces it.
+    static func list<T: Decodable>(_ type: T.Type, in file: URL) -> [T] {
+        guard let data = read(file) else { return [] }
+        let entries = try? JSONDecoder().decode([Entry<T>].self, from: data)
+        if entries?.contains(where: { $0.value == nil }) ?? true { keepUnreadable(file) }
+        return entries?.compactMap(\.value) ?? []
+    }
+    private struct Entry<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) { value = try? T(from: decoder) }
+    }
+    static func keepUnreadable(_ file: URL) {
+        let copy = file.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))")
+        do { try FileManager.default.copyItem(at: file, to: copy) }
+        catch CocoaError.fileWriteFileExists {}
+        catch { lock.withLock { _ = unread.insert(file) } }
+    }
+    /// Clearing a list clears the copies kept of it too.
+    static func forgetUnreadable(_ file: URL) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        where name.hasPrefix(file.lastPathComponent + ".unreadable-") {
+            try? FileManager.default.removeItem(at: directory.appending(path: name))
+        }
+    }
+    static func write(_ data: Data, to file: URL) throws {
+        guard !lock.withLock({ unread.contains(file) }) else { throw CocoaError(.fileWriteNoPermission) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
 }
 struct Profile {
     let id: UUID
@@ -71,10 +115,18 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         let base: Set<ICloudCategory> = [.profiles, .spaces, .favourites, .pinnedTabs, .sidebarFolders, .bookmarks, .openTabs]
         return syncHistory ? base.union([.history]) : base
     }
-    private(set) var items: [String: ICloudItem] = [:] { didSet { historyCache = nil } }
-    /// `syncedHistory`, decoded and sorted once per change to the records rather than on every read
-    /// (search reads it on each keystroke).
-    @ObservationIgnored private var historyCache: [Visit]?
+    private(set) var items: [String: ICloudItem] = [:] { didSet { kept = [:] } }
+    /// What the views read, decoded and sorted once per change to the records rather than on
+    /// every redraw or keystroke.
+    @ObservationIgnored private var kept: [String: Any] = [:]
+    private func once<T>(_ name: String, _ make: ([String: ICloudItem]) -> T) -> T {
+        // Read through the observed property, so views reading this still update when records change.
+        let items = self.items
+        if let value = kept[name] as? T { return value }
+        let value = make(items)
+        kept[name] = value
+        return value
+    }
     let deviceID: String
     var deviceName = "iPhone"
     /// This device's open tabs, published as its own `openTabs` records.
@@ -87,13 +139,18 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     /// `restore`: captured before that, everything missing would read as deleted here and
     /// iCloud would delete it on every device.
     private(set) var lost = UserDefaults.standard.bool(forKey: "libraryLost")
-    /// The last save failed (a full disk): what's on disk is older than `items`.
-    @ObservationIgnored private var unsaved = false
+    /// Saves asked for, and the last of them on disk: apart while one waits, or failed (a full disk).
+    @ObservationIgnored private var revision = 0
+    @ObservationIgnored private var written = 0
+    @ObservationIgnored private var writeTask: Task<Void, Never>?
+    private static let disk = DispatchQueue(label: "library", qos: .userInitiated)
 
     init(deviceID: String) {
         self.deviceID = deviceID
-        do { items = try JSONDecoder().decode([String: ICloudItem].self, from: Data(contentsOf: file)) }
-        catch { if FileManager.default.fileExists(atPath: file.path) { setLost(true) } }
+        if let data = Store.read(file) {
+            do { items = try JSONDecoder().decode([String: ICloudItem].self, from: data) }
+            catch { Store.keepUnreadable(file); setLost(true) }
+        }
         keepASpace()
     }
     /// There is always a Space to be in, as when the app first opens.
@@ -108,11 +165,15 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     }
     private func position(_ item: ICloudItem) -> Int { value(item, "position", Int.self) ?? .max }
     private func all(_ category: ICloudCategory) -> [ICloudItem] {
-        items.values.filter { $0.category == category }.sorted { (position($0), $0.id) < (position($1), $1.id) }
+        once("all|\(category.rawValue)") { items in
+            items.values.filter { $0.category == category }.map { (position($0), $0) }
+                .sorted { ($0.0, $0.1.id) < ($1.0, $1.1.id) }.map(\.1)
+        }
     }
 
     /// Synced profiles in the Mac's order, then this phone's own.
-    var spaces: [SpaceRow] {
+    var spaces: [SpaceRow] { once("spaces", readSpaces) }
+    private func readSpaces(_ items: [String: ICloudItem]) -> [SpaceRow] {
         let order = Dictionary(all(.profiles).enumerated().compactMap { index, item in item.profileID.map { ($0, index) } }, uniquingKeysWith: min)
         // The Mac's global Space order, when it has one, wins over per-profile positions.
         let global = items.values.first(where: \.isSpaceOrder).flatMap { value($0, "ids", [UUID].self) } ?? []
@@ -132,6 +193,9 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     /// The Spaces a profile's favourites are shared by.
     func spaceIDs(profile: UUID) -> [UUID] { spaces.filter { $0.profileID == profile }.map(\.id) }
     func favourites(profile: UUID) -> [LinkRow] {
+        once("favourites|\(profile)") { _ in readFavourites(profile: profile) }
+    }
+    private func readFavourites(profile: UUID) -> [LinkRow] {
         all(.favourites).filter { $0.profileID == profile }.compactMap { item in
             guard let raw = value(item, "url", String.self), let url = URL(string: raw) else { return nil }
             let host = url.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
@@ -141,16 +205,34 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     /// Pinned tabs not inside a folder.
     func pinned(space: UUID) -> [LinkRow] { pinnedRows(space: space, folder: nil) }
     private func pinnedRows(space: UUID, folder: UUID?) -> [LinkRow] {
-        all(.pinnedTabs).filter { $0.parentID == space.uuidString && value($0, "parentFolderID", UUID?.self) ?? nil == folder }.compactMap(pinnedRow)
+        let filed: [UUID?: [LinkRow]] = once("pins|\(space)") { _ in
+            all(.pinnedTabs).filter { $0.parentID == space.uuidString }.reduce(into: [:]) { filed, item in
+                if let row = pinnedRow(item) { filed[value(item, "parentFolderID", UUID?.self) ?? nil, default: []].append(row) }
+            }
+        }
+        return filed[folder] ?? []
     }
     private func pinnedRow(_ item: ICloudItem) -> LinkRow? {
         guard let url = value(item, "url", URL.self) else { return nil }
-        let title = value(item, "customName", String.self) ?? value(item, "title", String.self)
+        // An empty name is the Mac's "the page's own title".
+        let name = value(item, "customName", String.self).flatMap { $0.isEmpty ? nil : $0 }
+        let title = name ?? value(item, "title", String.self)
         return LinkRow(id: item.key, url: url, title: title.flatMap { $0.isEmpty ? nil : $0 } ?? url.host() ?? url.absoluteString)
+    }
+    /// Every favourite's and pin's address; nil while the saved library is missing.
+    var homes: Set<URL>? {
+        if lost { return nil }
+        return once("homes") { _ in
+            Set(all(.favourites).compactMap { value($0, "url", String.self).flatMap(URL.init(string:)) } + all(.pinnedTabs).compactMap { value($0, "url", URL.self) })
+        }
     }
     /// This page's pin, whatever folder it's in. A locked folder keeps what it holds to itself.
     func pin(_ url: URL, space: UUID) -> LinkRow? {
-        all(.pinnedTabs).first { $0.parentID == space.uuidString && value($0, "url", URL.self) == url && !inLockedFolder($0) }.flatMap(pinnedRow)
+        let pins: [URL: LinkRow] = once("pinned|\(space)") { _ in
+            all(.pinnedTabs).filter { $0.parentID == space.uuidString && !inLockedFolder($0) }.compactMap(pinnedRow)
+                .reduce(into: [:]) { pins, row in if pins[row.url] == nil { pins[row.url] = row } }
+        }
+        return pins[url]
     }
     private func inLockedFolder(_ item: ICloudItem, depth: Int = 0) -> Bool {
         guard depth < 10, let parent = value(item, "parentFolderID", UUID?.self) ?? nil,
@@ -159,7 +241,8 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     }
     /// The Pinned section's folders, then Today's, nested as on the Mac: at most three levels
     /// (`Pins.maxDepth`), however deep a synced or imported chain goes.
-    func folders(space: UUID, parent: UUID? = nil, depth: Int = 0) -> [FolderRow] {
+    func folders(space: UUID) -> [FolderRow] { once("folders|\(space)") { _ in folders(space: space, parent: nil, depth: 0) } }
+    private func folders(space: UUID, parent: UUID?, depth: Int) -> [FolderRow] {
         guard depth <= MacBackup.maxDepth else { return [] }
         let rows = all(.sidebarFolders).filter {
             $0.parentID == space.uuidString && (value($0, "parentFolderID", UUID?.self) ?? nil) == parent
@@ -205,17 +288,13 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         all(.bookmarks).first { $0.profileID == profile && value($0, "url", String.self) == url.absoluteString }?.key
     }
     /// History synced from other devices, newest first.
-    var syncedHistory: [Visit] {
-        // Read through the observed property, so views reading this still update when records change.
-        let items = self.items
-        if let historyCache { return historyCache }
+    var syncedHistory: [Visit] { once("history", readHistory) }
+    private func readHistory(_ items: [String: ICloudItem]) -> [Visit] {
         // This device's own visits are already in its local history.
-        let visits = items.values.filter { $0.category == .history && !$0.id.hasPrefix(deviceID + "|") }.compactMap { item -> Visit? in
+        items.values.filter { $0.category == .history && !$0.id.hasPrefix(deviceID + "|") }.compactMap { item -> Visit? in
             guard let raw = value(item, "url", String.self), let url = URL(string: raw), let at = value(item, "at", Double.self) else { return nil }
             return Visit(url: url, title: value(item, "title", String.self) ?? raw, at: Date(timeIntervalSince1970: at))
         }.sorted { $0.at > $1.at }
-        historyCache = visits
-        return visits
     }
 
     /// Other devices' open tabs, by device name.
@@ -280,7 +359,10 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     func addVisit(_ url: URL, title: String, profile: UUID) {
         guard syncHistory else { return }
         let item = ICloudItem(category: .history, id: "\(deviceID)|\(UUID().uuidString)", profileID: profile, parentID: nil, fields: page(url, title))
+        // `syncedHistory` leaves this device's own visits out, and nothing else reads history.
+        let same = kept
         items[item.key] = item
+        kept = same
         save(); onEdit()
     }
     /// Clearing history here clears synced history everywhere it syncs.
@@ -348,7 +430,7 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
         guard !lost else { throw ICloudFailure.storage("Vane couldn't read its library, so nothing was synced.") }
         // The next launch reads the disk: anything synced but not on it would look deleted then.
-        if unsaved { try write() }
+        if written != revision { try await write() }
         // A page kept before `canKeep` goes, here and from iCloud.
         var out = items.values.filter { item in
             enabled.contains(item.category) && item.profileID != Local.profile && !isOwnTab(item)
@@ -363,6 +445,8 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     }
 
     func apply(_ incoming: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
+        // Every sync brings every record: one assignment, and none when nothing changed.
+        var items = items
         for item in deleted where enabled.contains(item.category) { items[item.key] = nil }
         for item in incoming where enabled.contains(item.category) && !isOwnTab(item) && item.profileID != Local.profile {
             let base = ICloudApplyContext.baseline[item.key]
@@ -378,8 +462,8 @@ struct RemoteTab: Codable, Equatable, Identifiable {
             }
             items[item.key] = merged
         }
+        if items != self.items { self.items = items; save() }
         keepASpace()
-        save()
         onSpacesChanged()
     }
 
@@ -410,6 +494,8 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         keepASpace()
         save()
         onSpacesChanged()
+        // The journal has forgotten them already: read back by the next launch, they would be sent as new.
+        flush()
     }
 
     private func setLost(_ on: Bool) { lost = on; UserDefaults.standard.set(on, forKey: "libraryLost") }
@@ -421,12 +507,28 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         onSpacesChanged()
     }
 
-    // ponytail: rewrites the whole file on each edit; with history sync on that is every
-    // visit. Debounce or move to SQLite if large synced histories make this measurable.
-    private func save() { do { try write() } catch { unsaved = true } }
-    private func write() throws {
-        try FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(items).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        unsaved = false
+    // ponytail: rewrites the whole file, once per burst of edits and off the main thread; with
+    // history sync on that is every visit. SQLite if large synced histories need more.
+    private func save() {
+        revision += 1
+        guard writeTask == nil else { return }
+        writeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.5))
+            self?.writeTask = nil
+            try? await self?.write()
+        }
+    }
+    private func write() async throws {
+        let (items, file, revision) = (items, file, revision)
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
+            Self.disk.async { done.resume(with: Result { try Store.write(JSONEncoder().encode(items), to: file) }) }
+        }
+        written = max(written, revision)
+    }
+    /// Leaving the app: what is waiting is on disk before iOS may suspend it.
+    func flush() {
+        guard written != revision else { return }
+        let (items, file) = (items, file)
+        if (try? Self.disk.sync { try Store.write(JSONEncoder().encode(items), to: file) }) != nil { written = revision }
     }
 }

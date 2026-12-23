@@ -74,6 +74,13 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertTrue(WebAppRules.cookieMatches("youtube.com", domains: domains))
         XCTAssertFalse(WebAppRules.cookieMatches("notyoutube.com", domains: domains))
         XCTAssertFalse(WebAppRules.cookieMatches("github.com", domains: domains))
+        for (link, scope, stays) in [("https://accounts.google.com/ServiceLogin", "https://www.youtube.com/", true),
+                                     ("https://docs.google.com/", "https://mail.google.com/", false),
+                                     ("https://login.example.com/", "https://app.example.com/", true),
+                                     ("https://accounts.google.com/", "https://linear.app/", false),
+                                     ("https://accounts.google.com.evil.com/", "https://www.youtube.com/", false)] {
+            XCTAssertEqual(WebAppRules.signsIn(u(link), scope: u(scope)), stays, link)
+        }
     }
 
     func testRouteTakesTheLongestScope() {

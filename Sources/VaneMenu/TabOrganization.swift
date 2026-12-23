@@ -418,9 +418,10 @@ import vane
         refresh()
         rebuild()
         if let store {
-            Toasts.show(toast ?? text, icon: .symbol(icon), action: ("Undo", { [self] in Task { _ = await undoAsync() } }), in: store)
+            Toasts.show(toast ?? text, icon: .symbol(icon), spoken: String(message.dropLast()), action: ("Undo", { [self] in Task { _ = await undoAsync() } }), in: store)
+        } else {
+            axAnnounce(message)
         }
-        axAnnounce(message)
     }
 
     /// Save the profile list atomically before changing live membership. Sidecars are
@@ -803,6 +804,7 @@ import vane
                     ? holders.prefix(1).map { $0 } : []
                 let owners = live + stashed + keepIn
                 guard !owners.isEmpty else { continue }
+                let shown = owners.first { $0.window != nil } ?? owners[0]
                 let tabs = state.records.map { record -> Tab in
                     if let existing = materialized[record.id] { return existing }
                     let tab = record.tab ?? Tab(id: record.id, profileID: profileID)
@@ -812,7 +814,8 @@ import vane
                         if let url = record.url { tab.restore(url: url, home: record.home, parked: record.parked) }
                     }
                     tab.sharedSpaceID = state.space.id
-                    owners[0].wire(tab)
+                    // The window presenting the page gets its links, as `SharedTabs` leaves it.
+                    (owners.first { $0.windowID == tab.presentationOwner } ?? shown).wire(tab)
                     materialized[record.id] = tab
                     return tab
                 }

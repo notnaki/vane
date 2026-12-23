@@ -112,10 +112,9 @@ cannot resurrect an Allow. Closing the bubble denies without saving.
 Ask/Block and resets stop affected tracked camera/microphone capture across matching
 regular origins and profiles; private changes affect only that private tab. A combined
 answer is split when changing one device, preserving the other device’s answer.
-Provisional navigation invalidates pending/once answers and stops camera/microphone;
-location ownership is retained until commit/destruction because cancellation or a
-download may leave the old document and its watches alive. Later location revocation
-can still find and reload it. Revocation also retains location ownership until its reload
+Provisional navigation cancels a pending question. Capture, once answers and ownership
+are retained until commit/destruction, because cancellation or a download may leave the
+old document, its call and its watches alive. Later revocation can still find it. Revocation also retains location ownership until its reload
 commits: cancelling that reload can leave watches alive, and the Location row explains
 that existing access ends when reload completes. A later Ask/Block/reset retries.
 Top-level navigation and page release stop both devices through public

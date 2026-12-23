@@ -12,7 +12,8 @@ import vane
     func save(tab: Tab, in store: TabStore) async {
         guard !store.isPrivate, !tab.isPrivate else { messages[tab.id] = ReadingQueueFailure.privateBrowsing.localizedDescription; return }
         guard Self.canSave(tab: tab, in: store) else { Toasts.show("Couldn’t save article", kind: .error, detail: ReadingQueueFailure.unsupported.localizedDescription, in: store); return }
-        let key = "\(store.profileID)/\(tab.existingWeb?.url?.absoluteString ?? "")"
+        let page = tab.existingWeb?.url
+        let key = "\(store.profileID)/\(page?.absoluteString ?? "")"
         guard sources.insert(key).inserted else { return }
         Motion.list { capturing.insert(tab.id); messages[tab.id] = "Saving…" }
         Toasts.show("Saving article…", icon: .spinner, in: store)
@@ -27,7 +28,12 @@ import vane
             Toasts.show(title, icon: .symbol("book"), action: ("View", { Library.open(.readingQueue, in: store) }), in: store)
         } catch {
             Motion.list { messages[tab.id] = error.localizedDescription }
-            Toasts.show("Couldn’t save article", kind: .error, detail: error.localizedDescription, action: ("Retry", { Task { await self.save(tab: tab, in: store) } }), in: store)
+            // Only for the same page: the tab may show another article by now.
+            var retry: (title: String, run: @MainActor () -> Void)?
+            if tab.existingWeb?.url == page {
+                retry = ("Retry", { Task { @MainActor in await self.save(tab: tab, in: store) } })
+            }
+            Toasts.show("Couldn’t save article", kind: .error, detail: error.localizedDescription, action: retry, in: store)
         }
     }
     static func capture(tab: Tab, in store: TabStore, repository: ReadingQueueStore,

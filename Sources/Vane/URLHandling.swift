@@ -1,4 +1,5 @@
 import AppKit
+import VaneCore
 
 /// Being the system's browser: taking urls from other apps, and asking (once) to be the
 /// default. macOS routes `open -a Vane <url>` and every link click in Mail/Slack/Terminal
@@ -56,7 +57,7 @@ import AppKit
     /// origin happened to be there.
     package static func normalize(_ raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+        guard let url = URL(page: trimmed), let scheme = url.scheme?.lowercased(),
               ["http", "https", "file"].contains(scheme)
         else { return nil }
         return url

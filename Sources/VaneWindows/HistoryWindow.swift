@@ -135,6 +135,13 @@ private struct HistoryView: View {
         .onAppear { focus = .search; updateSaveFailure() }
         .onChange(of: query) { searching = true }
         .onChange(of: selectedProfileID) { clearResults(); updateSaveFailure() }
+        // A turn later: the list changes before the next active profile is chosen.
+        .onReceive(profiles.$profiles.receive(on: DispatchQueue.main)) { _ in
+            // The profile on show was deleted.
+            if selectedProfileID != Profile.incognito.id, !profiles.profiles.contains(where: { $0.id == selectedProfileID }) {
+                selectedProfileID = ProfileManager.activeProfileID
+            }
+        }
         .onChange(of: period) { searching = true }
         .task(id: request) {
             guard profileID != Profile.incognito.id else { clearResults(); searching = false; return }
@@ -352,7 +359,8 @@ private struct HistoryView: View {
         selection = visit.id
         focus = .list
         guard let url = URL(string: visit.url) else { return }
-        BookmarkManager.browserWindow(for: selectedProfileID)?.newTab(url)
+        guard let window = BookmarkManager.browserWindow(for: selectedProfileID) else { return }
+        window.newTab(url)
         axAnnounce("Opened \(visit.display) in a new tab.")
     }
 

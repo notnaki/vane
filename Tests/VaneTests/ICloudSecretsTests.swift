@@ -150,14 +150,37 @@ import VaneCore
         await controller.setMasterEnabled(false)
     }
 
+    /// An API key whose connection has not synced waits; the others, and the whole sync, go on.
+    func testAKeyWithoutItsConnectionDoesNotStopTheOthers() async throws {
+        let store = MemorySecretKeychain(), first = MemoryLocalSecrets(), second = MemoryLocalSecrets()
+        let other = ICloudSecrets.Identity.aiKey(account: "groq")
+        first.values = [key: Data("one".utf8), other: Data("two".utf8)]
+        let a = bridge(store, first), b = bridge(store, second)
+        try await a.sync(enabled: [.aiKeys], generationIsCurrent: { true })
+        second.unavailable = [key]
+        try await b.sync(enabled: [.aiKeys], generationIsCurrent: { true })
+        XCTAssertEqual(second.values, [other: Data("two".utf8)])
+        XCTAssertNil(b.lastError)
+        second.unavailable = []
+        try await b.sync(enabled: [.aiKeys], generationIsCurrent: { true })
+        XCTAssertEqual(second.values, first.values)
+    }
+
     func testAccountNotificationRevokesSecretAdmissionBeforeAnotherEdit() async throws {
         let store = MemorySecretKeychain(), local = MemoryLocalSecrets()
-        let bridge = bridge(store, local)
-        let controller = try secretController(bridge, transport: SecretRefreshCloud())
+        let bridge = bridge(store, local), transport = SecretRefreshCloud()
+        let controller = try secretController(bridge, transport: transport)
         await controller.setMasterEnabled(true)
         XCTAssertNotNil(controller.lastSuccess)
+        // Signing in again, or a token renewed, is the same account: sync goes on by itself.
         NotificationCenter.default.post(name: .CKAccountChanged, object: nil)
-        XCTAssertFalse(controller.masterEnabled, "Account notifications must revoke admission on delivery")
+        for _ in 0..<100 where controller.busy == false { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(controller.masterEnabled)
+        XCTAssertFalse(controller.needsAccountConsent)
+        transport.identity = "different-account"
+        NotificationCenter.default.post(name: .CKAccountChanged, object: nil)
+        for _ in 0..<200 where !controller.needsAccountConsent { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(controller.masterEnabled, "Another account needs the user's word")
         XCTAssertTrue(controller.needsAccountConsent)
         local.values[key] = Data("after-account-notification".utf8)
         NotificationCenter.default.post(name: .vaneSecretsChanged, object: nil)
@@ -724,6 +747,8 @@ private final class RevocationFlag: @unchecked Sendable {
     let deviceID = UUID().uuidString
     var values: [ICloudSecrets.Identity: Data] = [:]
     var afterSnapshot: (@MainActor () -> Void)?
+    /// API keys whose connection is not on this Mac.
+    var unavailable: Set<ICloudSecrets.Identity> = []
     func snapshot(kind: ICloudSecrets.Kind, admission: @escaping @Sendable () throws -> Void) async throws -> [ICloudSecrets.Identity: Data] {
         try admission()
         let captured = values.filter { $0.key.kind == kind }
@@ -732,6 +757,7 @@ private final class RevocationFlag: @unchecked Sendable {
     }
     func apply(_ identity: ICloudSecrets.Identity, value: Data?, expected: Data?, admission: @escaping @Sendable () throws -> Void) async throws -> Bool {
         try admission()
+        if unavailable.contains(identity) { throw ICloudFailure.unavailable("no connection") }
         guard values[identity] == expected else { return false }
         values[identity] = value
         return true

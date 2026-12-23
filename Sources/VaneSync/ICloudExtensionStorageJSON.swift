@@ -22,6 +22,9 @@ package struct ICloudExtensionStorageMutation: Codable, Equatable, Sendable {
 }
 
 package enum ICloudExtensionStorageJSON {
+    /// This form writes every "/" as "\\/", which the browser's own limit does not count, so some
+    /// items it allows are too large here. Sent anyway, one stops all sync on a Mac whose Vane
+    /// is older: such an extension's data stays local instead.
     static let itemBytes = 8192
     static let namespaceBytes = 102400
     static let keyCount = 512

@@ -278,17 +278,28 @@ extension Release {
     /// Everything else — a full disk, a busy transaction, a helper that did not answer — is
     /// bad luck that a later try may get past.
     nonisolated static func isPermanentInstallFailure(_ error: Error) -> Bool {
-        var next: NSError? = error as NSError
-        for _ in 0..<8 {
-            guard let current = next else { return false }
-            if current.userInfo[UpdateInstaller.permanentFailureKey] as? Bool == true { return true }
+        isBlockedInstall(error) || causes(of: error).contains {
+            $0.userInfo[UpdateInstaller.permanentFailureKey] as? Bool == true
+        }
+    }
+
+    /// The part of the above that is about this Mac and not the release: the card can say
+    /// what to do about it.
+    nonisolated static func isBlockedInstall(_ error: Error) -> Bool {
+        for current in causes(of: error) {
             if current.domain == NSPOSIXErrorDomain, [EACCES, EPERM, EROFS].contains(Int32(current.code)) { return true }
             if current.domain == NSCocoaErrorDomain,
                [NSFileWriteNoPermissionError, NSFileReadNoPermissionError,
                 NSFileWriteVolumeReadOnlyError].contains(current.code) { return true }
-            next = current.userInfo[NSUnderlyingErrorKey] as? NSError
         }
         return false
+    }
+
+    /// An error and what it wraps, outermost first.
+    private nonisolated static func causes(of error: Error) -> [NSError] {
+        var out = [error as NSError]
+        while out.count < 8, let next = out.last?.userInfo[NSUnderlyingErrorKey] as? NSError { out.append(next) }
+        return out
     }
 
     static func check() -> [(String, Bool)] {
@@ -669,6 +680,8 @@ extension Release {
         /// transient failure carries nil, so pressing Update again, or the next tick, may
         /// retry it.
         case failed(String?)
+        /// The same decision about this tag, because Vane may not write to the folder it is in.
+        case blocked(String)
         case downloadFailed(ConnectionIssue) // keeps the pending release for an explicit retry
     }
 
@@ -692,6 +705,7 @@ extension Release {
         case .downloading, .installing, .ready: return false
         case let .available(offered):           return offered != tag
         case let .failed(refused):              return manual || refused != tag
+        case let .blocked(refused):             return manual || refused != tag
         case .downloadFailed:                   return true
         }
     }
@@ -1049,7 +1063,7 @@ extension Release {
         download = nil
         set(.installing)
         Task.detached(priority: .userInitiated) {
-            let (ok, permanent) = Self.unpackAndSwap(zip: zip, target: target, tag: tag)
+            let (ok, permanent, blocked) = Self.unpackAndSwap(zip: zip, target: target, tag: tag)
             // A verified zip that failed only for want of luck is kept for Retry, so pressing
             // it does not fetch the whole release again. Anything else is gone already.
             let kept = FileManager.default.fileExists(atPath: zip.path)
@@ -1061,7 +1075,7 @@ extension Release {
                 // is the problem (no Vane in the zip, signed by somebody else, refused by
                 // Gatekeeper), or this Mac will not let Vane write there. A failed extraction
                 // or a busy transaction is bad luck the next check may retry.
-                guard ok else { return Updater.shared.fail(permanent ? tag : nil) }
+                guard ok else { return Updater.shared.fail(permanent ? tag : nil, blocked: blocked) }
                 Updater.shared.pending = nil
                 Updater.shared.installed = target
                 Updater.shared.set(.ready)
@@ -1102,12 +1116,13 @@ extension Release {
     /// will not let Vane write to (`Release.isPermanentInstallFailure`) — so the caller stops
     /// offering the tag on its own. Every other way out is a transient one (a failed
     /// extraction, a busy transaction), and the next check is welcome to try the same tag.
+    /// `blocked` is the last of those permanent ones, the destination.
     ///
     /// The zip is deleted on every path but one: a bundle that verified and then failed to
     /// install for a transient reason, which leaves it for Retry to install without
     /// downloading it again. It is unpacked and verified again then, like any other.
     nonisolated static func unpackAndSwap(zip: URL, target: URL, tag: String)
-        -> (ok: Bool, permanent: Bool) {
+        -> (ok: Bool, permanent: Bool, blocked: Bool) {
         let fm = FileManager.default
         let staged = fm.temporaryDirectory.appendingPathComponent("Vane-new-\(UUID().uuidString)")
         var keepZip = false
@@ -1117,26 +1132,26 @@ extension Release {
         } catch {
             NSLog("[vane] update: archive rejected: %@", String(describing: error))
             // Malformed or interrupted archives retain the existing retry policy.
-            return (false, false)
+            return (false, false, false)
         }
         let incoming = staged.appendingPathComponent(target.lastPathComponent)
         guard fm.fileExists(atPath: incoming.path) else {
             NSLog("[vane] update: the release has no %@ in it", target.lastPathComponent)
-            return (false, true)
+            return (false, true, false)
         }
         guard verified(incoming) else {
             NSLog("[vane] update: the download is not signed by %@ — refusing it", Release.teamID)
-            return (false, true)
+            return (false, true, false)
         }
 
         do {
             try UpdateInstaller.install(source: incoming, target: target, tag: tag, keepPrevious: false)
-            return (true, false)
+            return (true, false, false)
         } catch {
             NSLog("[vane] update: bundle replacement failed: %@", String(describing: error))
             let permanent = Release.isPermanentInstallFailure(error)
             keepZip = !permanent
-            return (false, permanent)
+            return (false, permanent, Release.isBlockedInstall(error))
         }
     }
 
@@ -1234,10 +1249,10 @@ extension Release {
     /// `refused` is the tag this copy has decided against and must never be offered again;
     /// nil for a failure that was only bad luck — a dropped download, a zip that would not
     /// unpack — which the next check is welcome to try again.
-    private func fail(_ refused: String? = nil) {
+    private func fail(_ refused: String? = nil, blocked: Bool = false) {
         working = false
         download = nil
-        set(.failed(refused))
+        set(blocked ? refused.map(Phase.blocked) ?? .failed(nil) : .failed(refused))
     }
 
     /// Relaunch into the copy that was just put in place, then go.
@@ -1283,10 +1298,12 @@ extension Release {
     /// which the quit calls once nothing can cancel it any more.
     func restart() {
         relaunchTarget = installed ?? Bundle.main.bundleURL
-        NSApp.terminate(nil)
-        // Back here only when the quit did not happen (a refusal, or Keep Vane Open); a
-        // quit still finishing its saves owns the request until it replies.
-        if !AppLifecycle.shared.quitInProgress { relaunchTarget = nil }
+        // Over any sheet too, which AppKit would refuse without a word.
+        AppLifecycle.shared.terminateClosingSheets { [self] in
+            // Back here only when the quit did not happen (a refusal, or Keep Vane Open); a
+            // quit still finishing its saves owns the request until it replies.
+            if !AppLifecycle.shared.quitInProgress { quitCancelled() }
+        }
     }
 
     /// The last step of a quit, after every save: start the worker that reopens Vane, if a
@@ -1305,8 +1322,13 @@ extension Release {
         }
     }
 
-    /// A quit that will not happen after all drops the restart it was carrying.
-    func quitCancelled() { relaunchTarget = nil }
+    /// A quit that will not happen after all drops the restart it was carrying. The press
+    /// took the card down, and the update still waits: it goes back up.
+    func quitCancelled() {
+        guard relaunchTarget != nil else { return }
+        relaunchTarget = nil
+        if phase == .ready { set(.ready) }
+    }
 
     // MARK: - The toast
 
@@ -1321,7 +1343,7 @@ extension Release {
     nonisolated static func status(for phase: Phase) -> String? {
         switch phase {
         case .available, .ready: return nil
-        case .downloading, .installing, .failed, .downloadFailed: return text(for: phase)
+        case .downloading, .installing, .failed, .blocked, .downloadFailed: return text(for: phase)
         }
     }
 
@@ -1342,6 +1364,8 @@ extension Release {
         case .installing:           return "Installing…"
         case .ready:                return "New Vane Version Available"
         case .failed:               return "Update failed"
+        case .blocked:              return "Vane can’t change the folder it’s in. Ask an administrator to update it, "
+                                        + "or move Vane to the Applications folder in your home folder."
         case .downloadFailed(let issue): return issue.downloadMessage
         }
     }
@@ -1358,7 +1382,7 @@ extension Release {
             return ("Restart and Update", { Updater.shared.restart() })
         case .failed(nil), .downloadFailed:
             return ("Retry", { Updater.shared.startDownload() })
-        case .failed:
+        case .failed, .blocked:
             return ("Releases", { NSWorkspace.shared.open(Updater.releasesPage) })
         }
     }
@@ -1393,7 +1417,8 @@ extension Release {
             await MainActor.run {
                 guard ok else {
                     // Left where it is and still usable — just not updatable from there.
-                    Toasts.show("Couldn't move Vane to Applications", kind: .error)
+                    Toasts.show("Couldn't move Vane to Applications", kind: .error,
+                                detail: "It can’t update itself from here. Drag it to the Applications folder in your home folder.")
                     Updater.shared.begin()      // carry on as an ordinary launch
                     return
                 }

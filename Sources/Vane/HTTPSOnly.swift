@@ -79,6 +79,7 @@ import VaneCore
     package static func allow(host: String, profileID: UUID = ProfileManager.activeProfileID) {
         let h = canonical(host)
         guard !h.isEmpty else { return }
+        defer { SiteChanges.shared.bump() }     // an open Privacy pane lists these
         if profileID == Profile.incognito.id {
             if !incognitoExceptions.contains(h) { incognitoExceptions.append(h) }
             return
@@ -93,6 +94,7 @@ import VaneCore
     /// `evil.example.com`, and forgetting one must not take the other down with it.
     package static func forget(host: String, profileID: UUID = ProfileManager.activeProfileID) {
         let h = canonical(host)
+        defer { SiteChanges.shared.bump() }
         if profileID == Profile.incognito.id { incognitoExceptions.removeAll { $0 == h }; return }
         var all = stored(profileID)
         all[h] = nil
@@ -101,6 +103,7 @@ import VaneCore
 
     /// nil profile means every profile — what the "forget everything" menu item wants.
     package static func forgetAll(profileID: UUID? = nil) {
+        defer { SiteChanges.shared.bump() }
         guard let profileID else {
             incognitoExceptions = []
             for k in defaults.dictionaryRepresentation().keys where k.hasPrefix(exceptionsKey) {
@@ -155,6 +158,9 @@ import VaneCore
         let h = canonical(host)
         if h == "localhost" || h.hasSuffix(".localhost") { return true }
         if h == "local" || h.hasSuffix(".local") { return true }         // mDNS / Bonjour
+        // A name with no dot (`nas`, `raspberrypi`) is one the network gave out; no public
+        // certificate can hold it. By its first letter, since `0x8080808` is an address.
+        if h.first?.isLetter == true, !h.contains("."), !h.contains(":") { return true }
         if let v4 = ipv4(h) {
             switch (v4[0], v4[1]) {
             case (127, _), (0, _): return true                           // 127.0.0.0/8, and 0.0.0.0 reaches this Mac

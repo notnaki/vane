@@ -25,6 +25,16 @@ public enum ICloudApplyContext {
 
     public static func check() throws { try Task.checkCancellation(); try admission?.check() }
 
+    /// One item this device cannot use is no reason to stop the rest of a sync. Rethrows the
+    /// errors that are about the sync itself.
+    public static func skip(_ item: String, _ error: any Error) throws {
+        try check()
+        switch error {
+        case is CancellationError, ICloudFailure.storage, ICloudFailure.accountChanged: throw error
+        default: NSLog("[vane] iCloud sync leaves %@ as it is here: %@", item, error.localizedDescription)
+        }
+    }
+
     /// The returned patch omits fields edited locally after the last capture.
     /// Owners call this inside their own serialization boundary, then merge it
     /// into the current native value. Deletion remains an explicit operation.

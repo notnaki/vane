@@ -65,6 +65,10 @@ extension SiteBoostEditor {
                 guard let self else { return }
                 if id != self.tab.id { self.panel.close() }
             }.store(in: &subscriptions)
+            // The window moved on to another profile's Space, with this page parked behind it.
+            store.$profileVisible.dropFirst().sink { [weak self] visible in
+                if !visible { self?.panel.close() }
+            }.store(in: &subscriptions)
         }
     }
     func focus() { panel.makeKeyAndOrderFront(nil) }
@@ -114,17 +118,26 @@ extension SiteBoostEditor {
             parent?.makeFirstResponder(tab.existingWeb)
             status = "Click distractions to hide them. Escape finishes."
             axAnnounce(status)
-        }
+        } else if status.hasPrefix("Click") { status = "" }
+    }
+    /// The count under the panel, after a zap or an undo.
+    private func sayHidden() {
+        status = value.hidden.isEmpty ? "" : "Hidden \(value.hidden.count) element\(value.hidden.count == 1 ? "" : "s")."
     }
     func pick(_ selector: String) {
         guard zapping, !value.hidden.contains(selector) else { return }
         undo.append(selector)
         change { $0.hidden.append(selector) }
-        status = "Hidden \(value.hidden.count) element\(value.hidden.count == 1 ? "" : "s")."
+        sayHidden()
     }
     func undoPick() {
         guard let selector = undo.popLast() ?? value.hidden.last else { return }
         change { $0.hidden.removeAll { $0 == selector } }
+        sayHidden()
+    }
+    func restoreAll() {
+        change { $0.hidden = [] }
+        sayHidden()
     }
     func toggleDark() {
         var tint = BoostTint(value) ?? BoostTint(hue: 0.75, intensity: 0.15, dark: false)
@@ -163,7 +176,8 @@ private final class BoostOverlayPanel: NSPanel {
     var onUndo: (() -> Void)?
     // ⌘Z undoes the last Zap, except while a text editor owns its own undo.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, event.charactersIgnoringModifiers == "z",
+        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+           event.chordCharacters?.lowercased() == "z",
            !(firstResponder is NSTextView), let onUndo { onUndo(); return true }
         return super.performKeyEquivalent(with: event)
     }
@@ -216,7 +230,7 @@ private struct BoostEditorView: View {
                 row("Zap", trailing: AnyView(zapTrailing), inverted: session.zapping) { SiteBoostEditor.toggleZap(tab: session.tab) }
                     .contextMenu {
                         Button("Undo Last Zap") { session.undoPick() }.disabled(boost.hidden.isEmpty)
-                        Button("Restore All Zapped Elements") { session.change { $0.hidden = [] } }.disabled(boost.hidden.isEmpty)
+                        Button("Restore All Zapped Elements") { session.restoreAll() }.disabled(boost.hidden.isEmpty)
                     }
                     .accessibilityLabel(session.zapping ? "Finish zapping" : "Zap elements")
                 row("Code", trailing: AnyView(Text("{ }").font(.system(size: 13, weight: .semibold, design: .monospaced)))) {

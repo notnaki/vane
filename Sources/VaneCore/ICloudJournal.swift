@@ -5,7 +5,7 @@ import Synchronization
 /// The journal is independent of MainActor and owns every disk operation. An atomic
 /// checkpoint precedes acknowledgement or publication to callers.
 public actor ICloudJournal {
-    private struct State: Codable {
+    private struct State: Codable, Equatable {
         var schema = 3
         var deviceID: String
         var accountID: String?
@@ -26,9 +26,40 @@ public actor ICloudJournal {
         /// When that restore was made, by this Mac's clock: a change iCloud received after
         /// it (`merge`) was made since, and is not undone.
         var restoredAt: Date?
+        /// Categories an exchange with this account has been applied here for. Until then this
+        /// device is new to one, and gives way to what iCloud holds. Nil in the journal of a
+        /// version from before this.
+        var joinedCategories: Set<ICloudCategory>? = []
+        /// Profiles this device had before it joined that another one had already deleted.
+        /// Joining must not erase them, so they stay here and never sync.
+        var kept: Set<UUID>?
+        /// Exchanges that brought edits made under this device's identity that it never made.
+        var clashes: Int?
+    }
+    /// The engine's token, which changes with every exchange. In a file of its own, or each
+    /// exchange would write every record again.
+    private struct Token: Codable, Equatable {
+        var account: String?
+        var refetches: Int
+        var state: Data
+        init?(_ from: State) {
+            guard let state = from.engineState else { return nil }
+            account = from.accountID; refetches = from.refetches ?? 0; self.state = state
+        }
     }
     private let file: URL
+    private let tokenFile: URL
+    /// The journal on disk is from a version that kept the token in it.
+    private var holdsToken = false
     private var state: State
+    public var joined: Bool { state.joinedCategories?.isEmpty == false }
+    public func joining(_ enabled: Set<ICloudCategory>) -> Set<ICloudCategory> {
+        enabled.filter { !$0.isSecret }.subtracting(state.joinedCategories ?? [])
+    }
+    public var kept: Set<UUID> { state.kept ?? [] }
+    /// Another device writes under this one's identity: a disk copied to a second Mac, both in
+    /// use. Once could be this device's own past, after its disk was restored from a backup.
+    public var sharesDevice: Bool { (state.clashes ?? 0) > 1 }
     public var deviceID: String { state.deviceID }
     public var accountID: String? { state.accountID }
     public var engineState: Data? { state.engineState }
@@ -45,8 +76,13 @@ public actor ICloudJournal {
     /// has them.
     public static func restoreMarker(in directory: URL) -> URL { directory.appendingPathComponent("icloud-restored") }
 
+    /// Profiles whose saved Spaces could not be read here and were started over, an id a line,
+    /// until `noteLostSpaces` has them.
+    public static func lostSpacesMarker(in directory: URL) -> URL { directory.appendingPathComponent("icloud-lost-spaces") }
+
     public init(directory: URL, deviceID: String = UUID().uuidString) throws {
         file = Self.file(in: directory)
+        tokenFile = directory.appendingPathComponent("icloud-journal-token.json")
         if FileManager.default.fileExists(atPath: file.path) {
             let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
             guard (attributes[.size] as? NSNumber)?.intValue ?? .max <= 512 * 1024 * 1024 else { throw ICloudFailure.limitExceeded }
@@ -64,17 +100,37 @@ public actor ICloudJournal {
             for record in saved.records.values { try record.validate() }
             // Journals from before tombstones dropped their content shed it on open.
             saved.records = saved.records.mapValues { $0.compacted() }
+            holdsToken = saved.engineState != nil
+            if !holdsToken, let data = try? Data(contentsOf: tokenFile), let token = try? JSONDecoder().decode(Token.self, from: data),
+               token.account == saved.accountID, token.refetches == saved.refetches ?? 0 { saved.engineState = token.state }
+            // An epoch is written at the end of a category's exchange.
+            if saved.joinedCategories == nil { saved.joinedCategories = Set(saved.epochs.keys) }
             state = saved
         } else { state = State(deviceID: deviceID) }
     }
 
+    /// Only what changed is written: a sync with nothing new comes here ten times.
     private func save(_ next: State) throws {
         do {
-            let data = try JSONEncoder().encode(next)
-            guard data.count <= 512 * 1024 * 1024 else { throw ICloudFailure.limitExceeded }
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: file, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            func write(_ data: Data, to file: URL) throws {
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: file, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            }
+            var records = next, written = state
+            records.engineState = nil; written.engineState = nil
+            if records != written || holdsToken || !FileManager.default.fileExists(atPath: file.path) {
+                let data = try JSONEncoder().encode(records)
+                guard data.count <= 512 * 1024 * 1024 else { throw ICloudFailure.limitExceeded }
+                try write(data, to: file)
+            }
+            // After the records: a lost token only fetches again, one that is ahead of them loses changes.
+            let token = Token(next)
+            if token != Token(state) || holdsToken {
+                if let token { try write(JSONEncoder().encode(token), to: tokenFile) }
+                else if FileManager.default.fileExists(atPath: tokenFile.path) { try FileManager.default.removeItem(at: tokenFile) }
+            }
+            holdsToken = false
             state = next
         } catch let error as ICloudFailure { throw error }
         catch { throw ICloudFailure.storage("Vane could not save pending iCloud changes. Your local library has been kept.") }
@@ -84,6 +140,17 @@ public actor ICloudJournal {
         let (counter, overflow) = next.counter.addingReportingOverflow(1)
         guard !overflow, counter <= ICloudVersion.maximumCounter else { throw ICloudFailure.clockExhausted }
         next.counter = counter
+    }
+
+    /// A new identity for this device. The rows only it writes are filed under the old one,
+    /// which another device now has: they are no longer this one's to delete.
+    public func adopt(device: String) throws {
+        let own: Set<ICloudCategory> = [.openTabs, .recentlyClosedTabs, .downloadHistory]
+        var next = state
+        next.deviceID = device; next.clashes = nil
+        next.baseline = next.baseline.filter { !own.contains($0.value.category) }
+        next.pending = next.pending.filter { next.records[$0].map { !own.contains($0.category) } ?? false }
+        try save(next)
     }
 
     public func checkpoint() throws { try save(state) }
@@ -122,6 +189,7 @@ public actor ICloudJournal {
             || state.observedAbsences?.contains(where: { records[$0].map { categories.contains($0.category) } ?? false }) == true
         else { return }
         var next = state
+        Self.refetch(dropping: categories, in: &next)
         next.records = next.records.compactMapValues { record in
             guard categories.contains(record.category) else { return record }
             guard record.deletion != nil else { return nil }
@@ -133,6 +201,13 @@ public actor ICloudJournal {
         next.pending = next.pending.filter { next.records[$0] != nil }
         next.observedAbsences = next.observedAbsences?.filter { records[$0].map { !categories.contains($0.category) } ?? true }
         try save(next)
+    }
+
+    /// The change token is past the records about to go, so without this they would never
+    /// come back once the category is on again: everything is fetched once more.
+    private static func refetch(dropping categories: Set<ICloudCategory>, in next: inout State) {
+        guard next.records.values.contains(where: { categories.contains($0.category) && $0.deletion == nil }) else { return }
+        next.engineState = nil; next.refetches = (next.refetches ?? 0) + 1
     }
 
     /// Whether binding `account` would reset this journal for a different account.
@@ -192,6 +267,17 @@ public actor ICloudJournal {
         try save(next)
     }
 
+    /// The saved Spaces of `profiles` could not be read, so this device started them over. What
+    /// it knew of them leaves the baseline: missing here is not deleted, and iCloud's copies
+    /// come back. Everything else keeps its baseline, so nothing older here is sent again.
+    public func noteLostSpaces(of profiles: Set<UUID>) throws {
+        var next = state
+        let inside: Set<ICloudCategory> = [.spaces, .pinnedTabs, .sidebarFolders]
+        next.baseline = next.baseline.filter { !(inside.contains($0.value.category) && $0.value.profileID.map(profiles.contains) == true) }
+        next.ancestorInventory = next.ancestorInventory?.filter { $0.kind == .profile || !profiles.contains($0.profileID) }
+        try save(next)
+    }
+
     /// The first exchange of each category after a backup restore, once its records are
     /// merged: the backup wins over whatever iCloud holds from before the restore, received
     /// just now or earlier. Each restored identity still present here (`local`, captured
@@ -232,7 +318,12 @@ public actor ICloudJournal {
         if next.restored?.isEmpty == true { next.restored = nil; next.restoredAt = nil }
     }
 
+    private func synced(_ items: [ICloudItem]) -> [ICloudItem] {
+        guard let kept = state.kept else { return items }
+        return items.filter { item in item.profileID.map { !kept.contains($0) } ?? true }
+    }
     public func capture(_ items: [ICloudItem], enabled: Set<ICloudCategory>) throws {
+        let items = synced(items)
         var captured: [String: ICloudItem] = [:]
         for item in items {
             try item.validate()
@@ -336,7 +427,11 @@ public actor ICloudJournal {
 
     /// `modified`: when iCloud received each record, by key, where known. A restored
     /// identity changed there since the restore is no longer the backup's to put back.
-    @discardableResult public func merge(_ incoming: [ICloudRecord], modified: [String: Date] = [:]) throws -> [ICloudRecord] {
+    ///
+    /// `joining`: the categories in their first exchange here (`joining(_:)`). This device's own
+    /// values are then a new install's defaults, or were set without knowing the others', so
+    /// iCloud's win.
+    @discardableResult public func merge(_ incoming: [ICloudRecord], modified: [String: Date] = [:], joining: Set<ICloudCategory> = []) throws -> [ICloudRecord] {
         var next = state
         if let restoredAt = next.restoredAt {
             let since = restoredAt.addingTimeInterval(-Self.restoreTolerance)
@@ -346,6 +441,7 @@ public actor ICloudJournal {
             Self.dropRestored([], in: &next)
         }
         var changed: [ICloudRecord] = []
+        if incoming.contains(where: { !joining.contains($0.category) && ($0.vector[state.deviceID] ?? 0) > state.counter }) { next.clashes = (next.clashes ?? 0) + 1 }
         for remote in incoming {
             try remote.validate()
             // Merging raises the local counter to the remote's; keep room for local edits.
@@ -358,7 +454,8 @@ public actor ICloudJournal {
                 if let copy = try Self.conflictCopy(old, remote), next.records[copy.key] == nil {
                     next.records[copy.key] = copy; next.pending.insert(copy.key); changed.append(copy)
                 }
-                merged = ICloudRecord.merged(old, remote)
+                let mine = try joining.contains(remote.category) ? yielding(old, to: remote, in: &next) : old
+                merged = ICloudRecord.merged(mine, remote)
             } else { merged = remote.compacted() }
             if next.records[remote.key] != merged { changed.append(merged) }
             next.records[remote.key] = merged
@@ -366,6 +463,7 @@ public actor ICloudJournal {
             // content here is not a change to upload. An older Vane keeps the fields it
             // merges back in, and uploading the stripped copy would ping-pong with it.
             if merged != remote.compacted() { next.pending.insert(remote.key) }
+            else if joining.contains(remote.category) { next.pending.remove(remote.key) }
             next.counter = max(next.counter, merged.vector.values.max() ?? 0)
         }
         try retireDescendants(in: &next)
@@ -373,8 +471,29 @@ public actor ICloudJournal {
         return changed
     }
 
+    /// `record` without the values that only this device has written and `remote` has too. A
+    /// value nobody chose (`isUntouched`) is no reason to give one up: iCloud was turned on
+    /// first on a new Mac, and this is the one that has been in use. Here this device's wins.
+    private func yielding(_ record: ICloudRecord, to remote: ICloudRecord, in next: inout State) throws -> ICloudRecord {
+        guard record.deletion == nil, remote.deletion == nil else { return record }
+        let device = next.deviceID
+        func own(_ version: ICloudVersion?) -> Bool { version.map { $0.vector.keys.allSatisfy { $0 == device } } ?? false }
+        var out = record
+        for key in remote.fields.keys where own(out.fields[key]?.version) {
+            guard remote.isUntouched(key), !record.isUntouched(key) else { out.fields[key] = nil; continue }
+            next.counter = max(next.counter, remote.vector.values.max() ?? 0)
+            try advance(&next)
+            var vector = remote.vector; vector[device] = next.counter
+            out.fields[key]?.version = ICloudVersion(vector: vector, writer: device, counter: next.counter)
+        }
+        if remote.parentVersion != nil, own(out.parentVersion) { out.parentVersion = nil }
+        return out
+    }
+
     public func markApplied(_ items: [ICloudItem], enabled: Set<ICloudCategory>) throws {
+        let items = synced(items)
         var next = state
+        next.joinedCategories = (next.joinedCategories ?? []).union(enabled)
         let observedBeforeApply = state.baseline
         next.baseline = next.baseline.filter { !enabled.contains($0.value.category) }
         for item in items where enabled.contains(item.category) {
@@ -402,13 +521,17 @@ public actor ICloudJournal {
             // than being accepted as an unjournaled baseline.
             var record = next.records[item.key] ?? ICloudRecord(category: item.category, id: item.id,
                 profileID: item.profileID, parentID: item.parentID, fields: [:], deletion: nil)
-            if record.deletion == nil && record.item != item {
+            let was = record.item
+            // A field that was not here before the apply either is one this version does not
+            // know, not one cleared here.
+            let edited = was == item ? [] : Set(was.fields.keys).union(item.fields.keys).filter { key in
+                was.fields[key] != item.fields[key] && (item.fields[key] != nil || observedBeforeApply[item.key]?.fields[key] != nil)
+            }
+            if record.deletion == nil && (!edited.isEmpty || record.parentID != item.parentID) {
                 try advance(&next)
                 var vector = record.vector; vector[next.deviceID] = next.counter
                 let version = ICloudVersion(vector: vector, writer: next.deviceID, counter: next.counter)
-                for key in Set(record.item.fields.keys).union(item.fields.keys) where record.item.fields[key] != item.fields[key] {
-                    record.fields[key] = ICloudField(value: item.fields[key], version: version)
-                }
+                for key in edited { record.fields[key] = ICloudField(value: item.fields[key], version: version) }
                 if record.parentID != item.parentID { record.parentID = item.parentID; record.parentVersion = version }
                 next.records[item.key] = record; next.pending.insert(item.key)
             }
@@ -464,9 +587,21 @@ public actor ICloudJournal {
             return nil
         }.sorted { $0.key < $1.key }
     }
-    public func mergeFences(_ fences: [ICloudDeletionFence]) throws {
+    public func mergeFences(_ fences: [ICloudDeletionFence], joining: Bool = false) throws {
         var next = state
         for fence in fences { try addFence(fence, to: &next) }
+        // Every Mac's first profile has the same identity. One deleted elsewhere, long ago,
+        // must not take a new Mac's with it: its history and passwords are nowhere else.
+        let here = Set((next.ancestorInventory ?? []).filter { $0.kind == .profile }.map(\.profileID))
+        let kept = here.intersection(fences.filter { $0.kind == .profile }.map(\.profileID))
+        if joining, !kept.isEmpty {
+            next.kept = (next.kept ?? []).union(kept)
+            next.records = next.records.filter { key, record in
+                record.category == .profiles || !(record.profileID.map(kept.contains) ?? false)
+            }
+            next.baseline = next.baseline.filter { key, item in !(item.profileID.map(kept.contains) ?? false) }
+            next.pending = next.pending.filter { next.records[$0] != nil }
+        }
         try retireDescendants(in: &next)
         try save(next)
     }
@@ -549,16 +684,24 @@ public actor ICloudJournal {
     /// dates after the restore; if the exchange then failed, the retry would take that
     /// copy for a change made since, and the restored item would be deleted everywhere.
     /// Held back, it stays pending and goes with the next exchange.
-    public func outgoing(enabled: Set<ICloudCategory>) -> [ICloudRecord] {
+    ///
+    /// No more than half of what one exchange may move (`ICloudLimits.cycleBytes`): the rest
+    /// stays pending for the next one, rather than a first sync of years of history failing whole.
+    public func outgoing(enabled: Set<ICloudCategory>, bytes limit: Int = ICloudLimits.cycleBytes / 2) -> [ICloudRecord] {
         let held = state.restored.map { $0.values.reduce(into: Set<String>()) { $0.formUnion($1) } } ?? []
-        return pending(enabled: enabled).filter { !held.contains($0.key) }
+        var bytes = 0
+        return Array(pending(enabled: enabled).filter { !held.contains($0.key) }.prefix { record in
+            defer { bytes += record.fields.values.reduce(600) { $0 + ($1.value?.count ?? 0) * 4 / 3 + 200 } }
+            return bytes < limit
+        })
     }
-    public func baseline(_ category: ICloudCategory) -> [String: ICloudItem] { state.baseline.filter { $0.value.category == category } }
+    public func baseline(_ category: ICloudCategory) -> [String: ICloudItem] { baseline([category]) }
+    public func baseline(_ categories: Set<ICloudCategory>) -> [String: ICloudItem] { state.baseline.filter { categories.contains($0.value.category) } }
     public func items(enabled: Set<ICloudCategory>) -> [ICloudItem] {
-        state.records.values.filter { enabled.contains($0.category) && $0.deletion == nil }.map(\.item).sorted { $0.key < $1.key }
+        synced(state.records.values.filter { enabled.contains($0.category) && $0.deletion == nil }.map(\.item)).sorted { $0.key < $1.key }
     }
     public func deleted(enabled: Set<ICloudCategory>) -> [ICloudItem] {
-        state.records.values.filter { enabled.contains($0.category) && $0.deletion != nil }.map(\.item).sorted { $0.key < $1.key }
+        synced(state.records.values.filter { enabled.contains($0.category) && $0.deletion != nil }.map(\.item)).sorted { $0.key < $1.key }
     }
     public func acknowledge(_ sent: [ICloudRecord]) throws {
         var next = state
@@ -567,6 +710,7 @@ public actor ICloudJournal {
     }
     public func reset(_ categories: Set<ICloudCategory>) throws {
         var next = state
+        Self.refetch(dropping: categories, in: &next)
         next.records = next.records.filter { !categories.contains($0.value.category) }
         next.baseline = next.baseline.filter { !categories.contains($0.value.category) }
         next.pending = next.pending.filter { next.records[$0] != nil }
@@ -574,6 +718,7 @@ public actor ICloudJournal {
         // The data these epochs named is gone, by this Mac's hand or another's: turning the
         // category back on starts from iCloud's current epoch, not a false removal notice.
         next.epochs = next.epochs.filter { !categories.contains($0.key) }
+        next.joinedCategories?.subtract(categories)
         Self.dropRestored(categories, in: &next)
         try save(next)
     }

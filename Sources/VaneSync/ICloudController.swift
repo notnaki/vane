@@ -57,7 +57,7 @@ import Foundation
     private var activeSync: Task<Void, Never>?
     private var activeAdmission: ICloudAdmission?
     private var activeSyncID: UUID?
-    private var secretSyncRequested = false
+    private var syncAgain = false
     private var removalInProgress = false
     private var wake: NSObjectProtocol?
     private var accountChange: AnyCancellable?
@@ -71,6 +71,7 @@ import Foundation
         deviceID = defaults.string(forKey: "icloud.deviceID") ?? UUID().uuidString
         defaults.set(deviceID, forKey: "icloud.deviceID")
         masterEnabled = defaults.bool(forKey: "icloud.enabled")
+        needsAccountConsent = defaults.bool(forKey: "icloud.needsAccountConsent")
         enabledCategories = Set(ICloudCategory.allCases.filter { category in
             defaults.object(forKey: Self.key(category)) as? Bool ?? category.defaultEnabled
         })
@@ -114,12 +115,17 @@ import Foundation
             }
         }
         lastSuccess = defaults.object(forKey: "icloud.lastSuccess") as? Date
+        if needsAccountConsent, canEnable { status = "Review your Apple Account" }
         self.secrets?.onStatusChange = { [weak self] in self?.refreshSecretStatus() }
-        self.secrets?.onSyncRequested = { [weak self] in await self?.requestSecretSync() }
+        self.secrets?.onSyncRequested = { [weak self] in await self?.syncSoon() }
         let observer = NotificationCenter.default.addObserver(forName: .CKAccountChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.masterEnabled else { return }
-                self.requireAccountReview()
+                // Also posted for a new password, or signing out and back in to the same account.
+                // Nothing moves until a sync has compared the account, which asks for a review
+                // when it is another one.
+                self.revoke()
+                Task { await self.syncSoon() }
             }
         }
         accountChange = AnyCancellable { NotificationCenter.default.removeObserver(observer) }
@@ -144,7 +150,7 @@ import Foundation
 
     private static func key(_ category: ICloudCategory) -> String { "icloud.category." + category.rawValue }
     private func revoke() {
-        secretSyncRequested = false
+        syncAgain = false
         generation &+= 1
         activeAdmission?.revoke()
         activeSync?.cancel()
@@ -157,6 +163,7 @@ import Foundation
     }
     private func saveSwitches() {
         defaults.set(masterEnabled, forKey: "icloud.enabled")
+        defaults.set(needsAccountConsent, forKey: "icloud.needsAccountConsent")
         for category in ICloudCategory.allCases { defaults.set(enabledCategories.contains(category), forKey: Self.key(category)) }
         if !defaults.synchronize() { lastError = "Vane could not save your iCloud choices. Sync is paused."; masterEnabled = false }
     }
@@ -232,7 +239,7 @@ import Foundation
             try await recovery()
             guard generation == admitted else { return }
             secrets?.acknowledgeReset(enabled: enabledCategories.filter(\.isSecret))
-            masterEnabled = true; stopped = false; lastError = nil
+            masterEnabled = true; stopped = false; lastError = nil; needsAccountConsent = false
             saveSwitches()
             await syncNow()
         } catch {
@@ -249,6 +256,7 @@ import Foundation
             // Another caller may have opened it meanwhile; one actor owns the file.
             if let open = self.journal { journal = open } else { journal = opened; self.journal = opened }
         }
+        if await journal.deviceID != deviceID { try await journal.adopt(device: deviceID) }
         return journal
     }
     /// The journal, if this Mac has one, without creating it.
@@ -267,13 +275,17 @@ import Foundation
     }
     private func admitted(_ value: UInt64) -> Bool { generation == value && masterEnabled && !stopped && !Task.isCancelled }
 
-    /// Extension capture reuses the journal's baseline items rather than caching its own copies.
+    /// Capture reuses the journal's baseline items where a Mac's own copy can differ from the
+    /// shared one without having been edited: extensions, saved pages, a pinned tab's title and
+    /// a Today folder's place (`ICloudLibraryAdapter.settledTitle`, `settledPlace`).
+    private static let settling: Set<ICloudCategory> = [.extensions, .pinnedTabs, .sidebarFolders, .easels, .offlineArticles, .portablePreferences]
     private func captureAdapter(_ adapter: any ICloudAdapter, _ categories: Set<ICloudCategory>,
                                 journal: ICloudJournal, merged: Bool = false) async throws -> [ICloudItem] {
-        guard categories.contains(.extensions) else { return try await adapter.capture(categories) }
+        let settling = categories.intersection(Self.settling)
+        guard !settling.isEmpty else { return try await adapter.capture(categories) }
         // After an apply, what was just merged: the baseline is still the copy from before it.
-        let baseline = merged ? Dictionary(await journal.items(enabled: [.extensions]).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-            : await journal.baseline(.extensions)
+        let baseline = merged ? Dictionary(await journal.items(enabled: settling).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+            : await journal.baseline(settling)
         return try await ICloudPreferencesAdapter.$extensionBaseline.withValue(baseline) { try await adapter.capture(categories) }
     }
 
@@ -361,6 +373,12 @@ import Foundation
     /// and so does one this build cannot use, rather than stop every sync.
     private func applyRestoreSnapshot() async throws {
         await restoreRead?.value
+        let lost = ICloudJournal.lostSpacesMarker(in: directory)
+        if FileManager.default.fileExists(atPath: lost.path) {
+            let profiles = try String(contentsOf: lost, encoding: .utf8).split(separator: "\n").compactMap { UUID(uuidString: String($0)) }
+            try await prepareJournal().noteLostSpaces(of: Set(profiles))
+            try FileManager.default.removeItem(at: lost)
+        }
         let marker = ICloudJournal.restoreMarker(in: directory)
         guard FileManager.default.fileExists(atPath: marker.path) else { return }
         var snapshot = RestoreSnapshot()
@@ -463,9 +481,10 @@ import Foundation
         return items
     }
 
-    private func requestSecretSync() async {
+    /// A sync now, or once the one running is over.
+    private func syncSoon() async {
         guard masterEnabled, canEnable, !stopped, !removalInProgress else { return }
-        if activeSync != nil { secretSyncRequested = true; return }
+        if activeSync != nil { syncAgain = true; return }
         await syncNow()
     }
 
@@ -484,8 +503,8 @@ import Foundation
         await work.value
         if activeSyncID == identity {
             activeSync = nil; activeSyncID = nil; activeAdmission = nil
-            if secretSyncRequested {
-                secretSyncRequested = false
+            if syncAgain {
+                syncAgain = false
                 await syncNow()
             }
         }
@@ -518,16 +537,21 @@ import Foundation
                 try await adapter.bindAccount(account)
                 guard admitted(token) else { return }
             }
+            // A Mac new to this account, or to a category, only takes in what is there, then sends
+            // in a second round: its fresh install's defaults must not replace years of use elsewhere.
+            let joining = await journal.joining(enabled), new = !(await journal.joined)
+            let firstSpace = joining.contains(.spaces) ? library?.untouchedFirstSpace() : nil
             try await capture(enabled, into: journal, admitted: token)
             guard admitted(token) else { return }
             if enabled.contains(where: { !$0.isSecret }) {
                 let fences = try await transport.exchangeFences(await journal.deletionFences())
                 guard admitted(token) else { return }
-                try await journal.mergeFences(fences)
+                try await journal.mergeFences(fences, joining: new)
                 try library?.applyAncestorFences(fences, enabled: enabled)
                 guard admitted(token) else { return }
             }
-            let pending = await journal.outgoing(enabled: enabled), refetches = await journal.refetches
+            let waiting = await journal.pending(enabled: enabled).count
+            let pending = await journal.outgoing(enabled: enabled.subtracting(joining)), refetches = await journal.refetches
             status = "Syncing your selected data…"
             let result = try await transport.exchange(pending: pending, enabled: enabled.filter { !$0.isSecret },
                 state: await journal.engineState, epochs: await journal.epochs,
@@ -557,7 +581,12 @@ import Foundation
             // Include edits made while the network was awaiting its response before
             // applying remote fields over the live local owners.
             let beforeApply = try await capture(enabled, into: journal, admitted: token)
-            _ = try await journal.merge(result.received, modified: result.modified)
+            _ = try await journal.merge(result.received, modified: result.modified, joining: joining)
+            // Another Mac, copied from this one, writes under this one's identity. The next launch
+            // takes a new one (`prepareJournal`): the adapters were given theirs at this one.
+            if await journal.sharesDevice, defaults.string(forKey: "icloud.deviceID") == deviceID {
+                defaults.set(UUID().uuidString, forKey: "icloud.deviceID")
+            }
             // After a backup restore, what it brought back wins over what was just merged.
             try await journal.reassertRestored(beforeApply, enabled: enabled)
             guard admitted(token) else { return }
@@ -589,6 +618,10 @@ import Foundation
             if let state = result.state { try await journal.setEngineState(state, expectedAccount: account, refetches: refetches) }
             try await journal.setEpochs(result.epochs)
             guard admitted(token) else { return }
+            if let firstSpace { library?.dropFirstSpace(firstSpace) }
+            // What this round did not send: what is new here, and what was past `outgoing`'s limit.
+            if !joining.isEmpty || (pending.count < waiting && !result.acknowledged.isEmpty),
+               !(await journal.outgoing(enabled: enabled)).isEmpty { syncAgain = true }
             if !enabled.filter(\.isSecret).isEmpty {
                 guard let secrets, secrets.isAvailable else { throw ICloudFailure.unavailable("iCloud Keychain is unavailable in this build. Your local passwords and API keys have been kept.") }
                 try await secrets.sync(enabled: enabled.filter(\.isSecret), generationIsCurrent: { [weak self] in self?.admitted(token) == true })
@@ -600,9 +633,11 @@ import Foundation
             lastSuccess = .now; defaults.set(lastSuccess, forKey: "icloud.lastSuccess")
             let pendingExtensions = enabled.contains(.extensionSyncData)
                 ? adapters.compactMap { $0 as? ICloudExtensionStorageAdapter }.reduce(0) { $0 + $1.pendingExtensionCount } : 0
+            let kept = await journal.kept, local = library?.profiles.profiles.filter { kept.contains($0.id) }.map(\.name) ?? []
             status = pendingExtensions > 0
                 ? "Library synced; data for \(pendingExtensions) extension(s) awaits local activation"
-                : "Your selected data is up to date"
+                : local.isEmpty ? "Your selected data is up to date"
+                : "Up to date. \(local.joined(separator: ", ")) was deleted on another device, so it stays on this Mac only."
         } catch is CancellationError {
             if generation == token { status = "iCloud sync is paused" }
         } catch ICloudSecrets.Failure.resetRequired(let category) {

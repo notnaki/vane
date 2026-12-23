@@ -416,8 +416,6 @@ import Foundation
         let liveWindows = Set(TabStore.all.map(ObjectIdentifier.init))
         saved = saved.filter { liveWindows.contains($0.key) }
         saved[ObjectIdentifier(store), default: []].append(done)
-        axAnnounce("Tidied into \(done.folders.count) folder"
-                   + (done.folders.count == 1 ? "" : "s") + ".")
         return done.folders.count
     }
 

@@ -121,7 +121,7 @@ vane events page.load --json           # one JSON object per line
 vane on tab.opened,page.load -- ./notify.sh   # runs once per event, the event's JSON on stdin
 vane hooks install log tab.navigated -- tee -a ~/vane.log
 vane hooks list | uninstall NAME
-vane hooks run                         # runs every installed hook while Vane is open
+vane hooks run                         # runs every installed hook, waiting while Vane isn't open
 ```
 
 Events: `tab.opened`, `tab.closed`, `tab.navigated`, `tab.activated`, `space.changed`,
@@ -131,7 +131,7 @@ Events: `tab.opened`, `tab.closed`, `tab.navigated`, `tab.activated`, `space.cha
 vouch for what happened meanwhile they say `some events were missed` on stderr. A program runs
 with `VANE_EVENT` set, one event at a time. Vane's sandbox can't start your programs, so hooks
 live in `~/.config/vane/hooks.json` and the client runs them: start `vane hooks run` yourself,
-or from a LaunchAgent. Vane notices changes by comparing its tabs 4 times a second while
+or from a LaunchAgent (it waits for Vane to open). Vane notices changes by comparing its tabs 4 times a second while
 someone listens, so a page that loads in under 250 ms shows `tab.navigated` without
 `page.load`.
 
@@ -294,7 +294,7 @@ or `tab` in `--json`). When none matches, the error lists a few tabs. `close` an
 take only tab ids; `activate` takes a tab id, then a Space's name, then a site. Selectors are `@eN` (a ref from the last
 snapshot or action output), CSS, `text=…`, `role=button[name="…"]` or `xpath=…`. A ref
 stays the same across snapshots of an unchanged page and goes stale when the page
-navigates; a stale ref is an error, never a click on something else. A command waits up to 5 s for a CSS, text or role selector's element to appear, so a chain of commands doesn't race the page. An unknown option is an error; text that
+navigates; a stale ref is an error, never a click on something else. A command waits up to 5 s for a CSS, text or role selector's element to appear, so a chain of commands doesn't race the page. An unknown option, or an option or word a command doesn't take, is an error; text that
 starts with `-` goes after `--` (`vane browse fill '#q' -- -5`).
 
 Output is plain text by default and the whole reply as JSON with `--json`. Page text is

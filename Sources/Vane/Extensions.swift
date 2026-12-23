@@ -957,14 +957,18 @@ import VaneCore
     private var activeTabs: [ObjectIdentifier: Tab.ID] = [:]
     /// What `tabs.onUpdated` has last been told about each tab.
     private struct TabFacts {
-        let title: String, url: URL?
-        let loading, pinned, muted, playing: Bool
+        let title: String
+        var url: URL?
+        /// What the extension was last told, not what WebKit is doing.
+        var loading: Bool
+        let commits: Int
+        let pinned, muted, playing: Bool
 
         func changes(from old: TabFacts) -> WKWebExtension.TabChangedProperties {
             var out: WKWebExtension.TabChangedProperties = []
             if title != old.title { out.insert(.title) }
             if url != old.url { out.insert(.URL) }
-            if loading != old.loading { out.insert(.loading) }
+            if loading != old.loading || commits != old.commits { out.insert(.loading) }
             if pinned != old.pinned { out.insert(.pinned) }
             if muted != old.muted { out.insert(.muted) }
             if playing != old.playing { out.insert(.playingAudio) }
@@ -1078,8 +1082,14 @@ import VaneCore
                     controller.didMoveTab(shim, from: previous.index, in: windowShims[previous.window])
                 }
                 tabPositions[tab.id] = position
-                let state = TabFacts(title: tab.title, url: tab.currentURL, loading: tab.extensionLoading,
-                                     pinned: tab.stays, muted: TabAudio.isMuted(tab), playing: TabAudio.isPlaying(tab))
+                var state = TabFacts(title: tab.title, url: tab.extensionURL, loading: tab.extensionLoading,
+                                     commits: tab.extensionCommits, pinned: tab.stays, muted: TabAudio.isMuted(tab), playing: TabAudio.isPlaying(tab))
+                // As Chrome does, `loading` once a document commits, with its address, and
+                // `complete` once after it. A load that never commits is not mentioned.
+                if let old = tabState[tab.id], old.commits == state.commits {
+                    state.loading = old.loading && state.loading
+                    state.url = state.url ?? old.url
+                }
                 // Only what changed: WebKit passes every flag on, and `status` or `url` beside
                 // a new title reads to an extension as a navigation.
                 if let changes = tabState.updateValue(state, forKey: tab.id).map(state.changes(from:)), !changes.isEmpty {
@@ -1160,9 +1170,8 @@ import VaneCore
 
     // MARK: Side panels
     //
-    // ponytail: options and behaviour live as long as the loaded extension, not across
-    // restarts. Persist them per installation if an extension sets them once in
-    // `onInstalled` and never again.
+    // ponytail: options live as long as the loaded extension, as in Chrome. Whether the
+    // button opens the panel is kept (`ExtensionStartup`).
 
     @Published package private(set) var sidePanels: [ExtensionSidePanel] = []
     /// `chrome.debugger` sessions; see ExtensionDebugger.swift.
@@ -1544,7 +1553,7 @@ extension View {
 private extension Tab {
     // WKWebView starts loading before didStartProvisionalNavigation updates
     // the row. A just-created tab must not advertise an injectable document yet.
-    var extensionLoading: Bool { loading || existingWeb?.isLoading == true }
+    var extensionLoading: Bool { extensionCommitting != nil || loading || existingWeb?.isLoading == true }
 }
 
 /// A Vane `Tab`, as an extension sees it.
@@ -1633,16 +1642,15 @@ private extension Tab {
               let tab, !tab.isPrivate || context.hasAccessToPrivateData else { return nil }
         let generation = tab.readingDocumentGeneration
         let sample = try await web.callAsyncJavaScript("""
-            if (location.href !== expectedURL) return null;
             const lang = document.documentElement?.lang?.trim() || '';
-            if (/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(lang)) return [lang.split('-')[0], ''];
-            return ['', (document.body?.innerText || '').slice(0, 4096)];
-            """, arguments: ["expectedURL": url.absoluteString], in: nil, contentWorld: .defaultClient) as? [String]
+            if (/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(lang)) return [location.href, lang.split('-')[0], ''];
+            return [location.href, '', (document.body?.innerText || '').slice(0, 4096)];
+            """, in: nil, contentWorld: .defaultClient) as? [String]
         guard webView(for: context) === web, web.url == url, generation == tab.readingDocumentGeneration,
               [.grantedExplicitly, .grantedImplicitly].contains(context.permissionStatus(for: url, in: self)),
-              let sample, sample.count == 2 else { return nil }
-        if !sample[0].isEmpty { return Locale(identifier: sample[0]) }
-        guard let language = NLLanguageRecognizer.dominantLanguage(for: sample[1]) else { return nil }
+              let sample, sample.count == 3, URL(page: sample[0]) == url else { return nil }
+        if !sample[1].isEmpty { return Locale(identifier: sample[1]) }
+        guard let language = NLLanguageRecognizer.dominantLanguage(for: sample[2]) else { return nil }
         return Locale(identifier: language.rawValue)
     }
 
@@ -1727,8 +1735,9 @@ private extension Tab {
         guard let source = store, let url = tab?.currentURL else { return nil }
         let host = ExtensionHost.host(for: source.profileID)
         let store = host.strip(for: source)
-        let copy = store.newBlankTab()
+        let copy = store.newBlankTab(focus: configuration.shouldBeActive)
         copy.navigate(to: url)
+        if store === source { ExtensionHooks.placeTab(host, copy, configuration.index, store) }
         host.sync()
         return host.adapter(for: copy, in: store)
     }

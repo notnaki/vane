@@ -25,6 +25,9 @@
   </dict></array>
   <key>VaneWebAppStartURL</key>         <string>about:blank</string>
   <key>VaneWebAppScope</key>            <string>about:blank</string>
+  <!-- As in Vane's own plist (make-app.sh): without this a site on plain http never loads. -->
+  <key>NSAppTransportSecurity</key>
+  <dict><key>NSAllowsArbitraryLoadsInWebContent</key> <true/></dict>
   <key>NSCameraUsageDescription</key>     <string>This site can ask to use your camera.</string>
   <key>NSMicrophoneUsageDescription</key> <string>This site can ask to use your microphone.</string>
   <key>NSSpeechRecognitionUsageDescription</key> <string>This site can ask to use speech recognition, which uses your microphone.</string>

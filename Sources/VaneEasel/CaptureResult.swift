@@ -296,9 +296,12 @@ import UniformTypeIdentifiers
         if event.keyCode == 53 { cancel?() }
         else if event.keyCode == 36 || event.keyCode == 76 { copyCapture?() }
         else if event.modifierFlags.contains(.command) {
-            if event.charactersIgnoringModifiers == "c" { copyCapture?() }
-            else if event.charactersIgnoringModifiers == "s" { saveCapture?() }
-            else if event.charactersIgnoringModifiers == "e" { editCapture?() }
+            switch event.chordCharacters?.lowercased() {
+            case "c": copyCapture?()
+            case "s": saveCapture?()
+            case "e": editCapture?()
+            default: break
+            }
         }
     }
     override func scrollWheel(with event: NSEvent) {}

@@ -12,7 +12,7 @@ import vane
     }
     static func extraction(_ web: WKWebView, service: FavouritePreviewService) async -> FavouritePreviewResult {
         let adapter = DOMFavouritePreviewAdapter(service: service)
-        guard let raw = await read(web, script: "JSON.stringify(\(adapter.script))"),
+        guard let raw = await read(web, script: "JSON.stringify(\(adapter.script), (k, x) => typeof x === 'string' ? x.toWellFormed() : x)"),
               let value = try? JSONDecoder().decode(FavouritePreviewExtraction.self, from: Data(raw.utf8)) else { return .unavailable }
         return adapter.parse(value)
     }

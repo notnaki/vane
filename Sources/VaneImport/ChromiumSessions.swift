@@ -1,5 +1,6 @@
 import Foundation
 import vane
+import VaneCore
 
 /// A Chromium profile's open windows — tabs in order, pinned state, the page each tab was
 /// showing, and tab groups — read from `Sessions/Session_*` and handed over as one Space.
@@ -101,7 +102,7 @@ enum ChromiumSessions {
         var folderAt: [[UInt64]: Int] = [:]
         for tab in parsed.tabs {
             let pick = tab.selected.flatMap { tab.nav[$0] } ?? tab.nav[tab.nav.keys.max() ?? 0]
-            guard let pick, let url = URL(string: pick.url),
+            guard let pick, let url = URL(page: pick.url),
                   ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false else { continue }
             let row = ArcRow.tab(url: url, title: pick.title)
             if tab.pinned { pinned.append(row); continue }

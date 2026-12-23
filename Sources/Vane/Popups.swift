@@ -146,13 +146,38 @@ extension TabStore {
         tab.popupRoot = Popup.linkClick ? nil : everyTab.first { $0.id == opener }?.popupRoot ?? opener
         switch placement {
         case .tab(let focus) where !isLittle:
-            adoptBeside(tab, opener: opener, focus: focus)
+            if !adoptHidden(tab, opener: opener) { adoptBeside(tab, opener: opener, focus: focus) }
         default:
             let controller = WebsitePopupWindow.open(tab, origin: self, opener: opener, features: features,
                                                      focus: Popup.takesFocus(placement) && !Popup.quiet)
             if Popup.quiet, Popup.takesFocus(placement) { controller.window?.orderFront(nil) }
         }
         return tab.web
+    }
+
+    /// Opened by a page in a Space behind this window: it joins that Space, and what is on
+    /// screen stays.
+    private func adoptHidden(_ tab: Tab, opener: Tab.ID?) -> Bool {
+        guard let opener, let space = space(stashing: opener) else { return false }
+        // Another window shows that Space: its row is the real one, and reaches the copies.
+        if sharesTabs, let live = TabStore.all.first(where: {
+            $0 !== self && $0.sharesTabs && $0.profileID == profileID && $0.currentSpaceID == space
+        }) {
+            live.adoptBeside(tab, opener: opener, focus: false)
+            return true
+        }
+        wire(tab)
+        tab.kind = .today
+        tab.sharedSpaceID = space
+        // Every window keeping this Space, or its copy would be saved over the new tab.
+        for store in TabStore.all where store.profileID == profileID
+            && store.stashes[space]?.tabs.contains(where: { $0.id == opener }) == true {
+            store.stashes[space]?.insert(tab, beside: opener)
+        }
+        writeStash(space)
+        axAnnounce("Opened in a background tab.")
+        extensions.sync()
+        return true
     }
 
     /// A tab that already exists, put into the strip beside `opener`. `newTabBeside` next
@@ -193,6 +218,7 @@ extension TabStore {
                   !tab.stays else { return }
             SharedTabs.remove(id, from: self)
             stashes[stashed]?.remove(id)?.tearDown()
+            writeStash(stashed)
             extensions.sync()
         } else if isLittle, tabs.count <= 1, tabs.first?.id == id {
             window?.performClose(nil)

@@ -21,8 +21,9 @@ enum StatusBar {
 
     static let script = """
     (function () {
-      if (window.__vaneHover) return; window.__vaneHover = true;
-      var last = null;
+      // document.open() removes the listeners and runs this again; see `PageFocus.script`.
+      if (window.__vaneHover) return window.__vaneHover();
+      var last = null, under = null;
       function frameNamed(root, name) {
         try {
           var frame = root.frames[name];
@@ -43,33 +44,55 @@ enum StatusBar {
         return frameNamed(window, name) ? 'subframe' : 'newWindow';
       }
       function send(a) {
-        var body = a ? {url: a.href, target: target(a)} : '';
-        var key = JSON.stringify(body);
-        if (key === last) return;
-        last = key;
-        try { webkit.messageHandlers.\(messageName).postMessage(body); } catch (e) {}
+        try {
+          // An SVG link's href is an object.
+          var url = a && (typeof a.href === 'string' ? a.href : new URL(a.href.baseVal, a.baseURI).href);
+          var body = a ? {url: url, target: target(a)} : '';
+          var key = JSON.stringify(body);
+          if (key === last) return;
+          last = key;
+          webkit.messageHandlers.\(messageName).postMessage(body);
+        } catch (e) {}
       }
+      // The nearest link, out through the web components around it.
       function link(el) {
-        return el && el.closest ? el.closest('a[href], area[href]') : null;
+        for (; el; el = el.getRootNode().host) {
+          var a = el.closest && el.closest('a[href], area[href]');
+          if (a) return a;
+        }
+        return null;
       }
-      document.addEventListener('mouseover', function (e) {
-        var a = link(e.target);
-        if (a) send(a);
-      }, true);
-      document.addEventListener('mouseout', function (e) {
-        var a = link(e.target);
+      function over(e) {
+        var path = e.composedPath();
+        // Moves inside a component never reach the document, so its root listens as well.
+        path.forEach(function (node) { if (node instanceof ShadowRoot) moves(node); });
+        under = link(path[0]);
+        if (under) send(under);
+      }
+      function out(e) {
+        var a = link(e.composedPath()[0]);
         if (!a) return;
         var to = link(e.relatedTarget);
         if (to !== a) send(to);
-      }, true);
+      }
       // Refresh a dynamically changed href/target while the pointer stays over the link.
-      document.addEventListener('keydown', function () {
-        send(document.querySelector('a[href]:hover, area[href]:hover'));
-      }, true);
-      document.addEventListener('mousedown', function () { send(null); }, true);
-      window.addEventListener('scroll', function () { send(null); }, true);
-      window.addEventListener('pagehide', function () { send(null); });
-      window.addEventListener('blur', function () { send(null); });
+      function key() {
+        send(under && under.matches(':hover') ? under : document.querySelector('a[href]:hover, area[href]:hover'));
+      }
+      function moves(root) {
+        root.addEventListener('mouseover', over, true);
+        root.addEventListener('mouseout', out, true);
+      }
+      function none() { send(null); }
+      window.__vaneHover = function () {
+        moves(document);
+        document.addEventListener('keydown', key, true);
+        document.addEventListener('mousedown', none, true);
+        window.addEventListener('scroll', none, true);
+        window.addEventListener('pagehide', none);
+        window.addEventListener('blur', none);
+      };
+      window.__vaneHover();
     })();
     """
 

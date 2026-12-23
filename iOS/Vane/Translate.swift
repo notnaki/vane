@@ -54,7 +54,7 @@ import Translation
         do {
             try await translate(job.texts, in: session) { await shared.apply($0, job) }
         } catch {
-            await shared.failed(job)
+            await shared.failed(job, cancelled: Task.isCancelled)
         }
     }
 
@@ -74,11 +74,12 @@ import Translation
     }
 
     /// A dismissed download or a session error: the page goes back to its own text, not half done.
-    private func failed(_ job: Job) {
+    /// Cancelled: a translation in another tab took the session, which is not an error.
+    private func failed(_ job: Job, cancelled: Bool) {
         guard job.tab.translation == job.id else { return }
         job.tab.translation = nil
         job.tab.webView.evaluateJavaScript(Self.restoreJS, in: nil, in: Self.world) { _ in }
-        problem = "Couldn't translate this page"
+        if !cancelled { problem = "Couldn't translate this page" }
     }
 }
 

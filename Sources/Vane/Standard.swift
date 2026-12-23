@@ -85,7 +85,7 @@ package enum Standard {
         app("Emoji & Symbols", " ", [.command, .control], "orderFrontCharacterPalette:"),
         app("Show Spelling and Grammar", ":", .command, "showGuessPanel:"),
         app("Check Document Now", ";", .command, "checkSpelling:"),
-        app("Use Selection for Find", "e", .command, "performTextFinderAction:"),
+        app("Use Selection for Find", "e", .command, "useSelectionForFind:"),
         vane(.find, "f", .command),
         vane(.findNext, "g", .command),
         vane(.findPrevious, "g", [.command, .shift]),

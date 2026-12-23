@@ -105,7 +105,7 @@ import XCTest
         }
         for (spec, want) in ["/": "44 /", "?": "44 ? shift", "Slash": "44 /", "Shift+Slash": "44 ? shift", ".": "47 .", "-": "27 -",
                              " ": "49  ", "Space": "49  ", "Shift+1": "18 ! shift", "!": "18 ! shift", "+": "24 + shift",
-                             "Control++": "24 + shift control", "a": "0 a", "Shift+a": "0 A shift", "KeyA": "0 a", "Digit7": "26 7",
+                             "Control++": "24 + shift control", "a": "0 a", "Shift+a": "0 A shift", "A": "0 A shift", "Control+A": "0 a control", "KeyA": "0 a", "Digit7": "26 7",
                              "Enter": "36 \r", "\\": "42 \\", "\"": "39 \" shift"] {
             XCTAssertEqual(try key(spec), want, spec)
         }

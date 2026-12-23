@@ -53,7 +53,7 @@ enum MacBackup {
     }
 
     static func records(_ data: Data, password: String? = nil) throws -> [ICloudItem] {
-        guard data.count <= limit else { throw BackupError.storage("This backup is larger than the 64 MB iPhone import reads.") }
+        guard data.count <= limit else { throw BackupError.storage("This backup is larger than the 64 MB an iPhone can import. iCloud sync brings the same Spaces, favourites and pinned tabs: turn it on in Vane on your Mac and here.") }
         let archive = try BackupCodec.unseal(data, password: password)
         try BackupCodec.validate(archive, allowed: allowed)
         guard archive.damage == nil else { throw BackupError.invalid("It holds the files of a damaged library.") }

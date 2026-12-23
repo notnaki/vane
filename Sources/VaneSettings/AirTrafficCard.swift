@@ -11,9 +11,13 @@ import VaneSettingsKit
 /// read again whenever a window comes forward.
 package struct AirTrafficCard: View {
     @State private var rules = AirTraffic.rules
-    /// The Spaces the destination picker offers. Read once: adding a Space is done in
-    /// another pane, and reopening Settings is what picks it up.
-    private let spaces = ProfileManager.shared.profiles.flatMap { ProfileManager.shared.spaces(for: $0.id) }
+    /// The Spaces the destination picker offers. The Settings window outlives a close, so
+    /// these are read again with the rules.
+    @State private var spaces = Self.allSpaces()
+
+    private static func allSpaces() -> [Space] {
+        ProfileManager.shared.profiles.flatMap { ProfileManager.shared.spaces(for: $0.id) }
+    }
 
     package init() {}
 
@@ -21,6 +25,8 @@ package struct AirTrafficCard: View {
         SettingsCard {
             ForEach($rules) { $rule in
                 RuleRow(rule: $rule, spaces: spaces) { remove(rule.id) }
+                    .contextMenu { moves(rule.id) }
+                    .accessibilityActions { moves(rule.id) }
                     // Drag to reorder, because "first match wins" is the whole model and a
                     // list you cannot reorder is one you have to delete and retype.
                     .draggable(rule.id.uuidString)
@@ -59,6 +65,7 @@ package struct AirTrafficCard: View {
         // rule that only existed until the window closed would be a bug you cannot see.
         .onChange(of: rules) { save() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            spaces = Self.allSpaces()
             if rules != AirTraffic.rules { rules = AirTraffic.rules }
         }
     }
@@ -66,6 +73,17 @@ package struct AirTrafficCard: View {
     private func save() { AirTraffic.rules = rules }
 
     private func remove(_ id: UUID) { rules.removeAll { $0.id == id } }
+
+    /// The drag's order, for a keyboard and for VoiceOver.
+    @ViewBuilder private func moves(_ id: UUID) -> some View {
+        Button("Move Up") { step(id, -1) }.disabled(rules.first?.id == id)
+        Button("Move Down") { step(id, 1) }.disabled(rules.last?.id == id)
+    }
+
+    private func step(_ id: UUID, _ by: Int) {
+        guard let from = rules.firstIndex(where: { $0.id == id }), rules.indices.contains(from + by) else { return }
+        rules.swapAt(from, from + by)
+    }
 
     /// Dropping rule A on rule B puts A where B was — the one gesture, and enough to build
     /// any order out of. Returns false when the drag was not one of ours, which is what

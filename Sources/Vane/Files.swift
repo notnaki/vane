@@ -177,6 +177,7 @@ extension Tab {
         // Address-bar and home actions are explicit navigation too. Clear crash state
         // without assigning the old interactionState (which may contain a POST).
         if needsRecovery { navigate(to: url); return }
+        httpsUpgraded = []
         if routeEasel(url) { return }
         if url.scheme?.lowercased() == "vane", url.host?.lowercased() == "easel" { return }
         // Reachable from links and page-supplied URLs, so never an internal page — see

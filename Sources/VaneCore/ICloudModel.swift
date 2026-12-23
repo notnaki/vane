@@ -269,6 +269,21 @@ public struct ICloudRecord: Codable, Equatable, Sendable {
         copy.fields = [:]
         return copy
     }
+    /// Whether a field holds what every new Vane starts with, chosen by no one: the first
+    /// profile's name and colour (it has the same identity on every Mac; `ProfileManager`), and
+    /// a shortcut table with nothing in it, which is written when the menus are first built.
+    func isUntouched(_ key: String) -> Bool {
+        guard let value = fields[key]?.value else { return false }
+        switch (category, key) {
+        case (.profiles, "name"): return value == Data(#""Personal""#.utf8)
+        case (.profiles, "colorHex"): return value == Data(##""#6E7DD2""##.utf8)
+        case (.keyboardShortcuts, "value"):
+            guard let table = try? PropertyListSerialization.propertyList(from: value, format: nil) as? Data,
+                  let object = try? JSONSerialization.jsonObject(with: table) as? [String: Any] else { return false }
+            return ["bindings", "priorities"].allSatisfy { (object[$0] as? [String: Any])?.isEmpty ?? true }
+        default: return false
+        }
+    }
     public func validate() throws {
         try item.validate()
         guard fields.values.allSatisfy({ $0.version.isValid }), deletion?.isValid ?? true,

@@ -1,5 +1,6 @@
 import Foundation
 import vane
+import VaneCore
 
 /// `vane browse read`: Reader's extraction (`Reader.Node`, only `ReaderExtraction.allowed`
 /// tags) as compact Markdown for an agent: headings, paragraphs, lists, quotes, code,
@@ -163,7 +164,7 @@ struct ControlMarkdown {
     /// Only web and mail links, made absolute against the page.
     private func link(_ raw: String?) -> String? {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
-              let url = URL(string: raw, relativeTo: page)?.absoluteURL,
+              let url = URL(page: raw, relativeTo: page),
               ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         return ControlSnapshot.safeURL(url.absoluteString)
     }

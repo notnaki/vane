@@ -184,8 +184,7 @@ package enum VanePage: Equatable, Sendable {
     }
 
     private static var frontmost: TabStore? {
-        let candidates = TabStore.all.filter(ordinary)
-        return candidates.first { $0.window?.isKeyWindow == true } ?? candidates.last
+        Windows.front(TabStore.all.filter(ordinary))
     }
 
     /// The window a tab is in, for callers that only hold the tab.

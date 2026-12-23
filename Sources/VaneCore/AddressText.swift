@@ -23,13 +23,14 @@ public enum AddressText {
         if s.prefix(while: { !"/?#".contains($0) }).contains(where: \.isWhitespace) { return false }
         let auth = authority(s)
         guard !auth.isEmpty else { return false }
-        var host = Substring(auth)
+        var host = Substring(auth), hasPort = false
         // An IPv6 address ends in ], so only a colon after it can introduce a port.
         if !host.hasSuffix("]"), let colon = host.lastIndex(of: ":") {
             let port = host[host.index(after: colon)...]
             guard !port.isEmpty, port.allSatisfy({ $0.isASCII && $0.isNumber }),
                   UInt16(port) != nil else { return false }
             host = host[..<colon]
+            hasPort = true
         }
         if host.hasPrefix("[") {
             guard host.hasSuffix("]") else { return false }
@@ -45,7 +46,8 @@ public enum AddressText {
         // An all-letters last label is the only thing separating a bare host from a phrase
         // with a dot in it: "swift 6.2 concurrency" dies on the space, "6.2" on the digit.
         // ponytail: no IANA TLD list, so "notes.txt" navigates. Ceiling: ship the list.
-        guard labels.count > 1, let tld = labels.last else { return false }
+        // A single word is a device on the network only with a port: `raspberrypi:8123`, not `16:9`.
+        guard labels.count > 1, let tld = labels.last else { return hasPort && host.contains(where: \.isLetter) }
         return tld.count >= 2 && tld.allSatisfy(\.isLetter)
     }
 }

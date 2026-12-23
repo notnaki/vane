@@ -510,6 +510,7 @@ import WebKit
         // The browser window's own order, kept: Escape stops a page that is still coming
         // in, and only closes the thing it is in once there is nothing left to stop.
         if event.keyCode == 53, mods.isEmpty {
+            if Keybindings.composing(in: session.window) { return false }
             // What floats over the page goes first: the saved logins, then the command bar
             // and Find, whose own fields take Escape while they hold the keyboard.
             if PasswordChooser.dismiss(in: session.window) { return true }
@@ -529,10 +530,10 @@ import WebKit
                 session.store.focusPage()
                 return true
             }
-            if TabActions.stopLoading(in: session.window) { session.store.barReveal += 1 } else { close() }
+            if !TabActions.stopLoading(in: session.window) { close() }
             return true
         }
-        if mods == [.command], event.charactersIgnoringModifiers?.lowercased() == "o" {
+        if mods == [.command], event.chordCharacters?.lowercased() == "o" {
             openAsTab()
             return true
         }

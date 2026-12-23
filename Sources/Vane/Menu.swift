@@ -7,10 +7,11 @@ import WebKit
 /// built in VaneMenu (Sources/VaneMenu/Menu.swift).
 @MainActor package final class ShortcutMenu: NSMenu {
     override package func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let binding = Keybinding(event: event)
+        let chord = Keybinding(event: event), plain = Keybinding(event: event, plain: true)
         let window = event.window
         if MainActor.assumeIsolated({
-            binding.map { Keybindings.keepsKeyForResponder($0, in: window ?? NSApp.keyWindow) } ?? false
+            guard let chord, let plain else { return false }
+            return Keybindings.keepsKeyForResponder(Keybindings.recorded(chord, plain: plain), in: window ?? NSApp.keyWindow)
         }) { return false }
         return super.performKeyEquivalent(with: event)
     }

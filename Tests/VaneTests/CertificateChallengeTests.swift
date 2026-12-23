@@ -123,7 +123,9 @@ import XCTest
             let prompted = window.attachedSheet != nil
             if let sheet = window.attachedSheet, let answer { window.endSheet(sheet, returnCode: answer) }
             await task.value
-            XCTAssertEqual(result?.0, .cancelAuthenticationChallenge)
+            // Without a login the page's own 401 shows; cancelling would leave a blank tab.
+            XCTAssertEqual(result?.0, .useCredential)
+            XCTAssertNil(result?.1)
             return prompted
         }
         let first = try await ask(answer: .alertSecondButtonReturn)

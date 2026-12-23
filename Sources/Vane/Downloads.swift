@@ -3,6 +3,7 @@ import WebKit
 import CryptoKit
 import ImageIO
 import Darwin
+import VaneCore
 
 /// ponytail: WKDownload still does the transfer, the resume data and the progress
 /// reporting. What it does not do is remember anything across a launch, so this file is
@@ -697,8 +698,7 @@ import Darwin
     /// Unicode Bidi_Control characters can disguise a file's extension. Strip them from
     /// new suggestions and history labels, leaving existing destination URLs untouched.
     package nonisolated static func filenameWithoutBidiControls(_ name: String) -> String {
-        let controls = CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}")
-        return name.components(separatedBy: controls).joined()
+        FileName.withoutBidiControls(name)
     }
 
     /// Never overwrite: "report.pdf", then "report 2.pdf". Unchanged behaviour, just lifted
@@ -707,18 +707,12 @@ import Darwin
     package nonisolated static func uniqueDestination(in dir: URL, suggested: String,
                                               fm: FileManager = .default, reserved: [URL] = []) -> URL {
         let safe = filenameWithoutBidiControls(suggested).replacingOccurrences(of: "/", with: ":")
-        var target = dir.appendingPathComponent(safe.isEmpty ? "download" : safe)
-        var ext = target.pathExtension
-        var stem = target.deletingPathExtension().lastPathComponent
-        // "logs 2.tar.gz", not "logs.tar 2.gz", which no longer opens as an archive.
-        if stem.lowercased().hasSuffix(".tar"), stem.count > 4 {
-            ext = stem.suffix(3) + "." + ext
-            stem.removeLast(4)
-        }
+        let (stem, ext) = FileName.parts(safe.isEmpty ? "download" : safe)
+        var target = dir.appendingPathComponent(stem + ext)
         let occupied = Set(reserved.map(pathKey))
         var n = 2
         while fm.fileExists(atPath: target.path) || occupied.contains(pathKey(target)) {
-            target = dir.appendingPathComponent("\(stem) \(n)" + (ext.isEmpty ? "" : ".\(ext)"))
+            target = dir.appendingPathComponent("\(stem) \(n)\(ext)")
             n += 1
         }
         return target
@@ -786,7 +780,11 @@ import Darwin
     package func finish(_ i: Item, error: String, resumeData: Data?) {
         Self.pendingDestinations[i.scopeOwner] = nil
         captureFileGrant(i)
-        if let data = resumeData, !data.isEmpty, writeResume(data, for: i) {
+        // One continued from saved data keeps that data. What WebKit hands back the next time
+        // counts the first part twice and asks for bytes past the end; the first data goes on
+        // from however much of the file there is.
+        let kept = readResume(i).map { Self.checksum($0) == i.resumeChecksum } == true
+        if let data = resumeData, !data.isEmpty, kept || writeResume(data, for: i) {
             i.status = .paused
             i.state = .failed(i.pausedByUser ? "Paused" : "Interrupted — \(error). Resume available.")
         } else {
@@ -989,6 +987,21 @@ import Darwin
         item.resumeChecksum = nil
     }
 
+    /// What goes with a row leaving the list. A download's file stays where the user put it; a
+    /// screenshot saved to Media sits in a folder only its row leads to, so it goes to the Trash.
+    package func drop(_ item: Item) {
+        deleteResume(item)
+        ScopedPaths.releaseBookmark(owner: item.scopeOwner)
+        item.destinationLease = nil
+        if isCapture(item), let file = item.url { Self.trash(file) }
+    }
+    /// A page capture saved to Media, whose file Vane keeps.
+    package func isCapture(_ item: Item) -> Bool {
+        item.url?.deletingLastPathComponent().path == Self.captureDirectory(for: profileID, in: directory).path
+    }
+    /// Swapped by tests, which leave the user's Trash alone.
+    static var trash: (URL) -> Void = { try? FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+
     // MARK: Cancel
 
     /// Stop a transfer for good and take the half-written file with it. Distinct from
@@ -1038,15 +1051,13 @@ import Darwin
 
     package static let cancelledText = "Cancelled"
 
-    /// Takes a row out of the list. The file on disk is left alone: the Library is a list
+    /// Takes a row out of the list. A download's file is left alone: the Library is a list
     /// of what happened, and forgetting an entry is not the same as deleting a download.
     package func forget(_ item: Item) {
         guard items.contains(where: { $0 === item }) else { return }
         if item.status.isLive || item.retryPending { cancel(item) }
         item.operation = UUID()
-        deleteResume(item)
-        ScopedPaths.releaseBookmark(owner: item.scopeOwner)
-        item.destinationLease = nil
+        drop(item)
         items.removeAll { $0 === item }
         save()
     }
@@ -1274,7 +1285,7 @@ extension Downloads {
 /// A click or key counts for the page on screen in the window that got it, not for every tab.
 @MainActor enum AutoDownloads {
     package struct State { var input: TimeInterval; var document: UUID; var count = 0; var verdict: Bool?; var asking = false }
-    enum Decision { case allow, ask, refuse }
+    enum Decision { case allow, ask, wait, refuse }
     /// Stamped on every button press and key-down (see `note`): one stamp per click, shared
     /// by that click's `mousedown`, `mouseup` and `click`, so neither a pop-up nor a download
     /// gets two goes out of one press.
@@ -1310,8 +1321,9 @@ extension Downloads {
         if state!.input != input { state!.input = input; state!.count = 0; if state!.verdict == false { state!.verdict = nil } }
         state!.count += 1
         if state!.count == 1 || state!.verdict == true { return .allow }
-        // While the question is up, more downloads are dropped rather than stacking sheets.
-        if state!.verdict == false || state!.asking { return .refuse }
+        if state!.verdict == false { return .refuse }
+        // While the question is up, more downloads wait for its answer rather than stacking sheets.
+        if state!.asking { return .wait }
         state!.asking = true
         return .ask
     }
@@ -1326,6 +1338,9 @@ extension Downloads {
         deinit { if let answer { MainActor.assumeIsolated { answer(false) } } }
     }
 
+    /// Downloads a page started while its question was up, by tab. They get the same answer.
+    private static var waiting: [Tab.ID: [Once]] = [:]
+
     static func gate(_ tab: Tab, web: WKWebView, done answer: @escaping @MainActor (Bool) -> Void) {
         let done = Once(answer)
         let document = tab.readingDocumentGeneration
@@ -1335,6 +1350,7 @@ extension Downloads {
         switch decide(&tab.autoDownloads, input: stamp, document: document) {
         case .allow: done(true)
         case .refuse: done(false)
+        case .wait: if waiting[tab.id, default: []].count < 200 { waiting[tab.id, default: []].append(done) } else { done(false) }
         case .ask:
             // A hidden tab (a playing media tab stays in the window) can't raise the sheet over
             // the one on screen: its extra download is refused rather than asked.
@@ -1350,7 +1366,11 @@ extension Downloads {
             allow.isEnabled = false
             Task { try? await Task.sleep(for: SitePermissionPrompt.armDelay); allow.isEnabled = true }
             // Clears the question even if AppKit drops the sheet without calling back.
-            let asked = Once { [weak tab] yes in tab?.autoDownloads?.asking = false; done(yes) }
+            let asked = Once { [weak tab, id = tab.id] yes in
+                tab?.autoDownloads?.asking = false
+                done(yes)
+                waiting.removeValue(forKey: id)?.forEach { $0(yes) }
+            }
             alert.beginSheetModal(for: window) { [weak tab] response in
                 MainActor.assumeIsolated {
                     guard let tab else { return asked(false) }

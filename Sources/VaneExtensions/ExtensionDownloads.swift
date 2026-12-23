@@ -2,6 +2,7 @@ import AppKit
 import UniformTypeIdentifiers
 import WebKit
 import vane
+import VaneCore
 
 /// `chrome.downloads` for system WebKit, which has no such API, over Vane's own download
 /// list: an extension's downloads are rows in the Library like any other, and it sees the
@@ -21,10 +22,11 @@ import vane
     /// Chrome refuses: empty, absolute, hidden (`.`, `..`, `.zshrc`), or a part no file system takes as is.
     nonisolated static func relativePath(_ filename: String) -> [String]? {
         let parts = filename.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        let refused = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "\\:*?\"<>|"))
+        let refused = CharacterSet(charactersIn: "\\:*?\"<>|")
         guard !filename.isEmpty, !filename.hasPrefix("~"), parts.allSatisfy({ part in
             !part.isEmpty && !part.hasPrefix(".") && part.utf8.count <= 255
                 && part.rangeOfCharacter(from: refused) == nil
+                && !part.unicodeScalars.contains { $0.properties.generalCategory == .control }
                 && Downloads.filenameWithoutBidiControls(part) == part
                 && !part.hasPrefix(" ") && !part.hasSuffix(" ") && !part.hasSuffix(".")
         }) else { return nil }
@@ -203,9 +205,12 @@ import vane
 
     init(profileID: UUID) { self.profileID = profileID }
 
-    /// Rows `chrome.downloads` may see: Media's screenshots were never downloads.
-    static func visible(_ items: [Downloads.Item]) -> [Downloads.Item] { items.filter { !$0.screenshot } }
-    private var rows: [Downloads.Item] { Self.visible(manager.items) }
+    /// Rows `chrome.downloads` may see: Media's screenshots and captures were never downloads,
+    /// and removing a capture's row bins its file.
+    static func visible(in manager: Downloads) -> [Downloads.Item] {
+        manager.items.filter { !$0.screenshot && !manager.isCapture($0) }
+    }
+    private var rows: [Downloads.Item] { Self.visible(in: manager) }
 
     private func id(_ item: Downloads.Item) -> Int {
         if let id = ids[item.id] { return id }
@@ -346,7 +351,7 @@ import vane
     /// The request as the extension asked for it: http(s) with the profile's cookies (and
     /// HTTPS-Only's upgrade), or a data: URL. Anything else fails before it reaches WebKit.
     private func request(_ arguments: [String: Any]) throws -> URLRequest {
-        guard let raw = arguments["url"] as? String, let url = URL(string: raw),
+        guard let raw = arguments["url"] as? String, let url = URL(page: raw),
               let scheme = url.scheme?.lowercased(), ["http", "https", "data"].contains(scheme),
               scheme == "data" || url.host?.isEmpty == false else { throw ExtensionHost.Failure("Invalid URL.") }
         guard ["uniquify", "overwrite", "prompt"].contains(arguments["conflictAction"] as? String ?? "uniquify") else {

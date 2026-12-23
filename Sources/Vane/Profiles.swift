@@ -592,6 +592,7 @@ package struct Space: Identifiable, Codable, Equatable {
         WebsitePopupWindow.forget(profileID: id)
         profiles = remaining
         activeID = nextActiveID
+        if !sandboxed { Windows.forget(profileID: id) }
         forgetLibraryPreferences(for: id)
         Tab.discardPreparedFirstPage(for: id)
         FavouritePreviews.shared.forget(profileID: id)
@@ -623,6 +624,7 @@ package struct Space: Identifiable, Codable, Equatable {
         WebsitePopupWindow.forget(profileID: id)
         profiles = remaining
         activeID = nextActiveID
+        if !sandboxed { Windows.forget(profileID: id) }
         forgetLibraryPreferences(for: id)
         // Invalidate documents before yielding to credential/database workers. A stale
         // window must not enqueue new content for a profile already absent on disk.
@@ -647,7 +649,7 @@ package struct Space: Identifiable, Codable, Equatable {
     package static let deletedProfileKeys = ["pinnedTabs", "offerToSavePasswords", "passwordsLastUsed", "passwordsNeverSaved", "blockerEnabled", "blockerSiteExceptions",
         ExtensionHost.baseKey, ExtensionHost.identifiersKey, ExtensionHost.schemeIDsKey, ExtensionHost.namesKey, ExtensionHost.disabledKey, ExtensionHost.bookmarksKey,
         ExtensionConsent.baseKey, HTTPSOnly.exceptionsKey, CertificateTrust.hstsKey, "actAsChromeHosts", "developerSites", "translateNever", "lastSpace", ExtensionPins.key,
-        "extensionBookmarkTree", "extensionSettings", "extensionContentSettings", "extensionMinimumFontSize", ExtensionUserScriptsAPI.storeKey, "extensionUserScriptsAllowed"]
+        "extensionBookmarkTree", "extensionSettings", "extensionContentSettings", "extensionStartup", "extensionMinimumFontSize", ExtensionUserScriptsAPI.storeKey, "extensionUserScriptsAllowed"]
 
     package static func removeArchivedPreferences(for id: UUID, defaults: UserDefaults = .vane) {
         defaults.removeObject(forKey: defaultsKey("archivedTabs", id))
@@ -864,6 +866,15 @@ package struct Space: Identifiable, Codable, Equatable {
             }
             reportSaveFailure(.unreadableSpaces(profileID),
                               message: "Vane couldn’t read this profile’s saved Spaces, possibly because a newer version of Vane saved them. The original was kept as \(copy.lastPathComponent) in the data folder.")
+            // iCloud would take the Spaces missing from the list written below for deletions, and
+            // remove them from every device for good. This says they are only lost here, and
+            // iCloud's copies come back.
+            let marker = ICloudJournal.lostSpacesMarker(in: directory)
+            let lost = ((try? Data(contentsOf: marker)) ?? Data()) + Data((profileID.uuidString + "\n").utf8)
+            if SnapshotPersistence.isFile(ICloudJournal.file(in: directory)), !SnapshotPersistence.write(lost, to: marker) {
+                reportSaveFailure(target, message: "The saved Spaces couldn’t be read, so they were left untouched. Check storage and folder access.")
+                return false
+            }
         }
         // The committed document has already been decoded without filtering foreign
         // rows. Only an exact owned snapshot may skip encoding and the atomic rewrite;

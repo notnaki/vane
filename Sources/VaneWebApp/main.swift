@@ -24,6 +24,8 @@ import WebKit
     var closed = false
     var launchURL: URL?
     var launchCookies: [HTTPCookie] = []
+    /// Where each running download goes.
+    var downloads: [ObjectIdentifier: URL] = [:]
 
     override init() {
         let info = Bundle.main.infoDictionary ?? [:]
@@ -97,7 +99,10 @@ import WebKit
                 let json = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
                 let cookies = WebAppRules.decodeCookies(json)
                 if !launched { launchCookies += cookies }
-                else { Task { await importCookies(cookies); web.load(URLRequest(url: start)) } }
+                else {
+                    window.makeKeyAndOrderFront(nil)
+                    Task { await importCookies(cookies); web.load(URLRequest(url: start)) }
+                }
             } else if WebAppRules.inScope(url, scope: scope) {
                 if !launched { launchURL = url }
                 else { web.load(URLRequest(url: url)); window.makeKeyAndOrderFront(nil) }
@@ -115,6 +120,20 @@ import WebKit
 
     func windowDidBecomeKey(_ note: Notification) {
         if note.object as? NSWindow === window { closed = false }
+    }
+
+    /// A file cut short by quitting looks like a whole one, so ask, and leave none behind.
+    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard !downloads.isEmpty else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Quit and stop downloading?"
+        alert.informativeText = "Files that haven’t finished downloading are deleted."
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        // Only what is still running now: the question may have been up for a while.
+        for file in downloads.values { try? FileManager.default.removeItem(at: file) }
+        return .terminateNow
     }
 
     // MARK: Navigation
@@ -138,7 +157,7 @@ import WebKit
         else { decisionHandler(.allow); return }
         // Out of scope but a redirect or script step of an in-scope load (e.g. a sign-in
         // bounce): let it through; only a user's link click leaves the app.
-        if action.navigationType == .linkActivated {
+        if action.navigationType == .linkActivated, !WebAppRules.signsIn(url, scope: scope) {
             decisionHandler(.cancel); NSWorkspace.shared.open(url)
         } else { decisionHandler(.allow) }
     }
@@ -159,14 +178,31 @@ import WebKit
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String) async -> URL? {
         let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        let name = (suggestedFilename as NSString).lastPathComponent
-        var target = folder.appendingPathComponent(name.isEmpty ? "download" : name)
-        var n = 2
-        let base = target.deletingPathExtension().lastPathComponent, ext = target.pathExtension
-        while FileManager.default.fileExists(atPath: target.path) {
-            target = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)"); n += 1
+        let name = FileName.safe((suggestedFilename as NSString).lastPathComponent)
+        let (stem, ext) = FileName.parts(name.isEmpty ? "download" : name)
+        var target = folder.appendingPathComponent(stem + ext), n = 2
+        while FileManager.default.fileExists(atPath: target.path) || downloads.values.contains(target) {
+            target = folder.appendingPathComponent("\(stem) \(n)\(ext)"); n += 1
         }
+        downloads[ObjectIdentifier(download)] = target
         return target
+    }
+
+    /// The Dock's Downloads stack bounces.
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: file.path)
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+        let file = downloads.removeValue(forKey: ObjectIdentifier(download))
+        // WebKit writes under the real name, and nothing here can resume it.
+        if let file { try? FileManager.default.removeItem(at: file) }
+        guard (error as NSError).code != NSURLErrorCancelled else { return }
+        let alert = NSAlert()
+        alert.messageText = "Couldn’t download \(file.map { "“\($0.lastPathComponent)”" } ?? "the file")"
+        alert.informativeText = error.localizedDescription
+        if window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
     func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
@@ -194,6 +230,50 @@ import WebKit
             """)
     }
 
+    // MARK: The browser's own sign-in
+
+    /// Sites whose sign-in was cancelled, until a page starts loading again.
+    var signInRefused: Set<String> = []
+
+    func webView(_ w: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { signInRefused = [] }
+
+    /// HTTP Basic, Digest and NTLM (a router, an intranet page): WebKit turns these down
+    /// unless its delegate asks. Only the page's own site may ask, not something in it.
+    func webView(_ w: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let space = challenge.protectionSpace
+        guard !space.isProxy(), [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest,
+                                 NSURLAuthenticationMethodNTLM].contains(space.authenticationMethod)
+        else { return (.performDefaultHandling, nil) }
+        let site = "\(space.protocol ?? "")://\(space.host):\(space.port)"
+        // Going on without a login shows the site's own refusal, as in Vane.
+        guard let page = w.url, let origin = URL(string: site), WebAppRules.inScope(page, scope: origin),
+              !signInRefused.contains(site), let window = w.window, window.isVisible
+        else { return (.useCredential, nil) }
+        let alert = NSAlert()
+        alert.messageText = "“\(space.host)” requires a username and password"
+        alert.informativeText = [challenge.previousFailureCount > 0 ? "The last attempt was rejected." : nil,
+                                 space.protocol == "http" ? "This connection is not encrypted, so the password is sent in the clear." : nil]
+            .compactMap { $0 }.joined(separator: "\n")
+        let user = NSTextField(frame: NSRect(x: 0, y: 32, width: 260, height: 24))
+        user.placeholderString = "Username"
+        let password = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        password.placeholderString = "Password"
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 56))
+        box.addSubview(user)
+        box.addSubview(password)
+        user.nextKeyView = password
+        alert.accessoryView = box
+        alert.addButton(withTitle: "Sign In")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = user
+        guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn, !user.stringValue.isEmpty else {
+            signInRefused.insert(site)
+            return (.useCredential, nil)
+        }
+        return (.useCredential, URLCredential(user: user.stringValue, password: password.stringValue, persistence: .forSession))
+    }
+
     // MARK: Pages the site opens
 
     func webView(_ w: WKWebView, createWebViewWith config: WKWebViewConfiguration,
@@ -202,7 +282,7 @@ import WebKit
         // A page's own blob: or data: opens as a window: nothing else can open one.
         if action.navigationType == .linkActivated, let url = action.request.url,
            ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-            if WebAppRules.inScope(url, scope: scope) { web.load(action.request) }
+            if WebAppRules.inScope(url, scope: scope) || WebAppRules.signsIn(url, scope: scope) { web.load(action.request) }
             else { NSWorkspace.shared.open(url) }
             return nil
         }
@@ -257,6 +337,43 @@ import WebKit
         return panel.runModal() == .OK ? panel.urls : nil
     }
 
+    // MARK: Location
+
+    /// WebKit asks for the camera and microphone itself, but refuses the location unless its
+    /// delegate answers. Allow is remembered; Don't Allow only until the app quits, because
+    /// there is no other place to change it.
+    var locationRefused: Set<String> = []
+
+    func askLocation(_ origin: WKSecurityOrigin, _ decide: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        let site = "\(origin.protocol)://\(origin.host):\(origin.port)", key = "location." + site
+        if UserDefaults.standard.bool(forKey: key) { return decide(.grant) }
+        guard !locationRefused.contains(site), window.isVisible else { return decide(.deny) }
+        let alert = NSAlert()
+        alert.messageText = "Allow \(origin.host) to use your location?"
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Don’t Allow")
+        alert.beginSheetModal(for: window) { [self] in
+            if $0 == .alertFirstButtonReturn { UserDefaults.standard.set(true, forKey: key); decide(.grant) }
+            else { locationRefused.insert(site); decide(.deny) }
+        }
+    }
+
+    /// macOS 26 WebKit's name for it, as in Vane's own tabs (Engine.swift).
+    @objc(_webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:)
+    func legacyLocationPermission(_ w: WKWebView, origin: WKSecurityOrigin, frame: WKFrameInfo,
+                                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        askLocation(origin, decisionHandler)
+    }
+
+    #if compiler(>=6.4)
+    @available(macOS 27.0, *)
+    func webView(_ w: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo,
+                 decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        askLocation(origin, decisionHandler)
+    }
+    #endif
+
     func askToOpen(_ url: URL) {
         guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return }
         let name = FileManager.default.displayName(atPath: app.path)
@@ -273,7 +390,7 @@ import WebKit
     /// Vane would route the page straight back here (it is in this app's scope), so it
     /// skips routing for urls a web app sends to itself; see URLHandling.
     @objc func openInVane(_ sender: Any?) {
-        guard let url = web.url,
+        guard let url = front.url,
               let vane = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.github.notnaki.vane")
         else { return }
         NSWorkspace.shared.open([url], withApplicationAt: vane, configuration: NSWorkspace.OpenConfiguration())
@@ -287,9 +404,11 @@ import WebKit
         operation.runModal(for: key, delegate: nil, didRun: nil, contextInfo: nil)
     }
     @objc func goHome(_ sender: Any?) { web.load(URLRequest(url: start)) }
-    @objc func zoomIn(_ sender: Any?) { web.pageZoom = min(web.pageZoom + 0.1, 3) }
-    @objc func zoomOut(_ sender: Any?) { web.pageZoom = max(web.pageZoom - 0.1, 0.5) }
-    @objc func actualSize(_ sender: Any?) { web.pageZoom = 1 }
+    /// The page these commands mean: a pop-up's when its window is in front.
+    private var front: WKWebView { NSApp.keyWindow.flatMap { popups[$0] } ?? web }
+    @objc func zoomIn(_ sender: Any?) { front.pageZoom = min(front.pageZoom + 0.1, 3) }
+    @objc func zoomOut(_ sender: Any?) { front.pageZoom = max(front.pageZoom - 0.1, 0.5) }
+    @objc func actualSize(_ sender: Any?) { front.pageZoom = 1 }
 
     func menu() -> NSMenu {
         let name = ProcessInfo.processInfo.processName

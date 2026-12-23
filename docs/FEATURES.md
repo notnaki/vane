@@ -90,7 +90,7 @@ Site Controls. Click a highlighted element or drag a rectangle; <kbd>Return</kbd
 the visible page and <kbd>Esc</kbd> cancels. Choose **Full Page** (or **File → Capture
 Full Page**) to include everything below the fold.
 
-The menu beside the capture offers **Copy**, **Save PNG…**, **Share…**, **Edit…**,
+The menu beside the capture offers **Copy**, **Save…**, **Share…**, **Edit…**,
 **Retake**, **Save to Library**, and sending to a new or existing Easel. **Edit** adds
 crop, pen, arrows, rectangles, and text. Saved captures appear in **Library → Media**. No
 screen-recording permission is needed.
@@ -235,7 +235,8 @@ It works like Safari's Add to Dock:
   uses (for example google.com for YouTube), when it first opens. After that the two logins
   are separate.
 - Links to the site from other apps, and plain link clicks from other sites in Vane, open in
-  the app. Links that leave the site go to your default browser.
+  the app. Links that leave the site go to your default browser, except to the page where
+  the site signs in.
 - The app has no extensions, password autofill or iCloud sync. To remove it, move it to the
   Trash.
 

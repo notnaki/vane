@@ -1,5 +1,6 @@
 import Foundation
 import vane
+import VaneCore
 
 /// Feed folders: an RSS or Atom feed's newest entries as rows. Everything here that does not
 /// touch the network is pure, so `selfcheck` proves it with inline fixtures.
@@ -42,9 +43,9 @@ package enum Feeds {
     /// `javascript:`, `file:` or `vane:`.
     package static func web(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+        guard let url = URL(page: trimmed), let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https", url.host?.isEmpty == false else { return nil }
-        // As a tab will store it: `URL(string:)` percent-encodes what the feed did not, and the
+        // As a tab will store it: `URL(page:)` percent-encodes what the feed did not, and the
         // reconcile matches rows by the tab's url string.
         return url.absoluteString
     }
@@ -78,7 +79,7 @@ package enum Feeds {
             guard rel.contains("alternate"),
                   type == "application/rss+xml" || type == "application/atom+xml",
                   let href = attrs["href"]?.replacingOccurrences(of: "&amp;", with: "&"),
-                  let url = URL(string: href, relativeTo: base)?.absoluteURL,
+                  let url = URL(page: href, relativeTo: base),
                   web(url.absoluteString) != nil else { continue }
             return url
         }
@@ -260,8 +261,8 @@ package enum Feeds {
         private var titleDepth: Int?
 
         private func resolve(_ link: String) -> String {
-            guard !link.isEmpty, URL(string: link)?.scheme == nil, let base = bases.last ?? nil else { return link }
-            return URL(string: link, relativeTo: base)?.absoluteString ?? link
+            guard !link.isEmpty, URL(page: link)?.scheme == nil, let base = bases.last ?? nil else { return link }
+            return URL(page: link, relativeTo: base)?.absoluteString ?? link
         }
 
         func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,

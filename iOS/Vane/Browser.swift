@@ -61,6 +61,12 @@ import WebKit
     var pageColor: UIColor? { didSet { if let pageColor { view?.underPageBackgroundColor = pageColor } } }
     private var lastOffset: CGFloat = 0
     private var view: WKWebView?
+    var isLoading: Bool { view?.isLoading == true }
+    /// WebKit's configuration for a window a page's script opened, which ties the two pages
+    /// together (`window.opener`); used once, for its web view.
+    @ObservationIgnored var popup: WKWebViewConfiguration?
+    /// The tab whose page opened this one, shown again when this one closes.
+    @ObservationIgnored var opener: UUID?
     private var observations: [NSKeyValueObservation] = []
     var onChange: () -> Void = {}
     /// This tab's latest row in the device's history: a title that arrives late updates it.
@@ -77,14 +83,16 @@ import WebKit
 
     var webView: WKWebView {
         if let view { return view }
-        let configuration = WKWebViewConfiguration()
+        let popup = popup
+        self.popup = nil
+        let configuration = popup ?? WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
         // As in Safari: muted videos may start themselves (a site's looping demo); ones with sound wait for a tap.
         configuration.mediaTypesRequiringUserActionForPlayback = .audio
         // iPhone only: an iPad's recommended mode is often the Mac one, where WebKit would append
         // this phone suffix to the Mac user agent.
         if UIDevice.current.userInterfaceIdiom == .phone { configuration.applicationNameForUserAgent = Tab.userAgentSuffix }
-        if isPrivate { configuration.websiteDataStore = Browser.privateStore }
+        if isPrivate, popup == nil { configuration.websiteDataStore = Browser.privateStore }
         Blocker.apply(to: configuration.userContentController)
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.allowsBackForwardNavigationGestures = true
@@ -107,9 +115,10 @@ import WebKit
             web.observe(\.url) { [weak self] web, _ in MainActor.assumeIsolated {
                 // WebKit's url names a pending load's destination while the old page is still
                 // on screen and running, so another site only shows once it commits (see
-                // PageDelegate didCommit) — otherwise a page could wear any address it stalls on.
+                // PageDelegate didCommit) — otherwise a page could wear any address it stalls on, and
+                // one that never opened would be a visit.
                 guard let self, let u = web.url,
-                      !Tab.pending(u, shown: self.url, loading: web.isLoading) else { return }
+                      !Tab.pending(u, loading: web.isLoading, current: web.backForwardList.currentItem?.url) else { return }
                 self.show(u)
             } },
             web.observe(\.estimatedProgress) { [weak self] web, _ in MainActor.assumeIsolated {
@@ -128,7 +137,8 @@ import WebKit
         ]
         // Back where it was, with its back and forward list: a reopened tab, one put away under
         // memory pressure, or one from before a relaunch. Otherwise its address, fresh.
-        if let state = restoreState ?? Self.savedState(id) { web.interactionState = state } else { web.load(URLRequest(url: url)) }
+        // A script's window is loaded by WebKit, or by the script.
+        if let state = restoreState ?? Self.savedState(id) { web.interactionState = state } else if popup == nil { web.load(URLRequest(url: url)) }
         restoreState = nil
         view = web
         return web
@@ -140,6 +150,11 @@ import WebKit
     var interactionState: Any? {
         guard let view else { return restoreState }
         return view.backForwardList.currentItem == nil ? nil : view.interactionState
+    }
+    /// Whether the page is playing something now.
+    func playing() async -> Bool {
+        guard let view else { return false }
+        return await view.requestMediaPlaybackState() == .playing
     }
     /// Lets the web view go, keeping its picture and history so it comes back as it was when next shown.
     func unload() {
@@ -296,22 +311,17 @@ import WebKit
     nonisolated static func userAgentSuffix(_ os: OperatingSystemVersion) -> String {
         "Version/\(os.majorVersion).\(os.minorVersion) Mobile/15E148 Safari/604.1"
     }
+    /// The iPad's own, for "Request Mobile Site"; Safari's OS token has stayed at 18_7 since iOS 26.
+    nonisolated static let padUserAgent = "Mozilla/5.0 (iPad; CPU OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) " + userAgentSuffix
     /// Safari's "Request Desktop Website" user agent: the Mac one, whose OS token Apple keeps at 10_15_7.
     nonisolated static let desktopUserAgent = desktopUserAgent(ProcessInfo.processInfo.operatingSystemVersion)
     nonisolated static func desktopUserAgent(_ os: OperatingSystemVersion) -> String {
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(os.majorVersion).\(os.minorVersion) Safari/605.1.15"
     }
 
-    /// The page's article as plain text blocks, or nil when there isn't one. The script runs
-    /// in its own content world, so the page's scripts can't tamper with it, and only text
-    /// comes back: the reader view renders it natively, never as the page's markup.
-    /// Reads the colour of the page's top row of pixels.
-    /// A load still pending to another origin (scheme, host or port): not on screen yet, so
-    /// not shown yet. Host alone let an http page take its https twin's address.
-    nonisolated static func pending(_ url: URL, shown: URL, loading: Bool) -> Bool {
-        func origin(_ u: URL) -> [String?] { [u.scheme?.lowercased(), u.host()?.lowercased(), u.port.map(String.init)] }
-        return loading && origin(url) != origin(shown)
-    }
+    /// A load still on its way: not on screen yet, so not shown yet. An address the page took
+    /// on itself while loading (`pushState`) is already the current one in WebKit's list.
+    nonisolated static func pending(_ url: URL, loading: Bool, current: URL?) -> Bool { loading && url != current }
 
     /// A page committed. A different one has its own title, or its host until (or unless, as with a PDF) it has one.
     func commit(_ u: URL, title: String?) {
@@ -456,12 +466,14 @@ final class FingerX: UIGestureRecognizer, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
-/// Links that ask for a new window (target=_blank, window.open) open in the same tab, and a
-/// long-pressed link offers a new tab.
+/// Links that ask for a new window (target=_blank) open in the same tab; a window a script opens
+/// gets a tab of its own, which the script can talk to. A long-pressed link offers a new tab.
 final class PopupOpener: NSObject, WKUIDelegate {
     @MainActor static let shared = PopupOpener()
     /// Opens a URL in a new tab; set by the browser.
     @MainActor var openInNewTab: (URL) -> Void = { _ in }
+    /// Makes a tab for a script's window; set by the browser.
+    @MainActor var openWindow: (WKWebViewConfiguration, Tab) -> WKWebView? = { _, _ in nil }
     func webView(_ webView: WKWebView, contextMenuConfigurationFor elementInfo: WKContextMenuElementInfo) async -> UIContextMenuConfiguration? {
         guard let url = elementInfo.linkURL, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { suggested in
@@ -478,10 +490,17 @@ final class PopupOpener: NSObject, WKUIDelegate {
         // A pop-up from the page itself replaces it, as before; one from an embedded frame
         // (an ad, say) may not navigate the page it sits in, so it gets a tab of its own.
         guard navigationAction.targetFrame == nil else { return nil }
+        let address = navigationAction.request.url, scheme = address?.scheme?.lowercased() ?? ""
+        // window.open: a sign-in or payment page reports back to the page that opened it, and
+        // `window.open('')` is sent somewhere later. A form's POST too: loading it from here
+        // would lose what was filled in. WebKit loads these itself.
+        if navigationAction.navigationType == .other || navigationAction.request.httpMethod == "POST",
+           ["http", "https", "blob", "about", ""].contains(scheme), let tab = (webView.navigationDelegate as? PageDelegate)?.tab {
+            return PopupOpener.shared.openWindow(configuration, tab)
+        }
         // Web pages only: loading the page's own data: pop-up from here would get past
         // WebKit's block on pages sending themselves to a top-level data: URL.
-        guard let url = navigationAction.request.url else { return nil }
-        let scheme = url.scheme?.lowercased() ?? ""
+        guard let url = address else { return nil }
         // blob: too from the page itself — a PDF it just made — which WebKit lets it open anyway.
         if navigationAction.sourceFrame.isMainFrame, ["http", "https", "blob"].contains(scheme) {
             // The load below no longer carries the tap that asked for it.
@@ -493,6 +512,8 @@ final class PopupOpener: NSObject, WKUIDelegate {
         else if ["http", "https"].contains(scheme) { PopupOpener.shared.openInNewTab(url) }
         return nil
     }
+    /// window.close(), which only a window a script opened may do.
+    func webViewDidClose(_ webView: WKWebView) { (webView.navigationDelegate as? PageDelegate)?.tab?.onDownloadOnly() }
 
     // Without these WebKit answers for you: alert() is lost and confirm() is always Cancel.
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
@@ -519,7 +540,10 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
 @MainActor @Observable final class Browser {
     private(set) var tabs: [Tab] = []
     var selectedID: UUID?
-    var spaceID: UUID { didSet { UserDefaults.standard.set(spaceID.uuidString, forKey: "space") } }
+    var spaceID: UUID {
+        // Incognito never outlives the app: a relaunch starts in the Space you came from.
+        didSet { if spaceID != SpaceRow.incognito.id { UserDefaults.standard.set(spaceID.uuidString, forKey: "space") } }
+    }
     private(set) var history: [Visit] = []
     private(set) var archived: [Archived] = []
     /// Seconds a tab can sit unopened before it's archived; 0 keeps tabs open.
@@ -563,17 +587,15 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     private let archiveFile = Store.directory.appending(path: "archive.json")
 
     init() {
-        // Incognito never outlives the app, so a relaunch starts back in a Space.
         let space = UserDefaults.standard.string(forKey: "space").flatMap(UUID.init(uuidString:))
         spaceID = space == SpaceRow.incognito.id ? Local.space : space ?? Local.space
         engine = UserDefaults.standard.string(forKey: "engine").flatMap(SearchEngine.init(rawValue:)) ?? .google
         archiveAfter = UserDefaults.standard.object(forKey: "archiveAfter") as? Double ?? 86_400
-        if let data = try? Data(contentsOf: tabsFile), let saved = try? JSONDecoder().decode([Tab.Saved].self, from: data) {
-            tabs = saved.map(Tab.init).filter { !$0.isPrivate }; tabs.forEach(watch)
-        }
-        if let data = try? Data(contentsOf: historyFile) { history = (try? JSONDecoder().decode([Visit].self, from: data)) ?? [] }
-        if let data = try? Data(contentsOf: archiveFile) { archived = (try? JSONDecoder().decode([Archived].self, from: data)) ?? [] }
+        tabs = Store.list(Tab.Saved.self, in: tabsFile).map(Tab.init).filter { !$0.isPrivate }; tabs.forEach(watch)
+        history = Store.list(Visit.self, in: historyFile)
+        archived = Store.list(Archived.self, in: archiveFile)
         PopupOpener.shared.openInNewTab = { [weak self] url in self?.open(url) }
+        PopupOpener.shared.openWindow = { [weak self] configuration, opener in self?.openWindow(configuration, from: opener) }
         selectedID = UserDefaults.standard.string(forKey: "tab").flatMap(UUID.init(uuidString:))
         if selected?.spaceID != spaceID { selectedID = nil }
         archiveIdle()
@@ -622,6 +644,20 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         select(tab, snapshot: !searching)
         save()
     }
+    /// A tab for a window the opener's script asked for. WebKit loads it, so the two pages can
+    /// talk. Blank until its page commits, as any address is (see `pending`).
+    private func openWindow(_ configuration: WKWebViewConfiguration, from opener: Tab) -> WKWebView? {
+        guard tabs.contains(where: { $0.id == opener.id }) else { return nil }
+        let tab = Tab(.init(id: UUID(), spaceID: opener.spaceID, url: URL(string: "about:blank")!, title: "New Tab", home: nil))
+        tab.popup = configuration
+        tab.opener = opener.id
+        watch(tab)
+        tabs.append(tab)
+        let web = tab.webView
+        if opener.id == selectedID { select(tab) }
+        save()
+        return web
+    }
     func close(_ tab: Tab) {
         tabs.removeAll { $0.id == tab.id }
         // Kept for Reopen Closed Tab, with its back and forward list; Incognito's go for good.
@@ -632,7 +668,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         }
         try? FileManager.default.removeItem(at: Tab.stateFile(tab.id))
         forgetPrivateData()
-        if selectedID == tab.id { select(spaceTabs.last) }
+        if selectedID == tab.id { select(spaceTabs.first { $0.id == tab.opener } ?? spaceTabs.last) }
         save()
     }
     func closeTabs(in space: UUID) {
@@ -666,9 +702,14 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     }
 
     /// Low on memory: pages out of view let their web views go. Each keeps its picture and
-    /// history, and loads again where it was when next opened.
+    /// history, and loads again where it was when next opened. Music or a video playing out of
+    /// view keeps its page, and so do a script's window and the page that opened it: a sign-in
+    /// has to report back.
     func unloadHidden() {
-        for tab in tabs where tab.id != selectedID { tab.unload() }
+        let open = Set(tabs.map(\.id)), openers = Set(tabs.compactMap(\.opener))
+        for tab in tabs where tab.id != selectedID && !openers.contains(tab.id) && tab.opener.map(open.contains) != true {
+            Task { if await !tab.playing(), tab.id != selectedID { tab.unload() } }
+        }
     }
 
     /// Tabs left in a Space that's gone (deleted on another device, or dropped with an Apple
@@ -713,13 +754,13 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     func destination(for text: String) -> URL? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        if let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host() != nil { return url }
+        if let url = URL(page: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host() != nil { return url }
         return Self.guess(text) ?? engine.url(for: text)
     }
     /// An address typed without a scheme: https first.
     private static func guess(_ text: String) -> URL? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return AddressText.looksLikeHost(text) ? URL(string: "https://" + text) : nil
+        return AddressText.looksLikeHost(text) ? URL(page: "https://" + text) : nil
     }
     func suggestions(for text: String, limit: Int = 8) -> [Visit] {
         guard !text.isEmpty else { return [] }
@@ -741,9 +782,13 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         save()
     }
 
+    /// The addresses of every favourite and pin, or nil when the library can't say.
+    var homes: () -> Set<URL>? = { nil }
     /// Archives tabs left unopened longer than `archiveAfter`. Tabs opened from a pinned tab or
     /// favourite stay, as on the Mac, and so does the one on screen.
     func archiveIdle() {
+        // One removed on another device keeps its tabs no longer, as in `release`.
+        if let homes = homes() { for tab in tabs { if let home = tab.home, !homes.contains(home) { tab.home = nil } } }
         guard archiveAfter > 0 else { return }
         let cutoff = Date.now.addingTimeInterval(-archiveAfter)
         let idle = tabs.filter { !$0.isPrivate && $0.home == nil && $0.id != selectedID && $0.active < cutoff }
@@ -764,6 +809,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
 
     func clearHistory() {
         history = []; saveHistory(); flush(); clearArchive()
+        for file in [tabsFile, historyFile, archiveFile] { Store.forgetUnreadable(file) }
         // Closed tabs and saved back lists are history too.
         closed = []
         try? FileManager.default.removeItem(at: Tab.statesFolder)
@@ -794,6 +840,9 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
             guard let self, let tab else { return }
             guard !tab.isPrivate else { return }
             if let recorded = tab.recorded, recorded.url == tab.url {
+                // A title that still changes long after the page loaded is a clock or a "(1) New
+                // message": not what the page is called, and nothing to sync each second.
+                if recorded.at.timeIntervalSinceNow < -10 { self.save(sync: false); return }
                 // Same page, new title: its row keeps its place, and one you deleted stays deleted.
                 if let index = self.history.firstIndex(where: { $0.at == recorded.at && $0.url == recorded.url }), self.history[index].title != tab.title {
                     self.history[index].title = tab.title
@@ -810,9 +859,14 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
                 // Published a moment later, once the page has its title (unless you deleted it meanwhile).
                 let space = tab.spaceID
                 Task { [weak self, weak tab] in
-                    try? await Task.sleep(for: .seconds(1))
-                    // Passed through already: a page rewriting its address as you scroll is one visit.
-                    if let recorded = tab?.recorded, recorded.at != visit.at { return }
+                    // A page that names itself from script may only do so near the end of its load.
+                    for second in 1...10 {
+                        try? await Task.sleep(for: .seconds(1))
+                        let left = tab?.recorded.map { $0.at != visit.at } == true
+                        // Passed through already: a page rewriting its address as you scroll is one visit.
+                        if left, second == 1 { return }
+                        if left || tab?.isLoading != true { break }
+                    }
                     guard let self, let settled = self.history.first(where: { $0.at == visit.at && $0.url == visit.url }) else { return }
                     self.onVisit(settled, space)
                 }
@@ -850,9 +904,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         tabsDirty = false; historyDirty = false
         if tabs != nil || history != nil {
             Self.disk.async {
-                try? FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
-                if let tabs { try? JSONEncoder().encode(tabs).write(to: tabsFile, options: options) }
-                if let history { try? JSONEncoder().encode(history).write(to: historyFile, options: options) }
+                if let tabs { try? Store.write(JSONEncoder().encode(tabs), to: tabsFile) }
+                if let history { try? Store.write(JSONEncoder().encode(history), to: historyFile) }
             }
         }
         if wait {
@@ -868,8 +921,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         if syncDirty { syncDirty = false; onTabsChanged() }
     }
     private func saveArchive() {
-        try? FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(archived).write(to: archiveFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try? Store.write(JSONEncoder().encode(archived), to: archiveFile)
     }
     private func saveHistory() { historyDirty = true; scheduleWrite() }
 }

@@ -84,6 +84,7 @@ import XCTest
     /// other devices' open tabs alone; this device's synced visits aren't listed twice.
     func testDeletedSpaceTabsAndOwnHistory() async throws {
         let library = Library(deviceID: "device-\(UUID())")
+        library.dropSynced(Set(ICloudCategory.allCases))  // what an earlier run left in this simulator
         let browser = Browser()
         library.onSpacesChanged = { browser.adoptTabs(keeping: Set(library.spaces.map(\.id)), fallback: library.spaces.first!.id) }
         let profile = UUID(), space = UUID()
@@ -179,6 +180,27 @@ import XCTest
         let captured = try await library.capture(library.categories)
         XCTAssertEqual(captured, [space])
         XCTAssertFalse(Library(deviceID: "device").lost)
+    }
+
+    /// One entry this version can't read costs that entry, not the list, and the file as it was is kept.
+    func testAListKeepsWhatItCanRead() throws {
+        let file = Store.directory.appending(path: "list-\(UUID()).json")
+        try FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: file); Store.forgetUnreadable(file) }
+        func copies() throws -> Int {
+            try FileManager.default.contentsOfDirectory(atPath: Store.directory.path).filter { $0.hasPrefix(file.lastPathComponent + ".unreadable-") }.count
+        }
+        XCTAssertEqual(Store.list(Visit.self, in: file), [])
+        let visit = Visit(url: try XCTUnwrap(URL(string: "https://example.com")), title: "One", at: Date(timeIntervalSince1970: 1))
+        let good = String(decoding: try JSONEncoder().encode(visit), as: UTF8.self)
+        try Data("[\(good)]".utf8).write(to: file)
+        XCTAssertEqual(Store.list(Visit.self, in: file), [visit])
+        XCTAssertEqual(try copies(), 0)
+        try Data("[{\"url\":5},\(good)]".utf8).write(to: file)
+        XCTAssertEqual(Store.list(Visit.self, in: file), [visit])
+        XCTAssertEqual(try copies(), 1)
+        try Store.write(Data("[]".utf8), to: file)
+        XCTAssertEqual(try Data(contentsOf: file), Data("[]".utf8))
     }
 
     /// A new icon or name leaves the Mac's exact colours, and a Space without one, alone.
@@ -280,6 +302,82 @@ import XCTest
         [first, second].forEach(browser.close)
     }
 
+    /// An address nothing answered at is not a page you visited.
+    func testAnAddressThatNeverOpenedIsNotHistory() async throws {
+        let browser = Browser()
+        browser.switchSpace(Local.space)
+        let url = URL(string: "https://127.0.0.1:1/\(UUID())")!
+        browser.open(url)
+        let tab = try XCTUnwrap(browser.selected), web = tab.webView
+        try await wait("the load failed") { !web.isLoading && web.url == nil }
+        XCTAssertEqual(tab.url, url)
+        XCTAssertFalse(browser.history.contains { $0.url == url })
+        browser.close(tab)
+    }
+
+    /// window.open gives the page a window it can talk to, in a tab of its own, and closing it goes back.
+    func testAScriptsWindowIsATabItCanTalkTo() async throws {
+        let browser = Browser()
+        browser.switchSpace(Local.space)
+        browser.open(URL(string: "about:blank")!)
+        let opener = try XCTUnwrap(browser.selected), web = opener.webView
+        web.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        web.loadHTMLString("<title>Shop</title>", baseURL: URL(string: "https://shop.example/")!)
+        try await wait("the page") { opener.title == "Shop" && !web.isLoading }
+        let talks = try await web.evaluateJavaScript("window.w = window.open(''); w !== null && w.opener === window")
+        XCTAssertEqual(talks as? Bool, true)
+        let popup = try XCTUnwrap(browser.selected)
+        XCTAssertNotEqual(popup.id, opener.id)
+        browser.unloadHidden()
+        try await Task.sleep(for: .milliseconds(300))
+        let reports = try await popup.webView.evaluateJavaScript("window.opener !== null")
+        XCTAssertEqual(reports as? Bool, true, "low memory leaves the page behind its window")
+        _ = try await web.evaluateJavaScript("w.close()")
+        try await wait("back on the page") { browser.selected?.id == opener.id }
+        XCTAssertFalse(browser.tabs.contains { $0.id == popup.id })
+        // Nothing listens on port 1: until a page commits the window is blank, and says so.
+        _ = try await web.evaluateJavaScript("window.w = window.open('https://127.0.0.1:1/'); 0")
+        let blank = try XCTUnwrap(browser.selected)
+        XCTAssertEqual(blank.url.absoluteString, "about:blank")
+        try await wait("the load failed") { !blank.isLoading }
+        XCTAssertEqual(blank.url.absoluteString, "about:blank")
+        browser.close(blank)
+        browser.close(opener)
+    }
+
+    /// A pin removed on the Mac keeps its tab no longer; one still there does.
+    func testATabOfARemovedPinIsNoLongerIts() throws {
+        let browser = Browser()
+        browser.switchSpace(Local.space)
+        let kept = URL(string: "https://kept.example/")!, gone = URL(string: "https://gone.example/")!
+        browser.open(kept, home: kept)
+        let first = try XCTUnwrap(browser.selected)
+        browser.open(gone, home: gone)
+        let second = try XCTUnwrap(browser.selected)
+        browser.archiveIdle()
+        XCTAssertEqual(second.home, gone, "the library has not said yet")
+        browser.homes = { [kept] }
+        browser.archiveIdle()
+        XCTAssertEqual(first.home, kept)
+        XCTAssertNil(second.home)
+        [first, second].forEach(browser.close)
+    }
+
+    /// Incognito ends with the app, and the Space you came from is where it opens.
+    func testARelaunchFromIncognitoOpensTheSpaceYouCameFrom() {
+        let browser = Browser(), space = UUID()
+        browser.switchSpace(space)
+        browser.switchSpace(SpaceRow.incognito.id)
+        XCTAssertEqual(Browser().spaceID, space)
+        browser.switchSpace(Local.space)
+    }
+
+    func testAFileThePageMadeHasNoNameYet() {
+        XCTAssertEqual(Downloads.name(URL(string: "blob:https://a.example/3f0c1a52-1b2c")), "")
+        XCTAssertEqual(Downloads.name(URL(string: "data:text/csv,Name%2CTotal")), "")
+        XCTAssertEqual(Downloads.name(URL(string: "https://a.example/report.pdf")), "report.pdf")
+    }
+
     /// A new pin or favourite goes last, past gaps and pins inside folders.
     func testNewPinsAndFavouritesGoLast() async throws {
         let library = Library(deviceID: "device-\(UUID())")
@@ -311,6 +409,7 @@ import XCTest
         library.syncHistory = false
         library.dropSynced(Set(ICloudCategory.allCases))
         XCTAssertFalse(library.items.values.contains { $0.category == .history })
+        XCTAssertFalse(Library(deviceID: "relaunched").items.values.contains { $0.category == .history }, "on disk at once")
         XCTAssertTrue(library.items.values.allSatisfy { $0.profileID == Local.profile })
         XCTAssertFalse(library.spaces.isEmpty)
     }

@@ -152,6 +152,9 @@ enum CLI {
             }
             i += 1
         }
+        for flag in ["--max", "--depth", "--timeout", "--fps"] {
+            if let value = parsed.values[flag], flag == "--max" || flag == "--depth" ? Int(value) == nil : Double(value) == nil { throw Failure.refused("\(flag) takes a number, not \(value)") }
+        }
         return parsed
     }
 
@@ -171,7 +174,52 @@ enum CLI {
     /// `changes`: an action's reply, whose `text` is what changed (or the old plain answer).
     enum Output { case plain, changes, tabs, windows, spaces, commands, settings, cookies, network, methods(String?), image(String), pdf(String), movie(String) }
 
+    /// The most words after its own name each command takes, and the options it has beyond
+    /// `common`. Anything more is refused: `close t3 t4` that closed t3 alone looked done.
+    private static let takes: [String: (words: Int, options: Set<String>)] = [
+        "tabs": (0, ["--space"]), "windows": (0, []), "spaces": (0, []),
+        "open": (1, ["--space", "--background", "--new", "--no-snapshot", "--urls", "--all"]),
+        "close": (1, []), "activate": (1, []), "move": (1, ["--space", "--folder", "--pin", "--unpin"]),
+        "folder": (.max, ["--feed", "--prs", "--issues"]), "space": (.max, []),
+        "settings": (3, []), "commands": (0, []), "run": (.max, []), "state": (1, []),
+        "methods": (1, []), "call": (1, ["--params", "-p"]),
+        "browse open": (1, []), "browse back": (0, []), "browse forward": (0, []), "browse reload": (0, []),
+        "browse url": (0, []), "browse title": (0, []), "browse read": (0, []), "browse text": (1, []),
+        "browse wait": (0, ["--load", "--idle", "--url", "--text", "--selector", "--fn", "--timeout"]),
+        "browse snapshot": (0, ["-i", "--interactive", "--selector", "--depth"]),
+        "browse get": (3, []), "browse find": (2, ["--name"]),
+        "browse screenshot": (0, ["--full", "--el", "-o"]), "browse pdf": (0, ["-o"]),
+        "browse click": (1, ["--double", "--right"]), "browse hover": (1, []),
+        "browse fill": (.max, []), "browse type": (.max, []), "browse press": (1, []), "browse select": (.max, []),
+        "browse check": (1, []), "browse uncheck": (1, []), "browse scroll": (1, ["--by"]),
+        "browse upload": (.max, ["--el", "--cancel"]), "browse dialog": (.max, []), "browse eval": (1, ["--page-world"]),
+        "browse cookies": (3, []), "browse storage": (4, []), "browse network": (1, ["--filter"]),
+        "browse record": (1, ["--fps", "-o"]),
+    ]
+    /// Every command has these; `--tab` also reaches a batch's app commands from outside.
+    private static let common: Set<String> = ["--json", "--data-dir", "--max", "--tab"]
+    private static let browseCommon: Set<String> = ["--no-snapshot", "--urls", "--all"]
+
+    private static func checkFits(_ a: Arguments) throws {
+        let page = a.positional.first == "browse"
+        let name = a.positional.prefix(page ? 2 : 1).joined(separator: " ")
+        // An unknown command gets its own error below.
+        guard let (most, options) = takes[name] else { return }
+        let words = a.positional.dropFirst(page ? 2 : 1)
+        // `wait --load networkidle` is agent-browser's.
+        if words.count > most, !(name == "browse wait" && a.has("--load") && words.count == 1) {
+            throw Failure.refused("vane \(name) doesn't take “\(words.dropFirst(most).first ?? "")”; put text with spaces in quotes (`vane help` lists commands)")
+        }
+        let given = a.flags.union(a.values.keys).union(a.pairs.isEmpty ? [] : ["-p"])
+        if let odd = given.subtracting(options).subtracting(common).subtracting(page ? browseCommon : []).min() {
+            throw Failure.refused("vane \(name) has no \(odd) option (`vane help` lists commands)")
+        }
+    }
+
     static func call(for a: Arguments, stdin: () throws -> String) throws -> Call {
+        // In a batch or a script, where the client's own check has not seen it.
+        if a.has("--help") || a.has("-h") { throw Failure.refused(usage) }
+        try checkFits(a)
         var p = a.positional
         guard !p.isEmpty else { throw Failure.refused(usage) }
         let command = p.removeFirst()
@@ -191,6 +239,9 @@ enum CLI {
         case "close": return Call(method: "tabs.close", params: ["tab": try need("TAB")])
         case "activate": return Call(method: "activate", params: ["target": try need("TAB or SPACE")])
         case "move":
+            guard [a.has("--pin"), a.has("--unpin"), a.value("--space") != nil, a.value("--folder") != nil].count(where: { $0 }) == 1 else {
+                throw Failure.refused("vane move takes one of --space S, --folder F, --pin or --unpin")
+            }
             var params: [String: Any] = ["tab": try need("TAB"), "pin": a.has("--pin"), "unpin": a.has("--unpin")]
             if let space = a.value("--space") { params["space"] = space }
             if let folder = a.value("--folder") { params["folder"] = folder }
@@ -210,6 +261,7 @@ enum CLI {
                 guard p.count == 3 else { throw Failure.refused("usage: vane settings set KEY VALUE") }
                 return Call(method: "settings.set", params: ["key": p[1], "value": p[2]])
             }
+            guard p.isEmpty else { throw Failure.refused("usage: vane settings | vane settings set KEY VALUE") }
             return Call(method: "settings.list", output: .settings)
         case "commands": return Call(method: "commands.list", output: .commands)
         case "run": return Call(method: "commands.run", params: ["name": p.joined(separator: " ")])

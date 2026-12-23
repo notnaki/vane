@@ -185,7 +185,10 @@ import UniformTypeIdentifiers
         }
     }
 
-    package nonisolated static func day(_ date: Date) -> String { String(date.ISO8601Format().prefix(10)) }
+    /// `2026-12-23`, by this Mac's own clock.
+    package nonisolated static func day(_ date: Date) -> String {
+        date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+    }
 
     static var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "source build"

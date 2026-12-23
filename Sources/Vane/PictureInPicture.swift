@@ -384,6 +384,8 @@ extension WKContentWorld {
             CallPopout.enterIfCalling(tab, minimizingWindow: minimizingWindow)
             return
         }
+        // The other pane of a split, or the same page in another window, is still on screen.
+        guard !CallPopout.visibleInBrowser(tab, excluding: minimizingWindow) else { return }
         PiPMinimizeControls.prepare(for: tab)
         let id = tab.id                 // the closure carries a UUID, never the Tab
         MediaState.shared.asking.insert(id)

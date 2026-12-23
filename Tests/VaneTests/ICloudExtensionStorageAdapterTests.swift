@@ -323,7 +323,7 @@ import VaneCore
         }
     }
 
-    func testFailedNativeReadKeepsPendingAndReportsError() async throws {
+    func testFailedNativeReadKeepsPendingAndCountsIt() async throws {
         try await fixture { root, profile, owner in
             let ns = namespace(profile), session = Session()
             let incoming = try item(ns, "theme", "pending")
@@ -331,7 +331,9 @@ import VaneCore
             try await adapter.apply([incoming], deleted: [], enabled: [.extensionSyncData])
             owner.install(ns, active: session)
             session.failRead = true
-            do { try await adapter.apply([], deleted: [], enabled: [.extensionSyncData]); XCTFail("A failed pending namespace cannot report a successful apply") } catch { }
+            // One extension that does not answer must not stop the rest of the sync.
+            try await adapter.apply([], deleted: [], enabled: [.extensionSyncData])
+            XCTAssertEqual(adapter.pendingExtensionCount, 1)
             owner.active = [:]
             let retained = try await owner.adapter(root).capture([.extensionSyncData])
             XCTAssertEqual(retained, [incoming])

@@ -153,6 +153,13 @@ import SwiftUI
             hovering.remove(gone.id)
         }
         schedule(toast)
+        announce(toast)
+    }
+
+    /// The pill is a small thing far from the VoiceOver cursor: say it, and that it has a button.
+    private func announce(_ toast: Toast) {
+        axAnnounce([toast.spoken ?? Self.spoken(toast.text), toast.detail, toast.action.map { "\($0.title) button" }]
+            .compactMap { $0 }.joined(separator: ". "))
     }
 
     /// A toast with no clock, showing until its × or its verb takes it away. `id` is the
@@ -161,9 +168,13 @@ import SwiftUI
                       action: (title: String, run: @MainActor () -> Void)? = nil,
                       updateReady: Bool = false, updateComplete: Bool = false, status: String? = nil,
                       title: String? = nil) {
-        if let previous = shared.queue.sticky, previous.id != id { shared.dismiss(previous) }
-        shared.queue.stick(Toast(id: id, text: text, action: action, sticky: true, updateReady: updateReady,
-                                 status: status, updateComplete: updateComplete, title: title))
+        let previous = shared.queue.sticky
+        if let previous, previous.id != id { shared.dismiss(previous) }
+        let toast = Toast(id: id, text: text, action: action, sticky: true, updateReady: updateReady,
+                          status: status, updateComplete: updateComplete, title: title)
+        shared.queue.stick(toast)
+        // Once: the same notice is rewritten on every percent of a download.
+        if previous?.id != id { shared.announce(toast) }
     }
 
     /// Only the toast that put it there can take it back, by id — a stale caller must not
@@ -213,6 +224,9 @@ import SwiftUI
         guard !toast.sticky, queue.latest?.id == toast.id,
               !hovering.contains(toast.id) else { return }
         timers[toast.id]?.cancel()
+        // The VoiceOver cursor cannot cross the window in three seconds, and it holds nothing
+        // the way a resting pointer does: a button waits until the next toast.
+        if toast.action != nil, NSWorkspace.shared.isVoiceOverEnabled { return }
         // A second line is more to read: half as long again.
         let seconds = Prefs.toastSeconds * (toast.detail == nil ? 1 : 1.5)
         timers[toast.id] = Task { [weak self] in

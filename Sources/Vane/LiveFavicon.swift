@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import VaneCore
 
 /// Follows a page that changes its icon after loading, such as a chat site swapping in an
 /// unread badge and back. `Favicons.load` reads a page's icons once per navigation; this

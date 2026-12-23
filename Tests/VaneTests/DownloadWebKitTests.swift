@@ -138,6 +138,23 @@ import XCTest
         try await complete(row, bytes: server.bytes)
     }
 
+    /// The second pause's own resume data asks for bytes past the end of the file.
+    func testPausingAgainStillGoesOnFromWhatIsThere() async throws {
+        server.held = true
+        let row = try await start()
+        for part in 1...3 {
+            let file = try XCTUnwrap(row.url)
+            try await compatibilityWait { (try? Data(contentsOf: file))?.count == part * 16384 }
+            manager.pause(row)
+            try await compatibilityWait { row.download == nil }
+            XCTAssertTrue(manager.canResume(row), row.subtitle)
+            if part == 3 { server.held = false }
+            XCTAssertTrue(manager.resume(row))
+        }
+        try await complete(row, bytes: server.bytes)
+        XCTAssertEqual(server.requests.filter { $0.lowercased().contains("range: bytes=") }.count, 3)
+    }
+
     func testDisconnectNeverCompletesTruncatedFile() async throws {
         server.disconnectAfter = 32768
         let row = try await start()

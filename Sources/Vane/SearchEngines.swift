@@ -111,6 +111,13 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
         return search(s)
     }
 
+    /// `url(for:)` for text that is given as an address: never a search, a bang or a file.
+    package nonisolated static func address(_ input: String) -> URL? {
+        let s = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty, !isJavaScriptURL(s) else { return nil }
+        return explicitScheme(s) ?? URL(page: scheme(for: s) + s)
+    }
+
     /// Bangs live in `Bangs.swift`. That file used to be a comment here reading "no bang
     /// table of our own, ever", and that decision was correct exactly as long as the
     /// default engine was DuckDuckGo, which resolves thousands of bangs itself. Google does

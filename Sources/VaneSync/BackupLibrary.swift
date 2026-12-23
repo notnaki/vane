@@ -63,12 +63,12 @@ package struct BackupLibrary: @unchecked Sendable {
         return key == ProfileManager.defaultsKey(base, profileID)
     }
     /// What this Mac's extensions have set or been allowed: settings they hold, their
-    /// per-site content rules, user scripts and whether they may run, and which are turned
+    /// per-site content rules, menu items and alarms, user scripts and whether they may run, and which are turned
     /// off. A restore keeps this Mac's values rather than taking the file's, even though
     /// the backup carries the extension list itself. The turned-off list is the exception:
     /// it becomes both lists together, so a restore never turns an extension back on and
     /// keeps off every extension either side had off.
-    static let localExtensionStateKeys = ["extensionSettings", "extensionContentSettings", "extensionUserScriptsAllowed",
+    static let localExtensionStateKeys = ["extensionSettings", "extensionContentSettings", "extensionStartup", "extensionUserScriptsAllowed",
                                           ExtensionUserScriptsAPI.storeKey, ExtensionHost.disabledKey]
     private static func isLocalExtensionState(_ key: String) -> Bool {
         localExtensionStateKeys.contains { isProfileKey(key, base: $0) }

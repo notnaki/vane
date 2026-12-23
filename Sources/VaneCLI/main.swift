@@ -16,6 +16,8 @@ let environment = ProcessInfo.processInfo.environment
 let home = NSHomeDirectory()
 let arguments: CLI.Arguments
 do { arguments = try CLI.parse(Array(CommandLine.arguments.dropFirst())) } catch CLI.Failure.refused(let m) { fail(m, 1) }
+// Before any command runs: `--help` after one is a question about it.
+if arguments.has("--help") || arguments.has("-h") { say(CLI.usage); exit(0) }
 func limit(_ a: CLI.Arguments) -> Int { Swift.max(a.value("--max").flatMap(Int.init) ?? 12_000, 1) }
 let max = limit(arguments)
 /// Stdin can be read once: by `batch` for its lines, or by one `-` argument.
@@ -28,7 +30,7 @@ var stdinTaken: String?
 
 switch arguments.positional.first {
 case nil, "help":
-    say(CLI.usage); exit(arguments.positional.isEmpty && !arguments.has("--help") && !arguments.has("-h") ? 1 : 0)
+    say(CLI.usage); exit(arguments.positional.isEmpty ? 1 : 0)
 case "skills":
     switch arguments.positional.dropFirst().first {
     case "get": say(Skill.text); exit(0)
@@ -121,7 +123,7 @@ do {
             try Extras.save(hooks, home: home)
         case "run":
             guard !hooks.isEmpty else { throw CLI.Failure.refused("no hooks; `vane hooks install NAME EVENT -- PROGRAM` adds one") }
-            try Extras.stream(Array(Set(hooks.values.flatMap(\.events))), directories: directories) { event in
+            try Extras.stream(Array(Set(hooks.values.flatMap(\.events))), directories: directories, waits: true) { event in
                 for hook in hooks.values where hook.events.contains(event["event"] as? String ?? "") { Extras.run(hook.command, for: event) }
             }
         default: throw CLI.Failure.refused("usage: vane hooks list | install NAME EVENT[,EVENT…] -- PROGRAM [ARG…] | uninstall NAME | run")

@@ -86,6 +86,12 @@ if args.first == "import" {
         alert.runModal()
         exit(1)
     }
+    if case .notApplied(let reason) = backupLaunchResult {
+        let alert = NSAlert()
+        alert.messageText = "The backup was not restored"
+        alert.informativeText = reason + " Nothing in Vane has changed. To try again, choose the backup in Settings."
+        alert.runModal()
+    }
 
     // Before the first browser window writes profile and session files.
     guard Crash.begin() else {
