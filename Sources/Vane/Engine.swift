@@ -2446,8 +2446,12 @@ package struct TitleReveal: Equatable, Sendable {
                 stoppedLoad = nil
                 provisional = false
                 provisionalTarget = nil
-                // Nothing committed yet: the typed address stays, to correct or try again.
-                if !editing, let committedURL { address = committedURL.absoluteString }
+                // Nothing committed yet: the typed address stays, to correct or try again. The
+                // page's own url, not the one it came with: its script may have changed it since.
+                if committedURL != nil {
+                    showCommitted(w, sameDocument: true)
+                    recordSameDocumentVisit(in: w)
+                }
             }
             return
         }
