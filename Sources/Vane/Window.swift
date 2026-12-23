@@ -1461,6 +1461,9 @@ final class TrafficLightRest: NSView {
                     TabStore.all.filter { $0.parkedIn === w }
                 } ?? [])
                 held.forEach(Windows.drop)
+                // The save above still held this window; the next autosave must drop it
+                // even when closing it published nothing (a background window's ×).
+                Session.dirty = true
                 SharedTabs.refreshPresentation()
                 delegates.removeAll { $0 === self }
             }
