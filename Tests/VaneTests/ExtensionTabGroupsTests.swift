@@ -264,7 +264,7 @@ import XCTest
             const strip = async () => (await chrome.tabs.query({})).sort((x, y) => x.index - y.index);
             const names = tabs => tabs.map(tab => tab.title).filter(title => title.length === 1), order = async () => names(await strip()).join('');
             const failure = promise => promise.then(() => 'resolved', error => error.message);
-            const [P, A, B, C, D] = (await strip()).map(tab => tab.id), out = [await order()];
+            const [P, A, B, C, D, blank] = (await strip()).map(tab => tab.id), out = [await order()];
             const a = await chrome.tabs.get(A);
             out.push(a.url, a.groupId, a.discarded, typeof a.lastAccessed);
             for (const filter of [{url: '*://*.tabs.invalid/*'}, {url: ['https://b.tabs.invalid/*', '*://a.tabs.invalid/2']}, {title: '[AB]'},
@@ -276,6 +276,8 @@ import XCTest
             out.push((await failure(chrome.tabs.move(P, {index: 3}))).replace('Invalid call to tabs.move(). ', ''));
             const made = await chrome.tabs.create({index: 2, active: false}), copy = await chrome.tabs.duplicate(B);
             out.push(made.index, copy.index);
+            // Closed while showing, the copy would hand over to C, whose load names it anew.
+            await chrome.tabs.update(blank, {active: true});
             await chrome.tabs.remove([made.id, copy.id]);
             const group = await chrome.tabs.group({tabIds: [B, C]});
             out.push((await chrome.tabs.query({groupId: group})).map(tab => tab.title).join(''), typeof chrome.tabGroups);
