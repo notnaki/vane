@@ -1144,6 +1144,8 @@ import VaneTools
                 default: throw ControlError.bad("unknown modifier \(modifier)")
                 }
             }
+            // `A` alone is the capital; `Control+A` is the key, as with any shortcut.
+            if parts.isEmpty, key.count == 1, key != key.lowercased() { flags.insert(.shift) }
             // The character on the key: `/` for `/`, `?`, and `Slash`.
             var typed = key.count == 1 ? key.lowercased().first
                 : Self.codes.first { $0.value.lowercased() == key.lowercased() }?.key

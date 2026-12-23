@@ -1,0 +1,201 @@
+import AppKit
+import XCTest
+@testable import vane
+@testable import VaneSync
+import VaneCore
+
+/// Regression checks for the December 2026 bug hunt. Windowless.
+@MainActor final class WideBugHuntTests: XCTestCase {
+    private func store(session: [Session.Entry]? = []) -> TabStore {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let profile = ProfileManager.shared.create(name: "Bug hunt \(UUID())")
+        let space = Space(name: "Source", profileID: profile.id)
+        XCTAssertTrue(ProfileManager.shared.saveSpaces([space], for: profile.id))
+        return open(profile.id, space, session: session)
+    }
+
+    private func open(_ profile: UUID, _ space: Space?, session: [Session.Entry]?) -> TabStore {
+        let store = TabStore(profileID: profile, space: space, session: session)
+        addTeardownBlock { @MainActor in
+            self.close(store)
+            ProfileManager.shared.delete(profile)
+        }
+        return store
+    }
+
+    private func close(_ store: TabStore) {
+        let owned = store.everyTab
+        store.dropStashes()
+        TabStore.all.removeAll { $0 === store }
+        SharedTabs.release(owned)
+    }
+
+    /// iCloud or an import changed the grid while the profile had no window.
+    func testFavouritesChangedWithNoWindowSurviveTheOldSessionRow() throws {
+        let kept = "https://kept.example/", gone = "https://gone.example/", added = "https://added.example/"
+        let first = store()
+        let profile = first.profileID, space = try XCTUnwrap(first.currentSpace)
+        close(first)
+        let ids = [UUID(), UUID(), UUID()]
+        let entries = zip(ids, [kept, kept, gone]).map {
+            Session.Entry(id: $0.uuidString, url: $1, title: "Old", kind: .favourite, home: $1)
+        }
+        let key = TabStore.defaultsKey(.favourite, profile)
+        UserDefaults.vane.set([added, kept, kept], forKey: key)
+        defer { UserDefaults.vane.removeObject(forKey: key) }
+        let one = open(profile, space, session: entries)
+        let grid = one.tabs.filter { $0.kind == .favourite }
+        XCTAssertEqual(grid.compactMap(\.pinnedURL?.absoluteString), [added, kept, kept])
+        XCTAssertEqual(grid.dropFirst().map(\.id), [ids[0], ids[1]], "a saved favourite keeps its own row and state")
+        let two = open(profile, space, session: entries)
+        XCTAssertEqual(two.tabs.filter { $0.kind == .favourite }.map(\.id), grid.map(\.id), "windows share one grid")
+    }
+
+    /// A pinned row reading a page that can't be saved keeps its identity, name and folder.
+    func testAPinnedRowOnAnExtensionPageStaysInTheSpaceLayout() throws {
+        let store = self.store()
+        let home = try XCTUnwrap(URL(string: "https://docs.example/"))
+        let tab = store.makeBlankTab(as: .pinned)
+        tab.restore(url: try XCTUnwrap(URL(string: "webkit-extension://abc/blocked.html")), home: home, parked: Parked())
+        tab.workspaceName = "Docs"
+        store.tabs = [tab]
+        store.syncShapes()
+        let page = try XCTUnwrap(store.workspaceLayout().tabs.first)
+        XCTAssertEqual(page.id, tab.id)
+        XCTAssertEqual(page.url, home)
+        XCTAssertEqual(page.customName, "Docs")
+    }
+
+    /// Every sync applies every record, so what a live folder remembers has to outlive one.
+    func testASyncKeepsWhatALiveFolderRemembers() async throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vane-hunt-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let suite = "vane.hunt.\(UUID())", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir); UserDefaults.dropScratchSuite(suite) }
+        let manager = ProfileManager(directory: dir, sandboxed: true)
+        let adapter = ICloudLibraryAdapter(directory: dir, defaults: defaults, deviceID: "hunt", profiles: manager)
+        let pid = manager.profiles[0].id, space = manager.createSpace(name: "Work", in: pid)
+        var folder = Folder(name: "Pull requests")
+        folder.dismissed = ["https://github.com/a/b/pull/1"]
+        folder.owned = ["https://github.com/a/b/pull/2"]
+        let key = TabStore.shapeKey(.pinned, space: space.id, profileID: pid)
+        defaults.set(try JSONEncoder().encode(Pins(entries: [.init(row: .folder(folder), parent: nil)])), forKey: key)
+        let records = try await adapter.capture([.sidebarFolders])
+        XCTAssertNil(records.first?.fields["dismissed"], "never sent")
+        try await adapter.apply(records, deleted: [], enabled: [.sidebarFolders])
+        let saved = try JSONDecoder().decode(Pins.self, from: XCTUnwrap(defaults.data(forKey: key)))
+        XCTAssertEqual(saved.folder(folder.id)?.dismissed, folder.dismissed)
+        XCTAssertEqual(saved.folder(folder.id)?.owned, folder.owned)
+    }
+
+    /// Spaces lost with an unreadable file are not deletions for iCloud to repeat everywhere.
+    func testAnUnreadableSpacesFileMarksTheLibraryAsRestored() throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("vane-hunt-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let manager = ProfileManager(directory: dir, sandboxed: true)
+        let pid = manager.profiles[0].id, marker = ICloudJournal.restoreMarker(in: dir)
+        try Data("[{\"new\":1}]".utf8).write(to: ProfileManager.spacesURL(for: pid, in: dir))
+        XCTAssertTrue(manager.saveSpaces([Space(name: "First", profileID: pid)], for: pid))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "iCloud was never on")
+        try Data("[{\"new\":1}]".utf8).write(to: ProfileManager.spacesURL(for: pid, in: dir))
+        try Data("{}".utf8).write(to: ICloudJournal.file(in: dir))
+        XCTAssertTrue(manager.saveSpaces([Space(name: "First", profileID: pid)], for: pid))
+        XCTAssertEqual(try Data(contentsOf: marker), Data())
+    }
+
+    /// Two Spaces, a pinned page and a Today page in the first, and the adapter the app uses.
+    private func synced() async throws -> (store: TabStore, pin: Tab, spaces: [Space], adapter: ICloudLibraryAdapter, records: [ICloudItem]) {
+        let store = self.store()
+        let profile = store.profileID
+        let pin = store.makeBlankTab(as: .pinned), page = store.makeBlankTab(as: .today)
+        let home = try XCTUnwrap(URL(string: "https://pin.example/"))
+        pin.restore(url: home, home: home, parked: Parked(title: "Inbox (3)"))
+        page.restore(url: try XCTUnwrap(URL(string: "https://today.example/")), home: nil, parked: Parked(title: "Today"))
+        store.tabs = [pin, page]
+        store.syncShapes()
+        XCTAssertTrue(store.saveCurrentSpace())
+        let other = ProfileManager.shared.createSpace(name: "Other", in: profile)
+        let first = try XCTUnwrap(store.currentSpace)
+        let adapter = ICloudLibraryAdapter(deviceID: "hunt")
+        let records = try await adapter.capture([.pinnedTabs, .sidebarFolders]).filter { $0.profileID == profile }
+        XCTAssertEqual(records.count, 1)
+        XCTAssertEqual(records.first?.id, pin.id.uuidString)
+        return (store, pin, [first, other], adapter, records)
+    }
+
+    private func edited(_ item: ICloudItem, _ key: String, _ value: some Encodable) throws -> ICloudItem {
+        var item = item
+        item.fields[key] = try JSONEncoder().encode(value)
+        return item
+    }
+
+    /// Each sync applies every record. The Spaces behind a window came back reloaded.
+    func testASyncKeepsTheLivePagesOfASpaceBehindTheWindow() async throws {
+        let (store, pin, spaces, adapter, records) = try await synced()
+        let live = store.tabs.map(ObjectIdentifier.init)
+        store.switchTo(space: spaces[1])
+        try await adapter.apply(records, deleted: [], enabled: [.pinnedTabs, .sidebarFolders])
+        let renamed = try edited(records[0], "customName", "Mail")
+        try await adapter.apply([renamed], deleted: [], enabled: [.pinnedTabs, .sidebarFolders])
+        store.switchTo(space: spaces[0])
+        XCTAssertEqual(store.tabs.map(ObjectIdentifier.init), live)
+        XCTAssertEqual(pin.workspaceName, "Mail")
+        // A real change to the outline still rebuilds it from disk.
+        store.switchTo(space: spaces[1])
+        let folder = ICloudItem(category: .sidebarFolders, id: UUID().uuidString, profileID: store.profileID,
+            parentID: spaces[0].id.uuidString, fields: ["name": try JSONEncoder().encode("New"),
+                "section": try JSONEncoder().encode(TabKind.pinned), "position": try JSONEncoder().encode(0)])
+        try await adapter.apply([renamed, folder], deleted: [], enabled: [.pinnedTabs, .sidebarFolders])
+        store.switchTo(space: spaces[0])
+        XCTAssertEqual(store.pins.entries.compactMap(\.folder?.name), ["New"])
+    }
+
+    func testAPinsNewHomeReachesAnOpenWindow() async throws {
+        let (store, pin, _, adapter, records) = try await synced()
+        let moved = try XCTUnwrap(URL(string: "https://pin.example/new"))
+        try await adapter.apply([try edited(records[0], "url", moved)], deleted: [], enabled: [.pinnedTabs])
+        XCTAssertTrue(store.tabs.contains { $0 === pin })
+        XCTAssertEqual(pin.pinnedURL, moved)
+        XCTAssertEqual(pin.currentURL, moved, "a sleeping pin wakes on the page it now stands for")
+    }
+
+    /// "Use Page Title" on the iPhone clears the name typed on the Mac, wherever it is kept.
+    func testAClearedPinNameStaysCleared() async throws {
+        let (store, pin, _, adapter, records) = try await synced()
+        let url = try XCTUnwrap(pin.pinnedURL)
+        TidyTitles.rename(url, in: store.profileID, to: "Specs")
+        XCTAssertTrue(store.saveCurrentSpace())
+        try await adapter.apply([try edited(records[0], "customName", String?.none)], deleted: [], enabled: [.pinnedTabs])
+        XCTAssertNil(TidyTitles.override(for: url, in: store.profileID))
+        XCTAssertNil(store.workspaceLayout().tabs.first?.customName)
+    }
+
+    /// Two Macs with their own titles for one pin must not answer each other forever.
+    func testOnlyATitleThatChangedHereIsSent() async throws {
+        let (store, pin, _, adapter, records) = try await synced()
+        TidyTitles.enabled = false
+        defer { UserDefaults.vane.removeObject(forKey: "tidyTitles") }
+        pin.workspaceName = ""
+        let theirs = try edited(records[0], "title", "Inbox (5)")
+        func title() async throws -> String {
+            XCTAssertTrue(store.saveCurrentSpace())
+            let item = try await ICloudPreferencesAdapter.$extensionBaseline.withValue([theirs.key: theirs]) {
+                try await adapter.capture([.pinnedTabs]).first { $0.key == theirs.key }
+            }
+            return try JSONDecoder().decode(String.self, from: XCTUnwrap(item?.fields["title"]))
+        }
+        pin.title = "Inbox (3)"
+        _ = try await title()
+        let settled = try await title()
+        XCTAssertEqual(settled, "Inbox (5)")
+        pin.title = "Inbox (4)"
+        let changed = try await title()
+        XCTAssertEqual(changed, "Inbox (4)")
+    }
+}

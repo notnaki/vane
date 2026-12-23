@@ -267,13 +267,14 @@ import Foundation
     }
     private func admitted(_ value: UInt64) -> Bool { generation == value && masterEnabled && !stopped && !Task.isCancelled }
 
-    /// Extension capture reuses the journal's baseline items rather than caching its own copies.
+    /// Extension capture reuses the journal's baseline items rather than caching its own copies;
+    /// pinned tabs keep the title a record already has (`ICloudLibraryAdapter.settledTitle`).
     private func captureAdapter(_ adapter: any ICloudAdapter, _ categories: Set<ICloudCategory>,
                                 journal: ICloudJournal, merged: Bool = false) async throws -> [ICloudItem] {
-        guard categories.contains(.extensions) else { return try await adapter.capture(categories) }
+        guard let category = [ICloudCategory.extensions, .pinnedTabs].first(where: categories.contains) else { return try await adapter.capture(categories) }
         // After an apply, what was just merged: the baseline is still the copy from before it.
-        let baseline = merged ? Dictionary(await journal.items(enabled: [.extensions]).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-            : await journal.baseline(.extensions)
+        let baseline = merged ? Dictionary(await journal.items(enabled: [category]).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+            : await journal.baseline(category)
         return try await ICloudPreferencesAdapter.$extensionBaseline.withValue(baseline) { try await adapter.capture(categories) }
     }
 

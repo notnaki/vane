@@ -864,6 +864,14 @@ package struct Space: Identifiable, Codable, Equatable {
             }
             reportSaveFailure(.unreadableSpaces(profileID),
                               message: "Vane couldn’t read this profile’s saved Spaces, possibly because a newer version of Vane saved them. The original was kept as \(copy.lastPathComponent) in the data folder.")
+            // iCloud would take the Spaces missing from the list written below for deletions, and
+            // remove them from every device for good. An empty restore marker says nothing
+            // missing here was deleted, and iCloud's copies come back.
+            if SnapshotPersistence.isFile(ICloudJournal.file(in: directory)),
+               !SnapshotPersistence.write(Data(), to: ICloudJournal.restoreMarker(in: directory)) {
+                reportSaveFailure(target, message: "The saved Spaces couldn’t be read, so they were left untouched. Check storage and folder access.")
+                return false
+            }
         }
         // The committed document has already been decoded without filtering foreign
         // rows. Only an exact owned snapshot may skip encoding and the atomic rewrite;

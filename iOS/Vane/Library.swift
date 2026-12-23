@@ -5,6 +5,50 @@ import CryptoKit
 /// The two names the shared Mac sync files expect from the app around them.
 enum Store {
     static let directory = URL.applicationSupportDirectory.appending(path: "Vane", directoryHint: .isDirectory)
+
+    /// Files that are there but could not be read at launch (the phone not unlocked since it
+    /// started). Never written over by this run, which began without what they hold.
+    nonisolated(unsafe) private static var unread: Set<URL> = []
+    private static let lock = NSLock()
+
+    /// A file's bytes; nil when there is none, or it can't be read now.
+    static func read(_ file: URL) -> Data? {
+        do { return try Data(contentsOf: file) }
+        catch {
+            if FileManager.default.fileExists(atPath: file.path) { lock.withLock { _ = unread.insert(file) } }
+            return nil
+        }
+    }
+    /// A saved list. An entry this version can't read is left out rather than taking the rest
+    /// with it, and the file as it was is kept beside it, since the next save replaces it.
+    static func list<T: Decodable>(_ type: T.Type, in file: URL) -> [T] {
+        guard let data = read(file) else { return [] }
+        let entries = try? JSONDecoder().decode([Entry<T>].self, from: data)
+        if entries?.contains(where: { $0.value == nil }) ?? true { keepUnreadable(file) }
+        return entries?.compactMap(\.value) ?? []
+    }
+    private struct Entry<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) { value = try? T(from: decoder) }
+    }
+    static func keepUnreadable(_ file: URL) {
+        let copy = file.appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970))")
+        do { try FileManager.default.copyItem(at: file, to: copy) }
+        catch CocoaError.fileWriteFileExists {}
+        catch { lock.withLock { _ = unread.insert(file) } }
+    }
+    /// Clearing a list clears the copies kept of it too.
+    static func forgetUnreadable(_ file: URL) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        where name.hasPrefix(file.lastPathComponent + ".unreadable-") {
+            try? FileManager.default.removeItem(at: directory.appending(path: name))
+        }
+    }
+    static func write(_ data: Data, to file: URL) throws {
+        guard !lock.withLock({ unread.contains(file) }) else { throw CocoaError(.fileWriteNoPermission) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
 }
 struct Profile {
     let id: UUID
@@ -92,8 +136,10 @@ struct RemoteTab: Codable, Equatable, Identifiable {
 
     init(deviceID: String) {
         self.deviceID = deviceID
-        do { items = try JSONDecoder().decode([String: ICloudItem].self, from: Data(contentsOf: file)) }
-        catch { if FileManager.default.fileExists(atPath: file.path) { setLost(true) } }
+        if let data = Store.read(file) {
+            do { items = try JSONDecoder().decode([String: ICloudItem].self, from: data) }
+            catch { Store.keepUnreadable(file); setLost(true) }
+        }
         keepASpace()
     }
     /// There is always a Space to be in, as when the app first opens.
@@ -145,7 +191,9 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     }
     private func pinnedRow(_ item: ICloudItem) -> LinkRow? {
         guard let url = value(item, "url", URL.self) else { return nil }
-        let title = value(item, "customName", String.self) ?? value(item, "title", String.self)
+        // An empty name is the Mac's "the page's own title".
+        let name = value(item, "customName", String.self).flatMap { $0.isEmpty ? nil : $0 }
+        let title = name ?? value(item, "title", String.self)
         return LinkRow(id: item.key, url: url, title: title.flatMap { $0.isEmpty ? nil : $0 } ?? url.host() ?? url.absoluteString)
     }
     /// This page's pin, whatever folder it's in. A locked folder keeps what it holds to itself.
@@ -425,8 +473,7 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     // visit. Debounce or move to SQLite if large synced histories make this measurable.
     private func save() { do { try write() } catch { unsaved = true } }
     private func write() throws {
-        try FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(items).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try Store.write(JSONEncoder().encode(items), to: file)
         unsaved = false
     }
 }

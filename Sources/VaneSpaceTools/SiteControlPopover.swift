@@ -26,7 +26,11 @@ extension SiteControl {
             guard Blocker.enabled(for: tab.profileID) else { return }
             let excepted = Blocker.siteExceptions(for: tab.profileID).contains(host.lowercased())
             Blocker.setSiteException(host, allowed: !excepted, profileID: tab.profileID, recompile: false)
-            Blocker.refresh(completion: { [weak tab] in tab?.reload() })
+            // The rules can take seconds to build. A page opened meanwhile is left alone.
+            let document = tab.readingDocumentGeneration
+            Blocker.refresh(completion: { [weak tab] in
+                if let tab, tab.readingDocumentGeneration == document { tab.reload() }
+            })
         case .blockerSettings:
             VanePages.open(.settings(.privacy), profileID: tab.profileID, from: VanePages.store(of: tab))
         case .reader: Reader.toggle(tab)

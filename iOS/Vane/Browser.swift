@@ -568,11 +568,9 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         spaceID = space == SpaceRow.incognito.id ? Local.space : space ?? Local.space
         engine = UserDefaults.standard.string(forKey: "engine").flatMap(SearchEngine.init(rawValue:)) ?? .google
         archiveAfter = UserDefaults.standard.object(forKey: "archiveAfter") as? Double ?? 86_400
-        if let data = try? Data(contentsOf: tabsFile), let saved = try? JSONDecoder().decode([Tab.Saved].self, from: data) {
-            tabs = saved.map(Tab.init).filter { !$0.isPrivate }; tabs.forEach(watch)
-        }
-        if let data = try? Data(contentsOf: historyFile) { history = (try? JSONDecoder().decode([Visit].self, from: data)) ?? [] }
-        if let data = try? Data(contentsOf: archiveFile) { archived = (try? JSONDecoder().decode([Archived].self, from: data)) ?? [] }
+        tabs = Store.list(Tab.Saved.self, in: tabsFile).map(Tab.init).filter { !$0.isPrivate }; tabs.forEach(watch)
+        history = Store.list(Visit.self, in: historyFile)
+        archived = Store.list(Archived.self, in: archiveFile)
         PopupOpener.shared.openInNewTab = { [weak self] url in self?.open(url) }
         selectedID = UserDefaults.standard.string(forKey: "tab").flatMap(UUID.init(uuidString:))
         if selected?.spaceID != spaceID { selectedID = nil }
@@ -764,6 +762,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
 
     func clearHistory() {
         history = []; saveHistory(); flush(); clearArchive()
+        for file in [tabsFile, historyFile, archiveFile] { Store.forgetUnreadable(file) }
         // Closed tabs and saved back lists are history too.
         closed = []
         try? FileManager.default.removeItem(at: Tab.statesFolder)
@@ -850,9 +849,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         tabsDirty = false; historyDirty = false
         if tabs != nil || history != nil {
             Self.disk.async {
-                try? FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
-                if let tabs { try? JSONEncoder().encode(tabs).write(to: tabsFile, options: options) }
-                if let history { try? JSONEncoder().encode(history).write(to: historyFile, options: options) }
+                if let tabs { try? Store.write(JSONEncoder().encode(tabs), to: tabsFile) }
+                if let history { try? Store.write(JSONEncoder().encode(history), to: historyFile) }
             }
         }
         if wait {
@@ -868,8 +866,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         if syncDirty { syncDirty = false; onTabsChanged() }
     }
     private func saveArchive() {
-        try? FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(archived).write(to: archiveFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try? Store.write(JSONEncoder().encode(archived), to: archiveFile)
     }
     private func saveHistory() { historyDirty = true; scheduleWrite() }
 }

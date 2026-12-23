@@ -181,6 +181,27 @@ import XCTest
         XCTAssertFalse(Library(deviceID: "device").lost)
     }
 
+    /// One entry this version can't read costs that entry, not the list, and the file as it was is kept.
+    func testAListKeepsWhatItCanRead() throws {
+        let file = Store.directory.appending(path: "list-\(UUID()).json")
+        try FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: file); Store.forgetUnreadable(file) }
+        func copies() throws -> Int {
+            try FileManager.default.contentsOfDirectory(atPath: Store.directory.path).filter { $0.hasPrefix(file.lastPathComponent + ".unreadable-") }.count
+        }
+        XCTAssertEqual(Store.list(Visit.self, in: file), [])
+        let visit = Visit(url: try XCTUnwrap(URL(string: "https://example.com")), title: "One", at: Date(timeIntervalSince1970: 1))
+        let good = String(decoding: try JSONEncoder().encode(visit), as: UTF8.self)
+        try Data("[\(good)]".utf8).write(to: file)
+        XCTAssertEqual(Store.list(Visit.self, in: file), [visit])
+        XCTAssertEqual(try copies(), 0)
+        try Data("[{\"url\":5},\(good)]".utf8).write(to: file)
+        XCTAssertEqual(Store.list(Visit.self, in: file), [visit])
+        XCTAssertEqual(try copies(), 1)
+        try Store.write(Data("[]".utf8), to: file)
+        XCTAssertEqual(try Data(contentsOf: file), Data("[]".utf8))
+    }
+
     /// A new icon or name leaves the Mac's exact colours, and a Space without one, alone.
     func testAThemeEditKeepsColoursItDidNotChange() async throws {
         let library = Library(deviceID: "device-\(UUID())")

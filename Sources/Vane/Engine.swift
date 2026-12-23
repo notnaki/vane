@@ -566,7 +566,7 @@ package struct TitleReveal: Equatable, Sendable {
     private var certificateNavigation: WKNavigation?
     private var httpsOnlyContinuation: (target: URL, sentinel: URL)?
     /// Hosts HTTPS-Only sent to https in this tab since the user last asked for a page here.
-    private var httpsUpgraded: Set<String> = []
+    var httpsUpgraded: Set<String> = []
     /// Following the captive-portal check to the network's login page: the check and its
     /// redirects may use http. Anything else this tab loads ends it.
     private var portalChain = false
@@ -766,7 +766,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// the saved list *is* the home — and a live folder's row both get one.
     @Published package private(set) var homeURL: URL?
     /// "Replace Pinned URL with Current": the page this row is on becomes the page it stands for.
-    func replaceHome(with url: URL) { homeURL = url }
+    package func replaceHome(with url: URL) { homeURL = url }
     /// Whether this row is on the page it stands for. Always true for a row with no home.
     /// See `TabRowGlyph.decide`, which turns a wandered parked row's × back into "go home".
     package var atHome: Bool { TabStore.goesHome(home: homeURL, at: currentURL) == nil }
@@ -1287,7 +1287,9 @@ package struct TitleReveal: Equatable, Sendable {
     /// Preserve an explicit first request/restored row without mistaking a later
     /// provisional destination for the document already on screen.
     private var initialRequestedURL: URL?
-    private var provisional = false
+    private var provisional = false { didSet { if provisional { stoppedLoad = nil } } }
+    /// The load Stop ended, until its failure arrives or something else is asked for.
+    private weak var stoppedLoad: WKNavigation?
     /// What armed `provisional`: the url Vane asked for, or the main-frame action allowed.
     private var provisionalTarget: URL?
     /// Whether the main-frame action last allowed was a plain GET, safe to ask for again.
@@ -1747,7 +1749,6 @@ package struct TitleReveal: Equatable, Sendable {
         suspended = false
         parkedState = nil
         parkedURL = nil
-        httpsUpgraded = []
         go(url)
     }
 
@@ -2408,7 +2409,16 @@ package struct TitleReveal: Equatable, Sendable {
         #endif
         // Only the current navigation's failure means nothing is pending: a superseded
         // load fails after its replacement was allowed.
-        guard ownsNavigation(navigation, in: w) else { return }
+        guard ownsNavigation(navigation, in: w) else {
+            // Stop had retired it already. Only now has WebKit's url fallen back as well.
+            if w === existingWeb, let navigation, navigation === stoppedLoad {
+                stoppedLoad = nil
+                provisional = false
+                provisionalTarget = nil
+                if !editing { address = committedURL?.absoluteString ?? "" }
+            }
+            return
+        }
         DiagnosticLog.shared.record(.provisionalNavigationFailed, code: (error as NSError).code, isPrivate: isPrivate)
         TabShareHooks.responseAbandoned(self)
         #if DEBUG
@@ -3452,6 +3462,7 @@ package struct TitleReveal: Equatable, Sendable {
         else if easelSession == nil, vanePage == nil { expectNavigation(existingWeb?.reloadFromOrigin()) }
     }
     func stop() {
+        if !navigationState.finished { stoppedLoad = navigationState.active }
         navigationState.invalidate(preservingDocument: true)
         readingDocumentGeneration = UUID()
         passwordContinuationFill = nil
@@ -4610,6 +4621,7 @@ package struct Stash {
             if kind == .today { today.append((url, tab)) }
             if kind == .pinned { pinned.append((entry.home.flatMap(URL.init(string:)) ?? url, tab)) }
         }
+        restored = savedFavourites(over: restored)
         // Stable section grouping matches interactive end-of-section insertion without
         // rebuilding a growing kind array and shifting rows once per entry.
         tabs = TabKind.allCases.flatMap { kind in restored.filter { $0.kind == kind } }
@@ -4621,6 +4633,27 @@ package struct Stash {
         } else {
             syncShapes()
         }
+    }
+
+    /// The favourites are the profile's, written on every edit; this window's own row may be
+    /// older. iCloud or an import can change them while no window is open, and the old grid
+    /// would be written (and synced) back over the change.
+    private func savedFavourites(over restored: [Tab]) -> [Tab] {
+        guard !isPrivate, !isLittle,
+              UserDefaults.vane.object(forKey: TabStore.defaultsKey(.favourite, profileID)) != nil else { return restored }
+        var mine = restored.filter { $0.kind == .favourite }
+        let ids = Set(mine.map(\.id))
+        var peers = sharesTabs ? SharedTabs.favourites(for: self).filter { !ids.contains($0.id) } : []
+        let grid = Spaces.favourites(for: profileID).map { url -> Tab in
+            // One for one, so two favourites on the same url stay two.
+            if let i = mine.firstIndex(where: { $0.pinnedURL == url }) { return mine.remove(at: i) }
+            if let i = peers.firstIndex(where: { $0.pinnedURL == url }) { return peers.remove(at: i) }
+            let tab = makeBlankTab(as: .favourite)
+            tab.restore(url: url, home: url, parked: Parked())
+            return tab
+        }
+        // The saved list never holds a page it can't reopen, so its absence says nothing.
+        return grid + mine.filter { !TabAddress.restorable($0.pinnedURL) } + restored.filter { $0.kind != .favourite }
     }
 
     /// Everything a tab asks its window for. Split out of `newBlankTab` because one tab is

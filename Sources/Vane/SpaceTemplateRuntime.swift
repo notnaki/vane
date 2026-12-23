@@ -8,12 +8,25 @@ extension TabStore {
                                     splits: splits, selected: current, profile: profileID)
     }
 
+    /// The rows of a Space this window shows, or keeps behind it.
+    package func workspaceLayout(of space: Space) -> SpaceLayout? {
+        guard !isPrivate, !isLittle, space.profileID == profileID else { return nil }
+        if space.id == currentSpaceID { return workspaceLayout() }
+        return stashes[space.id].map {
+            Self.workspaceLayout(tabs: $0.tabs, pins: $0.pins, today: $0.todayShape,
+                                 splits: $0.splits, selected: $0.current, profile: profileID)
+        }
+    }
+
     static func workspaceLayout(tabs: [Tab], pins: Pins, today: Pins, splits: [Split],
                                 selected: UUID?, profile: UUID) -> SpaceLayout {
         let mine = tabs.filter { $0.kind != .favourite }
         let pages = mine.compactMap { tab -> SpaceLayout.Page? in
-            guard let url = tab.currentURL, TabAddress.restorable(url),
-                  let saved = tab.pinnedURL, TabAddress.restorable(saved) else { return nil }
+            guard let saved = tab.pinnedURL, TabAddress.restorable(saved) else { return nil }
+            // A pinned row on a page that can't be saved (an extension's, a blob) is kept at
+            // its home, as the session file does, or it would lose its name and folder.
+            let here = tab.currentURL.flatMap { TabAddress.restorable($0) ? $0 : nil }
+            guard let url = here ?? (tab.stays ? saved : nil) else { return nil }
             return .init(id: tab.id, url: url, kind: tab.kind, title: TidyTitles.title(for: tab),
                          customName: tab.workspaceName ?? TidyTitles.portableOverride(for: saved, in: profile, besides: tab),
                          home: tab.kind == .pinned ? saved : nil)

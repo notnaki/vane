@@ -48,6 +48,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
     private var remoteLoaded = false
     private var accountNamespace: String?
     private var remoteItems: [ICloudItem] = []
+    /// Each pinned tab's title here as of the last capture; see `settledTitle`.
+    private var ownTitles: [String: String] = [:]
     private var deletedProfiles = Set<UUID>()
     private var deletedSpaces = Set<String>()
 
@@ -171,6 +173,18 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         do { return try JSONDecoder().decode(type, from: Data(contentsOf: file)) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return missing }
     }
+    /// Every Mac has its own title for a pin ("Inbox (3)" on one, "Inbox (5)" on the other).
+    /// Only a title that changed here goes out, or two Macs would answer each other forever.
+    private func settledTitle(_ item: ICloudItem) throws -> ICloudItem {
+        let own = try field(item, "title", String.self)
+        defer { ownTitles[item.key] = own }
+        guard ownTitles[item.key] ?? own == own, let known = ICloudPreferencesAdapter.extensionBaseline[item.key],
+              known.fields["url"] == item.fields["url"],
+              let title = try? field(known, "title", String.self), !title.isEmpty else { return item }
+        var item = item
+        item.fields["title"] = known.fields["title"]
+        return item
+    }
     private func shape(_ kind: TabKind, space: Space) throws -> Pins {
         if let layout = space.layout { return kind == .pinned ? layout.pins : layout.today }
         guard let bytes = defaults.data(forKey: TabStore.shapeKey(kind, space: space.id, profileID: space.profileID)) else { return Pins() }
@@ -245,6 +259,12 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         let before = space.tabURLs.count + (space.pinnedTabURLs?.count ?? 0)
         space.tabURLs = space.tabURLs.filter { TabAddress.restorable($0) }
         space.pinnedTabURLs = space.pinnedTabURLs?.filter { TabAddress.restorable($0) }
+        // An open window's own rows, or its next save would trade the identities made up here
+        // for them: every pin deleted and added again, for every Mac.
+        if !profiles.sandboxed, let live = TabStore.all.lazy.compactMap({ $0.workspaceLayout(of: original) }).first(where: { $0.matches(space) }) {
+            space.layout = live
+            return space
+        }
         var layout = SpaceLayout(tabs: [], pins: Pins(), today: Pins(), splits: [], selected: nil).reconciled(with: space)
         layout.omitted += before - layout.tabs.count
         // Legacy shapes name tabs by URL. Each section hands out its own pages in order,
@@ -321,7 +341,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                                 let parent = shape.entries.first { $0.tab == page?.id.uuidString || $0.tab == url.absoluteString }?.parent
                                 let f: [String: Data] = ["url": try data(url), "title": try data(page?.title ?? ""),
                                     "customName": try data(page?.customName), "position": try data(order), "spaceID": try data(space.id), "parentFolderID": try data(parent)]
-                                out.append(ICloudItem(category: .pinnedTabs, id: identity, profileID: pid, parentID: space.id.uuidString, fields: f))
+                                out.append(try settledTitle(ICloudItem(category: .pinnedTabs, id: identity, profileID: pid, parentID: space.id.uuidString, fields: f)))
                             }
                         }
                     }
@@ -452,6 +472,16 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         }
         let before = profiles.sandboxed ? [:] : Dictionary(uniqueKeysWithValues: try profiles.profiles.map { ($0.id, try committedSpaces(for: $0.id)) })
         let admitted = items.filter { enabled.contains($0.category) && $0.profileID != Profile.incognito.id }
+        // Read before anything is written, for `keepOutlines`.
+        var outlines: [String: Data?] = [:]
+        for (pid, spaces) in before {
+            for space in spaces {
+                for kind in [TabKind.pinned, .today] {
+                    let key = TabStore.shapeKey(kind, space: space.id, profileID: pid)
+                    outlines.updateValue(defaults.data(forKey: key), forKey: key)
+                }
+            }
+        }
         folderPlaces = [:]
         let ordered = admitted.sorted {
             if priority($0) != priority($1) { return priority($0) < priority($1) }
@@ -552,6 +582,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             }
         }
         try settleFolders()
+        try keepOutlines(outlines, of: before)
         if let spaceOrder {
             try ICloudApplyContext.check()
             guard profiles.saveSpaceOrder(spaceOrder) else { throw CocoaError(.fileWriteUnknown) }
@@ -561,10 +592,37 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         remoteCommitted = true
         guard !profiles.sandboxed else { return }
         reconcileLiveLibrary(enabled)
+        // The closed window's own row carries both, and would bring back (and send) the old ones.
+        func names(_ space: Space) -> [UUID: String?] {
+            Dictionary((space.layout?.tabs ?? []).filter { $0.kind == .pinned }.map { ($0.id, $0.customName) },
+                       uniquingKeysWith: { first, _ in first })
+        }
         for (pid, old) in before where profiles.profiles.contains(where: { $0.id == pid }) {
             for space in try committedSpaces(for: pid)
-            where old.contains(where: { $0.id == space.id && $0.pinnedTabURLs != space.pinnedTabURLs }) {
+            where old.contains(where: { $0.id == space.id
+                && ($0.pinnedTabURLs != space.pinnedTabURLs || names($0) != names(space)) }) {
                 await Session.forgetIfClosed(space: space.id, in: pid)
+            }
+        }
+    }
+
+    /// A window keeps the live pages of the Spaces behind it for as long as what is saved for
+    /// them looks untouched. Every sync applies every record, so a Space that came out of it
+    /// as it went in gets its saved outline back byte for byte, or each sync would reload it.
+    private func keepOutlines(_ outlines: [String: Data?], of before: [UUID: [Space]]) throws {
+        // Titles are each Mac's own, and `adoptNames` hands the kept tabs their names.
+        func shape(_ space: Space) -> SpaceLayout? {
+            guard var layout = space.layout else { return nil }
+            for index in layout.tabs.indices { layout.tabs[index].title = ""; layout.tabs[index].customName = nil }
+            return layout
+        }
+        for (pid, old) in before where profiles.profiles.contains(where: { $0.id == pid }) {
+            for space in try committedSpaces(for: pid) {
+                guard let was = old.first(where: { $0.id == space.id }), let layout = shape(space), layout == shape(was) else { continue }
+                for kind in [TabKind.pinned, .today] {
+                    let key = TabStore.shapeKey(kind, space: space.id, profileID: pid)
+                    if let bytes = outlines[key], defaults.data(forKey: key) != bytes { defaults.set(bytes, forKey: key) }
+                }
             }
         }
     }
@@ -573,6 +631,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         SharedTabs.flush()
         var visited = Set<String>()
         for store in TabStore.all where !store.isPrivate && !store.isLittle {
+            if enabled.contains(.pinnedTabs) { store.adoptNames(from: profiles.spaces(for: store.profileID)) }
             let key = "\(store.profileID)|\(store.currentSpaceID?.uuidString ?? "")"
             guard visited.insert(key).inserted else { continue }
             let space = profiles.spaces(for: store.profileID).first { $0.id == store.currentSpaceID }
@@ -728,7 +787,9 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                 var folder = try merging(item, into: old ?? Folder(id: id, name: "Synced folder"))
                 // Remote changes never grant a local unlock or remove existing protection.
                 if old?.requiresAuthentication == true { folder.requiresAuthentication = true }
-                folder.id = id; folder.owned = nil; folder.dismissed = nil
+                // What a live folder put here and what was taken off it are this Mac's own: never
+                // sent, so never cleared by a record either (every sync applies every record).
+                folder.id = id; folder.owned = old?.owned; folder.dismissed = old?.dismissed
                 var parent = try item.fields["parentFolderID"].flatMap { try JSONDecoder().decode(UUID?.self, from: $0) }
                 var position = try item.fields["position"].map { try JSONDecoder().decode(Int.self, from: $0) } ?? oldPosition
                 if let parent, let parentIndex = shape.index(of: parent) {
@@ -790,6 +851,11 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                         let title = try field(item, "title", String.self)
                         let customName = try item.fields["customName"].flatMap { try JSONDecoder().decode(String?.self, from: $0) }
                         let position = try field(item, "position", Int.self)
+                        // The name was typed for the address, and would name the row again.
+                        if customName == nil, !profiles.sandboxed, let was = existing?.customName,
+                           !was.isEmpty, TidyTitles.override(for: url, in: pid) == was {
+                            TidyTitles.rename(url, in: pid, to: nil)
+                        }
                         var page = existing ?? .init(id: id, url: url, kind: .pinned, title: title)
                         // Where this Mac has the pin open stays, unless the pin itself changed.
                         if page.savedURL != url { page.url = url }
@@ -938,6 +1004,21 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
 }
 
 private extension TabStore {
+    func adopt(_ page: SpaceLayout.Page, on tab: Tab) {
+        let name = page.customName.flatMap { TidyTitles.restoredName($0, at: page.savedURL, in: profileID, besides: tab) }
+        if tab.workspaceName != name { tab.workspaceName = name }
+    }
+
+    /// The Spaces behind this window keep their tabs through a sync, under the synced names.
+    func adoptNames(from spaces: [Space]) {
+        for space in spaces {
+            guard let kept = stashes[space.id]?.tabs, let layout = space.layout else { continue }
+            for page in layout.tabs where page.kind == .pinned {
+                if let tab = kept.first(where: { $0.id == page.id }) { adopt(page, on: tab) }
+            }
+        }
+    }
+
     /// Reconcile shared library furniture without loading a page or changing selection.
     /// Existing removed furniture remains a normal local Today tab, preserving live work.
     func reconcileICloudLibrary(space: Space?, favourites: [URL]?, pins updatePins: Bool,
@@ -975,7 +1056,14 @@ private extension TabStore {
             let current = updated.filter { $0.kind == .pinned }
             let replacement = layout.tabs.filter { $0.kind == .pinned }.map { page in
                 if let old = current.first(where: { $0.id == page.id }) {
-                    old.workspaceName = page.customName.flatMap { TidyTitles.restoredName($0, at: page.savedURL, in: profileID, besides: old) }
+                    adopt(page, on: old)
+                    if let mine = old.pinnedURL, mine.absoluteString != page.savedURL.absoluteString {
+                        // The page it stands for was replaced on another Mac. One that is
+                        // open stays where it is; a sleeping one wakes on the new page.
+                        let resting = old.suspended && old.atHome
+                        old.replaceHome(with: page.savedURL)
+                        if resting { old.park(url: page.savedURL, Parked(title: page.title)) }
+                    }
                     return old
                 }
                 let tab = makeBlankTab(as: .pinned, id: page.id)

@@ -241,8 +241,7 @@ import vane
         async connect() {
           const device = part(this), s = slot(device);
           listen();
-          s.attempt = (s.attempt || 0) + 1;
-          const mine = s.attempt;
+          const mine = s.attempt;       // only disconnect() counts it up
           await call('connect', { id: s.id });
           if (mine !== s.attempt) throw fail('AbortError', 'Connection attempt was aborted by a call to disconnect().');
           s.connected = true;
@@ -838,6 +837,7 @@ import vane
             session.connecting.insert(peripheral)
             holders[peripheral, default: []].insert(me)
             let ok = await backend.connect(peripheral)
+            if current, session.connected.contains(peripheral) { return nil }    // a second connect() at once
             guard current, session.connecting.contains(peripheral) else {
                 throw BluetoothError(name: "AbortError", message: "Connection attempt was aborted by a call to disconnect().")
             }
