@@ -625,8 +625,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 
 /// Arc's Window ▸ Show All Little Arc Windows: they all come to the front together, or they
 /// all get out of the way together. The title says which of the two it will do, so "Show"
-/// never hides — `toggleAll` rebuilds the menu, because its own title is what just changed.
-/// The windows themselves are in the list below it, because AppKit files every titled window
+/// never hides. The windows themselves are in the list below it, because AppKit files every titled window
 /// into this menu on its own.
 /// Titled and greyed as the menu opens, not when it was built: windows un-minimised from the
 /// Dock, or a first Little Vane opened, change `allShowing` without a rebuild, and a stale
