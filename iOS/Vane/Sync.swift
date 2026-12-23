@@ -101,8 +101,11 @@ import UIKit
     /// A complete exchange that starts now: waits out one already running, then runs. True when it succeeded.
     func runFresh() async -> Bool {
         // ponytail: polls the busy flag; a continuation list if this ever needs to be instant.
-        while busy { try? await Task.sleep(for: .milliseconds(200)) }
-        await run()
+        // A library that comes in parts takes one exchange per part: all of them, not the first.
+        repeat {
+            while busy { try? await Task.sleep(for: .milliseconds(200)) }
+            await run()
+        } while status == "Downloading from iCloud…"
         return status == "Up to date"
     }
 
