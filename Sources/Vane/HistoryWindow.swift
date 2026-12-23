@@ -75,9 +75,16 @@ import SwiftUI
 package enum DateText {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var cache: [String: DateFormatter] = [:]
+    /// 24-hour time turned on or off changes neither the locale's name nor the key.
+    private static let settings: Void = {
+        _ = NotificationCenter.default.addObserver(forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: nil) { _ in
+            lock.withLock { cache.removeAll() }
+        }
+    }()
 
     package static func string(_ date: Date, template: String, calendar: Calendar) -> String {
         let key = "\(template)\u{1}\(calendar.locale?.identifier ?? "")\u{1}\(calendar.timeZone.identifier)"
+        _ = settings
         lock.lock()
         defer { lock.unlock() }
         let formatter: DateFormatter

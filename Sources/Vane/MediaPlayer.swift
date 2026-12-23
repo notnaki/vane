@@ -104,7 +104,8 @@ package enum MediaTray {
         out.reserveCapacity(maxText)
         var lastWasSpace = true                  // also eats leading whitespace
         for u in raw.unicodeScalars.prefix(maxRawTextBytes) {
-            let bad = CharacterSet.controlCharacters.contains(u) || u.properties.isBidiControl
+            // Not `CharacterSet.controlCharacters`: that holds the joiners inside emoji too.
+            let bad = u.properties.generalCategory == .control || u.properties.isBidiControl
             let c = bad || u.properties.isWhitespace ? " " : Character(u)
             if c == " " {
                 if lastWasSpace { continue }

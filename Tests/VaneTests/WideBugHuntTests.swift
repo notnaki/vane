@@ -352,4 +352,59 @@ import VaneCore
         let secret = try await selected("s.focus(); s.select()")
         XCTAssertEqual(secret, "")
     }
+
+    // MARK: Text and addresses
+
+    func testALongDownloadNameFitsOnDiskInAnyScript() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for (name, ending) in [(String(repeating: "각", count: 200) + ".pdf", ".pdf"), (String(repeating: "ế", count: 200) + ".tar.gz", ".tar.gz"),
+                               (String(repeating: "a", count: 300), "a"), ("eyJ." + String(repeating: "x", count: 342), "x")] {
+            for expected in ["", " 2"] {
+                let file = Downloads.uniqueDestination(in: folder, suggested: name)
+                XCTAssertTrue(file.lastPathComponent.hasSuffix(expected + (expected.isEmpty || ending.hasPrefix(".") ? ending : "")), file.lastPathComponent)
+                XCTAssertNoThrow(try Data().write(to: file))
+            }
+        }
+        XCTAssertEqual(FileName.parts("logs.tar.gz").ext, ".tar.gz")
+        XCTAssertEqual(FileName.safe(".zsh\u{202E}rc"), "zshrc")
+    }
+
+    func testALinkWithBracketsKeepsItsOwnEscapes() throws {
+        let page = URL(string: "https://e.com/a/b")
+        for (link, expected) in [
+            ("?f[0]=color%3Ared&q=a%20b", "https://e.com/a/b?f%5B0%5D=color%3Ared&q=a%20b"),
+            ("/w[1]?u=https://x.com/%20", "https://e.com/w%5B1%5D?u=https://x.com/%20"),
+            ("//münchen.de/a%20[b]", "https://xn--mnchen-3ya.de/a%20%5Bb%5D"),
+            ("https://x.com/p?f[s]=in%20progress", "https://x.com/p?f%5Bs%5D=in%20progress"),
+            ("../c", "https://e.com/c"),
+        ] { XCTAssertEqual(URL(page: link, relativeTo: page)?.absoluteString, expected) }
+    }
+
+    func testADeviceOnTheNetworkIsAnAddress() throws {
+        for (typed, expected) in [("raspberrypi:8123/lovelace", "http://raspberrypi:8123/lovelace"), ("nas:5000", "http://nas:5000")] {
+            XCTAssertEqual(Search.url(for: typed)?.absoluteString, expected)
+        }
+        XCTAssertFalse(AddressText.looksLikeHost("16:9"))
+        XCTAssertFalse(AddressText.looksLikeHost("nas"))
+        XCTAssertNil(HTTPSOnly.upgrade(try XCTUnwrap(URL(string: "http://nas/")), profileID: UUID()))
+        XCTAssertNotNil(HTTPSOnly.upgrade(try XCTUnwrap(URL(string: "http://0x08080808/")), profileID: UUID()))
+        for (given, expected) in [("localhost:3000", "http://localhost:3000"), ("192.168.1.10:8080", "http://192.168.1.10:8080"), ("x.com", "https://x.com"),
+                                  ("x.com/?next=https://y.com", "https://x.com/?next=https://y.com"), ("about:blank", "about:blank")] {
+            XCTAssertEqual(try ControlMethods.webURL(given).absoluteString, expected)
+        }
+        for refused in ["javascript:alert(1)", "file:///etc/hosts", "vane://settings", ""] { XCTAssertThrowsError(try ControlMethods.webURL(refused), refused) }
+    }
+
+    func testInstantLinksKeepsAnAddressAndANumberWhole() {
+        XCTAssertEqual(InstantLinks.split("https://www.google.com/maps/@41.0082,28.9784,12z"), ["https://www.google.com/maps/@41.0082,28.9784,12z"])
+        XCTAssertEqual(InstantLinks.split("1,5 euro in dollars, weather"), ["1,5 euro in dollars", "weather"])
+        XCTAssertEqual(InstantLinks.split("https://a.com, https://b.com"), ["https://a.com", "https://b.com"])
+        XCTAssertEqual(InstantLinks.split("a.com,b.com"), ["a.com", "b.com"])
+    }
+
+    func testTheMediaTrayKeepsJoinedLetters() {
+        for title in ["❤️‍🔥 Live", "👩‍💻 Coding", "می‌خواهم"] { XCTAssertEqual(MediaTray.clean(title), title) }
+    }
 }

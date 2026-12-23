@@ -711,13 +711,13 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     func destination(for text: String) -> URL? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        if let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host() != nil { return url }
+        if let url = URL(page: text), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host() != nil { return url }
         return Self.guess(text) ?? engine.url(for: text)
     }
     /// An address typed without a scheme: https first.
     private static func guess(_ text: String) -> URL? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return AddressText.looksLikeHost(text) ? URL(string: "https://" + text) : nil
+        return AddressText.looksLikeHost(text) ? URL(page: "https://" + text) : nil
     }
     func suggestions(for text: String, limit: Int = 8) -> [Visit] {
         guard !text.isEmpty else { return [] }

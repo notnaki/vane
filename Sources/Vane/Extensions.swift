@@ -1642,16 +1642,15 @@ private extension Tab {
               let tab, !tab.isPrivate || context.hasAccessToPrivateData else { return nil }
         let generation = tab.readingDocumentGeneration
         let sample = try await web.callAsyncJavaScript("""
-            if (location.href !== expectedURL) return null;
             const lang = document.documentElement?.lang?.trim() || '';
-            if (/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(lang)) return [lang.split('-')[0], ''];
-            return ['', (document.body?.innerText || '').slice(0, 4096)];
-            """, arguments: ["expectedURL": url.absoluteString], in: nil, contentWorld: .defaultClient) as? [String]
+            if (/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/.test(lang)) return [location.href, lang.split('-')[0], ''];
+            return [location.href, '', (document.body?.innerText || '').slice(0, 4096)];
+            """, in: nil, contentWorld: .defaultClient) as? [String]
         guard webView(for: context) === web, web.url == url, generation == tab.readingDocumentGeneration,
               [.grantedExplicitly, .grantedImplicitly].contains(context.permissionStatus(for: url, in: self)),
-              let sample, sample.count == 2 else { return nil }
-        if !sample[0].isEmpty { return Locale(identifier: sample[0]) }
-        guard let language = NLLanguageRecognizer.dominantLanguage(for: sample[1]) else { return nil }
+              let sample, sample.count == 3, URL(page: sample[0]) == url else { return nil }
+        if !sample[1].isEmpty { return Locale(identifier: sample[1]) }
+        guard let language = NLLanguageRecognizer.dominantLanguage(for: sample[2]) else { return nil }
         return Locale(identifier: language.rawValue)
     }
 

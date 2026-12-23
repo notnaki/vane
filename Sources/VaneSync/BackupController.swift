@@ -272,7 +272,7 @@ struct BackupCandidate: Identifiable, Sendable {
         guard !busy, !restorePending else { return }
         let panel = NSSavePanel()
         panel.title = "Export Vane Backup"
-        panel.nameFieldStringValue = "Vane Backup \(Date.now.formatted(.iso8601.year().month().day().dateSeparator(.dash))).vanebackup"
+        panel.nameFieldStringValue = "Vane Backup \(PerformanceLog.day(.now)).vanebackup"
         panel.allowedContentTypes = [.data]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }

@@ -1,28 +1,5 @@
 import AppKit
 
-extension URL {
-    /// An address as WebKit reads it. `URL(string:)` escapes an address with an odd character
-    /// in it whole, so "%20" beside a "[" became "%2520"; this escapes the odd ones only.
-    package init?(page string: String) {
-        if let url = URL(string: string, encodingInvalidCharacters: false) { self = url; return }
-        // From the path on: a host keeps its own brackets and international letters.
-        let start = string.range(of: "://").map { slashes in
-            string[slashes.upperBound...].firstIndex { "/?#".contains($0) } ?? string.endIndex
-        } ?? string.startIndex
-        let plain = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?@!$&'()*+,;=".utf8)
-        let tail = Array(string[start...].utf8)
-        func isHex(_ i: Int) -> Bool { i < tail.count && Character(UnicodeScalar(tail[i])).isHexDigit }
-        var out = String(string[..<start]), inFragment = false
-        for (i, byte) in tail.enumerated() {
-            if byte == UInt8(ascii: "#"), !inFragment { inFragment = true; out += "#" }
-            else if plain.contains(byte) || (byte == UInt8(ascii: "%") && isHex(i + 1) && isHex(i + 2)) {
-                out.append(Character(UnicodeScalar(byte)))
-            } else { out += String(format: "%%%02X", byte) }
-        }
-        self.init(string: out)
-    }
-}
-
 /// One decision for the navigation delegate and the modifier hint. Page scripts can
 /// override a click themselves; this describes the browser's handling of an ordinary link.
 package enum LinkInteraction {

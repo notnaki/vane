@@ -46,13 +46,19 @@ import Foundation
     ///
     /// Empty and whitespace-only segments are dropped, so a trailing comma — which is what
     /// a half-typed list looks like — costs nothing.
+    /// A comma inside a number ("1,000 usd", "1,5 euro") or inside one address is not a list's.
     package static func split(_ input: String) -> [String] {
+        let whole = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !whole.contains(where: \.isWhitespace), whole.components(separatedBy: "://").count < 3,
+           Search.isExplicitNavigation(whole) { return [whole] }
+        let characters = Array(input)
+        func isNumber(_ i: Int) -> Bool { characters.indices.contains(i) && characters[i].isNumber }
         var out: [String] = []
         var segment = ""
         var quoted = false
-        for c in input {
+        for (i, c) in characters.enumerated() {
             if c == "\"" { quoted.toggle(); segment.append(c) }
-            else if c == "," && !quoted { out.append(segment); segment = "" }
+            else if c == ",", !quoted, !(isNumber(i - 1) && isNumber(i + 1)) { out.append(segment); segment = "" }
             else { segment.append(c) }
         }
         out.append(segment)                        // an unterminated quote keeps its tail

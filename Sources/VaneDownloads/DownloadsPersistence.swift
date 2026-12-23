@@ -146,8 +146,9 @@ extension Downloads {
         let root = directory
         let folder = Self.captureDirectory(for: profileID, in: root)
         let id = UUID()
-        let cleaned = title.components(separatedBy: CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:")))
-            .joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = String(String.UnicodeScalarView(title.unicodeScalars.map {
+            $0.properties.generalCategory == .control || $0.properties.isBidiControl || "/\\:".unicodeScalars.contains($0) ? " " : $0
+        })).trimmingCharacters(in: .whitespacesAndNewlines)
         var prefix = cleaned.isEmpty ? "Vane Capture" : String(cleaned.prefix(100))
         while prefix.utf8.count > 100 { prefix.removeLast() }
         let name = "\(prefix) – \(id.uuidString.prefix(8)).png"

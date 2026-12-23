@@ -360,10 +360,10 @@ import vane
         return store
     }
 
-    /// Only web addresses: no javascript:, file: or Vane's own pages. A bare host gets https.
+    /// Only web addresses: no javascript:, file: or Vane's own pages. One without a scheme gets
+    /// the address bar's: http for a host on this Mac or network, https otherwise.
     static func webURL(_ text: String) throws -> URL {
-        let candidate = text.contains("://") || text.hasPrefix("about:") ? text : "https://" + text
-        guard let url = URL(string: candidate), let scheme = url.scheme?.lowercased(),
+        guard let url = Search.address(text), let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme) || url.absoluteString == "about:blank" else {
             throw ControlError.refused("only http, https and about:blank can be opened")
         }

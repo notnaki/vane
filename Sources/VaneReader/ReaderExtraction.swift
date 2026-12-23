@@ -3,6 +3,7 @@
 import AppKit
 import WebKit
 import vane
+import VaneCore
 
 extension Reader {
     private static let payloadLimit = 4 * 1024 * 1024
@@ -43,7 +44,9 @@ extension Reader {
             // would truncate them, and nothing lands in history. Fragment parsing with
             // <html> as the context element starts in "before head", so head/body parse.
             let replaced = await evaluate(
-                "(() => { if (location.href !== \(jsString(source.absoluteString)) || document.readyState !== 'complete' || document.documentElement.__vaneReaderToken !== \(jsString(token.uuidString))) return false;"
+                // The token alone says it is the document the article was read from. Its address
+                // as the page writes it is not always the one `URL` does.
+                "(() => { if (document.readyState !== 'complete' || document.documentElement.__vaneReaderToken !== \(jsString(token.uuidString))) return false;"
                 + "document.documentElement.innerHTML = \(jsString(doc));"
                 // The page's own policy can refuse an inline style sheet; a constructed one it cannot.
                 + "var style = document.querySelector('style'); if (style && !style.sheet) { var sheet = new CSSStyleSheet(); sheet.replaceSync(style.textContent);"
@@ -182,7 +185,7 @@ extension Reader {
     /// invents. ponytail: dropping data: also drops legitimately inlined images.
     package static func resolve(_ raw: String, base: URL?) -> String? {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty, let u = URL(string: s, relativeTo: base)?.absoluteURL,
+        guard !s.isEmpty, let u = URL(page: s, relativeTo: base),
               let scheme = u.scheme?.lowercased(),
               scheme == "http" || scheme == "https" || scheme == "mailto"
         else { return nil }

@@ -1609,7 +1609,8 @@ struct HistoryView: View {
         List {
             ForEach(days, id: \.key) { day, visits in
                 Section(Calendar.current.isDateInToday(day) ? "Today" : Calendar.current.isDateInYesterday(day) ? "Yesterday"
-                        : day.formatted(.dateTime.weekday(.wide).day().month(.wide))) {
+                        : Calendar.current.isDate(day, equalTo: .now, toGranularity: .year) ? day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+                        : day.formatted(.dateTime.weekday(.wide).day().month(.wide).year())) {
                     ForEach(visits, id: \.self) { visit in
                         Button { browser.open(visit.url); dismiss() } label: {
                             HStack(spacing: 12) {

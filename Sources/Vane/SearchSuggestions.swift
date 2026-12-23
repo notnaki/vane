@@ -58,7 +58,8 @@ import Foundation
     /// not an error: it simply has no completions, and `fetch` returns an empty array.
     package static let endpoints: [String: (prefix: String, shape: Shape)] = [
         "duckduckgo": ("https://duckduckgo.com/ac/?q=", .phrases),
-        "google":     ("https://suggestqueries.google.com/complete/search?client=firefox&q=", .openSearch),
+        // UTF-8 both ways for Google: by default it may answer in Latin-1, which is not JSON.
+        "google":     ("https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=", .openSearch),
         "bing":       ("https://api.bing.com/osjson.aspx?query=", .openSearch),
         "brave":      ("https://search.brave.com/api/suggest?q=", .openSearch),
         "ecosia":     ("https://ac.ecosia.org/autocomplete?type=list&q=", .openSearch),

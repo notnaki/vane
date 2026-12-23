@@ -1,6 +1,7 @@
 import Foundation
 import SQLite3
 import vane
+import VaneCore
 
 /// Spaces, pinned tabs, folders, open tabs and favourites from the small Arc-replacement Mac
 /// browsers, each read from its own file format into the same `ArcSidebar` the Arc and Zen
@@ -69,7 +70,7 @@ enum IndieImport {
         (text(any) ?? text((any as? Dict)?["rawValue"]))?.uppercased()
     }
     private static func web(_ raw: Any?) -> URL? {
-        guard let raw = raw as? String, let url = URL(string: raw),
+        guard let raw = raw as? String, let url = URL(page: raw),
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false else { return nil }
         return url
     }

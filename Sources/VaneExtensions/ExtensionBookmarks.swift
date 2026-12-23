@@ -1,5 +1,6 @@
 import Foundation
 import vane
+import VaneCore
 
 /// Native folder IDs and pages are shared with Vane’s flat bookmark manager.
 /// Extensions additionally see a profile-local hierarchy below Other Bookmarks.
@@ -195,7 +196,7 @@ import vane
     }
 
     private func web(_ value: Any?) throws -> URL {
-        guard let text = value as? String, let url = URL(string: text), url.scheme != nil else { throw ExtensionHost.Failure("Invalid URL.") }
+        guard let text = value as? String, let url = URL(page: text), url.scheme != nil else { throw ExtensionHost.Failure("Invalid URL.") }
         guard ["http", "https"].contains(url.scheme?.lowercased()), url.host?.isEmpty == false else {
             throw ExtensionHost.Failure("Vane bookmarks web addresses only.")
         }

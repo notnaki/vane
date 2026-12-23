@@ -435,21 +435,15 @@ enum SitePrefs {
         })
     }
 
-    /// No Bidi_Control characters (`invoice\u{202E}fdp.exe` would read as a PDF) and no
-    /// hidden file; the same rules as the Mac.
-    nonisolated static func safeName(_ name: String) -> String {
-        let controls = CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}")
-        return String(name.components(separatedBy: controls).joined().drop { $0 == "." })
-    }
+    nonisolated static func safeName(_ name: String) -> String { FileName.safe(name) }
 
     fileprivate func destination(_ download: WKDownload, suggestedFilename: String) -> URL {
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         let last = Self.safeName((suggestedFilename as NSString).lastPathComponent)
-        let name = last.isEmpty ? "Download" : last
-        var file = Self.folder.appending(path: name), n = 2
+        let (stem, ext) = FileName.parts(last.isEmpty ? "Download" : last)
+        var file = Self.folder.appending(path: stem + ext), n = 2
         while FileManager.default.fileExists(atPath: file.path) {
-            let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
-            file = Self.folder.appending(path: "\(base) \(n)" + (ext.isEmpty ? "" : ".\(ext)")); n += 1
+            file = Self.folder.appending(path: "\(stem) \(n)\(ext)"); n += 1
         }
         update(download) { $0.name = file.lastPathComponent; $0.file = file }
         return file

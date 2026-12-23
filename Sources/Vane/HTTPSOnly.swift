@@ -155,6 +155,9 @@ import VaneCore
         let h = canonical(host)
         if h == "localhost" || h.hasSuffix(".localhost") { return true }
         if h == "local" || h.hasSuffix(".local") { return true }         // mDNS / Bonjour
+        // A name with no dot (`nas`, `raspberrypi`) is one the network gave out; no public
+        // certificate can hold it. By its first letter, since `0x8080808` is an address.
+        if h.first?.isLetter == true, !h.contains("."), !h.contains(":") { return true }
         if let v4 = ipv4(h) {
             switch (v4[0], v4[1]) {
             case (127, _), (0, _): return true                           // 127.0.0.0/8, and 0.0.0.0 reaches this Mac

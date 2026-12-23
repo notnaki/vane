@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import VaneCore
 
 /// Intentional link previews: one ephemeral renderer, one bounded memory cache,
 /// and cancellation when the source pointer or document leaves. The hover script
@@ -609,7 +610,7 @@ import WebKit
             self.edit(id) {
                 if !m.title.isEmpty { $0.title = m.title }
                 if !m.description.isEmpty { $0.description = m.description }
-                if !m.image.isEmpty { $0.imageURL = URL(string: m.image, relativeTo: url)?.absoluteURL }
+                if !m.image.isEmpty { $0.imageURL = URL(page: m.image, relativeTo: url) }
             }
             // documentEnd: the DOM is parsed, even if styles and images are still arriving.
             self.domReady = true

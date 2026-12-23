@@ -159,12 +159,11 @@ import WebKit
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String) async -> URL? {
         let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        let name = (suggestedFilename as NSString).lastPathComponent
-        var target = folder.appendingPathComponent(name.isEmpty ? "download" : name)
-        var n = 2
-        let base = target.deletingPathExtension().lastPathComponent, ext = target.pathExtension
+        let name = FileName.safe((suggestedFilename as NSString).lastPathComponent)
+        let (stem, ext) = FileName.parts(name.isEmpty ? "download" : name)
+        var target = folder.appendingPathComponent(stem + ext), n = 2
         while FileManager.default.fileExists(atPath: target.path) {
-            target = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)"); n += 1
+            target = folder.appendingPathComponent("\(stem) \(n)\(ext)"); n += 1
         }
         return target
     }

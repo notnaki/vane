@@ -2,6 +2,7 @@ import AppKit
 import SQLite3
 import SwiftUI
 import vane
+import VaneCore
 
 /// One detected profile directory. `path` is the directory that holds the data files, so
 /// callers never have to know a vendor's layout.
@@ -363,12 +364,12 @@ extension BrowserImport {
             extra = (try? indie.read(folder)) ?? IndieImport.Library()
         }
         let history = visits.compactMap { visit -> (url: URL, title: String, at: Date)? in
-            guard let url = URL(string: visit.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+            guard let url = URL(page: visit.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                   url.host?.isEmpty == false else { return nil }
             return (url, visit.title, visit.at)
         }
         let bookmarks = marks.compactMap { mark -> BookmarkImportItem? in
-            guard let url = URL(string: mark.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+            guard let url = URL(page: mark.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                   url.host?.isEmpty == false else { return nil }
             return BookmarkImportItem(url: url, title: mark.title, folder: mark.folder, at: mark.at)
         }

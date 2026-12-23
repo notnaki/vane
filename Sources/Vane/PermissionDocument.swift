@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import VaneCore
 
 /// WKFrameInfo identifies a frame, which can outlive many same-origin documents.
 /// An isolated-world token distinguishes those documents without trusting page code.

@@ -3,6 +3,7 @@ import WebKit
 import CryptoKit
 import ImageIO
 import Darwin
+import VaneCore
 
 /// ponytail: WKDownload still does the transfer, the resume data and the progress
 /// reporting. What it does not do is remember anything across a launch, so this file is
@@ -697,8 +698,7 @@ import Darwin
     /// Unicode Bidi_Control characters can disguise a file's extension. Strip them from
     /// new suggestions and history labels, leaving existing destination URLs untouched.
     package nonisolated static func filenameWithoutBidiControls(_ name: String) -> String {
-        let controls = CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}")
-        return name.components(separatedBy: controls).joined()
+        FileName.withoutBidiControls(name)
     }
 
     /// Never overwrite: "report.pdf", then "report 2.pdf". Unchanged behaviour, just lifted
@@ -707,24 +707,12 @@ import Darwin
     package nonisolated static func uniqueDestination(in dir: URL, suggested: String,
                                               fm: FileManager = .default, reserved: [URL] = []) -> URL {
         let safe = filenameWithoutBidiControls(suggested).replacingOccurrences(of: "/", with: ":")
-        var target = dir.appendingPathComponent(safe.isEmpty ? "download" : safe)
-        var ext = target.pathExtension
-        var stem = target.deletingPathExtension().lastPathComponent
-        // "logs 2.tar.gz", not "logs.tar 2.gz", which no longer opens as an archive.
-        if stem.lowercased().hasSuffix(".tar"), stem.count > 4 {
-            ext = stem.suffix(3) + "." + ext
-            stem.removeLast(4)
-        }
-        // A name holds 255 UTF-16 units; a signed link's last part can be longer. Room for " 999" too.
-        let room = 251 - (ext.isEmpty ? 0 : ext.utf16.count + 1)
-        if room > 0, stem.utf16.count > room {
-            while stem.utf16.count > room { stem.removeLast() }
-            target = dir.appendingPathComponent(stem + (ext.isEmpty ? "" : ".\(ext)"))
-        }
+        let (stem, ext) = FileName.parts(safe.isEmpty ? "download" : safe)
+        var target = dir.appendingPathComponent(stem + ext)
         let occupied = Set(reserved.map(pathKey))
         var n = 2
         while fm.fileExists(atPath: target.path) || occupied.contains(pathKey(target)) {
-            target = dir.appendingPathComponent("\(stem) \(n)" + (ext.isEmpty ? "" : ".\(ext)"))
+            target = dir.appendingPathComponent("\(stem) \(n)\(ext)")
             n += 1
         }
         return target

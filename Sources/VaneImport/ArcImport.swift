@@ -6,6 +6,7 @@ import SQLite3
 import SwiftUI
 import WebKit
 import vane
+import VaneCore
 
 // MARK: - What Arc writes down
 
@@ -244,7 +245,7 @@ struct ArcSidebar: Equatable, Sendable {
             if let tab = data["tab"] as? [String: Any] {
                 seen.insert(id)
                 // Arc-only and local pages have no equivalent in this web-page importer.
-                guard let raw = tab["savedURL"] as? String, let url = URL(string: raw),
+                guard let raw = tab["savedURL"] as? String, let url = URL(page: raw),
                       url.scheme == "http" || url.scheme == "https", url.host?.isEmpty == false else { continue }
                 let renamed = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                 out.append(.tab(url: url, title: tab["savedTitle"] as? String ?? "", customName: renamed))

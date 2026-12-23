@@ -3,6 +3,7 @@ import Combine
 import CryptoKit
 import ImageIO
 import WebKit
+import VaneCore
 
 /// Owned by mounted leaves, weakly indexed by one profile cache. No artwork or
 /// view is retained here; a host arrival invalidates only its matching consumers.

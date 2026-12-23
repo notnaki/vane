@@ -2,6 +2,7 @@ import AppKit
 import UniformTypeIdentifiers
 import WebKit
 import vane
+import VaneCore
 
 /// `chrome.downloads` for system WebKit, which has no such API, over Vane's own download
 /// list: an extension's downloads are rows in the Library like any other, and it sees the
@@ -21,10 +22,11 @@ import vane
     /// Chrome refuses: empty, absolute, hidden (`.`, `..`, `.zshrc`), or a part no file system takes as is.
     nonisolated static func relativePath(_ filename: String) -> [String]? {
         let parts = filename.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        let refused = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "\\:*?\"<>|"))
+        let refused = CharacterSet(charactersIn: "\\:*?\"<>|")
         guard !filename.isEmpty, !filename.hasPrefix("~"), parts.allSatisfy({ part in
             !part.isEmpty && !part.hasPrefix(".") && part.utf8.count <= 255
                 && part.rangeOfCharacter(from: refused) == nil
+                && !part.unicodeScalars.contains { $0.properties.generalCategory == .control }
                 && Downloads.filenameWithoutBidiControls(part) == part
                 && !part.hasPrefix(" ") && !part.hasSuffix(" ") && !part.hasSuffix(".")
         }) else { return nil }
@@ -346,7 +348,7 @@ import vane
     /// The request as the extension asked for it: http(s) with the profile's cookies (and
     /// HTTPS-Only's upgrade), or a data: URL. Anything else fails before it reaches WebKit.
     private func request(_ arguments: [String: Any]) throws -> URLRequest {
-        guard let raw = arguments["url"] as? String, let url = URL(string: raw),
+        guard let raw = arguments["url"] as? String, let url = URL(page: raw),
               let scheme = url.scheme?.lowercased(), ["http", "https", "data"].contains(scheme),
               scheme == "data" || url.host?.isEmpty == false else { throw ExtensionHost.Failure("Invalid URL.") }
         guard ["uniquify", "overwrite", "prompt"].contains(arguments["conflictAction"] as? String ?? "uniquify") else {

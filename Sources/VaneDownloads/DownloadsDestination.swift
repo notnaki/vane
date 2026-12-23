@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import Darwin
 import vane
+import VaneCore
 
 /// Where a download goes and what happens once it is complete: the destination decision
 /// (folder, Save panel, extension paths, Replace), the finished file's move into place and
@@ -182,7 +183,7 @@ extension Downloads {
     /// home or a project: leading dots go, as in Chrome's generated names, after the bidi
     /// controls that could stand in front of one (`"\u{200E}.zshrc"`).
     nonisolated static func unhidden(_ name: String) -> String {
-        String(filenameWithoutBidiControls(name).drop { $0 == "." })
+        FileName.safe(name)
     }
 
     /// Straight to the profile's download folder, never overwriting — unless the profile

@@ -1,6 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 import vane
+import VaneCore
 import VanePasswords
 import VaneTools
 
@@ -88,7 +89,7 @@ enum BookmarkImport {
         let entries = try Export.checkedNetscapeEntries(ImportWork.readText(url))
         guard !entries.isEmpty else { throw PasswordImport.Failure("no bookmarks were found") }
         let items = entries.compactMap { entry -> BookmarkImportItem? in
-            guard let url = URL(string: entry.row.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+            guard let url = URL(page: entry.row.url), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                   url.host?.isEmpty == false else { return nil }
             return BookmarkImportItem(url: url, title: entry.row.title,
                                       folder: entry.folder, at: entry.importedAt)
