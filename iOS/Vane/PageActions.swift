@@ -192,11 +192,13 @@ enum SitePrefs {
             preferences.preferredContentMode = desktop.map { $0 ? .desktop : .mobile } ?? .recommended
             // WebKit appends the phone suffix to its Mac user agent too, so a desktop request
             // sends Safari's Mac one whole instead.
-            let agent = desktop == true ? Tab.desktopUserAgent : nil
+            // An iPad asked for the mobile site needs "Safari" in it too, which iPhones always send.
+            let agent = desktop == true ? Tab.desktopUserAgent
+                : desktop == false && UIDevice.current.userInterfaceIdiom == .pad ? Tab.padUserAgent : nil
             if webView.customUserAgent != agent { webView.customUserAgent = agent }
         }
         guard action.shouldPerformDownload else { return decisionHandler(Self.allowHere, preferences) }
-        confirmDownload(Downloads.safeName(url.lastPathComponent), from: action.sourceFrame.securityOrigin.host,
+        confirmDownload(Downloads.name(url), from: action.sourceFrame.securityOrigin.host,
                         tapped: action.navigationType == .linkActivated && Self.userInitiated(action)) { decisionHandler($0 ? .download : .cancel, preferences) }
     }
     /// Every download asks first, as in Safari, so a page can't fill the Files app on its
@@ -221,6 +223,10 @@ enum SitePrefs {
             done(false)
         }
     }
+    /// A tab opened straight onto what you just declined has nothing left to show.
+    private func closeIfEmpty() {
+        if let tab, tab.webView.backForwardList.currentItem == nil { tab.onDownloadOnly() }
+    }
     /// `site` is the frame that asked: an ad frame's download must not read as the page's.
     private func confirmDownload(_ name: String, from site: String?, tapped: Bool = false,
                                  then answer: @escaping @MainActor (Bool) -> Void) {
@@ -231,8 +237,7 @@ enum SitePrefs {
         ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
             MainActor.assumeIsolated {
                 done(false)
-                // A tab opened straight onto the file has nothing left to show.
-                if let tab = self?.tab, tab.webView.backForwardList.currentItem == nil { tab.onDownloadOnly() }
+                self?.closeIfEmpty()
             }
         })
         ask.addAction(UIAlertAction(title: "Download", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
@@ -329,7 +334,9 @@ enum SitePrefs {
         let ask = UIAlertController(title: title,
                                     message: "\(host) doesn't use a secure connection, so others on this network could see or change what you send and receive.",
                                     preferredStyle: .alert)
-        ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { done(false) } })
+        ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
+            MainActor.assumeIsolated { done(false); self?.closeIfEmpty() }
+        })
         ask.addAction(UIAlertAction(title: "Continue", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
         Self.show(ask, done)
     }
@@ -417,18 +424,37 @@ enum SitePrefs {
 @MainActor @Observable final class Downloads {
     static let shared = Downloads()
     static let folder = URL.documentsDirectory.appending(path: "Downloads")
-    struct Item: Identifiable { let id = UUID(); var name: String; var progress = 0.0; var file: URL?; var failed = false }
+    struct Item: Identifiable {
+        let id = UUID()
+        var name: String
+        var progress = 0.0
+        var file: URL?
+        var failed = false
+        /// Continues a failed one where it stopped, or asks for it again from the start.
+        var retry: (@MainActor () -> Void)?
+    }
     /// The latest one, shown above the bar until it's opened or dismissed.
     var current: Item?
     @ObservationIgnored private var items: [ObjectIdentifier: UUID] = [:]
     @ObservationIgnored private var watches: [ObjectIdentifier: NSKeyValueObservation] = [:]
     @ObservationIgnored private lazy var delegate = DownloadDelegate(self)
+    /// The file a continued download goes on with.
+    @ObservationIgnored private var resuming: [ObjectIdentifier: URL] = [:]
+    /// A web view makes a retry; its tab may be gone.
+    @ObservationIgnored private var retrier: WKWebView?
+    /// The time iOS gives to go on after you leave Vane or lock the phone.
+    @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
 
-    func start(_ download: WKDownload) {
+    func start(_ download: WKDownload, resuming file: URL? = nil) {
         download.delegate = delegate
-        let item = Item(name: download.originalRequest?.url?.lastPathComponent ?? "Download")
+        resuming[ObjectIdentifier(download)] = file
+        let name = file?.lastPathComponent ?? Self.name(download.originalRequest?.url)
+        let item = Item(name: name.isEmpty ? "Download" : name)
         items[ObjectIdentifier(download)] = item.id
         current = item
+        if background == .invalid {
+            background = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated { Downloads.shared.endBackground() } }
+        }
         watches[ObjectIdentifier(download)] = (download.progress.observe(\.fractionCompleted) { [weak self] progress, _ in
             let value = progress.fractionCompleted
             Task { @MainActor in if self?.current?.id == item.id { self?.current?.progress = value } }
@@ -436,8 +462,46 @@ enum SitePrefs {
     }
 
     nonisolated static func safeName(_ name: String) -> String { FileName.safe(name) }
+    /// The name in a link, until the response gives the real one. A file the page made itself has none there.
+    nonisolated static func name(_ url: URL?) -> String {
+        guard let url, !["blob", "data"].contains(url.scheme?.lowercased() ?? "") else { return "" }
+        return safeName(url.lastPathComponent)
+    }
+
+    private func endBackground() {
+        guard background != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(background)
+        background = .invalid
+    }
+
+    fileprivate func failed(_ download: WKDownload, resumeData: Data?) {
+        let request = download.originalRequest, store = download.webView?.configuration.websiteDataStore ?? retrier?.configuration.websiteDataStore
+        // Only a plain request can be asked again; a page's own blob: is gone with the page.
+        let again = request?.httpMethod ?? "GET" == "GET" && ["http", "https"].contains(request?.url?.scheme?.lowercased() ?? "")
+        update(download) { item in
+            let file = item.file
+            item.failed = true; item.file = nil
+            guard let store, resumeData != nil || again else { return }
+            item.retry = { [weak self] in self?.retry(request, from: resumeData, file: file, store: store) }
+        }
+        end(download)
+    }
+    private func retry(_ request: URLRequest?, from data: Data?, file: URL?, store: WKWebsiteDataStore) {
+        current?.retry = nil
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = store
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        retrier = web
+        if let data, let file { web.resumeDownload(fromResumeData: data) { [weak self] in self?.start($0, resuming: file) } }
+        else if let request { web.startDownload(using: request) { [weak self] in self?.start($0) } }
+    }
 
     fileprivate func destination(_ download: WKDownload, suggestedFilename: String) -> URL {
+        // A continued one lands on its own file; a new name would start it from zero.
+        if let file = resuming.removeValue(forKey: ObjectIdentifier(download)) {
+            update(download) { $0.file = file }
+            return file
+        }
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         let last = Self.safeName((suggestedFilename as NSString).lastPathComponent)
         let (stem, ext) = FileName.parts(last.isEmpty ? "Download" : last)
@@ -452,6 +516,8 @@ enum SitePrefs {
     fileprivate func end(_ download: WKDownload) {
         watches[ObjectIdentifier(download)] = nil
         items[ObjectIdentifier(download)] = nil
+        resuming[ObjectIdentifier(download)] = nil
+        if items.isEmpty { endBackground() }
     }
     fileprivate func isCurrent(_ download: WKDownload) -> Bool { items[ObjectIdentifier(download)].map { $0 == current?.id } ?? false }
     fileprivate func update(_ download: WKDownload, _ change: (inout Item) -> Void) {
@@ -473,8 +539,7 @@ private final class DownloadDelegate: NSObject, WKDownloadDelegate {
         downloads?.end(download)
     }
     @MainActor func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
-        downloads?.update(download) { $0.failed = true; $0.file = nil }
-        downloads?.end(download)
+        downloads?.failed(download, resumeData: resumeData)
     }
 }
 
@@ -492,7 +557,9 @@ struct DownloadPill: View {
                 Image(systemName: item.failed ? "exclamationmark.circle" : done ? "doc.fill" : "arrow.down.circle")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name).font(.subheadline.weight(.medium)).lineLimit(1)
-                    Text(item.failed ? "Download failed" : done ? "Saved to Downloads · Open" : "Downloading… \(Int(item.progress * 100))%")
+                    // No percentage until there is one: a server need not say how long the file is.
+                    Text(item.failed ? item.retry == nil ? "Download failed" : "Download failed · Retry" : done ? "Saved to Downloads · Open"
+                         : item.progress > 0 ? "Downloading… \(Int(item.progress * 100))%" : "Downloading…")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
@@ -502,7 +569,7 @@ struct DownloadPill: View {
             .padding(.horizontal, 14).frame(height: 52)
             .glassEffect(.regular, in: Capsule())
             .contentShape(Capsule())
-            .onTapGesture { if done { preview = item.file } }
+            .onTapGesture { if done { preview = item.file } else { item.retry?() } }
             .quickLookPreview($preview)
             .padding(.horizontal, 16)
             .transition(.move(edge: .bottom).combined(with: .opacity))

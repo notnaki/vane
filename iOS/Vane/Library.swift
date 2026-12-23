@@ -219,6 +219,13 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         let title = name ?? value(item, "title", String.self)
         return LinkRow(id: item.key, url: url, title: title.flatMap { $0.isEmpty ? nil : $0 } ?? url.host() ?? url.absoluteString)
     }
+    /// Every favourite's and pin's address; nil while the saved library is missing.
+    var homes: Set<URL>? {
+        if lost { return nil }
+        return once("homes") { _ in
+            Set(all(.favourites).compactMap { value($0, "url", String.self).flatMap(URL.init(string:)) } + all(.pinnedTabs).compactMap { value($0, "url", URL.self) })
+        }
+    }
     /// This page's pin, whatever folder it's in. A locked folder keeps what it holds to itself.
     func pin(_ url: URL, space: UUID) -> LinkRow? {
         let pins: [URL: LinkRow] = once("pinned|\(space)") { _ in

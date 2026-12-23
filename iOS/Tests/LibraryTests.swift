@@ -301,6 +301,71 @@ import XCTest
         [first, second].forEach(browser.close)
     }
 
+    /// An address nothing answered at is not a page you visited.
+    func testAnAddressThatNeverOpenedIsNotHistory() async throws {
+        let browser = Browser()
+        browser.switchSpace(Local.space)
+        let url = URL(string: "https://127.0.0.1:1/\(UUID())")!
+        browser.open(url)
+        let tab = try XCTUnwrap(browser.selected), web = tab.webView
+        try await wait("the load failed") { !web.isLoading && web.url == nil }
+        XCTAssertEqual(tab.url, url)
+        XCTAssertFalse(browser.history.contains { $0.url == url })
+        browser.close(tab)
+    }
+
+    /// window.open gives the page a window it can talk to, in a tab of its own, and closing it goes back.
+    func testAScriptsWindowIsATabItCanTalkTo() async throws {
+        let browser = Browser()
+        browser.switchSpace(Local.space)
+        browser.open(URL(string: "about:blank")!)
+        let opener = try XCTUnwrap(browser.selected), web = opener.webView
+        web.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        web.loadHTMLString("<title>Shop</title>", baseURL: URL(string: "https://shop.example/")!)
+        try await wait("the page") { opener.title == "Shop" && !web.isLoading }
+        let talks = try await web.evaluateJavaScript("window.w = window.open(''); w !== null && w.opener === window")
+        XCTAssertEqual(talks as? Bool, true)
+        let popup = try XCTUnwrap(browser.selected)
+        XCTAssertNotEqual(popup.id, opener.id)
+        _ = try await web.evaluateJavaScript("w.close()")
+        try await wait("back on the page") { browser.selected?.id == opener.id }
+        XCTAssertFalse(browser.tabs.contains { $0.id == popup.id })
+        browser.close(opener)
+    }
+
+    /// A pin removed on the Mac keeps its tab no longer; one still there does.
+    func testATabOfARemovedPinIsNoLongerIts() throws {
+        let browser = Browser()
+        browser.switchSpace(Local.space)
+        let kept = URL(string: "https://kept.example/")!, gone = URL(string: "https://gone.example/")!
+        browser.open(kept, home: kept)
+        let first = try XCTUnwrap(browser.selected)
+        browser.open(gone, home: gone)
+        let second = try XCTUnwrap(browser.selected)
+        browser.archiveIdle()
+        XCTAssertEqual(second.home, gone, "the library has not said yet")
+        browser.homes = { [kept] }
+        browser.archiveIdle()
+        XCTAssertEqual(first.home, kept)
+        XCTAssertNil(second.home)
+        [first, second].forEach(browser.close)
+    }
+
+    /// Incognito ends with the app, and the Space you came from is where it opens.
+    func testARelaunchFromIncognitoOpensTheSpaceYouCameFrom() {
+        let browser = Browser(), space = UUID()
+        browser.switchSpace(space)
+        browser.switchSpace(SpaceRow.incognito.id)
+        XCTAssertEqual(Browser().spaceID, space)
+        browser.switchSpace(Local.space)
+    }
+
+    func testAFileThePageMadeHasNoNameYet() {
+        XCTAssertEqual(Downloads.name(URL(string: "blob:https://a.example/3f0c1a52-1b2c")), "")
+        XCTAssertEqual(Downloads.name(URL(string: "data:text/csv,Name%2CTotal")), "")
+        XCTAssertEqual(Downloads.name(URL(string: "https://a.example/report.pdf")), "report.pdf")
+    }
+
     /// A new pin or favourite goes last, past gaps and pins inside folders.
     func testNewPinsAndFavouritesGoLast() async throws {
         let library = Library(deviceID: "device-\(UUID())")

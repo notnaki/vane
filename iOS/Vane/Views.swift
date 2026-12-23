@@ -588,6 +588,8 @@ struct PageMenu: View {
         .overlay(alignment: .top) { Rectangle().fill(.primary.opacity(0.08)).frame(height: 0.5).padding(.horizontal, 12) }
         .accessibilityElement(children: .contain)
         .accessibilityValue("\(Int((current * 100).rounded())) percent")
+        // Back or Forward to another site, with the menu still open: that site's own size.
+        .onChange(of: tab.url.host()) { zoom = nil }
     }
     private func tileLabel(_ title: String, _ symbol: String) -> some View {
         VStack(spacing: 3) {
@@ -1087,7 +1089,7 @@ struct SearchSheet: View {
     private var matches: some View {
         VStack(spacing: 2) {
             if let destination = browser.destination(for: text) {
-                let search = destination.absoluteString.contains("?q=")
+                let search = destination == browser.engine.url(for: text.trimmingCharacters(in: .whitespacesAndNewlines))
                 Row(title: search ? "Search for \u{201C}\(text)\u{201D}" : destination.absoluteString,
                     icon: AnyView(Image(systemName: search ? "magnifyingglass" : "arrow.up.right"))) { browser.go(typed: text) }
             }
@@ -1263,6 +1265,7 @@ struct FolderView: View {
     let open: (LinkRow) -> Void
     @State private var expanded = false
     @State private var unlocked = false
+    @State private var noPasscode = false
     var body: some View {
         VStack(spacing: 2) {
             Row(title: folder.name, icon: glyph) { toggle() } trailing: {
@@ -1292,6 +1295,9 @@ struct FolderView: View {
             }
         }
         .clipped()
+        .alert("Set a passcode to open this folder", isPresented: $noPasscode) {} message: {
+            Text("It opens with Face ID, Touch ID or this device's passcode. Turn one on in the Settings app.")
+        }
     }
     /// The Mac's glyph: an SF Symbol name, or an emoji (never ASCII), as `Folder.iconIsEmoji` decides.
     private var glyph: AnyView {
@@ -1302,11 +1308,11 @@ struct FolderView: View {
     private func toggle() {
         guard !expanded, folder.locked, !unlocked else { return withAnimation(.smooth(duration: 0.25)) { expanded.toggle() } }
         Task {
-            let context = LAContext()
-            if (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Open \(folder.name)")) == true {
+            do {
+                guard try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Open \(folder.name)") else { return }
                 unlocked = true
                 withAnimation(.smooth(duration: 0.25)) { expanded = true }
-            }
+            } catch LAError.passcodeNotSet { noPasscode = true } catch {}
         }
     }
 }
@@ -1541,7 +1547,7 @@ struct SettingsView: View {
                         Self.row("Streamlined", "rectangle.compress.vertical", .orange)
                     }
                 } header: { Text("Look") } footer: {
-                    Text(styleChanged ? "Streamlined applies the next time Vane opens." : "Denser rows and tiles, as on the Mac. Each Space's colours and icon are set from its ••• menu.")
+                    Text(styleChanged ? "Streamlined applies the next time Vane opens." : "Denser rows, as on the Mac. To set a Space's colours and icon, touch and hold its name above its tabs.")
                 }
                 Section {
                     Picker(selection: $browser.engine) { ForEach(SearchEngine.allCases) { Text($0.name).tag($0) } } label: { Self.row("Search Engine", "magnifyingglass", .green) }
@@ -1563,7 +1569,7 @@ struct SettingsView: View {
                     }
                 }
                 Section {
-                    NavigationLink { HistoryView() } label: { Self.row("History", "clock.arrow.circlepath", .purple) }
+                    NavigationLink { HistoryView(onOpen: { dismiss() }) } label: { Self.row("History", "clock.arrow.circlepath", .purple) }
                     Button(role: .destructive) { confirmClear = true } label: { Self.row("Clear History and Website Data", "trash.fill", .red) }
                 }
                 Section {
@@ -1578,26 +1584,28 @@ struct SettingsView: View {
             .fileImporter(isPresented: $choosing, allowedContentTypes: [.vaneBackup]) {
                 if let url = try? $0.get() { MacBackupImport.start(url, library: library, sync: sync) }
             }
-            .confirmationDialog("Clear history, cookies and website data on this device?", isPresented: $confirmClear, titleVisibility: .visible) {
+            .confirmationDialog("Clear history, archived tabs, cookies and website data on this device?", isPresented: $confirmClear, titleVisibility: .visible) {
                 Button("Clear", role: .destructive) {
                     browser.clearHistory()
-                    if library.syncHistory { library.clearSyncedHistory() }
+                    if sync.enabled, library.syncHistory { library.clearSyncedHistory() }
                     else {
-                        // Records synced while history sync was on are still on this phone.
+                        // Records synced while history sync was on are still on this phone. With
+                        // iCloud off nothing goes to other devices now, nor when it is on again.
                         Task { if await sync.forgetHistoryHere() { library.forgetSyncedHistoryHere() } }
                     }
                 }
             } message: {
-                if library.syncHistory { Text("Synced history is also cleared on your other devices.") }
+                if sync.enabled, library.syncHistory { Text("Synced history is also cleared on your other devices.") }
             }
         }
     }
 }
 
 struct HistoryView: View {
+    /// Closes the sheet it is in, whose first page is Settings.
+    let onOpen: () -> Void
     @Environment(Browser.self) private var browser
     @Environment(Library.self) private var library
-    @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     var body: some View {
         let visits = query.isEmpty ? Array(browser.allHistory.prefix(500)) : browser.suggestions(for: query, limit: 200)
@@ -1612,7 +1620,7 @@ struct HistoryView: View {
                         : Calendar.current.isDate(day, equalTo: .now, toGranularity: .year) ? day.formatted(.dateTime.weekday(.wide).day().month(.wide))
                         : day.formatted(.dateTime.weekday(.wide).day().month(.wide).year())) {
                     ForEach(visits, id: \.self) { visit in
-                        Button { browser.open(visit.url); dismiss() } label: {
+                        Button { browser.open(visit.url); onOpen() } label: {
                             HStack(spacing: 12) {
                                 SiteIcon(url: visit.url, size: 20)
                                 VStack(alignment: .leading, spacing: 1) {

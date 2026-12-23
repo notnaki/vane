@@ -202,7 +202,11 @@ struct Onboarding: View {
     }
 
     private func move(_ next: Step) {
-        if step == .theme, color != nil, let space = themed, space != library.spaces.first { library.setTheme(space) }
+        if step == .theme, color != nil, let space = themed {
+            if space != library.spaces.first { library.setTheme(space) }
+            // Spent on this Space: after iCloud is on, the first one may be a Mac's.
+            color = nil
+        }
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { step = next }
     }
 

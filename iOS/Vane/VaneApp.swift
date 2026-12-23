@@ -63,8 +63,9 @@ import AVFoundation
         }
         library.onSpacesChanged()
         library.onEdit = { sync.soon() }
+        browser.homes = { library.homes }
         browser.onVisit = { visit, space in
-            if let profile = library.publishingProfile(for: space) { library.addVisit(visit.url, title: visit.title, profile: profile) }
+            if sync.enabled, let profile = library.publishingProfile(for: space) { library.addVisit(visit.url, title: visit.title, profile: profile) }
         }
         browser.syncedHistory = { library.syncHistory ? library.syncedHistory : [] }
         browser.onTabsChanged = { sync.soon() }
