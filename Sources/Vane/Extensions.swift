@@ -1672,6 +1672,8 @@ private extension Tab {
         guard accessible, let tab, let store else { throw ExtensionHost.Failure("This tab is locked or closed.") }
         guard !store.isLittle else { throw ExtensionHost.Failure("A Little Vane window has no pinned tabs.") }
         guard pinned != tab.stays else { return }
+        // Pinned to an extension, but "unpin all" would empty the grid in every Space and on every Mac.
+        guard tab.kind != .favourite else { throw ExtensionHost.Failure("Favourites stay where the user put them.") }
         store.move(tab.id, to: pinned ? .pinned : .today)
         ExtensionHost.host(for: store.profileID).sync()
     }
