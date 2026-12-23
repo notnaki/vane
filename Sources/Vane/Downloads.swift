@@ -708,8 +708,13 @@ import Darwin
                                               fm: FileManager = .default, reserved: [URL] = []) -> URL {
         let safe = filenameWithoutBidiControls(suggested).replacingOccurrences(of: "/", with: ":")
         var target = dir.appendingPathComponent(safe.isEmpty ? "download" : safe)
-        let ext = target.pathExtension
-        let stem = target.deletingPathExtension().lastPathComponent
+        var ext = target.pathExtension
+        var stem = target.deletingPathExtension().lastPathComponent
+        // "logs 2.tar.gz", not "logs.tar 2.gz", which no longer opens as an archive.
+        if stem.lowercased().hasSuffix(".tar"), stem.count > 4 {
+            ext = stem.suffix(3) + "." + ext
+            stem.removeLast(4)
+        }
         let occupied = Set(reserved.map(pathKey))
         var n = 2
         while fm.fileExists(atPath: target.path) || occupied.contains(pathKey(target)) {

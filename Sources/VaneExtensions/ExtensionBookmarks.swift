@@ -31,8 +31,18 @@ import vane
     nonisolated static func events(from old: [String: [String: Any]], to new: [String: [String: Any]], reordered: String? = nil) -> [[Any]] {
         func text(_ node: [String: Any]?, _ key: String) -> String? { node?[key] as? String }
         var out: [[Any]] = []
-        for (id, node) in old.sorted(by: { $0.key < $1.key }) where new[id] == nil {
-            out.append(["onRemoved", id, ["parentId": node["parentId"] ?? "", "index": node["index"] ?? 0, "node": node]])
+        let removed = old.filter { new[$0.key] == nil }
+        let contents = Dictionary(grouping: removed.values) { text($0, "parentId") ?? "" }
+        func subtree(_ node: [String: Any]) -> [String: Any] {
+            guard node["url"] == nil else { return node }
+            var node = node
+            node["children"] = (contents[text(node, "id") ?? ""] ?? [])
+                .sorted { ($0["index"] as? Int ?? 0) < ($1["index"] as? Int ?? 0) }.map(subtree)
+            return node
+        }
+        // One event for a folder, none for what went with it.
+        for (id, node) in removed.sorted(by: { $0.key < $1.key }) where removed[text(node, "parentId") ?? ""] == nil {
+            out.append(["onRemoved", id, ["parentId": node["parentId"] ?? "", "index": node["index"] ?? 0, "node": subtree(node)]])
         }
         for (id, node) in new.sorted(by: { ($0.value["index"] as? Int ?? 0, $0.key) < ($1.value["index"] as? Int ?? 0, $1.key) }) {
             guard let before = old[id] else { out.append(["onCreated", id, node]); continue }
@@ -87,6 +97,9 @@ import vane
     private func place(_ id: String, under parent: String?, index: Int?, in tree: Tree) {
         let target = parent ?? "2"
         if tree.isFolder(id) || ExtensionBookmarksAPI.row(id) == nil { parents[id] = parent }
+        var index = index
+        // Chrome's index counts the list as it was, with the node still in it.
+        if let to = index, let from = (tree.children[target] ?? []).firstIndex(of: id), from < to { index = to - 1 }
         var children = (tree.children[target] ?? []).filter { $0 != id }
         children.insert(id, at: min(max(0, index ?? children.count), children.count))
         order[target] = children
@@ -189,15 +202,17 @@ import vane
         return url
     }
 
-    func answer(_ operation: String, _ arguments: [String: Any]) throws -> Any {
+    func answer(_ operation: String, _ arguments: [String: Any]) async throws -> Any {
         let tree = tree()
         func modifiable(_ id: String) throws -> String {
             guard !["0", "1", "2"].contains(id) else { throw ExtensionHost.Failure("Can't modify the root bookmark folders.") }
             return id
         }
-        editing = ["create", "move", "remove"].contains(operation)
+        // Its own flag: `create` may wait, and another call can answer meanwhile.
+        let edits = ["create", "move", "remove"].contains(operation)
+        if edits { editing = true }
         defer {
-            if editing {
+            if edits {
                 editing = false
                 saveLayout()
                 if known != nil { changed(reordered: operation == "move" ? arguments["id"] as? String : nil) }
@@ -218,11 +233,11 @@ import vane
             return render(try node(arguments, in: tree), in: tree)
         case "search":
             let words = (arguments["query"] as? String ?? "").lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-            let url = arguments["url"] as? String, title = arguments["title"] as? String
+            let url = (arguments["url"] as? String).map(ExtensionHistoryAPI.normalized), title = arguments["title"] as? String
             return tree.nodes.values.filter { node in
                 guard !["0", "1", "2"].contains(node["id"] as? String ?? "") else { return false }
                 let haystack = ((node["title"] as? String ?? "") + " " + (node["url"] as? String ?? "")).lowercased()
-                return words.allSatisfy(haystack.contains) && (url == nil || node["url"] as? String == url)
+                return words.allSatisfy(haystack.contains) && (url == nil || (node["url"] as? String).map(ExtensionHistoryAPI.normalized) == url)
                     && (title == nil || node["title"] as? String == title)
             }.sorted { ($0["id"] as? String ?? "") < ($1["id"] as? String ?? "") }
         case "create":
@@ -237,19 +252,23 @@ import vane
                 place(folder.id, under: parent, index: arguments["index"] as? Int, in: tree)
                 return self.tree().nodes[folder.id] ?? [:]
             }
-            let url = try web(arguments["url"])
+            let url = ExtensionHistoryAPI.normalized(try web(arguments["url"]))
             guard !store.isBookmarked(url) else { throw ExtensionHost.Failure("That URL is already bookmarked.") }
-            guard store.addBookmarks([(url, title)], to: parent) == 1,
-                  let mark = store.managedBookmarks(matching: url.absoluteString).first(where: { $0.url == url.absoluteString && $0.id > 0 }) else {
-                throw failed("Vane could not save the bookmark. Try again.")
+            func saved() -> Bookmark? {
+                store.managedBookmarks(matching: url.absoluteString).first { $0.url == url.absoluteString && $0.id > 0 }
             }
-            place(ExtensionBookmarksAPI.id(mark.id), under: parent, index: arguments["index"] as? Int, in: tree)
+            guard store.addBookmarks([(url, title)], to: parent) == 1 else { throw failed("Vane could not save the bookmark. Try again.") }
+            var mark = saved()
+            // Queued behind an import: it has no row, and so no id, until the queue is written.
+            if mark == nil, await store.flushPendingWrites() { mark = saved() }
+            guard let mark else { throw failed("Vane could not save the bookmark. Try again.") }
+            place(ExtensionBookmarksAPI.id(mark.id), under: parent, index: arguments["index"] as? Int, in: self.tree())
             return self.tree().nodes[ExtensionBookmarksAPI.id(mark.id)] ?? [:]
         case "update":
             let id = try modifiable(try node(arguments, in: tree)), current = tree.nodes[id] ?? [:]
             let title = arguments["title"] as? String ?? current["title"] as? String ?? ""
             if let row = ExtensionBookmarksAPI.row(id) {
-                let url = try arguments["url"].map(web) ?? web(current["url"])
+                let url = try arguments["url"].map { ExtensionHistoryAPI.normalized(try web($0)) } ?? web(current["url"])
                 let parent = current["parentId"] as? String
                 guard store.updateBookmark(row, url: url, title: title, folderID: parent == "2" ? nil : parent) else {
                     throw failed("Vane could not change the bookmark.")

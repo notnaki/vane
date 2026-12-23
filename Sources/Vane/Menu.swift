@@ -30,7 +30,8 @@ import WebKit
     @objc package func fire() {
         // Spaces manages enabled states itself, so validation alone cannot protect the
         // browser behind the welcome. Recheck when any closure-backed item executes.
-        guard !FirstLaunch.isPresenting else { return }
+        guard !FirstLaunch.isPresenting,
+              Keybindings.runs(modal: NSApp.modalWindow != nil, sheet: Keybindings.sheetIsUp) else { return }
         run()
     }
     package func validateMenuItem(_ item: NSMenuItem) -> Bool {

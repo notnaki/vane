@@ -233,6 +233,23 @@ package struct Pins: Codable, Equatable, Sendable {
         return i..<end
     }
 
+    /// Whether every row sits directly in or under its folder's rows, with no other row between.
+    package var isNested: Bool { TraversalIndex(entries).order == Array(entries.indices) }
+
+    /// Where a new tab row goes to have `rank` tabs above it, in `parent`'s own rows. When no
+    /// such place exists, the nearest end of the folder, or of the one in the way.
+    package func slot(rank: Int, parent: UUID?) -> Int {
+        let tabs = entries.indices.filter { entries[$0].tab != nil }
+        let rank = min(max(0, rank), tabs.count)
+        let low = rank == 0 ? 0 : tabs[rank - 1] + 1, high = rank == tabs.count ? entries.count : tabs[rank]
+        let area = parent.flatMap(index(of:)).map { ($0 + 1)...subtree(at: $0).upperBound } ?? 0...entries.count
+        func fits(_ at: Int) -> Bool {
+            area.contains(at) && (at == area.upperBound || entries[at].parent == parent)
+        }
+        if let at = (low...high).last(where: fits) { return at }
+        return high < area.lowerBound ? area.lowerBound : (high...entries.count).first(where: fits) ?? area.upperBound
+    }
+
     /// Every tab id in the section, in drawing order — what the strip is re-sorted to and
     /// what is written down.
     package var tabs: [String] { entries.compactMap(\.tab) }
@@ -949,9 +966,15 @@ extension TabStore {
             }
             return
         }
+        var moved = self[keyPath: shape]
+        moved.move(id.uuidString, into: parent)
+        guard moved.folder(holding: id.uuidString)?.id == parent else {
+            axAnnounce("Folders nest \(Pins.maxDepth + 1) deep at most.")
+            return
+        }
         Motion.list {
-            self[keyPath: shape].edit(folder: parent) { $0.collapsed = false }   // see above
-            self[keyPath: shape].move(id.uuidString, into: parent)
+            moved.edit(folder: parent) { $0.collapsed = false }   // see above
+            self[keyPath: shape] = moved
             applyOrder(kind(of: shape))
         }
         savePins()

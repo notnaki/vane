@@ -103,7 +103,7 @@ public enum WebAppRules {
     // public suffix list; good enough to pick which cookies to copy.
     static func registrableDomain(_ host: String) -> String {
         let labels = host.split(separator: ".").map(String.init)
-        guard labels.count > 2 else { return host }
+        guard labels.count > 2, !labels.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return host } // an IP address is whole
         let second = labels[labels.count - 2], tld = labels[labels.count - 1]
         let take = tld.count == 2 && ["co", "com", "org", "net", "ac", "gov", "edu"].contains(second) ? 3 : 2
         return labels.suffix(take).joined(separator: ".")
@@ -118,6 +118,13 @@ public enum WebAppRules {
 
     static func effectivePort(_ url: URL) -> Int? {
         url.port ?? (url.scheme?.lowercased() == "https" ? 443 : url.scheme?.lowercased() == "http" ? 80 : nil)
+    }
+
+    /// Whether a response is a file to save rather than a page: the server says so, or WebKit
+    /// cannot show it. The same rule as Vane's own tabs.
+    public static func downloads(_ response: URLResponse, canShow: Bool) -> Bool {
+        let disposition = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        return !canShow || disposition.lowercased().hasPrefix("attachment")
     }
 
     // MARK: Cookie hand-off

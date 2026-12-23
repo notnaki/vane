@@ -118,7 +118,9 @@ struct SpaceTemplatesSheet: View {
             rename = model.selected?.name ?? ""
             name = model.request.creationName ?? model.selected?.name ?? ""
         }
-        .onChange(of: model.saving) { if model.saving { name = store.currentSpace?.name ?? "" } }
+        .onChange(of: model.saving) {
+            name = model.saving ? store.currentSpace?.name ?? "" : model.request.creationName ?? model.selected?.name ?? ""
+        }
         .onChange(of: store.currentSpaceID) { model.cancel(); dismiss() }
         .onChange(of: store.isParked) { if store.isParked { model.cancel(); dismiss() } }
         .onChange(of: store.creatingSpace) {

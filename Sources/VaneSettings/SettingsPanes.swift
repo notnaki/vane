@@ -50,6 +50,14 @@ struct GeneralPane: View {
     @State private var toastSeconds = Prefs.toastSeconds
     @State private var stackSplits = Prefs.stackSplits
 
+    private func reload() {
+        isDefault = URLHandling.isDefaultBrowser
+        restore = Prefs.restoreSession
+        afterCrash = Prefs.afterCrash
+        toastSeconds = Prefs.toastSeconds
+        stackSplits = Prefs.stackSplits
+    }
+
     var body: some View {
         Pane {
             SettingsCard {
@@ -147,7 +155,11 @@ struct GeneralPane: View {
                 }
             }
         }
-        .onAppear { isDefault = URLHandling.isDefaultBrowser }
+        .onAppear { reload() }
+        // Changed in System Settings, or on another Mac, while this window was behind.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if SettingsWindow.holds(note.object as? NSWindow) { reload() }
+        }
     }
 }
 
@@ -286,6 +298,11 @@ struct ProfilesPane: View {
     /// writes through its binding, so sharing one would put the list row into rename mode
     /// the moment the field was touched.
     @State private var name = ""
+    /// The profile `name` was read from: what was typed still belongs to it after another is selected.
+    @State private var nameOwner: UUID?
+    /// The name as last read. Only typing over it renames: another Mac may have, meanwhile.
+    @State private var nameRead = ""
+    @FocusState private var nameFocused: Bool
     /// Spaces come off disk, so they are read once per selection rather than per redraw.
     @State private var spaces: [Space] = []
     @State private var newSpace = ""
@@ -341,7 +358,9 @@ struct ProfilesPane: View {
         }
         // Not `renaming = nil` here: creating a profile selects it *and* opens its row for
         // renaming, and this fires after both.
-        .onChange(of: selected) { reload() }
+        .onChange(of: selected) { commitName(); nameOwner = nil; reload() }
+        .onChange(of: nameFocused) { if !nameFocused { commitName() } }
+        .onChange(of: renameFocused) { if !renameFocused { commitRename() } }
         .onChange(of: manager.profiles) { reload() }
     }
 
@@ -370,7 +389,7 @@ struct ProfilesPane: View {
                     .accessibilityLabel("Delete Profile")
                     .disabled(manager.profiles.count < 2)
                 rule
-                Button { draft = profile.name; renaming = profile.id } label: {
+                Button { commitRename(); draft = profile.name; renaming = profile.id } label: {
                     Image(systemName: "pencil")
                 }
                 .accessibilityLabel("Rename Profile")
@@ -396,7 +415,7 @@ struct ProfilesPane: View {
                     .textFieldStyle(.plain).font(Look.text)
                     .focused($renameFocused)
                     .onAppear { renameFocused = true }
-                    .onSubmit { manager.rename(p.id, to: draft); renaming = nil; rebuild() }
+                    .onSubmit { commitRename() }
             } else {
                 Text(p.name).font(Look.text).foregroundStyle(Look.inkPrimary)
                 Spacer(minLength: Look.inset)
@@ -411,7 +430,7 @@ struct ProfilesPane: View {
         .padding(.horizontal, Look.cardInset)
         .padding(.vertical, Look.listRowGap)
         .contentShape(.rect)
-        .onTapGesture { renaming = nil; selected = p.id }
+        .onTapGesture { if renaming != p.id { commitRename() }; selected = p.id }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(p.id == selected ? [.isSelected] : [])
     }
@@ -419,6 +438,7 @@ struct ProfilesPane: View {
     /// New profiles land in rename mode: naming a thing is the point of making it, and this
     /// is the settings surface, so it does not need Menu.swift's NSAlert prompt.
     private func add() {
+        commitRename()
         let p = manager.create(name: "New Profile")
         selected = p.id
         draft = p.name
@@ -426,7 +446,26 @@ struct ProfilesPane: View {
         rebuild()
     }
 
+    /// Whatever ends the editing keeps what was typed: Return, a click elsewhere, another row.
+    private func commitRename() {
+        guard let id = renaming else { return }
+        renaming = nil
+        rename(id, to: draft)
+    }
+
+    private func commitName() {
+        if let nameOwner, name != nameRead { rename(nameOwner, to: name); nameRead = name }
+    }
+
+    private func rename(_ id: UUID, to typed: String) {
+        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let old = manager.profiles.first(where: { $0.id == id })?.name, !typed.isEmpty, typed != old else { return }
+        manager.rename(id, to: typed)
+        rebuild()
+    }
+
     private func remove() {
+        renaming = nil
         let victim = profile
         guard confirm("Delete the profile “\(victim.name)”?", "Delete",
                       "Its history, bookmarks, saved passwords, cookies and extensions are "
@@ -452,7 +491,8 @@ struct ProfilesPane: View {
         SettingsCard {
             SettingsRow("Name") {
                 TextField("", text: $name)
-                    .onSubmit { manager.rename(profile.id, to: name); rebuild() }
+                    .focused($nameFocused)
+                    .onSubmit { commitName() }
                     .settingsField().frame(width: 200)
             }
             SettingsRow("Profile color") {
@@ -590,7 +630,7 @@ struct ProfilesPane: View {
 
     private func reload() {
         spaces = manager.spaces(for: profile.id)
-        name = profile.name
+        if !nameFocused || nameOwner != profile.id { name = profile.name; nameRead = name; nameOwner = profile.id }
         downloadDirectory = DownloadLocation.directory(for: profile.id)
         askWhereToSave = DownloadLocation.askEveryTime(for: profile.id)
         screenshotsInMedia = EaselHooks.screenshotsOn()
@@ -695,7 +735,7 @@ struct LinksPane: View {
                 SettingsRow("Open links from pinned tabs in Peek", icon: "rectangle.on.rectangle", tint: .green) {
                     Toggle("Open links from pinned tabs in Peek", isOn: $peekLinks).labelsHidden()
                 }
-                Footnote("Links to other sites open over your window, keeping your pinned tab in place. Escape closes the preview; ⌘O keeps it as a tab. Shift-click reverses this preference for one link.")
+                Footnote("Links to other sites open over your window, keeping your pinned tab in place. Escape closes the preview; ⌘O keeps it as a tab. Command-click opens a link in a new tab instead.")
             }
 
             SettingsCard {
@@ -1177,7 +1217,7 @@ struct PrivacyPane: View {
     @State private var blocking = true
     @AppStorage(FolderUnlockMethod.key, store: UserDefaults.vane) private var folderUnlockMethod = FolderUnlockMethod.touchID
     @ObservedObject private var manager = ProfileManager.shared
-    /// Read once per appearance: they come out of UserDefaults, not out of a publisher.
+    /// Out of UserDefaults, not a publisher: read again on each of `SiteChanges`' bumps.
     @State private var grants: [SitePermissions.Grant] = []
     @State private var httpExceptions: [String] = []
     @State private var deviceGrants: [DevicesHooks.Listed] = []
@@ -1196,7 +1236,10 @@ struct PrivacyPane: View {
                 }
                 SettingsRow("Block ads and trackers", icon: "hand.raised.fill", tint: .green) {
                     Toggle("", isOn: $blocking).labelsHidden()
-                        .onChange(of: blocking) { Blocker.setEnabled(blocking, for: profile.id); rebuild() }
+                        .onChange(of: blocking) {
+                            guard blocking != Blocker.enabled(for: profile.id) else { return }
+                            Blocker.setEnabled(blocking, for: profile.id); rebuild()
+                        }
                 }
                 Footnote("Ads and trackers are blocked on device.")
             }
@@ -1226,7 +1269,7 @@ struct PrivacyPane: View {
                             Text("\(grant.what): \(grant.allowed ? "Allowed" : "Blocked")")
                                 .font(Look.caption).foregroundStyle(Look.inkSecondary)
                             Button {
-                                SitePermissions.reset(scope: grant.scope)
+                                SitePermissions.reset(grant)
                                 reload()
                             } label: { Image(systemName: "minus.circle") }
                                 .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
@@ -1309,6 +1352,7 @@ struct PrivacyPane: View {
         }
         .onAppear { reload() }
         .onChange(of: profile.id) { reload() }
+        .onReceive(SiteChanges.shared.$revision) { _ in reload() }
         // vane://settings/clearBrowserData and …/siteData arrive with their dialog asked for.
         .onReceive(selection.$privacyRequest) { request in
             guard let request else { return }

@@ -7,13 +7,13 @@ import VaneSettingsKit
 /// Air Traffic Control's card in the Links pane: one row per rule, read as a sentence.
 /// ponytail: the rules are `@State` mirroring `AirTraffic.rules` rather than a published
 /// store — nothing else in the app watches them, and the only reader (`URLHandling.open`)
-/// re-reads defaults on every link. Ceiling: two settings windows would not see each other's
-/// edits, and there is only ever one.
+/// re-reads defaults on every link. An Arc import adds rules behind an open pane, so they are
+/// read again whenever a window comes forward.
 package struct AirTrafficCard: View {
     @State private var rules = AirTraffic.rules
     /// The Spaces the destination picker offers. Read once: adding a Space is done in
     /// another pane, and reopening Settings is what picks it up.
-    private let spaces = ProfileManager.shared.spaces(for: ProfileManager.shared.active.id)
+    private let spaces = ProfileManager.shared.profiles.flatMap { ProfileManager.shared.spaces(for: $0.id) }
 
     package init() {}
 
@@ -58,6 +58,9 @@ package struct AirTrafficCard: View {
         // Every edit writes straight through: a settings window has no Save button, and a
         // rule that only existed until the window closed would be a bug you cannot see.
         .onChange(of: rules) { save() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            if rules != AirTraffic.rules { rules = AirTraffic.rules }
+        }
     }
 
     private func save() { AirTraffic.rules = rules }
@@ -83,7 +86,14 @@ private struct RuleRow: View {
     let spaces: [Space]
     let remove: () -> Void
 
-    /// True when the rule points at a Space this profile does not have.
+    /// Two profiles can each have a "Work".
+    private func label(_ space: Space) -> String {
+        let profiles = ProfileManager.shared.profiles
+        guard profiles.count > 1, let owner = profiles.first(where: { $0.id == space.profileID }) else { return space.name }
+        return "\(space.name) (\(owner.name))"
+    }
+
+    /// True when the rule points at a Space that is gone.
     private var orphaned: Bool {
         rule.destination != AirTraffic.Destination.littleTag
             && rule.destination != AirTraffic.Destination.recentTag
@@ -107,9 +117,8 @@ private struct RuleRow: View {
                 Text("Most Recent Space").tag(AirTraffic.Destination.recentTag)
                 // A Space is offered by name; the tag it carries is its id, so renaming one
                 // keeps the rule pointing at it.
-                ForEach(spaces) { Text($0.name).tag($0.id.uuidString) }
-                // A rule aimed at a Space that has since been deleted — or one belonging to
-                // another profile — has no row to select, and a Picker with no matching tag
+                ForEach(spaces) { Text(label($0)).tag($0.id.uuidString) }
+                // A rule aimed at a Space that has since been deleted has no row to select, and a Picker with no matching tag
                 // draws blank. `route` already skips such a rule; this is what says so on
                 // screen, so the fix is to pick a real destination rather than to wonder why
                 // the row does nothing.

@@ -50,4 +50,10 @@ final class UpdaterFailureTests: XCTestCase {
             XCTAssertFalse(fm.fileExists(atPath: zip.path))
         }
     }
+
+    func testTheDestinationIsAlwaysAnInstallableVane() {
+        XCTAssertEqual(Release.destination(forBundleAt: "/Users/ada/Downloads/Vane 2.app", home: "/Users/ada").path, "/Applications/Vane.app")
+        XCTAssertTrue(Release.replaceable("/Users/ada/Applications/Browsers/Vane.app"))
+        XCTAssertFalse(Release.replaceable("/Applications/Vane Old.app"), "Installed under another name: no release can replace it")
+    }
 }

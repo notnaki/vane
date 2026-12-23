@@ -129,7 +129,14 @@ import vane
             case .cookies: cookies
             }
         }
-        struct ReviewItem { let title: String; let detail: String }
+        struct ReviewItem: Sendable {
+            let title: String, address: String
+            /// Formatted by the row that shows it: a long history has too many to do up front.
+            var at: Date? = nil
+            var detail: String {
+                at.map { "\(address) · \($0.formatted(date: .abbreviated, time: .shortened))" } ?? address
+            }
+        }
         func items(_ category: Category) -> [ReviewItem] {
             let libraries: [BrowserImport.Source]
             switch payload {
@@ -140,20 +147,20 @@ import vane
             case .spaces:
                 guard case .arc(let scan) = payload else { return [] }
                 return scan.sidebar.spaces.map {
-                    ReviewItem(title: $0.title, detail: "\(counted(ArcSidebar.flatten($0.pinned).count + ArcSidebar.flatten($0.today).count, "tab")) · \($0.profileDirectory)")
+                    ReviewItem(title: $0.title, address: "\(counted(ArcSidebar.flatten($0.pinned).count + ArcSidebar.flatten($0.today).count, "tab")) · \($0.profileDirectory)")
                 }
             case .tabs:
                 guard case .arc(let scan) = payload else { return [] }
                 let panes = scan.sidebar.spaces.flatMap { ArcSidebar.flatten($0.pinned) + ArcSidebar.flatten($0.today) }
-                return panes.map { ReviewItem(title: $0.customName ?? $0.title, detail: $0.url.absoluteString) }
+                return panes.map { ReviewItem(title: $0.customName ?? $0.title, address: $0.url.absoluteString) }
                     + scan.sidebar.favourites.sorted { $0.key < $1.key }.flatMap { $0.value }.map {
-                        ReviewItem(title: $0.host() ?? "Favourite", detail: $0.absoluteString)
+                        ReviewItem(title: $0.host() ?? "Favourite", address: $0.absoluteString)
                     }
             case .bookmarks:
-                return libraries.flatMap(\.bookmarks).map { ReviewItem(title: $0.title, detail: $0.url.absoluteString) }
+                return libraries.flatMap(\.bookmarks).map { ReviewItem(title: $0.title, address: $0.url.absoluteString) }
             case .history:
                 return libraries.flatMap(\.visits).sorted { $0.at > $1.at }.map {
-                    ReviewItem(title: $0.title, detail: "\($0.url.absoluteString) · \($0.at.formatted(date: .abbreviated, time: .shortened))")
+                    ReviewItem(title: $0.title, address: $0.url.absoluteString, at: $0.at)
                 }
             case .passwords, .cookies: return []
             }
@@ -537,6 +544,7 @@ struct OnboardingImportReview: View {
     @ObservedObject var flow: OnboardingImport
     let palette: WelcomePalette
     @State private var category: OnboardingImport.Candidate.Category
+    @State private var items: [OnboardingImport.Candidate.ReviewItem] = []
 
     init(candidate: OnboardingImport.Candidate, flow: OnboardingImport, palette: WelcomePalette) {
         self.candidate = candidate; self.flow = flow; self.palette = palette
@@ -572,7 +580,6 @@ struct OnboardingImportReview: View {
                     Text("\(candidate.count(category)) \(category.rawValue.lowercased()) found. Their contents stay hidden here. Only selected sections are decrypted after you confirm; macOS may ask for Keychain access.")
                         .font(.system(size: 12)).foregroundStyle(palette.muted)
                 } else {
-                    let items = candidate.items(category)
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(items.indices, id: \.self) { index in
@@ -585,11 +592,18 @@ struct OnboardingImportReview: View {
                             }
                         }
                     }
-                    .frame(height: min(190, CGFloat(items.count) * 50))
+                    .frame(height: min(190, CGFloat(candidate.count(category)) * 50))
                     .accessibilityLabel("Found \(category.rawValue.lowercased()) in \(candidate.browser)")
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.frame(maxWidth: .infinity, alignment: .leading)
+            // Not in `body`: sorting a long history there froze every toggle.
+            .task(id: candidate.id + category.rawValue) {
+                items = []
+                let candidate = candidate, category = category
+                let found = await Task.detached { candidate.items(category) }.value
+                if !Task.isCancelled { items = found }
+            }
             .padding(16).frame(width: 550, alignment: .leading)
             .background(palette.surface, in: .rect(cornerRadius: 14))
     }

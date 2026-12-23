@@ -130,7 +130,9 @@ import WebKit
         }
         let ticket = generation
         initialSessionPending = preparation
-        task = Task(priority: preparation ? .background : .utility) { [weak self, weak source] in
+        // Not `.background` for a pointed-at favourite: a busy Mac may not run that for many
+        // seconds, and the card opens onto this very task.
+        task = Task(priority: background ? .background : .utility) { [weak self, weak source] in
             guard let self else { return }
             // Establish the session baseline before the hidden page can write cookies.
             let session = await self.observers[context.profileID]?.synchronize()

@@ -45,16 +45,22 @@ extension Reader {
             let replaced = await evaluate(
                 "(() => { if (location.href !== \(jsString(source.absoluteString)) || document.readyState !== 'complete' || document.documentElement.__vaneReaderToken !== \(jsString(token.uuidString))) return false;"
                 + "document.documentElement.innerHTML = \(jsString(doc));"
+                // The page's own policy can refuse an inline style sheet; a constructed one it cannot.
+                + "var style = document.querySelector('style'); if (style && !style.sheet) { var sheet = new CSSStyleSheet(); sheet.replaceSync(style.textContent);"
+                + "document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; }"
+                + "if (!document.documentElement.dir) document.documentElement.dir = 'auto';"
                 + "document.scrollingElement && (document.scrollingElement.scrollTop = 0); return true; })()",
                 in: web, as: Bool.self)
             guard replaced == true, entering[id] == token, generation == tab.readingDocumentGeneration, web.url == source else { return }
 
             ReaderState.shared.tabs.insert(id)
-            retained[id] = (generation, e)
+            retained[id] = e
             // The reader document dies with any real navigation — a link the user clicked
-            // inside it, a redirect, back/forward. Drop the flag when that happens.
-            watch[id] = tab.web.observe(\.url, options: [.new]) { _, _ in
+            // inside it, a redirect, back/forward. A commit drops the flag; this drops it
+            // when the page's own script moves it.
+            watch[id] = tab.web.observe(\.url, options: [.new]) { [weak tab] _, _ in
                 MainActor.assumeIsolated {
+                    guard tab?.leftPage(source) != false else { return }
                     ReaderState.shared.tabs.remove(id)
                     watch[id] = nil
                     retained[id] = nil
@@ -125,8 +131,20 @@ extension Reader {
            plainText([first]).caseInsensitiveCompare(e.title) == .orderedSame {
             e.nodes.removeFirst()
         }
-        e.words = plainText(e.nodes).split(whereSeparator: \.isWhitespace).count
+        e.words = words(in: plainText(e.nodes))
         return e
+    }
+
+    /// Chinese, Japanese, Thai, Lao and Khmer put no spaces between words: two characters
+    /// there stand for one. `extractJS`'s probe counts the same way.
+    package static func words(in text: String) -> Int {
+        let unspaced = text.unicodeScalars.count {
+            switch $0.value {
+            case 0x0E00...0x0EFF, 0x1780...0x17FF, 0x3040...0x30FF, 0x3400...0x9FFF, 0xF900...0xFAFF: true
+            default: false
+            }
+        }
+        return text.split(whereSeparator: \.isWhitespace).count + unspaced / 2
     }
 
     // MARK: - Rendering (all of this is offline-testable)
@@ -243,7 +261,8 @@ extension Reader {
               --line: #2d2e34; --link: #7fb0ff; --code: #1f2126;
             }
           }
-          html { background: var(--bg); }
+          /* A cookie wall can have locked the page's scrolling on the element that stays. */
+          html { background: var(--bg); overflow: auto !important; position: static !important; height: auto !important; }
           body {
             margin: 0 auto; max-width: var(--r-width); padding: 4.5rem 1.5rem 9rem;
             background: var(--bg); color: var(--fg);
@@ -392,7 +411,7 @@ extension Reader {
         if ((block.tagName === 'DIV' || block.tagName === 'TD') && block.querySelector('p,pre,blockquote,div,table')) { continue; }
         var t = txt(block);
         if (t.length < 25) { continue; }
-        var s = 1 + (t.split(',').length - 1) + Math.min(t.length / 100, 3);
+        var s = 1 + (t.split(/[,，、]/).length - 1) + Math.min(t.length / 100, 3);
         var p1 = (block.tagName === 'TD' || block.tagName === 'DIV') ? block : block.parentElement;
         var p2 = p1 && p1.parentElement, p3 = p2 && p2.parentElement;
         bump(p1, s); bump(p2, s / 2); bump(p3, s / 3);
@@ -406,26 +425,33 @@ extension Reader {
       if (!best) { best = document.querySelector('article') || document.body; }
       if (!best) { return limitedJSON(PROBE ? { words: 0 } : { nodes: [] }); }
 
+      var BLOCKS = /^(P|DIV|SECTION|ARTICLE|MAIN|UL|OL|LI|DL|DT|DD|BLOCKQUOTE|PRE|FIGURE|FIGCAPTION|H[1-6]|TABLE|THEAD|TBODY|TFOOT|TR|TH|TD|CAPTION|HR|BR)$/;
+      function inline(e) { return e && !BLOCKS.test(e.tagName || ''); }
+      function blank(k) { return k.x === ' '; }
+      function first(set) { return (set || '').trim().split(/,?\s/)[0]; }
       var BLOCKY = 'p,div,ul,ol,blockquote,pre,figure,h1,h2,h3,h4,h5,h6,table';
       function ser(n, preformatted, depth) {
         if (depth > \#(depthLimit) || ++nodeCount > \#(nodeLimit)) throw new Error('Reader article is too large');
         if (n.nodeType === 3) {
           var v = preformatted ? n.nodeValue : n.nodeValue.replace(/\s+/g, ' ');
           if (v.length > \#(textLimit) || (textBytes += encoder.encode(v).length) > \#(textLimit)) throw new Error('Reader article is too large');
-          return (preformatted ? v.length > 0 : /\S/.test(v)) ? { x: v } : null;
+          if (preformatted ? v.length > 0 : /\S/.test(v)) { return { x: v }; }
+          // The space between two links or two words in different styles.
+          return v && inline(n.previousSibling) && inline(n.nextSibling) ? { x: ' ' } : null;
         }
         if (n.nodeType !== 1) { return null; }
         var tag = n.tagName;
         if (DROP[tag] || hidden(n)) { return null; }
         if (tag === 'IMG') {
-          var src = n.getAttribute('data-src') || n.getAttribute('src') || '';
-          if (!src) {
-            var ss = n.getAttribute('srcset') || n.getAttribute('data-srcset') || '';
-            if (ss) { src = ss.split(',')[0].trim().split(/\s+/)[0]; }
-          }
-          // A loaded image narrower than 100px is a spacer, an icon or a tracking pixel.
-          if (!src || (n.naturalWidth && n.naturalWidth < 100)) { return null; }
+          // `src` holds a data: placeholder until a lazy image is scrolled to.
+          var own = n.getAttribute('src') || '';
+          var lazy = n.getAttribute('data-src') || (!own || /^data:/i.test(own) ? first(n.getAttribute('data-srcset')) : '');
+          var src = lazy || (!own || /^data:/i.test(own) ? first(n.getAttribute('srcset')) : '') || own;
+          if (!src) { return null; }
           try { src = new URL(src, document.baseURI).href; } catch (_) { return null; }
+          // A loaded image narrower than 100px is a spacer, an icon or a tracking pixel,
+          // unless what loaded is only standing in for the real one.
+          if (n.naturalWidth && n.naturalWidth < 100 && (!lazy || n.currentSrc === src)) { return null; }
           return { e: 'img', a: { src: src, alt: n.getAttribute('alt') || '' } };
         }
         if (tag === 'BR' || tag === 'HR') { return { e: tag.toLowerCase() }; }
@@ -436,7 +462,7 @@ extension Reader {
           var k = ser(n.childNodes[i], preformatted || tag === 'PRE', depth + 1);
           if (k) { kids.push(k); }
         }
-        if (!kids.length) { return null; }
+        if (preformatted || tag === 'PRE' ? !kids.length : kids.every(blank)) { return null; }
         if (tag === 'A') {
           var href = n.getAttribute('href') || '';
           return href ? { e: 'a', a: { href: n.href }, c: kids } : { e: '', c: kids };
@@ -489,6 +515,7 @@ extension Reader {
         var root = ser(e, false, 1);
         if (root) { nodes = nodes.concat(root.e === '' && root.c ? root.c : [root]); }
       });
+      while (nodes.length && blank(nodes[0])) { nodes.shift(); }     // so a headline is still first
       if (PROBE) {
         // `Reader.plainText` and `build`, in the two places they are allowed to be: the
         // same separators, the same headline de-duplication, the same whitespace split.
@@ -508,7 +535,8 @@ extension Reader {
           nodes = nodes.slice(1);
         }
         var text = flat(nodes);
-        return limitedJSON({ words: text ? text.split(/\s+/).length : 0 });
+        var unspaced = (text.match(/[\u0E00-\u0EFF\u1780-\u17FF\u3040-\u30FF\u3400-\u9FFF\uF900-\uFAFF]/g) || []).length;
+        return limitedJSON({ words: (text ? text.split(/\s+/).length : 0) + (unspaced >> 1) });
       }
       return limitedJSON({ title: title, byline: byline, lead: lead, nodes: nodes });
     })(\#(probe))

@@ -23,6 +23,11 @@ extension LiveFolders {
                                                     open: TabStore.all.flatMap { $0.tabs.map(\.id) }) {
             if let owner = TabStore.all.first(where: { $0.tabs.contains { $0.id == id } }) {
                 owner.current = id
+                // Still signing in there: leave it. Anywhere else, the tab has wandered off
+                // and showing it would answer the click with some other page.
+                let page = owner.tabs.first { $0.id == id }?.currentURL
+                if page?.host != "github.com" || !["/login", "/sessions"].contains(where: { page?.path.hasPrefix($0) == true }),
+                   let url = restartedConsent(thenCreate) { owner.tabs.first { $0.id == id }?.go(url) }
                 // Selecting it is not enough when the consent page is up in another window:
                 // raise that window too, or the user is told nothing happened.
                 owner.window?.makeKeyAndOrderFront(nil)
@@ -36,6 +41,15 @@ extension LiveFolders {
         let tab = store.newBlankTab()
         tab.go(url)
         pending = (state: state, verifier: verifier, thenCreate: thenCreate, tab: tab.id)
+    }
+
+    /// A fresh consent page for the sign-in that is already in flight.
+    private func restartedConsent(_ thenCreate: LiveKind?) -> URL? {
+        guard let tab = pending?.tab else { return nil }
+        let state = GitHubOAuth.newState(), verifier = GitHubOAuth.newVerifier()
+        guard let url = GitHubOAuth.authorize(state: state, verifier: verifier) else { return nil }
+        pending = (state: state, verifier: verifier, thenCreate: thenCreate, tab: tab)
+        return url
     }
 
     /// The redirect, caught in `decidePolicyFor` before WebKit or macOS could see it. `tab`

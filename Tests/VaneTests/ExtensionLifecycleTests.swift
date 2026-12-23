@@ -148,6 +148,79 @@ import XCTest
         }
     }
 
+    /// Runs `change`, lets its events arrive, and returns them.
+    private func events(_ web: WKWebView, _ host: ExtensionHost, after change: () -> Void) async throws -> [[String: Any]] {
+        /// Until events have come (at most 10 s), then until they stop.
+        func settle(expecting: Bool) async throws {
+            var last = -1
+            for _ in 0..<50 {
+                try await Task.sleep(for: .milliseconds(200))
+                let count = try await web.evaluateJavaScript("window.events.length") as? Int ?? 0
+                if count == last, count > 0 || !expecting { return }
+                last = count
+            }
+        }
+        host.sync()
+        try await settle(expecting: false)
+        _ = try await web.evaluateJavaScript("window.events = []; 0")
+        change()
+        host.sync()
+        try await settle(expecting: true)
+        let json = try await web.evaluateJavaScript("JSON.stringify(window.events)") as? String
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(XCTUnwrap(json).utf8)) as? [[String: Any]])
+    }
+
+    func testTabEventsNameOnlyWhatChanged() async throws {
+        let (host, context, web) = try await fixture()
+        // Without this WebKit asks for each tab's site, in an alert nobody answers here.
+        context.setPermissionStatus(.grantedExplicitly, for: try XCTUnwrap(WKWebExtension.MatchPattern(string: "<all_urls>")))
+        _ = try await web.evaluateJavaScript("browser.tabs.onUpdated.addListener((...args) => window.events.push({type:'onUpdated',args})); 0")
+        let store = browser()
+        _ = store.newBlankTab()
+        let tabs = (0..<4).map { index -> vane.Tab in
+            let tab = store.newBlankTab(focus: false)
+            tab.park(url: URL(string: "https://events.invalid/\(index)")!, Parked(title: "Page \(index)"))
+            return tab
+        }
+        func changes(_ events: [[String: Any]]) -> [Set<String>] {
+            events.filter { $0["type"] as? String == "onUpdated" }
+                .compactMap { ($0["args"] as? [Any])?.dropFirst().first as? [String: Any] }.map { Set($0.keys) }
+        }
+        let titled = try await events(web, host) {
+            tabs[3].park(url: URL(string: "https://events.invalid/3")!, Parked(title: "(1) Page 3"))
+        }
+        XCTAssertEqual(changes(titled), [["title"]], "a new title is not a navigation")
+
+        let pinned = try await events(web, host) { store.move(tabs[1].id, to: .pinned) }
+        XCTAssertTrue(changes(pinned).contains(["pinned"]))
+        XCTAssertEqual(pinned.filter { $0["type"] as? String == "onMoved" }.count, 1, "only the pinned tab moved")
+        let counts = try await web.callAsyncJavaScript(
+            "return [(await browser.tabs.query({pinned:true})).length, (await browser.tabs.query({pinned:false})).length]",
+            arguments: [:], in: nil, contentWorld: .page) as? [Int]
+        XCTAssertEqual(counts, [1, 4], "a pinned row must not pass for an ordinary tab")
+
+        let closed = try await events(web, host) { store.close(tabs[0].id) }
+        XCTAssertEqual(closed.compactMap { $0["type"] as? String }.filter { $0 != "onUpdated" }, ["onRemoved"],
+                       "the tabs after a closed one have not moved")
+    }
+
+    func testMutingThroughTheTabsAPIDoesNotWakeASleepingTab() async throws {
+        let (host, context, web) = try await fixture()
+        // Without this WebKit asks for each tab's site, in an alert nobody answers here.
+        context.setPermissionStatus(.grantedExplicitly, for: try XCTUnwrap(WKWebExtension.MatchPattern(string: "<all_urls>")))
+        let store = browser()
+        _ = store.newBlankTab()
+        let tab = store.newBlankTab(focus: false)
+        tab.park(url: URL(string: "https://events.invalid/quiet")!, Parked(title: "Quiet"))
+        host.sync()
+        let muted = try await web.callAsyncJavaScript(
+            "const [tab] = await browser.tabs.query({title:'Quiet'}); await browser.tabs.update(tab.id, {muted:true}); return (await browser.tabs.get(tab.id)).mutedInfo.muted",
+            arguments: [:], in: nil, contentWorld: .page) as? Bool
+        XCTAssertEqual(muted, true)
+        XCTAssertTrue(TabAudio.isMuted(tab))
+        XCTAssertNil(tab.existingWeb)
+    }
+
     func testCommandEventReachesOnlyEnabledOriginatingProfileIncludingTextEntry() async throws {
         let (host, context, web) = try await fixture()
         let store = browser()

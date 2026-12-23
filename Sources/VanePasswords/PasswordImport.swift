@@ -79,7 +79,9 @@ extension PasswordImport {
         guard let u = index(urlNames), let p = index(passwordNames) else {
             throw Failure("no url/password columns found")
         }
-        let a = index(accountNames)
+        // In order of preference, whatever order the file has them in: a row's email counts
+        // only when its username is empty.
+        let accounts = accountNames.compactMap { cols.firstIndex(of: $0) }
         // Bitwarden writes every URI of a login into its one `login_uri` cell, joined by
         // commas. Only there is a comma a separator: Chrome's `url` keeps it as part of a query.
         let joinsURIs = cols[u] == "login_uri"
@@ -95,7 +97,8 @@ extension PasswordImport {
             let password = field(p)
             let origins = origins(from: field(u), joined: joinsURIs)
             guard !password.isEmpty, !origins.isEmpty else { skipped += 1; continue }
-            for origin in origins { entries.append(Entry(origin: origin, account: field(a), password: password)) }
+            let account = accounts.map(field).first { !$0.isEmpty } ?? ""
+            for origin in origins { entries.append(Entry(origin: origin, account: account, password: password)) }
         }
         return (entries, skipped)
     }

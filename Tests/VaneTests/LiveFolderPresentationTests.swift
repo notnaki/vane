@@ -159,6 +159,24 @@ final class LiveFolderPresentationTests: XCTestCase {
         }
     }
 
+    func testRefreshKeepsAClosedPullRequestAnotherWindowIsReading() throws {
+        try withFixture { store, live, folder in
+            receive([1], live: live, folder: folder)
+            let row = try XCTUnwrap(store.tabs.first)
+            let peer = TabStore(profileID: store.profileID, space: store.currentSpace, session: [])
+            peer.sharingReady = false
+            defer { TabStore.all.removeAll { $0 === peer } }
+            peer.tabs = [row]
+            peer.current = row.id
+            store.current = nil
+            for _ in 0..<5 { receive([], live: live, folder: folder) }
+            XCTAssertTrue(store.tabs.contains { $0 === row })
+            peer.current = nil
+            for _ in 0..<5 { receive([], live: live, folder: folder) }
+            XCTAssertFalse(store.tabs.contains { $0 === row }, "gone once nobody is reading it")
+        }
+    }
+
     private func receive(_ numbers: [Int], live: LiveFolders, folder: Folder) {
         live.receive(.success(numbers.map {
             GitHub.PR(url: "https://github.com/fixture/project/pull/\($0)", title: "PR \($0)",

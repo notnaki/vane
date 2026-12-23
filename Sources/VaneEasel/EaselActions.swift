@@ -102,8 +102,6 @@ extension EaselWindow {
               capturing.insert(store.windowID).inserted else { return }
         let title = tab.title
         let repository = EaselStore.shared(profileID: store.profileID, directory: Store.directory)
-        let recent = store.tabs.filter { $0.easelID.flatMap(repository.board) != nil }.max { $0.lastActive < $1.lastActive }?.easelID
-        let targetID = recent ?? repository.boards.first?.id
         let configuration = WKSnapshotConfiguration()
         configuration.snapshotWidth = 1400
         web.takeSnapshot(with: configuration) { [weak store] image, error in
@@ -113,6 +111,10 @@ extension EaselWindow {
                 // A navigation while WebKit was capturing must not label another page's pixels.
                 guard web.url == source else { Toasts.show("Page changed during capture", kind: .error, detail: "Try again."); return }
                 guard let image else { Toasts.show("Couldn’t capture the page", kind: .error, detail: error?.localizedDescription); return }
+                // The first use since launch: the boards may still be loading.
+                await repository.waitUntilReady()
+                let recent = store.tabs.filter { $0.easelID.flatMap(repository.board) != nil }.max { $0.lastActive < $1.lastActive }?.easelID
+                let targetID = recent ?? repository.boards.first?.id
                 await addCapture(image, title: title, source: source.absoluteString, to: targetID, in: store)
             }
         }

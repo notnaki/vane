@@ -41,7 +41,7 @@ import WebKit
               let top = scope(topOrigin, tab: tab), top == SitePermissions.scope(for: tab),
               let requesting = scope(frame.securityOrigin, tab: tab), requesting == top,
               let snapshot = await snapshot(web, frame: frame), snapshot.alive,
-              URL(string: snapshot.href) == frame.request.url else { return nil }
+              URL(page: snapshot.href) == frame.request.url else { return nil }
         let document = SitePermissionDocument(tab: tab, web: web, window: window, frame: frame,
                                               scope: requesting, generation: generation, token: snapshot.token,
                                               clicked: snapshot.clicked)

@@ -291,7 +291,9 @@ import WebKit
     }
 
     package static func loginCredential(user: String, password: String) -> URLCredential {
-        URLCredential(user: user, password: password, persistence: .none)
+        // `.forSession` is the profile's data store until Vane quits, in memory: WebKit never
+        // reuses a `.none` one, so every page and every file on it asked for the login again.
+        URLCredential(user: user, password: password, persistence: .forSession)
     }
 
     package static func stillCurrent(generation: UUID, currentGeneration: UUID,

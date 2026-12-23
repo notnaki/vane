@@ -55,6 +55,8 @@ extension Search {
             ("a single word searches", isSearch("hello")),
             ("a bare number searches", isSearch("3000")),
             ("a dotted version number searches", isSearch("6.2")),
+            ("an email address searches, not opens its host", isSearch("ada@example.com")),
+            ("a login with a path is still a url", str("ada@example.com/a") == "https://ada@example.com/a"),
             ("a leading ? forces a search", isSearch("?example.com")),
             ("the ? is not part of the query", str("?example.com").hasSuffix("q=example.com")),
             ("an empty input is nil", url(for: "") == nil),

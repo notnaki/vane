@@ -46,7 +46,7 @@ import XCTest
         browser.open(URL(string: "https://example.com/secret")!)
         let tab = try XCTUnwrap(browser.selected)
         XCTAssertTrue(tab.isPrivate)
-        tab.onChange(); tab.onLoaded()
+        tab.onChange()
         XCTAssertEqual(browser.history.count, before)
         browser.flush(wait: true)
         let saved = try JSONDecoder().decode([Tab.Saved].self, from: Data(contentsOf: Store.directory.appending(path: "tabs.json")))
@@ -97,6 +97,7 @@ import XCTest
         try await library.apply([], deleted: [macSpace], enabled: library.categories)
         XCTAssertTrue(library.spaces.contains { $0.id == tab.spaceID }, "the tab moved to a Space that's left")
         XCTAssertEqual(browser.spaceID, tab.spaceID)
+        XCTAssertEqual(browser.selected?.id, tab.id, "the page on screen stays there")
 
         try await library.apply([macSpace], deleted: [], enabled: library.categories)
         library.deleteSpace(try XCTUnwrap(library.spaces.first { $0.id == space }))
@@ -109,6 +110,97 @@ import XCTest
         browser.close(tab)
     }
 
+    /// The search sheet's Incognito switch, on and off again, leaves you on the page you had.
+    func testTheIncognitoSwitchReturnsToYourPage() throws {
+        let browser = Browser()
+        browser.switchSpace(Local.space)
+        browser.open(URL(string: "https://example.com/first")!)
+        let first = try XCTUnwrap(browser.selected)
+        browser.open(URL(string: "https://example.com/last")!)
+        let last = try XCTUnwrap(browser.selected)
+        browser.select(first)
+        browser.editing = .newTab
+        browser.switchSpace(SpaceRow.incognito.id)
+        browser.switchSpace(Local.space)
+        XCTAssertEqual(browser.selectedID, first.id)
+        [first, last].forEach(browser.close)
+    }
+
+    /// A page is pinned once, whatever folder holds it, and only a web page can be kept: a Mac
+    /// refuses a sync with any other. One kept by an earlier version leaves iCloud.
+    func testPinsAreWebPagesAndPinnedOnce() async throws {
+        let library = Library(deviceID: "device-\(UUID())")
+        defer { library.dropSynced(Set(ICloudCategory.allCases)) }
+        let profile = UUID(), space = UUID(), folder = UUID(), enc = JSONEncoder()
+        let row = SpaceRow(id: space, profileID: profile, name: "Work", icon: nil, colorHex: nil)
+        let url = URL(string: "https://example.com/foldered")!, blob = URL(string: "blob:https://example.com/1")!
+        func pin(_ url: URL, in folder: UUID?) throws -> ICloudItem {
+            ICloudItem(category: .pinnedTabs, id: UUID().uuidString, profileID: profile, parentID: space.uuidString,
+                       fields: ["url": try enc.encode(url), "parentFolderID": try enc.encode(folder)])
+        }
+        func shelf(locked: Bool) throws -> ICloudItem {
+            ICloudItem(category: .sidebarFolders, id: folder.uuidString, profileID: profile, parentID: space.uuidString,
+                       fields: ["section": try enc.encode(1), "requiresAuthentication": try enc.encode(locked)])
+        }
+        func pins() -> Int { library.items.values.filter { $0.category == .pinnedTabs && $0.profileID == profile }.count }
+        try await library.apply([try pin(url, in: folder), try shelf(locked: false)], deleted: [], enabled: library.categories)
+        XCTAssertNotNil(library.pin(url, space: space))
+        library.addPinned(url, title: "", space: row)
+        library.addPinned(blob, title: "", space: row)
+        library.addFavourite(blob, profile: profile)
+        XCTAssertEqual(pins(), 1)
+        XCTAssertTrue(library.favourites(profile: profile).isEmpty)
+        try await library.apply([try shelf(locked: true)], deleted: [], enabled: library.categories)
+        XCTAssertNil(library.pin(url, space: space))
+
+        let old = try pin(blob, in: nil)
+        try await library.apply([old], deleted: [], enabled: library.categories)
+        let captured = try await library.capture(library.categories)
+        XCTAssertFalse(captured.contains { $0.key == old.key })
+        XCTAssertEqual(captured.filter { $0.category == .pinnedTabs && $0.profileID == profile }.count, 1)
+    }
+
+    /// A library that couldn't be read is never captured (what it lacks would be deleted
+    /// everywhere), not even after a relaunch, until the journal's records are back.
+    func testAnUnreadableLibraryIsNotCaptured() async throws {
+        let file = Store.directory.appending(path: "library.json")
+        try FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
+        let saved = try? Data(contentsOf: file)
+        defer {
+            UserDefaults.standard.removeObject(forKey: "libraryLost")
+            if let saved { try? saved.write(to: file) } else { try? FileManager.default.removeItem(at: file) }
+        }
+        try Data("{".utf8).write(to: file)
+        _ = Library(deviceID: "device")
+        let library = Library(deviceID: "device")
+        do { _ = try await library.capture(library.categories); XCTFail("captured") } catch {}
+        let space = ICloudItem(category: .spaces, id: UUID().uuidString, profileID: UUID(), parentID: nil, fields: ["name": Data(#""Work""#.utf8)])
+        library.restore([space])
+        let captured = try await library.capture(library.categories)
+        XCTAssertEqual(captured, [space])
+        XCTAssertFalse(Library(deviceID: "device").lost)
+    }
+
+    /// A new icon or name leaves the Mac's exact colours, and a Space without one, alone.
+    func testAThemeEditKeepsColoursItDidNotChange() async throws {
+        let library = Library(deviceID: "device-\(UUID())")
+        defer { library.dropSynced(Set(ICloudCategory.allCases)) }
+        let profile = UUID(), palette = Data(#"{"p3":1}"#.utf8)
+        let coloured = ICloudItem(category: .spaces, id: UUID().uuidString, profileID: profile, parentID: nil, fields: [
+            "name": Data(#""Work""#.utf8), "colors": Data(##"["#6CBAD9"]"##.utf8), "colorHex": Data(##""#6CBAD9""##.utf8), "themePalette": palette])
+        let plain = ICloudItem(category: .spaces, id: UUID().uuidString, profileID: profile, parentID: nil, fields: ["name": Data(#""Plain""#.utf8)])
+        try await library.apply([coloured, plain], deleted: [], enabled: library.categories)
+        for item in [coloured, plain] {
+            var row = try XCTUnwrap(library.spaces.first { $0.id.uuidString == item.id })
+            if row.palette.isEmpty { row.colors = [SpaceRow.plainHex] }
+            row.icon = "star"; row.name = " "
+            library.setTheme(row)
+            var expected = item.fields
+            expected["icon"] = Data(#""star""#.utf8)
+            XCTAssertEqual(library.items[item.key]?.fields, expected)
+        }
+    }
+
     /// The strip colour is the row's background, not text mixed into it.
     func testEdgeColourIgnoresText() throws {
         let image = UIGraphicsImageRenderer(size: CGSize(width: 100, height: 2)).image { context in
@@ -119,5 +211,107 @@ import XCTest
         var white: CGFloat = 0
         color.getWhite(&white, alpha: nil)
         XCTAssertEqual(white, 1, accuracy: 0.01)
+    }
+
+    /// Waits for WebKit to get somewhere, without the network.
+    private func wait(_ what: String, until done: () -> Bool) async throws {
+        for _ in 0..<600 where !done() { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(done(), what)
+    }
+
+    /// A tab whose first load failed has no page to reload or save: both go back to its address.
+    func testATabThatNeverLoadedReloadsItsAddress() async throws {
+        // Nothing listens on port 1, so this fails at once.
+        let url = URL(string: "https://127.0.0.1:1/")!
+        let tab = Tab(.init(id: UUID(), spaceID: Local.space, url: url, title: "Local"))
+        let web = tab.webView
+        try await wait("the load failed") { !web.isLoading && web.url == nil }
+        XCTAssertNil(tab.interactionState)
+        tab.reload()
+        XCTAssertTrue(web.isLoading)
+        XCTAssertEqual(web.url, url)
+        tab.unload()
+        XCTAssertNil(tab.restoreState)
+        XCTAssertEqual(tab.webView.url, url, "put away before it loaded, it loads its address again")
+    }
+
+    /// A page without a title goes by its host, not by the last page's title; a reload keeps its title.
+    func testAnUntitledPageDoesNotKeepTheLastTitle() async throws {
+        let tab = Tab(.init(id: UUID(), spaceID: Local.space, url: URL(string: "about:blank")!, title: "Saved"))
+        let web = tab.webView
+        let a = URL(string: "https://a.example/")!, b = URL(string: "https://b.example/")!, c = URL(string: "https://b.example/c")!
+        web.loadHTMLString("<title>One</title>One", baseURL: a)
+        try await wait("the first page's title") { tab.title == "One" && !web.isLoading }
+        web.loadHTMLString("Two", baseURL: b)
+        try await wait("the second page") { tab.url == b && !web.isLoading }
+        XCTAssertEqual(tab.title, "b.example")
+        web.loadHTMLString("<title>Three</title>Three", baseURL: c)
+        try await wait("the third page's title") { tab.title == "Three" }
+        tab.commit(c, title: "")
+        XCTAssertEqual(tab.title, "Three", "a reload")
+        // Within one site the address changes before the page commits.
+        tab.show(b)
+        tab.commit(b, title: "")
+        XCTAssertEqual(tab.title, "b.example")
+    }
+
+    /// A title arriving late renames the visit it belongs to; only a new address is a new visit.
+    func testALateTitleIsNotAnotherVisit() throws {
+        let browser = Browser()
+        browser.switchSpace(Local.space)
+        let a = URL(string: "https://example.com/a-\(UUID())")!, b = URL(string: "https://example.com/b-\(UUID())")!
+        browser.open(a)
+        let first = try XCTUnwrap(browser.selected)
+        first.onChange()
+        browser.open(b)
+        let second = try XCTUnwrap(browser.selected)
+        second.onChange()
+        let at = try XCTUnwrap(browser.history.first { $0.url == a }).at
+        first.title = "Late"
+        first.onChange()
+        XCTAssertEqual(browser.history.filter { $0.url == a }, [Visit(url: a, title: "Late", at: at)])
+        XCTAssertEqual(browser.history.first?.url, b, "the row kept its place")
+        first.show(b); first.show(a)
+        XCTAssertEqual(browser.history.filter { $0.url == a }.count, 2, "coming back is a visit")
+        for visit in browser.history where visit.url == a || visit.url == b { browser.forget(visit) }
+        first.title = "Later"
+        first.onChange()
+        XCTAssertFalse(browser.history.contains { $0.url == a }, "a deleted visit stays deleted")
+        [first, second].forEach(browser.close)
+    }
+
+    /// A new pin or favourite goes last, past gaps and pins inside folders.
+    func testNewPinsAndFavouritesGoLast() async throws {
+        let library = Library(deviceID: "device-\(UUID())")
+        let profile = UUID(), space = UUID()
+        func item(_ category: ICloudCategory, _ position: Int?, _ fields: [String: Data] = [:]) -> ICloudItem {
+            ICloudItem(category: category, id: UUID().uuidString, profileID: profile, parentID: category == .pinnedTabs ? space.uuidString : nil,
+                       fields: fields.merging(position.map { ["position": Data("\($0)".utf8)] } ?? [:]) { a, _ in a })
+        }
+        let foldered = item(.pinnedTabs, 7, ["parentFolderID": try JSONEncoder().encode(UUID())])
+        let unplaced = item(.pinnedTabs, nil)
+        let favourite = item(.favourites, 4)
+        try await library.apply([foldered, unplaced, favourite], deleted: [], enabled: library.categories)
+        let url = URL(string: "https://example.com/last")!
+        library.addPinned(url, title: "Last", space: SpaceRow(id: space, profileID: profile, name: "Work", icon: nil, colorHex: nil))
+        library.addFavourite(url, profile: profile)
+        func added(_ category: ICloudCategory, not known: [ICloudItem]) -> ICloudItem? {
+            library.items.values.first { $0.category == category && $0.profileID == profile && !known.contains($0) }
+        }
+        XCTAssertEqual(added(.pinnedTabs, not: [foldered, unplaced])?.fields["position"], Data("8".utf8))
+        XCTAssertEqual(added(.favourites, not: [favourite])?.fields["position"], Data("5".utf8))
+        library.dropSynced(Set(ICloudCategory.allCases))
+    }
+
+    /// What an Apple Account change drops (`Sync.run`): every synced record, history too while its switch is off.
+    func testAnAccountChangeDropsHistoryWhileItIsOff() throws {
+        let library = Library(deviceID: "device-\(UUID())")
+        library.syncHistory = true
+        library.addVisit(URL(string: "https://example.com/old-account")!, title: "Old", profile: UUID())
+        library.syncHistory = false
+        library.dropSynced(Set(ICloudCategory.allCases))
+        XCTAssertFalse(library.items.values.contains { $0.category == .history })
+        XCTAssertTrue(library.items.values.allSatisfy { $0.profileID == Local.profile })
+        XCTAssertFalse(library.spaces.isEmpty)
     }
 }

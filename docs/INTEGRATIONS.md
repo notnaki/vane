@@ -95,7 +95,7 @@ These extensions were checked with unmodified packages; see
 | `chrome.sidePanel` | The extension's panel docks to the right of the page, per tab, with a header and a ✕ that always closes it. It follows its tab across Spaces and windows. |
 | `chrome.debugger` | An extension that asks for it can read, click, type in and screenshot pages it has access to. A pill reads "*Extension* is controlling this tab" with **Stop**, and the tab's sidebar row shows a pointer. Only the tab on screen can be driven. |
 | `chrome.tabGroups` | A group is a folder in Today. Extensions can read your folders but change only folders an extension made. Pinned tabs and Favourites can't be grouped. |
-| `chrome.downloads` | Extensions that ask for it save files (web, `data:` and their own `blob:` links, with the profile's cookies) into your downloads folder, and they show in the Library. They can list, pause, resume, cancel, erase, show and open the profile's downloads and hear when they change. Opening a file needs `downloads.open` and, in the last 5 seconds, a click on the extension's button or a click or key press that went to one of its own pages; typing in a website doesn't count, even if an extension page takes focus right after. `overwrite` replaces the old file only once the new one has finished, and never a file another download, running or paused, is still writing, even under a name that differs only in case. Tidy Downloads leaves names an extension chose alone. Private-window downloads stay hidden. |
+| `chrome.downloads` | Extensions that ask for it save files (web, `data:` and their own `blob:` links, with the profile's cookies) into your downloads folder, and they show in the Library. They can list, pause, resume, cancel, erase, show and open the profile's downloads and hear when they change. `removeFile` moves a finished file to the Trash. Opening a file needs `downloads.open` and, in the last 5 seconds, a click on the extension's button or a click or key press that went to one of its own pages; typing in a website doesn't count, even if an extension page takes focus right after. `overwrite` replaces the old file only once the new one has finished, and never a file another download, running or paused, is still writing, even under a name that differs only in case. Tidy Downloads leaves names an extension chose alone. Private-window downloads stay hidden. |
 | `chrome.bookmarks` | Extensions read and change your bookmarks. Your folders and unfiled pages appear under **Other bookmarks**; the **Bookmarks bar** stays empty. Changes fire Chrome's events. |
 | `chrome.history`, `chrome.topSites` | Extensions search, add and remove history and hear about visits and removals. `topSites` lists your 20 most-visited pages. Private windows keep no history, so extensions never see it. |
 | `chrome.sessions` | Extensions list and reopen tabs closed since Vane started, like ⇧⌘T. They see a closed tab's address only with `tabs` or access to that site. |
@@ -272,11 +272,12 @@ treated as page content, but answers can still be wrong or swayed by the page.
 
 ### Link summaries and titles
 
-With **Settings → Max → Link Previews** on, pausing over a link
-shows its title, screenshot and description. With Max on, a two-sentence summary follows.
+With **Settings → Max → Link Previews** on, holding Shift while pausing over a link
+shows its title, screenshot and description. Search results and shared links on supported
+sites preview without Shift. With Max on, a two-sentence summary follows.
 Battery Saver pauses link previews.
 
-With **Rename favourite and pinned tab titles** on, right-click a pinned tab and choose
+With **Tidy Tab Titles** on, right-click a pinned tab and choose
 **Regenerate Title** for a fresh name. It replaces a manual rename too; if it fails, the
 current name stays.
 

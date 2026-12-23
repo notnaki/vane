@@ -20,7 +20,7 @@ import AVFoundation
         .onChange(of: phase) { _, phase in
             if phase == .active { model.browser.archiveIdle(); Task { await model.sync.run() } }
             // Pending tab and history writes land before the app can be suspended.
-            if phase == .background { model.browser.flush(wait: true) }
+            if phase == .background { model.browser.flush(wait: true); model.sync.finishInBackground() }
         }
         // A hardware keyboard on iPad (and iPhone): the Mac's shortcuts, listed when ⌘ is held.
         .commands {
@@ -32,10 +32,10 @@ import AVFoundation
                 Button("Reopen Closed Tab") { browser.reopenClosed() }.keyboardShortcut("t", modifiers: [.command, .shift])
             }
             CommandMenu("Page") {
-                Button("Reload") { browser.selected?.webView.reload() }.keyboardShortcut("r")
+                Button("Reload") { browser.selected?.reload() }.keyboardShortcut("r")
                 Button("Back") { browser.selected?.webView.goBack() }.keyboardShortcut("[")
                 Button("Forward") { browser.selected?.webView.goForward() }.keyboardShortcut("]")
-                Button("Find on Page") { browser.selected?.webView.findInteraction?.presentFindNavigator(showingReplace: false) }.keyboardShortcut("f")
+                Button("Find on Page") { browser.selected?.find() }.keyboardShortcut("f")
                 Button("Show All Tabs") { browser.editing = nil; browser.select(nil) }.keyboardShortcut("\\", modifiers: [.command, .shift])
             }
         }
@@ -63,8 +63,8 @@ import AVFoundation
         }
         library.onSpacesChanged()
         library.onEdit = { sync.soon() }
-        browser.onVisit = { tab in
-            if let profile = library.publishingProfile(for: tab.spaceID) { library.addVisit(tab.url, title: tab.title, profile: profile) }
+        browser.onVisit = { visit, space in
+            if let profile = library.publishingProfile(for: space) { library.addVisit(visit.url, title: visit.title, profile: profile) }
         }
         browser.syncedHistory = { library.syncHistory ? library.syncedHistory : [] }
         browser.onTabsChanged = { sync.soon() }
@@ -75,7 +75,9 @@ import AVFoundation
             browser.tabs.enumerated().compactMap { index, tab in
                 guard ["http", "https"].contains(tab.url.scheme ?? ""), let profile = library.publishingProfile(for: tab.spaceID) else { return nil }
                 let space = library.spaces.first { $0.id == tab.spaceID && !$0.isLocal }?.id
-                return RemoteTab(id: "\(device)|\(profile)|\(tab.id.uuidString)", deviceID: device, deviceName: library.deviceName,
+                // The Space is part of the identity: deleting it retires the records of the tabs in it
+                // for good, so a tab moved out of one needs a new record.
+                return RemoteTab(id: "\(device)|\(profile)|\(space?.uuidString ?? "")|\(tab.id.uuidString)", deviceID: device, deviceName: library.deviceName,
                                  profileID: profile, spaceID: space, url: tab.url, title: tab.title, position: index, at: nil)
             }
         }
@@ -83,12 +85,12 @@ import AVFoundation
 
     /// Widgets, controls, Shortcuts and links from other apps all end up here.
     func handle(_ link: VaneLink) {
+        // Recent, so the new-search sheet doesn't open over the page as Vane comes forward; it also closes open sheets.
+        browser.externalOpen = .now
         switch link {
         case .search:
             browser.editing = .newTab
         case .open(let url):
-            // Recent, so the new-search sheet doesn't open over the page as Vane comes forward.
-            browser.externalOpen = .now
             browser.open(url)
         }
     }

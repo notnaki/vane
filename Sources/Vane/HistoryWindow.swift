@@ -15,7 +15,11 @@ import SwiftUI
 
     /// Every "clear all history" entry point: the live database, then local recovery points.
     package static func clearAll(_ store: Store) async -> Bool {
-        do { try await SyncHooks.clearHistory(store, nil); return true }
+        do {
+            try await SyncHooks.clearHistory(store, nil)
+            if let profile = store.profileID { forgetTraces(profile) }
+            return true
+        }
         catch {
             let alert = StyledAlert()
             alert.symbol = "clock.arrow.circlepath"
@@ -25,6 +29,12 @@ import SwiftUI
             alert.runModal()
             return false
         }
+    }
+
+    /// The visited hosts also live on as favicon file names and ⌘⇧T entries.
+    package static func forgetTraces(_ profileID: UUID) {
+        ClosedTabs.forget(profileID: profileID)
+        _ = Favicons.forget(profileID, keeping: Favicons.kept(for: profileID))
     }
 
     package static let clearAllText = "Local recovery points are also deleted. Bookmarks, saved passwords and exported backups are not affected."

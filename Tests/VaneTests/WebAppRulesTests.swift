@@ -25,6 +25,17 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertFalse(WebAppRules.inScope(u("https://example.com/apple"), scope: u("https://example.com/app")))
     }
 
+    func testAnAttachmentDownloadsEvenWhenWebKitCanShowIt() throws {
+        func response(_ disposition: String?) throws -> HTTPURLResponse {
+            try XCTUnwrap(HTTPURLResponse(url: u("https://example.com/report.pdf"), statusCode: 200, httpVersion: nil,
+                                          headerFields: disposition.map { ["content-disposition": $0] }))
+        }
+        XCTAssertTrue(WebAppRules.downloads(try response("Attachment; filename=report.pdf"), canShow: true))
+        XCTAssertFalse(WebAppRules.downloads(try response("inline"), canShow: true))
+        XCTAssertFalse(WebAppRules.downloads(try response(nil), canShow: true))
+        XCTAssertTrue(WebAppRules.downloads(try response(nil), canShow: false))
+    }
+
     func testScopeFromManifestStaysOnTheStartOrigin() {
         let start = u("https://mail.example.com/app/inbox")
         XCTAssertEqual(WebAppRules.scope(start: start, manifestScope: "/app/"), u("https://mail.example.com/app/"))
@@ -57,6 +68,7 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertEqual(WebAppRules.cookieDomains(scopeHost: "www.youtube.com"), ["youtube.com", "google.com"])
         XCTAssertEqual(WebAppRules.cookieDomains(scopeHost: "news.bbc.co.uk"), ["bbc.co.uk"])
         XCTAssertEqual(WebAppRules.cookieDomains(scopeHost: "linear.app"), ["linear.app"])
+        XCTAssertEqual(WebAppRules.cookieDomains(scopeHost: "192.168.0.5"), ["192.168.0.5"])
         let domains = WebAppRules.cookieDomains(scopeHost: "youtube.com")
         XCTAssertTrue(WebAppRules.cookieMatches(".accounts.google.com", domains: domains))
         XCTAssertTrue(WebAppRules.cookieMatches("youtube.com", domains: domains))

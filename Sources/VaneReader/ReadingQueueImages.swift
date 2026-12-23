@@ -45,14 +45,17 @@ struct ReadingQueueImages: ReadingQueueImageLoading {
               let w = properties[kCGImagePropertyPixelWidth] as? Int,
               let h = properties[kCGImagePropertyPixelHeight] as? Int,
               w > 0, h > 0, w <= 40_000_000 / h,
-              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+              // A thumbnail at full size: the only decode that turns a photo upright, as the page shows it.
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: max(w, h), kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination), data.length <= ReadingArticleCodec.imageLimit else { return nil }
         let output = data as Data
         return Raster(resource: .init(name: UUID().uuidString.lowercased() + ".png", byteCount: output.count,
-            digest: ReadingArticleCodec.digest(output), pixelWidth: w, pixelHeight: h), data: output)
+            digest: ReadingArticleCodec.digest(output), pixelWidth: image.width, pixelHeight: image.height), data: output)
     }
     func collect(urls: [URL]) async -> ReadingQueueImageResult {
         var result = ReadingQueueImageResult(), seen = Set<String>()

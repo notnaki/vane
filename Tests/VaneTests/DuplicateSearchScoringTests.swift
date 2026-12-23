@@ -43,6 +43,11 @@ import SQLite3
         XCTAssertEqual(LocalSuggestionReader.read(db, query: "ghp", limit: 8).map(\.url),
                        [youtube.absoluteString, other.absoluteString], "Fuzzy matching still includes duplicate pages")
         XCTAssertTrue(LocalSuggestionReader.read(db, query: "missing", limit: 8).isEmpty)
+        XCTAssertTrue(LocalSuggestionReader.read(db, query: "y", limit: 8).isEmpty)
+        XCTAssertEqual(LocalSuggestionReader.mostVisited(db, startingWith: "y"), [youtube.absoluteString],
+                       "One letter still finds a visited site to complete")
+        XCTAssertEqual(LocalSuggestionReader.mostVisited(db, startingWith: "%"), [])
+        XCTAssertEqual(LocalSuggestionReader.mostVisited(db, startingWith: "w"), [], "www. is not the site's name")
         XCTAssertTrue(store.retitle(other, title: "Missing"))
         XCTAssertEqual(LocalSuggestionReader.read(db, query: "missing", limit: 8).map(\.url), [other.absoluteString])
         XCTAssertEqual(store.history(matching: "cafe").count, 2, "The other page's committed retitle must be visible")

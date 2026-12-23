@@ -228,8 +228,13 @@ import Darwin
                                 : try Self.item(Metadata(article), category: .readingQueue, id: id, profile: profile))
                         }
                         if enabled.contains(.offlineArticles), article.hasOfflineContent != false {
-                            items.append(identitiesOnly ? ICloudItem(category: .offlineArticles, id: id, profileID: profile, parentID: nil, fields: [:])
-                                : try Self.offlineItem(candidate))
+                            guard !identitiesOnly else {
+                                items.append(ICloudItem(category: .offlineArticles, id: id, profileID: profile, parentID: nil, fields: [:])); continue
+                            }
+                            // Too large for one record: kept here, rather than stopping every sync.
+                            let item = try Self.offlineItem(candidate)
+                            items.append(ICloudCloudRecordPayload.fits(item) ? item
+                                : .unsyncable(category: .offlineArticles, id: id, profileID: profile))
                         }
                     }
                     return items

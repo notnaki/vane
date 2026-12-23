@@ -174,6 +174,7 @@ package final class VaneWindow: NSWindow {
     func cancelSidebarResize() -> Bool {
         cancelLiveSidebarResize()
         let waiting = sidebarResizePreparation?.awaitingPaint == true
+        sidebarResizePreparation?.commitsOnCancel = false
         sidebarResizePreparation?.cancel()
         sidebarResizePreparation = nil
         return waiting
@@ -237,7 +238,12 @@ package final class VaneWindow: NSWindow {
             isCurrent: { [weak self, weak store] in
                 guard let self, let store else { return false }
                 return store.window === self && store.profileVisible && store.sidebarShown && !store.libraryOpen
-            }, commit: { [weak store] in store?.sidebarShown = false })
+            }, commit: { [weak self, weak store] in
+                guard let self, let store, store.window === self else { return }
+                store.sidebarShown = false
+            })
+        // A tab switched before the paint must not swallow the ⌘S.
+        preparation.commitsOnCancel = true
         sidebarResizePreparation = preparation
         preparation.start()
         return true
@@ -960,6 +966,10 @@ final class TrafficLightRest: NSView {
         return TabStore.all.first { $0.window?.isKeyWindow == true } ?? main
     }
 
+    /// A command that needs a window when there is none. Nil over a website's own popup,
+    /// where `current` is nil on purpose.
+    package static func openIfNone() -> TabStore? { WebsitePopupWindow.owns(NSApp.keyWindow) ? nil : open() }
+
     // MARK: ⌘W
 
     /// What ⌘W closes.
@@ -1043,7 +1053,15 @@ final class TrafficLightRest: NSView {
     /// own to raise and no chrome on screen to act on. See `Windows.hop`.
     package static var main: TabStore? {
         let ordinary = TabStore.all.filter { !$0.isLittle && !$0.isParked && $0.window != nil }
-        return ordinary.first { $0.window?.isKeyWindow == true } ?? ordinary.last
+        return front(ordinary)
+    }
+
+    /// The key window, else the one in front, else the newest.
+    private static func front(_ stores: [TabStore]) -> TabStore? {
+        if stores.count < 2 { return stores.first }
+        if let key = stores.first(where: { $0.window?.isKeyWindow == true }) { return key }
+        let ordered = (NSApp as NSApplication?)?.orderedWindows ?? []
+        return ordered.lazy.compactMap { window in stores.first { $0.window === window } }.first ?? stores.last
     }
 
     /// The window the menus act on, restricted to one profile — and to one kind of window.
@@ -1065,14 +1083,14 @@ final class TrafficLightRest: NSView {
             $0.profileID == profileID && !$0.isLittle && !$0.isParked
                 && $0.window != nil && $0.isPrivate == isPrivate
         }
-        return mine.first { $0.window?.isKeyWindow == true } ?? mine.last
+        return front(mine)
     }
 
     @discardableResult
     package static func open(isPrivate: Bool = false, urls: [URL] = [],
                      profile: Profile? = nil, space: Space? = nil,
                      parked: [String: Parked] = [:], focus: Bool = true,
-                     session: [Session.Entry]? = nil, selected: UUID? = nil,
+                     session: [Session.Entry]? = nil, selected: UUID? = nil, frame: String? = nil,
                      restoringLegacySession: Bool = false, recoveringSession: Bool = false) -> TabStore {
         let profile = isPrivate ? .incognito : profile ?? space.flatMap { s in
             ProfileManager.shared.profiles.first { $0.id == s.profileID }
@@ -1136,8 +1154,13 @@ final class TrafficLightRest: NSView {
         let name = isPrivate ? "" : "VaneMain"
         // Windows, not stores: a window that has hopped profiles holds several, and cascading
         // the first real window off a parked one would lose the saved frame.
-        if TabStore.all.contains(where: { $0 !== store && !$0.isParked }) {
-            window.cascadeTopLeft(from: NSPoint(x: 40, y: 40))
+        if let frame {
+            window.setFrame(from: frame)      // moved onto a screen that is still there
+        } else if TabStore.all.contains(where: { $0 !== store && !$0.isParked }) {
+            // Beside the window in front, on its screen. A zero point leaves that one where it
+            // is and answers with where the next belongs.
+            let front = TabStore.all.filter { $0 !== store && !$0.isParked && !$0.isLittle }
+            window.cascadeTopLeft(from: Windows.front(front)?.window?.cascadeTopLeft(from: .zero) ?? NSPoint(x: 40, y: 40))
         } else if name.isEmpty || !window.setFrameUsingName(name) {
             window.center()
         }
@@ -1145,7 +1168,10 @@ final class TrafficLightRest: NSView {
         // `UserDefaults.vane`, so a `VANE_DATA_DIR` instance still inherits the real app's
         // window size. Cosmetic, and the upgrade path is saving the frame ourselves — a
         // whole second frame-restoration path for a window that opens in the right place.
+        // Taking the name moves the window to the frame last saved under it, too.
+        let placed = window.frame
         window.setFrameAutosaveName(name)
+        window.setFrame(placed, display: false)
         store.window = window
         // Here, not only in `BrowserWindow.onAppear`: the content view appears before the
         // window is on the store, so a Space pinned to light or dark came up wearing the
@@ -1330,7 +1356,14 @@ final class TrafficLightRest: NSView {
         }
         func windowDidBecomeKey(_ n: Notification) {
             recentre()
-            MainActor.assumeIsolated { rebuild(); SharedTabs.refreshPresentation(); store.extensions.sync() }
+            MainActor.assumeIsolated {
+                // Another window's profile stayed the one the menus export and delete.
+                if !store.isPrivate, ProfileManager.shared.active.id != store.profileID,
+                   let profile = ProfileManager.shared.profiles.first(where: { $0.id == store.profileID }) {
+                    ProfileManager.shared.active = profile
+                }
+                rebuild(); SharedTabs.refreshPresentation(); store.extensions.sync()
+            }
         }
         func windowDidResignKey(_ n: Notification) {
             recentre()
@@ -2598,6 +2631,8 @@ extension TabStore {
         package var spaces: [String]?
         /// Selected tab identity per window. Optional so every v1-v3 file still decodes.
         package var selected: [String?]?
+        /// Each window's `frameDescriptor`; nil for one in full screen. Optional, like the rest.
+        var frames: [String?]? = nil
     }
 
     /// One validated generation supplies every restoration field. Keep the file choice
@@ -2607,6 +2642,7 @@ extension TabStore {
         package let splits: [[Split.Saved]]
         package let spaces: [UUID?]
         let selected: [UUID?]
+        let frames: [String?]
         let hasIdentityFormat: Bool
 
         var urls: [URL] {
@@ -2651,11 +2687,12 @@ extension TabStore {
     /// ponytail: no writer for v1 or v2. Downgrading loses the session once, and a browser
     /// that can be downgraded mid-session is not a thing anyone does twice.
     package nonisolated static func encode(_ windows: [[Entry]], splits: [[Split.Saved]] = [],
-                       spaces: [String] = [], selected: [String?] = []) -> Data? {
+                       spaces: [String] = [], selected: [String?] = [], frames: [String?] = []) -> Data? {
         try? JSONEncoder().encode(Disk(version: 4, windows: windows,
                                        splits: splits.contains { !$0.isEmpty } ? splits : nil,
                                        spaces: spaces.isEmpty ? nil : spaces,
-                                       selected: selected.isEmpty ? nil : selected))
+                                       selected: selected.isEmpty ? nil : selected,
+                                       frames: frames.contains { $0 != nil } ? frames : nil))
     }
 
     package static func decode(_ data: Data) -> [[Entry]] { disk(data).windows }
@@ -2674,12 +2711,15 @@ extension TabStore {
                     saved.spaces.flatMap { $0.indices.contains(index) ? UUID(uuidString: $0[index]) : nil }
                 }, selected: saved.windows.indices.map { index in
                     saved.selected.flatMap { $0.indices.contains(index) ? $0[index].flatMap(UUID.init(uuidString:)) : nil }
+                }, frames: saved.windows.indices.map { index in
+                    saved.frames.flatMap { $0.indices.contains(index) ? $0[index] : nil }
                 }, hasIdentityFormat: saved.version == 4)
         }
         guard let legacy = try? JSONDecoder().decode([[String]].self, from: data),
               legacy.flatMap({ $0 }).allSatisfy({ TabAddress.restorable(URL(string: $0)) }) else { return nil }
         return RestorationSnapshot(windows: legacy.map { $0.map { Entry(url: $0) } }, splits: [],
                                    spaces: legacy.map { _ in nil }, selected: legacy.map { _ in nil },
+                                   frames: legacy.map { _ in nil },
                                    hasIdentityFormat: false)
     }
 
@@ -2751,6 +2791,13 @@ extension TabStore {
         return await SessionPersistence.shared.perform(file: destination, requiresPendingWrite: true) { forgetFile(space: id, file: destination) }
     }
 
+    /// A Space edited while its profile has no window: the row its last window left would
+    /// bring the old tabs back at the next launch. A profile with a window is saved anew.
+    package static func forgetIfClosed(space id: UUID, in profileID: UUID) async {
+        guard !TabStore.all.contains(where: { !$0.isPrivate && !$0.isLittle && $0.profileID == profileID }) else { return }
+        await forgetAsync(space: id, in: profileID)
+    }
+
     package struct StagedForget: Sendable {
         fileprivate let file: URL
         fileprivate let before: RecoverySnapshots.Generations
@@ -2805,6 +2852,7 @@ extension TabStore {
         snapshot.splits = snapshot.splits.map { list in kept.map { list.indices.contains($0) ? list[$0] : [] } }
         snapshot.spaces = kept.map { spaces.indices.contains($0) ? spaces[$0] : "" }
         snapshot.selected = snapshot.selected.map { list in kept.map { list.indices.contains($0) ? list[$0] : nil } }
+        snapshot.frames = snapshot.frames.map { list in kept.map { list.indices.contains($0) ? list[$0] : nil } }
         guard let updated = try? JSONEncoder().encode(snapshot) else { return false }
         return RecoverySnapshots.write(updated, to: file, valid: readable)
     }
@@ -2834,7 +2882,7 @@ extension TabStore {
         var succeeded = true
         // A row's interactionState travels raw; base64 is applied with the JSON off main.
         var byProfile: [UUID: [(entries: [(entry: Entry, state: Data?)], splits: [Split.Saved], space: String,
-                                       selected: String?)]] = [:]
+                                       selected: String?, frame: String?)]] = [:]
         // Restore opens each window in sequence. Save back-to-front so the window the
         // user was working in comes forward last, regardless of its creation order.
         let frontToBack = NSApp.orderedWindows
@@ -2865,22 +2913,26 @@ extension TabStore {
             // real window elsewhere is unaffected: the empty row is filtered out below.
             guard !store.isParked else {
                 byProfile[store.profileID, default: []]
-                    .append((entries: [], splits: [], space: "", selected: nil))
+                    .append((entries: [], splits: [], space: "", selected: nil, frame: nil))
                 continue
             }
             let entries = store.tabs.compactMap { tab -> (entry: Entry, state: Data?)? in
                 // currentURL, not web.url: a suspended tab has no live page and would
                 // otherwise drop out of its own session.
-                guard let u = tab.currentURL,
-                      TabAddress.restorable(u) else { return nil }
-                let snap = tab.snapshot
+                // A pin or favourite on a page that can't come back (a local file, an
+                // extension's page) comes back at its home: the row itself must not go.
+                let pages: [URL?] = [tab.currentURL, tab.stays ? tab.homeURL : nil]
+                guard let u = pages.lazy.compactMap({ $0 }).first(where: { TabAddress.restorable($0) }) else { return nil }
+                let snap = u == tab.currentURL ? tab.snapshot
+                    : Parked(title: TabStore.homeTitle(known: tab.history.title(for: u), url: u))
                 return (Entry(id: tab.id.uuidString, url: u.absoluteString, title: snap.title,
                               kind: tab.kind, home: tab.homeURL?.absoluteString, customName: tab.workspaceName,
                               needsRecovery: tab.needsRecovery ? true : nil), snap.state)
             }
             byProfile[store.profileID, default: []]
                 .append((entries, store.savedSplits, store.currentSpaceID?.uuidString ?? "",
-                         store.current?.uuidString))
+                         store.current?.uuidString,
+                         store.window.flatMap { $0.styleMask.contains(.fullScreen) ? nil : $0.frameDescriptor }))
         }
         for (profileID, windows) in byProfile {
             // Windows are dropped as whole rows, so a window's splits and its Space never
@@ -2889,13 +2941,14 @@ extension TabStore {
             let destination = file(profileID)
             let rows = kept.map(\.entries), splits = kept.map(\.splits)
             let spaces = kept.map(\.space), selected = kept.map(\.selected)
+            let frames = kept.map(\.frame)
             let write: @Sendable () -> Bool = {
                 let entries = rows.map { window in window.map { row in
                     var entry = row.entry
                     entry.state = row.state?.base64EncodedString()
                     return entry
                 } }
-                guard let data = encode(entries, splits: splits, spaces: spaces, selected: selected) else { return false }
+                guard let data = encode(entries, splits: splits, spaces: spaces, selected: selected, frames: frames) else { return false }
                 return RecoverySnapshots.write(data, to: destination, valid: readable)
             }
             if background {
@@ -2954,6 +3007,7 @@ extension TabStore {
                                      parked: identified ? [:] : parked(entries),
                                      session: identified ? normalizedEntries(entries) : nil,
                                      selected: selected.indices.contains(i) ? selected[i] : nil,
+                                     frame: snapshot.frames.indices.contains(i) ? snapshot.frames[i] : nil,
                                      restoringLegacySession: !identified, recoveringSession: recoveringFile || Crash.didCrashLastLaunch)
             // After the window exists, because a split is named by its panes' urls and the
             // tabs that carry them are made by `TabStore.init`.

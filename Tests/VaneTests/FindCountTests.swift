@@ -1,0 +1,57 @@
+import WebKit
+import XCTest
+@testable import vane
+
+/// "2 of 3" must name the matches next and previous actually visit.
+@MainActor final class FindCountTests: XCTestCase {
+    private func steps(_ html: String, _ query: String, forward: [Bool]) async throws -> [String] {
+        TestEnvironment.prepare()
+        let store = TabStore(isPrivate: true, profileID: UUID())
+        defer { TabStore.all.removeAll { $0 === store }; SharedTabs.release(store.tabs) }
+        let tab = store.newBlankTab(focus: true)
+        let web = tab.web
+        web.loadSimulatedRequest(URLRequest(url: URL(string: "https://find.test/")!),
+                                 responseHTML: "<meta charset=utf-8><body id=ready>" + html)
+        try await compatibilityWait {
+            try await web.evaluateJavaScript("document.readyState === 'complete' && !!document.getElementById('ready')") as? Bool == true
+        }
+        let find = Find()
+        var out: [String] = []
+        for (i, forward) in forward.enumerated() {
+            await find.run(query, in: tab, forward: forward, fresh: i == 0)
+            out.append(Find.label(index: find.index, count: find.count, query: query))
+        }
+        return out
+    }
+
+    func testCountIsWhatNextVisits() async throws {
+        let fourTimes = [true, true, true, true]
+        let hidden = try await steps("""
+            <div style='display:none'>apple apple</div><p>apple</p><p style='visibility:hidden'>apple</p><p>apple</p>
+            """, "apple", forward: fourTimes)
+        XCTAssertEqual(hidden, ["1 of 2", "2 of 2", "1 of 2", "2 of 2"], "Text that isn't drawn isn't a match")
+        let accents = try await steps("<p>café</p><p>x  cafe</p><p>CAFÉ</p>", "cafe", forward: fourTimes)
+        XCTAssertEqual(accents, ["1 of 3", "2 of 3", "3 of 3", "1 of 3"])
+        let spaces = try await steps("<p>it\u{2019}s&nbsp;red</p><p>it's\n   red</p>", "it's red", forward: [true, true])
+        XCTAssertEqual(spaces, ["1 of 2", "2 of 2"])
+        // Split across elements: only WebKit's own total sees both.
+        let split = try await steps("<p><b>ap</b>ple</p><p>apple</p>", "apple", forward: [true, true, false])
+        XCTAssertEqual(split, ["1 of 2", "2 of 2", "1 of 2"])
+        let none = try await steps("<p>pear</p>", "apple", forward: [true])
+        XCTAssertEqual(none, ["No results"])
+    }
+
+    func testPositionTrustsWebKitsTotal() {
+        func at(_ measured: (Int, Int)?, _ total: Int?, fresh: Bool = false) -> [Int] {
+            let p = Find.position(measured: measured.map { (count: $0.0, index: $0.1) }, total: total,
+                                  index: 2, count: 4, forward: true, fresh: fresh)
+            return [p.index, p.count]
+        }
+        XCTAssertEqual(at((5, 3), 5), [3, 5])
+        XCTAssertEqual(at((5, 3), 7), [3, 7], "steps on from match 2")
+        XCTAssertEqual(at((5, 3), 7, fresh: true), [3, 7])
+        XCTAssertEqual(at((9, 9), 4, fresh: true), [4, 4])
+        XCTAssertEqual(at(nil, nil), [3, 4])
+        XCTAssertEqual(at(nil, 0, fresh: true), [1, 1], "WebKit found one, so there is one")
+    }
+}

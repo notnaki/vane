@@ -68,7 +68,11 @@ import WebKit
 
     /// `dictionary(forKey:)` hands back `[String: Any]` of NSNumbers. Values that are not
     /// numbers — a hand-edited plist, a future schema — are dropped rather than crashing.
+    ///
+    /// Private windows share one table that is never written down and goes with the last of
+    /// them (`forgetPrivate`).
     private static func table(_ profile: UUID) -> [String: Double] {
+        if profile == Profile.incognito.id { return privateTable }
         let raw = defaults.dictionary(forKey: key(profile)) ?? [:]
         return raw.compactMapValues { ($0 as? NSNumber)?.doubleValue }
     }
@@ -76,9 +80,13 @@ import WebKit
     /// An empty table removes the key outright, so a profile that has been reset leaves
     /// nothing behind for `forget(profile:)` — or for a plist reader — to find.
     private static func write(_ table: [String: Double], _ profile: UUID) {
+        if profile == Profile.incognito.id { privateTable = table; return }
         if table.isEmpty { defaults.removeObject(forKey: key(profile)) }
         else { defaults.set(table, forKey: key(profile)) }
     }
+
+    private static var privateTable: [String: Double] = [:]
+    package static func forgetPrivate() { privateTable = [:] }
 
     // MARK: - Read and write a level
 
@@ -160,10 +168,7 @@ import WebKit
         let level = next(web.pageZoom)
         web.pageZoom = level
         tab.zoom = level                 // the pill's chip
-        // A private window reads stored levels — a site you zoomed yesterday is still
-        // readable today — but writes nothing, because "which sites did you zoom" is
-        // exactly the browsing record private mode exists not to keep.
-        guard !tab.isPrivate, let url = tab.currentURL else { return }
+        guard let url = tab.currentURL else { return }
         set(level, for: url, profile: tab.profileID)
         propagate(Zoom.level(for: url, profile: tab.profileID), from: tab, url: url)
     }

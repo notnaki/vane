@@ -42,10 +42,9 @@ import SwiftUI
     /// Cleared when the tab navigates anywhere, since the reader document goes with it.
     package static var watch: [UUID: NSKeyValueObservation] = [:]
     package static var entering: [UUID: UUID] = [:]
-    package static var retained: [UUID: (generation: UUID, extraction: Extraction)] = [:]
+    package static var retained: [UUID: Extraction] = [:]
     package static func savedExtraction(for tab: Tab) -> Extraction? {
-        guard isOn(tab), let entry = retained[tab.id], entry.generation == tab.readingDocumentGeneration else { return nil }
-        return entry.extraction
+        isOn(tab) ? retained[tab.id] : nil
     }
     static func navigationCommitted(_ tab: Tab) { forget(tab: tab) }
     static func forget(tab: Tab) {

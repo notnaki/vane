@@ -186,7 +186,11 @@ extension PageCapture {
         }
         for name in [NSWindow.willCloseNotification, NSWindow.didResignKeyNotification] {
             NotificationCenter.default.publisher(for: name, object: window)
-                .sink { [weak self] _ in self?.cancel() }.store(in: &subscriptions)
+                .sink { [weak self] _ in
+                    // Once it is taking the picture, switching away does not spoil it.
+                    if name == NSWindow.didResignKeyNotification, self?.taking == true { return }
+                    self?.cancel()
+                }.store(in: &subscriptions)
         }
         NSAccessibility.post(element: overlay, notification: .announcementRequested,
             userInfo: [.announcement: "Capture mode. Click an element or drag a region. Return captures the highlighted region or visible page. Escape cancels.", .priority: NSAccessibilityPriorityLevel.high.rawValue])

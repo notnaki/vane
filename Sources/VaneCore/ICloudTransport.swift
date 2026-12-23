@@ -636,7 +636,13 @@ public enum ICloudAccountChangeAdmission {
             return queued[id]
         }
         guard !records.isEmpty else { return nil }
-        return .init(recordsToSave: Array(records.prefix(ICloudLimits.batchCount)), atomicByZone: false)
+        // One request holds 2 MB besides assets, and one record up to 256 KB inline.
+        var bytes = 0
+        let batch = records.prefix(ICloudLimits.batchCount).prefix { record in
+            defer { bytes += (record.encryptedValues["payload"] as? Data)?.count ?? 0 }
+            return bytes < 1_000_000
+        }
+        return .init(recordsToSave: Array(batch), atomicByZone: false)
     }
     func exchangeFences(_ outgoing: [ICloudDeletionFence]) async throws -> [ICloudDeletionFence] {
         let ticket = generation

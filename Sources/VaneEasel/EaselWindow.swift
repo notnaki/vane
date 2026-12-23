@@ -113,6 +113,7 @@ private struct EaselEditor: View {
     @State private var title = ""
     @State private var viewport = CGPoint.zero
     @FocusState private var canvasFocused: Bool
+    @FocusState private var titleFocused: Bool
     private var board: EaselBoard { repository.board(boardID) ?? EaselBoard() }
     var body: some View {
         ZStack(alignment: .top) {
@@ -149,7 +150,8 @@ private struct EaselEditor: View {
             VStack(alignment: .leading, spacing: 18) {
                 TextField("Untitled Easel", text: $title)
                     .textFieldStyle(.plain).font(.system(size: 13, weight: .semibold))
-                    .onChange(of: title) { session.edit { $0.title = String(title.prefix(200)) } }
+                    .focused($titleFocused)
+                    .onChange(of: title) { if titleFocused { session.edit(merging: "title") { $0.title = String(title.prefix(200)) } } }
                     .accessibilityLabel("Easel name")
                 if drawing || selected != nil {
                     ScrollView(.vertical) { properties }.scrollIndicators(.hidden)
@@ -166,9 +168,9 @@ private struct EaselEditor: View {
                     .accessibilityLabel("Reset zoom").accessibilityValue("\(Int(zoom * 100)) percent")
                 Button { zoom = min(2, zoom + 0.25) } label: { Image(systemName: "plus") }.vaneTooltip("Zoom in").accessibilityLabel("Zoom in")
                 Divider().frame(height: 22)
-                Button { session.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                Button { titleFocused = false; session.undo() } label: { Image(systemName: "arrow.uturn.backward") }
                     .vaneTooltip("Undo", shortcut: "⌘Z").accessibilityLabel("Undo").disabled(!repository.canUndo(boardID))
-                Button { session.redo() } label: { Image(systemName: "arrow.uturn.forward") }
+                Button { titleFocused = false; session.redo() } label: { Image(systemName: "arrow.uturn.forward") }
                     .vaneTooltip("Redo", shortcut: "⇧⌘Z").accessibilityLabel("Redo").disabled(!repository.canRedo(boardID))
             }.buttonStyle(TactileButtonStyle()).font(.system(size: 13)).padding(12)
                 .background(EaselColors.panel, in: .rect(cornerRadius: 10)).padding(16)
@@ -183,7 +185,10 @@ private struct EaselEditor: View {
         .onChange(of: zoom) {
             session.insertionPoint = CGPoint(x: max(0, viewport.x / zoom) + 80, y: max(0, viewport.y / zoom) + 80)
         }
-        .onChange(of: board.title) { title = board.title }
+        // Saves land after the typing that made them, so while the name is being typed what
+        // comes back is an older one; and only typing is an edit, never a name coming back.
+        .onChange(of: board.title) { if !titleFocused { title = board.title } }
+        .onChange(of: titleFocused) { if !titleFocused, repository.pendingWrites == 0 { title = board.title } }
         .onChange(of: board.items) {
             session.pruneLiveItems()
         }
@@ -325,7 +330,7 @@ private struct EaselEditor: View {
             let step = press.modifiers.contains(.shift) ? 10.0 : 1.0
             let dx = press.key == .leftArrow ? -step : press.key == .rightArrow ? step : 0
             let dy = press.key == .upArrow ? -step : press.key == .downArrow ? step : 0
-            _ = session.edit { board in
+            _ = session.edit(merging: "nudge \(item.id)") { board in
                 guard let index = board.items.firstIndex(where: { $0.id == item.id }) else { return }
                 board.items[index] = EaselItemLayout.moved(board.items[index], translation: CGSize(width: dx, height: dy), zoom: 1)
             }
@@ -593,6 +598,7 @@ struct EaselCard: View {
             .onChange(of: selected) { if !selected { saveText() } }
             .onChange(of: editRequest) { if selected && editRequest != nil { editContent() } }
             .onDisappear { saveText(); textEditingChanged(false) }
+            .onReceive(NotificationCenter.default.publisher(for: AppLifecycle.savesDrafts)) { _ in saveText() }
             .contextMenu {
                 if [.text, .note, .link, .image, .rectangle, .ellipse, .diamond].contains(item.kind) {
                     Button(item.kind == .text ? "Edit Text" : "Edit…") { editContent() }
@@ -660,7 +666,7 @@ struct EaselCard: View {
     @ViewBuilder private var content: some View {
         switch item.kind {
         case .note:
-            Text(item.text.isEmpty ? "Double-click to write a note" : item.text)
+            Text(item.text.isEmpty && interactive ? "Double-click to write a note" : item.text)
                 .font(EaselTypography.font(item.style?.fontFamily ?? .normal, size: item.textSize)).foregroundStyle(EaselColors.ink)
                 .multilineTextAlignment(item.style?.alignment ?? .leading)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: textAlignment(centered: false)).padding(18)
@@ -694,7 +700,7 @@ struct EaselCard: View {
                             .buttonStyle(.plain).vaneTooltip("Annotate image")
                             .accessibilityLabel("Annotate image")
                     }
-                    if let url = EaselItem.webURL(item.source) {
+                    if interactive, let url = EaselItem.webURL(item.source) {
                         Button(action: toggleLive) { Image(systemName: live ? "pause.circle.fill" : "play.circle") }
                             .buttonStyle(.plain).vaneTooltip(live ? "Pause live view" : "View source page live")
                             .accessibilityLabel(live ? "Pause live view" : "View source page live")
@@ -722,7 +728,7 @@ struct EaselCard: View {
                     .onKeyPress(.escape) { saveText(); return .handled }
                     .onChange(of: textFocused) { if !textFocused { saveText() } }
             } else {
-                Text(item.text.isEmpty ? "Start typing to enter text" : item.text)
+                Text(item.text.isEmpty && interactive ? "Start typing to enter text" : item.text)
             }
         }.font(EaselTypography.font(item.style?.fontFamily ?? .normal, size: item.textSize))
             .foregroundStyle(EaselColors.object(item.color))

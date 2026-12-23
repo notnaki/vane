@@ -62,7 +62,7 @@ struct Feel03TabContent: Equatable {
         id = tab.id
         self.owner = ObjectIdentifier(owner)
         self.windowNumber = windowNumber
-        title = tab.title
+        title = TidyTitles.title(for: tab)
         address = tab.address
         favicon = tab.favicon.map(ObjectIdentifier.init)
         lastActive = tab.lastActive

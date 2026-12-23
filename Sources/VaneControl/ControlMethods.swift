@@ -77,6 +77,7 @@ import vane
         },
         Method(name: "tabs.close", summary: "tab", .acts) { request in
             let (tab, store) = try tab(request.require("tab"))
+            try onStrip(tab, store)
             store.close(tab.id)
             return nil
         },
@@ -99,12 +100,15 @@ import vane
         },
         Method(name: "tabs.move", summary: "tab, space | folder | pin | unpin", .acts) { request in
             let (tab, store) = try tab(request.require("tab"))
+            try onStrip(tab, store)
             if let name = request.string("space") {
-                await Spaces.moveAsync(tab.id, to: try space(named: name).id, as: .today, from: store)
-            } else if let name = request.string("folder") {
-                guard store.tabs.contains(where: { $0.id == tab.id }) else {
-                    throw ControlError.refused("\(label(tab: tab)) isn't in its window's current Space; activate it first")
+                let target = try space(named: name)
+                guard target.id != store.currentSpaceID else { return nil }
+                await Spaces.moveAsync(tab.id, to: target.id, as: .today, from: store)
+                guard !store.tabs.contains(where: { $0 === tab }) else {
+                    throw ControlError.refused("\(label(tab: tab)) can't be moved to \(target.name)")
                 }
+            } else if let name = request.string("folder") {
                 store.move(tab.id, into: try folder(named: name, in: store))
             } else if request.bool("pin") {
                 store.move(tab.id, to: .pinned)
@@ -142,6 +146,7 @@ import vane
             guard !allSpaces().contains(where: { $0.profileID == store.profileID && $0.name.caseInsensitiveCompare(name) == .orderedSame })
             else { throw ControlError.refused("a Space named \(name) already exists") }
             _ = ProfileManager.shared.createSpace(name: name, in: store.profileID)
+            rebuild() // the Spaces menu, and the new one's ⌃ number
             return nil
         },
         Method(name: "settings.list", summary: "the settings an agent may change, with their values", .nothing) { _ in
@@ -266,6 +271,13 @@ import vane
         return (found.tab, found.store)
     }
 
+    /// `tab` also finds tabs in Spaces behind the window, which closing and moving don't reach.
+    private static func onStrip(_ tab: Tab, _ store: TabStore) throws {
+        guard store.tabs.contains(where: { $0.id == tab.id }) else {
+            throw ControlError.refused("\(label(tab: tab)) isn't in its window's current Space; activate it first")
+        }
+    }
+
     /// The same page, whether or not either spelling ends its host with `/`.
     private static func sameURL(_ a: URL) -> (URL) -> Bool {
         { b in
@@ -276,10 +288,15 @@ import vane
 
     private static func describe(_ found: Located) -> [String: Any] {
         let tab = found.tab
+        let row = tab.id.uuidString
+        // A Space the window keeps behind the one it shows has folders of its own.
+        let stash = found.store.stashes.values.first { stash in stash.tabs.contains { $0.id == tab.id } }
+        let folder = stash.map { $0.pins.folder(holding: row) ?? $0.todayShape.folder(holding: row) }
+            ?? found.store.pins.folder(holding: row) ?? found.store.todayShape.folder(holding: row)
         return ["id": label(tab: tab), "title": tab.title, "url": tab.currentURL?.absoluteString ?? "",
                 "space": found.space?.name ?? "", "kind": "\(tab.kind)", "window": label(window: found.store),
                 "active": found.store.current == tab.id && found.store.window != nil,
-                "folder": found.store.pins.folder(holding: tab.id.uuidString)?.name ?? ""]
+                "folder": folder?.name ?? ""]
     }
 
     /// A pinned folder in `store`'s current Space, by name (case ignored); refused when two share it.

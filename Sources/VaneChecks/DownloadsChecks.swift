@@ -35,6 +35,9 @@ import Darwin
         try? Data("c".utf8).write(to: dl.appendingPathComponent("notes"))
         assert("an extensionless name still uniquifies",
                uniqueDestination(in: dl, suggested: "notes").lastPathComponent == "notes 2")
+        fm.createFile(atPath: dl.appendingPathComponent("logs.tar.gz").path, contents: Data())
+        assert("a second archive keeps both its extensions",
+               uniqueDestination(in: dl, suggested: "logs.tar.gz").lastPathComponent == "logs 2.tar.gz")
         assert("a slash in the suggested name cannot escape the directory",
                uniqueDestination(in: dl, suggested: "a/b.txt").deletingLastPathComponent().path == dl.path)
         assert("an empty suggested name falls back to 'download'",

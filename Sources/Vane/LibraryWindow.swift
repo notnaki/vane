@@ -440,18 +440,21 @@ extension Library {
         return cardRows(shape: shape, urls: urls)
     }
 
-    /// The rows left once the shut folders have swallowed theirs. A folder is shut when its
-    /// own record says so or when the card's chevron has been clicked; either way everything
-    /// under it goes, however deep.
-    nonisolated static func visible(_ rows: [CardRow], shut: Set<UUID>) -> [CardRow] {
+    /// The rows left once the shut folders have swallowed theirs, however deep.
+    nonisolated static func visible(_ rows: [CardRow], toggled: Set<UUID>) -> [CardRow] {
         var hidden: Set<UUID> = []
         return rows.filter { row in
             let buried = row.parent.map { hidden.contains($0) } ?? false
-            if let folder = row.folder, buried || shut.contains(folder.id) {
+            if let folder = row.folder, buried || isShut(folder, toggled: toggled) {
                 hidden.insert(folder.id)
             }
             return !buried
         }
+    }
+
+    /// A folder is drawn as the sidebar has it until the card's chevron is clicked.
+    nonisolated static func isShut(_ folder: Folder, toggled: Set<UUID>) -> Bool {
+        folder.collapsed != toggled.contains(folder.id)
     }
 
     /// Where Restore puts a tab back: the Space it was archived from, if that Space is still
@@ -688,8 +691,9 @@ extension Library {
     }
     /// UI transfers persist the destination before removing the source row. The work is
     /// in VaneLibrary (`LibraryHooks.moveAsync`); drops and the Move to Space menu call here.
+    @discardableResult
     static func moveAsync(_ url: URL, from source: UUID, to target: UUID,
-                          pinned: Bool, profile: UUID, occurrence: LibraryOccurrence? = nil) async {
+                          pinned: Bool, profile: UUID, occurrence: LibraryOccurrence? = nil) async -> Bool {
         await LibraryHooks.moveAsync(url, source, target, pinned, profile, occurrence)
     }
 }
@@ -1355,11 +1359,14 @@ private struct ArchivedTabsPane: View {
         let query: String
         let littleOnly: Bool
         let profileIDs: Set<UUID>
+        /// The rows sit under "Today" and "Yesterday", which move at midnight.
+        let day: Date
     }
     private struct Refresh: Equatable { let request: Request; let open: Bool }
     private var request: Request {
         Request(revision: archives.revision, query: library.query(in: store), littleOnly: library.littleArcOnly,
-                profileIDs: store.isPrivate ? [] : library.profileFilters[.archived, default: []])
+                profileIDs: store.isPrivate ? [] : library.profileFilters[.archived, default: []],
+                day: Calendar.current.startOfDay(for: .now))
     }
 
     var body: some View {
@@ -1466,7 +1473,7 @@ private struct ArchivedRow: View, Equatable {
         LibraryRow(title: entry.title, subtitle: subtitle,
                    spoken: "Archived tab, \(subtitle), \(HistoryWindow.time(entry.at))"
                     + (entry.isLittleArc ? ", Little Vane" : "")) {
-            CachedFavicon(cache: store.favicons, url: URL(string: entry.url)) {
+            CachedFavicon(cache: store.isPrivate ? store.favicons : Favicons.cache(for: profile.id), url: URL(string: entry.url)) {
                 SiteIcon(icon: $0, size: Look.libraryThumb)
             }
         } actions: {
@@ -1538,7 +1545,7 @@ private struct BoostsPane: View {
                                 LibraryRow(title: entry.origin,
                                            subtitle: "\(entry.profileName) · \(entry.boost.enabled ? "Enabled" : "Disabled")",
                                            spoken: "\(entry.profileName), \(entry.boost.enabled ? "Enabled" : "Disabled"), \(entry.origin)") {
-                                    CachedFavicon(cache: store.favicons, url: url) {
+                                    CachedFavicon(cache: store.isPrivate ? store.favicons : Favicons.cache(for: entry.profileID), url: url) {
                                         SiteIcon(icon: $0, size: Look.libraryThumb)
                                     }
                                 } actions: {
@@ -1618,7 +1625,9 @@ private struct DownloadsPane: View {
                 Toggle("Completed only", isOn: $library.completedOnly)
                     .help("Hide the downloads that are still arriving or went wrong")
             } actions: {
-                Button("Clear Downloads") { downloads.clear() }
+                Button("Clear Downloads") {
+                    downloads.clear(profileIDs: store.isPrivate ? [] : library.profileFilters[.downloads, default: []])
+                }
                     .disabled(downloads.items.isEmpty)
             }
         } content: {
@@ -1776,7 +1785,7 @@ private struct MediaPane: View {
             .scrollContentBackground(.hidden)
             .overlay {
                 if items.isEmpty {
-                    LibraryEmpty(text: presentation.rows.contains(where: { $0.image })
+                    LibraryEmpty(text: !library.query(in: store).isEmpty
                         ? "No picture matches that."
                         : "No pictures yet — images you save are shown here.")
                 }
@@ -2107,10 +2116,10 @@ private struct SpaceCard: View {
     let editEpoch: Int
     @State private var over = false
     @State private var editing: LibrarySpaceCatalog.Editing?
-    /// Folders the chevron has shut on this card. ponytail: not written down — a card is
+    /// Folders the chevron has opened or shut on this card. ponytail: not written down — a card is
     /// looked at, not lived in, and persisting it would mean writing another window's Space
     /// shape from here. The folder's own `collapsed` is still honoured on the way in.
-    @State private var shut: Set<UUID> = []
+    @State private var toggled: Set<UUID> = []
 
     /// The window showing this Space keeps its pages in its strip, with real titles; every
     /// other Space is the url list in spaces.json. `owner` rather than "is it this window's"
@@ -2203,7 +2212,7 @@ private struct SpaceCard: View {
 
     var body: some View {
         let live = self.live.map(LiveTabs.init)
-        let pinned = Library.visible(pinnedRows(live), shut: shut)
+        let pinned = Library.visible(pinnedRows(live), toggled: toggled)
         let today = todayRows(live)
         VStack(alignment: .leading, spacing: 0) {
             header
@@ -2212,7 +2221,7 @@ private struct SpaceCard: View {
                     ForEach(pinned) { row in
                         if let folder = row.folder {
                             FolderCardRow(folder: folder, depth: row.depth,
-                                          shut: shut.contains(folder.id)) { toggle(folder) }
+                                          shut: Library.isShut(folder, toggled: toggled)) { toggle(folder) }
                         } else if let url = row.url {
                             let occurrence = occurrence(for: row, kind: .pinned, live: live)
                             PageRow(store: store, space: space, url: url, pinned: true, destinations: destinations,
@@ -2376,7 +2385,7 @@ private struct SpaceCard: View {
     }
 
     private func toggle(_ folder: Folder) {
-        if shut.contains(folder.id) { shut.remove(folder.id) } else { shut.insert(folder.id) }
+        toggled.formSymmetricDifference([folder.id])
     }
 
     /// The payload says which page; `LibraryDragging` says where it started. Both have to
@@ -2406,8 +2415,9 @@ private struct SpaceCard: View {
                       LibraryDragging.shared.from == from,
                       LibraryDragging.shared.occurrence == occurrence else { return }
                 LibraryDragging.shared.clear()
-                Task { @MainActor in await Library.moveAsync(url, from: from, to: target, pinned: pinned, profile: profile, occurrence: occurrence) }
-                axAnnounce("Moved to \(name).")
+                if await Library.moveAsync(url, from: from, to: target, pinned: pinned, profile: profile, occurrence: occurrence) {
+                    axAnnounce("Moved to \(name).")
+                }
             }
         }
         return true

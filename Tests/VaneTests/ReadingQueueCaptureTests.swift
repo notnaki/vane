@@ -106,6 +106,17 @@ final class ReadingQueueImageTests: XCTestCase {
         XCTAssertFalse(ReadingQueueImages.allowedRedirect(url("https://10.0.0.2/a.png"), from: url("https://cdn.example/b.png"), count: 1))
         XCTAssertTrue(ReadingQueueImages.allowedRedirect(url("https://img.example/a.png"), from: url("https://cdn.example/b.png"), count: 1))
     }
+    func testRotatedPhotosAreSavedUpright() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()),
+                                   [kCGImagePropertyOrientation: 6] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let raster = try XCTUnwrap(ReadingQueueImages.raster(data as Data))
+        XCTAssertEqual([raster.resource.pixelWidth, raster.resource.pixelHeight], [20, 40])
+    }
     func testRasterRoundTrip() throws {
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
         let raster = try XCTUnwrap(ReadingQueueImages.raster(png))

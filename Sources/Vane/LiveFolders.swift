@@ -649,7 +649,9 @@ extension TabStore {
         // them. Every pane of a split counts, not just the active one — the other panes are
         // every bit as much on screen. It is also the only way `current` could come into
         // this at all: nothing below writes it.
-        let onScreen = Set([current].compactMap { $0 } + (activeSplit?.tabs ?? []))
+        // And every window: these rows are shared, so closing one here closes it there.
+        let onScreen = Set([current].compactMap { $0 } + (activeSplit?.tabs ?? [])
+            + tabs.map(\.id).filter(shownInAnotherWindow))
         let (remove, held) = GitHub.removing(plan, showing: Set(onScreen.compactMap {
             rowURL($0.uuidString)
         }))

@@ -134,7 +134,8 @@ enum ChromiumSessions {
                   let parsed = parse(data) else { continue }
             let prefs = (try? Data(contentsOf: profile.appendingPathComponent("Preferences")))
                 .flatMap { try? JSONSerialization.jsonObject(with: $0) }
-            return sidebar(parsed, name: name, theme: theme(preferences: prefs))
+            // Reopened to an empty window since: the session before it still has the tabs.
+            if let found = sidebar(parsed, name: name, theme: theme(preferences: prefs)) { return found }
         }
         return nil
     }

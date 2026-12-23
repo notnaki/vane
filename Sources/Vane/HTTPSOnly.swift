@@ -112,7 +112,7 @@ import VaneCore
         defaults.removeObject(forKey: key(profileID))
     }
 
-    nonisolated private static func canonical(_ host: String) -> String {
+    nonisolated static func canonical(_ host: String) -> String {
         var h = host.lowercased()
         if h.hasPrefix("["), h.hasSuffix("]") { h = String(h.dropFirst().dropLast()) }
         if h.hasSuffix(".") { h.removeLast() }                          // "localhost." is localhost
@@ -371,9 +371,13 @@ import VaneCore
     /// The whole policy, with the WebKit types factored out so it can be asserted offline.
     /// `now` is injected for the same reason.
     /// `portal`: this tab is following the captive-portal check to the network's login page.
+    /// `fresh`: this tab has not sent the host to https itself, so it cannot be a bounce.
+    /// `clicked`: a link the user clicked asks again; only a page that keeps committing and
+    /// coming back is a loop then.
     package static func decide(url: URL?, isMainFrame: Bool,
                        profileID: UUID = ProfileManager.activeProfileID,
-                       portal: Bool = false, now: Date = .now) -> Decision {
+                       portal: Bool = false, fresh: Bool = false, clicked: Bool = false,
+                       now: Date = .now) -> Decision {
         guard let url else { return .allow }
         // One shot, spent immediately: the interstitial we just asked for is allowed to load
         // at the url it is about, and nothing else is.
@@ -384,7 +388,9 @@ import VaneCore
         guard let up = upgrade(url, profileID: profileID) else { return .allow }
         guard let host = url.host else { return .allow }
         // We already sent this host to https and here it is back on http. Stop.
-        if recentlyUpgraded(host, profileID: profileID, now: now) {
+        let looping = (commits[profileID]?[canonical(host)] ?? [])
+            .filter { now.timeIntervalSince($0) < loopWindow }.count >= 3
+        if !fresh, !clicked || looping, recentlyUpgraded(host, profileID: profileID, now: now) {
             showing[profileID] = url.absoluteString
             return .block(url)
         }
@@ -397,10 +403,12 @@ import VaneCore
     /// https page — which, once this is on, is every page.
     static func decide(_ action: WKNavigationAction,
                        profileID: UUID = ProfileManager.activeProfileID,
-                       portal: Bool = false, now: Date = .now) -> Decision {
+                       portal: Bool = false, fresh: Bool = false, now: Date = .now) -> Decision {
         decide(url: action.request.url,
                isMainFrame: action.targetFrame?.isMainFrame ?? false,
-               profileID: profileID, portal: portal, now: now)
+               profileID: profileID, portal: portal, fresh: fresh,
+               // Vane loads the upgrade itself, so a redirect of it never reads as a click.
+               clicked: action.navigationType == .linkActivated, now: now)
     }
 
     // MARK: - The way back out
@@ -434,7 +442,10 @@ import VaneCore
         ToolsHooks.httpsOnlyConfirm(url, profileID)
     }
 
-    package static func interstitial(for url: URL, sentinel: URL) -> String {
-        ToolsHooks.httpsOnlyInterstitial(url, sentinel)
+    /// `web`: the view it is about to load in. The page on screen there now ends up behind the
+    /// interstitial, unless it is this same address, so `canGoBack` alone would say no too often.
+    package static func interstitial(for url: URL, sentinel: URL, in web: WKWebView? = nil) -> String {
+        let leaves = web?.backForwardList.currentItem.map { $0.url != url } ?? false
+        return ToolsHooks.httpsOnlyInterstitial(url, sentinel, web.map { $0.canGoBack || leaves } ?? true)
     }
 }

@@ -78,15 +78,18 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
                 throw Failure("The requested extension window is no longer open.")
             }
         }
-        let store = (configuration.window as? ExtWindow)?.store ?? myFocusedStore ?? myStores.last
-            ?? Windows.open(profile: ProfileManager.shared.profiles.first { $0.id == profileID })
+        let store = strip(for: (configuration.window as? ExtWindow)?.store ?? myFocusedStore ?? myStores.last
+            ?? Windows.open(profile: ProfileManager.shared.profiles.first { $0.id == profileID }))
         let url = configuration.url
         let owner = url.flatMap { Self.ownsPage($0, context: context) ? context : nil }
-        let tab = store.newBlankTab(focus: configuration.shouldBeActive, loading: url,
+        let tab = store.newBlankTab(focus: configuration.shouldBeActive,
+                                    as: configuration.shouldBePinned && !store.isLittle ? .pinned : .today, loading: url,
                                     parent: (configuration.parentTab as? ExtTab)?.tab,
                                     extensionContext: store.isPrivate ? nil : owner)
         sync()
-        return adapter(for: tab, in: store)
+        let made = adapter(for: tab, in: store)
+        if configuration.shouldBeMuted { try? await made.setMuted(true, for: context) }
+        return made
     }
 
     package func webExtensionController(_ controller: WKWebExtensionController,
@@ -102,7 +105,8 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         guard !configuration.tabURLs.contains(where: \.isFileURL) else {
             throw Failure("Extensions cannot open local files.")
         }
-        if configuration.windowType == .popup {
+        // A site in a popup, a sign-in most often, opens in an ordinary window.
+        if configuration.windowType == .popup, !["http", "https"].contains(configuration.tabURLs.first?.scheme?.lowercased() ?? "") {
             guard !configuration.shouldBePrivate, configuration.windowState == .normal,
                   configuration.tabs.isEmpty, configuration.tabURLs.count == 1,
                   let url = configuration.tabURLs.first,
@@ -138,16 +142,32 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
             presentation.show(focused: configuration.shouldBeFocused)
             return adapter
         }
+        // Windows on one Space show the same tabs, so a tab "moves" to a new window by being
+        // the one that window opens on. A private or Little Vane tab belongs to its window.
+        let moved = try configuration.tabs.first.map { asked -> (tab: Tab, space: Space) in
+            guard let shim = asked as? ExtTab, let tab = shim.tab, let source = shim.store,
+                  !configuration.shouldBePrivate, !source.isPrivate, !source.isLittle, let space = source.currentSpace else {
+                throw Failure("This tab can’t be moved to another window.")
+            }
+            return (tab, space)
+        }
         let store = Windows.open(isPrivate: configuration.shouldBePrivate,
                                  urls: configuration.tabURLs,
-                                 profile: ProfileManager.shared.profiles.first { $0.id == profileID })
+                                 profile: ProfileManager.shared.profiles.first { $0.id == profileID },
+                                 space: moved?.space, focus: configuration.shouldBeFocused)
+        if let moved {
+            store.palette = nil
+            store.current = moved.tab.id
+        }
         if !configuration.frame.isNull, let window = store.window {
             window.setFrame(ExtensionWindowPresentation.normalizedFrame(configuration.frame, fallback: window.frame,
                                                                         screen: window.screen ?? NSScreen.main),
                             display: true)
         }
         sync()
-        return adapter(for: store)
+        let window = adapter(for: store)
+        if configuration.windowState != .normal { try? await window.setWindowState(configuration.windowState, for: context) }
+        return window
     }
 
     /// The options page lives at an extension URL, and WebKit cancels those in any

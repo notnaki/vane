@@ -207,11 +207,15 @@ package enum QuitAsk {
     private var exitProgress: NSPanel?
     private var exitProgressDelay: DispatchWorkItem?
 
+    /// The last moment an edit is still taken: whatever is being typed is saved on this.
+    package static let savesDrafts = Notification.Name("VaneSavesDrafts")
+
     /// Quiesce new user intent while accepted writes and recovery handoff finish.
     /// External ingress remains FIFO queued and is released if the handoff is cancelled.
     @discardableResult
     package func beginPersistenceExit() -> Bool {
         guard !persistenceExitInProgress else { return false }
+        NotificationCenter.default.post(name: Self.savesDrafts, object: nil)
         persistenceExitInProgress = true
         SyncHooks.quiesceICloud()
         Store.setAdmissionPaused(true)

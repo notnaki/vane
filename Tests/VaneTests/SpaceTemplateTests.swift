@@ -54,6 +54,11 @@ import XCTest
         XCTAssertEqual(copy.layout?.tabs[0].url, saved.layout.tabs[0].url)
         XCTAssertEqual(SpaceLayout.templateURL(URL(string: "https://example.com/action?oobCode=SECRET&mode=signIn#sig=SECRET&section=2")!)?.absoluteString,
                        "https://example.com/action?mode=signIn#section=2")
+        for url in ["https://example.com/search?q=c%2B%2B#/r?name=R%26D", "https://example.com/?a=x%26y&&b"] {
+            XCTAssertEqual(SpaceLayout.templateURL(URL(string: url)!)?.absoluteString, url, "Nothing to remove, nothing rewritten")
+        }
+        XCTAssertEqual(SpaceLayout.templateURL(URL(string: "https://example.com/?q=c%2B%2B&token=SECRET")!)?.absoluteString,
+                       "https://example.com/?q=c%2B%2B")
     }
 
     func testFreshCopiesPreserveDuplicateRowsNamesHierarchyAndSplits() throws {

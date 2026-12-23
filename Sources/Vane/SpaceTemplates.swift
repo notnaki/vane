@@ -84,16 +84,17 @@ package struct SpaceLayout: Codable, Equatable {
                 || key.contains("token") || key.contains("password") || key.contains("secret")
                 || key.hasPrefix("xamz") || key.hasPrefix("xgoog") || key.hasPrefix("oauth")
         }
-        if let items = parts.queryItems {
-            let kept = items.filter { !sensitive($0.name) }
-            parts.queryItems = kept.isEmpty ? nil : kept
+        // Still encoded, and only when something goes: decoding `c%2B%2B` writes back `c++`.
+        if let items = parts.percentEncodedQueryItems {
+            let kept = items.filter { !sensitive($0.name.removingPercentEncoding ?? $0.name) }
+            if kept.count != items.count { parts.percentEncodedQueryItems = kept.isEmpty ? nil : kept }
         }
-        if let fragment = parts.fragment, fragment.contains("=") {
+        if let fragment = parts.percentEncodedFragment, fragment.contains("=") {
             let kept = fragment.split(separator: "&").filter { item in
                 let key = String(item.split(separator: "=", maxSplits: 1).first ?? "")
                 return !sensitive(key.removingPercentEncoding ?? key)
             }
-            parts.fragment = kept.isEmpty ? nil : kept.joined(separator: "&")
+            parts.percentEncodedFragment = kept.isEmpty ? nil : kept.joined(separator: "&")
         }
         return parts.url
     }

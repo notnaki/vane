@@ -450,12 +450,12 @@ import WebKit
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
         originalNavigation?.webView?(webView, didFail: navigation, withError: error)
-        owner?.close()
+        if ErrorPage.shouldShow(error) { owner?.close() }   // not a redirect's -999
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         originalNavigation?.webView?(webView, didFailProvisionalNavigation: navigation, withError: error)
-        owner?.close()
+        if ErrorPage.shouldShow(error) { owner?.close() }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,

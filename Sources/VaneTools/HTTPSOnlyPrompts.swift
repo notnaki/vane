@@ -41,8 +41,8 @@ import vane
     /// Same visual language as `ErrorPage.html` — same tokens, same type, same card — because
     /// they are the same kind of moment and should not look like two different browsers.
     /// The order of the actions is the message: Go Back is the button, continuing is a line
-    /// of muted text underneath it.
-    static func interstitial(for url: URL, sentinel: URL) -> String {
+    /// of muted text underneath it. A tab with no history has nowhere to go back to, so no button.
+    static func interstitial(for url: URL, sentinel: URL, canGoBack: Bool) -> String {
         let host = url.host ?? url.absoluteString
         let shown = url.absoluteString
         let go = sentinel.absoluteString
@@ -67,7 +67,7 @@ import vane
              where anyone on the network between you and it can read it or change it on the
              way.</p>
           <code class="url">\(Export.escape(shown))</code>
-          <button onclick="history.back()">Go Back</button>
+          \(canGoBack ? "<button onclick=\"history.back()\">Go Back</button>" : "")
           <span class="risky">Sure it’s safe?
             <a href="\(Export.escape(go))">Continue to the insecure site</a> —
             Vane will ask once more, and will remember your answer for \(Export.escape(host)) only.</span>

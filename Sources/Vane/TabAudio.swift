@@ -237,6 +237,9 @@ import WebKit
     /// Every place the per-tab sink is fired goes through here, so the hooks cannot be
     /// forgotten at one of them. `playing` is recomputed here for the same reason.
     private static func tell(_ id: UUID, _ audible: Bool, playing: Bool) {
+        if playing != playingIDs.contains(id) {
+            Suspension.allTabs.first { $0.id == id }?.extensions.setNeedsSync()
+        }
         if playing {
             playingIDs.insert(id)
         } else if playingIDs.remove(id) != nil {
@@ -317,6 +320,7 @@ import WebKit
         guard tab.easelID == nil else { return }
         setMuted(tab.id, on)
         apply(tab)
+        tab.extensions.setNeedsSync()
         // Muting does not stop the player, which is exactly why the tray stays up for it.
         tell(tab.id, isAudible(tab), playing: playingAudio(tab.web) ?? audibleIDs.contains(tab.id))
     }

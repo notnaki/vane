@@ -62,6 +62,13 @@ package struct PageDialogPolicy {
 }
 
 extension Tab {
+    /// WebKit has no public delegate call for `window.print()`, and without one it does nothing.
+    @objc(_webView:printFrame:pdfFirstPageSize:completionHandler:)
+    func printFrame(_ webView: WKWebView, frame: AnyObject, firstPage: CGSize,
+                    completionHandler: @escaping @MainActor () -> Void) {
+        ToolsHooks.printFrame(self, webView, frame, completionHandler)
+    }
+
     package func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping @MainActor () -> Void) {

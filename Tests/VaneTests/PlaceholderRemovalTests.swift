@@ -78,8 +78,24 @@ import XCTest
     func testUpdateNeverReplacesASpaceThisRunCreated() async throws {
         let counts = try await ArcImport.apply(scan(["Space", "space"]), update: true)
         XCTAssertEqual(counts.spacesUpdated, 0)
-        XCTAssertEqual(counts.spacesSkipped, 1)
-        XCTAssertEqual(ProfileManager.shared.spaces(for: ProfileManager.defaultID).count, 1)
+        XCTAssertEqual(counts.spacesSkipped, 0)
+        XCTAssertEqual(ProfileManager.shared.spaces(for: ProfileManager.defaultID).map(\.name), ["Space", "space"],
+                       "two Arc Spaces sharing a name are two Spaces: neither one's tabs may be dropped")
+        let again = try await ArcImport.apply(scan(["Space", "space"]))
+        XCTAssertEqual(again.spacesSkipped, 2, "a second import still adds nothing")
+    }
+
+    func testAnotherBrowsersSameNamedSpacesAndRenamedTabsAllArrive() async throws {
+        var sidebar = scan(["Space", "space"]).sidebar
+        let page = try XCTUnwrap(URL(string: "https://example.test/renamed"))
+        sidebar.spaces.append(ArcSpace(id: "named", title: "Named", profileDirectory: "Default", theme: nil, pinned: [],
+                                       today: [.tab(url: page, title: "Page", customName: "Mine"), .tab(url: page, title: "Other")]))
+        var counts = ArcImport.Counts()
+        try await ArcImport.write(sidebar: sidebar, into: ProfileManager.defaultID, validate: { true }, counts: &counts)
+        let spaces = ProfileManager.shared.spaces(for: ProfileManager.defaultID)
+        XCTAssertEqual(spaces.map(\.name), ["Space", "space", "Named"])
+        XCTAssertEqual(counts.spacesSkipped, 0)
+        XCTAssertEqual(spaces.last?.layout?.tabs.map(\.customName), ["Mine", nil], "a rename is kept as one, and only it")
     }
 
     func testPlaceholderWithTabsIsKept() async throws {

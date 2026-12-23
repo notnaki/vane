@@ -50,7 +50,8 @@ import VaneControl
         <button id=go onclick="out.textContent = 'clicked ' + event.isTrusted">Go</button>
         <p id=out>waiting</p>
         <select id=s><option value=a>Apple<option value=b>Banana</select>
-        <input type=checkbox id=c aria-label=Agree> <input type=file id=f>
+        <input type=checkbox id=c aria-label=Agree>
+        <button id=aria role=switch aria-checked=true onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') !== 'true')">Dark</button> <input type=file id=f>
         <button id=menu oncontextmenu="out.textContent = 'context ' + event.isTrusted">Menu</button>
         <button id=ask onclick="out.textContent = confirm('Sure?') ? 'yes' : 'no'">Ask</button>
         <button id=more onclick="setTimeout(() => extra.hidden = false, 50)">More</button>
@@ -175,6 +176,8 @@ import VaneControl
 
         _ = try await vane("browse", "select", "#s", "Banana")
         try require(try await vane("browse", "get", "value", "#s").out == "b", "vane browse select picks by label")
+        _ = try await vane("browse", "select", "#s", "Bananna")
+        try require(try await vane("browse", "get", "value", "#s").out == "b", "a select that matches nothing changes nothing")
         let agree = ref(in: try await vane("browse", "find", "role", "checkbox").out, line: "checkbox \"Agree\"")
         try require(agree != nil, "vane browse find names matches with refs")
         _ = try await vane("browse", "check", agree!)
@@ -182,6 +185,10 @@ import VaneControl
                     "vane browse find gives a ref that check can use")
         _ = try await vane("browse", "uncheck", "#c")
         try require(try await vane("browse", "eval", "document.querySelector('#c').checked").out == "false", "vane browse uncheck")
+        _ = try await vane("browse", "check", "#aria")
+        try require(try await vane("browse", "eval", "aria.ariaChecked").out == "true", "a switch that is already on stays on")
+        _ = try await vane("browse", "uncheck", "#aria")
+        try require(try await vane("browse", "eval", "aria.ariaChecked").out == "false", "vane browse uncheck turns an ARIA switch off")
         let upload = directory + "/upload.txt"
         try Data("fixture".utf8).write(to: URL(fileURLWithPath: upload))
         let uploaded = try await vane("browse", "upload", "--el", "#f", upload)

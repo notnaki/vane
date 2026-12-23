@@ -193,7 +193,8 @@ import vane
         function hasRole(el, role) { return (el.autocomplete || '').toLowerCase().split(/\\s+/).includes(role); }
         function usernameInput(el) {
           var roles = el.autocomplete.toLowerCase().split(/\\s+/).filter(Boolean);
-          return ['text', 'email', 'tel'].includes(el.type) &&
+          // A password shown as text can be named user[password]: never an account name.
+          return ['text', 'email', 'tel'].includes(el.type) && !revealed(el) &&
             (!roles.length || roles.every(function (r) { return r === 'on' || r === 'off' || r === 'username' || r === 'email' || r.startsWith('section-'); })) &&
             !hasRole(el, 'one-time-code') &&
             !/captcha|verification|confirm|search/i.test(el.name + ' ' + el.id) &&
@@ -305,6 +306,12 @@ import vane
           if (/new.?pass|confirm|repeat|create.?pass/i.test(name)) return 'new';
           return '';
         }
+        // A password the user made visible is a text field by the time the form is sent. Its
+        // name must still say so: a site can reuse one field for the username step.
+        function revealed(el) {
+          return el.type === 'text' && wasShown.has(el) && (!!passwordPurpose(el) ||
+            /pass|pwd/i.test(el.name + ' ' + el.id + ' ' + (el.getAttribute('aria-label') || '')));
+        }
         // Prefer semantic autocomplete attributes, then the nearest preceding username.
         // Never use a registration/reset password as an existing sign-in password.
         function pair(root, capture) {
@@ -312,8 +319,8 @@ import vane
           var inputs = inputsFor(root);
           if (!capture) inputs = inputs.filter(usableInput);
           var passwords = inputs.filter(function (el) {
-            return el.type === 'password' && !el.disabled && !hasRole(el, 'one-time-code') && shown(el) &&
-              (capture || passwordPurpose(el) !== 'new');
+            return (el.type === 'password' || (capture && revealed(el))) && !el.disabled &&
+              !hasRole(el, 'one-time-code') && shown(el) && (capture || passwordPurpose(el) !== 'new');
           });
           var explicit = passwords.filter(function (el) { return passwordPurpose(el) === (capture ? 'new' : 'current'); });
           if (!capture && !explicit.length && inputs.some(function (el) { return el.type === 'password' && passwordPurpose(el) === 'new'; })) return null;
@@ -1006,7 +1013,7 @@ import vane
           if (typeof nonce !== 'string' || !/^[0-9-]{1,64}$/.test(nonce)) return false;
           disarmExpired();
           if (armed.size >= 4) return false;
-          armed.set(nonce, Date.now() + 1000);
+          armed.set(nonce, Date.now() + 5000);
           return true;
         };
         var frameElementIn = function (doc, win) {

@@ -448,7 +448,7 @@ import vane
 
     #if DEBUG
     /// Fixtures answer the panel and the bubble themselves: nothing is shown.
-    static var pickerForTesting: ((PickRequest) -> [URL]?)?
+    static var pickerForTesting: ((PickRequest, URL?) -> [URL]?)?
     static var promptForTesting: ((Mode, String) -> NSApplication.ModalResponse)?
     #endif
 
@@ -773,7 +773,10 @@ import vane
         session.busy = true
         defer { session.busy = false }
         let scope = session.scope
-        var start = lastDirectory[scope]?[request.id]
+        // The folder remembered for an `id` the page named beats `startIn`; the one remembered
+        // for no id at all does not.
+        let remembered = lastDirectory[scope]?[request.id]
+        var start = request.id.isEmpty ? nil : remembered
         if start == nil, let known = request.startIn.flatMap({ PickRequest.wellKnown[$0] }) {
             start = URL(fileURLWithPath: FileAccessDisk.home + "/" + known, isDirectory: true)
         } else if start == nil, let token = request.startHandle,
@@ -784,7 +787,7 @@ import vane
                 return FileAccessDisk.kind(path) == .directory ? url : url.deletingLastPathComponent()
             }
         }
-        guard let urls = await present(request, directory: start, session: session, tab: tab, web: web),
+        guard let urls = await present(request, directory: start ?? remembered, session: session, tab: tab, web: web),
               !urls.isEmpty, current() else { throw .abort }
         let kind: Kind = request.kind == .directory ? .directory : .file
         let create = request.kind == .save
@@ -813,7 +816,7 @@ import vane
     private static func present(_ request: PickRequest, directory: URL?, session: Session, tab: Tab,
                                 web: WKWebView) async -> [URL]? {
         #if DEBUG
-        if let pickerForTesting { return pickerForTesting(request) }
+        if let pickerForTesting { return pickerForTesting(request, directory) }
         #endif
         // No panel while an agent drives the tab: it would wait for a person. The page gets AbortError.
         if AgentControlActivity.shared.drives(tab.id) {

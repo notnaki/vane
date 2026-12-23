@@ -414,7 +414,9 @@ struct SpaceDrop: DropDelegate {
         // A tab may not cross profiles: its page belongs to this profile's cookie jar and its
         // history, and `Spaces.move` only ever writes into a Space this store owns. Refused
         // here rather than in `performDrop` so the dot never lights up as somewhere to drop.
-        if Dragging.shared.tab != nil { return space.profileID == store.profileID }
+        if let tab = Dragging.shared.tab {
+            return space.profileID == store.profileID && space.id != store.currentSpaceID && store.tabs.contains { $0.id == tab }
+        }
         // The dragged dot itself accepts the drop: it already stands where it will land.
         return SpaceDragging.shared.id != nil
     }
@@ -428,14 +430,10 @@ struct SpaceDrop: DropDelegate {
         over = false
         if Dragging.shared.tab != nil {
             // A dragged multi-select moves as one, in the order its rows were drawn.
+            // A split's row carries its panes, as in every other drop.
+            let fromPane = Dragging.shared.fromPane
             let (tabs, _) = Dragging.shared.takeAll()
-            // `Spaces.move` closes each tab and `close` prunes the selection, so a dragged
-            // selection empties itself and a drag of some other row leaves it alone.
-            Task {
-                for id in tabs { await Spaces.moveAsync(id, to: space.id, as: .today, from: store) }
-                axAnnounce(tabs.count == 1 ? "Moved to \(space.name)."
-                           : "Moved \(tabs.count) tabs to \(space.name).")
-            }
+            store.moveTabs(landTabs(tabs, fromPane: fromPane, in: store), toSpace: space.id, as: .today)
             return true
         }
         guard let dragged = SpaceDragging.shared.id else { return false }

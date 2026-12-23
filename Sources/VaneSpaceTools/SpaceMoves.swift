@@ -14,6 +14,10 @@ extension Spaces {
     /// for. Ceiling: the moved tab loses its scroll position and back/forward list.
     @MainActor static func moveTab(_ id: Tab.ID, to spaceID: UUID, as kind: TabKind,
                                 from store: TabStore) {
+        // A Space kept alive behind a window is newer than its saved list: tabs may have
+        // been archived or have navigated. Save it first, or the list appended to below
+        // brings the old ones back.
+        for owner in TabStore.all where !owner.isPrivate { _ = owner.saveStashedSpace(spaceID) }
         // A private window has no Space and writes nothing down; moving one of its tabs into
         // a Space would put a page the user asked not to be remembered into spaces.json.
         guard !store.isPrivate, !store.isTabLocked(id),
@@ -58,6 +62,8 @@ extension Spaces {
                                 from store: TabStore) async {
         PendingSessionTransactions.begin()
         defer { PendingSessionTransactions.end() }
+        // As in `moveTab`: the live Space behind a window is newer than its saved list.
+        for owner in TabStore.all where !owner.isPrivate { _ = await owner.saveStashedSpaceAsync(spaceID) }
         // A private window has no Space and writes nothing down; moving one of its tabs into
         // a Space would put a page the user asked not to be remembered into spaces.json.
         guard !store.isPrivate, !store.isTabLocked(id),
@@ -92,6 +98,7 @@ extension Spaces {
               store.tabs.contains(where: { $0 === tab }), !store.isTabLocked(id),
               destination(spaceID, from: store) == destinationBefore,
               ProfileManager.shared.updateSpace(space) else { return }
+        TidyTitles.carry([url], from: store.profileID, to: profile, name: tab.workspaceName)
         // A favourite is global, so moving one to a Space would take it out of every other
         // Space's grid — send it down to Today first, then close it like any other tab.
         if tab.kind != .today { store.move(id, to: .today) }
@@ -99,6 +106,7 @@ extension Spaces {
         SharedTabs.receiveSavedTab(url, parked: parked[url.absoluteString] ?? Parked(),
                                    kind: kind, in: spaceID, profileID: profile)
         store.spacesChanged()
+        await Session.forgetIfClosed(space: spaceID, in: profile)
     }
 
     /// Deleting a Space, everything except the asking: its pages to the Archive, the folder
@@ -210,9 +218,10 @@ extension Spaces {
     /// Arc puts a deleted Space's tabs in the Archive rather than dropping them: the Space is
     /// gone, the pages are still findable in the Library.
     @MainActor package static func archiveContents(of space: Space) {
+        let history = Store.store(for: space.profileID)
         let entries = (space.tabURLs + (space.pinnedTabURLs ?? [])).compactMap { url -> Archive.Entry? in
             guard TabAddress.restorable(url) else { return nil }
-            return Archive.Entry(url: url.absoluteString, title: url.host ?? url.absoluteString, at: .now)
+            return Archive.Entry(url: url.absoluteString, title: TabStore.homeTitle(known: history.title(for: url), url: url), at: .now)
         }
         Archive.shared(for: space.profileID).add(entries)
     }

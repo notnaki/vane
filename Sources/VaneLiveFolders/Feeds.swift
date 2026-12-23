@@ -51,8 +51,10 @@ package enum Feeds {
 
     /// RSS 2.0, RSS 1.0 (RDF) or Atom, or nil when the body is none of those (an HTML page,
     /// say, or a feed too broken to parse — a half-read feed would read as entries gone).
-    package static func parse(_ data: Data) -> Parsed? {
+    /// `base` is where it came from: a feed may name its pages relative to itself.
+    package static func parse(_ data: Data, base: URL? = nil) -> Parsed? {
         let reader = Reader()
+        reader.bases = [base]
         let parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
         parser.shouldProcessNamespaces = false
@@ -162,7 +164,7 @@ package enum Feeds {
     package static func fetch(_ url: URL) async -> Result<Parsed, GitHub.Trouble> {
         switch await get(url) {
         case .failure(let trouble): return .failure(trouble)
-        case .success(let (data, _)): return parse(data).map { .success($0) } ?? .failure(.badQuery)
+        case .success(let (data, final)): return parse(data, base: final).map { .success($0) } ?? .failure(.badQuery)
         }
     }
 
@@ -176,12 +178,12 @@ package enum Feeds {
         switch await get(url) {
         case .failure(let trouble): return .failure(trouble)
         case .success(let (data, final)):
-            if let parsed = parse(data) { return .success((source(final, parsed), parsed)) }
+            if let parsed = parse(data, base: final) { return .success((source(final, parsed), parsed)) }
             guard let found = discover(data, base: final) else { return .failure(.badQuery) }
             switch await get(found) {
             case .failure(let trouble): return .failure(trouble)
             case .success(let (data, final)):
-                guard let parsed = parse(data) else { return .failure(.badQuery) }
+                guard let parsed = parse(data, base: final) else { return .failure(.badQuery) }
                 return .success((source(final, parsed), parsed))
             }
         }
@@ -250,22 +252,39 @@ package enum Feeds {
         private var current: Raw?
         private var text = ""
         private var depth = 0
+        /// The address relative links count from, one per open element (`xml:base`).
+        var bases: [URL?] = [nil]
+        /// Inside an Atom entry's `<source>`: the feed it was copied from, not the entry.
+        private var inSource = false
+        /// Inside a `<title>`: how deep it sits.
+        private var titleDepth: Int?
+
+        private func resolve(_ link: String) -> String {
+            guard !link.isEmpty, URL(string: link)?.scheme == nil, let base = bases.last ?? nil else { return link }
+            return URL(string: link, relativeTo: base)?.absoluteString ?? link
+        }
 
         func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
                     qualifiedName: String?, attributes: [String: String] = [:]) {
             depth += 1
             if depth == 1 { isFeed = name == "rss" || name == "feed" || name.hasSuffix("RDF") }
-            text = ""
+            // Atom's xhtml titles are marked up: their words are all of the text in them.
+            if titleDepth == nil { text = "" }
+            if name == "title", titleDepth == nil { titleDepth = depth }
+            let base = bases.last ?? nil
+            bases.append(attributes["xml:base"].flatMap { URL(string: $0, relativeTo: base)?.absoluteURL } ?? base)
+            if inSource || titleDepth.map({ depth > $0 }) == true { return }
             switch name {
             case "item", "entry": current = Raw()
+            case "source" where current != nil: inSource = true
             case "link" where attributes["href"] != nil:
                 // Atom: the alternate link (or a rel-less one) is the page.
                 let rel = attributes["rel"] ?? "alternate"
-                guard rel == "alternate", let href = attributes["href"] else { break }
+                guard rel == "alternate", let href = attributes["href"].map(resolve) else { break }
                 if current != nil { if current?.alternate == nil { current?.alternate = href } }
                 else if site == nil { site = href }
             case "guid": current?.guidIsLink = attributes["isPermaLink"] != "false"
-            case "enclosure": if let url = attributes["url"] { current?.enclosure = url }
+            case "enclosure": if let url = attributes["url"] { current?.enclosure = resolve(url) }
             default: break
             }
         }
@@ -279,13 +298,19 @@ package enum Feeds {
         func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?,
                     qualifiedName: String?) {
             depth -= 1
+            if let titleDepth {
+                guard depth < titleDepth else { bases.removeLast(); return }
+                self.titleDepth = nil
+            }
             let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
             text = ""
+            defer { bases.removeLast() }
+            if inSource { inSource = name != "source"; return }
             if current != nil {
                 switch name {
                 case "item", "entry": raws.append(current!); current = nil
                 case "title": current?.title = value
-                case "link" where !value.isEmpty: current?.link = value
+                case "link" where !value.isEmpty: current?.link = value.hasPrefix("/") ? resolve(value) : value
                 case "guid": current?.guid = value
                 case "pubDate", "published", "updated", "dc:date":
                     if current?.date == nil { current?.date = value }
@@ -294,7 +319,7 @@ package enum Feeds {
             } else {
                 switch name {
                 case "title" where title == nil: title = value
-                case "link" where site == nil && !value.isEmpty: site = value
+                case "link" where site == nil && !value.isEmpty: site = value.hasPrefix("/") ? resolve(value) : value
                 default: break
                 }
             }

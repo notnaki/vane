@@ -25,6 +25,8 @@ extension TidyTabs {
         assert("a two-part suffix keeps three labels",
                registrableDomain("www.bbc.co.uk") == "bbc.co.uk")
         assert("host case is folded", registrableDomain("GitHub.COM") == "github.com")
+        assert("an IP address is whole", registrableDomain("192.168.0.5") == "192.168.0.5"
+               && name(forDomain: "192.168.0.5") == "192.168.0.5")
         assert("about:blank has no domain", registrableDomain("") == "")
 
         // --- Fallback: same domain ---

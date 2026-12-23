@@ -26,6 +26,8 @@ extension TabStore {
         for (space, stash) in stashes {
             for tab in stash.tabs where stashedSpaces[tab.id] == nil { stashedSpaces[tab.id] = space }
         }
+        // Any pane of any window, not only this window's focused one.
+        let shown = Suspension.Membership(stores: TabStore.all)
         var seen = Set<Tab.ID>()
         let doomed = everyTab.compactMap { tab -> (tab: Tab, stashed: UUID?)? in
             guard seen.insert(tab.id).inserted, !blocked.contains(tab.id.uuidString),
@@ -33,7 +35,7 @@ extension TabStore {
                     idle: Archive.idle(now: now, lastActive: tab.lastActive, lastQuiet: tab.lastQuiet),
                     // Only an address an archive entry can hold: a file:// or custom-scheme
                     // tab would go with no entry and no undo (`finishArchivingToday`).
-                    after: after, active: tab.id == current, loaded: TabAddress.restorable(tab.currentURL),
+                    after: after, active: tab.id == current || shown.isActive(tab), loaded: TabAddress.restorable(tab.currentURL),
                     playing: tab.inMeetCall || TabAudio.isPlaying(tab)) else { return nil }
             return (tab, stashedSpaces[tab.id])
         }

@@ -223,7 +223,7 @@ import XCTest
         let expected = try XCTUnwrap(tabs?.first { ($0["index"] as? Int) == 1 }?["id"] as? Int)
         let menu = NSHostingMenu(rootView: SidebarTabContextMenu(store: store, tab: clicked))
         menu.update()
-        XCTAssertNotNil(find("Copy 2 Links", in: menu), "The selected rows keep their existing bulk commands")
+        XCTAssertNotNil(find("Copy 3 Links", in: menu), "The selected rows keep their existing bulk commands: a split row is both its pages")
         let (container, index) = try XCTUnwrap(find("Sidebar command", in: menu), "Bulk menus must offer extension commands for the clicked pane")
         container.performActionForItem(at: index)
         let result = try await clicks(page, count: 1)

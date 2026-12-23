@@ -14,6 +14,7 @@ import XCTest
     private var folder = ""
     private var picks: [URL] = []
     private var requests: [FileSystemAccess.PickRequest] = []
+    private var starts: [String?] = []
     private var prompts: [String] = []
     private var answer = NSApplication.ModalResponse.alertFirstButtonReturn
 
@@ -29,9 +30,11 @@ import XCTest
         try Data("hello".utf8).write(to: URL(fileURLWithPath: folder + "/readme.txt"))
         try FileManager.default.createSymbolicLink(atPath: folder + "/escape", withDestinationPath: "/etc")
         picks = [URL(fileURLWithPath: folder)]
-        requests = []; prompts = []
+        requests = []; prompts = []; starts = []
         answer = .alertFirstButtonReturn
-        FileSystemAccess.pickerForTesting = { [unowned self] request in requests.append(request); return picks }
+        FileSystemAccess.pickerForTesting = { [unowned self] request, start in
+            requests.append(request); starts.append(start?.path); return picks
+        }
         FileSystemAccess.promptForTesting = { [unowned self] mode, name in
             prompts.append("\(mode == .readwrite ? "edit" : "view") \(name)")
             return answer
@@ -135,6 +138,15 @@ import XCTest
             """)
         // The saved file is the same pick as before, so it keeps this page's edit grant.
         XCTAssertEqual(read, "true drawing.excalidraw true granted prompt NotAllowedError", "an opened file is read-only until asked")
+    }
+
+    func testStartInBeatsTheFolderRememberedWithoutAnID() async throws {
+        let tab = try await load("/fsa")
+        for options in ["{}", "{}", "{ startIn: 'music' }", "{ id: 'a', startIn: 'music' }", "{ id: 'a', startIn: 'music' }"] {
+            _ = try await js(tab, "await showDirectoryPicker(\(options)); return '';")
+        }
+        let music = FileAccessDisk.home + "/Music"
+        XCTAssertEqual(starts, [nil, folder, music, music, folder], "Only an id the page named beats startIn")
     }
 
     func testOnlyAUserGestureCanAskAndFramesHaveNoPickers() async throws {

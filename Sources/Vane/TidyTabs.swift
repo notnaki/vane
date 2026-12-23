@@ -207,7 +207,8 @@ import Foundation
         var h = host.lowercased()
         if h.hasPrefix("www.") { h.removeFirst(4) }
         let parts = h.split(separator: ".").map(String.init)
-        guard parts.count > 2 else { return parts.joined(separator: ".") }
+        // An IP address has no domain in it: every part counts.
+        guard parts.count > 2, !parts.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return parts.joined(separator: ".") }
         let secondLevel: Set<String> = ["co", "com", "org", "net", "ac", "gov", "edu", "or", "ne"]
         let take = secondLevel.contains(parts[parts.count - 2]) ? 3 : 2
         return parts.suffix(take).joined(separator: ".")

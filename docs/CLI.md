@@ -113,7 +113,9 @@ Something only you can answer ends the wait with a note: a page's `alert()`, `co
 or `prompt()` (answer it with `dialog`), or `waiting on you: …` for a camera, microphone,
 location or notification question, a sign-in or certificate sheet, or a file chooser that
 tab opened for you. Only that tab's own questions count: a sheet another tab put on the
-window doesn't. The agent can't answer those; you do. Further lines report a download the
+window doesn't. The agent can't answer those; you do. Further lines report a tab that
+opened meanwhile (`opened t5`; later commands without `--tab` go to it if it came to the
+front), a download the
 tab started (`download started: NAME`, or `downloaded NAME`; one with no page behind it
 only as `download started: NAME`, since the action may not have caused it) and a file
 chooser it opened (below). Stop cancels the wait. `--json` carries the same text plus
@@ -154,12 +156,19 @@ picker you open yourself works as always:
   options; pick with `vane browse select SEL VALUE…`. A list box (`multiple`, or `size`
   over 1) has no menu and is clicked like anything else.
 - Permission questions, sign-in sheets and the like still open, for you, and the action
-  says `waiting on you: …`. A page's `print()` and `beforeunload` never wait: Vane shows
-  no print panel for a page's `print()`, and WebKit leaves a page without asking when its
-  app has no beforeunload prompt, which Vane doesn't.
+  says `waiting on you: …`. So does the print panel a page opens with `print()`, in a tab on
+  screen; in any other tab nothing opens. `beforeunload` never waits: WebKit leaves a page
+  without asking when its app has no beforeunload prompt, which Vane doesn't.
 
 `fill @e1 ada @e2 secret …` fills each ref with its text in order and prints one
 `changes:` block. With one selector, every word after it is the text, as before.
+Date, time, colour and range inputs take their value whole, as the page stores it
+(`2026-12-31`, `09:30`, `#ff8800`); one that doesn't fit is an error and changes nothing.
+
+`press` takes a DOM key name (`Enter`, `ArrowDown`, `Slash`) or the character a US keyboard
+types (`/`, `?`, `+`), after any modifiers (`Control++`). `Meta+a`, `Meta+z` and
+`Meta+Shift+z` do what the Edit menu does, unless the page handles the key itself. Copy, Cut
+and Paste don't: agents never touch your clipboard this way. `check` and `uncheck` read the box again and fail if it didn't change.
 
 ### Reading a page
 
@@ -279,10 +288,12 @@ build's `~/Library/Application Support/Vane`.
 
 Clicks, hovers and keys are AppKit events handed straight to the tab's web view, the way
 the extension debugger sends them, so the window doesn't need to be key. `select`,
-`scroll` and clearing a field with an empty `fill` set the page through script: there's no
-native popup to drive. A click, hover or key needs the tab on screen
+`scroll`, `fill` on a date, time, colour or range input, clearing a field with an empty
+`fill`, and `check` on a box hidden under its styling set the page through script: there's
+no native popup to drive, or nothing a click could hit. A click, hover or key needs the tab on screen
 (`vane activate tN` first). While a page shows `alert()`, `confirm()` or `prompt()` it runs
-no script, so answer it with `vane browse dialog accept|dismiss [TEXT]`.
+no script and WebKit draws no picture, so `screenshot` and `pdf` are refused too: answer it
+with `vane browse dialog accept|dismiss [TEXT]`.
 
 The code is in [`Sources/VaneControl`](../Sources/VaneControl/) (server, methods, page
 driver) and [`Sources/VaneCLI`](../Sources/VaneCLI/) (the client and SKILL.md). The end

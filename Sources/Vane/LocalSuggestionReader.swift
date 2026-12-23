@@ -29,6 +29,24 @@ package actor LocalSuggestionReader {
         return Self.read(db, query: query, limit: limit, scopedTo: engine)
     }
 
+    /// Pages whose host starts with this letter, most visited first.
+    func mostVisited(startingWith letter: String) -> [String] {
+        guard connect() else { return [] }
+        defer { sqlite3_progress_handler(db, 0, nil, nil) }
+        return Self.mostVisited(db, startingWith: letter)
+    }
+    nonisolated static func mostVisited(_ db: OpaquePointer?, startingWith letter: String) -> [String] {
+        guard let db, letter.count == 1, letter.allSatisfy({ $0.isLetter || $0.isNumber }) else { return [] }
+        var urls: [String] = []
+        rows(db, sql: """
+            SELECT url FROM visits WHERE url LIKE 'https://www.' || ?1 OR url LIKE 'http://www.' || ?1
+                OR (url LIKE 'https://' || ?1 AND url NOT LIKE 'https://www.%')
+                OR (url LIKE 'http://' || ?1 AND url NOT LIKE 'http://www.%')
+            GROUP BY url ORDER BY COUNT(*) DESC, MAX(at) DESC, url LIMIT ?2
+            """, pattern: letter + "%", limit: 8) { urls.append(text($0, 0)) }
+        return Task.isCancelled ? [] : urls
+    }
+
     nonisolated static let frequentSiteAggregates = """
         SELECT url, COUNT(*) AS hits, MAX(at) AS latest FROM visits
         WHERE url LIKE 'https://%' OR url LIKE 'http://%' GROUP BY url

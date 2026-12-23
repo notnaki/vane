@@ -157,6 +157,29 @@ import XCTest
         XCTAssertEqual(Downloads.pathKey(root.appendingPathComponent("Cafe\u{301}.iso")), Downloads.pathKey(root.appendingPathComponent("café.ISO")))
     }
 
+    func testRemoveFileTrashesOnlyAFinishedFileAndKeepsItsRow() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("extension-downloads-\(UUID())")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let manager = Downloads(profileID: UUID(), directory: root, sandboxed: true)
+        let file = root.appendingPathComponent("a.txt")
+        try Data("a".utf8).write(to: file)
+        // Never the real Trash.
+        var trashed: [URL] = []
+        let trash = { (url: URL) in trashed.append(url); try fm.removeItem(at: url) }
+        let live = manager.add(.init(name: "a.txt", destination: file, state: "paused", reason: "Paused"))
+        XCTAssertThrowsError(try ExtensionDownloads.removeFile(live, in: manager, trash: trash))
+        XCTAssertTrue(trashed.isEmpty)
+        let done = manager.add(.init(name: "a.txt", destination: file, state: "done"))
+        try ExtensionDownloads.removeFile(done, in: manager, trash: trash)
+        XCTAssertEqual(trashed.map(\.lastPathComponent), ["a.txt"])
+        XCTAssertEqual(done.status, .missing)
+        XCTAssertTrue(manager.items.contains { $0 === done })
+        XCTAssertThrowsError(try ExtensionDownloads.removeFile(done, in: manager, trash: trash), "Already deleted")
+        XCTAssertEqual(trashed.count, 1)
+    }
+
     /// `chrome.downloads` listeners wake at the next save, not at the end of their wait.
     func testNextChangeReturnsAtTheNextSave() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("extension-downloads-\(UUID())")

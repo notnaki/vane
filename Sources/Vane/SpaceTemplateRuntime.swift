@@ -41,7 +41,8 @@ extension TabStore {
         guard let layout = space.layout, layout.matches(space), (try? layout.validate()) != nil else { return false }
         let restored = layout.tabs.map { page in
             let tab = makeBlankTab(as: page.kind, id: page.id)
-            tab.workspaceName = TidyTitles.restoredName(page.customName ?? "", at: page.savedURL, in: profileID, besides: tab)
+            // None saved: named by its address, like any other row. "" is the page's own title.
+            tab.workspaceName = page.customName.flatMap { TidyTitles.restoredName($0, at: page.savedURL, in: profileID, besides: tab) }
             tab.restore(url: page.url, home: page.home,
                         parked: parked[page.savedURL.absoluteString] ?? Parked(title: page.title))
             return tab

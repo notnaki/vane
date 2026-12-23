@@ -204,7 +204,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Vane", isDirectory: true)
 
-    private let profileID: UUID?
+    package let profileID: UUID?
     private let connection: StoreConnection
     private let writer: StoreBulkWriter
     private let suggestionReader: LocalSuggestionReader
@@ -579,7 +579,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
             project(added); additions.append(added)
         }
         let accepted = additions
-        return mutate(0, rejected: 0, operation: { $0.addProjectedBookmarks(accepted) }, immediate: { _ in 0 })
+        return mutate(accepted.count, rejected: 0, operation: { $0.addProjectedBookmarks(accepted) }, immediate: { _ in 0 })
     }
     package func importBookmarks(_ source: [BookmarkImportItem]) -> BookmarkImportResult? {
         guard !gated else { lastHistoryError = "An import is already in progress."; return nil }
@@ -773,6 +773,11 @@ package struct BookmarkImportResult: Equatable, Sendable {
 
     func suggestAsync(_ query: String, limit: Int = 8, scopedTo engine: SearchEngine? = nil) async -> [Suggestion] {
         await suggestionReader.suggest(query, limit: limit, scopedTo: engine)
+    }
+
+    /// Off the reader the suggestions use, so the next letter's rows never wait for it.
+    func mostVisitedAsync(startingWith letter: String) async -> [String] {
+        await frequentReader.mostVisited(startingWith: letter)
     }
 }
 

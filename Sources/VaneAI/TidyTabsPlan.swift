@@ -113,6 +113,7 @@ extension TidyTabs {
     /// "GitHub" — because the alternative is a table of brand spellings that is wrong the
     /// day after it is written.
     static func name(forDomain domain: String) -> String {
+        guard domain.contains(where: \.isLetter) else { return String(domain.prefix(nameLimit)) } // an IP address
         let label = domain.split(separator: ".").first.map(String.init) ?? domain
         return String(label.prefix(nameLimit)).capitalized
     }

@@ -29,6 +29,7 @@ struct LiveFolderSheet: View {
     @State private var login: String?
     @State private var problem: String?
     @State private var checking = false
+    @State private var lookup: Task<Void, Never>?
     /// The pull requests this folder has been told to stop showing, as they stood when the
     /// sheet opened. Held here rather than read off `editing` so the row goes away the moment
     /// the button is pressed — `editing` is the copy the sheet was handed.
@@ -57,7 +58,7 @@ struct LiveFolderSheet: View {
 
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { lookup?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
                 Button(editing == nil ? "Create Folder" : "Save") { commit() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(login == nil || repoIsWrong)
@@ -66,6 +67,7 @@ struct LiveFolderSheet: View {
         .padding(Look.paneMargin)
         .frame(width: 460)
         .onAppear(perform: load)
+        .onDisappear { lookup?.cancel() }
         .onChange(of: live.needsReconnect) { login = live.connectedLogin }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(editing == nil ? "New Live Folder" : "Edit Live Folder")
@@ -213,8 +215,10 @@ struct LiveFolderSheet: View {
         guard let typed = TabActions.cleanName(token) else { return }
         checking = true
         problem = nil
-        Task {
-            switch await LiveFolders.identify(token: typed) {
+        lookup = Task {
+            let answer = await LiveFolders.identify(token: typed)
+            guard !Task.isCancelled else { return }     // cancelled: nothing is stored
+            switch answer {
             case .success(let who):
                 if await live.saveAsync(login: who, token: typed) {
                     login = who

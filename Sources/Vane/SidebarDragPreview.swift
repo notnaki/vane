@@ -197,7 +197,7 @@ enum FavouriteLanding {
                 showGhost(at: mouse, in: window, store: store)
             } else { hideGhost() }
         }
-        guard let root, root.window === window else { setDestination(nil); return }
+        guard let root, root.window === window, !store.isPrivate, !store.isLittle else { setDestination(nil); return }
         let point = root.convert(window.convertPoint(fromScreen: mouse), from: nil)
         let frame: CGRect
         let favouriteIDs = store.tabs.filter { $0.kind == .favourite }.map(\.id)

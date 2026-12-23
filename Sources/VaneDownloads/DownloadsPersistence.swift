@@ -148,7 +148,8 @@ extension Downloads {
         let id = UUID()
         let cleaned = title.components(separatedBy: CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:")))
             .joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefix = cleaned.isEmpty ? "Vane Capture" : String(decoding: cleaned.utf8.prefix(100), as: UTF8.self)
+        var prefix = cleaned.isEmpty ? "Vane Capture" : String(cleaned.prefix(100))
+        while prefix.utf8.count > 100 { prefix.removeLast() }
         let name = "\(prefix) – \(id.uuidString.prefix(8)).png"
         let file = folder.appendingPathComponent(name)
         do {

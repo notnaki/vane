@@ -288,7 +288,7 @@ private struct BoostEditorView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.06)))
     }
 
-    private var sizeLabel: String { boost.textScale == 1 ? "Size" : "%\(Int((boost.textScale * 100).rounded()))" }
+    private var sizeLabel: String { boost.textScale == 1 ? "Size" : "\(Int((boost.textScale * 100).rounded()))%" }
     private var sizeFill: Color? {
         boost.textScale == 1 ? nil : boost.textScale < 1 ? .blue : boost.textScale < 1.4 ? .orange : .red
     }

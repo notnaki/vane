@@ -12,7 +12,7 @@ struct ThemeEditor: View {
     init(space: SpaceRow) {
         var space = space
         // The colour the Space already shows: Vane's own when it has none.
-        if space.palette.isEmpty { space.colors = ["#6E7DD2"] }
+        if space.palette.isEmpty { space.colors = [SpaceRow.plainHex] }
         _draft = State(initialValue: space)
     }
 

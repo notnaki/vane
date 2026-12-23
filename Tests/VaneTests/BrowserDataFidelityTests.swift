@@ -32,10 +32,11 @@ import SQLite3
 
     private func chromium(in dir: URL) throws -> BrowserProfile {
         try sql(dir.appendingPathComponent("History"), """
-            CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, last_visit_time INTEGER);
+            CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, last_visit_time INTEGER, hidden INTEGER DEFAULT 0);
             CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER);
-            INSERT INTO urls VALUES (1, 'https://example.invalid/a?x=1&y=2#fragment', '雪 "Title"', 13344473600000000);
-            INSERT INTO visits VALUES (1, 1, 13344473600000000), (2, 1, 13344473599000000);
+            INSERT INTO urls VALUES (1, 'https://example.invalid/a?x=1&y=2#fragment', '雪 "Title"', 13344473600000000, 0),
+                (2, 'https://example.invalid/redirect-hop', '', 13344473600000000, 1);
+            INSERT INTO visits VALUES (1, 1, 13344473600000000), (2, 1, 13344473599000000), (3, 2, 13344473600000000);
             """)
         try Data("""
             {"roots":{"bookmark_bar":{"type":"folder","children":[
@@ -43,6 +44,18 @@ import SQLite3
             """.utf8).write(to: dir.appendingPathComponent("Bookmarks"))
         return BrowserProfile(browser: "Chrome", profile: "Synthetic", path: dir,
                               hasHistory: true, hasBookmarks: true)
+    }
+
+    func testChromiumImportSkipsHiddenHistoryAndReadsAccountBookmarks() throws {
+        let dir = try directory(), profile = try chromium(in: dir)
+        try Data("""
+            {"roots":{"bookmark_bar":{"type":"folder","children":[
+                {"type":"url","url":"https://account.invalid/","name":"In the account"}]}}}
+            """.utf8).write(to: dir.appendingPathComponent("AccountBookmarks"))
+        let source = try BrowserImport.readSource(from: profile)
+        XCTAssertEqual(source.visits.count, 2)
+        XCTAssertFalse(source.visits.contains { $0.url.path == "/redirect-hop" })
+        XCTAssertEqual(source.bookmarks.map(\.title), ["Bookmark", "In the account"])
     }
 
     func testSecretExportIsOwnerOnlyEvenOverAReadableFile() throws {
@@ -138,6 +151,12 @@ import SQLite3
             XCTAssertEqual(result.entries.first?.account, " 雪,\"a\" ")
             XCTAssertEqual(result.entries.first?.password, "line1\r\nline2 🔑")
         }
+    }
+
+    func testPasswordUsernameWinsOverAnEarlierEmailColumn() throws {
+        let csv = Export.csv([["url", "email", "username", "password"], ["https://a.invalid", "ada@mail.invalid", "ada", "1"],
+                              ["https://b.invalid", "bob@mail.invalid", "", "2"], ["https://c.invalid", "", "", "3"]])
+        XCTAssertEqual(try PasswordImport.parse(csv).entries.map(\.account), ["ada", "bob@mail.invalid", ""])
     }
 
     func testPasswordDuplicateRowsKeepFirstSuccessfulCredential() throws {

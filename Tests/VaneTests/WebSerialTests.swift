@@ -181,6 +181,26 @@ final class SerialPty: @unchecked Sendable {
                        "A different adapter in the same socket takes the same path and must not take the grant")
     }
 
+    func testTwoPortsWithOneSerialNumberKeepTheirOwnGrants() throws {
+        let scope = try XCTUnwrap(WebSerial.Scope(url: URL(string: "https://flasher.example"), profileID: profile))
+        func port(_ path: String) -> SerialDevice { SerialDevice(path: path, vendorID: 0x0403, productID: 0x6010, serialNumber: "FT1") }
+        let a = port("/dev/cu.usbserial-FT1A"), b = port("/dev/cu.usbserial-FT1B"), moved = port("/dev/cu.usbserial-moved"), movedB = port("/dev/cu.usbserial-movedB")
+        func plug(_ devices: [SerialDevice]) { SerialDevices.shared.listForTesting = { devices }; SerialDevices.shared.refresh() }
+        defer { plug([]); SerialDevices.shared.listForTesting = nil }
+        plug([a, b])
+        let first = WebSerial.grant(a, scope: scope), second = WebSerial.grant(b, scope: scope)
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertEqual(WebSerial.grant(b, scope: scope).id, second.id)
+        let both = WebSerial.present(WebSerial.grants(scope: scope), among: [a, b])
+        XCTAssertEqual(both.map(\.device.path), [a.path, b.path])
+        XCTAssertEqual(WebSerial.present([first, second], among: [b]).map(\.grant.id), [second.id], "The port that left does not borrow the other's path")
+        XCTAssertEqual(Set(WebSerial.present([first, second], among: [moved, movedB]).map(\.device.path)), [moved.path, movedB.path], "Two moved ports stay two")
+        XCTAssertEqual(WebSerial.present([first, second], among: [moved, b]).map(\.device.path), [moved.path, b.path])
+        plug([moved, b])
+        XCTAssertEqual(WebSerial.grant(moved, scope: scope).id, first.id, "A device in another socket keeps its grant")
+        XCTAssertEqual(WebSerial.grants(scope: scope).count, 2)
+    }
+
     func testOnlySecureOriginsMayAsk() throws {
         func scope(_ url: String) throws -> WebSerial.Scope { try XCTUnwrap(WebSerial.Scope(url: URL(string: url), profileID: profile)) }
         for url in ["https://flasher.example", "http://localhost:8080", "http://127.0.0.1:3000",

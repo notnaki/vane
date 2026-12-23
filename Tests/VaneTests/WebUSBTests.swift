@@ -291,4 +291,18 @@ final class FakeUSBTransport: USBTransport, @unchecked Sendable {
         XCTAssertEqual(raw, "SecurityError NotFoundError NotFoundError InvalidStateError TypeError TypeError")
         XCTAssertEqual(try XCTUnwrap(transports.first).calls, [.configure(1), .claim(0)], "Nothing refused may reach the device")
     }
+
+    func testAResetKeepsClaimsAndAlternates() async throws {
+        let tab = try await load("/usb")
+        let result = try await js(tab, connect + """
+            await device.selectAlternateInterface(0, 1);
+            await device.reset();
+            const [{ claimed, alternate }] = device.configuration.interfaces;
+            const read = await device.transferIn(6, 2);
+            await device.selectAlternateInterface(0, 0);
+            const wrote = await device.transferOut(4, new Uint8Array(3));
+            return [claimed, alternate.alternateSetting, read.status, wrote.status].join(' ');
+            """)
+        XCTAssertEqual(result, "true 1 ok ok")
+    }
 }

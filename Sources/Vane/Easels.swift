@@ -191,8 +191,12 @@ nonisolated enum EaselIntentContext {
     private let inspection: @Sendable (String) throws -> Void
     private var hasMutationIntent = false
     private var readable = true
+    /// A write failed. An edit that was refused, such as one item too many, left nothing unsaved.
+    private var unsaved = false
     private var invalidated = false
     private var past: [UUID: [EaselBoard]] = [:]
+    /// Typing a name or holding an arrow key is one undo step, not one per key.
+    private var lastMerge: (key: String, modified: Date)?
     private var future: [UUID: [EaselBoard]] = [:]
 
     package init(profileID: UUID, directory: URL, background: Bool = false,
@@ -236,7 +240,7 @@ nonisolated enum EaselIntentContext {
         }
     }
     private func publishLoad(_ loaded: [EaselBoard]) {
-        boards = loaded; readable = true; error = nil
+        boards = loaded; readable = true; error = nil; unsaved = false
         past.removeAll(); future.removeAll()
     }
     fileprivate nonisolated static func read(_ url: URL) throws -> [EaselBoard] {
@@ -264,7 +268,7 @@ nonisolated enum EaselIntentContext {
             if let pending = tail { await pending.value }
             if generation == asked { break }
         }
-        if let error {
+        if let error, unsaved || !readable {
             if allowUnreadableOriginal && !readable && !hasMutationIntent { return }
             throw NSError(domain: "Vane.Easels", code: 1, userInfo: [NSLocalizedDescriptionKey: error])
         }
@@ -316,7 +320,7 @@ nonisolated enum EaselIntentContext {
     }
     /// Resolve user edits inside the repository lane, after every older writer. Sessions
     /// never carry a pre-write whole-board snapshot across this serialization boundary.
-    @discardableResult package func mutateAsync(_ id: UUID, _ change: @escaping @MainActor (inout EaselBoard) throws -> Void) async throws -> EaselBoard {
+    @discardableResult package func mutateAsync(_ id: UUID, merging: String? = nil, _ change: @escaping @MainActor (inout EaselBoard) throws -> Void) async throws -> EaselBoard {
         try await ordered { [self] in
             guard let previous = board(id) else { throw Failure.missing }
             var updated = previous
@@ -324,7 +328,10 @@ nonisolated enum EaselIntentContext {
             guard updated != previous else { return previous }
             updated.modified = .now
             try await commitAsync(boards.map { $0.id == id ? updated : $0 }, changed: [updated])
-            past[id, default: []].append(previous)
+            let merges = merging != nil && lastMerge?.key == merging && lastMerge?.modified == previous.modified
+                && updated.modified.timeIntervalSince(previous.modified) < 1 && past[id]?.isEmpty == false
+            lastMerge = merging.map { ($0, updated.modified) }
+            if !merges { past[id, default: []].append(previous) }
             if past[id]!.count > 50 { past[id]!.removeFirst() }
             future[id] = []
             return updated
@@ -337,7 +344,7 @@ nonisolated enum EaselIntentContext {
         let earlier = intents.values.filter { $0.mutation && $0.order < cutoff }.map(\.task)
         for task in earlier { await task.value }
         return try await ordered(mutation: false) { [self] in
-            if let error { throw NSError(domain: "Vane.Easels", code: 1, userInfo: [NSLocalizedDescriptionKey: error]) }
+            if let error, unsaved || !readable { throw NSError(domain: "Vane.Easels", code: 1, userInfo: [NSLocalizedDescriptionKey: error]) }
             guard let board = board(id) else { throw Failure.missing }
             return board
         }
@@ -394,6 +401,8 @@ nonisolated enum EaselIntentContext {
             let ids = Set(changed.map(\.id))
             let candidate = boards.filter { !ids.contains($0.id) } + changed
             try await commitAsync(candidate, changed: changed, admission: admission)
+            // Undo restores a whole board: past the merge, it would take the other Mac's edits with it.
+            for id in ids { past[id] = nil; future[id] = nil }
         }
     }
 
@@ -450,8 +459,10 @@ nonisolated enum EaselIntentContext {
         } catch {
             if admission != nil, error is CancellationError { throw error }
             self.error = "Easels could not be saved: \(error.localizedDescription)"
+            unsaved = unsaved || !(error is Failure)
             throw error
         }
+        unsaved = false
         guard !invalidated else { throw Failure.missing }
         boards = candidate.sorted { $0.modified > $1.modified }; error = nil
     }
@@ -506,7 +517,12 @@ nonisolated enum EaselIntentContext {
         guard readable else { throw Failure.damaged }
         do { try Self.persist(candidate, changed: candidate, directory: directory,
                               url: Self.file(profileID: profileID, directory: directory)) }
-        catch { self.error = "Easels could not be saved: \(error.localizedDescription)"; throw error }
+        catch {
+            self.error = "Easels could not be saved: \(error.localizedDescription)"
+            unsaved = unsaved || !(error is Failure)
+            throw error
+        }
+        unsaved = false
         boards = candidate.sorted { $0.modified > $1.modified }
         error = nil
     }

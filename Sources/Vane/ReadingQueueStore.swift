@@ -152,7 +152,8 @@ private struct ReadingQueueScan: Sendable {
         try ReadingQueueFiles.check(profile, directory: true, mayBeMissing: true)
         var result = ReadingQueueScan()
         if ReadingQueueFiles.exists(profile) {
-            let entries = try FileManager.default.contentsOfDirectory(at: profile, includingPropertiesForKeys: nil)
+            let entries = try FileManager.default.contentsOfDirectory(at: profile, includingPropertiesForKeys: nil,
+                                                                      options: .skipsHiddenFiles)      // the Finder's .DS_Store
             guard entries.count <= ReadingArticleCodec.articleLimit else { throw ReadingQueueFailure.tooLarge }
             for entry in entries {
                 try Task.checkCancellation()

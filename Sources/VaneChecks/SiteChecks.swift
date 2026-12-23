@@ -201,8 +201,8 @@ extension CertificateTrust {
         out.append(("an unchanged visible request can accept its prompt answer",
                     stillCurrent(generation: generation, currentGeneration: generation,
                                  sameWeb: true, sameWindow: true, visible: true)))
-        out.append(("HTTP auth credentials are never put in session credential storage",
-                    loginCredential(user: "alice", password: "secret").persistence == .none))
+        out.append(("an HTTP login lasts for the session, and is never written to the keychain",
+                    loginCredential(user: "alice", password: "secret").persistence == .forSession))
 
         // Reason mapping: every status we claim to handle, and the generic ones that only
         // become specific once the leaf certificate is read.
@@ -633,6 +633,12 @@ extension Zoom {
             forget(host: "www.example.com", profile: p1)
             return level(for: example, profile: p1) == 1.0
         }()))
+        set(1.5, for: example, profile: Profile.incognito.id)
+        out.append(("a private window keeps its zoom across pages", level(for: www, profile: Profile.incognito.id) == 1.5))
+        out.append(("a private zoom is never written down",
+                    !scratch.dictionaryRepresentation().keys.contains { $0.contains(Profile.incognito.id.uuidString) }))
+        forgetPrivate()
+        out.append(("a private zoom goes with the last private window", level(for: example, profile: Profile.incognito.id) == 1.0))
         forgetAll(profile: p1)
         out.append(("forgetAll empties that profile", sites(profile: p1).isEmpty))
         out.append(("forgetAll leaves other profiles alone", level(for: example, profile: p2) == 0.75))
