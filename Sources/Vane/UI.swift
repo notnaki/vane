@@ -3921,7 +3921,9 @@ struct PaneStrip: View {
         }
         .hairline(radius: Look.rowRadius, ticked && selected
                   ? chromeTheme.selectedEdge.opacity(fade) : .clear)
-        .overlay { TabShareRowOutline(tabs: panes.map(\.id), radius: Look.rowRadius).opacity(fade) }
+        .overlay {
+            TabShareRowOutline(tabs: panes.map(\.id), radius: Look.rowRadius + (Look.pillRadius - Look.rowRadius) * (1 - fade))
+        }
         // Hover fades; selection does not. The row's highlight lands with the page, and
         // pills that eased in after it read as the row lagging the switch.
         .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: hovering)
@@ -6597,8 +6599,9 @@ struct SidebarTabPresentation: View {
             }
         }
         .overlay {
-            TabShareRowOutline(tabs: [tab.id], radius: Look.rowRadius)
-                .opacity(1 - (morph?.progress ?? 0))
+            // Kept as a dragged row turns into a favourite tile, which wears it too.
+            TabShareRowOutline(tabs: [tab.id],
+                               radius: Look.rowRadius + (Look.pillRadius - Look.rowRadius) * (morph?.progress ?? 0))
         }
     }
 }
