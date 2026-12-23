@@ -72,9 +72,20 @@ extension ExtensionTabGroups {
         store.savePins()
     }
 
+    /// A split is one sidebar row: its Today panes join or leave a group together, as a
+    /// sidebar drag carries them (`sidebarMoveTabs`). One pane alone would tear the row in two.
+    private func withSplitPanes(_ tabs: [Tab], in store: TabStore) -> [Tab] {
+        var seen = Set<UUID>()
+        return tabs.flatMap { tab -> [Tab] in
+            let ids: [UUID] = store.split(containing: tab.id)?.tabs ?? [tab.id]
+            return ids.compactMap { id in store.tabs.first { $0.id == id && ($0.id == tab.id || $0.kind == .today) } }
+        }.filter { seen.insert($0.id).inserted }
+    }
+
     /// `tabs.group`: the tabs into the group `into`, or into a new folder made where the
     /// first is, all at once or not at all. Returns the group's number.
     func group(_ tabs: [Tab], in store: TabStore, into value: String?, for context: WKWebExtensionContext) throws -> Int {
+        let tabs = withSplitPanes(tabs, in: store)
         for tab in tabs { try groupable(tab, in: store) }
         store.syncShapes()
         var shape = store.todayShape
@@ -110,6 +121,7 @@ extension ExtensionTabGroups {
     /// one that cannot be in a group, is left alone, as in Chrome. With `check`, changes nothing.
     func ungroup(_ tabs: [Tab], in store: TabStore, check: Bool = false) throws {
         guard !store.isLittle else { return }
+        let tabs = withSplitPanes(tabs, in: store)
         store.syncShapes()
         var shape = store.todayShape
         let groups = Set(groups(in: store).map(\.id))
