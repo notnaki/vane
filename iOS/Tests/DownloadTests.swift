@@ -45,6 +45,8 @@ import XCTest
         for _ in 0..<600 where !done() { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertTrue(done(), what)
     }
+    /// A busy phone hears that a download started only once the server has answered.
+    private func busy() { Thread.sleep(forTimeInterval: 0.5) }
     private func saved(_ stem: String) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: Downloads.folder.path)) ?? []).filter { $0.hasPrefix(stem) }
     }
@@ -64,6 +66,7 @@ import XCTest
             XCTAssertEqual(saved(stem), kept ? ["\(stem).bin"] : [])
             let broken = downloads.current?.id
             try XCTUnwrap(downloads.current?.retry)()
+            busy()
             try await wait("retried") { downloads.current?.id != broken }
         }
         try await wait("saved") { downloads.current.map { $0.progress >= 1 && $0.file != nil } == true }

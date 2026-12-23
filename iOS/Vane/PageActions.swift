@@ -448,7 +448,7 @@ enum SitePrefs {
     @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
 
     /// `file` is the one a continued download goes on with: WebKit doesn't ask for it again.
-    func start(_ download: WKDownload, store: WKWebsiteDataStore, request: URLRequest? = nil, resuming file: URL? = nil, from data: Data? = nil) {
+    func start(_ download: WKDownload, store: WKWebsiteDataStore, request: URLRequest? = nil, resuming file: URL? = nil, from data: Data? = nil, had: Int = 0) {
         download.delegate = delegate
         let request = request ?? download.originalRequest
         let name = file?.lastPathComponent ?? Self.name(request?.url)
@@ -461,7 +461,7 @@ enum SitePrefs {
             let value = progress.fractionCompleted
             Task { @MainActor in if self?.current?.id == item.id { self?.current?.progress = value } }
         }
-        running[ObjectIdentifier(download)] = Running(item: item.id, request: request, store: store, watch: watch, file: file, data: data, had: Self.size(file))
+        running[ObjectIdentifier(download)] = Running(item: item.id, request: request, store: store, watch: watch, file: file, data: data, had: had)
     }
 
     nonisolated static func safeName(_ name: String) -> String { FileName.safe(name) }
@@ -510,8 +510,10 @@ enum SitePrefs {
         // Kept by the closures until the download has started; from then on it needs no web view.
         let web = WKWebView(frame: .zero, configuration: configuration)
         let file = data == nil ? nil : was.file
+        // Now: by the time it says it has started, a refusal may already have taken the file's place.
+        let had = Self.size(file)
         let started: @MainActor (WKDownload) -> Void = { [weak self] download in
-            self?.start(download, store: was.store, request: was.request, resuming: file, from: file == nil ? nil : data)
+            self?.start(download, store: was.store, request: was.request, resuming: file, from: file == nil ? nil : data, had: had)
             withExtendedLifetime(web) {}
         }
         if let data, file != nil { web.resumeDownload(fromResumeData: data, completionHandler: started) }
