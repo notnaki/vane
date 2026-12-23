@@ -287,10 +287,15 @@ import vane
 
     private static func describe(_ found: Located) -> [String: Any] {
         let tab = found.tab
+        let row = tab.id.uuidString
+        // A Space the window keeps behind the one it shows has folders of its own.
+        let stash = found.store.stashes.values.first { stash in stash.tabs.contains { $0.id == tab.id } }
+        let folder = stash.map { $0.pins.folder(holding: row) ?? $0.todayShape.folder(holding: row) }
+            ?? found.store.pins.folder(holding: row) ?? found.store.todayShape.folder(holding: row)
         return ["id": label(tab: tab), "title": tab.title, "url": tab.currentURL?.absoluteString ?? "",
                 "space": found.space?.name ?? "", "kind": "\(tab.kind)", "window": label(window: found.store),
                 "active": found.store.current == tab.id && found.store.window != nil,
-                "folder": found.store.pins.folder(holding: tab.id.uuidString)?.name ?? ""]
+                "folder": folder?.name ?? ""]
     }
 
     /// A pinned folder in `store`'s current Space, by name (case ignored); refused when two share it.

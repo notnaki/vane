@@ -272,11 +272,12 @@ treated as page content, but answers can still be wrong or swayed by the page.
 
 ### Link summaries and titles
 
-With **Settings → Max → Link Previews** on, pausing over a link
-shows its title, screenshot and description. With Max on, a two-sentence summary follows.
+With **Settings → Max → Link Previews** on, holding Shift while pausing over a link
+shows its title, screenshot and description. Search results and shared links on supported
+sites preview without Shift. With Max on, a two-sentence summary follows.
 Battery Saver pauses link previews.
 
-With **Rename favourite and pinned tab titles** on, right-click a pinned tab and choose
+With **Tidy Tab Titles** on, right-click a pinned tab and choose
 **Regenerate Title** for a fresh name. It replaces a manual rename too; if it fails, the
 current name stays.
 

@@ -107,7 +107,7 @@ tiles to reorder them, back into Pinned or Today, or into another app to share t
 **Tidy Tabs** (<kbd>⌃⌘T</kbd>) proposes folders for your Today tabs. Rename folders or
 untick pages, then choose **Apply Groups**. Pinned tabs, favourites, existing folders,
 split panes, and custom names are never moved. **Undo Tidy Tabs** reverts it. To skip the
-review, turn off **Settings → Max → Preview before tidying**.
+review, turn off **Settings → Max → Review groups before tidying**.
 
 **Organize Tabs** (**Tabs → Organize Tabs…** or the Space menu) searches Today tabs across
 the profile's Spaces. Copy their links, move them to another Space, or archive them. Turn

@@ -723,7 +723,7 @@ struct LinksPane: View {
                 SettingsRow("Open links from pinned tabs in Peek", icon: "rectangle.on.rectangle", tint: .green) {
                     Toggle("Open links from pinned tabs in Peek", isOn: $peekLinks).labelsHidden()
                 }
-                Footnote("Links to other sites open over your window, keeping your pinned tab in place. Escape closes the preview; ⌘O keeps it as a tab. Shift-click reverses this preference for one link.")
+                Footnote("Links to other sites open over your window, keeping your pinned tab in place. Escape closes the preview; ⌘O keeps it as a tab. Command-click opens a link in a new tab instead.")
             }
 
             SettingsCard {
