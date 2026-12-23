@@ -39,12 +39,12 @@ preferences/WebKit identities.
 - Before an unclean launch can restore or save anything, `Session Recovery/<UUID>/`
   receives independent copies of existing session generations, Space definitions,
   Space sidecars, and the profile list. Every repeated unclean launch creates a
-  new directory. Earlier originals remain intact even if a later healthy snapshot
-  is published. If those copies or the dirty marker cannot be written, startup
+  new directory; the three newest directories are kept and older ones are removed.
+  Kept originals remain intact even if a later healthy snapshot is published. If those copies or the dirty marker cannot be written, startup
   stops with a storage/access message.
 
-These local copies are retained for manual recovery; they are not automatically
-pruned or included as extra generations in exported backups. They contain regular
+These local copies are retained for manual recovery; beyond the three newest unclean
+launches they are pruned, and they are not included as extra generations in exported backups. They contain regular
 browsing URLs and potentially opaque WebKit state. Treat them like the browser
 library. Quit Vane before examining or replacing files, preserve a copy of the
 whole directory first, and keep session/Space files from the same recovery

@@ -20,8 +20,8 @@ storage, and extensions. Favourites are shared within a profile.
   rename, **Manage Spaces…** for its Spaces, and **−** to delete.
 - **Switch:** **Spaces → Profiles**, or pick one of the profile's Spaces.
 
-Deleting a profile removes its history, bookmarks, passwords, cookies, archived tabs and
-extensions, including their stored data. You can't delete the last profile. Back up
+Deleting a profile removes its history, bookmarks, passwords, cookies, archived tabs,
+captures saved to Media and extensions, including their stored data. You can't delete the last profile. Back up
 first, and export passwords separately: backups don't contain them.
 
 Library shows downloads, media, Spaces, Easels, Boosts, archived tabs and offline articles
@@ -237,14 +237,14 @@ exceptions, camera, microphone and location answers, app-opening grants, HTTP ex
 and extension approvals ask again.
 
 **Recovery points.** Vane saves one after launch and checks hourly, saving again only
-when something changed. The last ten are kept in the data folder under
-`Recovery/Points`, unencrypted. Preview and restore them from the same section. Export a
+when something changed. The last ten are kept by default (**Automatic local recovery**
+changes the count or turns them off) in the data folder under `Recovery/Points`, unencrypted. Preview and restore them from the same section. Export a
 backup to another disk to protect against losing this one.
 
 **Settings → Advanced → Reset Vane → Erase Everything…** deletes every profile, its
 website data, Vane's passwords and sign-in credentials in the Keychain, your settings and
 the recovery points, then starts Vane over. Type **ERASE** to confirm. Downloaded files and
-files you exported stay.
+files you exported stay; captures saved to Media live in the data folder and are deleted.
 
 If a profile change can't be saved, a notice appears with **Retry Save**, and Vane asks
 before quitting with unsaved changes. **Data Folder** shows where the files are. See
