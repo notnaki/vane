@@ -1376,7 +1376,8 @@ struct BookmarksView: View {
         let profile = library.publishingProfile(for: browser.spaceID) ?? Local.profile
         let groups = library.bookmarks(profile: profile)
             List {
-                ForEach(groups, id: \.folder) { group in
+                // By a row, not the folder name: two Mac folders may share a name. Every group has a row.
+                ForEach(groups, id: \.links.first?.id) { group in
                     Section(group.folder ?? "Bookmarks") {
                         ForEach(group.links) { link in
                             Button { browser.open(link.url); onOpen() } label: {
