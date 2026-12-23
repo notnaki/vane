@@ -126,8 +126,8 @@ extension ExtensionTabGroups {
     package func handle(_ request: ExtensionDebuggerAPI.Request, tab shim: ExtTab?, window: ExtWindow?,
                 contexts: [WKWebExtensionContext], for context: WKWebExtensionContext,
                 reply: (Any) -> ExtensionBridgeReply) async throws -> ExtensionBridgeReply {
-        // `tabs.group`, `ungroup` and `groupId` need no permission, as in Chrome.
-        guard ["window", "token", "fail", "group", "ungroup"].contains(request.operation)
+        // `tabs.group`, `ungroup`, `move` and `groupId` need no permission, as in Chrome.
+        guard ["window", "token", "fail", "group", "ungroup", "moveTabs"].contains(request.operation)
                 || ExtensionTabGroupsAPI.declared(context.webExtension.manifest) else {
             throw Failure("This extension has not requested the tabGroups permission.")
         }
@@ -154,7 +154,7 @@ extension ExtensionTabGroups {
             return reply(try resolve(shim, for: context).tab.id.uuidString)
         case "fail":
             throw Failure(values["message"] ?? "")
-        case "group":
+        case "group", "moveTabs":
             let named = try named(values["tabs"], for: context)
             let store: TabStore
             if values["targetWindow"] == "true" {
@@ -162,6 +162,12 @@ extension ExtensionTabGroups {
                       visible(target, to: context) else { throw Failure("No window with that id.") }
                 store = target
             } else { store = named[0].store }
+            if request.operation == "moveTabs" {
+                guard let index = values["index"].flatMap(Int.init) else { throw Failure("A tab moves to an integer index.") }
+                try moveTabs(named.map(\.tab), to: index < 0 ? .max : index, in: store)
+                sync(contexts: contexts)
+                return reply([String: Any]())
+            }
             guard named.allSatisfy({ item in store.tabs.contains { $0 === item.tab } }) else {
                 throw Failure("Vane cannot group tabs across windows.")
             }

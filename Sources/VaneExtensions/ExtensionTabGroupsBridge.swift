@@ -161,6 +161,16 @@ extension ExtensionTabGroupsAPI {
                   return wrap(native, args, callback, async found => { await annotate([found].flat().filter(Boolean)); return found; });
                 };
               }
+              // macOS 26's WebKit has no `tabs.move`. As in Chrome, one tab comes back by itself.
+              extra.move ??= (value, properties, callback) => settle((async () => {
+                const {index, windowId} = properties ?? {};
+                if (!Number.isInteger(index)) throw new Error('A tab moves to an integer index.');
+                const values = {tabs: (await tokens(value)).join(','), index: String(index)};
+                if (windowId !== undefined) values.targetWindow = 'true';
+                await call('moveTabs', {windowId}, values);
+                const moved = await annotate(await Promise.all([value].flat().map(id => original.get(id))));
+                return moved.length === 1 ? moved[0] : moved;
+              })(), callback);
               // `{populate: true}` lists each window's tabs.
               for (const name of ['get', 'getAll', 'getCurrent', 'getLastFocused']) {
                 const native = api.windows?.[name]?.bind(api.windows);

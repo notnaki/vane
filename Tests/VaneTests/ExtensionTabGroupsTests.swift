@@ -273,7 +273,7 @@ import XCTest
             out.push((await chrome.tabs.move(D, {index: 1})).title, await order());
             await chrome.tabs.move([D, A], {index: -1});
             out.push(await order());
-            out.push(await failure(chrome.tabs.move(P, {index: 3})));
+            out.push((await failure(chrome.tabs.move(P, {index: 3}))).replace('Invalid call to tabs.move(). ', ''));
             const made = await chrome.tabs.create({index: 2, active: false}), copy = await chrome.tabs.duplicate(B);
             out.push(made.index, copy.index);
             await chrome.tabs.remove([made.id, copy.id]);
@@ -286,7 +286,7 @@ import XCTest
             return JSON.stringify(out);
             """, in: page)
         XCTAssertEqual(result, #"["PABCD","https://a.tabs.invalid/1",-1,true,"number","ABCDP","B","none","C","none","ABCDP","D","PDABC","PBCDA","#
-            + #""Invalid call to tabs.move(). Extensions may group and move only Today tabs. Pinned tabs and Favourites stay where the user put them.","#
+            + #""Extensions may group and move only Today tabs. Pinned tabs and Favourites stay where the user put them.","#
             + #"2,2,"BC","undefined","PCBDA",true,"PCDBA",-1]"#)
         XCTAssertFalse(asked, "nothing here may put up the access dialog")
     }
