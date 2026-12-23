@@ -660,6 +660,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     }
     func close(_ tab: Tab) {
         tabs.removeAll { $0.id == tab.id }
+        // A translation running for it would keep its page, and any sound it plays, alive until done.
+        tab.translation = nil
         // Kept for Reopen Closed Tab, with its back and forward list; Incognito's go for good.
         if !tab.isPrivate {
             // A tab not shown since relaunch has its list only in its file.
