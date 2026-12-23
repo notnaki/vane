@@ -1275,7 +1275,10 @@ struct FolderView: View {
                 }
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).opacity(0.5)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .accessibilityHidden(true)
             }
+            // The chevron's turn is the only sign it is open.
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             if expanded {
                 VStack(spacing: 2) {
                     ForEach(folder.folders) { FolderView(folder: $0, open: open) }
