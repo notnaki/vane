@@ -739,6 +739,9 @@ package struct TitleReveal: Equatable, Sendable {
             // window's pins would be writing one *and* clearing the ordinary profile's name
             // for the same url on the way out. `TidyTitles.refresh` stands aside for the
             // same reason.
+            // Between Pinned and Favourites the row still stands for the page it was pinned
+            // at: re-reading home from where it wandered lost that page and its name.
+            if oldValue != .today, kind != .today, homeURL != nil { return }
             let remembering = !isPrivate
             // Only when no other row is still standing for that page: the names are per
             // profile, and the same page can be pinned in two Spaces — or in two windows —
