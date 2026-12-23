@@ -229,6 +229,9 @@ package enum Feeds {
         if let d = iso.date(from: s) { return d }
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let d = iso.date(from: s) { return d }
+        // `dc:date` and Atom allow a bare day (W3CDTF): midnight UTC, as the feed gave no time.
+        iso.formatOptions = [.withFullDate]
+        if s.count == 10, let d = iso.date(from: s) { return d }
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         for format in ["EEE, dd MMM yyyy HH:mm:ss zzz", "dd MMM yyyy HH:mm:ss zzz",
