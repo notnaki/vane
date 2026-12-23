@@ -184,11 +184,15 @@ package enum Palette {
     /// Origins only, never paths, so Return lands on the site rather than one old page of
     /// it. Nil for anything that is not the start of a host, or once it is typed in full.
     static func completeHost(_ typed: String, urls: [String]) -> HostCompletion? {
-        let typed = typed.lowercased()
+        let lowered = typed.lowercased()
+        // A typed `https://` completes too, to sites of that scheme, and stays in the text.
+        let typedScheme = ["https://", "http://"].first { lowered.hasPrefix($0) }
+        let typed = String(lowered.dropFirst(typedScheme?.count ?? 0))
         guard !typed.isEmpty, !typed.contains(where: \.isWhitespace) else { return nil }
         for url in urls {
             guard let parts = URLComponents(string: url), let scheme = parts.scheme,
                   ["http", "https"].contains(scheme.lowercased()),
+                  typedScheme == nil || typedScheme == scheme.lowercased() + "://",
                   let rawHost = parts.host?.lowercased(), !rawHost.isEmpty else { continue }
             // Someone who types the `www.` themselves completes to it, as in Chrome.
             let host = rawHost.hasPrefix("www.") && !typed.hasPrefix("www.") ? String(rawHost.dropFirst(4)) : rawHost
@@ -199,7 +203,7 @@ package enum Palette {
             origin.host = rawHost
             origin.port = parts.port
             origin.path = "/"
-            if let destination = origin.url { return HostCompletion(text: text, url: destination) }
+            if let destination = origin.url { return HostCompletion(text: (typedScheme ?? "") + text, url: destination) }
         }
         return nil
     }
