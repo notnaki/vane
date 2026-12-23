@@ -786,9 +786,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         },
         item(.copyPageURL) { copyPageURL() },
         .separator(),
-        item(.actualSize) { Windows.current?.active.map(Zoom.reset) },
-        item(.zoomIn) { Windows.current?.active.map(Zoom.zoomIn) },
-        item(.zoomOut) { Windows.current?.active.map(Zoom.zoomOut) },
+        item(.actualSize) { (WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active).map(Zoom.reset) },
+        item(.zoomIn) { (WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active).map(Zoom.zoomIn) },
+        item(.zoomOut) { (WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active).map(Zoom.zoomOut) },
         .separator(),
         retitled(item(.fullScreen) { NSApp.keyWindow?.toggleFullScreen(nil) }) {
             NSApp.keyWindow?.styleMask.contains(.fullScreen) == true ? "Exit Full Screen" : nil
