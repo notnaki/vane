@@ -32,6 +32,7 @@ enum Skill {
       tab unless `--tab t3|github.com`.
     - File chooser open: `upload FILE…` or `upload --cancel`. `waiting on you: …`: ask the user.
     - Tabs: `close`, `activate`, `move tN --pin|--folder F|--space S`, `folder new NAME tN…`,
+      `folder new NAME --feed URL|--prs created|--issues assigned` (fills itself),
       `space new NAME`, `run "Command"`, `settings` / `settings set KEY VALUE`. `vane` alone lists every command.
     - Site data: `browse cookies|storage local`, requests: `browse network start` … `wait --idle` …
       `browse network --filter '*api*'`, video: `browse record start|stop -o x.mov`.

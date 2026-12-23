@@ -273,6 +273,12 @@ Tabs can be organised without the sidebar. `vane move t3 --pin`, `--unpin`, `--s
 or `--folder Research` moves a tab. A folder is found by name (case ignored) among the pinned
 folders of the tab's window and current Space. `vane folder new Research t1 t2` makes a pinned
 folder in the front window's Space (or the tabs' window and Space) and moves the tabs into it.
+`vane folder new Blog --feed https://example.com` makes a [live folder](INTEGRATIONS.md#live-folders),
+which fills itself, in the front window's Space: from a feed, or a page that has one. `--prs FILTER`
+and `--issues FILTER` follow GitHub instead, where FILTER is `involved`, `review-requested` (pull
+requests only), `assigned`, `created`, `mentioned` or `on-my-repos`. They need the profile to be
+signed in to GitHub already: `vane` never starts a sign-in, it refuses. A repository or an age
+limit is set afterwards with Edit Live Folder in the sidebar.
 `vane space new Work` makes a Space in the front window's profile and doesn't switch to it.
 `vane tabs` shows a tab's folder after its Space (`[Personal/Research]`).
 
