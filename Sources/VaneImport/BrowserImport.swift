@@ -12,6 +12,10 @@ struct BrowserProfile: Sendable {
     let path: URL
     var hasHistory: Bool
     var hasBookmarks: Bool
+    /// The name the browser itself shows (Chrome's `Local State`, Firefox's `profiles.ini`);
+    /// `profile` stays the folder, which code matches on.
+    var name: String? = nil
+    var label: String { name ?? profile }
 }
 
 extension BrowserImport {
@@ -89,10 +93,12 @@ extension BrowserImport {
         for (browser, vendor) in geckoVendors {
             let firefox = appSupport.appendingPathComponent(vendor)
             guard readable(firefox, browser: browser) else { continue }
+            let names = geckoNames(firefox.deletingLastPathComponent().appendingPathComponent("profiles.ini"))
             for dir in (try? fm.contentsOfDirectory(at: firefox, includingPropertiesForKeys: nil)) ?? []
             where fm.fileExists(atPath: dir.appendingPathComponent("places.sqlite").path) {
                 discovery.profiles.append(BrowserProfile(browser: browser, profile: dir.lastPathComponent,
-                                      path: dir, hasHistory: true, hasBookmarks: true))
+                                      path: dir, hasHistory: true, hasBookmarks: true,
+                                      name: names[dir.standardizedFileURL.path]))
             }
         }
         // Arc replacements that keep everything in their own files (Search, Zigzag, Airc, …).
@@ -140,7 +146,42 @@ extension BrowserImport {
             discovery.profiles.append(BrowserProfile(browser: "Safari", profile: "Default", path: safari,
                                       hasHistory: hasHistory, hasBookmarks: hasMarks))
         }
+        discovery.profiles = distinctLabels(discovery.profiles)
         return discovery
+    }
+
+    /// Two profiles of one browser that show the same name get their folder beside it.
+    static func distinctLabels(_ profiles: [BrowserProfile]) -> [BrowserProfile] {
+        var counts: [String: Int] = [:]
+        for p in profiles { counts[p.browser + "\u{0}" + p.label, default: 0] += 1 }
+        return profiles.map { p in
+            guard let name = p.name, counts[p.browser + "\u{0}" + name, default: 0] > 1 else { return p }
+            var copy = p
+            copy.name = "\(name) (\(p.profile))"
+            return copy
+        }
+    }
+
+    /// `profiles.ini`'s `Name=` per profile folder (standardized path).
+    static func geckoNames(_ ini: URL) -> [String: String] {
+        guard let text = try? String(contentsOf: ini, encoding: .utf8) else { return [:] }
+        let base = ini.deletingLastPathComponent()
+        var out: [String: String] = [:]
+        var relative = true, path: String?, name: String?
+        func flush() {
+            defer { relative = true; path = nil; name = nil }
+            guard let path, !path.isEmpty, let name, !name.isEmpty else { return }
+            let dir = relative ? base.appendingPathComponent(path) : URL(fileURLWithPath: path)
+            out[dir.standardizedFileURL.path] = name
+        }
+        for line in text.split(whereSeparator: \.isNewline) {
+            if line.hasPrefix("[") { flush() }
+            else if line.hasPrefix("Path=") { path = String(line.dropFirst(5)) }
+            else if line.hasPrefix("Name=") { name = String(line.dropFirst(5)) }
+            else if line.hasPrefix("IsRelative=") { relative = line.hasSuffix("1") }
+        }
+        flush()
+        return out
     }
 
     /// Every other Chromium- or Gecko-based browser in Application Support, found by shape
@@ -187,6 +228,7 @@ extension BrowserImport {
         guard let text = try? String(contentsOf: ini, encoding: .utf8) else { return [] }
         let base = ini.deletingLastPathComponent()
         var out: [BrowserProfile] = []
+        let names = geckoNames(ini)
         var relative = true, path: String?
         func flush() {
             defer { relative = true; path = nil }
@@ -196,7 +238,7 @@ extension BrowserImport {
             guard !known.contains(where: { dirPath.hasPrefix($0 + "/") }),
                   FileManager.default.fileExists(atPath: dir.appendingPathComponent("places.sqlite").path) else { return }
             out.append(BrowserProfile(browser: browser, profile: dir.lastPathComponent, path: dir,
-                                      hasHistory: true, hasBookmarks: true))
+                                      hasHistory: true, hasBookmarks: true, name: names[dirPath]))
         }
         for line in text.split(whereSeparator: \.isNewline) {
             if line.hasPrefix("[") { flush() }
@@ -234,9 +276,30 @@ extension BrowserImport {
         // Opera has a profile directly at its vendor root. Its Network/Cookies file
         // must not turn Network into a fictitious profile and hide root History.
         if let bare = chromiumProfile(browser, root, "Default") { return [bare] }
+        let names = chromiumNames(root.appendingPathComponent("Local State"))
         return kids.filter { $0.lastPathComponent != "Network" }
-            .compactMap { chromiumProfile(browser, $0, $0.lastPathComponent) }
-            .sorted { $0.profile < $1.profile }
+            .compactMap { dir -> BrowserProfile? in
+                var p = chromiumProfile(browser, dir, dir.lastPathComponent)
+                p?.name = names[dir.lastPathComponent]
+                return p
+            }
+            .sorted { $0.profile < $1.profile } // isFirstChromiumProfile relies on this order
+    }
+
+    /// `Local State` → `profile.info_cache.<folder>.name` (or `gaia_name`) per profile folder.
+    static func chromiumNames(_ localState: URL) -> [String: String] {
+        guard let data = try? Data(contentsOf: localState),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let cache = (json["profile"] as? [String: Any])?["info_cache"] as? [String: Any] else { return [:] }
+        var out: [String: String] = [:]
+        for (dir, info) in cache {
+            guard let info = info as? [String: Any] else { continue }
+            let fields: [Any?] = [info["name"], info["gaia_name"]]
+            let name = fields.lazy.compactMap { $0 as? String }
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+            if let name { out[dir] = name }
+        }
+        return out
     }
 
     /// Bookmarks kept in the Google Account by someone signed in without sync, beside the local ones.
@@ -1100,7 +1163,7 @@ extension BrowserImport {
             if p.hasHistory { parts.append("History") }
             if p.hasBookmarks { parts.append(parts.isEmpty ? "Bookmarks" : "bookmarks") }
             if ChromiumCookies.file(at: p.path) != nil || FirefoxCookies.file(at: p.path) != nil { parts.append("optional sessions") }
-            return .init(title: "\(p.browser) — \(p.profile)", detail: parts.joined(separator: " · "))
+            return .init(title: "\(p.browser) — \(p.label)", detail: parts.joined(separator: " · "))
         } + locked.map { StyledAlertPicker.Row(title: "\($0) — Allow Access…", detail: "Vane asks once to read its data folder") }
             + (others.isEmpty ? [] : [StyledAlertPicker.Row(title: "Allow Another Browser…", detail: "For a browser Vane didn’t find installed")])
 
@@ -1165,7 +1228,7 @@ extension BrowserImport {
         let review = SessionReview(source: chosen)
         let alert = StyledAlert()
         alert.symbol = "square.and.arrow.down"
-        alert.messageText = "Import from \(chosen.browser) — \(chosen.profile)"
+        alert.messageText = "Import from \(chosen.browser) — \(chosen.label)"
         let tabs = NSButton(checkboxWithTitle: chosen.browser == "Zen"
             ? "Also bring Spaces, pinned and open tabs, and Essentials" : "Also bring open and pinned tabs as a Space",
             target: nil, action: nil)
