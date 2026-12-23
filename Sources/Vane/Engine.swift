@@ -266,7 +266,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         let save = NSMenuItem(title: "Save Link As…", action: #selector(saveLinkAs(_:)), keyEquivalent: "")
         save.target = self
         save.representedObject = ["url": contextLink, "filename": contextFilename ?? ""] as [String: Any]
-        save.isEnabled = saveLink != nil
+        save.isEnabled = saveLink != nil && !contextLink.isFileURL
         menu.addItem(save)
         let copy = NSMenuItem(title: "Copy Link Address", action: #selector(copyLinkAddress(_:)), keyEquivalent: "")
         copy.target = self
@@ -296,7 +296,10 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     }
 
     package func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(saveLinkAs(_:)) { return saveLink != nil }
+        if item.action == #selector(saveLinkAs(_:)) {
+            // `saveLinkAs` refuses file: links (a local page linking a local file).
+            return saveLink != nil && ((item.representedObject as? [String: Any])?["url"] as? URL)?.isFileURL != true
+        }
         if item.action == #selector(openLink(_:)), let id = item.identifier?.rawValue,
            let destination = Destination(rawValue: id) {
             if destination == .tab { return openBackground != nil }
