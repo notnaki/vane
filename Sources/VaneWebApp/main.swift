@@ -140,7 +140,7 @@ import WebKit
         else { decisionHandler(.allow); return }
         // Out of scope but a redirect or script step of an in-scope load (e.g. a sign-in
         // bounce): let it through; only a user's link click leaves the app.
-        if action.navigationType == .linkActivated {
+        if action.navigationType == .linkActivated, !WebAppRules.signsIn(url, scope: scope) {
             decisionHandler(.cancel); NSWorkspace.shared.open(url)
         } else { decisionHandler(.allow) }
     }
@@ -219,7 +219,7 @@ import WebKit
         // A page's own blob: or data: opens as a window: nothing else can open one.
         if action.navigationType == .linkActivated, let url = action.request.url,
            ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-            if WebAppRules.inScope(url, scope: scope) { web.load(action.request) }
+            if WebAppRules.inScope(url, scope: scope) || WebAppRules.signsIn(url, scope: scope) { web.load(action.request) }
             else { NSWorkspace.shared.open(url) }
             return nil
         }
@@ -273,6 +273,43 @@ import WebKit
         panel.canChooseDirectories = parameters.allowsDirectories
         return panel.runModal() == .OK ? panel.urls : nil
     }
+
+    // MARK: Location
+
+    /// WebKit asks for the camera and microphone itself, but refuses the location unless its
+    /// delegate answers. Allow is remembered; Don't Allow only until the app quits, because
+    /// there is no other place to change it.
+    var locationRefused: Set<String> = []
+
+    func askLocation(_ origin: WKSecurityOrigin, _ decide: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        let site = "\(origin.protocol)://\(origin.host):\(origin.port)", key = "location." + site
+        if UserDefaults.standard.bool(forKey: key) { return decide(.grant) }
+        guard !locationRefused.contains(site), window.isVisible else { return decide(.deny) }
+        let alert = NSAlert()
+        alert.messageText = "Allow \(origin.host) to use your location?"
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Don’t Allow")
+        alert.beginSheetModal(for: window) { [self] in
+            if $0 == .alertFirstButtonReturn { UserDefaults.standard.set(true, forKey: key); decide(.grant) }
+            else { locationRefused.insert(site); decide(.deny) }
+        }
+    }
+
+    /// macOS 26 WebKit's name for it, as in Vane's own tabs (Engine.swift).
+    @objc(_webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:)
+    func legacyLocationPermission(_ w: WKWebView, origin: WKSecurityOrigin, frame: WKFrameInfo,
+                                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        askLocation(origin, decisionHandler)
+    }
+
+    #if compiler(>=6.4)
+    @available(macOS 27.0, *)
+    func webView(_ w: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo,
+                 decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        askLocation(origin, decisionHandler)
+    }
+    #endif
 
     func askToOpen(_ url: URL) {
         guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return }

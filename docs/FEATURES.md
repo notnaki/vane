@@ -235,7 +235,8 @@ It works like Safari's Add to Dock:
   uses (for example google.com for YouTube), when it first opens. After that the two logins
   are separate.
 - Links to the site from other apps, and plain link clicks from other sites in Vane, open in
-  the app. Links that leave the site go to your default browser.
+  the app. Links that leave the site go to your default browser, except to the page where
+  the site signs in.
 - The app has no extensions, password autofill or iCloud sync. To remove it, move it to the
   Trash.
 

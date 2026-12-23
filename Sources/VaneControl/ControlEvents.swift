@@ -19,7 +19,8 @@ import vane
     private static var run = 0
 
     private struct Seen {
-        var tabs: [UUID: (url: String, loading: Bool)] = [:]
+        /// `row`: what an event says of the tab, kept for the one that says it is gone.
+        var tabs: [UUID: (url: String, loading: Bool, row: [String: Any])] = [:]
         /// Each window's active tab: windows on one Space share `Tab`s, each with its own active one.
         var active: Set<Pair> = []
         var spaces: [UUID: UUID?] = [:]
@@ -96,7 +97,7 @@ import vane
     private static func look() -> Seen {
         var now = Seen()
         for found in ControlMethods.everyTab() {
-            now.tabs[found.tab.id] = (found.tab.currentURL?.absoluteString ?? "", found.tab.loading)
+            now.tabs[found.tab.id] = (found.tab.currentURL?.absoluteString ?? "", found.tab.loading, row(found))
         }
         for store in ControlMethods.stores() where store.window != nil {
             now.spaces[store.windowID] = store.currentSpaceID
@@ -108,17 +109,17 @@ import vane
         return now
     }
 
+    private static func row(_ found: ControlMethods.Located) -> [String: Any] {
+        ["tab": ControlMethods.label(tab: found.tab), "url": found.tab.currentURL?.absoluteString ?? "",
+         "title": found.tab.title, "window": ControlMethods.label(window: found.store), "_tab": found.tab.id.uuidString]
+    }
+
     private static func compare() {
         guard let before = seen else { return }
         let now = look()
         seen = now
-        let tabs = Dictionary(ControlMethods.everyTab().map { ($0.tab.id, $0) }, uniquingKeysWith: { a, _ in a })
-        func tab(_ id: UUID) -> [String: Any] {
-            guard let found = tabs[id] else { return [:] }
-            return ["tab": ControlMethods.label(tab: found.tab), "url": found.tab.currentURL?.absoluteString ?? "",
-                    "title": found.tab.title, "window": ControlMethods.label(window: found.store), "_tab": id.uuidString]
-        }
-        for id in before.tabs.keys where now.tabs[id] == nil { add("tab.closed", ["tab": ControlMethods.existingLabel(id) ?? ""]) }
+        func tab(_ id: UUID) -> [String: Any] { now.tabs[id]?.row ?? [:] }
+        for (id, gone) in before.tabs where now.tabs[id] == nil { add("tab.closed", gone.row) }
         for (id, state) in now.tabs {
             guard let old = before.tabs[id] else { add("tab.opened", tab(id)); continue }
             if state.url != old.url { add("tab.navigated", tab(id)) }

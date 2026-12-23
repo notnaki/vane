@@ -294,7 +294,7 @@ or `tab` in `--json`). When none matches, the error lists a few tabs. `close` an
 take only tab ids; `activate` takes a tab id, then a Space's name, then a site. Selectors are `@eN` (a ref from the last
 snapshot or action output), CSS, `text=…`, `role=button[name="…"]` or `xpath=…`. A ref
 stays the same across snapshots of an unchanged page and goes stale when the page
-navigates; a stale ref is an error, never a click on something else. A command waits up to 5 s for a CSS, text or role selector's element to appear, so a chain of commands doesn't race the page. An unknown option is an error; text that
+navigates; a stale ref is an error, never a click on something else. A command waits up to 5 s for a CSS, text or role selector's element to appear, so a chain of commands doesn't race the page. An unknown option, or an option or word a command doesn't take, is an error; text that
 starts with `-` goes after `--` (`vane browse fill '#q' -- -5`).
 
 Output is plain text by default and the whole reply as JSON with `--json`. Page text is

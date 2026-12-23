@@ -328,8 +328,7 @@ package enum QuitAsk {
                                   flags: event.modifierFlags),
               !QuitDialog.isUp, !terminating, !persistenceExitInProgress, NSApp.modalWindow == nil
         else { return false }
-        let sheeted = NSApp.windows.filter { $0.isVisible && $0.attachedSheet != nil }
-        guard !sheeted.isEmpty else { return false }
+        guard NSApp.windows.contains(where: { $0.isVisible && $0.attachedSheet != nil }) else { return false }
         if Prefs.warnBeforeQuit {
             switch QuitDialog.ask(over: NSApp.keyWindow) {
             case .cancel: return true
@@ -337,20 +336,26 @@ package enum QuitAsk {
             case .quit: break
             }
         }
-        for window in sheeted {
+        confirmed = true
+        terminateClosingSheets { [self] in if !terminating { confirmed = false } }
+        return true
+    }
+
+    /// Quit, closing each sheet first the way its own Cancel would. `after` runs back here,
+    /// which happens only when the quit did not, or is still finishing its saves.
+    package func terminateClosingSheets(then after: @escaping @MainActor () -> Void) {
+        for window in NSApp.windows where window.isVisible {
             if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
         }
         // Next turn: a sheet leaves its parent as its completion runs, after `endSheet` returns.
         // A run-loop block, not the main queue: terminating waits in a nested loop for the
         // saves, which finish on the main queue, and a main-queue block holds that queue.
-        RunLoop.main.perform { [self] in
+        RunLoop.main.perform {
             MainActor.assumeIsolated {
-                confirmed = true
                 NSApp.terminate(nil)
-                if !terminating { confirmed = false }
+                after()
             }
         }
-        return true
     }
 
     /// AppKit keeps the event loop alive while ordered workers finish. All accepted

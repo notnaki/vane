@@ -245,9 +245,6 @@ import VaneLiveFolders
         return "t\(n)"
     }
 
-    /// A tab's `t3` if it was ever given one, without giving it one: a closed tab's, say.
-    static func existingLabel(_ id: UUID) -> String? { tabLabels[id].map { "t\($0)" } }
-
     static func label(window store: TabStore) -> String {
         if let n = windowLabels[store.windowID] { return "w\(n)" }
         let n = windowLabels.count + 1

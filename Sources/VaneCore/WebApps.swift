@@ -80,6 +80,15 @@ public enum WebAppRules {
         return out
     }
 
+    /// A link to where this site signs in (accounts.google.com, login.example.com). It stays
+    /// in the app, which has a login of its own; the site's other hosts open in the browser.
+    public static func signsIn(_ url: URL, scope: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
+              ["accounts", "login", "signin", "auth", "sso", "appleid", "idmsa"].contains(host.prefix { $0 != "." })
+        else { return false }
+        return cookieMatches(host, domains: cookieDomains(scopeHost: scope.host ?? ""))
+    }
+
     public static func cookieMatches(_ cookieDomain: String, domains: [String]) -> Bool {
         var d = cookieDomain.lowercased()
         if d.hasPrefix(".") { d.removeFirst() }

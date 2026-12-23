@@ -1283,10 +1283,12 @@ extension Release {
     /// which the quit calls once nothing can cancel it any more.
     func restart() {
         relaunchTarget = installed ?? Bundle.main.bundleURL
-        NSApp.terminate(nil)
-        // Back here only when the quit did not happen (a refusal, or Keep Vane Open); a
-        // quit still finishing its saves owns the request until it replies.
-        if !AppLifecycle.shared.quitInProgress { relaunchTarget = nil }
+        // Over any sheet too, which AppKit would refuse without a word.
+        AppLifecycle.shared.terminateClosingSheets { [self] in
+            // Back here only when the quit did not happen (a refusal, or Keep Vane Open); a
+            // quit still finishing its saves owns the request until it replies.
+            if !AppLifecycle.shared.quitInProgress { quitCancelled() }
+        }
     }
 
     /// The last step of a quit, after every save: start the worker that reopens Vane, if a
@@ -1305,8 +1307,13 @@ extension Release {
         }
     }
 
-    /// A quit that will not happen after all drops the restart it was carrying.
-    func quitCancelled() { relaunchTarget = nil }
+    /// A quit that will not happen after all drops the restart it was carrying. The press
+    /// took the card down, and the update still waits: it goes back up.
+    func quitCancelled() {
+        guard relaunchTarget != nil else { return }
+        relaunchTarget = nil
+        if phase == .ready { set(.ready) }
+    }
 
     // MARK: - The toast
 
