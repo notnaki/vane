@@ -57,7 +57,8 @@ import VaneLinks
 /// reached whatever view was first responder — the sidebar's chrome, or the command bar's
 /// field — so this asks the active tab's web view for its own print operation instead.
 @MainActor private func printPage() {
-    guard let web = Windows.current?.active?.existingWeb else { return }
+    // A website pop-up's own page first: receipts and tickets are often opened in one to print.
+    guard let web = navigationTab()?.existingWeb else { return }
     ToolsHooks.printPage(web)
 }
 
@@ -738,7 +739,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             PageCapture.available(Windows.current?.active)
         },
         onPage(item(.savePageAs) { savePageAs() }),
-        item(.printPage) { printPage() },
+        validated(item(.printPage) { printPage() }) { navigationTab()?.existingWeb != nil },
         onPage(item(.sharePage) { sharePage() }),
         validated(item(.addToDock) { AddToDock.addToDock(Windows.current?.active) }) {
             AddToDock.canAdd(Windows.current?.active)
