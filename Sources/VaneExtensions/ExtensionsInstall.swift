@@ -23,6 +23,9 @@ extension ExtensionHooks {
         loaded = { host, context in
             // Settings it set apply again; an engine's voices are offered (ExtensionChromeSettings, ExtensionSpeech).
             ExtensionChromeSettings.loaded(owner: context.uniqueIdentifier, profileID: host.profileID)
+            if ExtensionStartup.state(owner: context.uniqueIdentifier, profileID: host.profileID).panelOnAction {
+                host.sidePanelsOnAction.insert(ObjectIdentifier(context))
+            }
             ExtensionSpeech.shared.loaded(owner: host.notificationOwner(context), profileID: host.profileID,
                                           extensionID: host.chromeID(of: context, path: host.path(of: context)).id, manifest: context.webExtension.manifest,
                                           wake: { [weak context] in context?.loadBackgroundContent { _ in } })
@@ -33,7 +36,10 @@ extension ExtensionHooks {
             ExtensionSystem.release(owner: host.notificationOwner(context))
             ExtensionSpeech.shared.unloaded(owner: host.notificationOwner(context))
         }
-        removed = { ExtensionChromeSettings.removed(owner: $0, profileID: $1) }
+        removed = {
+            ExtensionChromeSettings.removed(owner: $0, profileID: $1)
+            ExtensionStartup.removed(owner: $0, profileID: $1)
+        }
         safariPageFlag = { ExtensionChromiumGaps.safariPageFlag(hosts: $0) }
         isWebKitRepair = { url, base in ExtensionChromiumGaps.Request(url, base: base).map(ExtensionHost.isWebKitRepair) ?? false }
         answer = { host, url, tab, context in
@@ -81,8 +87,10 @@ extension ExtensionHooks {
             try host.perform(request, tab: tab, store: store, for: context)
             return true
         }
+        placeTab = { host, tab, index, store in try? host.tabGroups.moveTabs([tab], to: index, in: store) }
         tabGroupsRequest = { host, request, tab, window, context in
-            try await host.tabGroups.handle(request, tab: tab, window: window, contexts: host.installed,
+            ExtensionHost.keepAwake(context, during: request.operation)
+            return try await host.tabGroups.handle(request, tab: tab, window: window, contexts: host.installed,
                                             for: context) { [debugger = host.debugger] in debugger.reply($0, for: context) }
         }
     }
@@ -117,6 +125,7 @@ extension ExtensionHost {
               || Self.isWebKitRepair(request) || request.operation == "contexts" else {
             throw Failure("Vane does not answer \(request.operation) for Manifest V2 extensions.")
         }
+        Self.keepAwake(context, during: request.operation)
         switch request.operation {
         case "rules.begin", "rules.end":
             guard let count = Self.installingRules[key] else { return false }
@@ -228,6 +237,8 @@ extension ExtensionHost {
             return try await omnibox.answer(String(operation.dropFirst("omnibox.".count)), arguments, for: context)
         case let operation where operation.hasPrefix("userScripts."):
             return try await userScriptsAnswer(String(operation.dropFirst("userScripts.".count)), arguments, for: context, tab: tab)
+        case let operation where ExtensionStartup.handles(operation):
+            return try ExtensionStartup.answer(operation, arguments, extras: extras, for: context, profileID: profileID)
         case let operation where ExtensionExtrasAPI.handles(operation):
             return try await extrasAnswer(operation, arguments, for: context, tab: tab)
         default:

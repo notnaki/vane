@@ -38,7 +38,7 @@ extension ExtensionTabGroups {
         guard !Self.protected(tab.id, in: store.todayShape) else { throw Failure("This tab is in a locked folder.") }
         guard !store.isLittle else { throw Failure("A Little Vane window has no sidebar to hold a group.") }
         guard tab.kind == .today else {
-            throw Failure("Vane groups only Today tabs. Pinned tabs and Favourites stay where the user put them.")
+            throw Failure("Extensions may group and move only Today tabs. Pinned tabs and Favourites stay where the user put them.")
         }
     }
 
@@ -126,7 +126,9 @@ extension ExtensionTabGroups {
     package func handle(_ request: ExtensionDebuggerAPI.Request, tab shim: ExtTab?, window: ExtWindow?,
                 contexts: [WKWebExtensionContext], for context: WKWebExtensionContext,
                 reply: (Any) -> ExtensionBridgeReply) async throws -> ExtensionBridgeReply {
-        guard ExtensionTabGroupsAPI.declared(context.webExtension.manifest) else {
+        // `tabs.group`, `ungroup` and `groupId` need no permission, as in Chrome.
+        guard ["window", "token", "fail", "group", "ungroup"].contains(request.operation)
+                || ExtensionTabGroupsAPI.declared(context.webExtension.manifest) else {
             throw Failure("This extension has not requested the tabGroups permission.")
         }
         let values = request.values
@@ -138,8 +140,13 @@ extension ExtensionTabGroups {
             let numbered = Dictionary(groups.map { ($0.id, number(for: $0.id)) }, uniquingKeysWith: { a, _ in a })
             var holder: [String: UUID] = [:]
             for entry in store.todayShape.entries { if let tab = entry.tab, let parent = entry.parent { holder[tab] = parent } }
+            let reads = context.hasPermission(.tabs)
             return reply(["window": windowNumber(store), "groups": groups.map { json($0, in: store) },
-                          "members": store.accessibleTabs.map { holder[$0.id.uuidString].flatMap { numbered[$0] } ?? -1 }])
+                          "tabs": store.accessibleTabs.map { tab in
+                var facts = Self.facts(of: tab, address: reads, icon: reads || tab.currentURL.map { context.hasAccess(to: $0) } == true)
+                facts["group"] = holder[tab.id.uuidString].flatMap { numbered[$0] } ?? -1
+                return facts
+            }])
         case "get":
             let found = try locate(values["groupId"], for: context)
             return reply(json(found.folder, in: found.store))
@@ -231,6 +238,63 @@ extension ExtensionTabGroups {
         default:
             throw Failure("Unknown tab group request.")
         }
+    }
+
+    /// What Chrome says of a tab and WebKit's leaves out: whether it is asleep, when it was
+    /// last used, its icon, and, with the `tabs` permission, its address and title.
+    private static func facts(of tab: Tab, address: Bool, icon: Bool) -> [String: Any] {
+        var out: [String: Any] = ["discarded": tab.suspended || tab.existingWeb == nil, "autoDiscardable": true, "frozen": false,
+                                  "lastAccessed": (tab.lastActive.timeIntervalSince1970 * 1000).rounded()]
+        if address {
+            out["url"] = tab.currentURL?.absoluteString ?? ""
+            out["title"] = tab.title
+        }
+        if icon, tab.favicon != nil, let url = tab.currentURL {
+            out["favIconUrl"] = Favicons.cache(for: tab.profileID).address(for: url)?.absoluteString
+        }
+        return out
+    }
+
+    /// `tabs.move` and `tabs.create({index})`: as in Chrome, the first tab ends up at `index`
+    /// once the moved ones are left out and the others follow it. Today's tabs only, and none
+    /// goes into another folder: beside one's tab means before that folder.
+    package func moveTabs(_ tabs: [vane.Tab], to index: Int, in store: TabStore) throws {
+        guard tabs.allSatisfy({ tab in store.tabs.contains { $0 === tab } }) else {
+            throw Failure("Vane cannot move tabs to another window.")
+        }
+        for tab in tabs { try groupable(tab, in: store) }
+        // Settle another window's change into this one first, or this write would put it back.
+        if store.sharingReady { SharedTabs.flush() }
+        store.syncShapes()
+        var shape = store.todayShape
+        func place(_ key: String, beside row: String, after: Bool) throws {
+            let from = shape.folder(holding: key)
+            var row = row
+            if from?.id != shape.folder(holding: row)?.id, let i = shape.index(of: row), let top = shape.ancestors(of: i).last {
+                row = top.uuidString
+            }
+            if let from, shape.folder(holding: row)?.id != from.id { try editable(from) }
+            shape.move(key, next: row, after: after)
+        }
+        let others = store.accessibleTabs.filter { tab in !tabs.contains { $0 === tab } }
+        let index = min(max(0, index), others.count)
+        var previous: String?
+        for tab in tabs {
+            let key = tab.id.uuidString, home = shape.folder(holding: key)
+            defer { previous = key }
+            if let previous { try place(key, beside: previous, after: true); continue }
+            let before = index > 0 ? others[index - 1].id.uuidString : nil
+            if let home, let before, shape.folder(holding: before)?.id == home.id {
+                try place(key, beside: before, after: true)
+            } else if index < others.count, others[index].kind == .today {
+                try place(key, beside: others[index].id.uuidString, after: false)
+            } else {
+                if let home { try editable(home) }
+                // Past the last tab, or among the pinned rows, which come first.
+                shape.put(key, at: Pins.Spot(parent: nil, index: index < others.count ? 0 : .max))
+            }
+        }
+        try commit(shape, to: store, check: false)
     }
 
     /// `tabGroups.move`: as in Chrome, the group's first tab ends up at `index` — the folder

@@ -649,7 +649,7 @@ package struct Space: Identifiable, Codable, Equatable {
     package static let deletedProfileKeys = ["pinnedTabs", "offerToSavePasswords", "passwordsLastUsed", "passwordsNeverSaved", "blockerEnabled", "blockerSiteExceptions",
         ExtensionHost.baseKey, ExtensionHost.identifiersKey, ExtensionHost.schemeIDsKey, ExtensionHost.namesKey, ExtensionHost.disabledKey, ExtensionHost.bookmarksKey,
         ExtensionConsent.baseKey, HTTPSOnly.exceptionsKey, CertificateTrust.hstsKey, "actAsChromeHosts", "developerSites", "translateNever", "lastSpace", ExtensionPins.key,
-        "extensionBookmarkTree", "extensionSettings", "extensionContentSettings", "extensionMinimumFontSize", ExtensionUserScriptsAPI.storeKey, "extensionUserScriptsAllowed"]
+        "extensionBookmarkTree", "extensionSettings", "extensionContentSettings", "extensionStartup", "extensionMinimumFontSize", ExtensionUserScriptsAPI.storeKey, "extensionUserScriptsAllowed"]
 
     package static func removeArchivedPreferences(for id: UUID, defaults: UserDefaults = .vane) {
         defaults.removeObject(forKey: defaultsKey("archivedTabs", id))

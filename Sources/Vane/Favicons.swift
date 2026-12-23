@@ -68,7 +68,7 @@ import WebKit
     private static var retirements: [UUID: Task<Void, Never>] = [:]
     private static var retiredProfiles: Set<UUID> = []
 
-    static func cache(for profileID: UUID) -> Favicons {
+    package static func cache(for profileID: UUID) -> Favicons {
         if let hit = caches[profileID] { return hit }
         let fresh = Favicons(profileID: profileID)
         if retiredProfiles.contains(profileID) || retirements[profileID] != nil {
@@ -588,6 +588,11 @@ import WebKit
             if $0.element.pixels != $1.element.pixels { return $0.element.pixels > $1.element.pixels }
             return $0.offset < $1.offset
         }.map(\.element.url).filter { seen.insert($0).inserted }
+    }
+
+    /// Where a page's icon came from, for an extension's `tab.favIconUrl`.
+    package func address(for url: URL) -> URL? {
+        Self.pageKey(for: url).flatMap { discoveries[$0]?.first } ?? Self.key(for: url).flatMap { discoveries[$0]?.first } ?? Self.fallback(for: url)
     }
 
     /// Always the site's own host — never a third party's icon service.

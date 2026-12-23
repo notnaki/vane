@@ -21,7 +21,7 @@ import WebKit
         // Sorting by the persistent installation path keeps duplicate shortcuts stable
         // across restart. Details disclose the collision for both extensions.
         for (_, context) in host.loaded.sorted(by: { $0.path < $1.path }) where context.isLoaded {
-            guard let command = context.command(for: event) else { continue }
+            guard let command = command(for: event, in: context) else { continue }
             host.sync()
             // The action's shortcut is a press of its button: the popup, `onClicked`, or
             // the side panel of an extension that set `openPanelOnActionClick`.
@@ -30,9 +30,24 @@ import WebKit
                 return true
             }
             host.noteSidePanelGesture(context)
-            return context.performCommand(for: event)
+            context.performCommand(command)
+            return true
         }
         return false
+    }
+
+    /// The command `event` is the shortcut of. Not WebKit's `command(for:)`: that takes any
+    /// chord with the shortcut's modifiers among its own, so ⌥⇧S ran the ⌥S command, and
+    /// compares the shifted character, so a shortcut on ⇧1 never ran.
+    static func command(for event: NSEvent, in context: WKWebExtensionContext) -> WKWebExtension.Command? {
+        let all: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
+        // The key alone, as typed, and as ⌘ makes it: Latin on a Cyrillic or Greek layout.
+        let keys = [event.characters(byApplyingModifiers: []), event.charactersIgnoringModifiers,
+                    event.characters(byApplyingModifiers: .command)].compactMap { $0?.lowercased() }
+        return context.commands.first { command in
+            guard let key = command.activationKey?.lowercased(), !key.isEmpty else { return false }
+            return command.modifierFlags.intersection(all) == event.modifierFlags.intersection(all) && keys.contains(key)
+        }
     }
 
     private static func isTextEntry(in window: NSWindow) -> Bool {

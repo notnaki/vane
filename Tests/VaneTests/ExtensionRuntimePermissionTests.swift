@@ -67,7 +67,7 @@ import XCTest
                 XCTAssertEqual(permissions, allowed ? [cookie] : [])
                 XCTAssertNil(date)
                 let (urls, _) = await host.webExtensionController(host.controller, promptForPermissionToAccess: [url], in: nil, for: context)
-                XCTAssertEqual(urls, allowed ? [url] : [])
+                XCTAssertEqual(urls, [], "the addresses of open tabs never put up a dialog")
                 let (patterns, _) = await host.webExtensionController(host.controller, promptForPermissionMatchPatterns: [pattern], in: nil, for: context)
                 XCTAssertEqual(patterns, allowed ? [pattern] : [])
             }

@@ -249,7 +249,9 @@ import VaneCore
 
     func testDeletingAProfileTakesItsParkedPagesDown() throws {
         let (store, tab, _) = try hidden()
-        store.parkedIn = NSWindow()
+        let window = NSWindow()
+        window.isReleasedWhenClosed = false
+        store.parkedIn = window
         XCTAssertTrue(ProfileManager.shared.delete(store.profileID))
         XCTAssertFalse(TabStore.all.contains { $0 === store })
         XCTAssertTrue(tab.tornDown)

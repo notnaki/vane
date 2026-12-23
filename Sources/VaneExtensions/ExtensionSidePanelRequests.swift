@@ -58,6 +58,7 @@ extension ExtensionHost {
         case .setPanelBehavior:
             if request.options.enabled == true { sidePanelsOnAction.insert(ObjectIdentifier(context)) }
             else { sidePanelsOnAction.remove(ObjectIdentifier(context)) }
+            ExtensionStartup.update(owner: context.uniqueIdentifier, profileID: profileID) { $0.panelOnAction = request.options.enabled == true }
         case .setOptions:
             let key = ActionKey(context, tab)
             var options = sidePanelOptions[key] ?? .init()

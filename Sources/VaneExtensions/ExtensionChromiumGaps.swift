@@ -167,6 +167,16 @@ import vane
               if (known.get(event)) track(event, live.get(event) ?? entry, listener, rest);
             }
           };
+          // `tabs.sendMessage` asks whether anyone here listens (`script`, below): answered for the
+          // listener, which never sees the question.
+          const receivers = new WeakMap();
+          const receiver = (event, listener) => {
+            if (receivers.has(listener)) return receivers.get(listener);
+            if (!apis.some(api => api.runtime?.onMessage === event)) return listener;
+            const own = (message, sender, reply) => message?.\#(receiverProbe) === true ? void reply(true) : listener(message, sender, reply);
+            receivers.set(listener, own);
+            return own;
+          };
           const patch = event => {
             const proto = event && Object.getPrototypeOf(event);
             if (!proto || Object.hasOwn(proto, key) || !Object.isExtensible(proto)
@@ -176,6 +186,7 @@ import vane
             patched.push(proto);
             Object.defineProperty(proto, 'addListener', {configurable: true, writable: true, value: function (listener, ...rest) {
               if (typeof listener !== 'function') return add.call(this, listener, ...rest);
+              listener = receiver(this, listener);
               const entry = live.get(this) ?? {add, remove, listeners: new Map()};
               if (!shown && (live.has(this) || apis.some(api => holds(api, this, 2)))) return track(this, entry, listener, rest);
               const result = add.call(this, listener, ...rest);
@@ -183,7 +194,12 @@ import vane
               else if (shown && added.push([this, entry, listener, rest]) === 1) Promise.resolve().then(sort);
               return result;
             }});
+            const has = proto.hasListener;
+            if (typeof has === 'function') Object.defineProperty(proto, 'hasListener', {configurable: true, writable: true, value: function (listener, ...rest) {
+              return has.call(this, receivers.get(listener) ?? listener, ...rest);
+            }});
             Object.defineProperty(proto, 'removeListener', {configurable: true, writable: true, value: function (listener, ...rest) {
+              listener = receivers.get(listener) ?? listener;
               added = added.filter(([event,, waiting]) => event !== this || waiting !== listener);
               live.get(this)?.listeners.delete(listener);
               return remove.call(this, listener, ...rest);
@@ -208,6 +224,24 @@ import vane
         }
         """#
 
+    /// The one key of the message `tabs.sendMessage` finds out with whether a page listens.
+    nonisolated static let receiverProbe = "__vane_receiver__"
+    /// The permissions Vane provides, whose names WebKit refuses.
+    nonisolated static let ownPermissions = "[" + ExtensionAccess.vaneProvided.union(["sidePanel"]).subtracting(["notifications"]).sorted()
+        .map { "'\($0)'" }.joined(separator: ", ") + "]"
+
+    /// `i18n.getMessage` leaves out a substitution that is a number; Chrome writes it out.
+    nonisolated static let messageValues = #"""
+        for (const api of new Set([globalThis.chrome, globalThis.browser])) try {
+          const i18n = api?.runtime?.getManifest && api.i18n, native = i18n?.getMessage;
+          if (typeof native !== 'function' || native.vane) continue;
+          // WebKit weakly caches nested API wrappers; keep this one.
+          Object.defineProperty(api, Symbol('Vane messages'), {value: i18n});
+          const getMessage = (name, values, ...rest) => native.call(i18n, name, Array.isArray(values) ? values.map(String) : values, ...rest);
+          Object.defineProperty(i18n, 'getMessage', {configurable: true, writable: true, value: Object.assign(getMessage, {vane: true})});
+        } catch (error) { console.error(error); }
+        """#
+
     /// `releaseWithPage` as an extension resource, for the scripts an extension declares or
     /// adds at runtime. Never rename or drop it: WebKit saves runtime registrations with
     /// it, and one missing file makes it discard every script the extension registered.
@@ -227,6 +261,7 @@ import vane
     nonisolated static let contentScript = #"""
         ;(() => {
           (\#(releaseWithPage))();
+          \#(messageValues)
           \#(disposeSymbols)
           \#(ExtensionIdentityAPI.withLastError)
           \#(managedStorage)
@@ -250,6 +285,7 @@ import vane
           // First: the stand-ins below bind the native `addListener`s.
           const releaseWithPage = \#(releaseWithPage);
           releaseWithPage();
+          \#(messageValues)
           \#(ExtensionIdentityAPI.withLastError)
           \#(hideFrameRelay)
           \#(managedStorage)
@@ -304,6 +340,7 @@ import vane
             if (owner && owner[key] === undefined) Object.defineProperty(owner, key, {configurable: true, value});
           };
           const seenCookieEvents = new WeakSet();
+          \#(ExtensionStartup.shared)
           for (const api of new Set([globalThis.chrome, globalThis.browser])) {
             try {
               if (!api?.runtime?.getManifest) continue;
@@ -523,6 +560,7 @@ import vane
               }
               // Everything below is Chrome's API.
               if (safari) continue;
+              \#(ExtensionStartup.script)
               \#(ExtensionDownloadsAPI.script)
               \#(ExtensionBrowsingAPIs.script)
               \#(ExtensionContentSettings.script)
@@ -551,43 +589,63 @@ import vane
               // restarts, and an alarm still within a second of it reports it.
               if (typeof api.alarms?.create === 'function') {
                 const alarms = api.alarms, create = alarms.create.bind(alarms);
-                const exact = async found => {
+                const exact = async (found, op = 'alarms.times', args = {}) => {
                   const list = [found].flat().filter(alarm => typeof alarm?.scheduledTime === 'number');
                   if (!list.length) return found;
-                  const times = await ask('alarms.times').catch(() => ({}));
+                  const times = await ask(op, args).catch(() => ({}));
                   for (const alarm of list)
                     if (Math.abs(alarm.scheduledTime - times[alarm.name]) < 1000) alarm.scheduledTime = times[alarm.name];
                   return found;
                 };
                 Object.defineProperty(alarms, 'create', {configurable: true, value: (...args) => {
                   const callback = typeof args.at(-1) === 'function' ? args.pop() : null;
-                  const name = typeof args[0] === 'string' ? args[0] : '', when = (typeof args[0] === 'string' ? args[1] : args[0])?.when;
-                  return answer(Promise.resolve(create(...args))
-                    .then(() => ask('alarms.when', {name, when: typeof when === 'number' ? when : null}).catch(() => {}))
+                  const name = typeof args[0] === 'string' ? args[0] : '', info = (typeof args[0] === 'string' ? args[1] : args[0]) ?? {};
+                  const exact = typeof info.when === 'number', period = info.periodInMinutes;
+                  const time = exact ? info.when : Date.now() + (info.delayInMinutes ?? period) * 60000;
+                  return answer(Promise.resolve(settled(() => create(...args)))
+                    .then(() => ask('alarms.when', {name, time, exact, period}).catch(() => {}))
                     .then(() => {}), callback && (() => callback()));
                 }});
-                for (const key of ['get', 'getAll']) {
+                for (const key of ['get', 'getAll', 'clear', 'clearAll']) {
                   if (typeof alarms[key] !== 'function') continue;
-                  const read = alarms[key].bind(alarms);
+                  const call = alarms[key].bind(alarms);
                   Object.defineProperty(alarms, key, {configurable: true, value: (...args) => {
                     const callback = typeof args.at(-1) === 'function' ? args.pop() : null;
-                    return answer(Promise.resolve(read(...args)).then(exact), callback);
+                    return answer(Promise.resolve(settled(() => call(...args))).then(result => {
+                      if (key.startsWith('get')) return exact(result);
+                      return ask('alarms.cleared', key === 'clear' ? {name: args[0] ?? ''} : {}).catch(() => {}).then(() => result);
+                    }), callback);
                   }});
                 }
-                const fired = alarms.onAlarm;
-                if (fired && Object.isExtensible(fired) && ['addListener', 'removeListener', 'hasListener'].every(key => typeof fired[key] === 'function')) {
-                  owners.push(fired);
-                  const listeners = new WeakMap();
-                  for (const key of ['addListener', 'removeListener', 'hasListener']) {
-                    const call = fired[key].bind(fired);
-                    Object.defineProperty(fired, key, {configurable: true, value: (listener, ...args) => {
-                      if (typeof listener !== 'function') return call(listener, ...args);
-                      if (key === 'addListener' && !listeners.has(listener))
-                        listeners.set(listener, alarm => exact(alarm).then(listener).catch(error => console.error(error)));
-                      return call(listeners.get(listener) ?? listener, ...args);
-                    }});
-                  }
-                }
+                relisten(alarms.onAlarm, listener => alarm =>
+                  exact(alarm, 'alarms.fired', {name: alarm?.name}).then(listener).catch(error => console.error(error)));
+              }
+              // WebKit answers `undefined` both when a tab has no listener and when its listener
+              // does not reply. Chrome fails the first, which is how extensions that add their
+              // script on demand know to add it. `releaseWithPage` answers for each page's listeners.
+              if (typeof api.tabs?.sendMessage === 'function') {
+                const native = api.tabs.sendMessage.bind(api.tabs);
+                Object.defineProperty(api.tabs, 'sendMessage', {configurable: true, enumerable: true, writable: true, value: (tabId, message, options, callback) => {
+                  if (typeof options === 'function') [options, callback] = [undefined, options];
+                  const send = message => options == null ? native(tabId, message) : native(tabId, message, options);
+                  return answer(send(message).then(async reply => {
+                    if (reply !== undefined || await send({\#(receiverProbe): true}).catch(() => true) !== undefined) return reply;
+                    throw new Error('Could not establish connection. Receiving end does not exist.');
+                  }), callback);
+                }});
+              }
+              // Cookies written down in Chrome name its default store '0' and may leave
+              // `sameSite` unspecified; WebKit refuses both.
+              for (const key of api.cookies ? ['get', 'getAll', 'set', 'remove'] : []) {
+                if (typeof api.cookies[key] !== 'function') continue;
+                const native = api.cookies[key].bind(api.cookies);
+                owners.push(api.cookies);
+                Object.defineProperty(api.cookies, key, {configurable: true, value: (details, ...rest) => {
+                  if (!details || typeof details !== 'object') return native(details, ...rest);
+                  const {storeId, sameSite, ...other} = details;
+                  return native({...other, ...(storeId === undefined || storeId === '0' ? {} : {storeId}),
+                                 ...(sameSite === undefined || sameSite === 'unspecified' ? {} : {sameSite})}, ...rest);
+                }});
               }
               // One hidden page per extension. Chrome validates reasons and justification.
               if (declared.has('offscreen')) {
@@ -704,12 +762,15 @@ import vane
               define(api.runtime, 'onUpdateAvailable', event());
               for (const [key, value] of Object.entries(\#(runtimeConstants))) define(api.runtime, key, Object.freeze(value));
               // WebKit rejects `clipboardRead` by name. Reading goes through WebKit's own paste
-              // confirmation, as in Safari, so answer it as granted instead of throwing.
+              // confirmation, as in Safari, so answer it as granted instead of throwing. It also
+              // rejects the names of what Vane provides itself: declared, those are granted.
               const permissions = api.permissions;
               if (!safari && permissions && !permissions[Symbol.for('vane.clipboardRead')]) {
+                const provided = \#(ownPermissions).filter(name => declared.has(name) && (name !== 'downloads.open' || declared.has('downloads')));
                 const strip = request => {
                   const names = Array.isArray(request?.permissions) ? request.permissions : [];
-                  return names.includes('clipboardRead') ? {...request, permissions: names.filter(name => name !== 'clipboardRead')} : null;
+                  const rest = names.filter(name => name !== 'clipboardRead' && !provided.includes(name));
+                  return rest.length < names.length ? {...request, permissions: rest} : null;
                 };
                 const empty = request => !request.permissions.length && !(request.origins ?? []).length;
                 for (const [key, alone] of [['contains', true], ['request', true], ['remove', false]]) {
@@ -718,9 +779,16 @@ import vane
                   Object.defineProperty(permissions, key, {configurable: true, value: (request, callback) => {
                     const rest = strip(request);
                     if (!rest) return original.call(permissions, request, callback);
+                    if (key === 'remove' && request.permissions.some(name => provided.includes(name)))
+                      return answer(Promise.reject(new Error('You cannot remove required permissions.')), callback);
                     if (empty(rest)) return reply(callback, alone);
                     return answer(Promise.resolve(original.call(permissions, rest)), callback);
                   }});
+                }
+                if (typeof permissions.getAll === 'function' && provided.length) {
+                  const all = permissions.getAll.bind(permissions);
+                  Object.defineProperty(permissions, 'getAll', {configurable: true, value: callback => answer(all().then(held =>
+                    ({...held, permissions: [...new Set([...held.permissions ?? [], ...provided])]})), callback)});
                 }
                 Object.defineProperty(permissions, Symbol.for('vane.clipboardRead'), {value: true});
               }
@@ -884,12 +952,17 @@ import vane
                   }
                 });
                 const updated = (tabId, change, tab) => {
+                  if (!change.url || (change.status ?? tab?.status) !== 'loading') return moved(tabId, change);
+                  // A new document's address, or one of the page's own: the host knows which.
+                  Promise.resolve().then(() => ask('tabs.movedInDocument', {}, tabId))
+                    .then(own => { if (own) moved(tabId, change); }).catch(() => {});
+                };
+                const moved = (tabId, change) => {
                   let doc = documents.get(tabId);
                   // This change can be what woke the worker, or beat `query` to the new address.
                   // The address before it is then unknown; the change itself is not.
                   const unknown = doc ? doc.seeded && change.url === doc.url : seeding;
-                  if (navigating.has(tabId) || !(doc || unknown) || !change.url || (change.url === doc?.url && !unknown)
-                      || (change.status ?? tab?.status) === 'loading') return;
+                  if (navigating.has(tabId) || !(doc || unknown) || !change.url || (change.url === doc?.url && !unknown)) return;
                   let next, previous;
                   try { next = new URL(change.url); previous = unknown ? null : new URL(doc.url); } catch { return; }
                   if (previous ? next.protocol !== previous.protocol || next.host !== previous.host : !/^https?:$/.test(next.protocol)) return;

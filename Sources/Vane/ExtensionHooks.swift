@@ -57,6 +57,8 @@ import WebKit
     package static var askAccess: (_ name: String?, _ what: [String]) -> Bool = { _, _ in false }
     /// `chrome.sidePanel`'s bridge request, if `url` is one; true when it was.
     package static var sidePanelRequest: (ExtensionHost, URL?, Tab?, TabStore?, WKWebExtensionContext) throws -> Bool = { _, _, _, _, _ in false }
+    /// Puts a tab an extension just made at the index it asked for, where Today allows it.
+    package static var placeTab: (ExtensionHost, Tab, _ index: Int, TabStore) -> Void = { _, _, _, _ in }
     /// `chrome.tabGroups`' bridge request (ExtensionTabGroupsRequests).
     package static var tabGroupsRequest: @MainActor (ExtensionHost, ExtensionDebuggerAPI.Request, ExtTab?, ExtWindow?, WKWebExtensionContext) async throws
         -> ExtensionBridgeReply = { _, _, _, _, _ in throw ExtensionHost.Failure("Unknown tab group request.") }

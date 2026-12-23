@@ -63,6 +63,7 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
             // Only a request that drives a tab restarts the clock: an attached extension's
             // event poll comes back every 25 s and would otherwise keep it from ever running out.
             defer { if request.operation == "attach" || request.operation == "sendCommand" { sweepIdleGroups(of: context) } }
+            Self.keepAwake(context, during: request.operation)
             return try await debugger.handle(request, tab: configuration.parentTab as? ExtTab, panels: sidePanels, for: context)
         }
         if let url = configuration.url, ExternalApps.isOwn(url.scheme) {
@@ -86,6 +87,8 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
                                     as: configuration.shouldBePinned && !store.isLittle ? .pinned : .today, loading: url,
                                     parent: (configuration.parentTab as? ExtTab)?.tab,
                                     extensionContext: store.isPrivate ? nil : owner)
+        // WebKit fills the index in with the tab count when the extension named none.
+        ExtensionHooks.placeTab(self, tab, configuration.index, store)
         sync()
         let made = adapter(for: tab, in: store)
         if configuration.shouldBeMuted { try? await made.setMuted(true, for: context) }
@@ -307,7 +310,28 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
                                 promptForPermissionToAccess urls: Set<URL>,
                                 in tab: (any WKWebExtensionTab)?,
                                 for context: WKWebExtensionContext) async -> (Set<URL>, Date?) {
-        ask(context, urls.map(\.absoluteString)) ? (urls, nil) : ([], nil)
+        // Never a dialog: WebKit asks this for the address of every open tab each time an
+        // extension with `tabs` and no sites lists them. Chrome asks only on
+        // `permissions.request`, which comes to the other two; the addresses `tabs` does
+        // allow come from `ExtensionTabGroupsAPI.script`.
+        ([], nil)
+    }
+
+    /// `tabs.move`. WebKit asks its delegate by this selector, which the SDK does not declare,
+    /// and calls the API "not implemented" without it.
+    @objc(_webExtensionController:moveTabs:toIndex:inWindow:forExtensionContext:completionHandler:)
+    package func webExtensionController(_ controller: WKWebExtensionController, moveTabs tabs: [any WKWebExtensionTab],
+                                        toIndex index: UInt, inWindow window: any WKWebExtensionWindow,
+                                        forExtensionContext context: WKWebExtensionContext,
+                                        completionHandler: @escaping ((any Error)?) -> Void) {
+        do {
+            try requireActive(context)
+            guard let store = (window as? ExtWindow)?.store else { throw Failure("No window with that id.") }
+            let moved = try tabs.map { try tabGroups.resolve($0 as? ExtTab, for: context).tab }
+            try tabGroups.moveTabs(moved, to: Int(clamping: index), in: store)
+            sync()
+            completionHandler(nil)
+        } catch { completionHandler(error) }
     }
 
     package func webExtensionController(_ controller: WKWebExtensionController,

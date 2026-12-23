@@ -462,6 +462,7 @@ extension ExtensionHost {
                 let preparesRules = fresh && resources?.contains(where: { $0["enabled"] as? Bool == true }) == true
                     && !requested.permissions.isDisjoint(with: ["declarativeNetRequest", "declarativeNetRequestWithHostAccess"])
                 if preparesRules { Self.installingRules[key] = 0 }
+                extras.replacedVersions[key] = oldRecord?.version
                 defer { Self.installingRules[key] = nil }
                 try await loadContext(context, checkLifetime: checkLifetime)
                 if ext.hasBackgroundContent { try await ExtensionBackgroundStartup.load(context, checkLifetime: checkLifetime) }

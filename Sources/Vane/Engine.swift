@@ -1114,13 +1114,14 @@ package struct TitleReveal: Equatable, Sendable {
                     self.reconcileIdleDocument(in: w)
                     self.scheduleTitleSettle(for: w)
                     self.settleStrandedLoad(in: w)
+                    self.extensions.setNeedsSync()
                 }
             },
             web.observe(\.url, options: [.new]) { [weak self] w, _ in
                 MainActor.assumeIsolated {
                     guard let self, self.existingWeb === w, !self.suspended, !self.tornDown else { return }
                     if !self.provisional {
-                        self.showCommitted(w)
+                        self.showCommitted(w, sameDocument: self.committedURL != nil)
                         self.recordSameDocumentVisit(in: w)
                     } else {
                         self.reconcileIdleDocument(in: w)
@@ -1220,6 +1221,7 @@ package struct TitleReveal: Equatable, Sendable {
                   self.loading, !observedWeb.isLoading else { return }
             self.progress = 1
             self.loading = false
+            self.extensions.setNeedsSync()
         }
     }
 
@@ -1284,6 +1286,31 @@ package struct TitleReveal: Equatable, Sendable {
     /// while the old document is still showing, so a page that sends itself somewhere slow
     /// would otherwise put that site's address over its own content.
     private var committedURL: URL?
+
+    /// Documents this tab has shown and same-document moves, for `tabs.onUpdated`, and
+    /// whether the last was one of the latter. Counted while an extension runs.
+    private(set) var extensionCommits = 0
+    /// Nil until the first document arrives, however long ago its address was asked for.
+    var extensionURL: URL? { existingWeb != nil && committedURL == nil ? nil : currentURL }
+    package private(set) var extensionMovedInDocument = false
+    /// Up for a moment after each: WebKit reads whether a tab is loading 25 ms after it is
+    /// told so, and by then a fast page, or a move within one, is done.
+    private(set) var extensionCommitting: Task<Void, Never>?
+
+    private func noteExtensionCommit(sameDocument: Bool) {
+        guard !extensions.loaded.isEmpty else { return }
+        extensionCommits += 1
+        extensionMovedInDocument = sameDocument
+        extensionCommitting?.cancel()
+        extensionCommitting = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, let self else { return }
+            self.extensionCommitting = nil
+            self.extensions.setNeedsSync()
+        }
+        extensions.setNeedsSync()
+    }
+
     /// Preserve an explicit first request/restored row without mistaking a later
     /// provisional destination for the document already on screen.
     private var initialRequestedURL: URL?
@@ -1327,7 +1354,8 @@ package struct TitleReveal: Equatable, Sendable {
         return bare(now) != bare(source)
     }
 
-    private func showCommitted(_ w: WKWebView) {
+    private func showCommitted(_ w: WKWebView, sameDocument: Bool = false) {
+        if !sameDocument || w.url != committedURL { noteExtensionCommit(sameDocument: sameDocument) }
         committedURL = w.url
         Session.dirty = true   // not published, and `address` skips while the bar is edited
         if committedURL != nil { initialRequestedURL = nil }
@@ -1375,7 +1403,7 @@ package struct TitleReveal: Equatable, Sendable {
                   URL(page: raw) == expected else { return }
             // Keep the guard armed: an idle beforeunload prompt may still choose Leave.
             // A later owned commit/finish/failure, rather than this read, releases it.
-            self.showCommitted(w)
+            self.showCommitted(w, sameDocument: true)
             self.recordSameDocumentVisit(in: w)
             self.extensions.setNeedsSync()
         }
@@ -2399,6 +2427,7 @@ package struct TitleReveal: Equatable, Sendable {
         navigationState.finished = true
         finishCertificateNavigation(navigation, in: w)
         loading = false
+        extensions.setNeedsSync()
         // No error page: this document committed, and what arrived of it is still worth reading.
     }
 
@@ -2430,6 +2459,7 @@ package struct TitleReveal: Equatable, Sendable {
         navigationState.finished = true
         finishCertificateNavigation(navigation, in: w)
         loading = false
+        extensions.setNeedsSync()
         if continueWithoutWorker(after: error, navigation: navigation, in: w) { return }
         continuedWithoutWorker = false
         show(error, in: w, requested: provisionalTarget)

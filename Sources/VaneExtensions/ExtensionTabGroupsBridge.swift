@@ -8,10 +8,12 @@ extension ExtensionTabGroupsAPI {
     // Requests travel as `ExtensionDebuggerAPI`'s do: a `tabs.create` for a reserved URL,
     // answered by a "tab" whose title is JSON. WebKit resolves `openerTabId` and
     // `windowId`, so a tab or window the extension may not see never reaches the host.
-    // WebKit's tabs carry no `groupId`; those `tabs.get` and `query` hand back get it from
-    // one call per window, which answers each tab's group by its index. WebKit's
-    // `runtime.lastError` and `tabs` events cannot be replaced, so a callback that fails
-    // here is answered by a bridge call that fails with the same message: WebKit sets it.
+    // WebKit's tabs carry no `groupId`, icon, last use or `discarded`, and an empty address and
+    // title for an extension with the `tabs` permission alone, which is enough in Chrome. Those
+    // `tabs.get` and `query`, `windows` and the tab events hand back get them from one call per
+    // window, which answers for each tab by its index. WebKit's `runtime.lastError` cannot be
+    // replaced, so a callback that fails here is answered by a bridge call that fails with
+    // the same message: WebKit sets it. Only `chrome.tabGroups` itself needs `tabGroups`.
     // ponytail: a group's `windowId` is learned from those per-window calls. A group first
     // heard of in an event costs one call per window to place.
     package nonisolated static let script = #"""
@@ -20,11 +22,13 @@ extension ExtensionTabGroupsAPI {
           if (globalThis[Symbol.for('vane.safari.extension')] === true) return;
           for (const api of new Set([globalThis.chrome, globalThis.browser])) {
             try {
-              if (!api?.tabs?.create || !api.runtime?.getManifest || api.tabGroups !== undefined) continue;
+              if (!api?.tabs?.create || !api.runtime?.getManifest || api.tabs.group !== undefined) continue;
               const runtime = api.runtime, tabs = api.tabs, manifest = runtime.getManifest();
-              if (manifest.manifest_version !== 3 || !manifest.permissions?.includes('tabGroups')) continue;
+              if (manifest.manifest_version !== 3) continue;
+              const reads = manifest.permissions?.includes('tabs') === true;
               // WebKit weakly caches nested API wrappers; keep these and their additions.
-              Object.defineProperty(api, Symbol('Vane tab group owners'), {value: [runtime, tabs, api.windows]});
+              const owners = [runtime, tabs, api.windows];
+              Object.defineProperty(api, Symbol('Vane tab group owners'), {value: owners});
               const NONE = -1;
               const original = {get: tabs.get.bind(tabs), query: tabs.query.bind(tabs), create: tabs.create.bind(tabs)};
               const call = async (op, target = {}, values = {}) => {
@@ -67,13 +71,45 @@ extension ExtensionTabGroupsAPI {
                 if (!windowIds.has(group.window)) await snapshot();
                 return shape(group);
               };
-              const annotate = async list => {
-                const members = new Map();
+              const annotate = async (list, tries = 3) => {
+                const windows = new Map(), at = tab => tab.windowId + '/' + tab.index;
+                // The extension's own popup is a window, but not one of Vane's.
                 await Promise.all([...new Set(list.map(tab => tab.windowId))].filter(Number.isInteger).map(async id => {
-                  try { members.set(id, (await inWindow(id)).members); } catch (error) { console.error(error); }
+                  try { windows.set(id, await inWindow(id)); } catch {}
                 }));
-                for (const tab of list) tab.groupId = members.get(tab.windowId)?.[tab.index] ?? NONE;
+                // The answer is by position, so it holds only if the tabs still stand as they did.
+                const now = windows.size ? await original.query({}).catch(() => []) : [];
+                const placed = new Map(now.map(tab => [at(tab), tab.id]));
+                if (tries > 1 && list.some(tab => windows.has(tab.windowId) && placed.get(at(tab)) !== tab.id && now.some(other => other.id === tab.id))) {
+                  for (const tab of list) {
+                    const moved = placed.get(at(tab)) !== tab.id && now.find(other => other.id === tab.id);
+                    if (moved) Object.assign(tab, {index: moved.index, windowId: moved.windowId});
+                  }
+                  return annotate(list, tries - 1);
+                }
+                for (const tab of list) {
+                  const known = placed.get(at(tab)) === tab.id ? windows.get(tab.windowId)?.tabs[tab.index] : undefined;
+                  const {group = NONE, ...facts} = known ?? {};
+                  tab.groupId = group;
+                  for (const [key, value] of Object.entries(facts)) if (tab[key] === undefined || tab[key] === '') tab[key] = value;
+                }
                 return list;
+              };
+              // As Chrome matches `tabs.query`'s `url` and `title`: WebKit wants site access for it.
+              const glob = text => text.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+              const matcher = pattern => {
+                if (pattern === '<all_urls>') return url => /^(https?|ftp|file|wss?):/.test(url);
+                const parts = /^(\*|[a-z][a-z0-9+.-]*):\/\/([^/]*)(\/.*)$/i.exec(pattern);
+                if (!parts) throw new Error("Invalid url pattern '" + pattern + "'");
+                const [, scheme, host, path] = parts, any = host === '*' || host.startsWith('*.'), base = host.replace(/^\*\.?/, '').toLowerCase();
+                const whole = new RegExp('^' + glob(path) + '$');
+                return text => {
+                  let url;
+                  try { url = new URL(text); } catch { return false; }
+                  return (scheme === '*' ? /^https?:$/.test(url.protocol) : url.protocol === scheme.toLowerCase() + ':')
+                    && (any ? !base || url.hostname === base || url.hostname.endsWith('.' + base) : url.host === base || url.hostname === base)
+                    && whole.test(url.pathname + url.search);
+                };
               };
               const tokens = async value => {
                 const ids = [value].flat();
@@ -84,12 +120,21 @@ extension ExtensionTabGroupsAPI {
                 get(tabId, callback) { return wrap(original.get, [tabId], callback, async tab => (await annotate([tab]))[0]); },
                 query(info, callback) {
                   if (typeof info === 'function') [info, callback] = [{}, info];
-                  const {groupId, ...rest} = info ?? {};
-                  return wrap(original.query, [rest], callback, async list => {
+                  // What WebKit does not filter by, or only where the extension has site access.
+                  const {groupId, discarded, autoDiscardable, frozen, ...rest} = info ?? {}, own = {groupId, discarded, autoDiscardable, frozen};
+                  let urls, title;
+                  if (reads) {
+                    const {url, title: pattern, ...others} = rest;
+                    try { urls = url === undefined ? undefined : [url].flat().map(matcher); }
+                    catch (error) { return settle(Promise.reject(error), callback); }
+                    if (typeof pattern === 'string') title = new RegExp('^' + glob(pattern).replace(/\\\?/g, '.') + '$', 's');
+                    info = others;
+                  } else info = rest;
+                  return wrap(original.query, [info], callback, async list => {
                     // A shared Space can return the same tab once per window.
                     const unique = [...new Map(list.map(tab => [tab.id, tab])).values()];
-                    const annotated = await annotate(unique);
-                    return groupId === undefined ? annotated : annotated.filter(tab => tab.groupId === groupId);
+                    return (await annotate(unique)).filter(tab => Object.entries(own).every(([key, value]) => value === undefined || tab[key] === value)
+                      && (!urls || urls.some(matches => matches(tab.url ?? ''))) && (!title || title.test(tab.title ?? '')));
                   });
                 },
                 // WebKit resolves the requested target window as well as each tab.
@@ -109,6 +154,65 @@ extension ExtensionTabGroupsAPI {
                   return settle((async () => { await call('ungroup', {}, {tabs: (await tokens(value)).join(',')}); })(), callback);
                 }
               };
+              for (const name of ['getCurrent', 'update', 'duplicate', 'move']) {
+                const native = tabs[name]?.bind(tabs);
+                if (native) extra[name] = (...args) => {
+                  const callback = typeof args.at(-1) === 'function' ? args.pop() : undefined;
+                  return wrap(native, args, callback, async found => { await annotate([found].flat().filter(Boolean)); return found; });
+                };
+              }
+              // `{populate: true}` lists each window's tabs.
+              for (const name of ['get', 'getAll', 'getCurrent', 'getLastFocused']) {
+                const native = api.windows?.[name]?.bind(api.windows);
+                if (!native || !Object.isExtensible(api.windows)) continue;
+                Object.defineProperty(api.windows, name, {configurable: true, writable: true, value: (...args) => {
+                  const callback = typeof args.at(-1) === 'function' ? args.pop() : undefined;
+                  if (!args.some(arg => arg?.populate === true)) return callback ? native(...args, callback) : native(...args);
+                  return wrap(native, args, callback, async found => {
+                    await annotate([found].flat().flatMap(window => window?.tabs ?? []));
+                    return found;
+                  });
+                }});
+              }
+              // The tab events of an extension that may read addresses but was given none.
+              if (reads) {
+                const last = new Map();
+                let queue = Promise.resolve();
+                for (const [event, at] of [[tabs.onCreated, 0], [tabs.onUpdated, 2]]) {
+                  const keys = ['addListener', 'removeListener', 'hasListener'];
+                  if (!event || !Object.isExtensible(event) || !keys.every(key => typeof event[key] === 'function')) continue;
+                  const own = new WeakMap();
+                  const make = listener => (...args) => {
+                    const tab = args[at];
+                    if (!tab || tab.url) return listener(...args);
+                    queue = queue.then(() => annotate([tab])).then(() => {
+                      if (at === 2) {
+                        const before = last.get(tab.id) ?? {}, change = {...args[1]};
+                        for (const key of ['url', 'title', 'favIconUrl']) if (tab[key] !== undefined && tab[key] !== before[key]) change[key] ??= tab[key];
+                        args[1] = change;
+                        // After every listener of this event has compared.
+                        queueMicrotask(() => last.set(tab.id, {url: tab.url, title: tab.title, favIconUrl: tab.favIconUrl}));
+                      }
+                      listener(...args);
+                    }).catch(error => console.error(error));
+                  };
+                  owners.push(event);
+                  for (const key of keys) {
+                    const call = event[key].bind(event);
+                    Object.defineProperty(event, key, {configurable: true, value: (listener, ...rest) => {
+                      if (typeof listener !== 'function') return call(listener, ...rest);
+                      if (key === 'addListener' && !own.has(listener)) own.set(listener, make(listener));
+                      return call(own.get(listener) ?? listener, ...rest);
+                    }});
+                  }
+                }
+                tabs.onRemoved?.addListener?.(id => last.delete(id));
+              }
+              for (const [key, value] of Object.entries(extra)) {
+                try { Object.defineProperty(tabs, key, {configurable: true, writable: true, value}); }
+                catch (error) { console.error(error); }
+              }
+              if (api.tabGroups !== undefined || !manifest.permissions?.includes('tabGroups')) continue;
               const listeners = {created: new Set(), updated: new Set(), removed: new Set(), moved: new Set()};
               const listening = () => Object.values(listeners).some(set => set.size > 0);
               let polling = false, cursor;
@@ -185,10 +289,6 @@ extension ExtensionTabGroupsAPI {
                 onRemoved: event(listeners.removed),
                 onMoved: event(listeners.moved)
               })});
-              for (const [key, value] of Object.entries(extra)) {
-                try { Object.defineProperty(tabs, key, {configurable: true, writable: true, value}); }
-                catch (error) { console.error(error); }
-              }
             } catch (error) { console.error(error); }
           }
         })();

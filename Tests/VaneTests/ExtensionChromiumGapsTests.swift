@@ -228,6 +228,7 @@ import XCTest
             let names = String(decoding: try JSONEncoder().encode(required), as: UTF8.self)
             js.evaluateScript("""
                 const results = {};
+                globalThis.queueMicrotask ??= task => Promise.resolve().then(task);
                 globalThis.chrome = {
                   runtime: {getManifest: () => ({manifest_version:3,permissions:\(names),optional_permissions:['downloads']})},
                   permissions: {contains({permissions, origins}) {
@@ -731,11 +732,11 @@ import XCTest
             const stored = {}, times = {}, fired = new Set(), results = [];
             globalThis.chrome = {
               runtime: {getManifest: () => ({manifest_version: 3, permissions: ['alarms']}), getURL: path => 'webkit-extension://abc' + path, id: 'abc'},
-              // The host's side of the bridge, as ExtensionExtrasAnswer keeps it.
+              // The host's side of the bridge, as ExtensionStartup keeps it.
               tabs: {create: async ({url}) => {
                 const query = new URL(url).searchParams, args = JSON.parse(query.get('args'));
-                if (query.get('op') === 'alarms.when') { if (args.when === null) delete times[args.name]; else times[args.name] = args.when; }
-                throw new Error('[vane-gaps] ' + JSON.stringify({value: query.get('op') === 'alarms.times' ? times : null}));
+                if (query.get('op') === 'alarms.when' && args.exact) times[args.name] = args.time;
+                throw new Error('[vane-gaps] ' + JSON.stringify({value: ['alarms.times', 'alarms.fired'].includes(query.get('op')) ? times : null}));
               }},
               alarms: {
                 create: (name, info) => { stored[name] = {name, scheduledTime: (info.when ?? 600000 + info.delayInMinutes * 60000) + 3}; },

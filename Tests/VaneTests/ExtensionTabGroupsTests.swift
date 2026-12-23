@@ -45,7 +45,8 @@ import XCTest
     }
 
     private func run(_ script: String, in page: WKWebView) async throws -> String? {
-        try await page.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) as? String
+        try await page.callAsyncJavaScript("try { " + script + " } catch (error) { return 'threw: ' + error?.message; }",
+                                           arguments: [:], in: nil, contentWorld: .page) as? String
     }
 
     /// A browser window as the host counts one: a store with a window, not parked.
@@ -148,9 +149,9 @@ import XCTest
         let prefix = "undefined|Invalid call to tabs.create(). "
         XCTAssertEqual(out.map { "\($0)" }, [
             "3", "4", "1", "2", refusal, refusal, refusal,
-            "Vane groups only Today tabs. Pinned tabs and Favourites stay where the user put them.", "1",
+            "Extensions may group and move only Today tabs. Pinned tabs and Favourites stay where the user put them.", "1",
             prefix + refusal,
-            prefix + "Vane groups only Today tabs. Pinned tabs and Favourites stay where the user put them.",
+            prefix + "Extensions may group and move only Today tabs. Pinned tabs and Favourites stay where the user put them.",
             "undefined|true", "1", "1", "resolved", "resolved", "-1"])
         XCTAssertEqual(store.todayShape.folder(mine.id)?.name, "Mine", "The user's folder stays")
         XCTAssertEqual(store.todayShape.folder(holding: c.id.uuidString)?.id, nested.id)
@@ -238,6 +239,58 @@ import XCTest
         XCTAssertTrue(store.tabs.contains { $0.id == a.id }, "its tab stays")
     }
 
+    /// `tabs` is agreed to at install and, as in Chrome, is enough for the address and title of
+    /// every tab, for grouping them and for moving them. It never asks for the sites open.
+    func testTheTabsPermissionAloneReadsGroupsAndMovesTabs() async throws {
+        try Data(#"{"manifest_version":3,"name":"Group Fixture","version":"1.0","permissions":["tabs"],"background":{"service_worker":"worker.js"}}"#.utf8)
+            .write(to: folder.appendingPathComponent("manifest.json"))
+        let store = browser()
+        for (index, name) in ["P", "A", "B", "C", "D"].enumerated() {
+            let tab = store.newBlankTab(focus: false, as: index == 0 ? .pinned : .today)
+            tab.park(url: URL(string: "https://\(name.lowercased()).tabs.invalid/\(index)")!, Parked(title: name))
+        }
+        _ = store.newBlankTab()          // WebKit lists no tabs of a window that shows none
+        let host = ExtensionHost.host(for: profile)
+        _ = try await host.load(folder, installing: true) { _ in true }
+        let context = try XCTUnwrap(host.installed.first)
+        host.sync()
+        let ask = ExtensionHooks.askAccess
+        var asked = false
+        ExtensionHooks.askAccess = { _, _ in asked = true; return false }
+        defer { ExtensionHooks.askAccess = ask }
+        let page = try await page(context)
+        defer { page.stopLoading() }
+        let result = try await run("""
+            const strip = async () => (await chrome.tabs.query({})).sort((x, y) => x.index - y.index);
+            const names = tabs => tabs.map(tab => tab.title).filter(title => title.length === 1), order = async () => names(await strip()).join('');
+            const failure = promise => promise.then(() => 'resolved', error => error.message);
+            const [P, A, B, C, D] = (await strip()).map(tab => tab.id), out = [await order()];
+            const a = await chrome.tabs.get(A);
+            out.push(a.url, a.groupId, a.discarded, typeof a.lastAccessed);
+            for (const filter of [{url: '*://*.tabs.invalid/*'}, {url: ['https://b.tabs.invalid/*', '*://a.tabs.invalid/2']}, {title: '[AB]'},
+                                  {title: 'C'}, {groupId: 5}, {discarded: true}])
+              out.push(names(await chrome.tabs.query(filter)).sort().join('') || 'none');
+            out.push((await chrome.tabs.move(D, {index: 1})).title, await order());
+            await chrome.tabs.move([D, A], {index: -1});
+            out.push(await order());
+            out.push(await failure(chrome.tabs.move(P, {index: 3})));
+            const made = await chrome.tabs.create({index: 2, active: false}), copy = await chrome.tabs.duplicate(B);
+            out.push(made.index, copy.index);
+            await chrome.tabs.remove([made.id, copy.id]);
+            const group = await chrome.tabs.group({tabIds: [B, C]});
+            out.push((await chrome.tabs.query({groupId: group})).map(tab => tab.title).join(''), typeof chrome.tabGroups);
+            await chrome.tabs.move(B, {index: 2});
+            out.push(await order(), (await chrome.tabs.get(B)).groupId === group);
+            await chrome.tabs.move(B, {index: 4});
+            out.push(await order(), (await chrome.tabs.get(B)).groupId);
+            return JSON.stringify(out);
+            """, in: page)
+        XCTAssertEqual(result, #"["PABCD","https://a.tabs.invalid/1",-1,true,"number","ABCDP","B","none","C","none","ABCDP","D","PDABC","PBCDA","#
+            + #""Invalid call to tabs.move(). Extensions may group and move only Today tabs. Pinned tabs and Favourites stay where the user put them.","#
+            + #"2,2,"BC","undefined","PCBDA",true,"PCDBA",-1]"#)
+        XCTAssertFalse(asked, "nothing here may put up the access dialog")
+    }
+
     func testAnExtensionWithoutThePermissionHasNoTabGroups() async throws {
         try Data(#"{"manifest_version":3,"name":"Group Fixture","version":"1.0","optional_permissions":["tabGroups"],"background":{"service_worker":"worker.js"}}"#.utf8)
             .write(to: folder.appendingPathComponent("manifest.json"))
@@ -250,10 +303,10 @@ import XCTest
         let page = try await page(context)
         defer { page.stopLoading() }
         let denied = try await run("""
-            return typeof chrome.tabGroups + '|' + typeof chrome.tabs.group + '|' + await chrome.tabs.create({url: chrome.runtime.getURL('/__vane_tab_groups__?op=get&groupId=1')})
+            return typeof chrome.tabGroups + '|' + await chrome.tabs.create({url: chrome.runtime.getURL('/__vane_tab_groups__?op=get&groupId=1')})
                 .then(() => 'answered', error => error.message);
             """, in: page)
-        XCTAssertEqual(denied, "undefined|undefined|Invalid call to tabs.create(). This extension has not requested the tabGroups permission.")
+        XCTAssertEqual(denied, "undefined|Invalid call to tabs.create(). This extension has not requested the tabGroups permission.")
         XCTAssertEqual(store.tabs.count, 1)
     }
 }
