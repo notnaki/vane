@@ -211,7 +211,8 @@ import XCTest
         XCTAssertFalse(html.contains("HIDDEN")); XCTAssertFalse(html.contains("SECRET"))
     }
     func testLazyFigureUsesRealImageAndKeepsCaptionAndLinks() async throws {
-        let result = try await extraction("<article><p>\(prose)</p><figure><img src='placeholder.gif' data-src='/full.jpg' width='600'><figcaption>Caption <a href='../credit'>credit</a></figcaption></figure></article>")
+        // The one image here that is asked for, so not from reader.test: that waits for DNS.
+        let result = try await extraction("<article><p>\(prose)</p><figure><img src='https://127.0.0.1:2/placeholder.gif' data-src='/full.jpg' width='600'><figcaption>Caption <a href='../credit'>credit</a></figcaption></figure></article>")
         let html = Reader.render(result.nodes, base: URL(string: "https://reader.test/news/story"))
         XCTAssertTrue(html.contains("https://reader.test/full.jpg")); XCTAssertTrue(html.contains("<figcaption>")); XCTAssertTrue(html.contains("https://reader.test/credit"))
     }

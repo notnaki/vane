@@ -526,7 +526,8 @@ import XCTest
     }
 
     func testRestoringSimulatedHTTPSFailureDoesNotRegainSecureClaim() async throws {
-        let failed = URL(string: "https://unreachable.invalid/restore")!
+        // Refused at once: a made-up name fails only as fast as the machine's DNS says no.
+        let failed = URL(string: "https://127.0.0.1:2/restore")!
         tab.show(URLError(.cannotConnectToHost, userInfo: [NSURLErrorFailingURLErrorKey: failed]), in: tab.web)
         try await compatibilityWait { self.tab.title == "Connection refused" && !self.tab.loading }
         let restored = Tab(isPrivate: true, profileID: UUID())
