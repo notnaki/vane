@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import LocalAuthentication
 
@@ -1614,7 +1615,10 @@ struct HistoryView: View {
     @Environment(Browser.self) private var browser
     @Environment(Library.self) private var library
     @State private var query = ""
+    /// Read in the body so the sections are named again at midnight, when "Today" becomes "Yesterday".
+    @State private var today = Calendar.current.startOfDay(for: .now)
     var body: some View {
+        let _ = today
         let visits = query.isEmpty ? Array(browser.allHistory.prefix(500)) : browser.suggestions(for: query, limit: 200)
         // By day, newest first, as Safari lists it.
         // Only this device's own visits can go one by one; synced ones clear from Settings.
@@ -1647,6 +1651,9 @@ struct HistoryView: View {
         .searchable(text: $query)
         .overlay { if browser.allHistory.isEmpty { ContentUnavailableView("No History", systemImage: "clock") } }
         .navigationTitle("History")
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+            today = Calendar.current.startOfDay(for: .now)
+        }
     }
 }
 

@@ -1372,8 +1372,10 @@ private struct ArchivedTabsPane: View {
     private var request: Request {
         Request(revision: archives.revision, query: library.query(in: store), littleOnly: library.littleArcOnly,
                 profileIDs: store.isPrivate ? [] : library.profileFilters[.archived, default: []],
-                day: Calendar.current.startOfDay(for: .now))
+                day: day)
     }
+    /// Kept in state so the body is asked again at midnight, when "Today" becomes "Yesterday".
+    @State private var day = Calendar.current.startOfDay(for: .now)
 
     var body: some View {
         LibraryColumn {
@@ -1407,6 +1409,9 @@ private struct ArchivedTabsPane: View {
                         .allowsHitTesting(false)
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+            day = Calendar.current.startOfDay(for: .now)
         }
         .task(id: Refresh(request: request, open: store.libraryOpen)) {
             let asked = request
