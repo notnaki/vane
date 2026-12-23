@@ -1171,6 +1171,9 @@ package final class StoreConnection {
 
     /// One row per page, last visited first; every word in its address or title.
     func historyPages(_ words: [String], from start: Date, to end: Date, limit: Int) -> [HistoryPage] {
+        // SQLite's LIKE folds case only for ASCII, so words with other letters ("ü" vs "Ü") are matched here after the query.
+        let folded = words.filter { !$0.allSatisfy(\.isASCII) }
+        let words = words.filter { $0.allSatisfy(\.isASCII) }
         let escaped = words.map { "%" + $0.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
             .replacingOccurrences(of: "_", with: "\\_") + "%" }
         let match = escaped.map { _ in " AND (url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')" }.joined()
@@ -1184,12 +1187,17 @@ package final class StoreConnection {
               (SELECT COUNT(*) FROM visits o WHERE o.url = v.url)
             FROM visits v WHERE at >= ? AND at < ?\(match)
             GROUP BY url ORDER BY m DESC LIMIT ?
-            """, [start.timeIntervalSince1970, end.timeIntervalSince1970] + escaped.flatMap { [$0, $0] } + [limit]) {
+            """, [start.timeIntervalSince1970, end.timeIntervalSince1970] + escaped.flatMap { [$0, $0] } + [folded.isEmpty ? limit : -1]) {
             out.append(HistoryPage(id: sqlite3_column_int64($0, 4), url: self.text($0, 0), title: self.text($0, 2),
                                    last: Date(timeIntervalSince1970: sqlite3_column_double($0, 3)),
                                    count: Int(sqlite3_column_int64($0, 5))))
         }
-        return out
+        guard !folded.isEmpty else { return out }
+        let matched = out.filter { page in
+            folded.allSatisfy { page.url.range(of: $0, options: .caseInsensitive) != nil
+                || page.title.range(of: $0, options: .caseInsensitive) != nil }
+        }
+        return Array(matched.prefix(limit))
     }
 
     /// Chrome's URL row: its id is the page's first surviving visit.
