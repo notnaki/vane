@@ -174,6 +174,10 @@ private struct HistoryView: View {
         .onReceive(NotificationCenter.default.publisher(for: Store.historyChanged)) { note in
             if note.object as? Store === store { reload() }
         }
+        // Past midnight (or after a time-zone change) "Today" and its headers mean another day.
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
+            reload()
+        }
         .onReceive(NotificationCenter.default.publisher(for: Store.historySaveStateChanged)) { note in
             if note.object as? Store === store { updateSaveFailure() }
         }
