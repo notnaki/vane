@@ -114,7 +114,7 @@ extension PaletteCommand {
             if tab.canGoBack { out.append(PaletteCommand(.back, icon: "chevron.left")) }
             if tab.canGoForward { out.append(PaletteCommand(.forward, icon: "chevron.right")) }
             out += [
-                PaletteCommand(.showReader, icon: "doc.plaintext", title: "Reader Mode"),
+                PaletteCommand(.showReader, icon: "doc.plaintext", title: Reader.isOn(tab) ? "Exit Reader Mode" : "Reader Mode"),
                 PaletteCommand(.translatePage, icon: "translate", title: PageTranslation.title(for: tab)),
                 PaletteCommand(.pictureInPicture, icon: "pip"),
                 PaletteCommand(.muteTab, icon: TabAudio.isMuted(tab) ? "speaker.wave.2" : "speaker.slash",

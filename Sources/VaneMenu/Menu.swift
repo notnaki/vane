@@ -794,7 +794,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             NSApp.keyWindow?.styleMask.contains(.fullScreen) == true ? "Exit Full Screen" : nil
         },
         .separator(),
-        item(.showReader) { Windows.current?.active.map(Reader.toggle) },
+        retitled(item(.showReader) { Windows.current?.active.map(Reader.toggle) }) {
+            Windows.current?.active.map(Reader.isOn) == true ? "Hide Reader" : nil
+        },
         translatePageItem(),
         validated(item(.saveForOffline) {
             if let store = Windows.current, let tab = store.active { Task { await ReaderHooks.saveForOffline(tab, store) } }
