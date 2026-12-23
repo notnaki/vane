@@ -6385,7 +6385,11 @@ struct SplitMenu: View {
                 .disabled(lead.currentURL == nil)
             Menu("Move To") {
                 ForEach(TabKind.allCases.filter { $0 != lead.kind && !(store.isPrivate && $0 == .favourite) }, id: \.self) { kind in
-                    Button(TabMenu.name(kind)) { split.tabs.forEach { store.move($0, to: kind) } }
+                    // A favourite pane stays a tile, as a drag of this row leaves it (`sidebarMoveTabs`):
+                    // moving it would take it out of every Space's grid.
+                    Button(TabMenu.name(kind)) {
+                        panes.filter { $0.kind != .favourite }.forEach { store.move($0.id, to: kind) }
+                    }
                 }
             }
         }
