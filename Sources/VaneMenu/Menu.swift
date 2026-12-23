@@ -126,10 +126,10 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 
 @MainActor private func developItems() -> [NSMenuItem] {
     let inspector = item(.showWebInspector) {
-        Inspector.show(Windows.current?.active?.existingWeb)
+        Inspector.show((WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active)?.existingWeb)
     }
     let console = item(.showJavaScriptConsole) {
-        Inspector.showConsole(Windows.current?.active?.existingWeb)
+        Inspector.showConsole((WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active)?.existingWeb)
     }
     let developer = item(.toggleDeveloperMode) {
         if let tab = Windows.current?.active { DeveloperMode.toggle(tab) }
