@@ -1739,6 +1739,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// Come up already suspended, so restoring thirty tabs costs one WebContent process
     /// instead of thirty. The strip still has a title and a favicon.
     package func park(url: URL, _ p: Parked) {
+        if let used = p.lastUsed { lastActive = Archive.clock(saved: used, notBefore: Prefs.idleClocksStart) }
         if routeEasel(url, parked: true) { return }
         if let page = VanePage(url) { routeVanePage(page, parked: true); return }
         leaveEasel()
@@ -1746,7 +1747,6 @@ package struct TitleReveal: Equatable, Sendable {
         parkedURL = url
         parkedState = p.state
         needsRecovery = p.needsRecovery
-        if let used = p.lastUsed { lastActive = Archive.clock(saved: used, notBefore: Prefs.idleClocksStart) }
         titlePlaceholderURL = Files.restorationPlaceholder(for: url)
         suspended = true
         if needsRecovery { release() }
@@ -3976,6 +3976,7 @@ package struct Stash {
                     .map { $0.tabs.compactMap { id in tabs.first { $0.id == id } } } ?? [old]
             } ?? []
             // The tab being left behind starts its idle clock now, not when it was opened.
+            leftPanes.forEach { $0.lastActive = .now }
             if let old = previousTab {
                 old.lastActive = .now
                 // Whatever the sidebar does now: a hidden sidebar can still be peeked open.
@@ -5805,6 +5806,10 @@ package struct Stash {
     @discardableResult
     package func saveCurrentSpace() -> Bool {
         SharedTabs.flush()
+        // What is on screen is in use now, not when it was selected, and this writes that
+        // clock down. Every way out of a Space comes through here: a switch, a profile hop,
+        // a closed window, a quit.
+        if !isParked { onScreenTabs.forEach { $0.lastActive = .now } }
         guard !isPrivate, !isLittle,
               let id = currentSpaceID, var space = spaces.first(where: { $0.id == id })
         else { return true }
@@ -5843,14 +5848,15 @@ package struct Stash {
         // file.
         //
         // Two rows genuinely sharing a url — the same page open twice — are indistinguishable
-        // in a file keyed by url, and the last one written wins. That was as true before this
+        // in a file keyed by url, and the last one written wins, with the later of the two
+        // clocks (see `file`). That was as true before this
         // field existed; re-keying by row identity instead would mean a migration and a new
         // id on disk, for a file whose one job is url → state.
         var parked: [String: Parked] = [:]
         for t in tabs {
             guard let e = TabStore.sidecarEntry(page: t.currentURL, home: t.homeURL,
                                                 snapshot: t.snapshot) else { continue }
-            parked[e.key] = e.parked
+            parked.file(e)
         }
         let savedState = Suspension.SpaceState.enqueueSave(parked, space: id, profileID: profileID, in: Store.directory)
         // And which tab the Space is being left on, so switching back lands on it rather
@@ -5909,7 +5915,7 @@ package struct Stash {
         for tab in stash.tabs {
             guard let entry = TabStore.sidecarEntry(page: tab.currentURL, home: tab.homeURL,
                                                     snapshot: tab.snapshot) else { continue }
-            parked[entry.key] = entry.parked
+            parked.file(entry)
         }
         let saved = background
             ? Suspension.SpaceState.enqueueSave(parked, space: id, profileID: profileID, in: Store.directory)
@@ -5977,7 +5983,7 @@ package struct Stash {
         for tab in capturedPages {
             guard let entry = TabStore.sidecarEntry(page: tab.page, home: tab.home,
                                                     snapshot: tab.snapshot) else { continue }
-            parked[entry.key] = entry.parked
+            parked.file(entry)
         }
         let staged = await Suspension.SpaceState.stageSave(parked, space: id, profileID: profileID, in: Store.directory)
         guard staged.succeeded,
@@ -6103,7 +6109,6 @@ package struct Stash {
         // selection are assigned; snapshot/protection revocation stays immediate.
         let leaving = currentSpaceID
         let watched = onScreenTabs
-        rebuiltSpace = false
         PerformanceLog.measure(.spaceSwitch, if: { currentSpaceID != leaving }) {
             sidebarObservation.withCompletedChanges {
                 switchSpace(to: requested)
@@ -6117,11 +6122,10 @@ package struct Stash {
                 PictureInPicture.enterIfPlaying(tab)
             }
         }
-        // Its Today tabs had no `Tab` for the sweep to find until now. Due ones go before the
-        // Space is drawn, not up to a minute into using it.
-        if rebuiltSpace { Archive.sweep([self]) }
+        // Today tabs that came back from disk had no `Tab` for the sweep to find until now.
+        // Due ones go as the Space opens, not up to a minute into using it.
+        if currentSpaceID != leaving { Archive.sweep([self]) }
     }
-    private var rebuiltSpace = false
 
     private func switchSpace(to requested: Space) {
         // Gestures and menus may hold an older Space value while another window edits it.
@@ -6147,13 +6151,6 @@ package struct Stash {
             Windows.hop(self, to: space)
             return
         }
-        // The `current` didSet stamps the tab you leave behind *within* a Space; leaving the
-        // Space itself goes around it. Without this the page you were reading, and every pane
-        // beside it, would be stashed carrying an idle clock that started when it was first
-        // selected, and the next sweep could unload it minutes after you swiped away. Before the
-        // save, which writes that clock down.
-        let onScreen = Set([current].compactMap { $0 } + (activeSplit?.tabs ?? []))
-        for tab in tabs where onScreen.contains(tab.id) { tab.lastActive = .now }
         saveCurrentSpace()
         // Tabs opened while a profile has no Spaces join the first Space it enters.
         // Keep their objects, folders and selection through the ordinary incoming rebuild.
@@ -6237,7 +6234,6 @@ package struct Stash {
             current = kept.current ?? landing(in: space.id)
         } else {
             drop(stash: space.id)       // somebody else edited the Space; start again from disk
-            rebuiltSpace = true
             let parked = Suspension.SpaceState.load(space: space.id, profileID: profileID, in: Store.directory)
             if !restoreWorkspaceLayout(space, parked: parked) {
                 restorePins(urls: space.pinnedTabURLs ?? [], parked: parked)

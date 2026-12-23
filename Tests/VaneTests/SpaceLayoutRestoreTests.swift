@@ -79,14 +79,48 @@ import XCTest
         XCTAssertEqual(names(), ["read"])
     }
 
+    /// What is on screen is in use until it is left, however long ago it was selected.
+    func testIdleClockStartsWhenATabIsLeftNotWhenItWasSelected() throws {
+        let store = store()
+        let old = Date.now.addingTimeInterval(-86_400)
+        let tabs = (0..<4).map { index in
+            let tab = store.newBlankTab(focus: false)
+            tab.park(url: URL(string: "https://example.test/\(index)")!, Parked(title: "Page"))
+            return tab
+        }
+        store.splits = [try XCTUnwrap(Split(tabs: [tabs[0].id, tabs[1].id]))]
+        store.current = tabs[0].id
+        func age() -> [Bool] { tabs.map { $0.lastUsed.timeIntervalSince(old) > 80_000 } }
+
+        tabs.forEach { $0.lastActive = old }
+        XCTAssertTrue(store.saveCurrentSpace())
+        XCTAssertEqual(age(), [true, true, false, false], "written down as in use: both panes, nothing else")
+        tabs.forEach { $0.lastActive = old }
+        store.current = tabs[2].id
+        XCTAssertEqual(age(), [true, true, true, false], "both panes of the split just left")
+
+        // Sent to another Space: its clock starts there, not at its last visit here.
+        let other = ProfileManager.shared.createSpace(name: "Other", in: store.profileID)
+        Spaces.move(tabs[3].id, to: other.id, as: .today, from: store)
+        let sent = Suspension.SpaceState.load(space: other.id, profileID: store.profileID, in: Store.directory)
+        XCTAssertGreaterThan(sent["https://example.test/3"]?.lastUsed ?? old, old.addingTimeInterval(80_000))
+
+        // One address twice: the later clock, whichever row comes last.
+        var parked: [String: Parked] = [:]
+        parked.file(("page", Parked(title: "Upper", lastUsed: .now)))
+        parked.file(("page", Parked(title: "Lower", lastUsed: old)))
+        XCTAssertEqual(parked["page"]?.title, "Lower")
+        XCTAssertGreaterThan(parked["page"]?.lastUsed ?? old, old)
+    }
+
     /// The video being watched is asked to pop out, as it is when only the tab changes: every
     /// pane of a split, and nothing that was not on screen.
-    func testLeavingASpaceAsksTheVideoOnScreenToPopOut() {
+    func testLeavingASpaceAsksTheVideoOnScreenToPopOut() throws {
         let store = store()
         let other = ProfileManager.shared.createSpace(name: "Other", in: store.profileID)
         let tabs = (0..<3).map { _ in store.newBlankTab(focus: false) }
         tabs.forEach { _ = $0.web }
-        store.splits = [Split(tabs: [tabs[0].id, tabs[1].id])]
+        store.splits = [try XCTUnwrap(Split(tabs: [tabs[0].id, tabs[1].id]))]
         store.current = tabs[0].id
         MediaState.shared.asking = []
         store.switchTo(space: other)

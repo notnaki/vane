@@ -1221,6 +1221,8 @@ final class TrafficLightRest: NSView {
         // must leave the source window key just like a background tab does.
         if focus { window.makeKeyAndOrderFront(nil) } else { window.orderBack(nil) }
         store.extensions.sync()
+        // A restored session's splits are not on yet; `Session.restore` sweeps after them.
+        if session == nil { Archive.sweep([store]) }
         return store
     }
 
@@ -1340,6 +1342,7 @@ final class TrafficLightRest: NSView {
         arriving.resolveStaleSpace()
         let parkedOn = arriving.current
         arriving.switchTo(space: space)         // a no-op for a store built into it just now
+        Archive.sweep([arriving])
         if arriving.spaceArrival == nil { Habits.switched(arriving, to: arriving.currentSpaceID) }
         if arriving.tabArrival == nil { Habits.selected(arriving, tab: arriving.current) }
         arriving.applySpaceAppearance()
@@ -1483,7 +1486,12 @@ final class TrafficLightRest: NSView {
                 // The save above still held this window; the next autosave must drop it
                 // even when closing it published nothing (a background window's ×).
                 Session.dirty = true
-                if !store.isPrivate, !AppLifecycle.shared.quitInProgress { Session.closed(profile: store.profileID) }
+                if !store.isPrivate, !AppLifecycle.shared.quitInProgress {
+                    // Next turn: ⌥-click on × closes every window in this one, and then none of
+                    // them was put away beside another.
+                    let profile = store.profileID
+                    DispatchQueue.main.async { Session.closed(profile: profile) }
+                }
                 SharedTabs.refreshPresentation()
                 delegates.removeAll { $0 === self }
             }
@@ -3104,6 +3112,9 @@ extension TabStore {
             // tabs that carry them are made by `TabStore.init`.
             store.applySplits(saved.indices.contains(i) ? saved[i] : [])
         }
+        // What went past its day while this was closed goes now, not up to a minute into use.
+        restoring = wasRestoring
+        Archive.sweep()
         return !TabStore.all.isEmpty
     }
 }

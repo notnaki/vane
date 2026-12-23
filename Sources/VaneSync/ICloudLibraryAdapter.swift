@@ -846,6 +846,13 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             space.tabURLs = layout.tabs.filter { $0.kind == .today }.map(\.savedURL)
             space.pinnedTabURLs = layout.tabs.filter { $0.kind == .pinned }.map(\.savedURL)
             space.layout = layout
+            // As `Tab.kind` has it for a live row: a pin's clock says nothing about it as a
+            // Today tab, and one unvisited for a month would be archived as the Space opens.
+            if kind == .today {
+                var parked = Suspension.SpaceState.load(space: space.id, profileID: space.profileID, in: directory)
+                for tab in layout.tabs where movingTabs.contains(tab.id.uuidString) { parked[tab.savedURL.absoluteString]?.lastUsed = nil }
+                Suspension.SpaceState.save(parked, space: space.id, profileID: space.profileID, in: directory)
+            }
             movedSource = (currentKind, transfer.from)
         }
         var shape = try shape(kind, space: space), pinIndex = 0

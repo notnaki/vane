@@ -147,8 +147,6 @@ if args.first == "import" {
     } else if !(Prefs.restoreSession || (Crash.crashed && Prefs.afterCrash == "ask")) || !Crash.offerRestore() {
         Windows.open()
     }
-    // What went past its day while Vane was closed, before the first window is drawn.
-    Archive.sweep()
 
     Inspector.configure()
     do {

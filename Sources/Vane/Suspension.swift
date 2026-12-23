@@ -105,6 +105,16 @@ package struct Parked: Equatable, Sendable {
     }
 }
 
+extension [String: Parked] {
+    /// Two rows on one address share an entry: the last one's page, and the later clock, or
+    /// the one read five minutes ago would be archived for the time of the one below it.
+    package mutating func file(_ entry: (key: String, parked: Parked)) {
+        var parked = entry.parked
+        parked.lastUsed = [parked.lastUsed, self[entry.key]?.lastUsed].compactMap { $0 }.max()
+        self[entry.key] = parked
+    }
+}
+
 extension Prefs {
     /// On by default. Thirty idle tabs are thirty WebContent processes and ~2 GB; every
     /// other browser made this call years ago.
