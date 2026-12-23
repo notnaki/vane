@@ -5275,7 +5275,9 @@ package struct Stash {
     /// comes back pinned to the wander rather than to where it started. The undo of a pin is
     /// a pin, which is exactly what the strip shows.
     private func repin(_ id: Tab.ID, spot: Pins.Spot?) {
-        guard tabs.contains(where: { $0.id == id }) else { return }
+        // Still in Today, where the unpin left it: one favourited or pinned again since the
+        // toast went up is somewhere the user put it, and the undo must not take it back out.
+        guard tabs.first(where: { $0.id == id })?.kind == .today else { return }
         move(id, to: .pinned)          // which also `syncShapes`, so the row exists to place
         // Back in its folder at the index it had, and nothing else in the section touched.
         // A folder that has gone in the meantime takes the row to the end of the section
