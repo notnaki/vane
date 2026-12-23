@@ -526,7 +526,8 @@ enum SitePrefs {
         let last = Self.safeName((suggestedFilename as NSString).lastPathComponent)
         let (stem, ext) = FileName.parts(last.isEmpty ? "Download" : last)
         var file = Self.folder.appending(path: stem + ext), n = 2
-        while FileManager.default.fileExists(atPath: file.path) {
+        // One still starting has no file on disk yet: two "report.pdf" at once must not share one.
+        while FileManager.default.fileExists(atPath: file.path) || running.values.contains(where: { $0.file == file }) {
             file = Self.folder.appending(path: "\(stem) \(n)\(ext)"); n += 1
         }
         running[ObjectIdentifier(download)]?.file = file
