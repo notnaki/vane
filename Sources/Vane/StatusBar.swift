@@ -57,7 +57,8 @@ enum StatusBar {
       // The nearest link, out through the web components around it.
       function link(el) {
         for (; el; el = el.getRootNode().host) {
-          var a = el.closest && el.closest('a[href], area[href]');
+          // `*|href`: an SVG link named by `xlink:href` alone has no plain `href`.
+          var a = el.closest && el.closest('a[href], area[href], a[*|href]');
           if (a) return a;
         }
         return null;
@@ -77,7 +78,7 @@ enum StatusBar {
       }
       // Refresh a dynamically changed href/target while the pointer stays over the link.
       function key() {
-        send(under && under.matches(':hover') ? under : document.querySelector('a[href]:hover, area[href]:hover'));
+        send(under && under.matches(':hover') ? under : document.querySelector('a[href]:hover, area[href]:hover, a[*|href]:hover'));
       }
       function moves(root) {
         root.addEventListener('mouseover', over, true);
