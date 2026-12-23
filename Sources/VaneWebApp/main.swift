@@ -247,7 +247,41 @@ import WebKit
     /// Sites whose sign-in was cancelled, until a page starts loading again.
     var signInRefused: Set<String> = []
 
-    func webView(_ w: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { signInRefused = [] }
+    func webView(_ w: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        signInRefused = []
+        printRefused = false
+    }
+
+    /// A page's print panel was cancelled: until a page loads again, its `print()` is
+    /// ignored, so a page printing in a loop cannot hold the app.
+    var printRefused = false
+
+    /// A page's own `window.print()` (a site's Print button). WebKit has no public delegate
+    /// call for it, and without one it does nothing. As in Vane's tabs (PageDialogs.swift).
+    @objc(_webView:printFrame:pdfFirstPageSize:completionHandler:)
+    func printFrame(_ w: WKWebView, frame: AnyObject, firstPage: CGSize,
+                    completionHandler: @escaping @MainActor () -> Void) {
+        let selector = NSSelectorFromString("_printOperationWithPrintInfo:forFrame:")
+        guard !printRefused, printDone == nil, let window = w.window, window.isVisible, window.attachedSheet == nil,
+              w.responds(to: selector),
+              let operation = w.perform(selector, with: NSPrintInfo.shared, with: frame)?
+                  .takeUnretainedValue() as? NSPrintOperation else { completionHandler(); return }
+        // WebKit hands back a print view with no size; left alone it prints a blank sheet.
+        operation.view?.frame = w.bounds
+        printDone = completionHandler
+        operation.runModal(for: window, delegate: self,
+                           didRun: #selector(printOperationDidRun(_:success:contextInfo:)), contextInfo: nil)
+    }
+
+    /// The page stands still until its print panel is answered.
+    var printDone: (@MainActor () -> Void)?
+
+    @objc func printOperationDidRun(_ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
+        if !success { printRefused = true }
+        let done = printDone
+        printDone = nil
+        done?()
+    }
 
     /// HTTP Basic, Digest and NTLM (a router, an intranet page): WebKit turns these down
     /// unless its delegate asks. Only the page's own site may ask, not something in it.
