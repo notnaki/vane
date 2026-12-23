@@ -354,6 +354,19 @@ package enum MediaTray {
           });
         }
       });
+      // A radio page changes the song by writing `metadata.title` in place, and the session
+      // shows it (the spec's "update metadata"); so does this.
+      var meta = window.MediaMetadata && MediaMetadata.prototype;
+      ['title', 'artist'].forEach(function (name) {
+        var desc = meta && Object.getOwnPropertyDescriptor(meta, name);
+        if (desc && desc.set && desc.configurable) {
+          Object.defineProperty(meta, name, {
+            configurable: true, enumerable: desc.enumerable,
+            get: desc.get,
+            set: function (v) { desc.set.call(this, v); if (ms && ms.metadata === this) { report(); } }
+          });
+        }
+      });
       async function drive(cmd) {
         if (cmd === 'release') {
           pipMedia = null;
