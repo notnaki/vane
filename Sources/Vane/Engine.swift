@@ -571,7 +571,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// redirects may use http. Anything else this tab loads ends it.
     private var portalChain = false
     @Published package var canGoBack = false
-    @Published var canGoForward = false
+    @Published package var canGoForward = false
     /// A password the page just submitted, waiting on the user to approve saving it.
     @Published var pendingSave: PendingSave? {
         didSet {

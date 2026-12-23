@@ -534,6 +534,10 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 
 /// ⇧⌘L, which is a toggle in Arc: the keystroke that opened the Library closes it again.
 /// It reopens on whichever section was last looked at.
+@MainActor private func navigationTab() -> Tab? {
+    WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active
+}
+
 @MainActor private func toggleLibrary() {
     Library.toggle(Library.shared.section, in: Windows.current ?? Windows.openIfNone())
 }
@@ -830,8 +834,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     // the History window, where it can be searched instead of being the last 25 rows of a
     // menu nobody can scroll.
     root.addItem(menu("Archive", [
-        item(.back) { Windows.current?.active?.back() },
-        item(.forward) { Windows.current?.active?.forward() },
+        // Like Reload: a website pop-up's own page, and greyed with nowhere to go.
+        validated(item(.back) { navigationTab()?.back() }) { navigationTab()?.canGoBack == true },
+        validated(item(.forward) { navigationTab()?.forward() }) { navigationTab()?.canGoForward == true },
         .separator(),
         item(.viewArchive) { showLibrary(.archived) },
         item(.viewHistory) { HistoryWindow.show() },
