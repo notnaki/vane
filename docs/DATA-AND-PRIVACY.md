@@ -32,7 +32,8 @@ by all profiles.
 They have no saved Spaces, history, passwords, extensions or cloud AI. They can't save
 Easels, templates or offline articles. Site decisions, Boosts and tab-title overrides
 live in memory. When the last private window closes, its website data, unfinished
-downloads and download records go; files you downloaded stay on disk. Private browsing
+downloads and download records go; files you downloaded stay on disk, in the download
+folder of the profile you were using. Private browsing
 does not hide your activity from your network or the sites you visit.
 
 ## Passwords and passkeys

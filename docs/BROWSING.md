@@ -218,7 +218,8 @@ to show it in Finder. Choose what the preview shows in **Settings → General �
 Library hover preview**. New downloads fly into the bucket.
 
 In Downloads, Archived Tabs, and Reading Queue, **Filter** narrows the list by profile.
-Its **⋯** menu has more filters and actions such as **Clear Downloads**.
+Its **⋯** menu has more filters and actions such as **Clear Downloads**, which leaves
+screenshots saved to Media where they are.
 
 **Reopen Closed Tab** (<kbd>⇧⌘T</kbd>) brings back any of the last 32 closed tabs until
 you quit, with their Back/Forward history. For 10 seconds after a close, <kbd>⌘Z</kbd> does
