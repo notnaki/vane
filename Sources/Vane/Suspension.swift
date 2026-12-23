@@ -567,7 +567,6 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
         private static var cache: [URL: [String: [String: Parked]]] = [:]
         private static var loaded = Set<URL>()
         private static var retired = Set<URL>()
-        private static var legacyFiles = Set<URL>()
         private static var cacheVersions: [URL: [String: UInt64]] = [:]
         private static var nextCacheVersion: UInt64 = 0
         private static func advanceCache(_ file: URL, space: UUID) -> UInt64 {
@@ -641,13 +640,7 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
         package static func load(space: UUID, profileID: UUID, in dir: URL) -> [String: Parked] {
             let file = url(for: profileID, in: dir)
             guard !retired.contains(file) else { return [:] }
-            if legacyFiles.contains(file) {
-                cache[file] = SessionPersistence.shared.sync {
-                    worker.refreshIfChanged(file)
-                    return parked(worker.read(file))
-                }
-                loaded.insert(file)
-            } else if !loaded.contains(file) {
+            if !loaded.contains(file) {
                 // Compatibility for isolated checks and newly introduced profiles.
                 let disk = SessionPersistence.shared.sync { parked(worker.read(file)) }
                 cache[file] = disk.merging(cache[file] ?? [:], uniquingKeysWith: { _, newer in newer })
@@ -787,16 +780,14 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
                          profileID: UUID, in dir: URL) -> Bool {
             let file = url(for: profileID, in: dir)
             guard !retired.contains(file) else { return false }
-            legacyFiles.insert(file)
             let ok = SessionPersistence.shared.sync(file: file) {
                 worker.refreshIfChanged(file)
                 return worker.update(rows(parked), space: space, file: file)
             }
-            if ok {
-                _ = advanceCache(file, space: space)
-                cache[file] = SessionPersistence.shared.sync { self.parked(worker.read(file)) }
-                loaded.insert(file)
-            }
+            // Failed or not, the worker holds the rows and retries them: later loads read them here.
+            _ = advanceCache(file, space: space)
+            cache[file] = SessionPersistence.shared.sync { self.parked(worker.read(file)) }
+            loaded.insert(file)
             return ok
         }
 
@@ -804,16 +795,14 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
         package static func remove(space: UUID, profileID: UUID, in dir: URL) -> Bool {
             let file = url(for: profileID, in: dir)
             guard !retired.contains(file) else { return false }
-            legacyFiles.insert(file)
             let ok = SessionPersistence.shared.sync(file: file) {
                 worker.refreshIfChanged(file)
                 return worker.update(nil, space: space, file: file)
             }
-            if ok {
-                _ = advanceCache(file, space: space)
-                cache[file] = SessionPersistence.shared.sync { self.parked(worker.read(file)) }
-                loaded.insert(file)
-            }
+            // Failed or not, the worker holds the rows and retries them: later loads read them here.
+            _ = advanceCache(file, space: space)
+            cache[file] = SessionPersistence.shared.sync { self.parked(worker.read(file)) }
+            loaded.insert(file)
             return ok
         }
 
