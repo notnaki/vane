@@ -1601,6 +1601,9 @@ package struct TitleReveal: Equatable, Sendable {
         certificateDestinationURL = nil
         certificateNavigation = nil
         MediaState.shared.forget(id)
+        // The page that said it was in PiP is going; a waking tab restores without a commit
+        // to clear it, and a stale flag keeps it out of the media tray and off auto-unload.
+        pictureInPicture = false
         NativePiPHostBridge.unregister(id)
         TabShareHooks.released(self)
         guard let old = existingWeb else { return }
