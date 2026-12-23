@@ -188,7 +188,12 @@ import vane
             style.visibility === 'visible' && !el.closest('[inert],[aria-hidden="true"]');
         }
         function usableInput(el) {
-          return !el.disabled && !el.readOnly && el.type !== 'hidden' && !hasRole(el, 'one-time-code') && shown(el);
+          return !el.disabled && !el.readOnly && el.type !== 'hidden' && !oneTimeCode(el) && shown(el);
+        }
+        // Many sign-in steps mask the emailed or texted code as a password field without the
+        // autocomplete token: never a saved password's field, nor one to save from.
+        function oneTimeCode(el) {
+          return hasRole(el, 'one-time-code') || /(^|[^a-z])(otp|totp|hotp|2fa|mfa)([^a-z]|$)|one.?time/i.test(el.name + ' ' + el.id);
         }
         function hasRole(el, role) { return (el.autocomplete || '').toLowerCase().split(/\\s+/).includes(role); }
         function usernameInput(el) {
@@ -196,7 +201,7 @@ import vane
           // A password shown as text can be named user[password]: never an account name.
           return ['text', 'email', 'tel'].includes(el.type) && !revealed(el) &&
             (!roles.length || roles.every(function (r) { return r === 'on' || r === 'off' || r === 'username' || r === 'email' || r.startsWith('section-'); })) &&
-            !hasRole(el, 'one-time-code') &&
+            !oneTimeCode(el) &&
             !/captcha|verification|confirm|search/i.test(el.name + ' ' + el.id) &&
             (el.type === 'email' || hasRole(el, 'username') || /user|login|email|account|identifier/i.test(el.name + ' ' + el.id));
         }
@@ -320,7 +325,7 @@ import vane
           if (!capture) inputs = inputs.filter(usableInput);
           var passwords = inputs.filter(function (el) {
             return (el.type === 'password' || (capture && revealed(el))) && !el.disabled &&
-              !hasRole(el, 'one-time-code') && shown(el) && (capture || passwordPurpose(el) !== 'new');
+              !oneTimeCode(el) && shown(el) && (capture || passwordPurpose(el) !== 'new');
           });
           var explicit = passwords.filter(function (el) { return passwordPurpose(el) === (capture ? 'new' : 'current'); });
           if (!capture && !explicit.length && inputs.some(function (el) { return el.type === 'password' && passwordPurpose(el) === 'new'; })) return null;
@@ -348,10 +353,10 @@ import vane
             inputs = inputs.filter(function (el) { return rootFor(el) === document; });
           }
           var user, before = pw ? inputs.slice(0, inputs.indexOf(pw)).reverse() : inputs;
-          user = before.find(function (el) { return hasRole(el, 'username') && !hasRole(el, 'one-time-code') &&
+          user = before.find(function (el) { return hasRole(el, 'username') && !oneTimeCode(el) &&
               (['text', 'email', 'tel'].includes(el.type) || (capture && el.type === 'hidden')); });
           if (!user && (!pw || root !== document)) {
-            user = inputs.find(function (el) { return hasRole(el, 'username') && !hasRole(el, 'one-time-code') &&
+            user = inputs.find(function (el) { return hasRole(el, 'username') && !oneTimeCode(el) &&
               (['text', 'email', 'tel'].includes(el.type) || (capture && el.type === 'hidden')); });
           }
           if (!user && pw) user = before.find(function (el) { return usernameInput(el); });
