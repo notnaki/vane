@@ -3276,7 +3276,8 @@ private struct Favorites: View {
                                       favouritePreview: dragPreview))
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Favourites")
-            .accessibilityValue("\(pinned.count) pinned")
+            // Favourites only: a row being dragged in has a landing slot in `pinned`, not a tile.
+            .accessibilityValue(favouriteCount(pinned))
         } else if dragPreview.destination != nil {
             // The collapsed seam is sampled above the Space row before this expands.
             ZStack { Color.clear; slot }
@@ -3292,6 +3293,11 @@ private struct Favorites: View {
                 .transition(.tileGrow)
                 .accessibilityLabel("Add First Favourite")
         }
+    }
+
+    private func favouriteCount(_ tiles: [Tab]) -> String {
+        let n = tiles.filter { $0.kind == .favourite }.count
+        return n == 1 ? "1 favourite" : "\(n) favourites"
     }
 
     private var previewTabs: [Tab] {
