@@ -520,8 +520,10 @@ import VaneCore
     /// `chrome.downloads` still hears of them every second. State changes save at once, and
     /// so does a newly captured file identity or grant: a crash must not orphan the partial.
     package func throttledSave() {
-        guard Date.now.timeIntervalSince(lastSave) > 1 else { return }
-        guard identityPending || Date.now.timeIntervalSince(lastIndexWrite) > 30 else {
+        // A stamp ahead of the clock (it was set back) is due, or progress stalls until then.
+        let now = Date.now
+        guard now < lastSave || now.timeIntervalSince(lastSave) > 1 else { return }
+        guard identityPending || now < lastIndexWrite || now.timeIntervalSince(lastIndexWrite) > 30 else {
             lastSave = .now
             changed()
             return
