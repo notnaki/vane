@@ -5724,6 +5724,16 @@ package struct Stash {
     package func update(space: Space) {
         // Whatever a drag was previewing has just been written down, or superseded.
         if previewSpace?.id == space.id { previewSpace = nil }
+        // Every caller edits the look or the name off a copy taken when its editor opened.
+        // The tabs are the stored record's: tabs opened, closed or synced since then stay.
+        // A Space deleted or moved to another profile meanwhile is not written back.
+        guard let stored = ProfileManager.shared.spaces(for: space.profileID).first(where: { $0.id == space.id })
+        else { spaceRevision += 1; applySpaceAppearance(); return }
+        var space = space
+        space.tabURLs = stored.tabURLs
+        space.pinnedURLs = stored.pinnedURLs
+        space.pinnedTabURLs = stored.pinnedTabURLs
+        space.layout = stored.layout
         ProfileManager.shared.updateSpace(space)
         spaceRevision += 1
         applySpaceAppearance()
