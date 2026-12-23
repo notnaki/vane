@@ -2,7 +2,10 @@ import SwiftUI
 import AVFoundation
 
 @main struct VaneApp: App {
-    @State private var model = AppModel.shared
+    /// Made when the app first shows something, not when iOS starts it ahead of time: after a
+    /// restart that can be before the phone is unlocked, when neither files nor settings can be read.
+    private var model: AppModel { .shared }
+    private var browser: Browser { model.browser }
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
@@ -24,7 +27,6 @@ import AVFoundation
         }
         // A hardware keyboard on iPad (and iPhone): the Mac's shortcuts, listed when ⌘ is held.
         .commands {
-            let browser = model.browser
             CommandGroup(replacing: .newItem) {
                 Button("New Tab") { browser.editing = .newTab }.keyboardShortcut("t")
                 Button("Open Location") { browser.editing = browser.selected == nil ? .newTab : .current }.keyboardShortcut("l")

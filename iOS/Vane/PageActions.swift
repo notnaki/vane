@@ -255,7 +255,7 @@ enum SitePrefs {
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { began(download, in: webView) }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { began(download, in: webView) }
     private func began(_ download: WKDownload, in webView: WKWebView) {
-        Downloads.shared.start(download)
+        Downloads.shared.start(download, store: webView.configuration.websiteDataStore)
         // A tab opened straight onto a file has nothing to show: it goes, as in Safari.
         if webView.backForwardList.currentItem == nil, let tab { tab.onDownloadOnly() }
     }
@@ -435,30 +435,33 @@ enum SitePrefs {
     }
     /// The latest one, shown above the bar until it's opened or dismissed.
     var current: Item?
-    @ObservationIgnored private var items: [ObjectIdentifier: UUID] = [:]
-    @ObservationIgnored private var watches: [ObjectIdentifier: NSKeyValueObservation] = [:]
+    /// What asking for a download again takes, kept from its start: by the time it fails its tab may be gone.
+    private struct Running {
+        let item: UUID, request: URLRequest?, store: WKWebsiteDataStore, watch: NSKeyValueObservation
+        var file: URL?
+        /// For a continued one, what it was continued from and how much of the file there was.
+        var data: Data?, had = 0
+    }
+    @ObservationIgnored private var running: [ObjectIdentifier: Running] = [:]
     @ObservationIgnored private lazy var delegate = DownloadDelegate(self)
-    /// The file a continued download goes on with.
-    @ObservationIgnored private var resuming: [ObjectIdentifier: URL] = [:]
-    /// A web view makes a retry; its tab may be gone.
-    @ObservationIgnored private var retrier: WKWebView?
     /// The time iOS gives to go on after you leave Vane or lock the phone.
     @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
 
-    func start(_ download: WKDownload, resuming file: URL? = nil) {
+    /// `file` is the one a continued download goes on with: WebKit doesn't ask for it again.
+    func start(_ download: WKDownload, store: WKWebsiteDataStore, request: URLRequest? = nil, resuming file: URL? = nil, from data: Data? = nil) {
         download.delegate = delegate
-        resuming[ObjectIdentifier(download)] = file
-        let name = file?.lastPathComponent ?? Self.name(download.originalRequest?.url)
-        let item = Item(name: name.isEmpty ? "Download" : name)
-        items[ObjectIdentifier(download)] = item.id
+        let request = request ?? download.originalRequest
+        let name = file?.lastPathComponent ?? Self.name(request?.url)
+        let item = Item(name: name.isEmpty ? "Download" : name, file: file)
         current = item
         if background == .invalid {
             background = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated { Downloads.shared.endBackground() } }
         }
-        watches[ObjectIdentifier(download)] = (download.progress.observe(\.fractionCompleted) { [weak self] progress, _ in
+        let watch = download.progress.observe(\.fractionCompleted) { [weak self] progress, _ in
             let value = progress.fractionCompleted
             Task { @MainActor in if self?.current?.id == item.id { self?.current?.progress = value } }
-        })
+        }
+        running[ObjectIdentifier(download)] = Running(item: item.id, request: request, store: store, watch: watch, file: file, data: data, had: Self.size(file))
     }
 
     nonisolated static func safeName(_ name: String) -> String { FileName.safe(name) }
@@ -468,40 +471,55 @@ enum SitePrefs {
         return safeName(url.lastPathComponent)
     }
 
+    private static func size(_ file: URL?) -> Int {
+        file.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int } ?? 0
+    }
     private func endBackground() {
         guard background != .invalid else { return }
         UIApplication.shared.endBackgroundTask(background)
         background = .invalid
     }
 
+    fileprivate func finished(_ download: WKDownload) {
+        // A server that won't go on answers too, and WebKit takes that answer for the file.
+        if let was = running[ObjectIdentifier(download)], Self.size(was.file) < was.had { return failed(download, resumeData: nil) }
+        if isCurrent(download) { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        update(download) { $0.progress = 1 }
+        end(download)
+    }
     fileprivate func failed(_ download: WKDownload, resumeData: Data?) {
-        let request = download.originalRequest, store = download.webView?.configuration.websiteDataStore ?? retrier?.configuration.websiteDataStore
+        guard let was = running[ObjectIdentifier(download)] else { return }
+        // Continued once, it keeps that data: what WebKit gives the next time counts the first
+        // part twice and asks for bytes past the end. The first goes on from what is there.
+        let resumeData = resumeData == nil ? nil : was.data ?? resumeData
         // Only a plain request can be asked again; a page's own blob: is gone with the page.
-        let again = request?.httpMethod ?? "GET" == "GET" && ["http", "https"].contains(request?.url?.scheme?.lowercased() ?? "")
+        let again = was.request?.httpMethod ?? "GET" == "GET" && ["http", "https"].contains(was.request?.url?.scheme?.lowercased() ?? "")
+        // Can't be continued, so what arrived is no use, and a retry wants its name.
+        if resumeData == nil, let file = was.file { try? FileManager.default.removeItem(at: file) }
         update(download) { item in
-            let file = item.file
             item.failed = true; item.file = nil
-            guard let store, resumeData != nil || again else { return }
-            item.retry = { [weak self] in self?.retry(request, from: resumeData, file: file, store: store) }
+            guard resumeData != nil || again else { return }
+            item.retry = { [weak self] in self?.retry(was, from: resumeData) }
         }
         end(download)
     }
-    private func retry(_ request: URLRequest?, from data: Data?, file: URL?, store: WKWebsiteDataStore) {
+    private func retry(_ was: Running, from data: Data?) {
         current?.retry = nil
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = store
+        configuration.websiteDataStore = was.store
+        // Kept by the closures until the download has started; from then on it needs no web view.
         let web = WKWebView(frame: .zero, configuration: configuration)
-        retrier = web
-        if let data, let file { web.resumeDownload(fromResumeData: data) { [weak self] in self?.start($0, resuming: file) } }
-        else if let request { web.startDownload(using: request) { [weak self] in self?.start($0) } }
+        let file = data == nil ? nil : was.file
+        let started: @MainActor (WKDownload) -> Void = { [weak self] download in
+            self?.start(download, store: was.store, request: was.request, resuming: file, from: file == nil ? nil : data)
+            withExtendedLifetime(web) {}
+        }
+        if let data, file != nil { web.resumeDownload(fromResumeData: data, completionHandler: started) }
+        else if let request = was.request { web.startDownload(using: request, completionHandler: started) }
     }
 
     fileprivate func destination(_ download: WKDownload, suggestedFilename: String) -> URL {
-        // A continued one lands on its own file; a new name would start it from zero.
-        if let file = resuming.removeValue(forKey: ObjectIdentifier(download)) {
-            update(download) { $0.file = file }
-            return file
-        }
+        if let file = running[ObjectIdentifier(download)]?.file { return file }
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         let last = Self.safeName((suggestedFilename as NSString).lastPathComponent)
         let (stem, ext) = FileName.parts(last.isEmpty ? "Download" : last)
@@ -509,19 +527,18 @@ enum SitePrefs {
         while FileManager.default.fileExists(atPath: file.path) {
             file = Self.folder.appending(path: "\(stem) \(n)\(ext)"); n += 1
         }
+        running[ObjectIdentifier(download)]?.file = file
         update(download) { $0.name = file.lastPathComponent; $0.file = file }
         return file
     }
     /// Finished or failed: stop watching it.
-    fileprivate func end(_ download: WKDownload) {
-        watches[ObjectIdentifier(download)] = nil
-        items[ObjectIdentifier(download)] = nil
-        resuming[ObjectIdentifier(download)] = nil
-        if items.isEmpty { endBackground() }
+    private func end(_ download: WKDownload) {
+        running[ObjectIdentifier(download)] = nil
+        if running.isEmpty { endBackground() }
     }
-    fileprivate func isCurrent(_ download: WKDownload) -> Bool { items[ObjectIdentifier(download)].map { $0 == current?.id } ?? false }
-    fileprivate func update(_ download: WKDownload, _ change: (inout Item) -> Void) {
-        guard let id = items[ObjectIdentifier(download)], current?.id == id else { return }
+    private func isCurrent(_ download: WKDownload) -> Bool { running[ObjectIdentifier(download)].map { $0.item == current?.id } ?? false }
+    private func update(_ download: WKDownload, _ change: (inout Item) -> Void) {
+        guard isCurrent(download) else { return }
         change(&current!)
     }
 }
@@ -534,9 +551,7 @@ private final class DownloadDelegate: NSObject, WKDownloadDelegate {
         downloads?.destination(download, suggestedFilename: suggestedFilename)
     }
     @MainActor func downloadDidFinish(_ download: WKDownload) {
-        if downloads?.isCurrent(download) == true { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-        downloads?.update(download) { $0.progress = 1 }
-        downloads?.end(download)
+        downloads?.finished(download)
     }
     @MainActor func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
         downloads?.failed(download, resumeData: resumeData)

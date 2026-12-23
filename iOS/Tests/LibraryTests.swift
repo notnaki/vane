@@ -328,9 +328,20 @@ import XCTest
         XCTAssertEqual(talks as? Bool, true)
         let popup = try XCTUnwrap(browser.selected)
         XCTAssertNotEqual(popup.id, opener.id)
+        browser.unloadHidden()
+        try await Task.sleep(for: .milliseconds(300))
+        let reports = try await popup.webView.evaluateJavaScript("window.opener !== null")
+        XCTAssertEqual(reports as? Bool, true, "low memory leaves the page behind its window")
         _ = try await web.evaluateJavaScript("w.close()")
         try await wait("back on the page") { browser.selected?.id == opener.id }
         XCTAssertFalse(browser.tabs.contains { $0.id == popup.id })
+        // Nothing listens on port 1: until a page commits the window is blank, and says so.
+        _ = try await web.evaluateJavaScript("window.w = window.open('https://127.0.0.1:1/'); 0")
+        let blank = try XCTUnwrap(browser.selected)
+        XCTAssertEqual(blank.url.absoluteString, "about:blank")
+        try await wait("the load failed") { !blank.isLoading }
+        XCTAssertEqual(blank.url.absoluteString, "about:blank")
+        browser.close(blank)
         browser.close(opener)
     }
 
@@ -398,6 +409,7 @@ import XCTest
         library.syncHistory = false
         library.dropSynced(Set(ICloudCategory.allCases))
         XCTAssertFalse(library.items.values.contains { $0.category == .history })
+        XCTAssertFalse(Library(deviceID: "relaunched").items.values.contains { $0.category == .history }, "on disk at once")
         XCTAssertTrue(library.items.values.allSatisfy { $0.profileID == Local.profile })
         XCTAssertFalse(library.spaces.isEmpty)
     }

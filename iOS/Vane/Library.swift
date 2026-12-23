@@ -494,6 +494,8 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         keepASpace()
         save()
         onSpacesChanged()
+        // The journal has forgotten them already: read back by the next launch, they would be sent as new.
+        flush()
     }
 
     private func setLost(_ on: Bool) { lost = on; UserDefaults.standard.set(on, forKey: "libraryLost") }

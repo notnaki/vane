@@ -1,0 +1,93 @@
+import Network
+import WebKit
+import XCTest
+@testable import Vane
+
+/// Retry, against a server that drops the connection halfway.
+@MainActor final class DownloadTests: XCTestCase {
+    /// Sends one file, breaking off halfway the first `cuts` times. With `tag` it can be asked
+    /// for the rest, unless it `refuses`.
+    private final class Server: @unchecked Sendable {
+        let body = Data((0..<400_000).map { UInt8(truncatingIfNeeded: $0 / 7) })
+        let listener: NWListener, tag: Bool, refuses: Bool
+        private let queue = DispatchQueue(label: "download-test")
+        private var cuts: Int, ranges = 0
+        var continued: Int { queue.sync { ranges } }
+        init(cuts: Int, tag: Bool, refuses: Bool) throws {
+            self.cuts = cuts; self.tag = tag; self.refuses = refuses
+            listener = try NWListener(using: .tcp, on: .any)
+            listener.newConnectionHandler = { [weak self] connection in
+                guard let self else { return }
+                connection.start(queue: queue)
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
+                    self.answer(String(decoding: data ?? Data(), as: UTF8.self), on: connection)
+                }
+            }
+            listener.start(queue: queue)
+        }
+        private func answer(_ request: String, on connection: NWConnection) {
+            let from = request.lowercased().split(separator: "\r\n").first { $0.hasPrefix("range: bytes=") }
+                .flatMap { Int($0.dropFirst(13).prefix(while: \.isNumber)) } ?? 0
+            if from > 0 { ranges += 1 }
+            guard from == 0 || !refuses, from < body.count else {
+                connection.send(content: Data("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), contentContext: .finalMessage, completion: .contentProcessed { _ in })
+                return
+            }
+            var head = from > 0 ? "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes \(from)-\(body.count - 1)/\(body.count)\r\n" : "HTTP/1.1 200 OK\r\n"
+            if tag { head += "ETag: \"one\"\r\nAccept-Ranges: bytes\r\n" }
+            head += "Content-Type: application/octet-stream\r\nContent-Length: \(body.count - from)\r\nConnection: close\r\n\r\n"
+            cuts -= 1
+            let end = cuts >= 0 ? from + (body.count - from) / 2 : body.count
+            connection.send(content: Data(head.utf8) + body[from..<end], contentContext: .finalMessage, completion: .contentProcessed { _ in })
+        }
+    }
+    private func wait(_ what: String, until done: () -> Bool) async throws {
+        for _ in 0..<600 where !done() { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(done(), what)
+    }
+    private func saved(_ stem: String) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: Downloads.folder.path)) ?? []).filter { $0.hasPrefix(stem) }
+    }
+    /// Starts it as a tab that is gone by the time it fails would, and retries each time it breaks
+    /// off. `kept`: whether what arrived is still there each time.
+    private func download(cuts: Int, tag: Bool, refuses: Bool = false, kept: [Bool]) async throws -> Server {
+        let server = try Server(cuts: cuts, tag: tag, refuses: refuses), stem = UUID().uuidString, downloads = Downloads.shared
+        try await wait("the server") { server.listener.port ?? 0 != 0 }
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.listener.port!.rawValue)/\(stem).bin"))
+        var web: WKWebView? = WKWebView()
+        let store = WKWebsiteDataStore.nonPersistent()
+        web?.startDownload(using: URLRequest(url: url)) { downloads.start($0, store: store) }
+        try await wait("started") { downloads.current?.name.hasPrefix(stem) == true }
+        web = nil
+        for kept in kept {
+            try await wait("broke off") { downloads.current?.failed == true }
+            XCTAssertEqual(saved(stem), kept ? ["\(stem).bin"] : [])
+            let broken = downloads.current?.id
+            try XCTUnwrap(downloads.current?.retry)()
+            try await wait("retried") { downloads.current?.id != broken }
+        }
+        try await wait("saved") { downloads.current.map { $0.progress >= 1 && $0.file != nil } == true }
+        XCTAssertEqual(saved(stem), ["\(stem).bin"])
+        let file = try XCTUnwrap(downloads.current?.file)
+        try await wait("all of it") { (try? Data(contentsOf: file)) == server.body }
+        try? FileManager.default.removeItem(at: file)
+        downloads.current = nil
+        server.listener.cancel()
+        return server
+    }
+
+    func testRetryGoesOnWhereItStoppedEachTime() async throws {
+        let server = try await download(cuts: 3, tag: true, kept: [true, true, true])
+        XCTAssertEqual(server.continued, 3)
+    }
+
+    func testRetryFromTheStartReplacesTheBrokenFile() async throws {
+        let server = try await download(cuts: 1, tag: false, kept: [false])
+        XCTAssertEqual(server.continued, 0)
+    }
+
+    func testARefusalToGoOnIsNotTheFile() async throws {
+        let server = try await download(cuts: 1, tag: true, refuses: true, kept: [true, false])
+        XCTAssertEqual(server.continued, 1)
+    }
+}

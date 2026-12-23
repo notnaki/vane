@@ -473,7 +473,7 @@ final class PopupOpener: NSObject, WKUIDelegate {
     /// Opens a URL in a new tab; set by the browser.
     @MainActor var openInNewTab: (URL) -> Void = { _ in }
     /// Makes a tab for a script's window; set by the browser.
-    @MainActor var openWindow: (WKWebViewConfiguration, URL, Tab) -> WKWebView? = { _, _, _ in nil }
+    @MainActor var openWindow: (WKWebViewConfiguration, Tab) -> WKWebView? = { _, _ in nil }
     func webView(_ webView: WKWebView, contextMenuConfigurationFor elementInfo: WKContextMenuElementInfo) async -> UIContextMenuConfiguration? {
         guard let url = elementInfo.linkURL, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { suggested in
@@ -496,7 +496,7 @@ final class PopupOpener: NSObject, WKUIDelegate {
         // would lose what was filled in. WebKit loads these itself.
         if navigationAction.navigationType == .other || navigationAction.request.httpMethod == "POST",
            ["http", "https", "blob", "about", ""].contains(scheme), let tab = (webView.navigationDelegate as? PageDelegate)?.tab {
-            return PopupOpener.shared.openWindow(configuration, scheme.isEmpty ? URL(string: "about:blank")! : address!, tab)
+            return PopupOpener.shared.openWindow(configuration, tab)
         }
         // Web pages only: loading the page's own data: pop-up from here would get past
         // WebKit's block on pages sending themselves to a top-level data: URL.
@@ -595,7 +595,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         history = Store.list(Visit.self, in: historyFile)
         archived = Store.list(Archived.self, in: archiveFile)
         PopupOpener.shared.openInNewTab = { [weak self] url in self?.open(url) }
-        PopupOpener.shared.openWindow = { [weak self] configuration, url, opener in self?.openWindow(configuration, url, from: opener) }
+        PopupOpener.shared.openWindow = { [weak self] configuration, opener in self?.openWindow(configuration, from: opener) }
         selectedID = UserDefaults.standard.string(forKey: "tab").flatMap(UUID.init(uuidString:))
         if selected?.spaceID != spaceID { selectedID = nil }
         archiveIdle()
@@ -644,10 +644,11 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         select(tab, snapshot: !searching)
         save()
     }
-    /// A tab for a window the opener's script asked for. WebKit loads it, so the two pages can talk.
-    private func openWindow(_ configuration: WKWebViewConfiguration, _ url: URL, from opener: Tab) -> WKWebView? {
+    /// A tab for a window the opener's script asked for. WebKit loads it, so the two pages can
+    /// talk. Blank until its page commits, as any address is (see `pending`).
+    private func openWindow(_ configuration: WKWebViewConfiguration, from opener: Tab) -> WKWebView? {
         guard tabs.contains(where: { $0.id == opener.id }) else { return nil }
-        let tab = Tab(.init(id: UUID(), spaceID: opener.spaceID, url: url, title: url.host() ?? "New Tab", home: nil))
+        let tab = Tab(.init(id: UUID(), spaceID: opener.spaceID, url: URL(string: "about:blank")!, title: "New Tab", home: nil))
         tab.popup = configuration
         tab.opener = opener.id
         watch(tab)
@@ -702,9 +703,11 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
 
     /// Low on memory: pages out of view let their web views go. Each keeps its picture and
     /// history, and loads again where it was when next opened. Music or a video playing out of
-    /// view keeps its page.
+    /// view keeps its page, and so do a script's window and the page that opened it: a sign-in
+    /// has to report back.
     func unloadHidden() {
-        for tab in tabs where tab.id != selectedID {
+        let open = Set(tabs.map(\.id)), openers = Set(tabs.compactMap(\.opener))
+        for tab in tabs where tab.id != selectedID && !openers.contains(tab.id) && tab.opener.map(open.contains) != true {
             Task { if await !tab.playing(), tab.id != selectedID { tab.unload() } }
         }
     }
@@ -857,12 +860,13 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
                 let space = tab.spaceID
                 Task { [weak self, weak tab] in
                     // A page that names itself from script may only do so near the end of its load.
-                    for _ in 0..<10 {
+                    for second in 1...10 {
                         try? await Task.sleep(for: .seconds(1))
-                        if tab?.isLoading != true { break }
+                        let left = tab?.recorded.map { $0.at != visit.at } == true
+                        // Passed through already: a page rewriting its address as you scroll is one visit.
+                        if left, second == 1 { return }
+                        if left || tab?.isLoading != true { break }
                     }
-                    // Passed through already: a page rewriting its address as you scroll is one visit.
-                    if let recorded = tab?.recorded, recorded.at != visit.at { return }
                     guard let self, let settled = self.history.first(where: { $0.at == visit.at && $0.url == visit.url }) else { return }
                     self.onVisit(settled, space)
                 }

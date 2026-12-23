@@ -780,7 +780,11 @@ import VaneCore
     package func finish(_ i: Item, error: String, resumeData: Data?) {
         Self.pendingDestinations[i.scopeOwner] = nil
         captureFileGrant(i)
-        if let data = resumeData, !data.isEmpty, writeResume(data, for: i) {
+        // One continued from saved data keeps that data. What WebKit hands back the next time
+        // counts the first part twice and asks for bytes past the end; the first data goes on
+        // from however much of the file there is.
+        let kept = readResume(i).map { Self.checksum($0) == i.resumeChecksum } == true
+        if let data = resumeData, !data.isEmpty, kept || writeResume(data, for: i) {
             i.status = .paused
             i.state = .failed(i.pausedByUser ? "Paused" : "Interrupted — \(error). Resume available.")
         } else {

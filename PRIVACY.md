@@ -28,7 +28,7 @@ Distributed builds require matching provisioning and a production schema. Signed
 
 ## Vane for iPhone and iPad
 
-The iOS app keeps its tabs, history, Spaces, favourites and pinned tabs on the device. It has no account, analytics, advertising or tracking, and the developer collects no data from it. Searches go to the search engine you choose in Settings; pages you open load directly from their websites through Apple's WebKit. Settings → Clear History and Website Data removes history, cookies and website storage from the device.
+The iOS app keeps its tabs, history, Spaces, favourites and pinned tabs on the device. It has no account, analytics, advertising or tracking, and the developer collects no data from it. Searches go to the search engine you choose in Settings; pages you open load directly from their websites through Apple's WebKit. Settings → Clear History and Website Data removes history, archived tabs, cookies and website storage from the device.
 
 - **Blocking ads and trackers:** on by default. The block lists ship inside the app and are applied by WebKit on the device; nothing about the pages you visit is sent anywhere to decide what to block. Turn it off in Settings → Browsing.
 - **Search suggestions:** off by default. If you turn them on in Settings → Search, what you type in the search field is sent, without cookies, to your chosen search engine (Google, DuckDuckGo, Bing or Ecosia) for completions. Vane holds back text that looks like an address, an email or a file path, though this filtering cannot catch every sensitive query. Suggestions are never requested in Incognito.
