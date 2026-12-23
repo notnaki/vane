@@ -50,6 +50,14 @@ struct GeneralPane: View {
     @State private var toastSeconds = Prefs.toastSeconds
     @State private var stackSplits = Prefs.stackSplits
 
+    private func reload() {
+        isDefault = URLHandling.isDefaultBrowser
+        restore = Prefs.restoreSession
+        afterCrash = Prefs.afterCrash
+        toastSeconds = Prefs.toastSeconds
+        stackSplits = Prefs.stackSplits
+    }
+
     var body: some View {
         Pane {
             SettingsCard {
@@ -147,7 +155,11 @@ struct GeneralPane: View {
                 }
             }
         }
-        .onAppear { isDefault = URLHandling.isDefaultBrowser }
+        .onAppear { reload() }
+        // Changed in System Settings, or on another Mac, while this window was behind.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if SettingsWindow.holds(note.object as? NSWindow) { reload() }
+        }
     }
 }
 
@@ -1205,7 +1217,7 @@ struct PrivacyPane: View {
     @State private var blocking = true
     @AppStorage(FolderUnlockMethod.key, store: UserDefaults.vane) private var folderUnlockMethod = FolderUnlockMethod.touchID
     @ObservedObject private var manager = ProfileManager.shared
-    /// Read once per appearance: they come out of UserDefaults, not out of a publisher.
+    /// Out of UserDefaults, not a publisher: read again on each of `SiteChanges`' bumps.
     @State private var grants: [SitePermissions.Grant] = []
     @State private var httpExceptions: [String] = []
     @State private var deviceGrants: [DevicesHooks.Listed] = []
@@ -1224,7 +1236,10 @@ struct PrivacyPane: View {
                 }
                 SettingsRow("Block ads and trackers", icon: "hand.raised.fill", tint: .green) {
                     Toggle("", isOn: $blocking).labelsHidden()
-                        .onChange(of: blocking) { Blocker.setEnabled(blocking, for: profile.id); rebuild() }
+                        .onChange(of: blocking) {
+                            guard blocking != Blocker.enabled(for: profile.id) else { return }
+                            Blocker.setEnabled(blocking, for: profile.id); rebuild()
+                        }
                 }
                 Footnote("Ads and trackers are blocked on device.")
             }
@@ -1337,6 +1352,7 @@ struct PrivacyPane: View {
         }
         .onAppear { reload() }
         .onChange(of: profile.id) { reload() }
+        .onReceive(SiteChanges.shared.$revision) { _ in reload() }
         // vane://settings/clearBrowserData and …/siteData arrive with their dialog asked for.
         .onReceive(selection.$privacyRequest) { request in
             guard let request else { return }

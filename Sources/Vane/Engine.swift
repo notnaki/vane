@@ -4488,16 +4488,17 @@ package struct Stash {
     /// Shift-Return in the address bar: skip the results page. The first target replaces
     /// the current tab and the rest open beside it, with focus staying where the user was.
     /// The lookup is a network round trip, so the tab is found again by id afterwards: it
-    /// may have closed, moved to another window or locked in the meantime. Then everything
+    /// may have closed, moved to another window, locked or gone to another page in the meantime. Then everything
     /// opens in new tabs instead, and the selection is whatever it was when the answer came
     /// (the first target, if nothing was selected). If the window itself closed, nothing opens:
     /// a store taken down with its window would hold a windowless page that keeps loading.
     func goInstant(_ input: String, from tab: Tab) {
-        let id = tab.id
+        let id = tab.id, page = tab.existingWeb?.url
         Task { [isPrivate] in
             let urls = await InstantLinks.targets(for: input, isPrivate: isPrivate)
             guard let first = urls.first, TabStore.all.contains(where: { $0 === self }) else { return }
-            guard let tab = tabs.first(where: { $0.id == id && !$0.tornDown }), !isTabLocked(id) else {
+            guard let tab = tabs.first(where: { $0.id == id && !$0.tornDown }), !isTabLocked(id),
+                  tab.existingWeb?.url == page else {
                 if current == nil, !isLittle { newTab(first); openBeside(urls.dropFirst()) }
                 else { openBeside(urls[...]) }
                 return

@@ -146,6 +146,7 @@ import vane
             guard !allSpaces().contains(where: { $0.profileID == store.profileID && $0.name.caseInsensitiveCompare(name) == .orderedSame })
             else { throw ControlError.refused("a Space named \(name) already exists") }
             _ = ProfileManager.shared.createSpace(name: name, in: store.profileID)
+            rebuild() // the Spaces menu, and the new one's ⌃ number
             return nil
         },
         Method(name: "settings.list", summary: "the settings an agent may change, with their values", .nothing) { _ in

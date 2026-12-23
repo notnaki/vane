@@ -40,6 +40,8 @@ extension BookmarkManager {
         NSApp.activate()
     }
 
+    @MainActor static func close() { window?.close() }
+
     @MainActor static func refreshVisible(profileID requested: UUID) {
         guard let window, window.isVisible, profileID == requested else { return }
         NotificationCenter.default.post(name: refreshNotification, object: requested)
@@ -130,6 +132,10 @@ private struct BookmarkManagerView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: BookmarkManager.refreshNotification)) { note in
             if note.object as? UUID == profileID { reload() }
+        }
+        .onReceive(ProfileManager.shared.$profiles) { profiles in
+            // Deleted: nothing changed here would be saved any more.
+            if profileID != Profile.incognito.id, !profiles.contains(where: { $0.id == profileID }) { BookmarkManager.close() }
         }
         .onReceive(NotificationCenter.default.publisher(for: BookmarkManager.focusNotification)) { note in
             if note.object as? UUID == profileID { searchFocused = true }

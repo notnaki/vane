@@ -551,6 +551,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         remoteCommitted = true
         guard !profiles.sandboxed else { return }
         reconcileLiveLibrary(enabled)
+        if !enabled.isDisjoint(with: [.profiles, .spaces]) { rebuild() } // the Spaces menu
         for (pid, old) in before where profiles.profiles.contains(where: { $0.id == pid }) {
             for space in try committedSpaces(for: pid)
             where old.contains(where: { $0.id == space.id && $0.pinnedTabURLs != space.pinnedTabURLs }) {
