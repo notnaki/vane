@@ -84,6 +84,7 @@ import XCTest
     /// other devices' open tabs alone; this device's synced visits aren't listed twice.
     func testDeletedSpaceTabsAndOwnHistory() async throws {
         let library = Library(deviceID: "device-\(UUID())")
+        library.dropSynced(Set(ICloudCategory.allCases))  // what an earlier run left in this simulator
         let browser = Browser()
         library.onSpacesChanged = { browser.adoptTabs(keeping: Set(library.spaces.map(\.id)), fallback: library.spaces.first!.id) }
         let profile = UUID(), space = UUID()
