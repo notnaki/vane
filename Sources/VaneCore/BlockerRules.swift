@@ -583,6 +583,8 @@ private let blockerResourceTypes: [String: String] = [
     "script": "script", "image": "image", "stylesheet": "style-sheet",
     "font": "font", "media": "media", "popup": "popup",
     "xmlhttprequest": "raw", "websocket": "raw", "ping": "raw", "other": "raw",
+    // uBlock Origin's short names, common in its own and AdGuard's lists.
+    "xhr": "raw", "frame": "document", "css": "style-sheet",
 ]
 
 public enum BlockerFiles {
