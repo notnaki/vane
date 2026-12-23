@@ -160,11 +160,10 @@ import WebKit
         closeButton.setAccessibilityLabel("Hide call window, stay in the call")
         let site = NSTextField(labelWithString: "meet.google.com")
         site.font = .systemFont(ofSize: 12, weight: .semibold)
-        site.alignment = .center
-        site.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        header.addArrangedSubview(backButton)
-        header.addArrangedSubview(site)
-        header.addArrangedSubview(closeButton)
+        // Arranged subviews all go to the leading edge of a gravity-areas stack, the default.
+        header.addView(backButton, in: .leading)
+        header.addView(site, in: .center)
+        header.addView(closeButton, in: .trailing)
         root.addSubview(header); root.addSubview(page)
         header.translatesAutoresizingMaskIntoConstraints = false
         page.translatesAutoresizingMaskIntoConstraints = false

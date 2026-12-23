@@ -705,6 +705,15 @@ package enum GitHubOAuth {
         return needsReconnect ? nil : saved?.login
     }
 
+    /// Why a GitHub folder made in this profile would not fill, or nil. Never starts a sign-in.
+    package static func gitHubProblem(_ profileID: UUID) async -> String? {
+        let live = shared(for: profileID)
+        if (try? await live.signInAsync()) != nil, !live.needsReconnect { return nil }
+        return live.credential.unavailableStatus == nil
+            ? "Vane isn't signed in to GitHub in this profile; ask the user to sign in with New Live Folder in the sidebar"
+            : "Vane couldn't read its GitHub sign-in from Keychain; ask the user to unlock Keychain or allow Vane access"
+    }
+
     /// Automatic refresh must never synchronously join the shared Keychain lane:
     /// another request there can be waiting for user interaction. Concurrent focus,
     /// timer and disclosure requests share one cold read without caching failures.

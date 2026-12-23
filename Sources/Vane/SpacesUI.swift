@@ -1074,6 +1074,7 @@ package struct SpacePreviewList: View, Equatable {
                                 .frame(maxWidth: .infinity, minHeight: Look.tileHeight)
                                 .background(FavoriteTileBackground(selected: tab?.id == selectedID && tab != nil,
                                                                   hovering: false, icon: icon))
+                                .overlay { TabShareRowOutline(tabs: tab.map { [$0.id] } ?? [], radius: Look.pillRadius) }
                         }
                     }
                 }

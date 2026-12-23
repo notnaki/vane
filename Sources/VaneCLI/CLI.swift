@@ -42,7 +42,8 @@ enum CLI {
 
     static let valueFlags: Set<String> = ["--space", "--data-dir", "--max", "--tab", "--selector", "--depth", "--url",
                                           "--text", "--fn", "--timeout", "--el", "-o", "--by", "--name", "--params",
-                                          "--target", "-p", "--folder", "--filter", "--fps"]
+                                          "--target", "-p", "--folder", "--filter", "--fps",
+                                          "--feed", "--prs", "--issues"]
     static let switchFlags: Set<String> = ["--json", "--background", "--pin", "--unpin", "-i", "--interactive", "--full",
                                            "--double", "--right", "--page-world", "--project", "--help", "-h",
                                            "--no-snapshot", "--urls", "--all", "--new", "--cancel",
@@ -196,6 +197,12 @@ enum CLI {
             return Call(method: "tabs.move", params: params)
         case "folder", "space":
             guard p.first == "new", p.count >= 2 else { throw Failure.refused("usage: vane \(command) new NAME" + (command == "folder" ? " [TAB…]" : "")) }
+            let live = ["feed", "prs", "issues"].filter { a.value("--" + $0) != nil }
+            if command == "folder", !live.isEmpty {
+                guard live.count == 1 else { throw Failure.refused("a folder takes one of --feed, --prs or --issues") }
+                guard p.count == 2 else { throw Failure.refused("a live folder fills itself and takes no tabs; quote a name with spaces") }
+                return Call(method: "folders.newLive", params: ["name": p[1], live[0]: a.value("--" + live[0]) ?? ""])
+            }
             return command == "folder" ? Call(method: "folders.new", params: ["name": p[1], "tabs": Array(p.dropFirst(2))])
                 : Call(method: "spaces.new", params: ["name": p.dropFirst().joined(separator: " ")])
         case "settings":
@@ -650,6 +657,8 @@ enum CLI {
                                        reuses a tab already showing URL unless --new)
           activate TAB|SPACE           move TAB --space S|--folder F|--pin|--unpin
           folder new NAME [TAB…]       (pinned, in the front window's Space)   space new NAME
+          folder new NAME --feed URL|--prs FILTER|--issues FILTER   (a live folder, which fills itself; FILTER:
+                                       involved, review-requested (prs only), assigned, created, mentioned, on-my-repos)
           settings                     settings set KEY VALUE   (Battery Saver, search engine, sounds, tab previews, Max helpers)
           commands                     run "Command name"
           events [EVENT…] [--json]     on EVENT[,EVENT…] -- PROGRAM…   (the event's JSON on stdin)

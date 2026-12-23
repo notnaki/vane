@@ -1,5 +1,6 @@
 import AppKit
 import vane
+import VaneLiveFolders
 
 /// The catalog the socket answers. There is deliberately no method that quits Vane, deletes
 /// browsing data, reads or fills saved passwords, installs extensions or changes a setting
@@ -138,6 +139,32 @@ import vane
             store.pins.edit(folder: made.id) { $0.name = name }
             store.savePins()
             ids.forEach { store.move($0, into: made.id) }
+            return nil
+        },
+        Method(name: "folders.newLive", summary: "name, feed | prs | issues: a folder that fills itself, in the front window's Space", .acts) { request in
+            guard let name = TabActions.cleanName(try request.require("name")) else { throw ControlError.bad("name the folder") }
+            let gitHub = try gitHubSource(request)
+            guard let store = front(little: false) else { throw ControlError.refused("no window to make a folder in") }
+            guard !store.isLittle else { throw ControlError.refused("Little Vane has no folders; open a window first") }
+            let space = store.currentSpaceID
+            let source: LiveSource
+            if let gitHub {
+                // Never a sign-in from here: that is the person's to start.
+                if let problem = await LiveFolders.gitHubProblem(store.profileID) { throw ControlError.refused(problem) }
+                source = gitHub
+            } else {
+                switch await Feeds.resolve(try request.require("feed")) {
+                case .success(let (feed, _)): source = .feed(feed)
+                case .failure(let trouble): throw ControlError.refused(Feeds.problem(creating: trouble))
+                }
+            }
+            // The lookup took a while: Stop, a closed window or another Space since means no folder.
+            try Task.checkCancellation()
+            guard stores().contains(where: { $0 === store }), store.window != nil, !store.isParked,
+                  store.currentSpaceID == space else {
+                throw ControlError.refused("the window changed Space or closed while Vane was checking; try again")
+            }
+            guard store.newLiveFolder(named: name, source: source) != nil else { throw ControlError.refused("no room for a folder there") }
             return nil
         },
         Method(name: "spaces.new", summary: "name: a Space in the front window's profile (the window stays where it is)", .acts) { request in
@@ -321,6 +348,24 @@ import vane
                 "space": found.space?.name ?? "", "kind": "\(tab.kind)", "window": label(window: found.store),
                 "active": found.store.current == tab.id && found.store.window != nil,
                 "folder": folder?.name ?? ""]
+    }
+
+    /// The GitHub search `folders.newLive` asks for, or nil when it asks for a feed.
+    /// Filters are the sheet's own, spelled `review-requested`.
+    static func gitHubSource(_ request: ControlRequest) throws -> LiveSource? {
+        let given = ["feed", "prs", "issues"].filter { request.string($0) != nil }
+        guard given.count == 1, let kind = given.first else { throw ControlError.bad("give one of feed, prs or issues") }
+        guard kind != "feed" else { return nil }
+        // Issues have no reviews: that folder would always be empty.
+        let filters = GitHubQuery.Filter.allCases.filter { kind == "prs" || $0 != .reviewRequested }
+        func spelled(_ filter: GitHubQuery.Filter) -> String {
+            filter.rawValue.replacing(/[A-Z]/) { "-" + $0.output.lowercased() }
+        }
+        guard let filter = filters.first(where: { spelled($0) == request.string(kind)?.lowercased() }) else {
+            throw ControlError.bad("\(kind) takes one of: " + filters.map(spelled).joined(separator: ", "))
+        }
+        let query = GitHubQuery(filter: filter)
+        return kind == "issues" ? .issues(query) : .github(query)
     }
 
     /// A pinned folder in `store`'s current Space, by name (case ignored); refused when two share it.

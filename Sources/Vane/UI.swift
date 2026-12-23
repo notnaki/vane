@@ -3481,6 +3481,7 @@ private struct FavoriteTile: View {
             .background {
                 FavoriteTileBackground(selected: selected, hovering: hovering, icon: tab.favicon)
             }
+            .overlay { TabShareRowOutline(tabs: [tab.id], radius: Look.pillRadius) }
             // The same go-home a wandered pinned row wears, as a small badge in the corner
             // rather than in the icon's place: a tile *is* its icon, and trading that for an
             // arrow would leave nothing on screen saying which favourite you are about to
@@ -3925,6 +3926,9 @@ struct PaneStrip: View {
         }
         .hairline(radius: Look.rowRadius, ticked && selected
                   ? chromeTheme.selectedEdge.opacity(fade) : .clear)
+        .overlay {
+            TabShareRowOutline(tabs: panes.map(\.id), radius: Look.rowRadius + (Look.pillRadius - Look.rowRadius) * (1 - fade))
+        }
         // Hover fades; selection does not. The row's highlight lands with the page, and
         // pills that eased in after it read as the row lagging the switch.
         .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: hovering)
@@ -6600,6 +6604,11 @@ struct SidebarTabPresentation: View {
                 DeveloperTabBorder()
                     .opacity(1 - (morph?.progress ?? 0))
             }
+        }
+        .overlay {
+            // Kept as a dragged row turns into a favourite tile, which wears it too.
+            TabShareRowOutline(tabs: [tab.id],
+                               radius: Look.rowRadius + (Look.pillRadius - Look.rowRadius) * (morph?.progress ?? 0))
         }
     }
 }
