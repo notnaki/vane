@@ -519,7 +519,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 /// defaults to, written by WebKit itself. A "Page Source"/"PDF" picker is three more code
 /// paths for a menu item nobody visits twice.
 @MainActor private func savePageAs() {
-    guard let tab = Windows.current?.active else { return }
+    guard let tab = navigationTab() else { return }
     PageSaving.save(tab)
 }
 
@@ -738,7 +738,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         validated(item(.captureFullPage) { EaselHooks.capture(Windows.current?.active, true) }) {
             PageCapture.available(Windows.current?.active)
         },
-        onPage(item(.savePageAs) { savePageAs() }),
+        validated(item(.savePageAs) { savePageAs() }) { navigationTab()?.currentURL != nil },
         validated(item(.printPage) { printPage() }) { navigationTab()?.existingWeb != nil },
         onPage(item(.sharePage) { sharePage() }),
         validated(item(.addToDock) { AddToDock.addToDock(Windows.current?.active) }) {
