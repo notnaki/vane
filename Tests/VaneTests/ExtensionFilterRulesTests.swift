@@ -82,7 +82,7 @@ final class ExtensionFilterRulesTests: XCTestCase {
     }
 
     func testRegexAnchorsCannotHideUnrepresentableResourceOptions() throws {
-        let types = ["document", "subdocument", "xmlhttprequest", "xhr", "websocket", "ping", "other", "popup"]
+        let types = ["document", "subdocument", "frame", "xmlhttprequest", "xhr", "websocket", "ping", "other", "popup"]
         let result = try ExtensionFilterRules.compile(texts: [types.map { "/blocked$/$\($0)" }.joined(separator: "\n")], trustedSites: [])
         XCTAssertEqual(result.report.rules, 0)
         XCTAssertEqual(result.report.skipped, types.count)
@@ -102,7 +102,7 @@ final class ExtensionFilterRulesTests: XCTestCase {
     }
 
     func testWhitespaceCannotHideUnrepresentableResourceOptions() throws {
-        let types = ["document", "subdocument", "xmlhttprequest", "xhr", "websocket", "ping", "other", "popup"]
+        let types = ["document", "subdocument", "frame", "xmlhttprequest", "xhr", "websocket", "ping", "other", "popup"]
         let result = try ExtensionFilterRules.compile(texts: [types.map { "/blocked$ \t\($0.uppercased()) \t,image" }.joined(separator: "\n")], trustedSites: [])
         XCTAssertEqual(result.report.rules, 0)
         XCTAssertEqual(result.report.skipped, types.count)

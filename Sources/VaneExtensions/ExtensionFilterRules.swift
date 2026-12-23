@@ -38,7 +38,7 @@ enum ExtensionFilterRules {
             }
             // WebKit's `raw` and `document` buckets combine several uBO types.
             // Dropping these rules avoids cancelling unrelated requests/navigation.
-            let imprecise: Set<String> = ["document", "subdocument", "xmlhttprequest", "xhr", "websocket", "ping", "other", "popup"]
+            let imprecise: Set<String> = ["document", "subdocument", "frame", "xmlhttprequest", "xhr", "websocket", "ping", "other", "popup"]
             if conditionalDepth > 0 || !opts.intersection(imprecise).isEmpty {
                 report.skipped += 1
                 report.reasonCounts[conditionalDepth > 0 ? "Conditional rule" : "Resource type cannot be represented precisely", default: 0] += 1

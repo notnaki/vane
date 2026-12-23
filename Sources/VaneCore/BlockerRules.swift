@@ -20,6 +20,7 @@ public struct BlockRule: Codable, Equatable {
         public var resourceType: [String]?
         public var loadType: [String]?
         public var ifTopURL: [String]?
+        public var loadContext: [String]?
         public init(urlFilter: String, urlFilterIsCaseSensitive: Bool? = nil, ifDomain: [String]? = nil, unlessDomain: [String]? = nil, resourceType: [String]? = nil, loadType: [String]? = nil, ifTopURL: [String]? = nil) {
             self.urlFilter = urlFilter; self.urlFilterIsCaseSensitive = urlFilterIsCaseSensitive; self.ifDomain = ifDomain; self.unlessDomain = unlessDomain; self.resourceType = resourceType; self.loadType = loadType; self.ifTopURL = ifTopURL
         }
@@ -32,6 +33,7 @@ public struct BlockRule: Codable, Equatable {
             case resourceType  = "resource-type"
             case loadType      = "load-type"
             case ifTopURL      = "if-top-url"
+            case loadContext   = "load-context"
         }
     }
 
@@ -397,6 +399,7 @@ extension BlockerRuleConverting {
                                                  to trigger: inout BlockRule.Trigger) -> Bool {
         var types: [String] = []
         var excluded = Set<String>()
+        var listed = 0, frames = 0
         for option in networkOptions(options) {
             switch option {
             case "match-case":
@@ -406,7 +409,9 @@ extension BlockerRuleConverting {
             case "~third-party", "first-party", "1p":
                 trigger.loadType = ["first-party"]
             default:
+                if option == "subdocument" || option == "frame" { frames += 1 }
                 if let type = blockerResourceTypes[option] {
+                    listed += 1
                     if !types.contains(type) { types.append(type) }
                 } else if option.hasPrefix("~"),
                           ["script", "image", "stylesheet", "font", "media", "popup"].contains(String(option.dropFirst())),
@@ -430,6 +435,9 @@ extension BlockerRuleConverting {
             guard !types.isEmpty else { return false }
         }
         if !types.isEmpty { trigger.resourceType = types }
+        // WebKit's `document` is the page itself too. With other types in the rule its context
+        // would narrow those as well, so such a rule keeps covering both.
+        if frames > 0, frames == listed { trigger.loadContext = ["child-frame"] }
         return true
     }
 
@@ -576,7 +584,7 @@ extension BlockerRuleConverting {
 /// Files imported into Vane are owned snapshots, so moving the original cannot silently
 /// change protection. Source loading fails as a whole if any requested list is unreadable.
 /// EasyList resource options → WebKit resource types. `subdocument` folds into
-/// `document` because WebKit has no separate frame type; `xmlhttprequest`, `websocket`
+/// `document` because WebKit has no separate frame type (see `loadContext`); `xmlhttprequest`, `websocket`
 /// and `ping` all fold into `raw`, which is what WebKit calls "not one of the above".
 private let blockerResourceTypes: [String: String] = [
     "document": "document", "subdocument": "document",

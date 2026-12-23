@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 import XCTest
 @testable import vane
 @testable import VanePasswords
@@ -21,5 +22,19 @@ final class WiderParsersTests: XCTestCase {
         let rule = try XCTUnwrap(Blocker.rule(for: "||ads.example^$xhr,frame,css,3p"))
         XCTAssertEqual(rule.trigger.resourceType, ["raw", "document", "style-sheet"])
         XCTAssertEqual(rule.trigger.loadType, ["third-party"])
+    }
+
+    /// A rule for embedded pages alone must not stop the same address opened as a page.
+    @MainActor func testFrameRulesLeavePagesAlone() async throws {
+        let rule = try XCTUnwrap(Blocker.rule(for: "||widgets.example^$frame"))
+        XCTAssertEqual(rule.trigger.resourceType, ["document"])
+        XCTAssertEqual(rule.trigger.loadContext, ["child-frame"])
+        XCTAssertNil(try XCTUnwrap(Blocker.rule(for: "||widgets.example^$frame,script")).trigger.loadContext)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try XCTUnwrap(WKContentRuleListStore(url: root))
+        let lists = try await Blocker.compileRuleLists(Blocker.convert("||widgets.example^$frame").json, store: store)
+        XCTAssertEqual(lists.count, 1)
     }
 }
