@@ -23,8 +23,9 @@ import VaneTools
 
     /// Every action reports what it changed (`acting`); navigation always waits for the load.
     /// A command that can't find its element, or times out, answers with the page as it is.
-    static let methods: [Method] = commands.map { method in
-        let acts = method.touch == .acts && method.name != "browse.eval"
+    static let methods: [Method] = (commands + extras).map { method in
+        // eval answers with its value; the extras' answers are data, not a page that changed.
+        let acts = method.touch == .acts && method.name != "browse.eval" && !extras.contains { $0.name == method.name }
         let navigates = ["browse.open", "browse.back", "browse.forward", "browse.reload"].contains(method.name)
         return Method(name: method.name, summary: method.summary, method.touch) { r in
             do {
@@ -59,7 +60,7 @@ import VaneTools
         Method(name: "browse.reload", summary: "", .acts) { r in _ = try web(r).reload(); return nil },
         Method(name: "browse.url", summary: "", .reads) { r in try web(r).url?.absoluteString ?? "" },
         Method(name: "browse.title", summary: "", .reads) { r in try web(r).title ?? "" },
-        Method(name: "browse.wait", summary: "load | url GLOB | text T | selector S | fn JS, [timeout s]", .reads) { r in
+        Method(name: "browse.wait", summary: "load | idle | url GLOB | text T | selector S | fn JS, [timeout s]", .reads) { r in
             try await wait(r)
         },
         // Reading
@@ -302,7 +303,7 @@ import VaneTools
     /// The tab named by `tab`, else the front window's active tab. Never one of Vane's own
     /// pages (Settings, passwords, extensions…), an Easel, or a page that isn't on the web
     /// (an extension's own pages, file:, data:…).
-    private static func target(_ r: ControlRequest) throws -> (Tab, TabStore) {
+    static func target(_ r: ControlRequest) throws -> (Tab, TabStore) {
         let found: (Tab, TabStore)
         if let name = r.string("tab") {
             found = try ControlMethods.tab(name, bySite: true, acts: ControlMethods.find(r.method)?.touch(r) != .reads)
@@ -333,7 +334,7 @@ import VaneTools
         onWeb(web.url) && onWeb((web as? LinkContextWebView)?.navigationOwner?.currentURL)
     }
 
-    private static func onWeb(_ web: WKWebView) throws { guard isOnWeb(web) else { throw offWeb } }
+    static func onWeb(_ web: WKWebView) throws { guard isOnWeb(web) else { throw offWeb } }
 
     /// Back and forward go only to web pages.
     private static func toWeb(_ url: URL?) throws {
@@ -344,9 +345,9 @@ import VaneTools
         ControlError.refused("only http and https pages can be driven; `vane open` a web address in a new tab")
     }
 
-    private static func web(_ r: ControlRequest) throws -> WKWebView { try page(r).0 }
+    static func web(_ r: ControlRequest) throws -> WKWebView { try page(r).0 }
 
-    private static func page(_ r: ControlRequest) throws -> (WKWebView, Tab) {
+    static func page(_ r: ControlRequest) throws -> (WKWebView, Tab) {
         let (tab, _) = try target(r)
         guard let web = tab.existingWeb else {
             throw ControlError.refused("\(ControlMethods.label(tab: tab)) is asleep; `vane activate` it first")
@@ -943,6 +944,18 @@ import VaneTools
             check = { try await js(web, "return V.findAll(sel).length > 0", ["sel": sel], timeout: left) as? Bool == true }
         } else if let source = r.string("fn") {
             check = { truthy(try await evaluate(source, in: web, world: world, timeout: left)) }
+        } else if r.bool("idle") {
+            // ponytail: "idle" is the page loaded and no request finishing for 500 ms; a request
+            // still in flight is invisible to resource timing. Wrap fetch in the page if that bites.
+            var seen = -1, since = Date.now
+            check = {
+                guard !web.isLoading, let count = try await js(web, """
+                    performance.setResourceTimingBufferSize(5000);  // past the default 250, the count would stop changing
+                    return document.readyState === 'complete' ? performance.getEntriesByType('resource').length : -1
+                    """, timeout: left) as? Int, count >= 0 else { return false }
+                if count != seen { seen = count; since = .now }
+                return Date.now.timeIntervalSince(since) >= 0.5
+            }
         } else {
             check = {
                 guard !web.isLoading else { return false }

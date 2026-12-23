@@ -85,6 +85,78 @@ vane batch '?browse click "text=Accept all"' 'browse get attr @e3 href --tab en.
   'browse fill #q "$u" --tab duckduckgo.com' 'browse press Enter --tab duckduckgo.com'
 ```
 
+### Site data, requests and recordings
+
+These act on the tab's own site only (`--tab` picks another tab, as for any page command):
+
+```sh
+vane browse cookies                    # name=value  domain/path  expires  flags
+vane browse cookies set theme dark     # for the tab's host, path /
+vane browse cookies clear [NAME]
+vane browse storage local              # every key; `storage session get KEY` for one
+vane browse storage local set KEY VALUE | clear [KEY]
+vane browse network start              # from now on (raises the page's 250-entry buffer)
+vane browse click @e4
+vane browse wait --idle                # loaded, and no request finished for 500 ms
+vane browse network --filter '*api*'   # ms  bytes  type  url
+vane browse record start [--fps 10]    # up to 15; the pill stays up while it records
+vane browse record stop -o demo.mov    # at most 10 minutes; Stop or closing the tab drops it
+```
+
+An HttpOnly cookie is listed with its value hidden, and `set` and `clear` leave it alone:
+page script can't read or change it either. A parent domain's cookie counts only when it
+was set for subdomains too, as the page would get it. `clear` with no name clears all; an
+empty name or key is refused, so `clear "$KEY"` with `KEY` unset can't wipe the site. `record stop` writes the video straight into
+the file the client opens and passes, as `upload` passes files the other way, so a long
+recording never travels as text. Up to 15 fps (10 by default), about 15 MB a minute.
+`network` reads the page's resource timing, so it lists requests once they finish, without
+their status (WebKit doesn't report it there), and only the current page's: a navigation
+starts the list again; `wait --idle` can't see a request still running.
+
+### Events and hooks
+
+```sh
+vane events                            # every event, one per line: event  tab  url
+vane events page.load --json           # one JSON object per line
+vane on tab.opened,page.load -- ./notify.sh   # runs once per event, the event's JSON on stdin
+vane hooks install log tab.navigated -- tee -a ~/vane.log
+vane hooks list | uninstall NAME
+vane hooks run                         # runs every installed hook while Vane is open
+```
+
+Events: `tab.opened`, `tab.closed`, `tab.navigated`, `tab.activated`, `space.changed`,
+`download.finished` and `page.load`. Each carries `seq`, `time`, and the tab's `tab`, `url`,
+`title` and `window` (`space.changed`: `window` and `space`; `download.finished`: `name`).
+`events`, `on` and `hooks run` keep running and wait out a relaunch of Vane; when they can't
+vouch for what happened meanwhile they say `some events were missed` on stderr. A program runs
+with `VANE_EVENT` set, one event at a time. Vane's sandbox can't start your programs, so hooks
+live in `~/.config/vane/hooks.json` and the client runs them: start `vane hooks run` yourself,
+or from a LaunchAgent. Vane notices changes by comparing its tabs 4 times a second while
+someone listens, so a page that loads in under 250 ms shows `tab.navigated` without
+`page.load`.
+
+### Scripts
+
+`vane script FILE.js` (or `-` for stdin) runs JavaScript in the client, with a `vane`
+object whose calls are ordinary commands, each answered before the next line runs:
+
+```js
+const page = vane.goto('https://example.com');       // browse open
+vane.fill('#q', 'vane browser');
+vane.press('Enter');
+const links = vane.eval(`[...document.links].slice(0, 5).map(a => a.href)`);
+for (const link of links) console.log(link);
+vane.screenshot({o: 'page.png', tab: 't3'});          // a last object gives options
+return vane.title();                                  // printed when the script ends
+```
+
+Every page command is `vane.NAME(…)`; `vane.open`, `vane.tabs`, `vane.move` and the other
+app commands are there too (`vane.command("Duplicate Tab")` is `vane run`). `vane.run(…words)`
+runs any command, `vane.call(method, params)` any method, and `vane.sleep(ms)` waits. A
+failing call throws, so `try`/`catch` handles a cookie banner that isn't there. A script
+gets the outer `--tab`, `--data-dir` and `--max`. It can do nothing a command couldn't: every
+call is one request over the socket.
+
 ### What actions print
 
 Every action (`click`, including `--double`, `hover`, `fill`, `type`, `press`,
@@ -246,7 +318,13 @@ see. Turn it on only for agents you trust with your logged-in sites.
   read a password field's value. That is no guard against `eval`, which can.
 - Tabs in a locked folder, and the folder itself, don't exist for `vane` until you unlock it,
   just as for extensions.
-- There is no method to quit Vane, delete browsing data, read or fill saved passwords
+- `cookies`, `storage` and `network` reach only the tab's own site. HttpOnly cookies, which
+  usually hold a sign-in, are never read, set or cleared.
+- The pill shows **Agent is reading Vane** whenever `events` hands an agent something, and for
+  the whole of a `record`. Stop, or turning the switch off, ends every recording and listener
+  and forgets every event seen so far. Events about a tab in a folder locked since are never handed out.
+- There is no method to quit Vane, delete browsing data (beyond one tab's site's cookies and
+  storage, with `cookies clear` and `storage clear`), read or fill saved passwords
   from Vane's password manager or install extensions. `vane settings set` changes only the
   settings `vane settings` lists (Battery Saver, the search engine, sounds, haptics, tab
   previews, warn before quitting and the Max helpers), never one about privacy, security,

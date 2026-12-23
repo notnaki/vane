@@ -42,10 +42,11 @@ enum CLI {
 
     static let valueFlags: Set<String> = ["--space", "--data-dir", "--max", "--tab", "--selector", "--depth", "--url",
                                           "--text", "--fn", "--timeout", "--el", "-o", "--by", "--name", "--params",
-                                          "--target", "-p", "--folder"]
+                                          "--target", "-p", "--folder", "--filter", "--fps"]
     static let switchFlags: Set<String> = ["--json", "--background", "--pin", "--unpin", "-i", "--interactive", "--full",
                                            "--double", "--right", "--page-world", "--project", "--help", "-h",
                                            "--no-snapshot", "--urls", "--all", "--new", "--cancel",
+                                           "--idle",
                                            "--load"]  // `wait --load`: agent-browser's spelling of the default
 
     /// One line of `vane batch`: split like a shell would (quotes and backslashes), then
@@ -162,10 +163,12 @@ enum CLI {
         var output: Output = .plain
         /// Files sent open with the request (`upload`), in `params["files"][i].fd` order.
         var files: [String] = []
+        /// Files created (or emptied) here and sent open for Vane to write (`record stop`), after `files`.
+        var outputs: [String] = []
     }
 
     /// `changes`: an action's reply, whose `text` is what changed (or the old plain answer).
-    enum Output { case plain, changes, tabs, windows, spaces, commands, settings, methods(String?), image(String), pdf(String) }
+    enum Output { case plain, changes, tabs, windows, spaces, commands, settings, cookies, network, methods(String?), image(String), pdf(String), movie(String) }
 
     static func call(for a: Arguments, stdin: () throws -> String) throws -> Call {
         var p = a.positional
@@ -252,6 +255,7 @@ enum CLI {
             for key in ["--url", "--text", "--selector", "--fn", "--timeout"] {
                 if let value = a.value(key) { extra[String(key.dropFirst(2))] = value }
             }
+            if a.has("--idle") { extra["idle"] = true }
             return make("wait", extra)
         case "snapshot":
             var extra: [String: Any] = ["interactive": a.has("-i") || a.has("--interactive")]
@@ -318,6 +322,41 @@ enum CLI {
             var extra: [String: Any] = ["action": action]
             if !p.isEmpty { extra["text"] = p.joined(separator: " ") }
             return make("dialog", extra)
+        case "cookies":
+            switch p.first ?? "get" {
+            case "get": return make("cookies", p.count > 1 ? ["name": p[1]] : [:], .cookies)
+            case "set":
+                guard p.count == 3 else { throw Failure.refused("vane browse cookies set NAME VALUE") }
+                return make("cookies.set", ["name": p[1], "value": p[2]])
+            case "clear": return make("cookies.clear", p.count > 1 ? ["name": p[1]] : [:])
+            default: throw Failure.refused("vane browse cookies [get [NAME]] | set NAME VALUE | clear [NAME]")
+            }
+        case "storage":
+            let kind = try need("local|session")
+            guard kind == "local" || kind == "session" else { throw Failure.refused("vane browse storage local|session …") }
+            switch p.first ?? "get" {
+            case "get": return make("storage", p.count > 1 ? ["kind": kind, "key": p[1]] : ["kind": kind])
+            case "set":
+                guard p.count == 3 else { throw Failure.refused("vane browse storage \(kind) set KEY VALUE") }
+                return make("storage.set", ["kind": kind, "key": p[1], "value": p[2]])
+            case "clear": return make("storage.clear", p.count > 1 ? ["kind": kind, "key": p[1]] : ["kind": kind])
+            default: throw Failure.refused("vane browse storage local|session [get [KEY]] | set KEY VALUE | clear [KEY]")
+            }
+        case "network":
+            switch p.first ?? "list" {
+            case "list": return make("network", a.value("--filter").map { ["filter": $0] } ?? [:], .network)
+            case "start", "stop": return make("network." + p[0])
+            default: throw Failure.refused("vane browse network [list] [--filter GLOB] | start | stop")
+            }
+        case "record":
+            switch p.first {
+            case "start": return make("record.start", a.value("--fps").map { ["fps": $0] } ?? [:])
+            case "stop":
+                var call = make("record.stop", [:], .movie(a.value("-o") ?? "vane-recording.mov"))
+                call.outputs = [a.value("-o") ?? "vane-recording.mov"]
+                return call
+            default: throw Failure.refused("vane browse record start [--fps N] | stop [-o FILE.mov]")
+            }
         case "eval":
             let source = try need("JS")
             return make("eval", ["js": source == "-" ? try stdin() : source, "pageWorld": a.has("--page-world")])
@@ -376,6 +415,20 @@ enum CLI {
         case .methods(let name):
             let list = ((result as? [[String: Any]]) ?? []).filter { name == nil || ($0["name"] as? String)?.hasPrefix(name!) == true }
             return list.map { "\($0["name"] ?? "")\t\($0["summary"] ?? "")" }.joined(separator: "\n")
+        case .cookies:
+            return rows { c in
+                let flags = [(c["secure"] as? Bool == true) ? "secure" : nil, (c["httpOnly"] as? Bool == true) ? "HttpOnly (value hidden)" : nil]
+                return "\(c["name"] ?? "")=\(c["value"] ?? "")\t\(c["domain"] ?? "")\(c["path"] ?? "")"
+                    + ((c["expires"] as? String).map { "\texpires \($0)" } ?? "\tsession")
+                    + (flags.compactMap { $0 }.isEmpty ? "" : "\t" + flags.compactMap { $0 }.joined(separator: ", "))
+            }
+        case .network:
+            return rows { n in
+                "\(n["ms"] ?? 0) ms\t\(n["bytes"] ?? 0) B\t\(n["type"] ?? "")\t\(n["url"] ?? "")"
+            }
+        case .movie(let file):
+            // Vane wrote it straight into the file.
+            return file
         case .image(let file), .pdf(let file):
             let key = if case .pdf = output { "pdf" } else { "png" }
             guard let b64 = (result as? [String: Any])?[key] as? String, let data = Data(base64Encoded: b64) else {
@@ -393,8 +446,11 @@ enum CLI {
         case .plain:
             switch result {
             case let s as String: return s
+            // 1 and 0 are numbers, not true and false: only a real boolean is printed as one.
+            case let n as NSNumber where CFGetTypeID(n) != CFBooleanGetTypeID(): return n.stringValue
             case let b as Bool: return b ? "true" : "false"
             case nil, is NSNull: return "ok"
+            case let value? where !JSONSerialization.isValidJSONObject(value) && !(value is NSNumber): return String(describing: value)
             default:
                 let data = try JSONSerialization.data(withJSONObject: result!, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes])
                 return String(decoding: data, as: UTF8.self)
@@ -405,6 +461,11 @@ enum CLI {
     // MARK: The socket
 
     static func send(_ call: Call, directories: [String]) throws -> [String: Any] {
+        let request: [String: Any] = ["id": 1, "method": call.method, "params": call.params]
+        // JSONSerialization raises (uncatchably) on NaN, Infinity or a date a script passed.
+        guard JSONSerialization.isValidJSONObject(request) else {
+            throw Failure.refused("the request's parameters aren't plain JSON (NaN, Infinity or a date?)")
+        }
         let existing = directories.map { $0 + "/" + socketName }.first { path in
             var info = stat()
             return lstat(path, &info) == 0 || errno == EPERM || errno == EACCES
@@ -423,15 +484,42 @@ enum CLI {
                 : "Vane isn't running (\(String(cString: strerror(errno))))"
             throw Failure.unreachable("\(reason): \(path)")
         }
-        var line = try JSONSerialization.data(withJSONObject: ["id": 1, "method": call.method, "params": call.params])
+        var line = try JSONSerialization.data(withJSONObject: request)
         // Vane closes a connection whose line passes the cap; say why here instead.
         guard line.count <= maxLine else { throw Failure.refused("the request is \(line.count / 1024) KB, over Vane's 1 MB limit") }
         line.append(0x0A)
-        let files = try call.files.map { path in
+        let inputs = try call.files.map { path in
             let file = open(path, O_RDONLY)
             guard file >= 0 else { throw Failure.refused("can't read \(path): \(String(cString: strerror(errno)))") }
             return file
         }
+        // Vane writes a new file beside each output, which replaces it only once Vane says it is
+        // done: a failed request never empties or removes a file that was there.
+        for path in call.outputs {
+            var isFolder: ObjCBool = false
+            if FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue {
+                inputs.forEach { close($0) }
+                throw Failure.refused("\(path) is a folder; -o takes a file name")
+            }
+        }
+        let temporary = call.outputs.map { path in
+            ((path as NSString).deletingLastPathComponent as NSString)
+                .appendingPathComponent(".\((path as NSString).lastPathComponent).\(UUID().uuidString).part")
+        }
+        var outputs: [Int32] = []
+        for path in temporary {
+            let file = open(path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
+            guard file >= 0 else {
+                outputs.forEach { close($0) }
+                temporary.prefix(outputs.count).forEach { unlink($0) }
+                inputs.forEach { close($0) }
+                throw Failure.refused("can't write beside \(path): \(String(cString: strerror(errno)))")
+            }
+            outputs.append(file)
+        }
+        var answered = false
+        defer { if !answered { temporary.forEach { unlink($0) } } }
+        let files = inputs + outputs
         defer { files.forEach { close($0) } }
         // The files go with the line's first bytes, so Vane knows which request they belong to.
         var control = rights(files)
@@ -470,6 +558,11 @@ enum CLI {
         }
         guard let object = try? JSONSerialization.jsonObject(with: reply.prefix { $0 != 0x0A }) as? [String: Any] else {
             throw Failure.unreachable("Vane's answer wasn't readable")
+        }
+        guard object["error"] == nil else { return object }
+        answered = true
+        for (part, path) in zip(temporary, call.outputs) where rename(part, path) != 0 {
+            throw Failure.refused("Vane wrote \(part) but it couldn't replace \(path): \(String(cString: strerror(errno)))")
         }
         return object
     }
@@ -559,6 +652,11 @@ enum CLI {
           folder new NAME [TAB…]       (pinned, in the front window's Space)   space new NAME
           settings                     settings set KEY VALUE   (Battery Saver, search engine, sounds, tab previews, Max helpers)
           commands                     run "Command name"
+          events [EVENT…] [--json]     on EVENT[,EVENT…] -- PROGRAM…   (the event's JSON on stdin)
+          hooks list | install NAME EVENT[,…] -- PROGRAM… | uninstall NAME | run
+                                       events: tab.opened|closed|navigated|activated, space.changed,
+                                       download.finished, page.load
+          script FILE.js|-             JavaScript with vane.click('@e3'), vane.eval(…), vane.run(…words)…
           state [sidebar|library|space|window]
           call METHOD [-p k=v]… [--params JSON|-]     methods [NAME]
           batch 'CMD …' 'CMD …'…  (or one command per stdin line): in order, stops at the first failure
@@ -568,7 +666,7 @@ enum CLI {
 
         page (vane browse CMD [--tab tN|SITE|TITLE]; the active tab otherwise):
           open URL | back | forward | reload | url | title
-          wait [--load|--url GLOB|--text T|--selector S|--fn JS] [--timeout S]   (default: page load)
+          wait [--load|--idle|--url GLOB|--text T|--selector S|--fn JS] [--timeout S]   (default: page load)
           snapshot [-i] [--all] [--urls] [--selector S] [--depth N]   (-i on a big page: what's on screen; --all for the rest)
           read (main content as Markdown)   text [SEL]   get attr SEL NAME | get value|html|box SEL   find role|text|label VALUE [--name N]
           screenshot [--full] [--el SEL] [-o FILE]    pdf -o FILE
@@ -576,6 +674,9 @@ enum CLI {
           select SEL VALUE…   check SEL   uncheck SEL   scroll [SEL] [--by DX,DY]
           upload FILE… | upload --cancel (answer an open file chooser)   upload --el SEL FILE… (open and answer)
           dialog accept|dismiss [TEXT]   eval JS|- [--page-world]
+          cookies [get [NAME]] | set NAME VALUE | clear [NAME]   (the tab's site; HttpOnly values hidden)
+          storage local|session [get [KEY]] | set KEY VALUE | clear [KEY]
+          network [--filter GLOB] | start | stop   record start [--fps N] | stop [-o FILE.mov]
           actions wait for the page to settle and print what changed (+ added, ~ changed, - removed)
           or the new page's snapshot -i; --no-snapshot prints ok at once
           links show as /path (same site) or host/path, cut at 60 characters; --urls prints them whole

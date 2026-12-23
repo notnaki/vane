@@ -10,6 +10,8 @@ func fail(_ message: String, _ code: Int32, max: Int = Int.max) -> Never {
 
 func say(_ text: String, max: Int = Int.max) { print(CLI.sanitize(text, max: max)) }
 
+// `vane events | handler` sees each event as it comes, not when a block fills up.
+setvbuf(stdout, nil, _IOLBF, 0)
 let environment = ProcessInfo.processInfo.environment
 let home = NSHomeDirectory()
 let arguments: CLI.Arguments
@@ -82,13 +84,56 @@ var lastErrorCode: String?
     // A picture goes to its file either way; the JSON says where.
     if case .image = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
     if case .pdf = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
+    if case .movie = call.output { out["result"] = ["path": try CLI.render(reply["result"], as: call.output)] }
     return (String(decoding: try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self), true, plain)
 }
 
 func show(_ output: (text: String, json: Bool, plain: String), max: Int) { say(output.text, max: output.json ? Int.max : max) }
 
 do {
-    if arguments.positional.first == "batch" {
+    let directories = CLI.socketDirectories(dataDir: arguments.value("--data-dir"), environment: environment, home: home)
+    let rest = Array(arguments.positional.dropFirst())
+    switch arguments.positional.first {
+    case "events":
+        // One event per line: `event  tab  url`, or its JSON with --json.
+        try Extras.stream(rest, directories: directories) { say(arguments.has("--json") ? Extras.json($0) : Extras.line($0)) }
+    case "on":
+        // `vane on tab.opened,page.load -- ./notify.sh`: the program gets each event's JSON on stdin.
+        guard rest.count >= 2 else { throw CLI.Failure.refused("usage: vane on EVENT[,EVENT…] -- PROGRAM [ARG…]") }
+        try Extras.stream(rest[0].split(separator: ",").map(String.init), directories: directories) { Extras.run(Array(rest.dropFirst()), for: $0) }
+    case "hooks":
+        var hooks = try Extras.hooks(home: home)
+        switch rest.first {
+        case "list", nil:
+            say(hooks.sorted { $0.key < $1.key }.map { "\($0.key)\t\($0.value.events.joined(separator: ","))\t\($0.value.command.joined(separator: " "))" }
+                .joined(separator: "\n"))
+        case "install":
+            guard rest.count >= 4 else { throw CLI.Failure.refused("usage: vane hooks install NAME EVENT[,EVENT…] -- PROGRAM [ARG…]") }
+            let events = rest[2].split(separator: ",").map(String.init)
+            if let unknown = events.first(where: { !Extras.events.contains($0) }) {
+                throw CLI.Failure.refused("no event \(unknown); events: \(Extras.events.joined(separator: ", "))")
+            }
+            hooks[rest[1]] = Extras.Hook(events: events, command: Array(rest.dropFirst(3)))
+            try Extras.save(hooks, home: home)
+            say("installed \(rest[1]); `vane hooks run` runs every hook while Vane is open")
+        case "uninstall":
+            guard rest.count == 2, hooks.removeValue(forKey: rest[1]) != nil else { throw CLI.Failure.refused("no hook \(rest.dropFirst().first ?? ""); `vane hooks list`") }
+            try Extras.save(hooks, home: home)
+        case "run":
+            guard !hooks.isEmpty else { throw CLI.Failure.refused("no hooks; `vane hooks install NAME EVENT -- PROGRAM` adds one") }
+            try Extras.stream(Array(Set(hooks.values.flatMap(\.events))), directories: directories) { event in
+                for hook in hooks.values where hook.events.contains(event["event"] as? String ?? "") { Extras.run(hook.command, for: event) }
+            }
+        default: throw CLI.Failure.refused("usage: vane hooks list | install NAME EVENT[,EVENT…] -- PROGRAM [ARG…] | uninstall NAME | run")
+        }
+    case "script":
+        guard let file = rest.first else { throw CLI.Failure.refused("usage: vane script FILE.js|-") }
+        let source = file == "-" ? try readStdin() : try String(contentsOfFile: file, encoding: .utf8)
+        if file == "-" { stdinTaken = "the script was read from stdin, so `-` can't read it too" }
+        if let value = try Extras.script(source, outer: arguments, directories: directories, stdin: readStdin) {
+            say(try CLI.render(value, as: .plain), max: max)
+        }
+    case "batch":
         // `vane batch 'browse fill @e1 hi' 'browse press Enter'`, or one command per stdin line.
         // Each runs in order and the first failure stops the rest, with that command's exit code.
         let given = Array(arguments.positional.dropFirst())
@@ -125,7 +170,7 @@ do {
             show(output, max: limit(step))
             if let store { variables[store] = output.plain.trimmingCharacters(in: .whitespacesAndNewlines) }
         }
-    } else {
+    default:
         show(try execute(arguments), max: max)
     }
 } catch CLI.Failure.refused(let m) {
