@@ -1444,7 +1444,7 @@ package final class StoreConnection {
         transaction {
             for mark in bookmarks {
                 let folder: Any = mark.folderID.map { (self.folderAliases[$0] ?? $0) as Any } ?? NSNull()
-                guard self.run("INSERT OR IGNORE INTO bookmarks (url, title, at, folder_id) VALUES (?, ?, ?, ?)",
+                guard self.run("INSERT OR IGNORE INTO bookmarks (url, title, at, folder_id) VALUES (?, ?, ?, (SELECT id FROM bookmark_folders WHERE id = ?))",
                                [mark.url, mark.title, mark.at.timeIntervalSince1970, folder]),
                       let saved = self.bookmark(url: mark.url) else { return false }
                 self.bookmarkAliases[mark.id] = saved.id
