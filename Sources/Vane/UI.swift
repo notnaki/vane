@@ -5592,7 +5592,11 @@ private struct FolderMenu: View {
                 set: { ExtensionTabGroups.setGathers($0, owner: owner, name: name) }))
         }
         Button("Archive All Tabs in Folder") { store.archiveFolder(folder.id, in: shape) }
-            .disabled(store.isFolderLocked(folder.id) || store[keyPath: shape].tabs(in: folder.id).isEmpty)
+            // `archiveFolder` refuses while any subfolder is still locked: grey it out then too.
+            .disabled(store.isFolderLocked(folder.id) || {
+                let rows = store[keyPath: shape].tabs(in: folder.id)
+                return rows.isEmpty || rows.contains { !store.lockedFolders(for: $0).isEmpty }
+            }())
         Divider()
         // Arc calls this Delete Folder; Dissolve says the tabs stay.
         Button("Dissolve Folder") { store.deleteFolder(folder.id, in: shape) }
