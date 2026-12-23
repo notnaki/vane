@@ -97,7 +97,7 @@ inside.
 when you last visited it. Type in **Search *folder*…** to filter, press <kbd>Return</kbd>
 to open the first match, or click a row. Locked folders don't preview. To move tabs out of
 a folder, drag them into the empty space below the last row, onto **New Tab** (top of
-Today), or choose **Remove from Folder**. Empty folders disappear. Drag the empty space
+Today), or choose **Remove from Folder**. Empty Today folders disappear; empty Pinned folders stay. Drag the empty space
 below Today to move the window.
 
 **Favourites.** Drag a tab, or a link from a page or another app, onto the Favourites
@@ -106,7 +106,7 @@ tiles to reorder them, back into Pinned or Today, or into another app to share t
 
 **Tidy Tabs** (<kbd>⌃⌘T</kbd>) proposes folders for your Today tabs. Rename folders or
 untick pages, then choose **Apply Groups**. Pinned tabs, favourites, existing folders,
-split panes, and custom names are never moved. **Undo Tidy Tabs** reverts it. To skip the
+and split panes are never moved, and tabs you renamed keep their names. **Undo Tidy Tabs** reverts it. To skip the
 review, turn off **Settings → Max → Review groups before tidying**.
 
 **Organize Tabs** (**Tabs → Organize Tabs…** or the Space menu) searches Today tabs across
