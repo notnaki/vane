@@ -128,7 +128,7 @@ import XCTest
         XCTAssertEqual(try Data(contentsOf: file), original)
     }
 
-    func testRecoveryPauseSurvivesSessionAndSpaceSidecar() throws {
+    func testRecoveryPauseSurvivesSessionAndSpaceSidecar() async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared
         let store = TabStore(isPrivate: true, session: [])
@@ -160,6 +160,9 @@ import XCTest
         let sidecar = Suspension.SpaceState.url(for: profile, in: dir)
         let corrupt = Data("{sidecar interrupted".utf8)
         try corrupt.write(to: sidecar)
+        XCTAssertEqual(Suspension.SpaceState.load(space: space, profileID: profile, in: dir)[url.absoluteString]?.title, "Next",
+                       "After a save, switching Spaces reads memory and not the whole file again")
+        await Suspension.SpaceState.invalidateCache()   // what the next launch reads
         let fallback = try XCTUnwrap(Suspension.SpaceState.load(space: space, profileID: profile, in: dir)[url.absoluteString])
         XCTAssertEqual(fallback.title, "Saved form")
         XCTAssertTrue(fallback.needsRecovery)
