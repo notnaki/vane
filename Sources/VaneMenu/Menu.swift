@@ -774,8 +774,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         standard("Start Dictation…", NSSelectorFromString("startDictation:")),
     ]))
     root.addItem(menu("View", [
-        item(.reload) { Windows.current?.active?.reload() },
-        item(.hardReload) { Windows.current?.active?.hardReload() },
+        // A website pop-up's own page: `current` is nil over it so nothing behind is touched.
+        item(.reload) { (WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active)?.reload() },
+        item(.hardReload) { (WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active)?.hardReload() },
         item(.toggleSidebar) { Windows.current?.toggleSidebar() },
         toolbarItem(),
         item(.nextFocusArea) {
