@@ -872,10 +872,14 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         item(.viewHistory) { HistoryWindow.show() },
         item(.showDownloads) { showLibrary(.downloads) },
         .separator(),
-        item(.reopenClosedTab) {
+        validated(item(.reopenClosedTab) {
             if let shown = Windows.main?.shown {
                 if let closed = ClosedTabs.pop(profileID: shown.isPrivate ? nil : shown.profileID) { closed.reopen(in: shown) }
             } else if let closed = ClosedTabs.pop() { closed.reopen(in: Windows.open()) }
+        }) {
+            // Greyed by the same rule `pop` picks by: nothing closed in this profile, nothing to reopen.
+            guard let shown = Windows.main?.shown, !shown.isPrivate else { return !ClosedTabs.stack.isEmpty }
+            return ClosedTabs.stack.contains { $0.profileID == shown.profileID }
         },
         // Deliberately without a key equivalent: the shortcuts that would fit — ⌘Z, ⇧⌘T —
         // already mean something the user would rather keep, and a page's own undo is not
