@@ -346,6 +346,8 @@ extension Reader {
       // rules. Hard deletion is reserved for clear furniture tokens and semantic tags.
       var FURNITURE = /(^|[\s_-])(comments?|related|sidebar|share|social|newsletter|subscribe|popup|modal|cookie|breadcrumb|advert(?:isement)?|ads?|recirc|paywall|promo|sponsor|navigation|menu)(?=$|[\s_-])/i;
       var GOOD = /article|body|content|entry|hentry|h-entry|main|page|post|text|blog|story|prose/i;
+      // XHTML (and SVG inside HTML) report lowercase tagName; every check below is uppercase.
+      function T(e) { return e && e.tagName ? e.tagName.toUpperCase() : ''; }
       var DROP = {SCRIPT:1,STYLE:1,NOSCRIPT:1,IFRAME:1,FORM:1,BUTTON:1,INPUT:1,SELECT:1,
                   TEXTAREA:1,SVG:1,CANVAS:1,VIDEO:1,AUDIO:1,NAV:1,ASIDE:1,FOOTER:1,HEADER:1,
                   OBJECT:1,EMBED:1,TEMPLATE:1,LABEL:1};
@@ -381,13 +383,13 @@ extension Reader {
       }
       function furniture(e) {
         for (; e && e !== document.body; e = e.parentElement) {
-          if (DROP[e.tagName] || bad(e)) { return true; }
+          if (DROP[T(e)] || bad(e)) { return true; }
         }
         return false;
       }
       var scores = new Map(), cands = [];
       function seed(e) {
-        var b = 0, t = e.tagName;
+        var b = 0, t = T(e);
         if (t === 'ARTICLE' || e.getAttribute('itemprop') === 'articleBody') { b += 40; }
         else if (t === 'MAIN') { b += 15; }
         else if (t === 'DIV' || t === 'SECTION') { b += 5; }
@@ -412,11 +414,11 @@ extension Reader {
       for (var i = 0; i < blocks.length; i++) {
         var block = blocks[i];
         if (hidden(block) || furniture(block)) { continue; }
-        if ((block.tagName === 'DIV' || block.tagName === 'TD') && block.querySelector('p,pre,blockquote,div,table')) { continue; }
+        if ((T(block) === 'DIV' || T(block) === 'TD') && block.querySelector('p,pre,blockquote,div,table')) { continue; }
         var t = txt(block);
         if (t.length < 25) { continue; }
         var s = 1 + (t.split(/[,，、]/).length - 1) + Math.min(t.length / 100, 3);
-        var p1 = (block.tagName === 'TD' || block.tagName === 'DIV') ? block : block.parentElement;
+        var p1 = (T(block) === 'TD' || T(block) === 'DIV') ? block : block.parentElement;
         var p2 = p1 && p1.parentElement, p3 = p2 && p2.parentElement;
         bump(p1, s); bump(p2, s / 2); bump(p3, s / 3);
       }
@@ -430,7 +432,7 @@ extension Reader {
       if (!best) { return limitedJSON(PROBE ? { words: 0 } : { nodes: [] }); }
 
       var BLOCKS = /^(P|DIV|SECTION|ARTICLE|MAIN|UL|OL|LI|DL|DT|DD|BLOCKQUOTE|PRE|FIGURE|FIGCAPTION|H[1-6]|TABLE|THEAD|TBODY|TFOOT|TR|TH|TD|CAPTION|HR|BR)$/;
-      function inline(e) { return e && !BLOCKS.test(e.tagName || ''); }
+      function inline(e) { return e && !BLOCKS.test(T(e)); }
       function blank(k) { return k.x === ' '; }
       function first(set) { return (set || '').trim().split(/,?\s/)[0]; }
       var BLOCKY = 'p,div,ul,ol,blockquote,pre,figure,h1,h2,h3,h4,h5,h6,table';
@@ -444,7 +446,7 @@ extension Reader {
           return v && inline(n.previousSibling) && inline(n.nextSibling) ? { x: ' ' } : null;
         }
         if (n.nodeType !== 1) { return null; }
-        var tag = n.tagName;
+        var tag = T(n);
         if (DROP[tag] || hidden(n)) { return null; }
         if (tag === 'IMG') {
           // `src` holds a data: placeholder until a lazy image is scrolled to.
@@ -504,7 +506,7 @@ extension Reader {
       // Equal sibling sections commonly split a story. Add only scored prose siblings,
       // never all of main/body (which would bring back recommendations and navigation).
       var roots = [best];
-      if (best.parentElement && best.tagName !== 'TD') {
+      if (best.parentElement && T(best) !== 'TD') {
         var siblings = best.parentElement.children;
         roots = [];
         for (var i = 0; i < siblings.length; i++) {
