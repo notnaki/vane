@@ -572,6 +572,7 @@ struct DownloadPill: View {
             let done = item.progress >= 1 && item.file != nil
             HStack(spacing: 10) {
                 Image(systemName: item.failed ? "exclamationmark.circle" : done ? "doc.fill" : "arrow.down.circle")
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name).font(.subheadline.weight(.medium)).lineLimit(1)
                     // No percentage until there is one: a server need not say how long the file is.
@@ -579,6 +580,10 @@ struct DownloadPill: View {
                          : item.progress > 0 ? "Downloading… \(Int(item.progress * 100))%" : "Downloading…")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                // The pill's tap is a gesture, not a button: give VoiceOver and Full Keyboard Access the same open/retry.
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(done || item.retry != nil ? .isButton : [])
+                .accessibilityAction { if done { preview = item.file } else { item.retry?() } }
                 Spacer(minLength: 4)
                 Button { downloads.current = nil } label: { Image(systemName: "xmark").font(.caption.weight(.semibold)) }
                     .accessibilityLabel("Dismiss")
