@@ -64,6 +64,10 @@ import WebKit
 
     func applicationDidFinishLaunching(_ note: Notification) {
         window.makeKeyAndOrderFront(nil)
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
+            self?.printRefused = false
+            return event
+        }
         // The login goes in before the first load, so the page opens signed in. Opens that
         // arrive meanwhile still queue (`launched` is false until the first load starts).
         Task {
@@ -263,8 +267,8 @@ import WebKit
         printRefused = false
     }
 
-    /// A page's print panel was cancelled: until a page loads again, its `print()` is
-    /// ignored, so a page printing in a loop cannot hold the app.
+    /// A page's print panel closed: until the next click, key press or page load its `print()`
+    /// is ignored, so a page printing in a loop cannot hold the app.
     var printRefused = false
 
     /// A page's own `window.print()` (a site's Print button). WebKit has no public delegate
@@ -288,7 +292,7 @@ import WebKit
     var printDone: (@MainActor () -> Void)?
 
     @objc func printOperationDidRun(_ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
-        if !success { printRefused = true }
+        printRefused = true
         let done = printDone
         printDone = nil
         done?()
