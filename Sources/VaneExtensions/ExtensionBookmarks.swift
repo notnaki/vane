@@ -317,13 +317,11 @@ import VaneCore
         }
     }
 
-    /// The first call starts noting changes: every store write is compared with the last list.
-    // ponytail: a navigation is a write too, so each one rereads the bookmarks while an
-    // extension listens. A bookmarks-only notification would spare that read.
+    /// The first call starts noting changes: every write to bookmarks is compared with the last list.
     func watch(_ arguments: [String: Any]) async -> Any {
         if observer == nil {
             known = tree().nodes
-            observer = NotificationCenter.default.addObserver(forName: Store.wrote, object: store, queue: .main) { [weak self] _ in
+            observer = NotificationCenter.default.addObserver(forName: Store.bookmarksChanged, object: store, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.changed() }
             }
         }

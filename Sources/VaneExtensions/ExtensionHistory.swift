@@ -76,7 +76,7 @@ import VaneCore
         return NSNull()
     }
 
-    func answer(_ operation: String, _ arguments: [String: Any]) throws -> Any {
+    func answer(_ operation: String, _ arguments: [String: Any]) async throws -> Any {
         switch operation {
         case "search":
             let words = (arguments["text"] as? String ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
@@ -84,7 +84,7 @@ import VaneCore
             let end = try arguments["endTime"].map { try time($0, "endTime") } ?? .distantFuture
             // Chrome's default is 100; 0 means no limit.
             let limit = (arguments["maxResults"] as? NSNumber)?.intValue ?? 100
-            return store.historyPages(words, from: start, to: end, limit: limit > 0 ? limit : .max).map(ExtensionHistoryAPI.item)
+            return await store.historyPages(words, from: start, to: end, limit: limit > 0 ? limit : .max).map(ExtensionHistoryAPI.item)
         case "visits":
             let url = try url(arguments)
             guard let page = store.historyPage(url) else { return [Any]() }

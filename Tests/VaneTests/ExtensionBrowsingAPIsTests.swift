@@ -100,12 +100,32 @@ import XCTest
         }
     }
 
-    func testHistoryFindsAndDeletesAURLHoweverItIsWritten() throws {
+    func testHistoryFindsAndDeletesAURLHoweverItIsWritten() async throws {
         let store = try scratchStore(), history = ExtensionHistory(store: store)
         XCTAssertTrue(store.record(try XCTUnwrap(URL(string: "https://example.com/")), title: "Example"))
-        XCTAssertEqual((try history.answer("visits", ["url": "HTTPS://Example.com"]) as? [Any])?.count, 1)
-        _ = try history.answer("deleteUrl", ["url": "https://example.com"])
+        let visits = try await history.answer("visits", ["url": "HTTPS://Example.com"]) as? [Any]
+        XCTAssertEqual(visits?.count, 1)
+        // Read off the main thread, and still sees what was just written.
+        let found = try await history.answer("search", ["text": "exam", "startTime": 0]) as? [[String: Any]]
+        XCTAssertEqual(found?.map { $0["url"] as? String }, ["https://example.com/"])
+        let top = await store.mostVisited(limit: 20)
+        XCTAssertEqual(top.map(\.url), ["https://example.com/"])
+        _ = try await history.answer("deleteUrl", ["url": "https://example.com"])
         XCTAssertTrue(store.history(limit: 5).isEmpty)
+    }
+
+    func testOnlyAWriteToBookmarksIsTheirChange() throws {
+        let store = try scratchStore(), url = try XCTUnwrap(URL(string: "https://example.com/"))
+        nonisolated(unsafe) var changes = 0
+        let observer = NotificationCenter.default.addObserver(forName: Store.bookmarksChanged, object: store, queue: nil) { _ in changes += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        XCTAssertTrue(store.record(url, title: "Example"))
+        XCTAssertTrue(store.retitle(url, title: "Example 2"))
+        XCTAssertEqual(changes, 0, "browsing rereads no bookmarks")
+        XCTAssertEqual(store.addBookmarks([(url, "Example")], to: nil), 1)
+        XCTAssertEqual(changes, 1)
+        XCTAssertNotNil(store.createBookmarkFolder(named: "Folder"))
+        XCTAssertEqual(changes, 2)
     }
 
     func testOriginsMatchWebKitsSiteRecords() {

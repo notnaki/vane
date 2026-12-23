@@ -27,6 +27,20 @@ import XCTest
         let others = DownloadLibrary(managers: [Downloads(profileID: UUID(), directory: root, sandboxed: true)])
         XCTAssertTrue(others.items.isEmpty)
     }
+    func testACapturesFileGoesWithItsRow() async throws {
+        let root = try directory(), downloads = Downloads(profileID: UUID(), directory: root, sandboxed: true)
+        var trashed: [URL] = []
+        let trash = Downloads.trash
+        Downloads.trash = { trashed.append($0) }
+        defer { Downloads.trash = trash }
+        let first = try await downloads.saveCapture(png, title: "One", source: nil)
+        let second = try await downloads.saveCapture(png, title: "Two", source: nil)
+        downloads.forget(first)
+        XCTAssertEqual(trashed, [try XCTUnwrap(first.url)])
+        downloads.clearHistory()
+        XCTAssertEqual(trashed.last, second.url)
+        XCTAssertEqual(trashed.count, 2)
+    }
     func testPrivateCapturesNeverEnterMediaOrPersistFiles() async throws {
         let root = try directory()
         let downloads = Downloads(profileID: Profile.incognito.id, directory: root, sandboxed: true)

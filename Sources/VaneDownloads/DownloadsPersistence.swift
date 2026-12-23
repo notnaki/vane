@@ -94,11 +94,7 @@ extension Downloads {
             finished += 1
             if finished <= Self.historyLimit { keep.append(i) } else { evicted.append(i) }
         }
-        for e in evicted {
-            deleteResume(e)
-            ScopedPaths.releaseBookmark(owner: e.scopeOwner)
-            e.destinationLease = nil
-        }
+        for e in evicted { drop(e) }
         if !evicted.isEmpty { items = keep }
         guard profileID != Profile.incognito.id else { return }
         guard let data = try? JSONEncoder().encode(keep.map(\.record)) else { return }
@@ -114,11 +110,7 @@ extension Downloads {
     /// Clears the history. Running and paused rows stay: the list is the only handle on
     /// them, and "clear" should not silently throw away a resumable transfer.
     func clearHistory() {
-        for i in items where !i.status.isLive {
-            deleteResume(i)
-            ScopedPaths.releaseBookmark(owner: i.scopeOwner)
-            i.destinationLease = nil
-        }
+        for i in items where !i.status.isLive { drop(i) }
         items = items.filter(\.status.isLive)
         // The user asked for the history gone, so no copy of an unreadable list is kept
         // either, whether this save would make one or an earlier one already did.
@@ -178,11 +170,7 @@ extension Downloads {
                 return finished <= Self.historyLimit
             }
             try BackupIO.write(JSONEncoder().encode(candidate.map(\.record)), list)
-            for evicted in items where !candidate.contains(where: { $0 === evicted }) {
-                deleteResume(evicted)
-                ScopedPaths.releaseBookmark(owner: evicted.scopeOwner)
-                evicted.destinationLease = nil
-            }
+            for evicted in items where !candidate.contains(where: { $0 === evicted }) { drop(evicted) }
             items = candidate
             lastSave = .now
             return item

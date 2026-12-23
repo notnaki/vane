@@ -163,6 +163,10 @@ import vane
         ExtensionContentSettings.removed(owner: owner, profileID: profileID)
     }
 
+    /// `set` and `clear` calls so far, and the last one carried out for each setting and extension.
+    private static var calls = 0
+    private static var answered: [[String]: Int] = [:]
+
     static func isActive(_ owner: String, _ profileID: UUID) -> Bool { active[profileID]?.contains(owner) == true }
 
     // MARK: Chrome's calls
@@ -211,12 +215,23 @@ import vane
             return get(name, owner: owner, profileID: profileID)
         case "set":
             guard let raw = details?["value"] else { throw ExtensionHost.Failure("The value is required.") }
+            let running = isActive(owner, profileID), key = [name, owner, profileID.uuidString]
+            calls += 1
+            let call = calls
+            // Off the main thread: a long PAC script takes up to a second. `validate` then has its answer.
+            if name == "proxy.settings", let script = pacData(raw) { await Task.detached { _ = try? pacRoute(script) }.value }
             let value = try setting.validate(raw)
+            guard !running || isActive(owner, profileID) else { throw ExtensionHost.Failure("The extension was turned off.") }
+            // A later call that finished first stands.
+            guard call > answered[key] ?? 0 else { return NSNull() }
+            answered[key] = call
             var (entries, user) = load(profileID)
             entries[name] = (entries[name] ?? []).filter { $0.first as? String != owner } + [[owner, value]]
             save(profileID, entries, user)
             recompute(name, profileID)
         case "clear":
+            calls += 1
+            answered[[name, owner, profileID.uuidString]] = calls
             var (entries, user) = load(profileID)
             entries[name] = entries[name]?.filter { $0.first as? String != owner }
             save(profileID, entries, user)
@@ -249,7 +264,7 @@ import vane
             }
             return ["mode": "direct"]
         case "pac_script":
-            guard let pac = config["pacScript"] as? [String: Any], pac["url"] == nil, let data = pac["data"] as? String else {
+            guard let data = pacData(value) else {
                 throw ExtensionHost.Failure("Vane can run a PAC script given as data, not by URL.")
             }
             _ = try pacRoute(data)
@@ -318,6 +333,13 @@ import vane
         }
     }
 
+    /// The PAC script in a `pac_script` configuration that gives one as data.
+    nonisolated private static func pacData(_ value: Any) -> String? {
+        guard let config = value as? [String: Any], config["mode"] as? String == "pac_script",
+              let pac = config["pacScript"] as? [String: Any], pac["url"] == nil else { return nil }
+        return pac["data"] as? String
+    }
+
     typealias ProxyRoute = (server: (scheme: String, host: String, port: Int), excluded: [String], matched: [String])
 
     /// A PAC script whose only answers are DIRECT and one proxy server, as VPN extensions such as
@@ -327,9 +349,18 @@ import vane
     // ponytail: rules beyond named domains (address ranges, plain host names) can't be expressed;
     // those hosts get the unknown site's answer.
     nonisolated static func pacRoute(_ data: String) throws -> ProxyRoute {
-        // Once per script: applying it, or a sign-in, never runs it again (nor fails open).
-        if let known = pacRoutes.withLock({ $0[data] }) { return known }
-        let refused = ExtensionHost.Failure("Vane can only use a PAC script that sends each site direct or through one proxy server.")
+        // Once per script, taken or refused: applying it, or a sign-in, never runs it again (nor fails open).
+        if let known = pacRoutes.withLock({ $0[data] }) { return try known.get() }
+        let route = Result { try readPAC(data) }.mapError { $0 as? ExtensionHost.Failure ?? pacRefused }
+        // ponytail: a few scripts per launch at most; clear wholesale past 16.
+        pacRoutes.withLock { if $0.count >= 16 { $0 = [:] }; $0[data] = route }
+        return try route.get()
+    }
+    private nonisolated static let pacRefused = ExtensionHost.Failure("Vane can only use a PAC script that sends each site direct or through one proxy server.")
+    private nonisolated static let pacRoutes = OSAllocatedUnfairLock<[String: Result<ProxyRoute, ExtensionHost.Failure>]>(initialState: [:])
+
+    nonisolated private static func readPAC(_ data: String) throws -> ProxyRoute {
+        let refused = pacRefused
         let literals = Set(data.matches(of: /["']([^"'\\\n]{1,253})["']/).map { String($0.1) })
         var domains: [(name: String, probe: String)] = []
         for literal in literals.sorted() {
@@ -353,18 +384,12 @@ import vane
               routes.allSatisfy({ $0 == nil || $0! == server }) else { throw refused }
         let direct = try answers.dropFirst().map { try route($0) == nil }
         let excluded = zip(domains, direct).filter(\.1).map(\.0.name).sorted()
-        guard try route(answers[0]) == nil else {
-            pacRoutes.withLock { if $0.count >= 16 { $0 = [:] }; $0[data] = (server, excluded, []) }
-            return (server, excluded, [])
-        }
+        guard try route(answers[0]) == nil else { return (server, excluded, []) }
         let matched = zip(domains, direct).filter { !$0.1 }.map(\.0.name).sorted()
         // An empty match list would send every site through the proxy.
         guard !matched.isEmpty else { throw refused }
-        // ponytail: a few scripts per launch at most; clear wholesale past 16.
-        pacRoutes.withLock { if $0.count >= 16 { $0 = [:] }; $0[data] = (server, excluded, matched) }
         return (server, excluded, matched)
     }
-    private nonisolated static let pacRoutes = OSAllocatedUnfairLock<[String: ProxyRoute]>(initialState: [:])
 
     /// `FindProxyForURL` for each host, or nil when the script fails or runs past a second.
     // ponytail: a script that never returns keeps its thread until Vane quits.

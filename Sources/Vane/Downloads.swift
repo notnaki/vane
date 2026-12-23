@@ -983,6 +983,19 @@ import VaneCore
         item.resumeChecksum = nil
     }
 
+    /// What goes with a row leaving the list. A download's file stays where the user put it; a
+    /// screenshot saved to Media sits in a folder only its row leads to, so it goes to the Trash.
+    package func drop(_ item: Item) {
+        deleteResume(item)
+        ScopedPaths.releaseBookmark(owner: item.scopeOwner)
+        item.destinationLease = nil
+        if let file = item.url, file.deletingLastPathComponent().path == Self.captureDirectory(for: profileID, in: directory).path {
+            Self.trash(file)
+        }
+    }
+    /// Swapped by tests, which leave the user's Trash alone.
+    static var trash: (URL) -> Void = { try? FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+
     // MARK: Cancel
 
     /// Stop a transfer for good and take the half-written file with it. Distinct from
@@ -1032,15 +1045,13 @@ import VaneCore
 
     package static let cancelledText = "Cancelled"
 
-    /// Takes a row out of the list. The file on disk is left alone: the Library is a list
+    /// Takes a row out of the list. A download's file is left alone: the Library is a list
     /// of what happened, and forgetting an entry is not the same as deleting a download.
     package func forget(_ item: Item) {
         guard items.contains(where: { $0 === item }) else { return }
         if item.status.isLive || item.retryPending { cancel(item) }
         item.operation = UUID()
-        deleteResume(item)
-        ScopedPaths.releaseBookmark(owner: item.scopeOwner)
-        item.destinationLease = nil
+        drop(item)
         items.removeAll { $0 === item }
         save()
     }
