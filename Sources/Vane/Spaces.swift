@@ -236,7 +236,12 @@ package enum Spaces {
 
     @MainActor package static func moveAsync(_ id: Tab.ID, to spaceID: UUID, as kind: TabKind,
                                 from store: TabStore) async {
-        await SpaceToolsHooks.moveTabAsync(id, spaceID, kind, store)
+        await moveAsync([id], to: spaceID, as: kind, from: store)
+    }
+    /// A run of tabs, in the order they should stand, with one save for all of them.
+    @MainActor package static func moveAsync(_ ids: [Tab.ID], to spaceID: UUID, as kind: TabKind,
+                                from store: TabStore) async {
+        await SpaceToolsHooks.moveTabsAsync(ids, spaceID, kind, store)
     }
 
     // MARK: - Reordering

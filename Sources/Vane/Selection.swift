@@ -262,13 +262,27 @@ extension TabStore {
         axAnnounce("Archived \(ids.count) tab\(ids.count == 1 ? "" : "s").")
     }
 
+    /// Tabs moved as one change: the sidebar redraws once and the rows are written down once,
+    /// after the last of them. On its own every `move` writes the profile's Spaces to disk.
+    package func movingTogether(_ animation: Animation = Look.list, _ moves: () -> Void) {
+        pinSaves.held += 1
+        TidyTitles.writingOnce {
+            Motion.animate(animation) { sidebarObservation.withCompletedChanges(moves) }
+        }
+        pinSaves.held -= 1
+        if pinSaves.held == 0, pinSaves.wanted {
+            pinSaves.wanted = false
+            savePins()
+        }
+    }
+
     /// "Pin N Tabs" / "Unpin N Tabs", and "Add N to Favourites": one `move` each, so the
     /// clamping, the folder bookkeeping and the saved rows all happen exactly as they do
     /// for one tab.
     func moveSelection(to kind: TabKind) {
         let ids = selectedPages.map(\.id)
         guard !ids.isEmpty else { return }
-        TabStore.bulkMoveOrder(ids, to: kind).forEach { move($0, to: kind) }
+        movingTogether { TabStore.bulkMoveOrder(ids, to: kind).forEach { move($0, to: kind) } }
         // ponytail: Favourites are tiles, and a tile does not draw the row fill — a selection
         // that lands there is one the user can neither see nor click their way out of, so it
         // ends at the grid's edge. Upgrade path: give the tile the same ticked/edge treatment
@@ -288,7 +302,7 @@ extension TabStore {
     func moveSelection(into folder: UUID) {
         let ids = selectedPages.map(\.id)
         guard !ids.isEmpty else { return }
-        ids.forEach { move($0, into: folder) }
+        movingTogether { ids.forEach { move($0, into: folder) } }
         selectionLanded(ids, in: .pinned)
         axAnnounce("Moved \(ids.count) tab\(ids.count == 1 ? "" : "s") into the folder.")
     }
@@ -306,7 +320,7 @@ extension TabStore {
         // worse than saying nothing.
         Task { [weak self] in
             guard let self else { return }
-            for id in ids { await Spaces.moveAsync(id, to: space, as: kind, from: self) }
+            await Spaces.moveAsync(ids, to: space, as: kind, from: self)
             let gone = ids.filter { id in !tabs.contains { $0.id == id } }.count
             let name = strip.first { $0.id == space }?.name ?? "the space"
             axAnnounce(gone == ids.count ? "Moved \(gone) tab\(gone == 1 ? "" : "s") to \(name)."

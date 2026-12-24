@@ -4268,12 +4268,14 @@ struct TabDrop: DropDelegate {
         // *before* the target means each next tab goes after the one just placed, so the run
         // keeps its order instead of arriving inside out.
         var anchor = target
-        for id in moving {
-            guard let here = anchor else { store.move(id, to: into); continue }
-            // A tab dropped onto itself — the target's own row was in the selection — is
-            // already where it belongs; it still becomes the anchor for the rest of the run.
-            if id != here.id { store.drop(id, onto: here.id, after: after || id != moving.first) }
-            anchor = store.tabs.first { $0.id == id } ?? here
+        store.movingTogether {
+            for id in moving {
+                guard let here = anchor else { store.move(id, to: into); continue }
+                // A tab dropped onto itself — the target's own row was in the selection — is
+                // already where it belongs; it still becomes the anchor for the rest of the run.
+                if id != here.id { store.drop(id, onto: here.id, after: after || id != moving.first) }
+                anchor = store.tabs.first { $0.id == id } ?? here
+            }
         }
         return true
     }
@@ -5680,12 +5682,14 @@ private struct FolderDrop: DropDelegate {
         // Every row lands next to the *folder*, not next to the one before it, so a run
         // dropped below one has to be laid down bottom-first to come out in the order it
         // was drawn. Into the folder, and above it, in-order is already right.
-        switch where_ {
-        case .inside: moving.forEach { store.move($0, into: folder.id, in: shape) }
-        case .before: moving.forEach { store.drop($0, beside: folder.id, after: false, in: shape) }
-        case .after:  moving.reversed().forEach {
-            store.drop($0, beside: folder.id, after: true, in: shape)
-        }
+        store.movingTogether {
+            switch where_ {
+            case .inside: moving.forEach { store.move($0, into: folder.id, in: shape) }
+            case .before: moving.forEach { store.drop($0, beside: folder.id, after: false, in: shape) }
+            case .after:  moving.reversed().forEach {
+                store.drop($0, beside: folder.id, after: true, in: shape)
+            }
+            }
         }
         // A tab takes the folder's own section, in it or beside it. See `TabDrop.performDrop`.
         store.selectionLanded(tabs, in: shape == \TabStore.todayShape ? .today : .pinned)

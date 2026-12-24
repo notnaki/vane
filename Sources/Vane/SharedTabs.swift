@@ -177,7 +177,10 @@ import WebKit
     /// Move to Space, when the Space is on another window's screen or kept alive behind one: the
     /// page goes over as it is, a half-written form or a song and all, and the pages already
     /// there stay. False when there is only the saved Space to add it to.
-    package static func hand(_ tab: Tab, from store: TabStore, to space: UUID, as kind: TabKind) -> Bool {
+    ///
+    /// `saving: false` leaves the write to the caller's own `saveHanded`, after a run of tabs.
+    package static func hand(_ tab: Tab, from store: TabStore, to space: UUID, as kind: TabKind,
+                             saving: Bool = true) -> Bool {
         flush()
         let peers = TabStore.all.filter { $0.sharesTabs && $0.profileID == store.profileID }
         let shown = peers.first { $0.currentSpaceID == space }
@@ -203,16 +206,19 @@ import WebKit
                 for peer in kept { peer.stashes[space]?.append(tab) }
             }
         })
-        if let shown {
-            synchronize(from: shown)
-            shown.saveCurrentSpace()
-        } else {
-            refreshPresentation()
-            kept.first?.writeStash(space)
-        }
+        if let shown { synchronize(from: shown) } else { refreshPresentation() }
+        if saving { saveHanded(to: space, from: store) }
         // A Space saved without a layout keeps its rows' names by address only.
         TidyTitles.carry([url], from: store.profileID, to: store.profileID, name: tab.workspaceName)
         return true
+    }
+
+    /// Write down the live Space that `hand` gave pages to.
+    package static func saveHanded(to space: UUID, from store: TabStore) {
+        let peers = TabStore.all.filter { $0.sharesTabs && $0.profileID == store.profileID }
+        if let shown = peers.first(where: { $0.currentSpaceID == space }) { shown.saveCurrentSpace(); return }
+        let saved = store.fingerprint(of: space)
+        peers.first { $0.stashes[space].map { $0.fingerprint == saved } ?? false }?.writeStash(space)
     }
 
     /// A disk-backed Move to Space must reach a live destination before its next save.

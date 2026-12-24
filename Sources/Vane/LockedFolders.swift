@@ -216,6 +216,17 @@ extension TabStore {
         return access.blockedIDs.contains(id) || !access.canRejectUnblockedRows
     }
 
+    /// Whether a locked row among all this window's tabs matches: `isTabLocked` for each, with
+    /// the index read once instead of rebuilt into a key for every tab.
+    func hasLockedTab(where matches: (Tab) -> Bool) -> Bool {
+        let access = folderAccess
+        guard !access.canRejectUnblockedRows || !access.blockedIDs.isEmpty else { return false }
+        return everyTab.contains { tab in
+            if access.canRejectUnblockedRows, !access.blockedIDs.contains(tab.id) { return false }
+            return matches(tab) && !lockedFolders(for: tab.id.uuidString).isEmpty
+        }
+    }
+
     /// A tab to select next, unless it sits behind a lock: selection never hands over to a
     /// lock screen when there is somewhere else to go.
     func unlocked(_ id: Tab.ID?) -> Tab.ID? { id.flatMap { isTabLocked($0) ? nil : $0 } }

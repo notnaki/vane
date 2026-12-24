@@ -123,14 +123,17 @@ extension BlockerRuleConverting {
         // Preprocess across all sources, but never execute unsupported conditional
         // branches. A badfilter removes one filter identity, not every rule matching
         // that URL (which an ignore-previous-rules action would incorrectly do).
-        var disabled = Set<String>()
-        for text in texts {
+        var disabled = Set<String>(), disabledPatterns = Set<String>()
+        for text in texts where mentionsBadfilter(text) {
             var depth = 0
             for raw in text.components(separatedBy: .newlines) {
                 let line = raw.trimmingCharacters(in: .whitespaces)
                 if line.hasPrefix("!#if") { depth += 1; continue }
                 if line.hasPrefix("!#endif") { depth = max(0, depth - 1); continue }
-                if depth == 0, let target = badfilterTarget(line) { disabled.insert(networkIdentity(target)) }
+                if depth == 0, let target = badfilterTarget(line) {
+                    disabled.insert(networkIdentity(target))
+                    disabledPatterns.insert(networkPattern(target).lowercased())
+                }
             }
         }
         var rules: [BlockRule] = []
@@ -144,7 +147,8 @@ extension BlockerRuleConverting {
                 if line.hasPrefix("!#endif") { conditionalDepth = max(0, conditionalDepth - 1); continue }
                 if line.isEmpty || line.hasPrefix("!") || line.hasPrefix("[") { continue }
                 if conditionalDepth == 0, badfilterTarget(line) != nil { continue }
-                if conditionalDepth == 0, disabled.contains(networkIdentity(line)), !line.contains("#") { continue }
+                if conditionalDepth == 0, !disabled.isEmpty, disabledPatterns.contains(networkPattern(line).lowercased()),
+                   disabled.contains(networkIdentity(line)), !line.contains("#") { continue }
                 var scriptlet = conditionalDepth == 0 ? Scriptlets.parse(line) : nil
                 if case .rule(let parsed) = scriptlet {
                     if scriptlets.add(parsed) { continue }
@@ -195,8 +199,10 @@ extension BlockerRuleConverting {
     /// earlier rules in their own list, so every chunk needs the complete tail.
     public nonisolated static func ruleChunks(_ json: String, ruleLimit: Int = 150_000) throws -> [String] {
         guard ruleLimit > 0 else { throw BlockerFiles.Failure("Invalid compiled rule limit.") }
+        // Every rule has one `"trigger":` key, and a quote inside a selector is written `\"`:
+        // the key alone counts the rules, without reading tens of megabytes into objects.
+        if Data(json.utf8).count(of: Data("\"trigger\":".utf8), upTo: ruleLimit) <= ruleLimit { return [json] }
         let rules = try JSONDecoder().decode([BlockRule].self, from: Data(json.utf8))
-        if rules.count <= ruleLimit { return [json] }
         let exceptions = rules.filter(\.isException)
         let blocks = rules.filter { !$0.isException }
         let capacity = ruleLimit - exceptions.count
@@ -230,11 +236,15 @@ extension BlockerRuleConverting {
     /// One filter line to one rule, or nil if WebKit cannot express it.
     public nonisolated static func rule(for line: String) -> BlockRule? {
         // Cosmetic first: `##` lines start with `#`, which is also a comment marker.
-        if let hash = line.range(of: "##") { return cosmetic(line, at: hash) }
-        // Everything else with a `#` is either a hosts-file comment or one of the cosmetic
-        // variants this cannot express (`#@#` exceptions, `#?#`/`#$#` procedural rules).
-        // A network pattern never legitimately contains one — fragments are not sent.
-        if line.contains("#") { return nil }
+        // Bytes first, here and below: searching text by characters took most of the time a
+        // long list needs, and nearly every line has nothing to find.
+        if line.utf8.contains(UInt8(ascii: "#")) {
+            if let hash = line.range(of: "##") { return cosmetic(line, at: hash) }
+            // Everything else with a `#` is either a hosts-file comment or one of the cosmetic
+            // variants this cannot express (`#@#` exceptions, `#?#`/`#$#` procedural rules).
+            // A network pattern never legitimately contains one — fragments are not sent.
+            if line.contains("#") { return nil }
+        }
 
         var body = line
         var exception = false
@@ -255,26 +265,38 @@ extension BlockerRuleConverting {
                          action: .init(type: exception ? "ignore-previous-rules" : "block"))
     }
 
-    /// A terminal regex `$` is an anchor, not the start of filter options.
+    /// A terminal regex `$` is an anchor, not the start of filter options. Split at the byte, so
+    /// an accent typed onto the `$` stays in the options, where it makes the rule unreadable.
     public nonisolated static func networkParts(_ body: String) -> (pattern: String, options: String?) {
-        if body.hasPrefix("/"), let slash = body.lastIndex(of: "/"), slash != body.startIndex {
-            let suffix = body[body.index(after: slash)...]
+        if body.hasPrefix("/"), let slash = body.utf8.lastIndex(of: UInt8(ascii: "/")), slash != body.startIndex {
+            let suffix = body[body.utf8.index(after: slash)...]
             if suffix.isEmpty { return (body, nil) }
             if suffix.hasPrefix("$") { return (String(body[...slash]), String(suffix.dropFirst())) }
         }
-        if let dollar = body.firstIndex(of: "$") {
-            return (String(body[..<dollar]), String(body[body.index(after: dollar)...]))
+        if let dollar = body.utf8.firstIndex(of: UInt8(ascii: "$")) {
+            return (String(body[..<dollar]), String(body[body.utf8.index(after: dollar)...]))
         }
         return (body, nil)
     }
 
     public nonisolated static func networkOptions(_ options: String) -> [String] {
         options.split(separator: ",", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            .map { trimmed($0).lowercased() }
     }
 
+    /// Foundation's trimming, asked only when an end could be a space.
+    private nonisolated static func trimmed(_ text: Substring) -> String {
+        if let first = text.utf8.first, let last = text.utf8.last, 0x21...0x7E ~= first, 0x21...0x7E ~= last { return String(text) }
+        return text.trimmingCharacters(in: .whitespaces)
+    }
+
+    private nonisolated static func withoutException(_ line: String) -> String {
+        line.hasPrefix("@@") ? String(line.dropFirst(2)) : line
+    }
+    private nonisolated static func networkPattern(_ line: String) -> String { networkParts(withoutException(line)).pattern }
+
     private nonisolated static func networkIdentity(_ line: String) -> String {
-        let parts = networkParts(line.hasPrefix("@@") ? String(line.dropFirst(2)) : line)
+        let parts = networkParts(withoutException(line))
         let options = parts.options.map { $0.split(separator: ",", omittingEmptySubsequences: false)
             .map { value -> String in
                 let option = value.trimmingCharacters(in: .whitespaces).lowercased()
@@ -293,9 +315,24 @@ extension BlockerRuleConverting {
         return (line.hasPrefix("@@") ? "@@" : "") + pattern + (options.map { "$" + $0 } ?? "")
     }
 
+    /// Read as bytes: every line of every list is asked, and almost none has the word.
+    private nonisolated static func mentionsBadfilter(_ text: String) -> Bool {
+        let word: StaticString = "badfilter"
+        var matched = 0
+        for byte in text.utf8 {
+            let letter = byte | 0x20
+            if letter == word.utf8Start[matched] {
+                matched += 1
+                if matched == word.utf8CodeUnitCount { return true }
+            } else { matched = letter == word.utf8Start[0] ? 1 : 0 }
+        }
+        return false
+    }
+
     private nonisolated static func badfilterTarget(_ line: String) -> String? {
+        guard mentionsBadfilter(line) else { return nil }
         guard !line.contains("#"), !line.hasPrefix("!"), !line.hasPrefix("[") else { return nil }
-        let parts = networkParts(line.hasPrefix("@@") ? String(line.dropFirst(2)) : line)
+        let parts = networkParts(withoutException(line))
         guard let options = parts.options else { return nil }
         let values = options.split(separator: ",", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -378,12 +415,14 @@ extension BlockerRuleConverting {
     private nonisolated static func cosmetic(_ line: String,
                                              at hash: Range<String.Index>) -> BlockRule? {
         let selector = line[hash.upperBound...].trimmingCharacters(in: .whitespaces)
-        guard !selector.isEmpty, selector.allSatisfy({ $0.isASCII }) else { return nil }
+        guard !selector.isEmpty, selector.utf8.allSatisfy({ $0 < 0x80 }) else { return nil }
         // Scriptlets and uBlock/AdGuard procedural selectors are not CSS; WebKit's
         // stylesheet cannot host them and a truncated version would hide the wrong nodes.
-        for unsupported in ["+js(", ":has-text(", ":-abp-", ":style(", ":remove(",
-                            ":matches-css", ":upward(", ":xpath(", ":nth-ancestor(", ":watch-attr("] {
-            if selector.contains(unsupported) { return nil }
+        if selector.utf8.contains(where: { $0 == UInt8(ascii: ":") || $0 == UInt8(ascii: "+") }) {
+            for unsupported in ["+js(", ":has-text(", ":-abp-", ":style(", ":remove(",
+                                ":matches-css", ":upward(", ":xpath(", ":nth-ancestor(", ":watch-attr("] {
+                if selector.contains(unsupported) { return nil }
+            }
         }
         guard let domains = domainLists(line[..<hash.lowerBound].split(separator: ",", omittingEmptySubsequences: false)) else { return nil }
         // `.*` because a cosmetic rule applies to every URL its domains allow.
@@ -449,14 +488,29 @@ extension BlockerRuleConverting {
         for part in parts {
             let negated = part.hasPrefix("~")
             let domain = String(negated ? part.dropFirst() : part).lowercased()
-            guard domain.contains("."), !domain.hasPrefix("."), !domain.hasSuffix("."),
-                  domain.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({
-                    !$0.isEmpty && !$0.hasPrefix("-") && !$0.hasSuffix("-") && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
-                  }) else { return nil }
+            guard isDottedHost(domain) else { return nil }
             if negated { no.append("*" + domain) } else { yes.append("*" + domain) }
         }
         guard yes.isEmpty || no.isEmpty else { return nil }
         return (yes.isEmpty ? nil : yes, no.isEmpty ? nil : no)
+    }
+
+    /// Two or more labels of ASCII letters, digits and inner hyphens.
+    private nonisolated static func isDottedHost(_ domain: String) -> Bool {
+        let dot = UInt8(ascii: "."), hyphen = UInt8(ascii: "-")
+        var previous = dot, dots = 0
+        for byte in domain.utf8 {
+            switch byte {
+            case dot:
+                guard previous != dot, previous != hyphen else { return false }
+                dots += 1
+            case hyphen: guard previous != dot else { return false }
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "0")...UInt8(ascii: "9"): break
+            default: return false
+            }
+            previous = byte
+        }
+        return dots > 0 && previous != dot && previous != hyphen
     }
 
     /// Translate an EasyList pattern into WebKit's url-filter regex, or nil if it uses
@@ -464,32 +518,36 @@ extension BlockerRuleConverting {
     private nonisolated static func urlFilter(_ pattern: String, matchCase: Bool = false) -> String? {
         // WebKit requires lowercase filter literals in its default insensitive mode;
         // match-case opts into sensitive matching and keeps the original pattern.
-        var p = matchCase ? pattern : pattern.lowercased()
-        guard !p.isEmpty, p.allSatisfy({ $0.isASCII && !$0.isWhitespace }) else { return nil }
-        if p.hasPrefix("/") && p.hasSuffix("/") && p.count > 2 {
+        let text = matchCase ? pattern : pattern.lowercased()
+        // Bytes are characters from here on: ASCII only, and no spaces.
+        var p = text.utf8[...]
+        guard !p.isEmpty, p.allSatisfy({ $0 < 0x80 && $0 != 0x20 && !(0x09...0x0D ~= $0) }) else { return nil }
+        let slash = UInt8(ascii: "/"), pipe = UInt8(ascii: "|")
+        if p.first == slash, p.last == slash, p.count > 2 {
             return safeRegex(String(pattern.dropFirst().dropLast()), matchCase: matchCase)
         }
 
         var out = ""
-        if p.hasPrefix("||") {
-            p = String(p.dropFirst(2))
-            guard let first = p.first, first != "*", first != "|" else { return nil }
+        if p.starts(with: "||".utf8) {
+            p = p.dropFirst(2)
+            guard let first = p.first, first != UInt8(ascii: "*"), first != pipe else { return nil }
             // Host anchors apply across URL schemes (including ws/wss). Keep optional
             // userinfo separate from subdomains, and neither may cross the authority.
             out = "^[a-z][a-z0-9+.-]*://([^/?#@]*@)?([^/?#:@]+\\.)?"
-        } else if p.hasPrefix("|") {
-            p = String(p.dropFirst())
+        } else if p.first == pipe {
+            p = p.dropFirst()
             out = "^"
         }
         var tail = ""
-        if p.hasSuffix("|") { p = String(p.dropLast()); tail = "$" }
+        if p.last == pipe { p = p.dropLast(); tail = "$" }
         // ponytail: `^` stays the cheap separator class. A stricter authority-end tail
         // (`(:[0-9]+)?[/?#]`) made WebKit compile ~80x slower; its only gain was not
         // over-blocking `host@other` userinfo URLs, which is not a bypass.
         // A `|` left in the middle is alternation-ish syntax this does not handle.
-        guard !p.isEmpty, !p.contains("|") else { return nil }
+        guard !p.isEmpty, !p.contains(pipe) else { return nil }
 
-        for c in p {
+        for byte in p {
+            let c = Character(Unicode.Scalar(byte))
             switch c {
             case "*": out += ".*"
             // The separator `^`: anything that cannot appear in a hostname or path atom.
@@ -677,5 +735,14 @@ public enum BlockerFiles {
             }
             return out
         } catch { return [("filter filesystem fixtures: \(error.localizedDescription)", false)] }
+    }
+}
+
+private extension Data {
+    /// How often `key` occurs, giving up once past `limit`.
+    func count(of key: Data, upTo limit: Int) -> Int {
+        var found = 0, from = startIndex
+        while found <= limit, let hit = range(of: key, in: from..<endIndex) { found += 1; from = hit.upperBound }
+        return found
     }
 }
