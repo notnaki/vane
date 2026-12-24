@@ -130,7 +130,7 @@ struct Onboarding: View {
                         Button(engine.name) { browser.engine = engine }
                             .buttonStyle(Ink(primary: false, ink: ink, paper: paper, surface: surface, line: line, selected: browser.engine == engine))
                             // A name is one word: smaller before it breaks.
-                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .lineLimit(1).minimumScaleFactor(0.5)
                             .accessibilityAddTraits(browser.engine == engine ? .isSelected : [])
                     }
                 }
@@ -183,7 +183,7 @@ struct Onboarding: View {
                 }
                 .buttonStyle(Ink(primary: step == .ready, ink: ink, paper: paper, surface: surface, line: line))
                 // Smaller before a word breaks.
-                .lineLimit(above && step == .ready ? 2 : 1).minimumScaleFactor(0.7)
+                .lineLimit(step == .ready ? 2 : 1).minimumScaleFactor(0.7)
             }
         }
         .padding(.horizontal, 20).padding(.bottom, 8)

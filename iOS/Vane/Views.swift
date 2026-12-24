@@ -543,7 +543,7 @@ struct PageMenu: View {
         ViewThatFits(in: .vertical) {
             content
             // Without the material's own text colours, which come out almost invisible inside a scroll view.
-            ScrollView { content }.environment(\.backgroundMaterial, nil)
+            ScrollView { content }.environment(\.backgroundMaterial, nil).scrollIndicatorsFlash(onAppear: true)
         }
     }
 
