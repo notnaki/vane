@@ -2336,8 +2336,8 @@ package struct TitleReveal: Equatable, Sendable {
                 sinceFill: Date.now.timeIntervalSince(lastFilledAt), pointerInside: chooserHovered) {
             passwordReadTask?.cancel()
             passwordReadRequest = UUID()
-            // The page's own field losing focus is how the keyboard gets into a frame's field.
-            if event != .blur { passwordFrameWaiters.removeAll() }
+            // The page's own events can be the keyboard moving on into a frame's field.
+            if event == .resign || event == .tabSwitch { passwordFrameWaiters.removeAll() }
         }
 
         guard passwordChoice != nil || passwordGeneration != nil,

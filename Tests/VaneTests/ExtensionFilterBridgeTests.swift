@@ -166,7 +166,7 @@ import XCTest
         SiteControl.setAccess(true, of: context, to: here)
         var dropped = false
         try await compatibilityWait {
-            if host.filterStatus(of: context)?.contains("is unavailable") == true { dropped = true }
+            if let status = host.filterStatus(of: context), status.contains("is unavailable") || status.contains("is preparing") { dropped = true }
             return try await !self.fetch(page, "/blocked-resource")
         }
         XCTAssertFalse(dropped, "the lists in use stay until the new ones are ready")
