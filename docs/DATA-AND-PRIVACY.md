@@ -217,10 +217,10 @@ Open **Settings → Advanced → Backup and Restore**.
 
 **Export Backup…** saves one `.vanebackup` file with every regular profile, Space, saved
 tab and session, bookmark, history, Space template, offline article, Easel, imported
-filter list, and your settings, including Reader preferences and Boosts. It's encrypted
-by default with a password you choose (AES-256-GCM, key from PBKDF2-HMAC-SHA256 with
-600,000 iterations). Vane can't recover a lost password. **Export Without Password** is
-also offered. Backups are limited to 512 MB.
+filter list, the addresses of filter lists you subscribe to, and your settings, including
+Reader preferences and Boosts. It's encrypted by default with a password you choose
+(AES-256-GCM, key from PBKDF2-HMAC-SHA256 with 600,000 iterations). Vane can't recover a
+lost password. **Export Without Password** is also offered. Backups are limited to 512 MB.
 
 A backup does **not** contain:
 

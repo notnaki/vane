@@ -19,9 +19,13 @@ import vane
     private struct Document: Codable { var version = 1; var items: [FilterSubscription] }
     nonisolated static var directory: URL { Store.directory.appendingPathComponent("FilterSubscriptions", isDirectory: true) }
     package static let shared = FilterSubscriptions(directory: directory, fetch: download,
-        validate: { _ in }, transaction: { try await Blocker.commitSubscriptions($0, items: $1) }, changed: { Blocker.refresh() }, deferLoad: true)
+        validate: { _ in }, transaction: { try await Blocker.commitSubscriptions($0, items: $1) }, changed: { Blocker.refresh() }, deferLoad: true, defaults: .vane)
 
-    @Published package private(set) var items: [FilterSubscription] = []
+    /// The addresses of the lists, kept with the settings so that a backup carries them, and those
+    /// a restored backup brought, until `adoptRestored` takes them.
+    package nonisolated static let backupKey = "blockerSubscriptions", restoredKey = "blockerSubscriptionsRestored"
+
+    @Published package private(set) var items: [FilterSubscription] = [] { didSet { remember() } }
     @Published package private(set) var updating: Set<UUID> = []
     @Published package private(set) var storageError: String?
     private let fetch: (FilterSubscription) async throws -> Response
@@ -29,6 +33,7 @@ import vane
     private let persist: ([FilterSubscription]) async throws -> Void
     private let changed: () -> Void
     private let transaction: ((String, [FilterSubscription]) async throws -> Void)?
+    private let defaults: UserDefaults?
     private let gate = BlockerAsyncGate()
     private var loading: Task<[FilterSubscription], Error>?
     private var loadFailed = false
@@ -38,8 +43,9 @@ import vane
     package init(directory: URL, fetch: @escaping (FilterSubscription) async throws -> Response,
          validate: @escaping (String) async throws -> Void,
          persist: (([FilterSubscription]) throws -> Void)? = nil,
-         transaction: ((String, [FilterSubscription]) async throws -> Void)? = nil, changed: @escaping () -> Void = {}, deferLoad: Bool = false) {
-        self.fetch = fetch; self.validate = validate
+         transaction: ((String, [FilterSubscription]) async throws -> Void)? = nil, changed: @escaping () -> Void = {}, deferLoad: Bool = false,
+         defaults: UserDefaults? = nil) {
+        self.fetch = fetch; self.validate = validate; self.defaults = defaults
         if let persist { self.persist = { try persist($0) } }
         else {
             self.persist = { items in
@@ -63,6 +69,36 @@ import vane
         do { items = try await loading.value }
         catch { loadFailed = true; storageError = error.localizedDescription }
         self.loading = nil
+    }
+
+    private func remember() {
+        let lists = items.map { [$0.id.uuidString, $0.url.absoluteString] }
+        guard let defaults, defaults.array(forKey: Self.backupKey) as? [[String]] ?? [] != lists else { return }
+        defaults.set(lists, forKey: Self.backupKey)
+    }
+
+    /// The lists of a backup restored here that this Mac does not have. It takes none away: another
+    /// Mac may have added one since, and iCloud would take it from there too.
+    package func adoptRestored() async {
+        guard let defaults, let lists = defaults.array(forKey: Self.restoredKey) as? [[String]] else { return }
+        await gate.acquire()
+        defer { gate.release() }
+        await finishLoading()
+        guard !loadFailed else { return }
+        var candidate = items
+        for list in lists where list.count == 2 {
+            guard let id = UUID(uuidString: list[0]), let url = URL(string: list[1]), Self.usable(url),
+                  !candidate.contains(where: { $0.id == id || $0.url == url }) else { continue }
+            candidate.append(FilterSubscription(id: id, url: url))
+        }
+        do {
+            if candidate != items { try await persist(candidate); items = candidate; storageError = nil }
+            defaults.removeObject(forKey: Self.restoredKey)
+        } catch { storageError = error.localizedDescription }
+    }
+
+    private static func usable(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host != nil && url.user == nil && url.password == nil && url.fragment == nil
     }
 
     package func iCloudSnapshot() async throws -> [FilterSubscription] {
@@ -112,7 +148,10 @@ import vane
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in await self?.updateDue() }
             }
-        Task { await updateDue() }
+        Task {
+            await adoptRestored()
+            await updateDue()
+        }
     }
 
     package func add(_ url: URL) async throws {
@@ -120,7 +159,7 @@ import vane
         defer { gate.release() }
         await finishLoading()
         guard !loadFailed else { throw BlockerFiles.Failure(storageError ?? "Restore the subscription store first.") }
-        guard url.scheme?.lowercased() == "https", url.host != nil, url.user == nil, url.password == nil, url.fragment == nil else {
+        guard Self.usable(url) else {
             throw BlockerFiles.Failure("Use an HTTPS filter-list URL without a username, password, or fragment.")
         }
         guard !items.contains(where: { $0.url == url }) else { throw BlockerFiles.Failure("That URL is already subscribed.") }
