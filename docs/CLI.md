@@ -319,9 +319,13 @@ see. Turn it on only for agents you trust with your logged-in sites.
   files travel as open file descriptors beside the line, at most 16 a request, so they
   have no size cap; a connection that sends more, before or with a line, is closed with all of them), and a connection idle for 60 seconds is closed. A reply that can't be written within 5 seconds closes
   its connection.
-- While an agent uses a page or a tab, Vane shows **Agent is controlling Vane · Stop**
-  (**Agent is reading Vane** for requests that only read) at the top of that tab's
-  window. Stop cancels every running request, closes every connection, turns the Settings
+- While an agent uses a page or a tab, Vane shows what it is doing and a **Stop** button at
+  the top of that tab's window: **Clicking “Place order”**, **Typing into “Email”**, and
+  between steps **Agent is controlling Vane** (**Agent is reading Vane** if it has only
+  read). What it types is never shown. On the page, a pointer moves to each element it
+  clicks, hovers over, fills or picks from, scrolled into view, and outlines it. A click
+  waits a quarter of a second for it to land. Vane draws these over the page, so the site
+  can't see them and they aren't in `screenshot` or `record`. Stop cancels every running request, closes every connection, turns the Settings
   switch off and shows **Agent control stopped** in the pill's place for a moment. A `VANE_DATA_DIR`
   copy, which has no switch, stays stopped until it is relaunched.
 - The snapshot, `find`, `get`, `text`, `read` and the `changes:` an action prints never

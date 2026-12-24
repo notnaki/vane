@@ -147,7 +147,7 @@ import VaneTools
                 return "focused the <select> instead of opening its menu; pick with `vane browse select SEL VALUE…` (options: "
                     + options.map(quoted).joined(separator: ", ") + ")"
             }
-            let (point, doc) = try await center(selector, web)
+            let (point, doc) = try await center(selector, web, right ? "Right-clicking" : "Clicking")
             // The page still gets its contextmenu event; Vane's native menu doesn't open.
             let menus = right ? web as? LinkContextWebView : nil
             // Once the click is in, the user's own next right click opens its menu again.
@@ -160,7 +160,7 @@ import VaneTools
         },
         Method(name: "browse.hover", summary: "selector", .acts) { r in
             let (web, tab) = try page(r)
-            let (point, doc) = try await center(of: r.require("selector"), web, tab)
+            let (point, doc) = try await center(resolve(r.require("selector"), tab), web, "Hovering over", presses: false)
             try await delivered("mousemove", web, in: doc) { try mouse(.mouseMoved, web, at: point, count: 0) }
             return nil
         },
@@ -175,11 +175,13 @@ import VaneTools
         },
         Method(name: "browse.type", summary: "selector, text (types at the end)", .acts) { r in
             let (web, tab) = try page(r)
+            let selector = try resolve(r.require("selector"), tab)
+            try await aim(selector, web, "Typing into")
             let doc = try await js(web, """
                 const el = V.find(sel); el.focus();
                 if (el.setSelectionRange && typeof el.value === 'string') { try { el.setSelectionRange(el.value.length, el.value.length); } catch {} }
                 return V.doc;
-                """, ["sel": try resolve(r.require("selector"), tab)]) as? String
+                """, ["sel": selector]) as? String
             await mounted(web)
             let text = try r.require("text")
             try await delivered("input", web, in: doc) { try insert(text, web) }
@@ -194,6 +196,8 @@ import VaneTools
         Method(name: "browse.select", summary: "selector, values", .acts) { r in
             let (web, tab) = try page(r)
             let values = r.params["values"] as? [String] ?? r.string("value").map { [$0] } ?? []
+            let selector = try resolve(r.require("selector"), tab)
+            try await aim(selector, web, "Choosing from")
             return try await js(web, """
                 const el = V.find(sel);
                 if (el.localName !== 'select') throw new Error('not a <select>');
@@ -203,7 +207,7 @@ import VaneTools
                 for (const o of el.options) o.selected = wanted(o);
                 el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true}));
                 return picked;
-                """, ["sel": try resolve(r.require("selector"), tab), "values": values])
+                """, ["sel": selector, "values": values])
         },
         Method(name: "browse.check", summary: "selector, [off]", .acts) { r in
             let (web, tab) = try page(r)
@@ -242,6 +246,7 @@ import VaneTools
 
     /// Replaces a field's value with `text`, typed as a person would.
     static func fill(_ selector: [String: Any], _ text: String, _ web: WKWebView) async throws {
+        try await aim(selector, web, "Typing into")
         // The document typed text goes to; nil once the field has its value.
         let doc = try await js(web, """
             const el = V.find(sel); el.focus();
@@ -275,22 +280,29 @@ import VaneTools
 
     /// Clicks a checkbox that isn't `want` yet, then reads it again.
     static func check(_ selector: [String: Any], _ want: Bool, _ web: WKWebView) async throws {
-        // The document to click in, "" when the script has clicked already, nil when nothing needs doing.
-        let doc = try await js(web, """
+        // The document to click in, or where the box was when the script has clicked it already;
+        // nil when nothing needs doing.
+        let found = try await js(web, """
             const el = V.find(sel);
             if (V.ticked(el) === want) return null;
             let at;
             try { at = V.center(sel); } catch {}
             const hit = at && el.getRootNode().elementFromPoint(at.x, at.y), link = hit?.closest('a[href]');
             // A styled box is often clipped away under something else: a click there would hit that.
-            if (hit && (!link || link.contains(el)) && (el.contains(hit) || hit.closest('label')?.control === el)) return V.doc;
+            if (hit && (!link || link.contains(el)) && (el.contains(hit) || hit.closest('label')?.control === el)) return {doc: V.doc};
+            const place = V.place(el);
             (el.control || el).click();
-            return '';
-            """, ["sel": selector, "want": want]) as? String
-        guard let doc else { return }
-        if !doc.isEmpty {
-            let (point, _) = try await center(selector, web)
+            return place;
+            """, ["sel": selector, "want": want]) as? [String: Any]
+        guard let found else { return }
+        let verb = want ? "Ticking" : "Unticking"
+        if let doc = found["doc"] as? String {
+            let (point, _) = try await center(selector, web, verb)
+            // Ticked by the page or the user while the pointer moved: a click would undo it.
+            if (try? await js(web, "return V.ticked(V.find(sel))", ["sel": selector], timeout: 0.5, appear: 0)) as? Bool == want { return }
             try await delivered("click", web, in: doc) { try click(web, at: point, count: 1, right: false) }
+        } else {
+            show(found, web, verb, pressed: true)
         }
         for _ in 0..<20 {
             // No answer: the click opened a dialog, left the page or took the box away.
@@ -497,7 +509,25 @@ import VaneTools
             if (!b.width && !b.height) fail('that element has no size on screen');
             // A link wrapped over lines has a box per line; the middle of them all can miss it.
             const line = [...el.getClientRects()].find(r => r.width && r.height) || b;
-            return {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: [b.left, b.top, b.width, b.height]};
+            return {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: [b.left, b.top, b.width, b.height],
+                    line: [line.left, line.top, line.width, line.height], name: called(el)};
+          };
+          // The element's name for the person watching. Not an editor's: that is what they wrote in it.
+          // Nor that of a wrapper round one, whose text includes it.
+          const called = el => !el.getAttribute('aria-label')
+            && (el.isContentEditable || el.querySelector('textarea, [contenteditable]:not([contenteditable="false"])')) ? '' : name(el);
+          // Where an element that isn't clicked is, brought into view so it can be watched. A
+          // styled checkbox is often a hidden speck: its label is what people see.
+          const small = b => b.width < 5 || b.height < 5;
+          const seen = el => small(el.getBoundingClientRect()) && el.labels?.[0] || el;
+          const place = el => {
+            const b = seen(el).getBoundingClientRect();
+            return {line: small(b) ? null : [b.left, b.top, b.width, b.height], name: called(el)};
+          };
+          const aim = sel => {
+            const el = find(sel);
+            seen(el).scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
+            return place(el);
           };
           // How many of each event the page has seen, so native input can be waited for.
           const counts = {};
@@ -520,7 +550,7 @@ import VaneTools
           };
           // Once an action has settled: a page left watched would pay for every change it makes.
           const unwatch = () => { observer?.disconnect(); observer = null; };
-          return {snapshot, find, state, ticked, watchKey, keyTaken, findAll: all, list, center, count, doc, secret, mutations, unwatch};
+          return {snapshot, find, state, ticked, watchKey, keyTaken, findAll: all, list, center, aim, place, count, doc, secret, mutations, unwatch};
         })();
         """
 
@@ -1053,19 +1083,46 @@ import VaneTools
 
     /// Where `selector`'s middle is, in the web view's window, scrolled into view first, and
     /// the document it was found in.
-    private static func center(of selector: String, _ web: WKWebView, _ tab: Tab) async throws -> (NSPoint, String) {
-        try await center(try resolve(selector, tab), web)
-    }
-
-    private static func center(_ selector: [String: Any], _ web: WKWebView) async throws -> (NSPoint, String) {
+    /// The person watching sees it pointed at (`show`), as `verb` and its name. A press waits
+    /// for the pointer to land, or the page could change before they saw what was pressed,
+    /// then looks again, as the element may have moved meanwhile.
+    private static func center(_ selector: [String: Any], _ web: WKWebView, _ verb: String,
+                               presses: Bool = true) async throws -> (NSPoint, String) {
         await mounted(web)
-        guard let point = try await js(web, "return V.center(sel)", ["sel": selector]) as? [String: Any],
+        func locate() async throws -> [String: Any]? { try await js(web, "return V.center(sel)", ["sel": selector]) as? [String: Any] }
+        var found = try await locate()
+        if presses, let first = found, web.window?.isVisible == true, !Motion.reduced {
+            show(first, web, verb)
+            try await Task.sleep(for: .seconds(AgentControlActivity.glide))
+            found = try await locate()
+            // Another page may have come in meanwhile, with an element that matches too.
+            try sameDocument(first["doc"] as? String, found?["doc"] as? String ?? "")
+        }
+        guard let point = found,
               let x = point["x"] as? Double, let y = point["y"] as? Double,
               let doc = point["doc"] as? String else {
             throw ControlError("page_error", "no position for that element")
         }
+        show(point, web, verb, pressed: presses)
         let zoom = web.pageZoom
         return (web.convert(NSPoint(x: x * zoom, y: web.isFlipped ? y * zoom : web.bounds.height - y * zoom), to: nil), doc)
+    }
+
+    /// Points at an element that is about to be used without a click.
+    private static func aim(_ selector: [String: Any], _ web: WKWebView, _ verb: String) async throws {
+        if let found = try await js(web, "return V.aim(sel)", ["sel": selector]) as? [String: Any] {
+            show(found, web, verb)
+        }
+    }
+
+    /// The step in the pill, and the pointer and outline over the page.
+    private static func show(_ found: [String: Any], _ web: WKWebView, _ verb: String, pressed: Bool = false) {
+        let activity = AgentControlActivity.shared
+        activity.beginStep(ControlStep.text(verb, found["name"] as? String ?? ""), for: ControlStep.request)
+        guard let tab = (web as? LinkContextWebView)?.navigationOwner, let line = found["line"] as? [Double], line.count == 4 else { return }
+        let zoom = web.pageZoom
+        activity.point(at: CGRect(x: line[0] * zoom, y: line[1] * zoom, width: line[2] * zoom, height: line[3] * zoom),
+                       in: tab.id, pressed: pressed)
     }
 
     /// Native events reach the page's process a moment after they are sent, so the next

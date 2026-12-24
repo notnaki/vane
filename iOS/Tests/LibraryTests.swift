@@ -131,6 +131,27 @@ import WebKit
         [first, last].forEach(browser.close)
     }
 
+    /// Next and Previous Tab go round; a tab opened behind stays there, and Incognito again keeps the page.
+    func testNextTabGoesRoundAndATabBehindStaysThere() throws {
+        let browser = Browser(), space = UUID()
+        let before = browser.spaceID
+        browser.switchSpace(space)
+        browser.open(URL(string: "https://example.com/a")!)
+        let first = try XCTUnwrap(browser.selected)
+        browser.open(URL(string: "https://127.0.0.1:1/")!, show: false)
+        let second = try XCTUnwrap(browser.spaceTabs.last)
+        XCTAssertEqual(browser.spaceTabs.count, 2)
+        XCTAssertEqual(browser.selectedID, first.id)
+        browser.selectNext(-1)
+        XCTAssertEqual(browser.selectedID, second.id)
+        browser.selectNext(1)
+        XCTAssertEqual(browser.selectedID, first.id)
+        browser.switchSpace(space)
+        XCTAssertEqual(browser.selectedID, first.id)
+        [first, second].forEach(browser.close)
+        browser.switchSpace(before)
+    }
+
     /// A page is pinned once, whatever folder holds it, and only a web page can be kept: a Mac
     /// refuses a sync with any other. One kept by an earlier version leaves iCloud.
     func testPinsAreWebPagesAndPinnedOnce() async throws {

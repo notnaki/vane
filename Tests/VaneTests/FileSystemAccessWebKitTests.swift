@@ -201,4 +201,93 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder + "/new.txt"))
     }
 
+    func testDroppedFilesAndFoldersGiveHandlesToReadAndAskToChange() async throws {
+        server.pages["/drop"] = """
+            <body style="margin:0;height:400px"><script>
+            window.drops = [];
+            ondragover = event => event.preventDefault();
+            ondrop = event => {
+              event.preventDefault();
+              drops.push(Promise.all(Array.from(event.dataTransfer.items, item => item.getAsFileSystemHandle())));
+            };
+            </script>
+            """
+        try FileManager.default.createDirectory(atPath: folder + "/twin", withIntermediateDirectories: true)
+        try Data("twin".utf8).write(to: URL(fileURLWithPath: folder + "/twin/readme.txt"))
+        let tab = try await load("/drop")
+        tab.web.setFrameSize(NSSize(width: 400, height: 400))
+        let files = ["/readme.txt", "/src", "/twin/readme.txt"].map { folder + $0 }
+        try await drop(files, on: tab)
+        let first = try await js(tab, """
+            const [file, dir, twin] = await drops[0];
+            window.file = file;
+            const text = async handle => (await handle.getFile()).text();
+            await new Promise((resolve, reject) => {
+              const open = indexedDB.open('handles', 1);
+              open.onupgradeneeded = () => open.result.createObjectStore('recent', { keyPath: 'id' });
+              open.onsuccess = () => {
+                const put = open.result.transaction('recent', 'readwrite').objectStore('recent').put({ id: 1, handle: file, all: [dir, twin] });
+                put.onsuccess = () => { window.db = open.result; resolve(); };
+                put.onerror = () => reject(put.error);
+              };
+            });
+            const recent = await new Promise(resolve => {
+              const get = db.transaction('recent').objectStore('recent').getAll();
+              get.onsuccess = () => resolve(get.result[0]);
+            });
+            return [file instanceof FileSystemFileHandle, await text(file), dir.kind, dir.name, await text(twin),
+                    await file.queryPermission({ mode: 'readwrite' }), await recent.handle.isSameEntry(file),
+                    await text(recent.all[1])].join(' ');
+            """)
+        XCTAssertEqual(first, "true hello directory src twin prompt true twin")
+        XCTAssertTrue(prompts.isEmpty, "reading what was dropped asks nothing")
+        _ = try await js(tab, "const w = await file.createWritable(); await w.write('changed'); await w.close(); return '';")
+        XCTAssertEqual(prompts, ["edit readme.txt"])
+        XCTAssertEqual(try String(contentsOfFile: folder + "/readme.txt", encoding: .utf8), "changed")
+
+        try await drop(files, on: tab, from: tab.web)
+        let own = try await js(tab, """
+            const raw = await webkit.messageHandlers.\(FileSystemAccess.messageName).postMessage({ op: 'dropped', name: 'readme.txt', index: 0 });
+            const [copy, dir] = await drops[1];
+            const before = [raw.value, dir, await (await copy.getFile()).text(), await copy.requestPermission({ mode: 'readwrite' }),
+                            await copy.isSameEntry(file), await (await drops[0])[1].resolve(copy)];
+            const refused = await copy.createWritable().catch(error => error.name);
+            return [...before, refused, await (await copy.getFile()).text()].join(' ');
+            """)
+        XCTAssertEqual(own, "  changed denied false  NotAllowedError changed", "a drag that began in a page names no files, but its copies can be read")
+        XCTAssertEqual(try String(contentsOfFile: folder + "/readme.txt", encoding: .utf8), "changed")
+    }
+
+    private func drop(_ files: [String], on tab: Tab, from source: Any? = nil) async throws {
+        let drag = Drag(files, source: source)
+        defer { drag.draggingPasteboard.releaseGlobally() }
+        let before = try await tab.web.evaluateJavaScript("drops.length") as? Int ?? 0
+        _ = tab.web.draggingEntered(drag)
+        try await compatibilityWait { !tab.web.draggingUpdated(drag).isEmpty }
+        XCTAssertTrue(tab.web.performDragOperation(drag))
+        try await compatibilityWait { try await tab.web.evaluateJavaScript("drops.length") as? Int == before + 1 }
+    }
+
+    /// A drag from the Finder as WebKit sees it.
+    @MainActor private final class Drag: NSObject, @MainActor NSDraggingInfo {
+        let draggingPasteboard = NSPasteboard.withUniqueName()
+        let draggingSource: Any?
+        init(_ files: [String], source: Any?) {
+            draggingSource = source
+            draggingPasteboard.declareTypes([.init("NSFilenamesPboardType")], owner: nil)
+            draggingPasteboard.setPropertyList(files, forType: .init("NSFilenamesPboardType"))
+        }
+        let draggingDestinationWindow: NSWindow? = nil
+        let draggingSourceOperationMask = NSDragOperation.every
+        let draggingLocation = NSPoint(x: 50, y: 50), draggedImageLocation = NSPoint.zero
+        let draggedImage: NSImage? = nil
+        let draggingSequenceNumber = 1
+        var draggingFormation = NSDraggingFormation.default, animatesToDestination = false, numberOfValidItemsForDrop = 1
+        let springLoadingHighlight = NSSpringLoadingHighlight.none
+        func slideDraggedImage(to screenPoint: NSPoint) {}
+        func resetSpringLoading() {}
+        func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+                                    searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+                                    using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    }
 }

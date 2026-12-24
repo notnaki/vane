@@ -128,9 +128,12 @@ package final class SessionPersistence: @unchecked Sendable {
         }
     }
 
+    /// Runs at the waiter's priority, which a continuation does not lend: on a busy CPU a
+    /// launch or a quit otherwise waits its turn at `.utility`. Saves queued ahead speed up too.
     package func perform<T: Sendable>(_ operation: @escaping @Sendable () -> T) async -> T {
-        await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: operation()) }
+        let qos: DispatchQoS = Task.currentPriority > .utility ? .userInitiated : .utility
+        return await withCheckedContinuation { continuation in
+            queue.async(qos: qos, flags: .enforceQoS) { continuation.resume(returning: operation()) }
         }
     }
 

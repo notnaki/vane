@@ -43,6 +43,16 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     /// page. When nobody holds it, a page that focuses its own field still may take it.
     private var keyboardWatch: NSKeyValueObservation?
 
+    /// The files last dropped here, for `getAsFileSystemHandle`, in the order WebKit gives them
+    /// to the page. None for promised files, which are copies, or for a drag that began in a page.
+    package var droppedFiles: [String] = []
+
+    package override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        droppedFiles = sender.draggingSource is WKWebView ? []
+            : sender.draggingPasteboard.propertyList(forType: .init("NSFilenamesPboardType")) as? [String] ?? []
+        return super.performDragOperation(sender)
+    }
+
     package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         keyboardWatch = window?.observe(\.firstResponder, options: [.initial]) { [weak self] _, _ in
@@ -4112,6 +4122,7 @@ package struct Stash {
     @Published package var splits: [Split] = [] { didSet { SharedTabs.schedule(from: self) } }
     package var folderAuthentication = FolderAuthentication.shared
     let folderAccessIndex = FolderAccessIndex()
+    let folderProtectionIndex = FolderAccessIndex()
     @Published package var lockedFolderBackdrop: NSImage?
     @Published package var folderUnlockRequest: FolderUnlockRequest?
     @Published package var current: Tab.ID? {

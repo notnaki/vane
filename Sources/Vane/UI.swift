@@ -551,6 +551,7 @@ struct TabPage: View {
                         .overlay {
                             if !offscreen { LinkPreviewOverlay(tab: tab) }
                         }
+                        .overlay { if !offscreen { AgentPointerOverlay(tab: tab.id) } }
                     }
                 }
                 .modifier(TabShareOutline(on: shared))
