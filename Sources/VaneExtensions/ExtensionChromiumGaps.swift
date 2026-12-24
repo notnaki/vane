@@ -125,22 +125,77 @@ import vane
     /// and webRequest), as WebKit can drop and remake an event's wrapper. An event not found
     /// under `chrome` is a port's: those go with their port, so they pass straight through.
     /// Trusted events only: a page could otherwise cut an extension off with a fake pagehide.
+    ///
+    /// Ports need the same (in the worker too): WebKit disconnects one as soon as the extension
+    /// has no variable for it, and never one that a page leaves behind. Held here until they
+    /// disconnect, and closed with their page, as in Chrome.
+    ///
+    /// Run again, it looks for an API that replaced the one it knew (`ExtensionHost.releasePages`).
     /// Its source also travels inside `executeScript` functions, so it uses nothing outside itself.
     // ponytail: a call the worker never answers (`sendMessage`) still holds its page until the
     // worker's garbage collector drops the reply; only WebKit can let go of it sooner.
     nonisolated static let releaseWithPage = #"""
         function () {
-          const key = Symbol.for('vane.releaseWithPage'), apis = [...new Set([globalThis.chrome, globalThis.browser])]
+          const key = Symbol.for('vane.releaseWithPage'), current = () => [...new Set([globalThis.chrome, globalThis.browser])]
             .filter(api => api?.runtime?.getManifest); // Never a page's own `chrome`.
-          if (typeof ServiceWorkerGlobalScope === 'function' || typeof globalThis.addEventListener !== 'function'
-              || !apis.length || globalThis[key]) return;
-          // WebKit holds a prototype no object uses only weakly: kept here, or a collection before
-          // the first listener would remake it without the patch.
+          let apis = current();
+          if (typeof globalThis.addEventListener !== 'function' || !apis.length) return;
+          if (globalThis[key]) return globalThis[key]();
+          // WebKit holds a prototype no object uses, and an API's wrappers, only weakly: kept
+          // here, or a collection before the first listener would remake them without the patch.
           const patched = [];
-          Object.defineProperty(globalThis, key, {value: patched});
-          const live = new Map();
-          let shown = true, added = [];
+          const live = new Map(), ports = new Map(), portEvents = new WeakSet();
+          let shown = true, closed = false, added = [];
           const each = body => { try { body(); } catch (error) { console.error(error); } };
+          const hold = port => {
+            const gone = port?.onDisconnect, message = port?.onMessage;
+            if (!gone?.addListener || !message || ports.has(port)) return port;
+            // Its events' wrappers too, or a later look would find others.
+            const entry = {gone, message, listeners: []};
+            portEvents.add(gone).add(message);
+            ports.set(port, entry);
+            gone.addListener(() => ports.delete(port));
+            const add = gone.addListener;
+            Object.defineProperty(gone, 'addListener', {configurable: true, writable: true, value: (listener, ...rest) => {
+              entry.listeners.push(listener);
+              return add.call(gone, listener, ...rest);
+            }});
+            if (closed) close();
+            return port;
+          };
+          const close = () => {
+            closed = true;
+            const open = [...ports];
+            ports.clear();
+            // WebKit tells the side that closes a port too; Chrome only the other.
+            for (const [port, {gone, listeners}] of open) {
+              for (const listener of listeners) each(() => gone.removeListener(listener));
+              each(() => port.disconnect());
+            }
+          };
+          const holdPorts = api => {
+            for (const owner of [api.runtime, api.tabs]) {
+              const connect = owner?.connect;
+              if (typeof connect !== 'function' || !Object.isExtensible(owner)) continue;
+              patched.push(owner);
+              Object.defineProperty(owner, 'connect', {configurable: true, enumerable: true, writable: true,
+                                                       value: (...args) => hold(connect.apply(owner, args))});
+            }
+            for (const event of [api.runtime.onConnect, api.runtime.onConnectExternal]) {
+              if (typeof event?.addListener !== 'function' || !Object.isExtensible(event)) continue;
+              patched.push(event);
+              const holding = new WeakMap();
+              for (const name of ['addListener', 'removeListener', 'hasListener']) {
+                const call = event[name];
+                if (typeof call !== 'function') continue;
+                Object.defineProperty(event, name, {configurable: true, writable: true, value: (listener, ...rest) => {
+                  if (name === 'addListener' && typeof listener === 'function' && !holding.has(listener))
+                    holding.set(listener, port => listener(hold(port)));
+                  return call.call(event, holding.get(listener) ?? listener, ...rest);
+                }});
+              }
+            }
+          };
           const holds = (owner, event, depth) => {
             for (const name in owner) {
               if (name === 'lastError') continue;
@@ -185,7 +240,7 @@ import vane
             Object.defineProperty(proto, key, {value: true});
             patched.push(proto);
             Object.defineProperty(proto, 'addListener', {configurable: true, writable: true, value: function (listener, ...rest) {
-              if (typeof listener !== 'function') return add.call(this, listener, ...rest);
+              if (typeof listener !== 'function' || portEvents.has(this)) return add.call(this, listener, ...rest);
               listener = receiver(this, listener);
               const entry = live.get(this) ?? {add, remove, listeners: new Map()};
               if (!shown && (live.has(this) || apis.some(api => holds(api, this, 2)))) return track(this, entry, listener, rest);
@@ -205,19 +260,34 @@ import vane
               return remove.call(this, listener, ...rest);
             }});
           };
-          for (const api of apis)
-            for (const event of [() => api.runtime?.onMessage, () => api.windows?.onCreated,
-                                 () => api.webNavigation?.onCommitted, () => api.webRequest?.onCompleted]) each(() => patch(event()));
+          const worker = typeof ServiceWorkerGlobalScope === 'function', known = new WeakSet();
+          const adopt = () => {
+            apis = current();
+            for (const api of apis) {
+              if (known.has(api)) continue;
+              known.add(api);
+              if (!worker) for (const event of [() => api.runtime?.onMessage, () => api.windows?.onCreated,
+                                                () => api.webNavigation?.onCommitted, () => api.webRequest?.onCompleted]) each(() => patch(event()));
+              each(() => holdPorts(api));
+            }
+          };
+          Object.defineProperty(globalThis, key, {value: adopt});
+          adopt();
+          if (worker) return;
           globalThis.addEventListener('pagehide', event => {
             if (!event.isTrusted) return;
             sort();
             shown = false;
             for (const [owner, {remove, listeners}] of live)
               for (const listener of listeners.keys()) each(() => remove.call(owner, listener));
+            // Always the next event, and the last a page gets: what the extension says goodbye
+            // with, on either, still goes through its port.
+            globalThis.addEventListener('visibilitychange', close, {once: true});
           });
           globalThis.addEventListener('pageshow', event => {
             if (!event.isTrusted || shown) return;
             shown = true;
+            closed = false;
             for (const [owner, {add, listeners}] of live)
               for (const [listener, rest] of listeners) each(() => add.call(owner, listener, ...rest));
           });
@@ -775,11 +845,26 @@ import vane
                   return rest.length < names.length ? {...request, permissions: rest} : null;
                 };
                 const empty = request => !request.permissions.length && !(request.origins ?? []).length;
+                // WebKit answers yes, asking nobody and allowing nothing, when a site the extension
+                // has is among those it wants: one, of every site. `contains` knows better.
+                const contains = permissions.contains?.bind(permissions), native = permissions.request, remove = permissions.remove;
+                const allow = wanted => {
+                  const before = wanted.origins?.length && wanted.permissions?.length ? permissions.getAll() : null;
+                  return native.call(permissions, wanted).then(async granted => {
+                    if (!granted || !wanted.origins?.length || await contains(wanted)) return granted;
+                    if (await ask('permissions.request', {origins: wanted.origins})) return true;
+                    // All or nothing.
+                    const held = before && (await before).permissions, extra = held ? wanted.permissions.filter(name => !held.includes(name)) : [];
+                    if (extra.length) await remove.call(permissions, {permissions: extra});
+                    return false;
+                  });
+                };
                 for (const [key, alone] of [['contains', true], ['request', true], ['remove', false]]) {
                   const original = permissions[key];
                   if (typeof original !== 'function') continue;
                   Object.defineProperty(permissions, key, {configurable: true, value: (request, callback) => {
                     const rest = strip(request);
+                    if (key === 'request' && !(rest && empty(rest))) return answer(allow(rest ?? request), callback);
                     if (!rest) return original.call(permissions, request, callback);
                     if (key === 'remove' && request.permissions.some(name => provided.includes(name)))
                       return answer(Promise.reject(new Error('You cannot remove required permissions.')), callback);

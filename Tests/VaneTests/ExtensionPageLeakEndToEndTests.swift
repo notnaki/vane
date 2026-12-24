@@ -252,4 +252,197 @@ extension WKWebView {
         _ = try await call(page, "for (const frame of frames_) frame.contentWindow.listen();")
         try await expectFramesFreed("listening after a collection", in: page)
     }
+
+    /// Every page's content script opens a port and keeps no reference to it.
+    func testPortsLastAsLongAsTheirPages() async throws {
+        let page = try await open(
+            ["permissions": ["storage"], "background": ["service_worker": "worker.js"],
+             "content_scripts": [["matches": ["http://127.0.0.1/*"], "js": ["port.js"], "all_frames": true, "run_at": "document_start"]]],
+            ["worker.js": """
+                let open = 0, closed = 0;
+                chrome.runtime.onConnect.addListener(port => {
+                  open++;
+                  port.onDisconnect.addListener(() => { open--; closed++; });
+                });
+                chrome.runtime.onMessage.addListener((message, sender, reply) => { reply([open, closed].join()); });
+                """,
+             "port.js": """
+                if (location.pathname === '/plain') {
+                  chrome.runtime.connect({name: 'frame'}).onMessage.addListener(() => {});
+                  document.documentElement.dataset.listening = 'yes';
+                }
+                """])
+        func count() async throws -> String? { try await call(page, "return await chrome.runtime.sendMessage({});") as? String }
+        try await openFrames("/plain", in: tab.web)
+        for _ in 0..<3 {
+            try tab.web.collectGarbage()
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let held = try await count()
+        XCTAssertEqual(held, "\(Self.frames),0")
+        try await expectFramesFreed("ports", in: tab.web)
+        let left = try await count()
+        XCTAssertEqual(left, "0,\(Self.frames)")
+    }
+
+    /// WebKit binds a page's scripts to the extension they first saw, which an update replaces.
+    func testAnExtensionTurnedOnAgainReachesThePagesAlreadyOpen() async throws {
+        _ = try await open(
+            ["permissions": ["storage"], "background": ["service_worker": "worker.js"],
+             "content_scripts": [["matches": ["http://127.0.0.1/*"], "js": ["ask.js"], "all_frames": true]]],
+            ["worker.js": "chrome.runtime.onMessage.addListener((message, sender, reply) => { reply('worker'); });",
+             "ask.js": "chrome.runtime.sendMessage({}).then(answer => { document.documentElement.dataset.answer = answer; });"])
+        try await openFrames("/plain", in: tab.web)
+        let pages = "[document, ...frames_.map(frame => frame.contentDocument)]"
+        func answered() async throws {
+            try await compatibilityWait {
+                try await self.call(self.tab.web, "return \(pages).every(page => page.documentElement.dataset.answer === 'worker');") as? Bool == true
+            }
+        }
+        try await answered()
+        let host = ExtensionHost.host(for: profile), path = try XCTUnwrap(host.entries.first?.path)
+        for _ in 0..<2 {
+            try host.disable(path)
+            _ = try await call(tab.web, "for (const page of \(pages)) delete page.documentElement.dataset.answer;")
+            try await host.setEnabled(true, for: path)
+            try await answered()
+        }
+    }
+
+    /// WebKit loads an extension's page only in a web view made from the extension's context.
+    func testAnExtensionsPageOpensInATabThatShowsAWebsite() async throws {
+        let page = try await open(
+            ["permissions": ["tabs", "declarativeNetRequest", "declarativeNetRequestWithHostAccess"], "background": ["service_worker": "worker.js"],
+             "web_accessible_resources": [["resources": ["shared.html"], "matches": ["http://127.0.0.1/*"]], ["resources": ["block*.html"], "matches": ["https://example.test/*"]]],
+             "declarative_net_request": ["rule_resources": [["id": "rules", "enabled": true, "path": "rules.json"]]]],
+            ["worker.js": "", "shared.html": "<!doctype html><title>Shared</title>", "blocked.html": "<!doctype html><title>Blocked</title>",
+             "rules.json": #"[{"id": 1, "action": {"type": "redirect", "redirect": {"extensionPath": "/blocked.html?why=rule"}}, "condition": {"urlFilter": "/forbidden", "resourceTypes": ["main_frame"]}}]"#])
+        let host = ExtensionHost.host(for: profile), context = try XCTUnwrap(host.installed.first)
+        func shows(_ title: String, line: UInt = #line) async throws {
+            try await compatibilityWait(line: line) { !self.tab.web.isLoading && self.tab.web.title == title }
+        }
+        func link(_ path: String) async throws {
+            _ = try await call(tab.web, "setTimeout(() => { location.href = '\(context.baseURL.appendingPathComponent(path).absoluteString)'; });")
+        }
+        // The extension sends the tab there.
+        _ = try await call(page, """
+            const tab = (await chrome.tabs.query({})).find(tab => /^http/.test(tab.url ?? ''));
+            await chrome.tabs.update(tab.id, {url: chrome.runtime.getURL('page.html')});
+            """)
+        try await shows("Extension page")
+        let works = try await call(tab.web, "return Array.isArray(await chrome.tabs.query({}));") as? Bool
+        XCTAssertEqual(works, true)
+        // The website sends it to a page that is not for websites, then to one that is.
+        tab.navigate(to: try server.url("/"))
+        try await shows("Leak fixture")
+        let refused = context.baseURL.appendingPathComponent("blocked.html")
+        try await link("blocked.html")
+        try await compatibilityWait { !self.tab.web.isLoading && self.tab.currentURL == refused }
+        XCTAssertNil(tab.extensionPageContext)
+        // Nor does the address it was refused at open it later, by itself.
+        tab.suspend()
+        XCTAssertTrue(tab.suspended)
+        tab.resume()
+        try await compatibilityWait { !self.tab.web.isLoading && self.tab.currentURL == refused }
+        XCTAssertNil(tab.extensionPageContext)
+        // Or by its server, which is no rule of the extension's.
+        server.redirects["/sent"] = refused
+        tab.navigate(to: try server.url("/sent"))
+        try await compatibilityWait { !self.tab.web.isLoading && self.tab.currentURL == refused }
+        XCTAssertNil(tab.extensionPageContext)
+        tab.navigate(to: try server.url("/plain"))
+        try await shows("Leak fixture")
+        try await link("shared.html")
+        try await shows("Shared")
+        // A rule of the extension's does, for a typed address and for a link.
+        tab.navigate(to: try server.url("/forbidden"))
+        try await shows("Blocked")
+        XCTAssertEqual(tab.web.url?.query(), "why=rule")
+        tab.navigate(to: try server.url("/"))
+        try await shows("Leak fixture")
+        _ = try await call(tab.web, "setTimeout(() => { location.href = '/forbidden'; });")
+        try await shows("Blocked")
+        // A window that page opens is made from the extension, and knows who opened it.
+        _ = try await call(tab.web, "window.open(chrome.runtime.getURL('shared.html'));")
+        var popup: Tab?
+        try await compatibilityWait {
+            popup = TabStore.all.flatMap(\.everyTab).first { $0 !== self.tab && $0.existingWeb?.title == "Shared" }
+            return popup != nil
+        }
+        let opened = try XCTUnwrap(popup)
+        let opener = try await call(opened.web, "return window.opener !== null;") as? Bool
+        XCTAssertEqual(opener, true)
+        XCTAssertTrue(opened.extensionPageContext === context)
+        // It can go on to a website, which WebKit never loads in a view made from an extension.
+        _ = try await call(opened.web, "setTimeout(() => { location.href = '\(try server.url("/plain").absoluteString)'; });")
+        try await compatibilityWait { !opened.web.isLoading && opened.web.title == "Leak fixture" }
+        XCTAssertNil(opened.extensionPageContext)
+        // A pinned one is there again once the extension is, though it is not its home.
+        store?.move(tab.id, to: .pinned)
+        let path = try XCTUnwrap(host.entries.first?.path)
+        for asleep in [false, true] {
+            XCTAssertTrue(host.showsPages(at: path), "an update waits for it")
+            if asleep { tab.suspend() }
+            try host.disable(path)
+            try await compatibilityWait { !self.tab.web.isLoading && self.tab.web.title != "Blocked" }
+            try await host.setEnabled(true, for: path)
+            try await shows("Blocked")
+        }
+        tab.navigate(to: try server.url("/"))
+        try await shows("Leak fixture")
+        XCTAssertFalse(host.showsPages(at: path))
+    }
+
+    func testResourcesAreSharedWithTheSitesTheManifestNames() {
+        let manifest: [String: Any] = ["web_accessible_resources": [["resources": ["ui/*.html", "/top.html"], "matches": ["https://*.example.com/*"]]]]
+        let site = URL(string: "https://www.example.com/"), other = URL(string: "https://other.test/")
+        XCTAssertTrue(ExtensionHost.isShared("/ui/a/b.html", manifest: manifest, with: site, byRule: false))
+        XCTAssertTrue(ExtensionHost.isShared("/top.html", manifest: manifest, with: site, byRule: false))
+        XCTAssertFalse(ExtensionHost.isShared("/top.html", manifest: manifest, with: other, byRule: false))
+        XCTAssertFalse(ExtensionHost.isShared("/top.html", manifest: manifest, with: nil, byRule: false))
+        XCTAssertTrue(ExtensionHost.isShared("/top.html", manifest: manifest, with: other, byRule: true))
+        XCTAssertFalse(ExtensionHost.isShared("/options.html", manifest: manifest, with: site, byRule: true))
+        XCTAssertFalse(ExtensionHost.isShared("/top.html", manifest: [:], with: site, byRule: true))
+        XCTAssertTrue(ExtensionHost.isShared("/old.html", manifest: ["web_accessible_resources": ["old.html"]], with: other, byRule: false))
+    }
+
+    /// WebKit answers yes to a request that includes a site the extension has, asking nobody.
+    func testAskingForEverySiteAsksOnceAndAllowsIt() async throws {
+        let page = try await open(
+            ["permissions": ["storage"], "optional_permissions": ["cookies"], "optional_host_permissions": ["<all_urls>", "https://*.example.net/*"],
+             "background": ["service_worker": "worker.js"]], ["worker.js": ""])
+        let ask = ExtensionHooks.askAccess
+        defer { ExtensionHooks.askAccess = ask }
+        var asked: [[String]] = [], allow = false
+        ExtensionHooks.askAccess = { _, what in asked.append(what.sorted()); return allow }
+        func request(_ wanted: String) async throws -> String? {
+            try await call(page, "const wanted = \(wanted); return [await chrome.permissions.request(wanted), await chrome.permissions.contains(wanted)].join();") as? String
+        }
+        let refused = try await request("{origins: ['<all_urls>']}")
+        XCTAssertEqual(refused, "false,false")
+        let nagged = try await request("{origins: ['<all_urls>']}")
+        XCTAssertEqual(nagged, "false,false")
+        XCTAssertEqual(asked, [["<all_urls>"]], "a refusal stands until the user is back at the extension's page")
+        asked = []
+        ExtensionHost.notePageGesture(to: page.url)
+        // Permissions and sites are allowed together or not at all, in one question or two.
+        ExtensionHooks.askAccess = { _, what in asked.append(what.sorted()); return what == ["cookies"] }
+        let half = try await request("{permissions: ['cookies'], origins: ['<all_urls>']}")
+        XCTAssertEqual(half, "false,false")
+        let cookies = try await request("{permissions: ['cookies'], origins: []}")
+        XCTAssertEqual(cookies, "true,true")
+        _ = try await call(page, "await chrome.permissions.remove({permissions: ['cookies']});")
+        XCTAssertEqual(asked, [["cookies"], ["<all_urls>"], ["cookies"]])
+        asked = []
+        ExtensionHooks.askAccess = { _, what in asked.append(what.sorted()); return allow }
+        allow = true
+        let both = try await request("{permissions: ['cookies'], origins: ['https://a.example.net/*']}")
+        XCTAssertEqual(both, "true,true")
+        ExtensionHost.notePageGesture(to: page.url)
+        let every = try await request("{origins: ['<all_urls>']}")
+        XCTAssertEqual(every, "true,true")
+        let again = try await request("{origins: ['<all_urls>']}")
+        XCTAssertEqual(again, "true,true")
+        XCTAssertEqual(asked, [["cookies", "https://a.example.net/*"], ["<all_urls>"]])
+    }
 }

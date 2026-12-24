@@ -126,6 +126,21 @@ import XCTest
         XCTAssertEqual(host.entries.first?.version, "1.2")
     }
 
+    func testAnAutomaticUpdateDownloadsOnlyWhatIsNew() async throws {
+        let host = ExtensionHost.host(for: profile), folder = folder!
+        _ = try await install(host)
+        let current = try await host.installStore(source, automatic: true, latest: { _ in "1.0" }, fetch: { _, _ in
+            XCTFail("Downloaded what is installed already"); return folder
+        }, review: { _ in false })
+        XCTAssertFalse(current)
+        XCTAssertNotNil(host.records[source.key]?.store?.checkedAt)
+        try write(version: "2.0")
+        let updated = try await host.installStore(source, automatic: true, latest: { _ in "2.0" }, fetch: { _, _ in folder },
+            review: { _ in false })
+        XCTAssertTrue(updated)
+        XCTAssertEqual(host.installed.first?.webExtension.version, "2.0")
+    }
+
     func testUninstallDeletesPersistentStorageWithoutReinstallationIncludingDisabledExtension() async throws {
         let host = ExtensionHost.host(for: profile)
         _ = try await install(host)

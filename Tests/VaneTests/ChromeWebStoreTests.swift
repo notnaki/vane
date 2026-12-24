@@ -35,6 +35,17 @@ final class ChromeWebStoreTests: XCTestCase {
         }
     }
 
+    func testTheStoresAnswerNamesItsVersion() {
+        let reply = { (app: String) in Data("""
+            <?xml version="1.0" encoding="UTF-8"?><gupdate xmlns="http://www.google.com/update2/response" \
+            protocol="2.0" server="prod"><daystart elapsed_days="7297"/>\(app)</gupdate>
+            """.utf8) }
+        XCTAssertEqual(ChromeWebStore.version(in: reply(#"<app appid="a" status="ok"><updatecheck codebase="https://clients2.googleusercontent.com/crx/a.crx" size="9422984" status="ok" version="2026.1223.54"/></app>"#)), "2026.1223.54")
+        XCTAssertNil(ChromeWebStore.version(in: reply(#"<app appid="a" status="error-unknownApplication"/>"#)))
+        XCTAssertNil(ChromeWebStore.version(in: reply(#"<app appid="a" status="ok"><updatecheck status="noupdate"/></app>"#)))
+        XCTAssertNil(ChromeWebStore.version(in: Data("<html>busy".utf8)))
+    }
+
     func testVersionOrderingUsesNumericChromeComponents() {
         XCTAssertTrue(ChromeWebStore.isNewer("1.10", than: "1.9.9"))
         XCTAssertFalse(ChromeWebStore.isNewer("1.0.0", than: "1"))

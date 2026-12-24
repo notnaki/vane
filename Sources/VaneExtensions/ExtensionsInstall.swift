@@ -19,6 +19,7 @@ extension ExtensionHooks {
             ExtensionChromiumGaps.configure($0)
         }
         adoptDelegate = { $0.controller.delegate = $0 }
+        sharedPage = { ExtensionHost.sharedPage($0, of: $1) }
         openOptions = { try await $0.webExtensionController($0.controller, openOptionsPageFor: $1) }
         loaded = { host, context in
             // Settings it set apply again; an engine's voices are offered (ExtensionChromeSettings, ExtensionSpeech).
@@ -133,6 +134,8 @@ extension ExtensionHost {
             return true
         case "contexts":
             return extensionContexts(context)
+        case "permissions.request":
+            return try await requestSites(arguments["origins"] as? [String] ?? [], for: context)
         case "offscreenCreate", "offscreenHas", "offscreenClose":
             guard Set(context.webExtension.manifest["permissions"] as? [String] ?? []).contains("offscreen") else {
                 throw Failure("This extension has not requested the offscreen permission.")

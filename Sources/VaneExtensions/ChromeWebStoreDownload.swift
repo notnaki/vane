@@ -5,13 +5,29 @@ import VaneUpdater
 
 /// Fetching a store extension: its download, the version rule, and the verified unpack.
 extension ChromeWebStore {
-    var downloadURL: URL {
+    var downloadURL: URL { storeURL("redirect") }
+
+    private func storeURL(_ response: String) -> URL {
         var components = URLComponents(string: "https://clients2.google.com/service/update2/crx")!
-        components.queryItems = [URLQueryItem(name: "response", value: "redirect"),
+        components.queryItems = [URLQueryItem(name: "response", value: response),
             URLQueryItem(name: "prodversion", value: "150.0.0.0"),
             URLQueryItem(name: "acceptformat", value: "crx3"),
             URLQueryItem(name: "x", value: "id=\(id)&installsource=ondemand&uc")]
         return components.url!
+    }
+
+    /// The version the store has, without downloading it: some are many megabytes, and
+    /// most days nothing is new. Nil when it does not say.
+    func latestVersion() async -> String? {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        guard isValid, let (data, _) = try? await session.data(from: storeURL("updatecheck")) else { return nil }
+        return Self.version(in: data)
+    }
+
+    static func version(in reply: Data) -> String? {
+        let xml = try? XMLDocument(data: reply, options: .nodeLoadExternalEntitiesNever)
+        return try? xml?.nodes(forXPath: "//*[local-name()='updatecheck'][@status='ok']/@version").first?.stringValue
     }
 
     static func trustedDownload(_ url: URL) -> Bool {
