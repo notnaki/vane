@@ -25,6 +25,8 @@ typealias Tab = vane.Tab
             WebBluetooth.install(on: c)
             ProtocolHandlers.install(on: c)
             DesignTools.install(on: c)
+            WindowManagement.install(on: c)
+            WebKeyboard.install(on: c)
         }
         DevicesHooks.attach = { tab, web in
             web.configuration.userContentController.add(WeakHandler(tab), contentWorld: WebSerial.gestureWorld, name: WebSerial.gestureName)
@@ -38,6 +40,8 @@ typealias Tab = vane.Tab
             WebBluetooth.attach(tab, to: web)
             ProtocolHandlers.attach(tab, to: web)
             DesignTools.attach(tab, to: web)
+            WindowManagement.attach(tab, to: web)
+            WebKeyboard.attach(tab, to: web)
         }
         DevicesHooks.detach = { old in
             WebSerial.detach(from: old)
@@ -47,6 +51,8 @@ typealias Tab = vane.Tab
             WebBluetooth.detach(from: old)
             ProtocolHandlers.detach(from: old)
             DesignTools.detach(from: old)
+            WindowManagement.detach(from: old)
+            WebKeyboard.detach(from: old)
         }
         DevicesHooks.gesture = { m, tab in
             // Only the user's own click or key counts.
@@ -66,7 +72,14 @@ typealias Tab = vane.Tab
             endDocument(tabID: tabID, navigationStarted: navigationStarted)
             FileSystemAccess.endDocument(tabID: tabID, navigationStarted: navigationStarted)
             DesignTools.endDocument(tabID: tabID)
+            if !navigationStarted {
+                WindowManagement.endDocument(tabID: tabID)
+                WebKeyboard.endDocument(tabID: tabID)
+            }
         }
+        DevicesHooks.fullscreenChanged = { WindowManagement.fullscreenChanged(tab: $0, web: $1) }
+        DevicesHooks.lockedKey = { WebKeyboard.key($0) }
+        DevicesHooks.holdsEscape = { WebKeyboard.holdsEscape($0) }
         DevicesHooks.forgetAll = { forgetAll(profileID: $0) }
         DevicesHooks.inUse = { inUse(tabID: $0) }
         DevicesHooks.prompt = { chooser(in: $0) ?? FileSystemAccess.prompt(in: $0) ?? ProtocolHandlers.prompt(in: $0) }

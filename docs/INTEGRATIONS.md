@@ -234,6 +234,19 @@ list of devices in range. The first time, macOS asks whether Vane may use Blueto
 site can use only the services it asked for; turn off its **Bluetooth Device** row in
 **Site Controls** to forget it.
 
+### Presenting on another display
+
+A site that presents, such as a slide editor, can ask to manage windows on all your displays.
+Allow it and it can put the slides full screen on the projector and its notes window on your
+Mac. Without that, a site learns only that there is a second display. Change the answer in
+the **Window Management** row in **Site Controls**.
+
+### Games and remote desktops in full screen
+
+A site in full screen can ask for keys that are normally Vane's, such as ⌘W or Esc. Vane then
+says **Press and hold Esc to exit**: hold it for a second and a half and you are out. ⌘Q, ⌘H
+and macOS's own shortcuts always stay yours.
+
 ## AI connections and feature routing
 
 AI features are off until you turn them on in onboarding or **Settings → Max**. Apple's

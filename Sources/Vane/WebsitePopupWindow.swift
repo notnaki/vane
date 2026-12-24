@@ -50,10 +50,12 @@ import SwiftUI
         self.origin = origin
         self.opener = opener
         // The opener's display: a sign-in pop-up belongs with the window that asked for it.
-        let screen = (origin?.window ?? NSApp.keyWindow)?.screen ?? NSScreen.main
+        let spot = Popup.spot
+        let screen = spot.flatMap { spot in NSScreen.screens.first { $0.frame.contains(NSPoint(x: spot.x, y: spot.y - 1)) } }
+            ?? (origin?.window ?? NSApp.keyWindow)?.screen ?? NSScreen.main
         let visible = screen?.visibleFrame.size ?? NSSize(width: 1000, height: 800)
         let size = Self.contentSize(width: features?.width?.doubleValue,
-                                    height: features?.height?.doubleValue, available: visible)
+                                    height: features?.height?.doubleValue, available: visible, margin: spot == nil ? 80 : 0)
         let window = WebsiteDialogWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
@@ -117,7 +119,8 @@ import SwiftUI
         observation = tab.$address.receive(on: RunLoop.main).sink { [weak self] address in
             self?.showLocation(URL(string: address))
         }
-        window.center(on: screen)
+        if let spot, let screen { window.setFrame(Popup.frame(size: window.frame.size, at: spot, in: screen.visibleFrame), display: false) }
+        else { window.center(on: screen) }
         content.layoutSubtreeIfNeeded()
     }
 
@@ -138,10 +141,10 @@ import SwiftUI
     }
 
     /// Honor requested dimensions while keeping native close controls reachable.
-    nonisolated static func contentSize(width: Double?, height: Double?, available: NSSize) -> NSSize {
+    nonisolated static func contentSize(width: Double?, height: Double?, available: NSSize, margin: Double = 80) -> NSSize {
         func dimension(_ requested: Double?, fallback: Double, maximum: Double) -> Double {
             let value = requested.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? fallback
-            return min(max(240, value), max(240, maximum - 80))
+            return min(max(240, value), max(240, maximum - margin))
         }
         return NSSize(width: dimension(width, fallback: 500, maximum: available.width),
                       height: dimension(height, fallback: 600, maximum: available.height))

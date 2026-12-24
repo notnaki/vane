@@ -70,6 +70,8 @@ package struct SiteControlModel: Equatable, Sendable {
     package var notificationsOnce = false
     package var localFonts: Bool?
     package var localFontsOnce = false
+    package var windowManagement: Bool?
+    package var windowManagementOnce = false
     package var locationOnce = false
     package var cameraOnce = false
     package var microphoneOnce = false
@@ -195,6 +197,8 @@ extension SiteControlModel {
             notificationsOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .notifications, tabID: tab.id)
             localFonts = SitePermissions.effective(scope: permissionScope, type: .localFonts, tabID: tab.id)
             localFontsOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .localFonts, tabID: tab.id)
+            windowManagement = SitePermissions.effective(scope: permissionScope, type: .windowManagement, tabID: tab.id)
+            windowManagementOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .windowManagement, tabID: tab.id)
         }
         pictureInPicture = tab.pictureInPicture
         zoom = tab.zoom

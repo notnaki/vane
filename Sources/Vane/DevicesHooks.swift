@@ -47,4 +47,11 @@ import WebKit
     /// The kinds of link this tab's site opens, may not open, or asks to open.
     package static var linkHandlers: (Tab) -> [SiteControlModel.LinkHandler] = { _ in [] }
     package static var toggleLinkHandler: (_ scheme: String, Tab) -> Void = { _, _ in }
+    /// The page is entering, in or leaving full screen. On entering, WebKit's window is not on screen yet.
+    package static var fullscreenChanged: (Tab, WKWebView) -> Void = { _, _ in }
+    /// What becomes of a key a page in full screen locked: `nil` when it did not, else the
+    /// event to go on with, past every shortcut, or none when it is dealt with.
+    package static var lockedKey: (NSEvent) -> NSEvent?? = { _ in nil }
+    /// Whether the page locked Escape, so that only holding it leaves full screen.
+    package static var holdsEscape: (WKWebView) -> Bool = { _ in false }
 }

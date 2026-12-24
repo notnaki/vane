@@ -7,7 +7,7 @@ import vane
 extension SiteControlModel {
     /// Which row, so the view can act on one without matching on its title.
     package enum RowID: Hashable, Sendable {
-        case camera, microphone, location, popups, notifications, localFonts, pictureInPicture, zoom, blocker, blockerSettings, reader, translate, translateOffers, actAsChrome, capture, boost, clearData, developer
+        case camera, microphone, location, popups, notifications, localFonts, windowManagement, pictureInPicture, zoom, blocker, blockerSettings, reader, translate, translateOffers, actAsChrome, capture, boost, clearData, developer
         /// The index into `extensions`, which is also the index into the host's contexts.
         case ext(Int)
         /// The index into `apps`: one remembered "Always Allow" for another app.
@@ -109,6 +109,12 @@ extension SiteControlModel {
                                : ext.enabled ? nil : "Not available on this page.",
                            badge: ext.badge, dim: !ext.enabled))
         }
+        // Few sites ask, so only once this one has an answer.
+        if windowManagement != nil {
+            out.append(Row(id: .windowManagement, title: "Window Management", glyph: "display.2", control: .permission(windowManagement),
+                           note: windowManagementOnce ? "Allowed once, until this tab navigates or closes."
+                            : "See your displays and put its windows on them."))
+        }
         // What this site may open outside the browser. Only ever the answers that exist: a
         // site that has never been allowed an app has no row here, the same way a site with
         // no extensions has none for those.
@@ -191,6 +197,7 @@ extension SiteControlModel {
             (.popups, "Pop-ups", "macwindow.on.rectangle", popups, false),
             (.notifications, "Notifications", "bell.fill", notifications, notificationsOnce),
             (.localFonts, "Fonts", "textformat", localFonts, localFontsOnce),
+            (.windowManagement, "Window Management", "display.2", windowManagement, windowManagementOnce),
         ]
         for (id, title, glyph, answer, once) in permissions {
             guard let answer else { continue }

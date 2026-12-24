@@ -14,6 +14,9 @@ import WebKit
         case notifications
         /// `queryLocalFonts`, which only VaneDevices' `DesignTools` gives a page.
         case localFonts
+        /// The displays by name and place, and putting windows and full screen on them
+        /// (`WindowManagement` in VaneDevices).
+        case windowManagement
         init?(_ media: WKMediaCaptureType) {
             switch media {
             case .camera: self = .camera
@@ -143,6 +146,7 @@ import WebKit
         case .popups: "open pop-up windows"
         case .notifications: "show notifications"
         case .localFonts: "use the fonts installed on your Mac"
+        case .windowManagement: "manage windows on all your displays"
         }
     }
 
@@ -189,7 +193,7 @@ import WebKit
         let once = tabID.flatMap { onceAnswers[$0]?[scope] } ?? []
         // Notification Center keeps delivered ones outside Vane; private tabs say no, as Chrome's do.
         if type == .notifications, scope.privateTabID != nil { return false }
-        if type == .location || type == .popups || type == .notifications || type == .localFonts {
+        if type == .location || type == .popups || type == .notifications || type == .localFonts || type == .windowManagement {
             return remembered(scope: scope, type: type) ?? (once.contains(type) ? true : nil)
         }
         let oncePair: Bool? = once.contains(.cameraAndMicrophone) ? true : nil
@@ -206,7 +210,7 @@ import WebKit
             if pair == false || camera == false || microphone == false { return false }
             if pair == true { return true }
             return cameraAnswer == true && microphoneAnswer == true ? true : nil
-        case .location, .popups, .notifications, .localFonts: return nil
+        case .location, .popups, .notifications, .localFonts, .windowManagement: return nil
         }
     }
 
@@ -257,6 +261,7 @@ import WebKit
         case .popups: "macwindow.on.rectangle"
         case .notifications: "bell.fill"
         case .localFonts: "textformat"
+        case .windowManagement: "display.2"
         }
         let site = scope.scheme == "https" ? String(scope.origin.dropFirst("https://".count)) : scope.origin
         return SitePermissionPrompt(
@@ -467,6 +472,7 @@ import WebKit
         case .popups: "Pop-ups"
         case .notifications: "Notifications"
         case .localFonts: "Fonts"
+        case .windowManagement: "Window management"
         }
         return (scope, type, what)
     }

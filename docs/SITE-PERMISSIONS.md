@@ -36,6 +36,7 @@ app. Restoring a backup requires fresh security consent; see
 | USB devices | None in WebKit. Vane injects `navigator.usb` and does the I/O itself with IOUSBLib; see [USB devices](#usb-devices) | As for HID devices. |
 | Bluetooth devices | None in WebKit. Vane injects `navigator.bluetooth` and talks to the radio with CoreBluetooth; see [Bluetooth devices](#bluetooth-devices) | As for HID devices; the grant also names the GATT services the site may use. macOS asks once whether Vane may use Bluetooth. |
 | Links (`mailto:` and others) | None in WebKit. Vane injects `navigator.registerProtocolHandler`; see [Links a site opens](#links-a-site-opens) | Saved Allow/Block per scheme, origin and profile, no Allow Once. The last site allowed for a scheme has it. |
+| Window management | None in WebKit. Vane injects `getScreenDetails` and `screen.isExtended`; see [Displays](#displays) | Allow Once, saved Allow/Block and Ask/reset, keyed like camera. A page without the answer learns only whether there is a second display. Listed in Site Controls once the site has an answer. |
 | Screen sharing | Vane's picker (Tab, Window, Entire Screen), then WebKit/macOS for Window and Entire Screen | Picking a tab shares it from Vane, not from WebKit: a live `browser` track (60 fps unless the site asks for less, at the tab's own size within 1080p unless the site asks for more, following the tab as it resizes, with the pointer drawn while it moves over the tab, as Chrome does; macOS captures Vane's own window, cropped to the page, which needs no Screen Recording permission but shows the macOS sharing indicator, whose Stop ends the share, and anything of Vane's over the page is left out of the picture) sites like Meet send as video, and, with "Also share tab audio" on (the default), that page's own sound only, as the page plays it (after each element's volume and mute): Web Audio, and `<audio>`/`<video>` whose sound Vane decodes itself from what the element plays — MediaSource players such as YouTube and Twitch from what the page appends (fragmented MP4 or WebM; AAC, Opus, MP3, Vorbis, FLAC), and files the page may read (same origin or CORS, blobs, `data:`; MP4/M4A, MP3, AAC, WAV, WebM, Ogg Opus) with range reads while shared (whole, up to 32 MB, from a server without ranges), and not while they are muted. Vane never changes how the element plays for you. DRM, HLS, web radio and other streams with no end, `srcObject` and cross-origin media without CORS are left out. Only sound the page is playing is shared; a site asking for `suppressLocalAudioPlayback` mutes the tab for you (not shown as your mute) while the share still hears it. The tab keeps being shared behind other tabs, Spaces and profiles, and with its window minimised or Vane hidden. The display stays awake while a tab is shared. Only from the main frame or a same-origin frame, within 5 s of a click, in a secure context (HTTPS, a file, or localhost, `*.localhost`, 127.0.0.0/8, ::1), and not where the committed page's `Permissions-Policy` refuses `display-capture`. The picker closes if the asking page navigates, and steps aside while you are on another tab, as Chrome's does. Delivery never gives the page a user activation. A bar above the shared page shows the share with Stop sharing, and a yellow line runs around its card, neither in the picture; other tabs the picker would list offer "Share this tab instead" when the site asked for `surfaceSwitching: "include"`. A shared page can name itself to the origins it lists (`setCaptureHandleConfig`), and only those read it (`getCaptureHandle`), never between private tabs. Stop (every track and clone), closing either tab, locking the shared tab's folder or leaving the asking page ends the share. Window and Entire Screen hand off to WebKit's `getDisplayMedia` and the macOS chooser as before. No per-site persistence. |
 
 Location decisions and the Location row are available on the minimum macOS 26 runtime,
@@ -472,6 +473,46 @@ Limits: no `navigator.bluetooth` in workers or frames; no `watchAdvertisements`,
 knows the common GATT names, not all of them. Real devices have not been tried yet: the
 fixtures use a fake radio.
 
+## Displays
+
+System WebKit has no Window Management API. Vane adds one without patching WebKit, for
+sites that put slides on the projector and notes on the laptop: `screen.isExtended`,
+`getScreenDetails()` (`ScreenDetails`, `ScreenDetailed`, and their `screenschange`,
+`currentscreenchange` and `change` events), and `navigator.permissions.query` for
+`window-management`. Only the main frame has it, on HTTPS or `localhost`. The question is
+asked only after real input in the page in the last five seconds; the native side checks
+that, the origin and the saved answer on every message. Displays carry numbers that last
+until Vane quits, not macOS's own ids.
+
+With the answer:
+
+- **Pop-ups** open as windows at the `left` and `top` the page gave, on that display, kept
+  inside its visible area. They still need a click, and one click opens one. Any other
+  site's stay in the middle of the opener's display.
+- **`requestFullscreen({ screen })`** fills the chosen display. WebKit always picks the
+  display with the keyboard focus, so Vane moves WebKit's full-screen window, before it is
+  shown, to the other one. A page can ask for it and open one window in the same click.
+
+Limits: WebKit ends full screen when the page opens a window, so a site that waits for full
+screen to start and then opens its notes loses it. Full screen can't move to another display
+without ending first. `moveTo` and `resizeTo` do nothing, `screen` has no `change` event,
+and a permission status doesn't fire `change`. With **Displays have separate Spaces** off,
+macOS blanks the other displays. The fixtures use made-up displays.
+
+## Keyboard in full screen
+
+`navigator.keyboard` is Vane's too (main frame, HTTPS or `localhost`). `getLayoutMap()` reads
+the current macOS layout. `lock()` works without a question, as in Chrome, and only while the
+page itself is in full screen: the keys it names go to the page before Vane's shortcuts, and
+one the page leaves alone still does what it does in Vane. ⌘Q, ⌘H and ⌃⌘F are never given
+away, and macOS keeps its own shortcuts. A lock ends with its page.
+
+WebKit leaves full screen on Escape before a page hears of it. With Escape locked, Vane keeps
+that key press from WebKit, sends the page a `keydown` and `keyup` (`isTrusted` is false on
+these), and leaves full screen itself once Escape has been down for 1.5 seconds, whatever the
+page does. The full-screen notice then says to hold Esc, and comes back after three quick
+presses.
+
 ## Validation and remaining platform coverage
 
 Run the focused fixtures on a logged-in macOS desktop:
@@ -482,6 +523,7 @@ swift test --filter 'WebSerialTests|SerialConnectionTests|WebSerialWebKitTests'
 swift test --filter 'FileSystemAccessDiskTests|FileSystemAccessWebKitTests'
 swift test --filter 'WebHIDTests|WebHIDWebKitTests'
 swift test --filter 'WebUSBTests|WebUSBWebKitTests|WebBluetoothTests|WebBluetoothWebKitTests'
+swift test --filter ScreensAndKeyboardTests
 ./.build/debug/vane selfcheck --pure
 ```
 
@@ -526,6 +568,9 @@ endpoints, two alternates, a HID interface) and `WebUSBWebKitTests` drives a pag
 fake device. `WebBluetoothTests` and `WebBluetoothWebKitTests` use a fake radio and never
 create a `CBCentralManager`, so they cannot make macOS ask about Bluetooth. Neither opens
 a window or touches hardware.
+
+`ScreensAndKeyboardTests` uses made-up displays and key events that are never sent. Full
+screen on a second display and holding Escape have to be tried by hand.
 
 This is not verification of real TCC Allow/deny/revocation, accuracy of delivered
 location coordinates, native screen-source chooser restrictions, audio sharing, or

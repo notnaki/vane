@@ -159,6 +159,8 @@ if args.first == "import" {
     // Peek knows whether one is up. See Peek.handleKey.
     NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
         if FirstLaunch.isPresenting { return $0 }
+        // A page in full screen that locked this key has it ahead of all of them.
+        if let locked = DevicesHooks.lockedKey($0) { return locked }
         return AppLifecycle.shared.quitOverSheet($0) || PasswordChooser.handleKey($0) || Peek.handleKey($0) || LittleArc.handleKey($0)
             || ExtensionManagement.handleKey($0)
             || Keybindings.handle($0) || ExtensionCommands.handle($0) ? nil : $0
