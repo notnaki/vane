@@ -72,6 +72,11 @@ package struct SiteControlModel: Equatable, Sendable {
     package var localFontsOnce = false
     package var windowManagement: Bool?
     package var windowManagementOnce = false
+    /// Every MIDI port, and the same with system exclusive messages. See WebMIDI.swift.
+    package var midi: Bool?
+    package var midiSysex: Bool?
+    package var midiOnce = false
+    package var midiSysexOnce = false
     package var locationOnce = false
     package var cameraOnce = false
     package var microphoneOnce = false
@@ -199,6 +204,10 @@ extension SiteControlModel {
             localFontsOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .localFonts, tabID: tab.id)
             windowManagement = SitePermissions.effective(scope: permissionScope, type: .windowManagement, tabID: tab.id)
             windowManagementOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .windowManagement, tabID: tab.id)
+            midi = SitePermissions.effective(scope: permissionScope, type: .midi, tabID: tab.id)
+            midiOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .midi, tabID: tab.id)
+            midiSysex = SitePermissions.effective(scope: permissionScope, type: .midiSysex, tabID: tab.id)
+            midiSysexOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .midiSysex, tabID: tab.id)
         }
         pictureInPicture = tab.pictureInPicture
         zoom = tab.zoom

@@ -6,7 +6,7 @@ import vane
 /// SwiftUI has a `Tab` too; in this module the name means the browser tab.
 typealias Tab = vane.Tab
 
-/// What the device APIs Vane adds to WebKit (Web Serial, WebHID, WebUSB, Web Bluetooth)
+/// What the device APIs Vane adds to WebKit (Web Serial, WebHID, WebUSB, Web Bluetooth, Web MIDI)
 /// have in common: who may ask, how a click is proven, where grants live, the chooser
 /// bubble, and the one place the rest of the app tells them all that a tab, document or
 /// profile ended. Each API's own file holds its page script and its rules.
@@ -27,6 +27,7 @@ typealias Tab = vane.Tab
             DesignTools.install(on: c)
             WindowManagement.install(on: c)
             WebKeyboard.install(on: c)
+            WebMIDI.install(on: c)
         }
         DevicesHooks.attach = { tab, web in
             web.configuration.userContentController.add(WeakHandler(tab), contentWorld: WebSerial.gestureWorld, name: WebSerial.gestureName)
@@ -42,6 +43,7 @@ typealias Tab = vane.Tab
             DesignTools.attach(tab, to: web)
             WindowManagement.attach(tab, to: web)
             WebKeyboard.attach(tab, to: web)
+            WebMIDI.attach(tab, to: web)
         }
         DevicesHooks.detach = { old in
             WebSerial.detach(from: old)
@@ -53,6 +55,7 @@ typealias Tab = vane.Tab
             DesignTools.detach(from: old)
             WindowManagement.detach(from: old)
             WebKeyboard.detach(from: old)
+            WebMIDI.detach(from: old)
         }
         DevicesHooks.gesture = { m, tab in
             // Only the user's own click or key counts.
@@ -135,12 +138,13 @@ typealias Tab = vane.Tab
         WebUSB.endDocument(tabID: tabID, navigationStarted: navigationStarted)
         WebBluetooth.endDocument(tabID: tabID, navigationStarted: navigationStarted)
         ProtocolHandlers.endDocument(tabID: tabID, navigationStarted: navigationStarted)
+        WebMIDI.endDocument(tabID: tabID, navigationStarted: navigationStarted)
     }
 
     /// A tab talking to hardware is busy, however long it has been in the background.
     static func inUse(tabID: UUID) -> Bool {
         WebSerial.hasOpenPort(tabID: tabID) || WebHID.hasOpenDevice(tabID: tabID)
-            || WebUSB.hasOpenDevice(tabID: tabID) || WebBluetooth.hasConnection(tabID: tabID)
+            || WebUSB.hasOpenDevice(tabID: tabID) || WebBluetooth.hasConnection(tabID: tabID) || WebMIDI.isConnected(tabID: tabID)
     }
 
     /// The chooser open in this window, if any.

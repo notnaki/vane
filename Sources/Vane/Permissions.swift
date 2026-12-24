@@ -17,6 +17,9 @@ import WebKit
         /// The displays by name and place, and putting windows and full screen on them
         /// (`WindowManagement` in VaneDevices).
         case windowManagement
+        /// Every MIDI port, for a page in WebMIDI.swift; the second also with system exclusive
+        /// messages, which can reprogram an instrument.
+        case midi, midiSysex
         init?(_ media: WKMediaCaptureType) {
             switch media {
             case .camera: self = .camera
@@ -147,6 +150,8 @@ import WebKit
         case .notifications: "show notifications"
         case .localFonts: "use the fonts installed on your Mac"
         case .windowManagement: "manage windows on all your displays"
+        case .midi: "use your MIDI devices"
+        case .midiSysex: "control and reprogram your MIDI devices"
         }
     }
 
@@ -196,6 +201,14 @@ import WebKit
         if type == .location || type == .popups || type == .notifications || type == .localFonts || type == .windowManagement {
             return remembered(scope: scope, type: type) ?? (once.contains(type) ? true : nil)
         }
+        if type == .midi || type == .midiSysex {
+            // The two go together as in Chrome: whoever may reprogram a device may use it, and
+            // a site that may not use them may not reprogram them.
+            let midi = remembered(scope: scope, type: .midi)
+            let sysex = remembered(scope: scope, type: .midiSysex) ?? (once.contains(.midiSysex) ? true : nil)
+            if type == .midiSysex { return midi == false ? false : sysex }
+            return midi ?? (once.contains(.midi) || sysex == true ? true : nil)
+        }
         let oncePair: Bool? = once.contains(.cameraAndMicrophone) ? true : nil
         let cameraAnswer = camera ?? pair ?? (once.contains(.camera) ? true : nil) ?? oncePair
         let microphoneAnswer = microphone ?? pair ?? (once.contains(.microphone) ? true : nil) ?? oncePair
@@ -210,7 +223,7 @@ import WebKit
             if pair == false || camera == false || microphone == false { return false }
             if pair == true { return true }
             return cameraAnswer == true && microphoneAnswer == true ? true : nil
-        case .location, .popups, .notifications, .localFonts, .windowManagement: return nil
+        case .location, .popups, .notifications, .localFonts, .windowManagement, .midi, .midiSysex: return nil
         }
     }
 
@@ -250,6 +263,10 @@ import WebKit
         if let answer { remember(scope: scope, type: type, allow: answer) }
         else { forget(scope: scope, type: type) }
         if answer == nil { revoke(scope: scope, type: type) }
+        // An allowed Reprogram would keep plain use allowed too, or bring itself back with it later.
+        if type == .midi, answer != true, remembered(scope: scope, type: .midiSysex) != false {
+            set(scope: scope, type: .midiSysex, answer: nil, tabID: tabID)
+        }
     }
 
     static func makePrompt(scope: Scope, type: Kind) -> SitePermissionPrompt {
@@ -262,6 +279,7 @@ import WebKit
         case .notifications: "bell.fill"
         case .localFonts: "textformat"
         case .windowManagement: "display.2"
+        case .midi, .midiSysex: "pianokeys"
         }
         let site = scope.scheme == "https" ? String(scope.origin.dropFirst("https://".count)) : scope.origin
         return SitePermissionPrompt(
@@ -269,8 +287,9 @@ import WebKit
             information: "\(scope.origin) — Allow Once lasts until this tab navigates or closes. " +
                 (scope.privateTabID == nil ? "Allow remembers your choice for this site in this profile."
                  : "Private permissions are never saved and last only in this private tab.")
+                // macOS has no question of its own for these.
                 + (type == .localFonts ? " The list of fonts can help the site recognize this Mac."
-                   : " macOS authorization is separate and may still prevent access."),
+                   : [.windowManagement, .midi, .midiSysex].contains(type) ? "" : " macOS authorization is separate and may still prevent access."),
             persistentAllowTitle: scope.privateTabID == nil ? "Always Allow" : "Allow for This Private Tab",
             symbol: symbol)
     }
@@ -473,6 +492,8 @@ import WebKit
         case .notifications: "Notifications"
         case .localFonts: "Fonts"
         case .windowManagement: "Window management"
+        case .midi: "MIDI devices"
+        case .midiSysex: "Reprogram MIDI devices"
         }
         return (scope, type, what)
     }

@@ -7,7 +7,7 @@ import vane
 extension SiteControlModel {
     /// Which row, so the view can act on one without matching on its title.
     package enum RowID: Hashable, Sendable {
-        case camera, microphone, location, popups, notifications, localFonts, windowManagement, pictureInPicture, zoom, blocker, blockerSettings, reader, translate, translateOffers, actAsChrome, capture, boost, clearData, developer
+        case camera, microphone, location, popups, notifications, localFonts, windowManagement, midi, midiSysex, pictureInPicture, zoom, blocker, blockerSettings, reader, translate, translateOffers, actAsChrome, capture, boost, clearData, developer
         /// The index into `extensions`, which is also the index into the host's contexts.
         case ext(Int)
         /// The index into `apps`: one remembered "Always Allow" for another app.
@@ -130,6 +130,15 @@ extension SiteControlModel {
                            note: link.allowed == true ? "Opens \(link.scheme): links from every site. Turn off to use your Mac’s app."
                                : "This site asks to open \(link.scheme): links from every site."))
         }
+        // Only once there is an answer: few sites ever ask.
+        if midi != nil {
+            out.append(Row(id: .midi, title: "MIDI Devices", glyph: "pianokeys", control: .permission(midi),
+                           note: midiOnce ? "Allowed once, until this tab navigates or closes." : nil))
+        }
+        if midiSysex != nil {
+            out.append(Row(id: .midiSysex, title: "Reprogram MIDI Devices", glyph: "pianokeys", control: .permission(midiSysex),
+                           note: midiSysexOnce ? "Allowed once, until this tab navigates or closes." : nil))
+        }
         for (i, port) in serialPorts.enumerated() {
             out.append(Row(id: .serial(i), title: "Serial Port: " + port, glyph: "cable.connector",
                            control: .toggle(true),
@@ -198,6 +207,8 @@ extension SiteControlModel {
             (.notifications, "Notifications", "bell.fill", notifications, notificationsOnce),
             (.localFonts, "Fonts", "textformat", localFonts, localFontsOnce),
             (.windowManagement, "Window Management", "display.2", windowManagement, windowManagementOnce),
+            (.midi, "MIDI Devices", "pianokeys", midi, midiOnce),
+            (.midiSysex, "Reprogram MIDI Devices", "pianokeys", midiSysex, midiSysexOnce),
         ]
         for (id, title, glyph, answer, once) in permissions {
             guard let answer else { continue }

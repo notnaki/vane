@@ -22,6 +22,8 @@ extension SiteControl {
         case .notifications: cycle(.notifications, on: tab)
         case .localFonts: cycle(.localFonts, on: tab)
         case .windowManagement: cycle(.windowManagement, on: tab)
+        case .midi: cycle(.midi, on: tab)
+        case .midiSysex: cycle(.midiSysex, on: tab)
         case .pictureInPicture: PictureInPicture.toggle(tab)
         case .zoom: Zoom.reset(tab)
         case .blocker:
@@ -299,7 +301,7 @@ struct SiteControlPopover: View {
 
     /// Every setting this site has, as rows with their controls, one page in.
     private func siteSettings(_ model: SiteControlModel, rows: [SiteControlModel.Row]) -> some View {
-        let shown: Set<SiteControlModel.RowID> = [.camera, .microphone, .location, .popups, .notifications, .localFonts, .windowManagement, .pictureInPicture,
+        let shown: Set<SiteControlModel.RowID> = [.camera, .microphone, .location, .popups, .notifications, .localFonts, .windowManagement, .midi, .midiSysex, .pictureInPicture,
                                                   .zoom, .blocker, .translateOffers, .actAsChrome, .developer]
         return VStack(alignment: .leading, spacing: 0) {
             Button { show(allSettings: false) } label: {
@@ -346,6 +348,8 @@ private struct SettingItem: View {
         case .notifications: .notifications
         case .localFonts: .localFonts
         case .windowManagement: .windowManagement
+        case .midi: .midi
+        case .midiSysex: .midiSysex
         default: nil
         }
     }
@@ -659,6 +663,8 @@ private struct SiteControlRow: View {
         case .notifications: .notifications
         case .localFonts: .localFonts
         case .windowManagement: .windowManagement
+        case .midi: .midi
+        case .midiSysex: .midiSysex
         default: .microphone
         }
     }

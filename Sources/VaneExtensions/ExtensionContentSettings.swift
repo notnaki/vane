@@ -129,7 +129,7 @@ import vane
         let type = arguments["type"] as? String ?? ""
         let details = arguments["details"] as? [String: Any] ?? [:]
         // Names Chrome's API doesn't have.
-        let kind = SitePermissions.Kind(rawValue: type).flatMap { [.cameraAndMicrophone, .localFonts, .windowManagement].contains($0) ? nil : $0 }
+        let kind = SitePermissions.Kind(rawValue: type).flatMap { [.cameraAndMicrophone, .localFonts, .windowManagement, .midi, .midiSysex].contains($0) ? nil : $0 }
         guard kind != nil || fixed[type] != nil else { throw ExtensionHost.Failure("Unknown content type \(type).") }
         if details["incognito"] as? Bool == true || details["scope"] as? String == "incognito_session_only" {
             throw ExtensionHost.Failure("You do not have permission to access incognito preferences.")

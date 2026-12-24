@@ -247,6 +247,15 @@ A site in full screen can ask for keys that are normally Vane's, such as ⌘W or
 says **Press and hold Esc to exit**: hold it for a second and a half and you are out. ⌘Q, ⌘H
 and macOS's own shortcuts always stay yours.
 
+### MIDI devices
+
+Music sites that use Web MIDI work in Vane: piano and drum lessons, synth editors, notation
+sites and online studios. When a site asks to **use your MIDI devices**, choose **Allow** as
+for the camera. It can then use every keyboard, synth and virtual port on this Mac, and new
+ones as you plug them in. A site that wants to send system exclusive messages, which can
+change an instrument's sounds, settings or firmware, asks to **control and reprogram** them
+instead: allow that only where you mean to do it. Change either answer in **Site Controls**.
+
 ## AI connections and feature routing
 
 AI features are off until you turn them on in onboarding or **Settings → Max**. Apple's
