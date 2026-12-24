@@ -83,6 +83,15 @@ reloads it with the previous user agent. Pages you type, reload or open from Van
 the redirects they follow, send the right one where WebKit lets Vane recognize its own
 loads, up to a few redirects across the switch. Error pages are never retried.
 
+## Continue on another device
+
+The page in front is offered to your iPhone, iPad and other Macs through macOS's Handoff, and
+a page open on one of them shows its browser in the Dock on your Mac. Click it to open the
+page as a link from another app would. macOS offers it to your default browser, so make Vane
+the default. Private windows and tabs in locked folders are never offered, even while the
+folder is unlocked. To turn Handoff off, use macOS's **System Settings → General → AirDrop &
+Handoff**.
+
 ## Copy a clean link
 
 <kbd>⇧⌘C</kbd> (**View → Copy Page URL**) or **Copy Link** copies the address with
@@ -173,6 +182,8 @@ repeating them can be silenced until the tab closes.
   Favourite or pinned tab to another site, including Google News headlines, open in Peek
   on their own.
 - **Little Vane** opens a link in a compact separate window. <kbd>⌥⌘</kbd>-click a link.
+  <kbd>⌥⌘N</kbd> opens an empty one; to use it from other apps too, turn on **Settings →
+  Links → New Little Vane from any app**.
 
 See [link gestures](#link-gestures) for every modifier.
 
@@ -183,6 +194,7 @@ as you type.
 
 - **Autocomplete.** Typing the start of a site you've visited completes it. Press
   <kbd>→</kbd> to accept and keep editing, or <kbd>Delete</kbd> to remove it.
+- **Paste and Go.** Right-click the field to open or search for what you copied in one step.
 - **Site search.** Type a site name such as `youtube` or `github` and press
   <kbd>Tab</kbd> to search that site. Keywords like `yt`, bangs like `!yt` or `!github`,
   and your custom bangs work too. Built-in sites include Twitch, TikTok, Pinterest,

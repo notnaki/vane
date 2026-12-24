@@ -43,6 +43,12 @@ import XCTest
         XCTAssertEqual(hits, "2,P,A")
     }
 
+    func testAnEditorsTextIsNotItsName() async throws {
+        let web = try await page("<div id=box><div id=ed contenteditable>my secret draft</div></div><div id=wrap><textarea hidden>my secret</textarea></div><button id=b>Send</button>")
+        let names = try await string(web, "return ['#box', '#ed', '#wrap', '#b'].map(s => V.aim({kind: 'css', value: s}).name).join()")
+        XCTAssertEqual(names, ",,,Send")
+    }
+
     func testFillSetsTheInputsThatTakeNoTypedText() async throws {
         let web = try await page("""
             <input id=date type=date><input id=time type=time><input id=color type=color><input id=range type=range value=10>

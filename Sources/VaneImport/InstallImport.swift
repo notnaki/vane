@@ -10,6 +10,7 @@ extension ImportHooks {
         chooseBookmarks = { BookmarkImport.chooseAndImport(profileID: $0) }
         chooseBrowser = { BrowserImport.chooseAndImport() }
         chooseArc = { ArcImport.chooseAndImport() }
+        chooseArcExport = { ArcExportFile.chooseAndImport() }
         welcome = { OnboardingImport(store: $0, home: $1) }
         selfCheck = {
             BrowserImport.check() + ArcImport.check() + ZenImport.check()

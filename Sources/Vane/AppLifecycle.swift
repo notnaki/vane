@@ -173,7 +173,7 @@ package enum QuitAsk {
 
     /// External Apple Events and Dock commands may arrive while bundle/library
     /// recovery awaits. They must not open a Store or profile before bootstrap finishes.
-    func afterBootstrap(_ action: @escaping @MainActor () -> Void) { bootstrapIngress.submit(action) }
+    package func afterBootstrap(_ action: @escaping @MainActor () -> Void) { bootstrapIngress.submit(action) }
 
     /// Finder ▸ Open With ▸ Vane, `open -a Vane report.pdf`, and a file dropped on the Dock
     /// icon. Routed through `URLHandling.open` rather than opened here, so a PDF from Finder
@@ -186,6 +186,14 @@ package enum QuitAsk {
     /// it is gone with this.
     package func application(_ app: NSApplication, open urls: [URL]) {
         afterBootstrap { [self] in openURLs(urls) }
+    }
+
+    /// A page handed over from another device lands where a link from another app would.
+    package func application(_ app: NSApplication, continue activity: NSUserActivity,
+                             restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard let page = Handoff.received(activity) else { return false }
+        afterBootstrap { [self] in openURLs([page]) }
+        return true
     }
 
     // MARK: - Quit Vane?

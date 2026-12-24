@@ -52,6 +52,19 @@ import XCTest
     private func saved(_ stem: String) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: Downloads.folder.path)) ?? []).filter { $0.hasPrefix(stem) }
     }
+    /// WebKit's network process must be up: a slow Mac can take so long to start it that WebKit
+    /// kills it, and a download caught in that breaks off with nothing received, or is lost. A
+    /// killed one answers too, but without the cookie.
+    private func networkUp(_ store: WKWebsiteDataStore = .nonPersistent()) async throws {
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.name: "up", .value: "1", .domain: "vane.test", .path: "/"]))
+        var up = false
+        for _ in 0..<100 where !up {
+            await store.httpCookieStore.setCookie(cookie)
+            up = await !store.httpCookieStore.allCookies().isEmpty
+            if !up { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        XCTAssertTrue(up, "WebKit's network process")
+    }
     /// Starts it as a tab that is gone by the time it fails would, and retries each time it breaks
     /// off. `kept`: whether what arrived is still there each time.
     private func download(cuts: Int, tag: Bool, refuses: Bool = false, renames: Bool = false, kept: [Bool]) async throws -> Server {
@@ -60,11 +73,7 @@ import XCTest
         let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.listener.port!.rawValue)/\(stem).bin"))
         var web: WKWebView? = WKWebView()
         let store = WKWebsiteDataStore.nonPersistent()
-        // WebKit's network process must be up: a slow Mac can take so long to start it that WebKit
-        // kills it, and a download caught in that breaks off with nothing received. A killed one
-        // answers too, but without the cookie.
-        let cookie = try XCTUnwrap(HTTPCookie(properties: [.name: "up", .value: "1", .domain: "vane.test", .path: "/"]))
-        repeat { await store.httpCookieStore.setCookie(cookie) } while await store.httpCookieStore.allCookies().isEmpty
+        try await networkUp(store)
         web?.startDownload(using: URLRequest(url: url)) { downloads.start($0, store: store) }
         try await wait("started") { downloads.current?.name.hasPrefix(stem) == true }
         web = nil
@@ -104,6 +113,7 @@ import XCTest
     func testAFailureDuringTheQuestionWaitsForTheAnswer() async throws {
         let server = try Server(cuts: 0, tag: false), downloads = Downloads.shared, web = WKWebView()
         try await wait("the server") { server.listener.port ?? 0 != 0 }
+        try await networkUp()
         for yes in [false, true] {
             let stem = UUID().uuidString, asked = expectation(description: "asked")
             let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.listener.port!.rawValue)/\(stem).bin"))
@@ -134,6 +144,7 @@ import XCTest
     func testATappedLinkWhoseServerIsGoneShowsAsFailed() async throws {
         let downloads = Downloads.shared, web = WKWebView()
         downloads.current = nil
+        try await networkUp()
         web.startDownload(using: URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:2/report.pdf")))) { download in
             downloads.start(download, store: .nonPersistent(), tapped: true) { _ in XCTFail("nothing to ask about"); return false }
         }

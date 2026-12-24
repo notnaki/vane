@@ -694,6 +694,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         // Beside it rather than under Passwords: this is the item someone switching from Arc
         // comes looking for, and it brings across everything the one above it does and more.
         item(.importFromArc) { ImportHooks.chooseArc() },
+        // For an Arc that is gone from this Mac: what its Export Data saved.
+        item("Import Arc Export File…", "") { ImportHooks.chooseArcExport() },
         makeDefaultApp,
         .separator(),
         menu("Passwords", passwordItems()),
@@ -751,6 +753,10 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         onPage(item(.sharePage) { sharePage() }),
         validated(item(.addToDock) { AddToDock.addToDock(Windows.current?.active) }) {
             AddToDock.canAdd(Windows.current?.active)
+        },
+        validated(item("Update Dock Apps…", "") { AddToDock.updateApps() }) {
+            WebApps.reindex()   // renamed or trashed in Finder since the last look
+            return !AddToDock.oldApps().isEmpty
         },
     ]))
     // Every one of these is a standard selector with no target, which is what carries ⌘Z,

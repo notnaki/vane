@@ -13,6 +13,8 @@ import AVFoundation
         WindowGroup {
             RootView().environment(model.library).environment(model.browser).environment(model.sync)
                 .task { await model.sync.run() }
+                // ⌘= as well, as on the Mac: + is on the same key with Shift.
+                .background { Button("Zoom In") { onPage { $0.stepTextSize(1) } }.keyboardShortcut("=").hidden() }
                 // Links from other apps, including when Vane is the default browser,
                 // a Mac backup opened from Files or AirDrop, and `vane://` links from widgets and controls.
                 .onOpenURL { url in
@@ -37,25 +39,39 @@ import AVFoundation
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Tab") { uncovered { browser.editing = .newTab } }.keyboardShortcut("t")
-                Button("Open Location") { uncovered { browser.editing = browser.selected == nil ? .newTab : .current } }.keyboardShortcut("l")
-                Button("Close Tab") { uncovered { if let tab = browser.selected { browser.close(tab) } } }.keyboardShortcut("w")
+                Button("New Incognito Tab") { uncovered { browser.switchSpace(SpaceRow.incognito.id); browser.editing = .newTab } }.keyboardShortcut("n", modifiers: [.command, .shift])
+                // Not while the search sheet is open: what you typed for a new tab would go to this one.
+                Button("Open Location") { uncovered { if browser.editing == nil { browser.editing = browser.selected == nil ? .newTab : .current } } }.keyboardShortcut("l")
+                // Over a page, the search sheet for a new tab is what closes, not the page behind it.
+                Button("Close Tab") { uncovered { if browser.editing == .newTab { browser.editing = nil } else if let tab = browser.selected { browser.close(tab) } } }.keyboardShortcut("w")
                 Button("Reopen Closed Tab") { uncovered { browser.reopenClosed() } }.keyboardShortcut("t", modifiers: [.command, .shift])
             }
             CommandMenu("Page") {
-                Button("Reload") { uncovered { browser.selected?.reload() } }.keyboardShortcut("r")
-                Button("Back") { uncovered { browser.selected?.webView.goBack() } }.keyboardShortcut("[")
-                Button("Forward") { uncovered { browser.selected?.webView.goForward() } }.keyboardShortcut("]")
-                Button("Find on Page") { uncovered { browser.selected?.find() } }.keyboardShortcut("f")
+                Button("Reload") { onPage { $0.reload() } }.keyboardShortcut("r")
+                Button("Back") { onPage { $0.webView.goBack() } }.keyboardShortcut("[")
+                Button("Forward") { onPage { $0.webView.goForward() } }.keyboardShortcut("]")
+                Button("Find on Page") { onPage { $0.find() } }.keyboardShortcut("f")
+                Button("Zoom In") { onPage { $0.stepTextSize(1) } }.keyboardShortcut("+")
+                Button("Zoom Out") { onPage { $0.stepTextSize(-1) } }.keyboardShortcut("-")
+                Button("Actual Size") { onPage { $0.stepTextSize(nil) } }.keyboardShortcut("0")
+                Button("Next Tab") { uncovered { if browser.editing == nil { browser.selectNext(1) } } }.keyboardShortcut("]", modifiers: [.command, .shift])
+                Button("Previous Tab") { uncovered { if browser.editing == nil { browser.selectNext(-1) } } }.keyboardShortcut("[", modifiers: [.command, .shift])
                 Button("Show All Tabs") { uncovered { browser.editing = nil; browser.select(nil) } }.keyboardShortcut("\\", modifiers: [.command, .shift])
             }
         }
     }
 }
 
-/// Not while a sheet or a question is up: a shortcut would act on the page behind it.
+/// Not while a sheet, a question or a page filling the screen is up: a shortcut would act behind it.
 @MainActor private func uncovered(_ action: () -> Void) {
     let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-    if window?.rootViewController?.presentedViewController == nil { action() }
+    if window?.rootViewController?.presentedViewController == nil, AppModel.shared.browser.selected?.isFullscreen != true { action() }
+}
+
+/// Nor while the search sheet covers the page: Find would open under it, Back would change the page unseen.
+@MainActor private func onPage(_ action: (Tab) -> Void) {
+    let browser = AppModel.shared.browser
+    uncovered { if browser.editing == nil, let tab = browser.selected { action(tab) } }
 }
 
 @MainActor final class AppModel {
@@ -112,6 +128,7 @@ import AVFoundation
         // Recent, so the new-search sheet doesn't open over the page as Vane comes forward; it also closes open sheets.
         browser.externalOpen = .now
         MacBackupImport.share?.presentingViewController?.dismiss(animated: true)
+        browser.selected?.leaveFullscreen()
         switch link {
         case .search:
             browser.editing = .newTab

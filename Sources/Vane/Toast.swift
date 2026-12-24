@@ -133,10 +133,12 @@ import SwiftUI
     /// Automatic page notices may fill an empty ordinary slot, but must not replace an
     /// action the user can still take — including one held past its expiry by hovering.
     /// `spoken` replaces the title for VoiceOver when the text leaves out a name.
+    /// False when `replacingCurrent` was off and another toast kept its place.
+    @discardableResult
     package static func show(_ text: String, icon: Icon? = nil, kind: Kind = .normal, detail: String? = nil,
                      spoken: String? = nil, action: (title: String, run: @MainActor () -> Void)? = nil,
                      in store: TabStore? = Windows.current, replacingCurrent: Bool = true,
-                     raisedByPage: Bool = false) {
+                     raisedByPage: Bool = false) -> Bool {
         // A pill owned by a window that has closed is drawn nowhere; it must not hold off
         // a page notice in the windows that are left (an Undo waits for ever under VoiceOver).
         let blocking = shared.queue.latest.map { toast in
@@ -144,11 +146,12 @@ import SwiftUI
                 TabStore.all.contains { !$0.isParked && ObjectIdentifier($0) == owner }
             } ?? true
         } ?? false
-        guard replacingCurrent || !blocking else { return }
+        guard replacingCurrent || !blocking else { return false }
         shared.put(Toast(text: text, action: action,
                          owner: store.map(ObjectIdentifier.init),
                          armedAt: raisedByPage ? .now + SitePermissionPrompt.armDelay : nil,
                          icon: icon, kind: kind, detail: detail, spoken: spoken))
+        return true
     }
 
     /// Up it goes, and whatever was showing goes with it — clock, hover and all. Dropping

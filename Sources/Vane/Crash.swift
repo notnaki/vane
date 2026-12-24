@@ -53,7 +53,8 @@ import AppKit
             }
         }
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
-            Task { @MainActor in _ = await autosavePersisted() }
+            // Nobody waits for an autosave, so its writes stay out of the way.
+            Task(priority: .utility) { @MainActor in _ = await autosavePersisted() }
         }
         timer?.tolerance = interval / 10
         return true
@@ -113,7 +114,7 @@ import AppKit
     package static func resumeAutosave() {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in
-            Task { @MainActor in _ = await autosavePersisted() }
+            Task(priority: .utility) { @MainActor in _ = await autosavePersisted() }
         }
         timer?.tolerance = interval / 10
     }

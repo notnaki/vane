@@ -17,11 +17,12 @@ final class WebAppBundleTests: XCTestCase {
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: folder) }
 
     @discardableResult
-    private func fakeApp(_ name: String, id: String, scope: String?) throws -> URL {
+    private func fakeApp(_ name: String, id: String, scope: String?, more: [String: Any] = [:]) throws -> URL {
         let app = folder.appendingPathComponent(name + ".app")
         let contents = app.appendingPathComponent("Contents")
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
-        var plist: [String: Any] = ["CFBundleIdentifier": id]
+        var plist = more
+        plist["CFBundleIdentifier"] = id
         if let scope { plist[WebAppRules.scopeKey] = scope }
         try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
             .write(to: contents.appendingPathComponent("Info.plist"))
@@ -80,6 +81,39 @@ final class WebAppBundleTests: XCTestCase {
         let found = WebAppBundle.outdated(in: folder)
         XCTAssertEqual(found.map(\.name), ["Old"])
         XCTAssertEqual(found.map(\.id), [old])
+    }
+
+    /// File ▸ Update Dock Apps…: what is listed, and that it is made again as it was.
+    @MainActor func testAppsMadeByAnOlderHostAreOfferedAnUpdate() throws {
+        let mine = UUID(), gone = UUID(), scope = URL(string: "https://example.com/app/")!
+        func made(_ name: String, host: String, profile: UUID, start: String) throws -> WebApps.Installed {
+            let id = WebAppRules.newBundleID()
+            let app = try fakeApp(name, id: id, scope: scope.absoluteString,
+                                  more: [WebAppRules.versionKey: host, WebAppRules.startKey: start])
+            return .init(scope: scope, id: id, url: app, name: "Recorded name", profile: profile.uuidString)
+        }
+        let old = try made("Renamed", host: "1", profile: mine, start: "https://example.com/app/inbox")
+        let new = try made("Current", host: "2", profile: mine, start: "https://example.com/app/")
+        let orphan = try made("Orphan", host: "1", profile: gone, start: "https://example.com/app/")
+        let trashed = try made("Trashed", host: "1", profile: mine, start: "https://example.com/app/")
+        try FileManager.default.removeItem(at: trashed.url)
+        let first = WebAppRules.legacyBundleID(scope: scope, profile: mine.uuidString)
+        try fakeApp("First", id: first, scope: scope.absoluteString, more: [WebAppRules.startKey: "https://elsewhere.example/"])
+        try fakeApp("Not Ours", id: WebAppRules.legacyBundleID(scope: scope, profile: gone.uuidString), scope: scope.absoluteString)
+
+        // The same app twice, as Finder's Duplicate leaves it.
+        let copy = WebApps.Installed(scope: scope, id: old.id, url: folder.appendingPathComponent("Renamed copy.app"),
+                                     name: "Recorded name", profile: mine.uuidString)
+        try FileManager.default.copyItem(at: old.url, to: copy.url)
+
+        let installed = [old, copy, new, orphan, trashed]
+        let found = AddToDock.oldApps(before: 2, installed: installed, in: folder, profiles: [mine])
+        XCTAssertEqual(found.map(\.name), ["First", "Renamed"])
+        XCTAssertEqual(found.map(\.id), [first, old.id])
+        // A start page outside the app's own site would open the browser at launch.
+        XCTAssertEqual(found.map(\.start.absoluteString), [scope.absoluteString, "https://example.com/app/inbox"])
+        XCTAssertEqual(found.map(\.profile), [mine, mine])
+        XCTAssertEqual(AddToDock.oldApps(before: 0, installed: installed, in: folder, profiles: [mine]), [])
     }
 
     func testTheTemplateMustHaveTheServicesSignerOrItsOwnHash() {
