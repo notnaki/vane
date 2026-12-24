@@ -28,14 +28,20 @@ These notes follow `main`, so the latest release may be a little behind.
 | WebUSB | Arduino, Pico, ESP and STM32 tools and debug probes can reach a USB device you pick. | [USB devices](INTEGRATIONS.md#usb-devices) |
 | Web Bluetooth | Fitness dashboards, smart lights and setup pages can reach a Bluetooth device you pick, and only the services they asked for. | [Bluetooth devices](INTEGRATIONS.md#bluetooth-devices) |
 | File System Access pickers | Web editors such as vscode.dev **Open Folder**, Excalidraw and Photopea can open and save files in place. | [Files and folders](SITE-PERMISSIONS.md#files-and-folders) |
+| Tab sharing: capture handles | A shared page can tell the sites it allows what it is, and they hear when it changes. Region Capture and Element Capture (`cropTo`, `restrictTo`) are not available. | [Site permissions](SITE-PERMISSIONS.md) |
+| App badges | A site added to the Dock can show its unread count on its icon. Not in ordinary tabs or from workers. | [Site web apps](FEATURES.md#site-web-apps) |
+| Email and other links (`registerProtocolHandler`) | A web mail site such as Gmail or Fastmail can open the email links you click, once you allow it. Turn it off in Site Controls to go back to your Mac's app. | [Email links](INTEGRATIONS.md#email-links) |
+| EyeDropper and local fonts | Design sites can pick a color from anywhere on screen, and use your installed fonts once you allow it. | [Fonts and colors](SITE-PERMISSIONS.md#fonts-and-colors) |
+| Displays and keyboard lock | Presentation sites can put slides on the projector and notes on your Mac; games and remote desktops in full screen can use Esc and Vane's shortcuts. | [Presenting on another display](INTEGRATIONS.md#presenting-on-another-display) |
+| Web MIDI | Piano lessons, synth editors and online studios can play and hear your MIDI instruments once you allow them; reprogramming them is a separate question. | [MIDI devices](INTEGRATIONS.md#midi-devices) |
 | uBlock Origin scriptlets | Filter lists' `##+js(…)` rules run in matching pages, for the scriptlets Vane supports. | [Content blocking](INTEGRATIONS.md#content-blocking-and-filter-subscriptions) |
 
 Each device feature asks first, works only in the page itself (not in embedded frames),
 and only on HTTPS or `localhost`. You can forget a device in **Site Controls**.
 
-**Device features were tested with simulated devices only.** Serial, HID, USB and
+**Device features were tested with simulated devices only.** Serial, HID, USB, MIDI and
 Bluetooth were checked against fake devices and a fake Bluetooth radio, not yet with
-real boards, keyboards or Bluetooth gear. If your device doesn't work,
+real boards, keyboards, instruments or Bluetooth gear. If your device doesn't work,
 [open an issue](https://github.com/notnaki/vane/issues).
 
 ## What Vane can't add

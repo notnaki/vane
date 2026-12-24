@@ -1248,6 +1248,7 @@ package struct TitleReveal: Equatable, Sendable {
             web.observe(\.fullscreenState, options: [.new]) { [weak self] w, _ in
                 MainActor.assumeIsolated {
                     guard let self, self.existingWeb === w, !self.tornDown else { return }
+                    DevicesHooks.fullscreenChanged(self, w)
                     // Use the committed tab context, never a provisional WKWebView URL.
                     if w.fullscreenState == .inFullscreen {
                         FullscreenNotice.show(pageURL: self.currentURL, over: w)
@@ -3724,8 +3725,11 @@ package struct TitleReveal: Equatable, Sendable {
         // The popup blocker. A click (or a key) behind it always opens; otherwise the site's
         // Pop-ups answer decides, and Ask blocks it with a toast that can open it after all.
         // The toast's tab has no `window.opener`: WebKit's request ends with this return.
-        // Counts only after input to this page.
-        var gesture = Popup.firstForInput(hadInput(in: w) && Popup.userInitiated(action), input: AutoDownloads.lastInput, last: &popupInput)
+        let spot = popupSpot(windowFeatures, from: action.sourceFrame)
+        // Counts only after input to this page. One that places its window waits for the displays
+        // first, when WebKit has forgotten the click.
+        var gesture = Popup.firstForInput(hadInput(in: w) && Popup.userInitiated(action) || spot != nil && hasRecentUserInput,
+                                          input: AutoDownloads.lastInput, last: &popupInput)
         let realGesture = gesture
         if !gesture {
             guard scriptPopupAllowed(action.request.url, from: action.sourceFrame, in: w) else { return nil }
@@ -3742,9 +3746,11 @@ package struct TitleReveal: Equatable, Sendable {
         // while you type in the address bar or a sheet must not catch the rest of it.
         Popup.quiet = !realGesture
         Popup.linkClick = action.navigationType == .linkActivated
-        defer { Popup.quiet = false; Popup.linkClick = false }
-        let popup = onPopup?(cfg, Popup.placement(features: windowFeatures, userInitiated: gesture,
-                                                  background: action.modifierFlags.contains(.command)), windowFeatures)
+        let background = action.modifierFlags.contains(.command)
+        Popup.spot = background ? nil : spot
+        defer { Popup.quiet = false; Popup.linkClick = false; Popup.spot = nil }
+        let popup = onPopup?(cfg, Popup.spot != nil ? .window
+            : Popup.placement(features: windowFeatures, userInitiated: gesture, background: background), windowFeatures)
         // An opaque origin (a sandboxed frame, a blank tab) names no scheme: the page around it
         // does, or for a blank page its own opener.
         let scheme = action.sourceFrame.securityOrigin.protocol

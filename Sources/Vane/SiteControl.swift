@@ -43,6 +43,17 @@ package struct SiteControlModel: Equatable, Sendable {
         package let name: String
     }
 
+    /// One kind of link this site opens in place of the Mac's app, or asks to.
+    package struct LinkHandler: Equatable, Sendable {
+        /// "mailto", "web+tea".
+        package let scheme: String
+        /// "Email Links".
+        package let name: String
+        /// Nil is asked for and not answered.
+        package let allowed: Bool?
+        package init(scheme: String, name: String, allowed: Bool?) { self.scheme = scheme; self.name = name; self.allowed = allowed }
+    }
+
     /// Empty for anything with no site to control: nothing loaded, a file, about:blank.
     package var host = ""
     package var scheme: String?
@@ -57,6 +68,15 @@ package struct SiteControlModel: Equatable, Sendable {
     package var popups: Bool?
     package var notifications: Bool?
     package var notificationsOnce = false
+    package var localFonts: Bool?
+    package var localFontsOnce = false
+    package var windowManagement: Bool?
+    package var windowManagementOnce = false
+    /// Every MIDI port, and the same with system exclusive messages. See WebMIDI.swift.
+    package var midi: Bool?
+    package var midiSysex: Bool?
+    package var midiOnce = false
+    package var midiSysexOnce = false
     package var locationOnce = false
     package var cameraOnce = false
     package var microphoneOnce = false
@@ -72,6 +92,8 @@ package struct SiteControlModel: Equatable, Sendable {
     package var extensions: [Ext] = []
     /// The apps this site is allowed to open without asking. See ExternalApps.swift.
     package var apps: [App] = []
+    /// The links this site opens, or asks to. See ProtocolHandlers.swift.
+    package var linkHandlers: [LinkHandler] = []
     /// The serial ports this site may connect to, by the name the chooser showed. See WebSerial.swift.
     package var serialPorts: [String] = []
     /// The HID devices this site may connect to, by the name the chooser showed. See WebHID.swift.
@@ -178,6 +200,14 @@ extension SiteControlModel {
             popups = SitePermissions.effective(scope: permissionScope, type: .popups)
             notifications = SitePermissions.effective(scope: permissionScope, type: .notifications, tabID: tab.id)
             notificationsOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .notifications, tabID: tab.id)
+            localFonts = SitePermissions.effective(scope: permissionScope, type: .localFonts, tabID: tab.id)
+            localFontsOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .localFonts, tabID: tab.id)
+            windowManagement = SitePermissions.effective(scope: permissionScope, type: .windowManagement, tabID: tab.id)
+            windowManagementOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .windowManagement, tabID: tab.id)
+            midi = SitePermissions.effective(scope: permissionScope, type: .midi, tabID: tab.id)
+            midiOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .midi, tabID: tab.id)
+            midiSysex = SitePermissions.effective(scope: permissionScope, type: .midiSysex, tabID: tab.id)
+            midiSysexOnce = SitePermissions.isAllowedOnce(scope: permissionScope, type: .midiSysex, tabID: tab.id)
         }
         pictureInPicture = tab.pictureInPicture
         zoom = tab.zoom
@@ -204,6 +234,7 @@ extension SiteControlModel {
             let handler = URL(string: scheme + "://open").flatMap(ExternalApps.handler(for:))
             return App(scheme: scheme, name: ExternalApps.name(of: handler) ?? scheme)
         }
+        linkHandlers = DevicesHooks.linkHandlers(tab)
         serialPorts = DevicesHooks.grantNames(.serial, SitePermissions.scope(for: tab))
         hidDevices = DevicesHooks.grantNames(.hid, SitePermissions.scope(for: tab))
         usbDevices = DevicesHooks.grantNames(.usb, SitePermissions.scope(for: tab))

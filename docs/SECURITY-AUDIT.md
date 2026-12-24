@@ -47,10 +47,10 @@ trust-boundary and resource-bounds issue; no native code execution was demonstra
 
 An incoming backup retains Boost source code and styles, but scripts start disabled
 until explicitly enabled again. Restored security decisions require fresh consent:
-certificate exceptions, device/location decisions, external-app grants, HTTP
-downgrade exceptions, and extension permission approval are discarded. This applies
-to every restored profile, including profiles not currently open. Exact interrupted
-restore rollback preserves the original library's decisions.
+certificate exceptions, device/location decisions, external-app grants, links
+given to a site, HTTP downgrade exceptions, and extension permission approval are
+discarded. This applies to every restored profile, including profiles not currently open.
+Exact interrupted restore rollback preserves the original library's decisions.
 
 The attack requires a user to restore an attacker-supplied backup. Merely downloading
 a backup does not execute its scripts. Ordinary browser preferences still restore;

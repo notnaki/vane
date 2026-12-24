@@ -54,8 +54,8 @@ Little Vane keeps its own bar. To hide it until you point at the top edge, turn 
 Click the Site Controls button in the address pill for quick actions on the current site:
 **Share**, **Boost**, **Capture**, and **Reader**, plus a tile for each installed
 extension (click a dimmed tile to turn it on). Below, a short **Settings** list shows only
-what this site has changed: permissions you answered (including Notifications), zoom, ad blocking, translation,
-apps it may open, serial ports and HID, USB and Bluetooth devices it may use, and Developer Mode. Click a row to flip it.
+what this site has changed: permissions you answered (including Notifications and MIDI), zoom, ad blocking, translation,
+apps it may open, links it opens or asks to open, serial ports and HID, USB and Bluetooth devices it may use, and Developer Mode. Click a row to flip it.
 
 **⋯ → Site Settings…** lists every permission and site option. The **⋯** menu also has
 **Clear Site Data…**, **Translate Page**, extension management, and filter lists. Right-

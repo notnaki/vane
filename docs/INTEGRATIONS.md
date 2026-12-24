@@ -166,7 +166,7 @@ Site exceptions and the on/off switch apply to scriptlets too.
 
 ## Site permissions
 
-When a site asks for your camera, microphone, location or to show notifications, choose **Allow**
+When a site asks for your camera, microphone, location, installed fonts or to show notifications, choose **Allow**
 to let it from now on, or **Not Now**. Right-click **Allow** for **Allow Once**, which lasts until
 the page navigates or closes, and **Don't Allow**, which blocks it for good. After **Not Now** to
 location, a site that asks as its pages load stays quiet until Vane restarts; to let it sooner, set
@@ -183,6 +183,14 @@ Vane can't override a macOS denial. See [Site permissions](SITE-PERMISSIONS.md).
 Sites can show notifications in Notification Center once allowed. A site can only ask
 after you click or type on it. Each notification names its site; clicking one brings
 back its tab. macOS asks once whether Vane may show notifications.
+
+### Email links
+
+A web mail site such as Gmail or Fastmail can open the email links you click, in place of your
+Mac's mail app. When it asks after a click, choose **Allow**. If it asks only as it loads, open
+**Site Controls** on its page and turn on **Open Email Links**. From then on an email link on any
+site in that profile opens a new message there in a new tab. The last site you allow has the
+links. Turn the row off to go back to your Mac's app. Private windows always use the Mac's app.
 
 ### Serial ports
 
@@ -225,6 +233,28 @@ and device setup pages. Click the site's connect button and pick the device from
 list of devices in range. The first time, macOS asks whether Vane may use Bluetooth. The
 site can use only the services it asked for; turn off its **Bluetooth Device** row in
 **Site Controls** to forget it.
+
+### Presenting on another display
+
+A site that presents, such as a slide editor, can ask to manage windows on all your displays.
+Allow it and it can put the slides full screen on the projector and its notes window on your
+Mac. Without that, a site learns only that there is a second display. Change the answer in
+the **Window Management** row in **Site Controls**.
+
+### Games and remote desktops in full screen
+
+A site in full screen can ask for keys that are normally Vane's, such as ⌘W or Esc. Vane then
+says **Press and hold Esc to exit**: hold it for a second and a half and you are out. ⌘Q, ⌘H
+and macOS's own shortcuts always stay yours.
+
+### MIDI devices
+
+Music sites that use Web MIDI work in Vane: piano and drum lessons, synth editors, notation
+sites and online studios. When a site asks to **use your MIDI devices**, choose **Allow** as
+for the camera. It can then use every keyboard, synth and virtual port on this Mac, and new
+ones as you plug them in. A site that wants to send system exclusive messages, which can
+change an instrument's sounds, settings or firmware, asks to **control and reprogram** them
+instead: allow that only where you mean to do it. Change either answer in **Site Controls**.
 
 ## AI connections and feature routing
 

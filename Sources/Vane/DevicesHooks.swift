@@ -1,4 +1,4 @@
-// How `vane` reaches the web device APIs and File System Access in VaneDevices; see docs/agents/modules.md.
+// How `vane` reaches the web device APIs, File System Access, link handlers, EyeDropper and local fonts in VaneDevices; see docs/agents/modules.md.
 import AppKit
 import WebKit
 
@@ -40,6 +40,18 @@ import WebKit
     package static var grantNames: (Kind, SitePermissions.Scope?) -> [String] = { _, _ in [] }
     /// Forgets the `index`th device of `grantNames`, if it is still there.
     package static var forget: (Kind, SitePermissions.Scope?, _ index: Int) -> Void = { _, _, _ in }
-    /// Every device this profile's sites were given.
+    /// Every device this profile's sites were given, and every kind of link they open.
     package static var listed: (_ profileID: UUID) -> [Listed] = { _ in [] }
+    /// Where a link opens when this profile let a site have its scheme (`registerProtocolHandler`).
+    package static var linkAddress: (_ url: URL, _ profileID: UUID) -> URL? = { _, _ in nil }
+    /// The kinds of link this tab's site opens, may not open, or asks to open.
+    package static var linkHandlers: (Tab) -> [SiteControlModel.LinkHandler] = { _ in [] }
+    package static var toggleLinkHandler: (_ scheme: String, Tab) -> Void = { _, _ in }
+    /// The page is entering, in or leaving full screen. On entering, WebKit's window is not on screen yet.
+    package static var fullscreenChanged: (Tab, WKWebView) -> Void = { _, _ in }
+    /// What becomes of a key a page in full screen locked: `nil` when it did not, else the
+    /// event to go on with, past every shortcut, or none when it is dealt with.
+    package static var lockedKey: (NSEvent) -> NSEvent?? = { _ in nil }
+    /// Whether the page locked Escape, so that only holding it leaves full screen.
+    package static var holdsEscape: (WKWebView) -> Bool = { _ in false }
 }
