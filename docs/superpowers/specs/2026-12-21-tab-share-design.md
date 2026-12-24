@@ -217,6 +217,16 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
    code through `Function.prototype.toString`; tracks are dressed on the prototype, not
    with own properties; the tap leaves no globals. The request script's one global is
    the handoff entry point (random name, non-enumerable).
+8. **Capture handles** ([spec](https://w3c.github.io/mediacapture-handle/identity/)). A page
+   says what the one it is shared with may know of it (`setCaptureHandleConfig`), and the
+   asking page reads it from its picture track (`getCaptureHandle`, `capturehandlechange`,
+   clones too). Native keeps one per tab, for the main document only and until it goes (a page
+   back from the back/forward cache says it again), checks the message's origin against the
+   committed page, and compares the asking frame's origin with those allowed. The origin a
+   handle carries is WebKit's, and only when the page asked for it to be told. Private tabs
+   tell each other nothing, as in Chrome. The first handle is in the answer to the request;
+   a change is one more key in the next answered video `pull`, so a share without one does no
+   extra work.
 
 ## Known limits (documented, not hidden)
 
@@ -255,6 +265,15 @@ as a complete feature, not a fragile shim. No WebKit fork (standing rule).
   violation report per share from the tap's first attempt.
 - A track transferred to a worker loses the `browser` settings dressing there.
 - `<iframe allow="display-capture 'none'">` on a same-origin frame is not seen.
+- No Region Capture or Element Capture: `CropTarget`, `RestrictionTarget` and
+  `BrowserCaptureMediaStreamTrack` are left undefined, so sites do not count on them. A frame
+  from the window server says when it was shown, not where the page had an element by then
+  (WebKit scrolls apart from the page's script), so a crop following a moving element would
+  show what is beside it: what the site crops to hide. Nor can the window server leave out
+  what covers an element. A target made by script would not survive `postMessage` to another
+  frame either.
+- Embedded frames of another origin have no `setCaptureHandleConfig`; Chrome has one that
+  always throws there.
 - MediaSource audio is Vane's own decode of what the page appended, so it can differ
   from what plays: sequence-mode buffers are placed approximately, muxed audio+video
   `SourceBuffer`s and MediaSource in workers are not heard, AAC priming shifts it about
