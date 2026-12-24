@@ -291,21 +291,36 @@ extension WKWebView {
             ["permissions": ["storage"], "background": ["service_worker": "worker.js"],
              "content_scripts": [["matches": ["http://127.0.0.1/*"], "js": ["ask.js"], "all_frames": true]]],
             ["worker.js": "chrome.runtime.onMessage.addListener((message, sender, reply) => { reply('worker'); });",
-             "ask.js": "chrome.runtime.sendMessage({}).then(answer => { document.documentElement.dataset.answer = answer; });"])
+             // WebKit answers a message sent before the worker listens with nothing.
+             "ask.js": """
+                (function ask() {
+                  const say = text => { document.documentElement.dataset.answer = text; };
+                  try {
+                    chrome.runtime.sendMessage({}).then(answer => {
+                      say(answer ?? 'nothing');
+                      if (!answer) setTimeout(ask, 50);
+                    }, error => say('refused: ' + error));
+                  } catch (error) { say('threw: ' + error); }
+                })();
+                """])
         try await openFrames("/plain", in: tab.web)
         let pages = "[document, ...frames_.map(frame => frame.contentDocument)]"
-        func answered() async throws {
-            try await compatibilityWait {
-                try await self.call(self.tab.web, "return \(pages).every(page => page.documentElement.dataset.answer === 'worker');") as? Bool == true
-            }
+        func answered(_ when: String) async throws {
+            var answers: [String] = []
+            do {
+                try await compatibilityWait {
+                    answers = try await self.call(self.tab.web, "return \(pages).map(page => page.documentElement.dataset.answer ?? 'silent');") as? [String] ?? []
+                    return answers == Array(repeating: "worker", count: Self.frames + 1)
+                }
+            } catch { XCTFail("\(when): \(answers)"); throw error }
         }
-        try await answered()
+        try await answered("installed")
         let host = ExtensionHost.host(for: profile), path = try XCTUnwrap(host.entries.first?.path)
-        for _ in 0..<2 {
+        for round in 1...2 {
             try host.disable(path)
             _ = try await call(tab.web, "for (const page of \(pages)) delete page.documentElement.dataset.answer;")
             try await host.setEnabled(true, for: path)
-            try await answered()
+            try await answered("on again, round \(round)")
         }
     }
 
