@@ -4,8 +4,9 @@ import WebKit
 import vane
 
 /// The File System Access pickers (`showOpenFilePicker`, `showSaveFilePicker`,
-/// `showDirectoryPicker`) for system WebKit, which ships the handle classes for the origin
-/// private file system but no way to reach the user's own files.
+/// `showDirectoryPicker`) and `DataTransferItem.getAsFileSystemHandle` for system WebKit, which
+/// ships the handle classes for the origin private file system but no way to reach the user's
+/// own files.
 ///
 /// A page script makes handles that are `instanceof` WebKit's own `FileSystemFileHandle`
 /// and `FileSystemDirectoryHandle` (their prototypes are WebKit's, and those prototypes'
@@ -13,8 +14,8 @@ import vane
 /// FileSystemAccessDisk.swift does the I/O, off the main thread. The page script is the
 /// page's own and is trusted with nothing: every message is checked again on this side.
 ///
-/// Access is only to what the user picked, only from a main-frame document in a secure
-/// context, and only for that document: a reload, navigation or closed tab ends it. The
+/// Access is only to what the user picked or dropped on the page, only from a main-frame
+/// document in a secure context, and only for that document: a reload, navigation or closed tab ends it. The
 /// page holds an opaque token per pick, never a path. Tokens live in memory for this run of
 /// the app, so a handle a page kept in IndexedDB can ask again after a reload
 /// (`requestPermission`), as in Chrome; nothing is saved to disk.
@@ -47,6 +48,8 @@ import vane
       \(gestureUsed) = true;
       webkit.messageHandlers.\(gestureName).postMessage(1);
     }, true);
+    // A drop on a frame never gets here, so this document can't ask for that frame's files.
+    addEventListener('drop', e => { if (e.isTrusted) webkit.messageHandlers.\(gestureName).postMessage('drop'); }, true);
     """
 
     /// Definitions only: nothing runs, listens or posts until the page uses the API.
@@ -302,28 +305,54 @@ import vane
         define(window, name, { value: picker(type), writable: true, configurable: true, enumerable: true });
       }
 
+      // Read in the event the drop came with, while WebKit still hands out the file.
+      const Item = window.DataTransferItem && DataTransferItem.prototype;
+      if (Item) define(Item, 'getAsFileSystemHandle', { configurable: true, enumerable: true, writable: true, value: {
+        async getAsFileSystemHandle() {
+          const file = this.kind === 'file' ? this.getAsFile() : null;
+          if (!file) return null;
+          // Files from two folders may share a name: the place in the list tells them apart.
+          const drop = window.event && window.event.dataTransfer;
+          const index = drop ? Array.from(drop.items).filter(item => item.kind === 'file').indexOf(this) : -1;
+          const found = await call('dropped', { name: file.name, index });
+          return found ? make(found.root, [], found.kind, found.name) : null;
+        } }.getAsFileSystemHandle });
+
       // A handle read back from IndexedDB is a plain object carrying MARK; make it a handle
-      // again. Only a stored value itself (or an array of them, for getAll) is looked at.
+      // again: a stored value itself, one in a record (or in a list there), and each of these for getAll.
+      // ponytail: no deeper, and a record's first 64 keys: every database read passes here.
       const revived = new WeakMap();
       const revive = value => {
+        const m = value && typeof value === 'object' ? value[MARK] : null;
+        return m && typeof m === 'object' && !slots.has(value) && typeof m.root === 'string' && Array.isArray(m.path)
+          && m.path.every(p => typeof p === 'string') && (m.kind === 'file' || m.kind === 'directory') && typeof m.name === 'string'
+          ? make(m.root, m.path, m.kind, m.name) : value;
+      };
+      const reviveList = list => {
+        for (let i = 0; i < list.length; i++) if (list[i] && typeof list[i] === 'object') list[i] = revive(list[i]);
+      };
+      const reviveRecord = record => {
+        if (record === null || typeof record !== 'object' || Object.getPrototypeOf(record) !== Object.prototype) return;
+        let keys = 64;
+        for (const key in record) {
+          const value = record[key];
+          if (Array.isArray(value)) reviveList(value);
+          else if (value && typeof value === 'object') record[key] = revive(value);
+          if (!--keys) break;
+        }
+      };
+      const reviveResult = value => {
         if (value === null || typeof value !== 'object') return value;
         if (revived.has(value)) return revived.get(value);
-        let out = value;
-        if (Array.isArray(value)) {
-          if (value.some(v => v && typeof v === 'object' && !Array.isArray(v) && v[MARK])) out = value.map(revive);
-        } else {
-          const m = value[MARK];
-          if (m && typeof m === 'object' && !slots.has(value) && typeof m.root === 'string' && Array.isArray(m.path)
-              && m.path.every(p => typeof p === 'string') && (m.kind === 'file' || m.kind === 'directory') && typeof m.name === 'string') {
-            out = make(m.root, m.path, m.kind, m.name);
-          }
-        }
+        const out = revive(value);
+        if (Array.isArray(value)) { reviveList(value); value.forEach(reviveRecord); }
+        else if (out === value) reviveRecord(value);
         revived.set(value, out);
         return out;
       };
       for (const [proto, key] of [[IDBRequest.prototype, 'result'], [IDBCursorWithValue.prototype, 'value']]) {
         const d = describe(proto, key);
-        if (d && d.get) define(proto, key, { ...d, get() { return revive(d.get.call(this)); } });
+        if (d && d.get) define(proto, key, { ...d, get() { return reviveResult(d.get.call(this)); } });
       }
     })();
     """
@@ -410,6 +439,8 @@ import vane
         /// Picks the user answered "Don't Allow" for in this document: asked again, `denied`.
         var denied: Set<String> = []
         var gesture: ContinuousClock.Instant?
+        /// The paths of the last drop on this document.
+        var dropped: [String] = []
         /// A picker or a permission bubble is up.
         var busy = false
         var panel: NSSavePanel?
@@ -541,6 +572,12 @@ import vane
         guard let tab, !tab.tornDown, let web = tab.existingWeb, message.webView === web, message.frameInfo.isMainFrame,
               let scope = scope(of: message, tab: tab) else { throw unavailable }
         let session = session(tab: tab, scope: scope)
+        if message.name == gestureName, message.body as? String == "drop" {
+            let view = web as? LinkContextWebView
+            session.dropped = view?.droppedFiles ?? []
+            view?.droppedFiles = []
+            return nil
+        }
         if message.name == gestureName {
             // Only the user's own click or key counts.
             if tab.hasRecentUserInput { session.gesture = .now }
@@ -553,6 +590,22 @@ import vane
         switch op {
         case "pick":
             return try await pick(body, session: session, tab: tab, web: web) { current }
+        case "dropped":
+            guard let name = body["name"] as? String else { throw .badName }
+            let same = session.dropped.filter { ($0 as NSString).lastPathComponent == name }
+            let index = body["index"] as? Int ?? -1
+            let placed = session.dropped.indices.contains(index) && same.contains(session.dropped[index]) ? session.dropped[index] : nil
+            guard let path = placed ?? (same.count == 1 ? same[0] : nil) else { return nil }
+            let rules = FileAccessDisk.defaultRules
+            let root = try await io { () throws(FileAccessError) in
+                guard let kind = FileAccessDisk.kind(path) else { throw .notFound }
+                return Root(path: try FileAccessDisk.picked(path, kind: kind, create: false, rules: rules), kind: kind, name: name)
+            }
+            guard current else { throw .abort }
+            // To read, as the page can already; to change it, it asks. An earlier "Don't Allow" stands.
+            let token = register(root, scope: scope)
+            session.grant(token, .read)
+            return ["root": token, "kind": root.kind.rawValue, "name": root.name]
         case "query":
             let mode = try Mode(body["mode"])
             guard let token = (body["h"] as? [String: Any])?["root"] as? String else { return "prompt" }

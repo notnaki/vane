@@ -247,10 +247,13 @@ IndexedDB comes back as a handle in the same run of the app and can call
 `requestPermission()` again, which is how vscode.dev reopens a folder after it reloads.
 After Vane quits, an old handle reports `NotFoundError`; pick the folder again.
 
-Limits: no handles from drag and drop (`getAsFileSystemHandle`); `move()`, `remove()`
+A file or folder dropped on the page gives a handle too (`getAsFileSystemHandle`), to read;
+changing it asks. A drop on a frame inside the page, or a drag that began in a page, gives none.
+
+Limits: `move()`, `remove()`
 and sync access handles are not supported on picked files; a handle survives a
-structured clone only as the value itself or in an array read from IndexedDB, so
-`postMessage` to a worker or nested in other objects gives a plain object; `types`
+structured clone only when read from IndexedDB, as the value itself, in a record, or in a
+list of either, so `postMessage` to a worker or nesting it deeper gives a plain object; `types`
 filter the open panel only with `excludeAcceptAllOption` (there is no type menu);
 `getFile()` reads the whole file into memory and refuses files over 2 GiB; picks are not listed in Site Controls.
 

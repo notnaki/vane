@@ -43,6 +43,16 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     /// page. When nobody holds it, a page that focuses its own field still may take it.
     private var keyboardWatch: NSKeyValueObservation?
 
+    /// What was last dropped here, for `getAsFileSystemHandle`: the paths WebKit makes the
+    /// page's files from. None for a drag that began in a page, whose script chose what it carries.
+    package var droppedFiles: [String] = []
+
+    package override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        droppedFiles = sender.draggingSource is WKWebView ? []
+            : sender.draggingPasteboard.propertyList(forType: .init("NSFilenamesPboardType")) as? [String] ?? []
+        return super.performDragOperation(sender)
+    }
+
     package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         keyboardWatch = window?.observe(\.firstResponder, options: [.initial]) { [weak self] _, _ in
