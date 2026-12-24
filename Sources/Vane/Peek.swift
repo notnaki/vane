@@ -456,9 +456,10 @@ import WebKit
             }
         }
         // The card grows with the page still on it while the tab loads that page again. Where
-        // that would lose something, unsaved work or a private page's sign-ins, or there is
-        // nothing to grow, the page itself becomes the tab (`LittleArc.give`).
-        guard !inSplit, !Motion.reduced, !session.store.isPrivate, let tab = session.store.active else {
+        // that would lose something, unsaved work, a private page's sign-ins or its Picture in
+        // Picture window, or there is nothing to grow, the page itself becomes the tab (`LittleArc.give`).
+        guard !inSplit, !Motion.reduced, !session.store.isPrivate, let tab = session.store.active,
+              !DocumentPictureInPicture.isOpen(from: tab) else {
             return handOver(session, inSplit: inSplit, itself: true)
         }
         if tab.canLeave({ objects in

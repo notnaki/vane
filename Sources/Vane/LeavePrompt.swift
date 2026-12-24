@@ -245,7 +245,7 @@ extension Tab {
             return
         }
         // Already asked (`canNavigateAway`), or nobody is looking.
-        guard !leaveAgreed, touched, !w.isOutOfSight else { completionHandler(true); return }
+        guard !leaveAgreed, touched, !isPictureInPictureWindow, !w.isOutOfSight else { completionHandler(true); return }
         // Going back, WebKit asks even after the policy refused it, when nothing is leaving.
         if let objectedAt, abs(objectedAt.timeIntervalSinceNow) < 1 { completionHandler(false); return }
         askToNavigateAway { [weak w] leave in
