@@ -728,6 +728,49 @@ final class ControlTests: XCTestCase {
         XCTAssertNil(tab.agentUse, "Stop clears every row")
     }
 
+    @MainActor func testThePillNamesTheStepButNeverWhatIsTyped() throws {
+        func step(_ method: String, _ params: [String: Any] = [:]) throws -> String? {
+            try ControlStep.text(ControlRequest.parse(JSONSerialization.data(withJSONObject: ["method": method, "params": params])))
+        }
+        XCTAssertEqual(try step("browse.open", ["url": "https://shop.example.com/a?token=s3cret"]), "Opening shop.example.com")
+        XCTAssertEqual(try step("browse.eval", ["js": "s3cret"]), "Running a script on the page")
+        XCTAssertEqual(try step("browse.cookies.set", ["name": "a", "value": "s3cret"]), "Setting a cookie")
+        for key in ["x", "X", "Shift+x", "+", "KeyA", "Digit4", "Slash", "Shift+Quote", "hunter2", "Meta+hunter2", "hunter2+Enter"] { XCTAssertEqual(try step("browse.press", ["key": key]), "Typing", key) }
+        XCTAssertEqual(try step("browse.press", ["key": "Enter"]), "Pressing Enter")
+        XCTAssertEqual(try step("browse.press", ["key": "Meta+a"]), "Pressing Meta+a")
+        XCTAssertEqual(try step("browse.press", ["key": "Shift+Tab"]), "Pressing Shift+Tab")
+        XCTAssertEqual(try step("browse.scroll", ["dy": -300]), "Scrolling up")
+        XCTAssertNil(try step("events.wait"))
+        // Every request that shows the pill has words for it, bar the ones for testing Vane.
+        for method in ControlMethods.all where method.touch != .nothing && method.name != "state" {
+            XCTAssertEqual(try step(method.name, ["value": "x", "name": "x"]) == nil, ControlStep.onElement.contains(method.name), method.name)
+        }
+        XCTAssertEqual(ControlStep.text("Clicking", "Place\n order\u{202E}"), "Clicking “Place order”")
+        XCTAssertEqual(ControlStep.text("Clicking", ""), "Clicking")
+        XCTAssertEqual(ControlStep.plain(String(repeating: "a", count: 90)).count, 32)
+    }
+
+    @MainActor func testStopTakesTheStepAndPointerAway() {
+        let activity = AgentControlActivity(), tab = UUID(), click = UUID(), wait = UUID(), box = CGRect(x: 10, y: 20, width: 80, height: 30)
+        activity.beginStep("Clicking", for: click)
+        activity.point(at: box, in: tab, pressed: true)
+        XCTAssertTrue(activity.step == nil && activity.pointer == nil, "nothing shows before the pill does")
+        activity.touch(acting: true, in: nil)
+        activity.beginStep("Clicking “Go”", for: click)
+        activity.point(at: box, in: tab, pressed: true)
+        XCTAssertEqual(activity.step, "Clicking “Go”")
+        XCTAssertEqual(activity.pointer?.box, box)
+        activity.beginStep("Waiting", for: wait)
+        activity.beginStep("Clicking “Go”", for: click)
+        activity.finishStep(for: click)
+        XCTAssertEqual(activity.step, "Waiting", "a step that ended isn't named while another runs")
+        activity.end(stopped: nil)
+        XCTAssertTrue(activity.step == nil && activity.pointer == nil)
+        activity.beginStep("Typing", for: click)
+        activity.point(at: box, in: tab, pressed: false)
+        XCTAssertTrue(activity.step == nil && activity.pointer == nil, "a request still ending after Stop shows nothing")
+    }
+
     func testOverfullAndCutRightsMessagesLeaveNothingOpen() throws {
         func openCount() -> Int { (0..<4096).filter { fcntl(Int32($0), F_GETFD) != -1 }.count }
         var pair: [Int32] = [0, 0]
