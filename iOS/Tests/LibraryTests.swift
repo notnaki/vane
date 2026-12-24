@@ -333,6 +333,16 @@ import WebKit
         [first, second].forEach(browser.close)
     }
 
+    /// What you type finds each matching page once, newest first, however many there are.
+    func testTypingFindsEachMatchingPageOnce() {
+        let browser = Browser()
+        let page = { (n: Int) in URL(string: "https://harbour-\(n).example/")! }
+        browser.syncedHistory = { (0..<24).map { Visit(url: page($0 % 12), title: "Tides", at: Date(timeIntervalSince1970: Double(100 - $0))) } }
+        XCTAssertEqual(browser.suggestions(for: "harbour-").map(\.url), (0..<8).map(page))
+        XCTAssertEqual(browser.suggestions(for: "tides", limit: 200).map(\.url), (0..<12).map(page))
+        XCTAssertEqual(browser.suggestions(for: "harbour-11").count, 1)
+    }
+
     /// An address nothing answered at is not a page you visited.
     func testAnAddressThatNeverOpenedIsNotHistory() async throws {
         let browser = Browser()
