@@ -46,7 +46,7 @@ extension TabStore {
             // It said so already, and nobody has used it since: not asked again every minute.
             if let objected = item.tab.objectedAt, objected > item.tab.lastActive { return false }
             return item.tab.canLeave { [weak self] objects in
-                if !objects { self?.archiveIdleToday(now: now, after: after, cleared: item.tab.id) }
+                if !objects, item.tab.leaveHeard { self?.archiveIdleToday(now: now, after: after, cleared: item.tab.id) }
             }
         })
     }

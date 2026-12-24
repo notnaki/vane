@@ -144,11 +144,10 @@ extension Tab {
     /// How long a page has to answer. Tests raise it: a loaded machine is not a hung page.
     static var leaveLimit = Duration.seconds(1)
 
-    /// Asks the page's leave handlers, showing nothing. True when it has none, or no page.
-    /// Otherwise `answer` hears on a later turn whether it objected; a page nobody has clicked
-    /// or typed in cannot (WebKit's rule, and every browser's).
+    /// Asks the page's leave handlers, showing nothing. True when it has none, or no page, or
+    /// nobody has `touched` it. Otherwise `answer` hears on a later turn whether it objected.
     package func canLeave(_ answer: @escaping @MainActor (_ objects: Bool) -> Void) -> Bool {
-        guard let w = existingWeb, !tornDown, !suspended else { return true }
+        guard let w = existingWeb, !tornDown, !suspended, touched else { return true }
         if leaveCheck != nil { leaveCheck?.answers.append(answer); return false }
         let check = LeaveCheck(answers: [answer]), id = check.id
         leaveCheck = check
@@ -163,10 +162,21 @@ extension Tab {
         }
         // For a page that never answers.
         Task { [weak self] in
-            try? await Task.sleep(for: Self.leaveLimit)
+            try? await Task.sleep(for: Self.leaveLimit, clock: .suspending)
             if self?.leaveCheck?.id == id { self?.leaveChecked(objects: false, heard: false) }
         }
         return false
+    }
+
+    /// Whether the page can be unloaded with nobody there to ask. Not when it said no since the
+    /// user last saw it, nor when it says nothing: after a long sleep every page is slow.
+    package func canLeaveAlone() async -> Bool {
+        if let objectedAt, objectedAt > lastActive { return false }
+        return await withCheckedContinuation { waiting in
+            if canLeave({ [weak self] objects in waiting.resume(returning: !objects && self?.leaveHeard == true) }) {
+                waiting.resume(returning: true)
+            }
+        }
     }
 
     /// What Safari closes a tab with: the page's handlers run, and it stays, though WebKit
@@ -234,7 +244,7 @@ extension Tab {
             return
         }
         // Already asked (`canNavigateAway`), or nobody is looking.
-        guard !leaveAgreed, !w.isOutOfSight else { completionHandler(true); return }
+        guard !leaveAgreed, touched, !w.isOutOfSight else { completionHandler(true); return }
         // Going back, WebKit asks even after the policy refused it, when nothing is leaving.
         if let objectedAt, abs(objectedAt.timeIntervalSinceNow) < 1 { completionHandler(false); return }
         askToNavigateAway { [weak w] leave in

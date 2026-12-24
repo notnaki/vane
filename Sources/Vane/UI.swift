@@ -6908,8 +6908,12 @@ package struct TabMenu: View {
         RegenerateTitleItem(tab: tab)
         Button("Duplicate") { TabActions.duplicate(tab, in: store) }
             .disabled(tab.currentURL == nil)
-        Button("Reload") { tab.reload() }
-            .disabled(tab.currentURL == nil)
+        Button("Reload") {
+            // A page out of sight is taken to be moving on by itself, and not asked about.
+            guard tab.existingWeb?.isOutOfSight == true else { return tab.reload() }
+            store.leaving([tab]) { tab.leaveAgreed = true; tab.reload() }
+        }
+        .disabled(tab.currentURL == nil)
         Button(TabAudio.isMuted(tab) ? "Unmute" : "Mute") { TabAudio.toggleMute(tab) }
         Divider()
         SplitItems(store: store, tab: tab)

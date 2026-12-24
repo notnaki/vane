@@ -32,6 +32,7 @@ import XCTest
             });</script>
             """
         server.pages["/next"] = "<title>Next</title>"
+        server.pages["/framed"] = "<title>Framed</title><iframe src='/edit'></iframe>"
         server.pages["/first"] = "<title>First</title>"
         profile = ProfileManager.shared.create(name: "Leave \(UUID())")
         store = TabStore(profileID: profile.id, session: [])
@@ -61,8 +62,9 @@ import XCTest
         let url = try server.url(path)
         tab.go(url)
         try await settle(tab, at: url)
-        // Counts as the user's own touch, without which WebKit never lets a page object.
-        if dirty { _ = try await tab.web.evaluateJavaScript("window.dirty = true") }
+        guard dirty else { return }
+        _ = try await tab.web.evaluateJavaScript("window.dirty = true")
+        tab.touched = true
     }
 
     private func settle(_ tab: Tab, at url: URL) async throws {
@@ -118,12 +120,75 @@ import XCTest
         _ = try await clean.web.evaluateJavaScript("window.dirty = false")
         clean.go(try server.url("/next", host: "localhost"))
         try await settle(clean, at: try server.url("/next", host: "localhost"))
-        // A part of the same page, and a page the user has not touched.
-        try await show("/edit", in: clean)
+        // A part of the same page.
+        try await show("/edit", in: clean, dirty: true)
         let part = URL(string: try server.url("/edit").absoluteString + "#part")!
-        _ = try await clean.web.evaluateJavaScript("window.dirty = true")
         clean.go(part)
         try await compatibilityWait { clean.web.url == part }
+        _ = try await clean.web.evaluateJavaScript("window.dirty = false")
+        // A page the user has not touched, whatever scripts of Vane's ran in it.
+        for target in [try server.url("/next"), try server.url("/next", host: "localhost")] {
+            try await show("/first", in: clean)
+            try await show("/edit", in: clean)
+            _ = try await clean.web.evaluateJavaScript("window.dirty = true")
+            XCTAssertTrue(clean.canLeave { _ in XCTFail("answered twice") })
+            clean.go(target)
+            try await settle(clean, at: target)
+        }
+        XCTAssertEqual(asked.count, 0)
+    }
+
+    func testTypingOrEditingIsATouchAndAShortcutIsNot() async throws {
+        let tab = try await open("/edit")
+        func press(_ flags: NSEvent.ModifierFlags) throws {
+            let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                windowNumber: 0, context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
+            tab.web.keyDown(with: key)
+        }
+        try press(.command)
+        XCTAssertFalse(tab.touched)
+        try press([])
+        XCTAssertTrue(tab.touched)
+        try await show("/first", in: tab)
+        XCTAssertFalse(tab.touched, "another document")
+        _ = try await tab.web.evaluateJavaScript("""
+            const field = document.body.appendChild(document.createElement('input'));
+            field.value = 'draft'; field.dispatchEvent(new Event('input', {bubbles: true}));
+            """)
+        try await compatibilityWait { tab.touched }
+    }
+
+    /// WebKit answers for a page with no leave handler of its own without asking its frames.
+    func testAnEditorInAFrameIsAskedToo() async throws {
+        let tab = try await open("/framed")
+        try await compatibilityWait { tab.web.title == "Framed" }
+        _ = try await tab.web.evaluateJavaScript("frames[0].dirty = true")
+        tab.touched = true
+        XCTAssertTrue(tab.canLeave { _ in XCTFail("answered twice") }, "the user was never in the frame")
+        _ = try await tab.web.evaluateJavaScript("frames[0].dispatchEvent(new MouseEvent('mousedown'))")
+        store.archive(tab.id)
+        try await compatibilityWait { self.asked.count == 1 }
+        XCTAssertEqual(store.tabs.map(\.id), [tab.id])
+    }
+
+    func testAPageWithUnsavedWorkIsNotUnloaded() async throws {
+        let draft = try await open("/edit", dirty: true), clean = try await open("/edit", dirty: true)
+        _ = try await clean.web.evaluateJavaScript("window.dirty = false")
+        store.current = try await open("/first").id
+        let previous = Prefs.suspendTabs
+        Prefs.suspendTabs = true
+        defer { Prefs.suspendTabs = previous }
+        for tab in [draft, clean] {
+            tab.lastActive = .distantPast
+            await Suspension.suspendIfEligible(tab, underPressure: true, draftCheck: { _ in false })
+        }
+        XCTAssertEqual([draft.suspended, clean.suspended], [false, true])
+        // One that has not said, as after a long sleep, is not taken to have nothing.
+        draft.lastActive = .now
+        _ = try await draft.web.evaluateJavaScript("window.dirty = false; window.busy = 1500")
+        Tab.leaveLimit = .milliseconds(100)
+        let alone = await draft.canLeaveAlone()
+        XCTAssertFalse(alone)
         XCTAssertEqual(asked.count, 0)
     }
 
@@ -188,7 +253,7 @@ import XCTest
         try await compatibilityWait { self.asked.count == 1 }
         // One that runs out of time is let go, and what WebKit says after that is only late.
         Tab.leaveLimit = .milliseconds(100)
-        _ = try await slow.web.evaluateJavaScript("window.busy = 400")
+        _ = try await slow.web.evaluateJavaScript("window.busy = 1500")
         var answers: [Bool] = []
         XCTAssertFalse(slow.canLeave { answers.append($0) })
         try await compatibilityWait { !answers.isEmpty }
@@ -206,8 +271,10 @@ import XCTest
         ToolsHooks.askToLeave = { _, _, _, done in asks += 1; answer = done }
         draft.go(try server.url("/first"))
         try await compatibilityWait { answer != nil }
+        var arrived = false
+        draft.navigationStageObserver = { if $0.stage == "action-received" { arrived = true } }
         draft.go(try server.url("/next", host: "localhost"))
-        try await Task.sleep(for: .milliseconds(150))
+        try await compatibilityWait { arrived }
         answer?(true)
         try await settle(draft, at: try server.url("/next", host: "localhost"))
         XCTAssertEqual(asks, 1)

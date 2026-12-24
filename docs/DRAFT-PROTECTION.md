@@ -54,8 +54,10 @@ WebContent process crash, application crash/force quit, restart, or explicit pag
 close/navigation. A site's own autosave may recover it, but Vane cannot guarantee
 that. A page that itself warns about unsaved changes (`beforeunload`) is asked first
 when you navigate away from it, close its tab or window, archive it, move its tab to a
-Space where it has to load again, or quit; see [Browsing](BROWSING.md). Auto Archive
-leaves such a page where it is.
+Space where it has to load again, or quit; see [Browsing](BROWSING.md). Automatic
+unloading and Auto Archive leave such a page where it is. As in other browsers, a page
+counts only once you have clicked, typed or edited something in it, and a frame inside it
+only when it is from the same site.
 
 The question is the site's to raise: Vane does not raise it from the draft detector
 above. It is not raised for a page out of sight that moves on by itself, for a tab the
@@ -64,7 +66,9 @@ asked about), for Organize Tabs, for deleting a Space or profile, for a tab anot
 Mac closed (iCloud), for a finished row a live folder takes out by itself, for a Peek
 closed by a click on another profile's notification or its picture-in-picture video, or
 while the Mac logs out. A page that does not answer within a
-second is not waited for. Folder locking explicitly parks pages for access protection
+second is not waited for, except by automatic unloading and Auto Archive, which leave it
+alone. On a site that changes pages in place with the Navigation API, the question can come
+up for a link that would have kept the page. Folder locking explicitly parks pages for access protection
 and can also discard volatile form/editor state.
 
 Editors that keep work only in JavaScript, canvas or inaccessible closed shadow

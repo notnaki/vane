@@ -11,10 +11,12 @@ import vane
         let alert = StyledAlert()
         weak var window: NSWindow?
         let completion: @MainActor (Bool) -> Void
+        /// "Leave this page?" about a close or a quit, whatever page the tab has by then.
+        let closing: Bool
         var closeObserver: NSObjectProtocol?
 
-        init(window: NSWindow, completion: @escaping @MainActor (Bool) -> Void) {
-            self.window = window; self.completion = completion
+        init(window: NSWindow, closing: Bool = false, completion: @escaping @MainActor (Bool) -> Void) {
+            self.window = window; self.closing = closing; self.completion = completion
         }
 
         func stopObserving() {
@@ -88,8 +90,10 @@ import vane
         // Only a page moving on by itself can keep asking; closing a tab always asks.
         let site = navigating ? "leave " + (tab.currentURL?.host() ?? "") : nil   // apart from its alerts
         if let site, tab.dialogPolicy.isSuppressed(site) { completion(true); return }
-        let request = Pending(window: window, completion: completion)
+        let request = Pending(window: window, closing: !navigating, completion: completion)
         let alert = request.alert
+        // Over a sheet AppKit turns a logout down by itself, unless the sheet says otherwise.
+        alert.window.preventsApplicationTerminationWhenModal = false
         alert.messageText = names.count == 1 ? "Leave this page?" : "Leave \(names.count) pages?"
         alert.informativeText = leaveText(names)
         alert.symbol = "pencil.and.outline"
@@ -128,8 +132,11 @@ import vane
     package static func showing(tabID: UUID) -> Bool { pending[tabID] != nil }
 
     /// Resolves WebKit once when navigation, teardown or a closing window ends the dialog.
-    static func cancel(tabID: UUID) {
-        guard let request = pending.removeValue(forKey: tabID) else { return }
+    /// `moved`: a navigation, which leaves a question about closing up. A page that reloads
+    /// itself each time it is asked would otherwise answer Stay, and never close.
+    static func cancel(tabID: UUID, moved: Bool = false) {
+        guard let request = pending[tabID], !(moved && request.closing) else { return }
+        pending.removeValue(forKey: tabID)
         request.stopObserving()
         request.window?.endSheet(request.alert.window, returnCode: .abort)
         request.alert.window.orderOut(nil)
