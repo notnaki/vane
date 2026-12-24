@@ -1472,6 +1472,7 @@ final class TrafficLightRest: NSView {
         func windowDidDeminiaturize(_ n: Notification) {
             MainActor.assumeIsolated { store.onScreenTabs.forEach(PictureInPicture.exitIfAuto) }
         }
+        func windowShouldClose(_ sender: NSWindow) -> Bool { LeavePrompt.closes(sender) }
         func windowWillClose(_ n: Notification) {
             MainActor.assumeIsolated {
                 Session.enqueueSave()
@@ -3021,6 +3022,8 @@ extension TabStore {
     /// The window is already out of `TabStore.all`.
     static func closed(profile id: UUID) {
         let open = TabStore.all.filter { !$0.isPrivate && !$0.isLittle && !$0.isParked }
+        // ⌥-click on a close button, with one of the others waiting for its page to answer.
+        guard !open.contains(where: { $0.everyTab.contains { $0.leaveCheck != nil } }) else { return }
         // The last window of all is where the next launch starts, not one put away.
         if !open.isEmpty, !open.contains(where: { $0.profileID == id }) { closedProfiles.insert(id) }
     }

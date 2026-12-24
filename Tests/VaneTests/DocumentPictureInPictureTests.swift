@@ -79,6 +79,9 @@ import XCTest
         tab.lastActive = .distantPast
         XCTAssertEqual(tab.lastUsed, Tab.usedNow, "In use while its window is open")
 
+        _ = try await js("addEventListener('beforeunload', event => event.preventDefault()); return ''", in: made.tab.web)
+        made.tab.touched = true
+        XCTAssertTrue(made.tab.canLeave { _ in }, "It closes without a question, as in Chrome")
         panel.performClose(nil)
         try await compatibilityWait {
             try await self.js("return String(pip.closed && documentPictureInPicture.window === null && document.getElementById('clock') !== null)") == "true"

@@ -144,7 +144,7 @@ import SwiftUI
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 ExternalApps.dismiss(for: self.tab)   // a window with a sheet up refuses to close
-                self.window?.performClose(nil)
+                self.window?.close()   // the page's own doing: nothing to ask it about
             }
         }
     }
@@ -173,6 +173,10 @@ import SwiftUI
         }
         return NSSize(width: dimension(width, fallback: 500, maximum: available.width),
                       height: dimension(height, fallback: 600, maximum: available.height))
+    }
+
+    package func windowShouldClose(_ sender: NSWindow) -> Bool {
+        LeavePrompt.clear([tab]) { [weak sender] leave in if leave { sender?.close() } }
     }
 
     package func windowWillClose(_ notification: Notification) {

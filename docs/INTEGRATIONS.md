@@ -140,6 +140,13 @@ trackers**. The built-in list works offline. Add more under **Content Blocking**
 | **Link Local File…** | Rereads the file every 30 seconds while Vane runs, and after launch and wake |
 | **Subscribe by URL** | Downloads an HTTPS list daily, without your cookies; **Update Now** checks at once |
 
+**Hide cookie banners** subscribes to [EasyList's list of cookie
+notices](https://ublockorigin.github.io/uAssets/thirdparties/easylist-cookies.txt) and works
+wherever a profile blocks ads. It is off by default. Vane hides the notices and doesn't answer
+them, so a site may treat you as not having chosen. Some notices still show, because the list
+gets rid of them by answering, which Vane doesn't do. If a page won't scroll or work with its
+notice hidden, turn blocking off for that site.
+
 Lists are shared by all profiles; the on/off switch and site exceptions belong to each
 profile. Each list has **Use these rules**, **Refresh automatically**, **Relink…**,
 **Unsupported Rules…** and **Remove**. A list that fails to update keeps its last working
@@ -151,8 +158,8 @@ reloads. **Site Controls → ⋯ → Filter Lists and Diagnostics…** shows upd
 unsupported rules and your exceptions. Choices made in private windows aren't saved.
 
 Vane supports the common EasyList syntax: anchors, wildcards, exceptions, resource and
-party options, domain restrictions, CSS element hiding, `$match-case`, `$badfilter` and
-simple regular expressions. Rules it can't represent are skipped and listed under
+party options, domain restrictions, CSS element hiding and its `#@#` exceptions, `$match-case`,
+`$badfilter` and simple regular expressions. Rules it can't represent are skipped and listed under
 **Unsupported Rules…**, never approximated.
 
 uBlock Origin scriptlets (`example.com##+js(…)`) run in each matching page and frame

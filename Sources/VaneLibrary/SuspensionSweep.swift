@@ -147,7 +147,11 @@ import vane
             || (MediaState.shared.isPlaying(tab) && !TabAudio.isMuted(tab))
         fresh.hasInput = hasInput
         let currentLimit = underPressure ? 0 : idleLimit
-        if Prefs.suspendTabs, Suspension.shouldSuspend(fresh, after: currentLimit) { tab.suspend() }
+        // Last, since the page hears it is being left: work the draft check cannot see.
+        guard Prefs.suspendTabs, Suspension.shouldSuspend(fresh, after: currentLimit), await tab.canLeaveAlone(),
+              tab.existingWeb === web, tab.readingDocumentGeneration == document, tab.lastActive == lastActive,
+              tab.presentationOwner == owner, currentFacts(tab, now: .now)?.active == false else { return }
+        tab.suspend()
     }
 
     static func sweep(now: Date) {

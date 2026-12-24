@@ -256,7 +256,12 @@ import WebKit
     /// is being brought back, so it returns on the page it was left on rather than reloading.
     static func open(_ url: URL, from source: Tab, in parent: TabStore, parked: Parked? = nil) {
         guard let host = parent.window else { return }
-        close(animated: false)                      // one at a time
+        if let live {                               // one at a time
+            return live.store.leaving(live.store.tabs) {
+                close(animated: false)
+                open(url, from: source, in: parent, parked: parked)
+            }
+        }
 
         // A Peek is a page of the window it floats over, so it is private exactly when that
         // window is: nothing peeked out of a Private Window reaches history or the disk.
@@ -364,6 +369,24 @@ import WebKit
 
     // MARK: - Closing
 
+    /// Closed by the user, who is asked first if the page has unsaved work; see `LeavePrompt`.
+    static func dismiss() {
+        guard let session = live else { return }
+        session.store.leaving(session.store.tabs) { if live === session { close() } }
+    }
+
+    /// Runs `go`, which closes any Peek over `parent`, once that Peek's page may go.
+    static func leaves(_ parent: TabStore, _ go: @escaping @MainActor () -> Void) {
+        guard let live, live.parent === parent else { return go() }
+        live.store.leaving(live.store.tabs, go)
+    }
+
+    /// The same for bringing forward `held`, the store of a profile parked behind a window.
+    package static func leaves(for held: TabStore?, _ go: @escaping @MainActor () -> Void) {
+        guard let live, let window = held?.parkedIn, live.parent.window === window else { return go() }
+        leaves(live.parent, go)
+    }
+
     /// Springs out, then really goes. `animated: false` is for the paths where there is
     /// nothing left to animate over: the parent window closing, or a second Peek replacing
     /// this one.
@@ -420,10 +443,9 @@ import WebKit
     // MARK: - ⌘O
 
     /// Arc's "Open as tab": the page becomes a real tab beside the one the link was clicked
-    /// in, on the same page with the same back/forward list — `park` + `resume`, the hand-off
-    /// `LittleArc.move` uses.
+    /// in, on the same page with the same back/forward list.
     static func openAsTab(inSplit: Bool = false) {
-        guard let session = live, let page = LittleArc.page(of: session.store) else { return }
+        guard let session = live, LittleArc.page(of: session.store) != nil else { return }
         let target = session.parent
         if inSplit {
             guard !target.isLittle, target.tabs.contains(where: { $0.id == session.source }) else { return }
@@ -433,6 +455,20 @@ import WebKit
                 return
             }
         }
+        // The card grows with the page still on it while the tab loads that page again. Where
+        // that would lose something, unsaved work or a private page's sign-ins, or there is
+        // nothing to grow, the page itself becomes the tab (`LittleArc.give`).
+        guard !inSplit, !Motion.reduced, !session.store.isPrivate, let tab = session.store.active else {
+            return handOver(session, inSplit: inSplit, itself: true)
+        }
+        if tab.canLeave({ objects in
+            if live === session { handOver(session, inSplit: false, itself: objects) }
+        }) { handOver(session, inSplit: false, itself: false) }
+    }
+
+    private static func handOver(_ session: Session, inSplit: Bool, itself: Bool) {
+        guard let page = LittleArc.page(of: session.store) else { return }
+        let target = session.parent
         live = nil                                  // the hand-off closes it; don't re-arm reopen
         Mark.shared.set(nil, nil)
         session.watchers.forEach(NotificationCenter.default.removeObserver)
@@ -443,11 +479,13 @@ import WebKit
         // The Peek's own page stays on top while the tab resumes underneath it, so the
         // swap lands on a loaded page rather than a blank one.
         Motion.list {
-            let moved = target.newTabBeside(session.source)
-            LittleArc.hand(page, into: moved, of: target, from: session.store, saying: "Opened as a tab.")
-            if inSplit { target.addPane(moved.id, beside: session.source) }
+            let saying = "Opened as a tab."
+            let moved = itself ? LittleArc.give(from: session.store, to: target, beside: session.source, saying: saying) : nil
+            let tab = moved ?? target.newTabBeside(session.source)
+            if moved == nil { LittleArc.hand(page, into: tab, of: target, from: session.store, saying: saying) }
+            if inSplit { target.addPane(tab.id, beside: session.source) }
         }
-        guard !inSplit, !Motion.reduced else { return dismantle(session) }
+        guard !itself else { return dismantle(session) }
         // The tab has the page now: the card on top is only a picture of it. Clicks go
         // through to the tab, and the Peek's copy stops playing so nothing sounds twice.
         session.window.ignoresMouseEvents = true
@@ -531,7 +569,7 @@ import WebKit
                 session.store.focusPage()
                 return true
             }
-            if !TabActions.stopLoading(in: session.window) { close() }
+            if !TabActions.stopLoading(in: session.window) { dismiss() }
             return true
         }
         if mods == [.command], event.chordCharacters?.lowercased() == "o" {
@@ -557,7 +595,7 @@ final class PeekWindow: NSWindow, NSWindowDelegate {
     }
     /// ⌘W arrives here through `TabStore.closeOrArchive`, which a Peek's store answers as a
     /// Little Arc's does. AppKit's own `performClose` beeps on a window with no close button.
-    override func performClose(_ sender: Any?) { MainActor.assumeIsolated { Peek.close() } }
+    override func performClose(_ sender: Any?) { MainActor.assumeIsolated { Peek.dismiss() } }
     /// However this window came to be closing — our own close, the app quitting, AppKit
     /// taking it with its parent — the page goes down and the store stops being one of
     /// `TabStore.all`.
@@ -613,7 +651,7 @@ private struct PeekView: View {
                 // gesture on a shape — a gesture is invisible to VoiceOver and to Full
                 // Keyboard Access, so the trait said "button" for something nothing but a
                 // mouse could press.
-                Button { Peek.close() } label: {
+                Button { Peek.dismiss() } label: {
                     Look.peekScrim.opacity(shown.on && !shown.expanded ? 1 : 0).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -698,7 +736,7 @@ private struct PeekBar: View {
     var body: some View {
         VStack(spacing: Look.peekButtonGap) {
             PeekButton("xmark", "Close Peek (Esc)"
-                       + (origin.map { "\n" + $0.origin + " — " + $0.connection } ?? "")) { Peek.close() }
+                       + (origin.map { "\n" + $0.origin + " — " + $0.connection } ?? "")) { Peek.dismiss() }
             PeekButton("arrow.up.left.and.arrow.down.right", "Open as Tab (\u{2318}O)") { Peek.openAsTab() }
             PeekButton("rectangle.split.2x1", "Add to Split") {
                 Peek.openAsTab(inSplit: true)

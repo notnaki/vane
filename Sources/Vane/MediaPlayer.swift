@@ -817,7 +817,7 @@ struct MediaTrayView: View {
         PictureInPicture.exitIfAuto(tab)
         media.returned(to: tab)
         if owner === store { store.reveal(tab.id) }
-        else { Windows.reveal(tab, in: owner) }
+        else { Peek.leaves(for: owner) { Windows.reveal(tab, in: owner) } }
     }
 
     private func player(_ tab: Tab) -> some View {

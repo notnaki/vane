@@ -58,7 +58,8 @@ package struct PageDialogPolicy {
     }
 
     /// Resolves WebKit once when navigation, teardown or a closing window ends the dialog.
-    static func cancel(tabID: UUID) { ToolsHooks.cancelPageDialog(tabID) }
+    /// `moved`: by a navigation.
+    static func cancel(tabID: UUID, moved: Bool = false) { ToolsHooks.cancelPageDialog(tabID, moved) }
 }
 
 extension Tab {

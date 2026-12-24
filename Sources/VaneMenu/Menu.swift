@@ -299,8 +299,12 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     let incognito = Windows.current?.isPrivate == true
     let switchers = manager.profiles.map { profile in
         let entry = item(profile.name, "") {
-            _ = Windows.switchTo(profile: profile)
-            rebuild()          // switchTo does not rebuild, and every checkmark below moved
+            let held = Windows.current(in: profile.id) == nil
+                ? TabStore.all.first { $0.isParked && $0.profileID == profile.id } : nil
+            Peek.leaves(for: held) {
+                _ = Windows.switchTo(profile: profile)
+                rebuild()          // switchTo does not rebuild, and every checkmark below moved
+            }
         }
         entry.state = !incognito && manager.active.id == profile.id ? .on : .off
         return entry
@@ -574,8 +578,10 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     guard let s = Windows.commandTarget else { return }
     let doomed = s.tabs.filter { $0.kind == .today }
     guard !doomed.isEmpty else { return }
-    let count = s.archiveToday(doomed.map(\.id))
-    axAnnounce("Archived \(count) tab\(count == 1 ? "" : "s").")
+    s.leaving(doomed) {
+        let count = s.archiveToday(doomed.map(\.id))
+        axAnnounce("Archived \(count) tab\(count == 1 ? "" : "s").")
+    }
 }
 
 /// The window a Space menu item acts on: the frontmost *ordinary* browser window. A Little
