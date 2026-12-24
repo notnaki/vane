@@ -4775,7 +4775,7 @@ package struct Stash {
     func goInstant(_ input: String, from tab: Tab) {
         let id = tab.id, page = tab.existingWeb?.url
         let looksUp = InstantLinks.split(input).contains { InstantLinks.shouldResolve($0, isPrivate: isPrivate) }
-        tab.instantLookup?.cancel()
+        if tab.instantLookup != nil { tab.stop() }
         if looksUp {
             if tab.currentURL == nil { tab.title = input; tab.address = input }
             tab.progress = 0.08
@@ -4795,6 +4795,8 @@ package struct Stash {
                 return
             }
             tab.editing = false
+            // The search is not the page's name: pinned before its title arrives, the row would keep it.
+            if looksUp, page == nil, tab.title == input { tab.title = TabStore.homeTitle(known: nil, url: first) }
             tab.go(first)
             openBeside(urls.dropFirst())
         }

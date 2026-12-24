@@ -30,11 +30,12 @@ import XCTest
             TabStore.all.removeAll { $0 === store }
         }
         window.contentView?.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(300))
         func fields(_ view: NSView) -> [NSTextField] {
             ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
         }
-        let field = try XCTUnwrap(fields(window.contentView!).first { $0.delegate is CommandField.Coordinator })
+        func bar() -> NSTextField? { fields(window.contentView!).first { $0.delegate is CommandField.Coordinator } }
+        for _ in 0..<250 where bar() == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let field = try XCTUnwrap(bar())
         let coordinator = try XCTUnwrap(field.delegate as? CommandField.Coordinator)
         field.stringValue = "swift docs"
         coordinator.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
@@ -46,6 +47,7 @@ import XCTest
         XCTAssertEqual(made.title, "swift docs")
         XCTAssertEqual(made.address, "swift docs")
         for _ in 0..<250 where made.currentURL == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(TidyTitles.realTitle(made.title, at: made.currentURL), "the search is not the page's name")
         XCTAssertEqual(asked, ["swift docs"])
         XCTAssertEqual(store.tabs.count, 1)
         XCTAssertEqual(made.currentURL, answer)
@@ -70,6 +72,9 @@ import XCTest
         store.goInstant("swift docs", from: tab)
         XCTAssertTrue(tab.loading)
         await Task.yield()
+        store.goInstant(",", from: tab)                         // nothing to look up: it only ends the first
+        XCTAssertFalse(tab.loading)
+        store.goInstant("swift docs", from: tab)
         tab.stop()
         XCTAssertFalse(tab.loading)
         for _ in 0..<100 where !answered { try await Task.sleep(for: .milliseconds(20)) }
