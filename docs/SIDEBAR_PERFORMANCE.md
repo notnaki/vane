@@ -113,3 +113,26 @@ Results apply to these fixtures and this machine. Active web pages, cross-profil
 saved metadata, cold restore, different hardware and minimum-runtime macOS 26
 performance are outside this comparison. No claim is made that the retained fix
 resolves the remaining eager row-layout stalls.
+
+# Which prepared Space slides a change keeps — 2026-12-24
+
+Idle preparation keeps one hidden slide per neighbouring Space, of two hosting trees each:
+this Space's rows and the neighbour's. A change to the sidebar still retires every slide at
+once, so a swipe never takes one that predates it. The next idle preparation then draws again
+only the trees whose `SpacePreviewList.Ink`, colours or window width differ. With two
+neighbours in this profile, that is four trees:
+
+| Change | Trees drawn again |
+| --- | --- |
+| Another tab selected in this Space | this Space's two |
+| Tab opened, closed or moved, or a folder folded, in this Space | this Space's two; built new when the list is lazy (40 or fewer tabs and folders, or over 128) |
+| Rows, name or icon of one neighbour | that neighbour's one |
+| A Space saved, or a change in another window, that alters no row here | none |
+| Colours, light or dark, window width | the ones whose colours changed; all four for the width |
+| Sidebar frame, order of the Spaces, another profile | new slides |
+| Anything, while a folder of the profile is locked | all of its trees |
+| Mac style, memory pressure | everything is dropped |
+
+The captures are still taken each time, to compare. In a windowless SwiftUI model of the rows
+(not Vane), comparing took 0.03–0.13 ms, handing a tree the same rows again 1–1.5 ms and
+building a tree 20–60 ms. Vane itself was not timed.

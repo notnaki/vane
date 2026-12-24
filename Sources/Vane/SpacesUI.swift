@@ -915,6 +915,87 @@ package struct SpacePreviewList: View, Equatable {
             || rows.pinned.map(\.id) == shown.rows.pinned.map(\.id) && rows.today.map(\.id) == shown.rows.today.map(\.id))
     }
 
+    /// All that a capture's rows are drawn from. Two captures of equal ink are one picture, so
+    /// a tree that drew the first can stand for the second as it is (`ProfileSpaceSlide.renew`).
+    /// What `row`, `tidy` or `favoriteGrid` starts to read belongs in here too, unless the view
+    /// reading it observes it. Colours and widths are the tree's root's.
+    struct Ink: Equatable {
+        /// A live tab's part of a row. A tab does not publish its name, address or mute.
+        struct Page: Equatable {
+            let tab: ObjectIdentifier, facts: SidebarTabFacts, kind: TabKind, atHome: Bool
+            let icon: NSImage?, reveal: TitleReveal, agent: AgentUse?, marks: [Bool]
+            let pr: GitHub.Row?, subtitle: String?
+        }
+        struct Line: Equatable {
+            let id: String, depth: Int, selected: Bool
+            var ticked = false
+            var folder: Folder?, showsArrivals = false
+            var pages: [Page] = [], activePane: UUID?
+            /// A saved row's or tile's, which has no live tab.
+            var title = "", address: URL?, developer = false, pr: GitHub.Row?, subtitle: String?
+        }
+        let profile: UUID, name: String, icon: String?
+        /// The store, live folders, pointer and icons the rows observe.
+        let sources: [ObjectIdentifier?]
+        let unlocked: Set<UUID>
+        let pinnedAvailable: Bool, pinnedCollapsed: Bool, eager: Bool
+        let rowBudget: Int, scrollOffset: CGFloat
+        let todayCount: Int, tidy: TidyTabs.Control
+        let favorites: [Line], pinned: [Line], today: [Line]
+    }
+
+    /// nil when the picture cannot be vouched for, and has to be drawn again: while something in
+    /// the profile is locked. Rows then take other names (`TidyTitles.shadowsLockedRow`), and
+    /// a mounted row may have drawn the other one while the folder was open.
+    func ink() -> Ink? {
+        guard !TabStore.all.contains(where: { $0.profileID == space.profileID && $0.hasLockedRows }) else { return nil }
+        let sources: [AnyObject?] = [renderStore, live, pointer, Favicons.cache(for: space.profileID)]
+        return Ink(profile: space.profileID, name: space.name, icon: space.icon,
+                   sources: sources.map { source in source.map { ObjectIdentifier($0) } }, unlocked: unlocked,
+                   pinnedAvailable: pinnedAvailable, pinnedCollapsed: pinnedCollapsed, eager: eagerlyMountsVisibleRows,
+                   rowBudget: rowBudget, scrollOffset: scrollOffset, todayCount: todayCount, tidy: tidyControl,
+                   favorites: includingFavorites ? favoriteItems.map { line($0.url, $0.tab) } : [],
+                   pinned: rows.pinned.map { line($0) }, today: rows.today.map { line($0) })
+    }
+
+    private func line(_ url: URL?, _ tab: Tab?) -> Ink.Line {
+        var line = Ink.Line(id: url?.absoluteString ?? "", depth: 0, selected: tab != nil && tab?.id == selectedID)
+        if let tab { line.pages = [page(tab, pr: nil)] }
+        else { line.address = url.flatMap { saved[$0.absoluteString]?.page ?? $0 } }
+        return line
+    }
+
+    private func line(_ row: Row) -> Ink.Line {
+        var line = Ink.Line(id: row.id, depth: row.depth, selected: isSelected(row))
+        if case .folder(let folder, _, let showsArrivals) = row {
+            line.folder = folder
+            line.showsArrivals = showsArrivals
+        } else if let tab = liveTab(for: row) {
+            line.ticked = selection.contains(tab.id)
+            if let shown = pane(of: tab) {
+                line.activePane = shown.split.activeTab
+                line.pages = shown.panes.map { page($0, pr: capturedPRs[$0.id]) }
+            } else {
+                line.pages = [page(tab, pr: row.pr)]
+            }
+        } else {
+            line.title = title(for: row)
+            line.address = pageURL(for: row, saved: saved, tab: nil)
+            line.developer = line.address.map { DeveloperMode.wants($0, profile: space.profileID) } ?? false
+            line.pr = row.pr
+            line.subtitle = row.pr?.subtitle
+        }
+        return line
+    }
+
+    private func page(_ tab: Tab, pr: GitHub.Row?) -> Ink.Page {
+        Ink.Page(tab: ObjectIdentifier(tab), facts: SidebarTabFacts(tab), kind: tab.kind, atHome: tab.atHome,
+                 icon: tab.favicon, reveal: tab.titleReveal, agent: tab.agentUse,
+                 marks: [tab.audible, TabAudio.isMuted(tab), tab.developer, tab.inMeetCall,
+                         tab.sidebarSleeping, tab.needsRecovery, tab.easelID != nil],
+                 pr: pr, subtitle: pr?.subtitle)
+    }
+
     package enum Row {
         case folder(Folder, depth: Int = 0, showsArrivals: Bool = false)
         case blank(Tab, depth: Int = 0)
@@ -1106,8 +1187,7 @@ package struct SpacePreviewList: View, Equatable {
 
     /// Draw the same housekeeping controls with inert actions while the preview moves.
     private var tidy: some View {
-        let control = TidyTabs.control(today: todayCount, threshold: TidyTabs.threshold,
-            enabled: TidyTabs.enabled, running: tidyRunning)
+        let control = tidyControl
         return SidebarTidySurface {
             switch control {
             case .hidden: EmptyView()
@@ -1123,18 +1203,28 @@ package struct SpacePreviewList: View, Equatable {
         }
     }
 
+    private var tidyControl: TidyTabs.Control {
+        TidyTabs.control(today: todayCount, threshold: TidyTabs.threshold,
+                         enabled: TidyTabs.enabled, running: tidyRunning)
+    }
+
     private var newTab: some View {
         SidebarRow(icon: "plus", title: "New Tab", selected: false, dimmed: true, action: {})
+    }
+
+    /// The split a tab is a pane of, focused as its row shows it, and the panes to draw.
+    private func pane(of tab: Tab) -> (split: Split, panes: [Tab])? {
+        guard let split = splits.first(where: { $0.contains(tab.id) }) else { return nil }
+        let focused = selectedID.flatMap { split.contains($0) ? split.focusing($0) : nil } ?? split
+        let candidates = (liveTabs ?? []) + favoriteItems.compactMap(\.tab)
+        return (focused, focused.tabs.compactMap { id in candidates.first { $0.id == id } })
     }
 
     @ViewBuilder private func row(_ row: Row, selected: Bool) -> some View {
         Group {
             if let tab = liveTab(for: row), let renderStore {
-                if let split = splits.first(where: { $0.contains(tab.id) }) {
-                    let focused = selectedID.flatMap { split.contains($0) ? split.focusing($0) : nil } ?? split
-                    let candidates = (liveTabs ?? []) + favoriteItems.compactMap(\.tab)
-                    let panes = focused.tabs.compactMap { id in candidates.first { $0.id == id } }
-                    PaneStrip(store: renderStore, split: focused, panes: panes, selected: selected,
+                if let shown = pane(of: tab) {
+                    PaneStrip(store: renderStore, split: shown.split, panes: shown.panes, selected: selected,
                               ticked: selection.contains(tab.id), previewPRs: capturedPRs)
                 } else {
                     SidebarTabPresentation(store: renderStore, tab: tab, returnHovering: .constant(false),
@@ -1456,13 +1546,7 @@ private struct SpaceSwipe: ViewModifier {
     /// Keep their work behind a quiet interval, even if another publisher reschedules it.
     func postponePreparation(in store: TabStore, by delay: TimeInterval, preservingSurfaces: Bool = false) {
         preparationNotBefore = max(preparationNotBefore, ProcessInfo.processInfo.systemUptime + delay)
-        cancelPreparation()
-        // Invalidate reuse immediately, but retain the hidden trees until idle: their
-        // AppKit/SwiftUI teardown is also expensive on the first scroll event.
-        if !preservingSurfaces {
-            stalePreparedSlides.append(contentsOf: preparedSlides.values)
-            preparedSlides.removeAll()
-        }
+        if preservingSurfaces { cancelPreparation() } else { invalidatePreparation() }
         schedulePreparation(in: store)
     }
 
@@ -1570,6 +1654,8 @@ private struct SpaceSwipe: ViewModifier {
             // milliseconds on a full profile, past 200 at worst) that froze any input arriving
             // in it. One tree per turn instead; any change between turns cancels the rest.
             var steps: [() -> Void] = []
+            // This Space's side is the same for each neighbour, but for the favourites.
+            var origins: [Bool: SpacePreviewList] = [:]
             for (target, direction) in targets {
                 let favorites = target.profileID != store.profileID
                 guard let anchor = favorites ? store.spaceGesture.stripView : store.spaceGesture.sectionsView,
@@ -1577,7 +1663,8 @@ private struct SpaceSwipe: ViewModifier {
                 var slide: ProfileSpaceSlide?
                 steps.append { [unowned self] in
                     let frame = anchor.convert(anchor.bounds, to: host), width = SidebarWidth.inWindow(store)
-                    let outgoing = store.swipePreview(in: origin, includingFavorites: favorites)
+                    let outgoing = origins[favorites] ?? store.swipePreview(in: origin, includingFavorites: favorites)
+                    origins[favorites] = outgoing
                     let incoming = store.swipePreview(in: target)
                     let spare = self.stalePreparedSlides.firstIndex { $0.targetID == target.id }
                         .map { self.stalePreparedSlides.remove(at: $0) }
