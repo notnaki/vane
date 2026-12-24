@@ -514,13 +514,15 @@ struct HIDDeviceInfo: Equatable, Sendable {
     }
 }
 
-/// One open device, as WebHID.swift uses it. The fixtures have one of their own.
+/// One open device, as WebHID.swift uses it. The fixtures have one of their own. Reports are
+/// handed over on the main actor, where the page's calls arrive in order: a hop off it first
+/// would let one of a run of `sendReport`s the page did not wait for overtake another.
 protocol HIDTransport: AnyObject, Sendable {
     /// False when the device refused the report, or is closed.
-    func send(_ type: HIDReportType, id: UInt8, data: Data) async -> Bool
+    @MainActor func send(_ type: HIDReportType, id: UInt8, data: Data) async -> Bool
     /// The feature report as the device returned it: for a numbered report that starts
     /// with its id, as it does in Chrome.
-    func feature(id: UInt8, length: Int) async -> Data?
+    @MainActor func feature(id: UInt8, length: Int) async -> Data?
     func close()
 }
 
@@ -583,7 +585,7 @@ final class HIDConnection: HIDTransport, @unchecked Sendable {
 
     deinit { buffer.deallocate() }
 
-    func send(_ type: HIDReportType, id: UInt8, data: Data) async -> Bool {
+    @MainActor func send(_ type: HIDReportType, id: UInt8, data: Data) async -> Bool {
         await run(false) { [self] in
             // macOS wants the id in front of a numbered report and nothing in front of report 0.
             let bytes = id == 0 ? [UInt8](data) : [id] + data
@@ -592,7 +594,7 @@ final class HIDConnection: HIDTransport, @unchecked Sendable {
         }
     }
 
-    func feature(id: UInt8, length: Int) async -> Data? {
+    @MainActor func feature(id: UInt8, length: Int) async -> Data? {
         await run(nil) { [self] in
             var bytes = [UInt8](repeating: 0, count: max(length, 1)), count = CFIndex(max(length, 1))
             guard IOHIDDeviceGetReport(device, kIOHIDReportTypeFeature, CFIndex(id), &bytes, &count) == kIOReturnSuccess,
@@ -602,7 +604,7 @@ final class HIDConnection: HIDTransport, @unchecked Sendable {
     }
 
     /// One blocking call at a time, off the main thread, and none once closed.
-    private func run<T: Sendable>(_ refused: T, _ call: @escaping @Sendable () -> T) async -> T {
+    @MainActor private func run<T: Sendable>(_ refused: T, _ call: @escaping @Sendable () -> T) async -> T {
         guard pending.add(1, ordering: .relaxed).newValue <= Self.maxPending else {
             pending.subtract(1, ordering: .relaxed)
             return refused

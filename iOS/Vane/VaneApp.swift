@@ -7,6 +7,8 @@ import AVFoundation
     private var model: AppModel { .shared }
     private var browser: Browser { model.browser }
     @Environment(\.scenePhase) private var phase
+    /// Vane has been in the background since it was last in front.
+    @State private var away = false
     var body: some Scene {
         WindowGroup {
             RootView().environment(model.library).environment(model.browser).environment(model.sync)
@@ -21,27 +23,39 @@ import AVFoundation
                 }
         }
         .onChange(of: phase) { _, phase in
-            if phase == .active { model.browser.archiveIdle(); Task { await model.sync.run() } }
+            if phase == .active {
+                model.browser.archiveIdle()
+                // Control Center, a notification or a Face ID prompt also ends here: no second
+                // exchange within a minute for those, unless the last one failed. Coming back from another app always syncs.
+                if away || (!model.sync.busy && model.sync.status != "Up to date") || (model.sync.lastSuccess?.timeIntervalSinceNow ?? -.infinity) < -60 { Task { await model.sync.run() } }
+                away = false
+            }
             // Pending tab and history writes land before the app can be suspended.
-            if phase == .background { model.browser.flush(wait: true); model.library.flush(); model.sync.finishInBackground() }
+            if phase == .background { away = true; model.browser.flush(wait: true); model.library.flush(); model.sync.finishInBackground() }
         }
         // A hardware keyboard on iPad (and iPhone): the Mac's shortcuts, listed when ⌘ is held.
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Tab") { browser.editing = .newTab }.keyboardShortcut("t")
-                Button("Open Location") { browser.editing = browser.selected == nil ? .newTab : .current }.keyboardShortcut("l")
-                Button("Close Tab") { if let tab = browser.selected { browser.close(tab) } }.keyboardShortcut("w")
-                Button("Reopen Closed Tab") { browser.reopenClosed() }.keyboardShortcut("t", modifiers: [.command, .shift])
+                Button("New Tab") { uncovered { browser.editing = .newTab } }.keyboardShortcut("t")
+                Button("Open Location") { uncovered { browser.editing = browser.selected == nil ? .newTab : .current } }.keyboardShortcut("l")
+                Button("Close Tab") { uncovered { if let tab = browser.selected { browser.close(tab) } } }.keyboardShortcut("w")
+                Button("Reopen Closed Tab") { uncovered { browser.reopenClosed() } }.keyboardShortcut("t", modifiers: [.command, .shift])
             }
             CommandMenu("Page") {
-                Button("Reload") { browser.selected?.reload() }.keyboardShortcut("r")
-                Button("Back") { browser.selected?.webView.goBack() }.keyboardShortcut("[")
-                Button("Forward") { browser.selected?.webView.goForward() }.keyboardShortcut("]")
-                Button("Find on Page") { browser.selected?.find() }.keyboardShortcut("f")
-                Button("Show All Tabs") { browser.editing = nil; browser.select(nil) }.keyboardShortcut("\\", modifiers: [.command, .shift])
+                Button("Reload") { uncovered { browser.selected?.reload() } }.keyboardShortcut("r")
+                Button("Back") { uncovered { browser.selected?.webView.goBack() } }.keyboardShortcut("[")
+                Button("Forward") { uncovered { browser.selected?.webView.goForward() } }.keyboardShortcut("]")
+                Button("Find on Page") { uncovered { browser.selected?.find() } }.keyboardShortcut("f")
+                Button("Show All Tabs") { uncovered { browser.editing = nil; browser.select(nil) } }.keyboardShortcut("\\", modifiers: [.command, .shift])
             }
         }
     }
+}
+
+/// Not while a sheet or a question is up: a shortcut would act on the page behind it.
+@MainActor private func uncovered(_ action: () -> Void) {
+    let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+    if window?.rootViewController?.presentedViewController == nil { action() }
 }
 
 @MainActor final class AppModel {

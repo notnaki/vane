@@ -215,9 +215,9 @@ import XCTest
                     await name(info.getCharacteristic('serial_number_string')), (await info.getCharacteristics()).length,
                     await name(cccd.writeValue(new Uint8Array([1, 0]))), await name(control.readValue()),
                     await name(control.writeValueWithoutResponse(new Uint8Array([1]))), await name(control.writeValue(new Uint8Array(513))),
-                    await name(hr.getCharacteristic('battery_level')), await name(device.watchAdvertisements())].join(' ');
+                    await name(hr.getCharacteristic('battery_level')), "watchAdvertisements" in device].join(' ');
             """)
-        XCTAssertEqual(refused, "SecurityError SecurityError SecurityError 1 SecurityError NotSupportedError NotSupportedError InvalidModificationError NotFoundError NotSupportedError")
+        XCTAssertEqual(refused, "SecurityError SecurityError SecurityError 1 SecurityError NotSupportedError NotSupportedError InvalidModificationError NotFoundError false")
 
         let raw = try await js(tab, """
             const bridge = webkit.messageHandlers.\(WebBluetooth.messageName);

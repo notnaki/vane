@@ -73,6 +73,7 @@ import XCTest
         let window = NSWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = web
+        Self.keepAwake(web)
         window.setFrameOrigin(CGPoint(x: -4000, y: -4000))
         window.orderFront(nil)
         addTeardownBlock { @MainActor in
@@ -90,6 +91,14 @@ import XCTest
             """)
         try await wait { capture.messages.contains { !$0.frame.isMainFrame && $0.body["ready"] as? Bool == true } }
         return (web, capture)
+    }
+
+    /// These windows sit off screen, so macOS calls them occluded and WebKit runs their page
+    /// at background priority, where a loaded CI runner stalls it for seconds. A page someone
+    /// is signing in to is on screen and never slowed that way, so the fixture's must not be.
+    private static func keepAwake(_ web: WKWebView) {
+        XCTAssertTrue(web.responds(to: NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")))
+        web.setValue(false, forKey: "windowOcclusionDetectionEnabled")
     }
 
     private func frame(_ capture: Capture) throws -> WKFrameInfo {
@@ -291,6 +300,14 @@ import XCTest
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(capture.messages.filter { $0.body["frameRect"] != nil }.count, 1)
         XCTAssertFalse(capture.messages.contains { $0.body["frameRect"] as? String == early })
+        // A busy page may deliver the frame's post long after arming: it is still answered.
+        let late = Tab.passwordFrameNonce()
+        _ = try await js(web, Autofill.armPlacementJS(nonce: late), world: Autofill.world)
+        _ = try await js(web, "(() => { const now = Date.now(); Date.now = () => now + 50000 })(); true", world: Autofill.world)
+        // Another message first, which is what makes the main frame drop the ones that ran out.
+        _ = try await js(web, Autofill.locateJS(nonce: early), frame: frame, world: Autofill.world)
+        _ = try await js(web, Autofill.locateJS(nonce: late), frame: frame, world: Autofill.world)
+        try await wait { capture.messages.contains { $0.body["frameRect"] as? String == late } }
     }
 
     /// Clickjacking: a frame the page fades out or covers is reported hidden, so no list opens.
@@ -458,6 +475,7 @@ import XCTest
         window.isReleasedWhenClosed = false
         tab.web.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
         window.contentView = tab.web
+        Self.keepAwake(tab.web)
         window.orderFront(nil)
         defer {
             controller.removeScriptMessageHandler(forName: "vaneFrameLog", contentWorld: .page)

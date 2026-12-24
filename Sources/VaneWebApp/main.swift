@@ -35,11 +35,13 @@ import WebKit
     var lastInput: TimeInterval = 0
     weak var lastInputWindow: NSWindow?
     var spentInput: TimeInterval = 0
-    /// A site in a page: the one a download question names.
-    struct DownloadSite: Hashable { let page: ObjectIdentifier, host: String }
+    /// Who a download question is about: a site in a page, and whether it is the page's own.
+    struct DownloadSite: Hashable { let page: ObjectIdentifier, host: String, own: Bool }
     /// Allowed for as long as that page is on screen, and what waits for an open question.
     var downloadsAllowed: Set<DownloadSite> = []
     var downloadsWaiting: [DownloadSite: [Once]] = [:]
+    /// Whether each web view's page asked for its latest main-frame load itself (see `isOwn`).
+    var loadIsOwn: [ObjectIdentifier: Bool] = [:]
 
     override init() {
         let info = Bundle.main.infoDictionary ?? [:]
@@ -234,6 +236,7 @@ import WebKit
             shown[ObjectIdentifier(child)] = nil
             downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(child) }
             lastCrashReload[ObjectIdentifier(child)] = nil
+            loadIsOwn[ObjectIdentifier(child)] = nil
         }
     }
 
@@ -270,16 +273,12 @@ import WebKit
             return
         }
         if action.shouldPerformDownload {
-            // Main frame means the page itself asked (a new-window link has no target yet): a
-            // frame's link aimed at the top still asks. A frame of the page's own site is the
-            // page; one without a site of its own (empty host) is not.
             let origin = action.sourceFrame.securityOrigin
-            let mainFrame = action.targetFrame?.isMainFrame != false && action.sourceFrame.isMainFrame
-                || origin.host.lowercased() == shown[ObjectIdentifier(w)]?.host?.lowercased()
-            let host = origin.host.isEmpty ? WebAppRules.hostLabel(w.url) : origin.host.lowercased()
-            gateDownload(w, mainFrame: mainFrame, host: host) { decisionHandler($0 ? .download : .cancel) }
+            let host = origin.host.isEmpty ? WebAppRules.hostLabel(shown[ObjectIdentifier(w)]) : origin.host.lowercased()
+            gateDownload(w, own: isOwn(action.sourceFrame, in: w), host: host) { decisionHandler($0 ? .download : .cancel) }
             return
         }
+        if action.targetFrame?.isMainFrame == true { loadIsOwn[ObjectIdentifier(w)] = isOwn(action.sourceFrame, in: w) }
         // Popups are sign-in hops; they may go anywhere. The app's own window stays in scope.
         guard w === web, action.targetFrame?.isMainFrame == true,
               ["http", "https"].contains(scheme), !WebAppRules.inScope(url, scope: scope)
@@ -296,8 +295,14 @@ import WebKit
         guard WebAppRules.downloads(response.response, canShow: response.canShowMIMEType) else { decisionHandler(.allow); return }
         let host = WebAppRules.hostLabel(response.isForMainFrame ? w.url : response.response.url)
         // From the page's own site in a hidden frame: the usual way for a page to save a file.
-        gateDownload(w, mainFrame: response.isForMainFrame || host == WebAppRules.hostLabel(shown[ObjectIdentifier(w)]),
-                     host: host) { decisionHandler($0 ? .download : .cancel) }
+        let own = response.isForMainFrame && loadIsOwn[ObjectIdentifier(w)] != false
+            || host == WebAppRules.hostLabel(shown[ObjectIdentifier(w)])
+        gateDownload(w, own: own, host: host) { decisionHandler($0 ? .download : .cancel) }
+    }
+
+    /// The page itself, or a frame of its own site in it. A frame without a site (empty host) isn't.
+    func isOwn(_ frame: WKFrameInfo, in w: WKWebView) -> Bool {
+        frame.isMainFrame || frame.securityOrigin.host.lowercased() == shown[ObjectIdentifier(w)]?.host?.lowercased()
     }
 
     /// One download per click or key in the page's window, as in the browser; another one,
@@ -305,10 +310,10 @@ import WebKit
     /// screen. Files that arrive while it asks wait for the answer. Some other sheet already
     /// up (or no window to put one on) refuses it. `host` is who asked: the page, or the
     /// frame inside it.
-    func gateDownload(_ w: WKWebView, mainFrame: Bool, host: String, done answer: @escaping @MainActor (Bool) -> Void) {
-        let site = DownloadSite(page: ObjectIdentifier(w), host: host), page = shown[site.page]
+    func gateDownload(_ w: WKWebView, own: Bool, host: String, done answer: @escaping @MainActor (Bool) -> Void) {
+        let site = DownloadSite(page: ObjectIdentifier(w), host: host, own: own), page = shown[site.page]
         if downloadsAllowed.contains(site) { return answer(true) }
-        if mainFrame, lastInput != 0, lastInput != spentInput,
+        if own, lastInput != 0, lastInput != spentInput,
            lastInputWindow != nil, lastInputWindow === w.window {
             spentInput = lastInput
             return answer(true)
@@ -565,7 +570,7 @@ import WebKit
         popup.makeKeyAndOrderFront(nil)
         popups[popup] = child
         // The click that opened it goes with it, for a window opened only to fetch a file.
-        if action.sourceFrame.isMainFrame, let from = w.window, lastInputWindow === from { lastInputWindow = popup }
+        if isOwn(action.sourceFrame, in: w), let from = w.window, lastInputWindow === from { lastInputWindow = popup }
         // Until it commits a page of its own, a popup shows what its opener writes in it.
         let opener = action.sourceFrame.securityOrigin
         shown[ObjectIdentifier(child)] = URL(string: "\(opener.protocol)://\(opener.host)" + (opener.port == 0 ? "" : ":\(opener.port)"))

@@ -130,16 +130,19 @@ import WebKit
         }
         let ticket = generation
         initialSessionPending = preparation
-        // Not `.background` for a pointed-at favourite: a busy Mac may not run that for many
-        // seconds, and the card opens onto this very task.
-        task = Task(priority: background ? .background : .utility) { [weak self, weak source] in
+        // Never `.background`, not even for a warm-up: a busy Mac may not run that for many
+        // seconds, and a card can open onto this very task.
+        task = Task(priority: .utility) { [weak self, weak source] in
             guard let self else { return }
             // Establish the session baseline before the hidden page can write cookies.
             let session = await self.observers[context.profileID]?.synchronize()
             guard !Task.isCancelled, self.generation == ticket else { return }
             self.initialSessionPending = false
-            // Speculative work is useful only for an already authenticated session.
-            if self.backgroundLoad && self.observeSessions && session?.hasAuthentication(for: context.service) != true { return }
+            // Speculative work is useful only for an already authenticated session. Nothing was read,
+            // so a hover must start its own load rather than take over this finished one.
+            if self.backgroundLoad && self.observeSessions && session?.hasAuthentication(for: context.service) != true {
+                self.task = nil; return
+            }
             var identity = account
             let liveProof = source?.url.flatMap { FavouritePreviewContext(profileID: context.profileID, url: $0) } == context
             // The live favourite supplies account proof before any cached data is displayed.
@@ -397,7 +400,7 @@ struct FavouriteSessionFingerprint: Equatable {
         dirty = true
         guard update == nil else { return }
         // Serialize/coalesce reads so an older callback cannot overwrite newer proof.
-        update = Task { @MainActor [weak self] in
+        update = Task(priority: .userInitiated) { @MainActor [weak self] in
             guard let self else { return }
             while dirty && !Task.isCancelled {
                 dirty = false

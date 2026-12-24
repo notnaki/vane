@@ -381,7 +381,7 @@ import VaneCore
         guard profileID != Profile.incognito.id else { return }
         do {
             records = try codeStore.records()
-            try? codeStore.sweepUnreferencedRevisions()
+            try? codeStore.sweepUnreferencedRevisions(keeping: Set(records.values.map { $0.revision.lowercased() }))
         }
         catch { metadataFailure = "Saved extension metadata could not be read. Choose Update from Store, Update from Folder or Update from App to review and repair each installation. Existing code files and settings are retained. " + error.localizedDescription }
         folders = UserDefaults.vane.dictionary(forKey: ProfileManager.defaultsKey(Self.namesKey, profileID)) as? [String: String] ?? [:]

@@ -65,6 +65,9 @@ import XCTest
         XCTAssertTrue(row.back.isAccessibilityEnabled())
         XCTAssertNotNil(row.back.accessibilityCustomActions(), "History is offered where there is one")
         XCTAssertNil(row.forward.accessibilityCustomActions())
+        let showMenu = #selector(NSView.accessibilityPerformShowMenu)
+        XCTAssertTrue(row.back.isAccessibilitySelectorAllowed(showMenu))
+        XCTAssertFalse(row.forward.isAccessibilitySelectorAllowed(showMenu))
         XCTAssertEqual(row.reload.accessibilityLabel(), "Stop Loading")
         XCTAssertEqual(row.back.accessibilityHelp(), "Back. Hold for recent pages. ⌘[")
         store.current = tabs[1].id

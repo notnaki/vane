@@ -171,8 +171,9 @@ import WebKit
 
     /// A fresh search: the query changed, so recount and land on the first match after the
     /// caret. Anything else is a step through what was already counted.
-    package func run(_ text: String, in tab: Tab, forward: Bool = true, fresh: Bool = false) async {
-        guard !Task.isCancelled else { return }
+    @discardableResult
+    package func run(_ text: String, in tab: Tab, forward: Bool = true, fresh: Bool = false) async -> Bool {
+        guard !Task.isCancelled else { return false }
         generation += 1
         let ticket = generation
         query = text
@@ -180,14 +181,14 @@ import WebKit
             count = 0
             index = 0
             clearHighlight(in: tab)
-            return
+            return true
         }
         // Only a web page is searched: an Easel or a Vane page has no WKWebView, and asking
         // `tab.web` for one would build a page nothing shows.
         guard Self.searchable(tab), let web = tab.existingWeb else {
             count = 0
             index = 0
-            return
+            return true
         }
         let document = tab.readingDocumentGeneration
         // Let a burst of typing supersede obsolete searches before entering WebKit.
@@ -197,22 +198,23 @@ import WebKit
             !Task.isCancelled && ticket == generation && tab.existingWeb === web
                 && tab.readingDocumentGeneration == document
         }
-        guard current() else { return }
+        guard current() else { return false }
         let hit = await tab.find(text, forward: forward)
-        guard current() else { return }
+        guard current() else { return false }
         guard hit else {
             // WebKit found nothing, so whatever the counter said, there is nothing to be on.
             count = 0
             index = 0
             missed = (text, document)
-            return
+            return true
         }
         missed = nil
         let measured = await Self.measure(text, in: web)
         let total = await counter.count(text, in: web)
-        guard current() else { return }
+        guard current() else { return false }
         (index, count) = Self.position(measured: measured, total: total, index: index, count: count,
                                        forward: forward, fresh: fresh)
+        return true
     }
 
     /// Which match, of how many. WebKit's total wins; our measured position is trusted while
@@ -290,7 +292,8 @@ import WebKit
         }
         Task {
             guard store.findOpen else { session.stepping = false; return }
-            await session.run(text, in: tab, forward: forward)
+            guard await session.run(text, in: tab, forward: forward), store.findOpen else { return }
+            axAnnounce(spoken(index: session.index, count: session.count, query: text))
         }
     }
 
@@ -413,6 +416,7 @@ private struct FindBarBody: View {
     var body: some View {
         HStack(spacing: Look.inset) {
             Image(systemName: "magnifyingglass").font(Look.caption).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             ZStack {
                 Color.clear
                 if ready {
@@ -521,9 +525,8 @@ private struct FindBarBody: View {
         let query = text
         Task {
             guard store.findOpen else { return }
-            await session.run(query, in: tab, forward: forward, fresh: fresh)
             // A search superseded by the next keystroke returns early; its count is not its own.
-            guard fresh, store.findOpen, session.query == query else { return }
+            guard await session.run(query, in: tab, forward: forward, fresh: fresh), store.findOpen else { return }
             axAnnounce(Find.spoken(index: session.index, count: session.count, query: query))
         }
     }

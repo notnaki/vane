@@ -10,13 +10,19 @@ private enum NativeApplicationLoopFailure: String, Error {
 
 struct NativeFixtureLaunchAdmission {
     enum Observation: Equatable { case waiting, ready, timedOut, watchdogExpired }
-    let finishedAtEntry: Bool
     let deadline: ContinuousClock.Instant
     let watchdogDeadline: ContinuousClock.Instant
-    private(set) var observedUnfinished = false
+    // For the timeout message: few samples and a long gap mean the main thread
+    // was blocked; many samples with short gaps mean readiness never came.
+    private(set) var samples = 0
+    private(set) var longestGap: Duration = .zero
+    private(set) var lastSample: ContinuousClock.Instant?
+    private(set) var overdue = false
 
     mutating func observe(finished: Bool, at now: ContinuousClock.Instant) -> Observation {
-        if !finished { observedUnfinished = true }
+        if let lastSample { longestGap = max(longestGap, lastSample.duration(to: now)) }
+        lastSample = now
+        samples += 1
         // A delayed timer callback must never admit work past the watchdog.
         if now >= watchdogDeadline { return .watchdogExpired }
         // A ready sample is ready, even one an executor-delayed heartbeat took
@@ -25,7 +31,12 @@ struct NativeFixtureLaunchAdmission {
         // yet failed the test, twice. The deadline bounds waiting; the 12s
         // startup watchdog above still bounds the entire admission.
         if finished { return .ready }
-        return now >= deadline ? .timedOut : .waiting
+        // Activation arrives as an event the loop has to deliver. After a stall past
+        // the deadline it is still queued, so the first unready sample only says the
+        // loop has not turned yet. Every caller sleeps after one; judge the next.
+        guard now >= deadline else { return .waiting }
+        defer { overdue = true }
+        return overdue ? .timedOut : .waiting
     }
 }
 
@@ -149,7 +160,7 @@ private final class NativeApplicationLoopEntryGate: @unchecked Sendable {
                 admission = continuation
                 guard armWatchdog(.startupWatchdogExpired) else { abortStart(.timerUnavailable); return }
                 guard !Task.isCancelled else { abortStart(.cancelled); return }
-                if let failure = requestPolicyForAdmission() { abortStart(failure); return }
+                requestPolicy()
                 Self.enqueue { self.enter() }
                 // Suspend the caller without synchronously pumping its run loop.
             }
@@ -162,28 +173,12 @@ private final class NativeApplicationLoopEntryGate: @unchecked Sendable {
     /// Policy setters can report false while the target is already present.
     /// Only actual compound readiness authorizes admission; the SDK Boolean is
     /// metadata. A request is never repeated to manufacture a passing state.
-    private func requestPolicyForAdmission() -> NativeApplicationLoopFailure? {
-        guard let requestedPolicy else { return nil }
-        guard let watchdogDeadline else { return .timerUnavailable }
-        let start = ContinuousClock.now
+    private func requestPolicy() {
+        guard let requestedPolicy else { return }
         let before = NSApplication.shared.activationPolicy()
-        let finishedBefore = before == requestedPolicy
-            && NSRunningApplication.current.isFinishedLaunching && launchReadiness()
-        var state = NativeFixtureLaunchAdmission(finishedAtEntry: finishedBefore,
-            deadline: start + .seconds(5), watchdogDeadline: watchdogDeadline)
-        // Pending policy before the request belongs to this same history, even
-        // if AppKit is warm/finished by the time enter() eventually executes.
-        _ = observeAdmission(&state, finished: finishedBefore)
-        if let firstFailure { return firstFailure }
         let accepted = NSApplication.shared.setActivationPolicy(requestedPolicy)
         let after = NSApplication.shared.activationPolicy()
-        let finishedAfter = after == requestedPolicy
-            && NSRunningApplication.current.isFinishedLaunching && launchReadiness()
-        _ = observeAdmission(&state, finished: finishedAfter)
-        pendingLaunchAdmission = state
         print("Native fixture AppKit policy request: requested=\(requestedPolicy.rawValue) accepted=\(accepted) before=\(before.rawValue) after=\(after.rawValue)")
-        if let firstFailure { return firstFailure }
-        return nil
     }
 
     private func launchReadyForAdmission() -> Bool {
@@ -197,24 +192,13 @@ private final class NativeApplicationLoopEntryGate: @unchecked Sendable {
         if let failure = preflightFailure(allowPendingPolicy: requestedPolicy != nil) { abortStart(failure); return }
         guard let watchdogDeadline else { abortStart(.timerUnavailable); return }
         guard ContinuousClock.now < watchdogDeadline else { abortStart(.startupWatchdogExpired); return }
-        var state: NativeFixtureLaunchAdmission
-        if let pendingLaunchAdmission {
-            state = pendingLaunchAdmission
-        } else {
-            let entryDeadline = ContinuousClock.now + .seconds(5)
-            let finishedAtEntry = NSRunningApplication.current.isFinishedLaunching
-            state = NativeFixtureLaunchAdmission(finishedAtEntry: finishedAtEntry,
-                deadline: entryDeadline, watchdogDeadline: watchdogDeadline)
-        }
-        if requestedPolicy != nil {
-            _ = observeAdmission(&state, finished: launchReadyForAdmission())
-            if let firstFailure { abortStart(firstFailure); return }
-        }
-        print("Native fixture AppKit admission: finishedAtEntry=\(state.finishedAtEntry)")
-        let initialAdmission = state
+        print("Native fixture AppKit admission: finishedAtEntry=\(NSRunningApplication.current.isFinishedLaunching)")
         heartbeat = Task { @MainActor in
             await self.beforeHeartbeat()
-            await self.checkHeartbeat(admission: initialAdmission)
+            // Nothing can become ready before the loop runs and the foreground is
+            // requested, so the five seconds start here. The watchdog covers the rest.
+            await self.checkHeartbeat(admission: NativeFixtureLaunchAdmission(
+                deadline: ContinuousClock.now + .seconds(5), watchdogDeadline: watchdogDeadline))
         }
         enteredRun = true
         NSApplication.shared.run()
@@ -237,8 +221,7 @@ private final class NativeApplicationLoopEntryGate: @unchecked Sendable {
             while true {
                 try Task.checkCancellation()
                 guard app.isRunning else { record(.loopNotRunning); return }
-                let finished = launchReadyForAdmission()
-                switch admission.observe(finished: finished, at: .now) {
+                switch observeAdmission(&admission, finished: launchReadyForAdmission()) {
                 case .ready:
                     if readyOnPreviousTurn {
                         if let failure = runningFailure() {
@@ -261,12 +244,7 @@ private final class NativeApplicationLoopEntryGate: @unchecked Sendable {
                     readyOnPreviousTurn = true
                     await Task.yield()
                     continue
-                case .timedOut:
-                    print("Native fixture AppKit admission timed out: finishedAtEntry=\(admission.finishedAtEntry), finishedNow=\(finished), observedUnfinished=\(admission.observedUnfinished)")
-                    record(.launchTimedOut)
-                    return
-                case .watchdogExpired:
-                    record(.startupWatchdogExpired)
+                case .timedOut, .watchdogExpired:
                     return
                 case .waiting:
                     if readyOnPreviousTurn {
@@ -349,8 +327,15 @@ private final class NativeApplicationLoopEntryGate: @unchecked Sendable {
         switch observation {
         case .timedOut: record(.launchTimedOut)
         case .watchdogExpired: record(.startupWatchdogExpired)
-        case .ready, .waiting: break
+        case .ready, .waiting: return observation
         }
+        let app = NSApplication.shared
+        NativeFixtureDiagnostics.emit("Native fixture AppKit admission \(observation): readyNow=\(finished), " +
+            "samples=\(admission.samples), longestGap=\(admission.longestGap), " +
+            "watchdogLeft=\(ContinuousClock.now.duration(to: admission.watchdogDeadline)), " +
+            "active=\(app.isActive), hidden=\(app.isHidden), keyWindow=\(app.keyWindow?.windowNumber ?? 0), " +
+            "finishedLaunching=\(NSRunningApplication.current.isFinishedLaunching), " +
+            "policy=\(app.activationPolicy().rawValue), requiredPolicy=\(requiredPolicy.rawValue)")
         return observation
     }
 

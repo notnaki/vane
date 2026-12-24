@@ -225,6 +225,17 @@ final class FakeHIDTransport: HIDTransport, @unchecked Sendable {
         XCTAssertEqual(transport.sent, [.init(type: .output, id: 0x10, data: [1])], "Only the declared, unprotected report reaches the device")
     }
 
+    /// A page that paints lights or sends an image in pieces does not wait for each report.
+    func testReportsThePageDidNotWaitForArriveInOrder() async throws {
+        let tab = try await load("/hid")
+        let sent = try await js(tab, connect + """
+            await Promise.all(Array.from({ length: 60 }, (_, i) => device.sendReport(0, new Uint8Array(32).fill(i))));
+            return 'sent';
+            """)
+        XCTAssertEqual(sent, "sent")
+        XCTAssertEqual(try XCTUnwrap(transports.first).sent.map { $0.data[0] }, Array(0..<60))
+    }
+
     func testAPrivateTabsGrantWorksAndGoesWithTheTab() async throws {
         let tab = try await load("/hid", isPrivate: true)
         let opened = try await js(tab, connect + "await device.sendReport(0, new Uint8Array(32)); return String(device.opened);")

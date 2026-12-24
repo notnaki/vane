@@ -18,6 +18,9 @@ import UIKit
     private let transport = ICloudKitTransport(removalDirectory: Store.directory, removalStorage: BackupIO.self)
     private var journal: ICloudJournal?
     private var again = false
+    /// As on the Mac: the journal as a round that applied all of it left it. A round that finds
+    /// it the same, and is sent nothing, has nothing to do here.
+    private var settled: (revision: UUID, enabled: Set<ICloudCategory>, at: Date)?
     private var debounce: Task<Void, Never>?
 
     init(library: Library) {
@@ -109,6 +112,9 @@ import UIKit
         return status == "Up to date"
     }
 
+    /// The Sync Now button: applies everything again, as on the Mac.
+    func syncEverything() async { settled = nil; await run() }
+
     func run() async {
         guard enabled, available else { return }
         guard !busy else { again = true; return }
@@ -150,19 +156,26 @@ import UIKit
                 status = "iCloud data was removed on another device"
                 return
             }
-            let before = try await library.capture(enabled)
-            try await journal.capture(before, enabled: enabled)
-            _ = try await journal.merge(result.received, joining: joining)
-            // As on the Mac: a phone set up from this one's backup writes under this identity.
-            // The next launch takes a new one; this one's rows are then left to the other phone.
-            if await journal.sharesDevice, UserDefaults.standard.string(forKey: "icloud.deviceID") == library.deviceID {
-                UserDefaults.standard.set(UUID().uuidString, forKey: "icloud.deviceID")
+            // Every return to the app comes here: not the whole library again when nothing is new.
+            // Once an hour all the same, as on the Mac.
+            let revision = await journal.revision
+            let idle = settled.map { $0.revision == revision && $0.enabled == enabled && abs($0.at.timeIntervalSinceNow) < 3600 } == true
+                && result.received.isEmpty && result.acknowledged.isEmpty && result.complete && joining.isEmpty && pending.isEmpty
+            if !idle {
+                let before = try await library.capture(enabled)
+                try await journal.capture(before, enabled: enabled)
+                _ = try await journal.merge(result.received, joining: joining)
+                // As on the Mac: a phone set up from this one's backup writes under this identity.
+                // The next launch takes a new one; this one's rows are then left to the other phone.
+                if await journal.sharesDevice, UserDefaults.standard.string(forKey: "icloud.deviceID") == library.deviceID {
+                    UserDefaults.standard.set(UUID().uuidString, forKey: "icloud.deviceID")
+                }
+                let items = await journal.items(enabled: enabled), deleted = await journal.deleted(enabled: enabled)
+                try await ICloudApplyContext.$baseline.withValue(Dictionary(before.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })) {
+                    try await library.apply(items, deleted: deleted, enabled: enabled)
+                }
+                try await journal.markApplied(try await library.capture(enabled), enabled: enabled, joined: result.complete)
             }
-            let items = await journal.items(enabled: enabled), deleted = await journal.deleted(enabled: enabled)
-            try await ICloudApplyContext.$baseline.withValue(Dictionary(before.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })) {
-                try await library.apply(items, deleted: deleted, enabled: enabled)
-            }
-            try await journal.markApplied(try await library.capture(enabled), enabled: enabled, joined: result.complete)
             try await journal.acknowledge(result.acknowledged)
             if let state = result.state { try await journal.setEngineState(state, expectedAccount: account, refetches: refetches) }
             try await journal.setEpochs(result.epochs)
@@ -171,6 +184,7 @@ import UIKit
             // What this round did not send: what is new here, and what was past `outgoing`'s limit.
             if !joining.isEmpty || (pending.count < waiting && !result.acknowledged.isEmpty),
                !(await journal.outgoing(enabled: enabled)).isEmpty { again = true }
+            if !idle { settled = (await journal.revision, enabled, .now) }
             lastSuccess = .now
             status = "Up to date"
         } catch ICloudFailure.accountChanged {

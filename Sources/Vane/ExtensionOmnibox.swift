@@ -61,6 +61,8 @@ import WebKit
         package var poller = ""
         /// Resumed with `true` when a newer call takes over.
         package var waiter: CheckedContinuation<Bool, Never>?
+        /// The one timer behind `waiter`: a new call replaces it.
+        package var timeout: Task<Void, Never>?
         package init() {}
     }
 

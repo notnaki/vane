@@ -17,6 +17,7 @@ import WebKit
         private weak var sourceWeb: WKWebView?
         private let sourceFrame: WKFrameInfo?
         private var querying = false
+        private var unasked = 0
         private var ending = false
         fileprivate var returningToTab = false
         private var removed = false
@@ -84,8 +85,12 @@ import WebKit
                 guard !custom.isInteracting else { return }
                 if let controls = custom.controlsView as? PiPPlaybackControls {
                     controls.updateVisibility(pointer: pointer)
-                    if !querying, !ending, let tab {
+                    // Out of sight they only have to be nearly right when they next show: the
+                    // page is asked once a second then, not ten times.
+                    unasked += 1
+                    if !querying, !ending, !controls.isHidden || unasked >= 10, let tab {
                         querying = true
+                        unasked = 0
                         PictureInPicture.playback(tab) { [weak self, weak controls, weak custom] state in
                             guard let self else { return }
                             self.querying = false
