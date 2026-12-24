@@ -189,6 +189,9 @@ import vane
             }
             guard allowed == true else { return ["state": state, "fonts": [[String]]()] }
             let names = (body["names"] as? [String]).map { Set($0) }
+            let query = "\(tab.id) \(tab.permissionGeneration) fonts"
+            guard readers.insert(query).inserted else { throw Refusal(name: "OperationError", message: "Already listing.") }
+            defer { readers.remove(query) }
             let fonts = await Task.detached(priority: .userInitiated) { installedFonts(named: names) }.value
             return ["state": state, "fonts": fonts]
         case "blob":
@@ -318,8 +321,8 @@ import vane
     /// The font a page is part-way through reading, so one that takes several messages is put
     /// together once. Gone after its last part, or with the page.
     private static var reading: (tabID: UUID, name: String, file: Data)?
-    /// Documents with a read under way. The page script waits for each, so a second is forged,
-    /// and a font can be 200 MB.
+    /// Documents with a read or a listing under way. The page script waits for each, so a second
+    /// is forged, and a font can be 200 MB.
     private static var readers: Set<String> = []
 
     private static func part(of name: String, at: Int, tab: Tab) async -> (data: String, size: Int)? {

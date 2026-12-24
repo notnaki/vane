@@ -84,13 +84,19 @@ import XCTest
         XCTAssertEqual(DevicesHooks.listed(store.profileID).map(\.text), ["Email links: Allowed"])
         XCTAssertNil(DevicesHooks.linkAddress(mail, UUID()), "Another profile was asked nothing")
 
-        // One click, one tab, whatever the page's script does with it.
+        // It opens beside the page, once for a click.
         tab.userInputAt = .now
         _ = try await tab.web.evaluateJavaScript("document.getElementById('mail').click(); 0")
         try await compatibilityWait { self.store.active !== tab && self.store.active?.web.url == self.opens() }
         XCTAssertEqual(opens(), try server.url(composed))
         XCTAssertNil(store.externalApp)
         XCTAssertEqual(tab.web.url, try server.url("/link"), "The page with the link stays")
+        store.current = tab.id
+        let count = store.tabs.count
+        ExternalApps.offersForTesting = []
+        _ = try await tab.web.evaluateJavaScript("document.getElementById('mail').click(); 0")
+        try await compatibilityWait { !ExternalApps.offersForTesting.isEmpty }
+        XCTAssertEqual(store.tabs.count, count, "The same click opens no second tab")
 
         // Typed in the bar, it loads in the tab it was typed in.
         let typed = try await load("/typed")
@@ -100,6 +106,8 @@ import XCTest
         // The site moves its own page and is not asked about again; it can let go too.
         try await register(tab, clicked: false, url: "/new?to=%s")
         XCTAssertEqual(opens()?.path, "/new")
+        try await register(tab, clicked: false, url: "/newer?to=%s")
+        XCTAssertEqual(opens()?.path, "/new", "Once a page")
         try await register(tab, op: "unregister", url: "/new?to=%s")
         XCTAssertNil(opens())
         try await register(tab)

@@ -378,7 +378,7 @@ import WebKit
     func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) {
         if lastInputWindow === w.window { spentInput = lastInput }
         downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(w) }
-        if w === web { NSApp.dockTile.badgeLabel = nil }   // the page that set it is gone
+        if w === web, w.url.map({ WebAppRules.inScope($0, scope: scope) }) != true { NSApp.dockTile.badgeLabel = nil }
         show(w.url, in: w)
     }
 

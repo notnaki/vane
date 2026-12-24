@@ -20,7 +20,7 @@ import XCTest
     }
 
     /// Any change retires the prepared neighbours at once, but only a side whose own rows
-    /// changed is drawn again: this Space's after a tab switch, one neighbour's after an edit
+    /// changed is handed new rows: this Space's after a tab switch, one neighbour's after an edit
     /// there, neither after a change that shows in no row. While something is locked, every one.
     func testAChangeRedrawsOnlyTheSidesItShowsIn() async throws {
         try XCTSkipIf(Motion.spaceReduced, "system Reduce Motion is on: nothing slides, so nothing is prepared")
@@ -62,7 +62,7 @@ import XCTest
             XCTAssertTrue(monitor.preparedSlides.values.allSatisfy(\.preparedPopulationReady))
             return monitor.preparedSlides.mapValues(ObjectIdentifier.init)
         }
-        // For the Space before and the one after: what the trees of this Space and of that one drew.
+        // For the Space before and the one after: the capture that the trees of this Space and of that one were given.
         func drawn() throws -> [[SpacePreviewList?]] {
             try [spaces[0], spaces[2]].map { try XCTUnwrap(monitor.preparedSlides[$0.id]).drawnPreviews }
         }

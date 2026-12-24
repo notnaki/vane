@@ -72,10 +72,13 @@ import WebKit
     package static var defaults: UserDefaults = .vane
     package static var privateAnswers: [UUID: [String: Bool]] = [:]
     package static var onceAnswers: [UUID: [Scope: Set<Kind>]] = [:]
-    /// Sites whose location question the user left unanswered (Not Now, or navigating past
-    /// it). Search pages ask on every load, so until Vane quits these ask again only on a click,
-    /// and only in a document that hasn't asked yet: WebKit keeps a denial for its lifetime.
-    private static var unansweredLocation: Set<Scope> = []
+    /// What a page may ask for without a click.
+    private static let clickless: Set<Kind> = [.location, .midi, .midiSysex]
+    private struct Question: Hashable { let scope: Scope, type: Kind }
+    /// Those the user left unanswered (Not Now, or navigating past it). Search pages ask for the
+    /// location on every load, so until Vane quits these are asked again only on a click, and
+    /// location only in a document that hasn't asked yet: WebKit keeps a denial for its lifetime.
+    private static var unanswered: Set<Question> = []
     @MainActor private final class Pending {
         let token = UUID()
         let scope: Scope
@@ -168,7 +171,7 @@ import WebKit
 
     package static func remember(scope: Scope, type: Kind, allow: Bool) {
         cancelPrompts(scope: scope, type: type)
-        if type == .location { unansweredLocation.remove(scope) }
+        unanswered.remove(Question(scope: scope, type: type))
         let name = key(scope: scope, type: type)
         if let tabID = scope.privateTabID { privateAnswers[tabID, default: [:]][name] = allow }
         else { defaults.set(allow, forKey: name) }
@@ -177,7 +180,7 @@ import WebKit
     }
 
     private static func forget(scope: Scope, type: Kind) {
-        if type == .location { unansweredLocation.remove(scope) }
+        unanswered.remove(Question(scope: scope, type: type))
         let name = key(scope: scope, type: type)
         if let tabID = scope.privateTabID { privateAnswers[tabID]?.removeValue(forKey: name) }
         else { defaults.removeObject(forKey: name) }
@@ -344,9 +347,10 @@ import WebKit
             return known ? .grant : .deny
         }
         guard pending[tabID] == nil, activePrompt(in: window) == nil, window.attachedSheet == nil else { return .deny }
-        if type == .location {
-            guard clicked || !unansweredLocation.contains(scope) else { return .deny }
-            unansweredLocation.insert(scope)  // until an answer below, or Site Controls, takes it out
+        let question = Question(scope: scope, type: type)
+        if clickless.contains(type) {
+            guard clicked || !unanswered.contains(question) else { return .deny }
+            unanswered.insert(question)  // until an answer below, or Site Controls, takes it out
         }
         let presentation = makePrompt(scope: scope, type: type)
         let prompt = Pending(scope: scope, type: type, presentation: presentation, window: window)
@@ -389,7 +393,7 @@ import WebKit
         case .alertFirstButtonReturn, .alertSecondButtonReturn:
             // A saved Allow is also this document's: an extension's Ask rule hides the saved one.
             onceAnswers[tabID, default: [:]][scope, default: []].insert(type)
-            if type == .location { unansweredLocation.remove(scope) }
+            unanswered.remove(question)
             if response == .alertSecondButtonReturn { remember(scope: scope, type: type, allow: true) }
         case .alertThirdButtonReturn:
             remember(scope: scope, type: type, allow: false)
@@ -448,7 +452,7 @@ import WebKit
 
     package static func forgetPrivate(tabID: UUID) {
         endDocument(tabID: tabID)
-        unansweredLocation = unansweredLocation.filter { $0.privateTabID != tabID }
+        unanswered = unanswered.filter { $0.scope.privateTabID != tabID }
         privateAnswers.removeValue(forKey: tabID)
     }
 
@@ -518,7 +522,7 @@ import WebKit
             onceAnswers[id] = onceAnswers[id]?.filter { profileID != nil && $0.key.profileID != profileID }
             if onceAnswers[id]?.isEmpty == true { onceAnswers.removeValue(forKey: id) }
         }
-        unansweredLocation = unansweredLocation.filter { profileID != nil && $0.profileID != profileID }
+        unanswered = unanswered.filter { profileID != nil && $0.scope.profileID != profileID }
         for name in defaults.dictionaryRepresentation().keys where name.hasPrefix("sitePermission.") {
             if let profileID, parse(key: name)?.scope.profileID != profileID { continue }
             defaults.removeObject(forKey: name)

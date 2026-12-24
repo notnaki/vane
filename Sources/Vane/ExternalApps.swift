@@ -267,8 +267,11 @@ import WebKit
         let scheme = url.scheme?.lowercased() ?? ""
         // A site you gave these links to comes before the Mac's app. It opens a tab, so it takes a click.
         if let site = siteHandler(for: url, tab: tab) {
-            if activated ?? userInitiated, tab.userInputAt == nil || siteClicks[tab.id] != tab.userInputAt {
-                siteClicks[tab.id] = tab.userInputAt
+            // No input, or input a page spent on something else, opens none. A press and its
+            // click are two stamps.
+            if let at = tab.userInputAt, (activated ?? userInitiated) || tab.hasRecentUserInput,
+               siteClicks[tab.id].map({ $0.advanced(by: .seconds(1)) <= at }) ?? true {
+                siteClicks[tab.id] = at
                 tab.onOpenBeside?(site, true)
             }
             return

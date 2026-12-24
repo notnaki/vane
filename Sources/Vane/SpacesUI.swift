@@ -940,6 +940,8 @@ package struct SpacePreviewList: View, Equatable {
         let unlocked: Set<UUID>
         let pinnedAvailable: Bool, pinnedCollapsed: Bool, eager: Bool
         let rowBudget: Int, scrollOffset: CGFloat
+        /// All rows; the lines are only those a slide can show.
+        let pinnedCount: Int, shownTodayCount: Int
         let todayCount: Int, tidy: TidyTabs.Control
         let favorites: [Line], pinned: [Line], today: [Line]
     }
@@ -953,9 +955,11 @@ package struct SpacePreviewList: View, Equatable {
         return Ink(profile: space.profileID, name: space.name, icon: space.icon,
                    sources: sources.map { source in source.map { ObjectIdentifier($0) } }, unlocked: unlocked,
                    pinnedAvailable: pinnedAvailable, pinnedCollapsed: pinnedCollapsed, eager: eagerlyMountsVisibleRows,
-                   rowBudget: rowBudget, scrollOffset: scrollOffset, todayCount: todayCount, tidy: tidyControl,
+                   rowBudget: rowBudget, scrollOffset: scrollOffset, pinnedCount: rows.pinned.count,
+                   shownTodayCount: rows.today.count, todayCount: todayCount, tidy: tidyControl,
                    favorites: includingFavorites ? favoriteItems.map { line($0.url, $0.tab) } : [],
-                   pinned: rows.pinned.map { line($0) }, today: rows.today.map { line($0) })
+                   pinned: rows.pinned.prefix(rowBudget).map { line($0) },
+                   today: rows.today.prefix(max(0, rowBudget - rows.pinned.count)).map { line($0) })
     }
 
     private func line(_ url: URL?, _ tab: Tab?) -> Ink.Line {
@@ -1229,7 +1233,8 @@ package struct SpacePreviewList: View, Equatable {
                 } else {
                     SidebarTabPresentation(store: renderStore, tab: tab, returnHovering: .constant(false),
                                            pr: row.pr, action: {}, selected: selected,
-                                           ticked: selection.contains(tab.id), previewing: true, renaming: false)
+                                           ticked: selection.contains(tab.id), previewing: true, renaming: false,
+                                           facts: SidebarTabFacts(tab))
                         .environment(\.livePR, row.pr)
                 }
             } else if case .folder(let folder, _, let showsArrivals) = row {

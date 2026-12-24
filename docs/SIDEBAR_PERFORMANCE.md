@@ -133,6 +133,7 @@ neighbours in this profile, that is four trees:
 | Anything, while a folder of the profile is locked | all of its trees |
 | Mac style, memory pressure | everything is dropped |
 
-The captures are still taken each time, to compare. In a windowless SwiftUI model of the rows
-(not Vane), comparing took 0.03–0.13 ms, handing a tree the same rows again 1–1.5 ms and
-building a tree 20–60 ms. Vane itself was not timed.
+The captures are still taken each time, to compare, for the rows a slide has room to show. In
+a windowless SwiftUI model of the rows (not Vane), working out and comparing 30 rows took about
+0.14 ms, handing a tree the same rows again 0.4–1.5 ms and building a tree 20–60 ms. Vane itself
+was not timed.

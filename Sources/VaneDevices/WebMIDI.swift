@@ -473,6 +473,7 @@ import vane
             guard let messages = messages as? [[String: Any]] else { return }
             guard allowed else { return WebMIDI.end(self) }
             let reprogram = sysex && may(.midiSysex)
+            var directSize = 0, added = false
             for entry in messages {
                 guard let id = entry["id"] as? String, let at = entry["at"] as? Double,
                       let port = MIDIDevices.shared.ports.first(where: { !$0.isInput && name($0.id) == id }),
@@ -481,13 +482,16 @@ import vane
                 // No time, or one that has passed, is now.
                 let now = MIDIClock.now, time = (at + origin).isFinite ? max(now, at + origin) : now
                 for message in split {
-                    if time <= now + Self.ahead { open()?.send(message, to: port, at: time); continue }
-                    guard laterSize + message.count + Self.overhead <= Self.maxWaiting else { break }
-                    laterSize += message.count + Self.overhead
-                    // From the back: a page nearly always sends what comes next.
-                    later.insert((time, port, message), at: (later.lastIndex { $0.time <= time } ?? -1) + 1)
+                    let size = message.count + Self.overhead
+                    guard laterSize + directSize + size <= Self.maxWaiting else { break }
+                    if time <= now + Self.ahead { directSize += size; open()?.send(message, to: port, at: time); continue }
+                    laterSize += size
+                    later.append((time, port, message))
+                    added = true
                 }
             }
+            // Once, and stable: messages for the same time stay in the order they were sent.
+            if added { later.sort { $0.time < $1.time } }
             schedule()
         }
 
@@ -508,8 +512,10 @@ import vane
             let limit = MIDIClock.now + Self.ahead
             let due = later.prefix { $0.time <= limit }
             later.removeFirst(due.count)
+            let reprogram = may(.midiSysex)
             for message in due {
                 laterSize -= message.data.count + Self.overhead
+                guard message.data.first != 0xF0 || reprogram else { continue }
                 open()?.send(message.data, to: message.to, at: message.time)
             }
             schedule()

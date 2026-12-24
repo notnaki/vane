@@ -130,10 +130,10 @@ import XCTest
         let scope = try XCTUnwrap(SitePermissions.scope(for: tab))
         let state = "(await navigator.permissions.query({ name: 'local-fonts' })).state"
         let unanswered = try await js(tab, clicked: false, """
-            window.status = await navigator.permissions.query({ name: 'local-fonts' });
+            window.answered = await navigator.permissions.query({ name: 'local-fonts' });
             window.changes = 0;
-            status.onchange = () => changes++;
-            return [status.name, status.state, status instanceof PermissionStatus, await outcome(queryLocalFonts()),
+            answered.onchange = () => changes++;
+            return [answered.name, answered.state, answered instanceof PermissionStatus, await outcome(queryLocalFonts()),
                     (await navigator.permissions.query({ name: 'camera' })).state].join(' ');
             """)
         XCTAssertEqual(unanswered, "local-fonts prompt true SecurityError prompt", "Only a click can ask; other names reach WebKit")
@@ -148,7 +148,7 @@ import XCTest
             window.font = fonts[1];
             const all = (await queryLocalFonts()).map(font => font.postscriptName);
             return [fonts.map(f => [f.postscriptName, f.family, f.style, f instanceof FontData].join(',')).join(' '), String(font),
-                    all.length > 2 && all.every((name, i) => !i || all[i - 1] < name), status.state, changes].join(' ');
+                    all.length > 2 && all.every((name, i) => !i || all[i - 1] < name), answered.state, changes].join(' ');
             """)
         XCTAssertEqual(allowed, "Helvetica,Helvetica,Regular,true Helvetica-Bold,Helvetica,Bold,true [object FontData] true granted 1")
 

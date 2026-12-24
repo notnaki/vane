@@ -24,8 +24,9 @@ typealias Tab = vane.Tab
             WebUSB.install(on: c)
             WebBluetooth.install(on: c)
             ProtocolHandlers.install(on: c)
-            DesignTools.install(on: c)
+            // Before the two that put their own `permissions.query` over the prototype's, which it changes.
             WindowManagement.install(on: c)
+            DesignTools.install(on: c)
             WebKeyboard.install(on: c)
             WebMIDI.install(on: c)
         }

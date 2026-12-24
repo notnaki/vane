@@ -144,6 +144,8 @@ import vane
     @MainActor private final class Page {
         let scope: Scope
         var waiting: [String: Handler] = [:]
+        /// It moved an address it was allowed before: once is all a page needs, and each is a save.
+        var moved = false
         /// The input its last question followed: one question a click.
         var asked: ContinuousClock.Instant?
         var prompt: SitePermissionPrompt?
@@ -184,7 +186,9 @@ import vane
         case "registerProtocolHandler":
             if var saved {
                 // Answered already. The site may move its own page without asking again, as in Chrome.
-                if saved.url != url {
+                let page = page(tab, scope)
+                if saved.allowed, saved.url != url, !page.moved {
+                    page.moved = true
                     saved.url = url
                     save(saved, scope: scope)
                 }

@@ -159,6 +159,7 @@ final class FakeMIDITransport: MIDITransport, @unchecked Sendable {
             output.send(new Uint8Array([0xC0, 5, 0xF6]), performance.now() + 100);
             output.send([0x90, 61, 1], performance.now() + 600000);
             output.send([0x80, 61, 1], performance.now() + 600000);
+            output.send([0x80, 62, 1], performance.now() + 500000);
             for (let i = 0; i < 60; i++) output.send([0xB0, 1, i]);
             // Straight to the bridge, past the page script's own checks.
             const send = (id, data) => webkit.messageHandlers.\(WebMIDI.messageName).postMessage({ op: 'send', messages: [{ id, at: 0, data: new Uint8Array(data).toBase64() }] });
@@ -175,7 +176,7 @@ final class FakeMIDITransport: MIDITransport, @unchecked Sendable {
         _ = try await load("/next", in: tab)
         XCTAssertTrue(transport.closed, "A new document must not inherit an open port")
         XCTAssertFalse(WebMIDI.isConnected(tabID: tab.id))
-        XCTAssertEqual(transport.sent.last?.data, [0x80, 61, 1], "What ends a note still goes")
+        XCTAssertEqual(transport.sent.suffix(2).map(\.data), [[0x80, 62, 1], [0x80, 61, 1]], "What ends a note still goes, in its order")
         XCTAssertFalse(transport.sent.contains { $0.data == [0x90, 61, 1] }, "and what would start one does not")
     }
 
@@ -227,13 +228,14 @@ final class FakeMIDITransport: MIDITransport, @unchecked Sendable {
         // Only the stronger answer goes: notes still pass, both ways.
         let scope = try XCTUnwrap(SitePermissions.scope(for: tab))
         SitePermissions.remember(scope: scope, type: .midi, allow: true)
+        _ = try await js(tab, "for (const data of [[0xF0, 5, 0xF7], [0x90, 63, 1]]) output.send(data, performance.now() + 2000); return 'sent';")
         SiteControl.set(.midiSysex, to: false, on: tab)
         transport.play([0xF0, 3, 0xF7], [0xFE])
         _ = try await js(tab, "output.send([0xF0, 4, 0xF7]); output.send([0x90, 60, 1]); return 'sent';")
         let left = try await js(tab, "await until(() => log.length); return log.splice(0).join();")
         XCTAssertEqual(left, "254")
-        try await compatibilityWait { transport.sent.count == 2 }
-        XCTAssertEqual(transport.sent.last?.data, [0x90, 60, 1])
+        try await compatibilityWait { transport.sent.count == 3 }
+        XCTAssertEqual(transport.sent.dropFirst().map(\.data), [[0x90, 60, 1], [0x90, 63, 1]], "Nor does one put off before the Block")
 
         let rows = SiteControlModel(tab).rows
         XCTAssertEqual(rows.first { $0.id == .midi }?.control, .permission(true))
