@@ -21,11 +21,18 @@ enum SitePrefs {
         let index = zoomSteps.firstIndex { $0 >= current - 0.001 } ?? 3
         return zoomSteps[max(0, min(zoomSteps.count - 1, index + step))]
     }
-    /// Text only, as the aA menu promises: pages with a mobile viewport ignore `pageZoom`.
+    /// Text only where the page allows it, as the aA menu promises: pages with a mobile viewport ignore `pageZoom`.
     @MainActor static func applyZoom(_ zoom: CGFloat, to web: WKWebView) {
         // Unset at 100%, which is the page's own size: a page brought back by Back still has the last one.
         let size = zoom == 1 ? "" : "\(Int((zoom * 100).rounded()))%"
-        web.evaluateJavaScript("document.documentElement && (document.documentElement.style.webkitTextSizeAdjust = '\(size)')")
+        // An iPad's desktop pages ignore the percentage and undo a zoom's effect on text unless adjusting is off.
+        // ponytail: whatever is `100vw` wide then runs past the edge; `pageZoom` would not, but its text does not wrap.
+        let desktop = UIDevice.current.userInterfaceIdiom == .pad ? "navigator.platform === 'MacIntel'" : "false"
+        web.evaluateJavaScript("""
+            { const style = document.documentElement?.style, desktop = \(desktop)
+              if (style) style.webkitTextSizeAdjust = desktop && '\(size)' ? 'none' : '\(size)'
+              if (style && desktop) style.zoom = '\(size)' }
+            """)
     }
     /// The site you asked for: desktop, mobile, or nil for whichever this device gets by itself.
     static func desktop(_ url: URL) -> Bool? {
