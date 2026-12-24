@@ -116,6 +116,9 @@ final class AppLinkTests: XCTestCase {
         for text in ["3.14", "v1.2", "ada@example.com", "hello", "swift 6.2 concurrency"] {
             XCTAssertEqual(browser.destination(for: text), browser.engine.url(for: text), text)
         }
+        XCTAssertEqual(Browser.otherApp(" mailto:ada@example.com ")?.scheme, "mailto")
+        XCTAssertEqual(Browser.otherApp("tel:+90 555 123")?.absoluteString, "tel:+90%20555%20123")
+        for text in ["sms: what is it", "tel aviv", "https://example.com", "localhost:3000"] { XCTAssertNil(Browser.otherApp(text), text) }
         for text in ["example.com", "example.com:8080/a?b=c", "localhost:3000", "192.168.1.1", "[::1]:80"] {
             XCTAssertEqual(browser.destination(for: text)?.absoluteString, "https://" + text)
         }
@@ -136,6 +139,20 @@ final class AppLinkTests: XCTestCase {
         XCTAssertTrue(delegate.tapped, "A redirect is still the tapped load")
         decide(script)
         XCTAssertFalse(delegate.tapped)
+    }
+
+    /// A site's phone and desktop addresses share one choice: each sends the other's browser away.
+    func testDesktopChoiceIsForTheSite() {
+        for (host, site) in [("m.facebook.com", "facebook.com"), ("www.facebook.com", "facebook.com"), ("en.m.wikipedia.org", "en.wikipedia.org"),
+                             ("mobile.de", "mobile.de"), ("m.bbc.co.uk", "bbc.co.uk"), ("localhost", "localhost")] {
+            XCTAssertEqual(SitePrefs.site(host), site)
+        }
+    }
+
+    func testAnInternationalAddressIsTheSameSiteHoweverWritten() throws {
+        let typed = try XCTUnwrap(URL(page: "https://пример.рф"))
+        XCTAssertTrue(PageDelegate.sameSite(typed, URL(string: "https://xn--e1afmkfd.xn--p1ai/")))
+        XCTAssertFalse(PageDelegate.sameSite(typed, URL(string: "https://example.com/")))
     }
 }
 

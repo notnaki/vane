@@ -179,18 +179,22 @@ enum FaviconWork {
         return Data(SHA256.hash(data: artwork))
     }
 
-    /// Oldest-first eviction once the directory gets silly. Modification date is the only
-    /// access record kept, which makes this LRU-by-write rather than true LRU.
-    nonisolated static func prune(in directory: URL) {
-        let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(at: directory,
-                                                      includingPropertiesForKeys: [.contentModificationDateKey]),
-              files.count > Favicons.maxFiles else { return }
-        let byAge = files.sorted {
-            let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return a < b
+    /// Oldest-first eviction once the directory gets silly, back to three quarters of either
+    /// limit. Modification date is the only access record kept, which makes this LRU-by-write
+    /// rather than true LRU: so the limits leave room for every icon of a very full sidebar.
+    nonisolated static func prune(in directory: URL, maxFiles: Int = 4_000, maxBytes: Int = 64_000_000) {
+        let fm = FileManager.default, keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+        guard let urls = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) else { return }
+        let files = urls.map { url in
+            let values = try? url.resourceValues(forKeys: keys)
+            return (url: url, date: values?.contentModificationDate ?? .distantPast, size: values?.fileSize ?? 0)
         }
-        for url in byAge.prefix(files.count - Favicons.maxFiles / 2) { try? fm.removeItem(at: url) }
+        var count = files.count, bytes = files.reduce(0) { $0 + $1.size }
+        guard count > maxFiles || bytes > maxBytes else { return }
+        for file in files.sorted(by: { $0.date < $1.date }) {
+            guard count > maxFiles / 4 * 3 || bytes > maxBytes / 4 * 3 else { return }
+            try? fm.removeItem(at: file.url)
+            count -= 1; bytes -= file.size
+        }
     }
 }

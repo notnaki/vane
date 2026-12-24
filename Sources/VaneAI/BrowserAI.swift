@@ -146,11 +146,12 @@ import SwiftUI
     }
     private static func reply<T: Decodable>(_ type: T.Type, feature: AIFeature, isPrivate: Bool = false, prompt: String, tokens: Int,
                                            isCurrent: @escaping @MainActor () -> Bool = { true }) async -> T? {
-        // The cap keeps background naming, grouping and hover summaries from piling up; a
-        // question the user asked and waits for never loses to them.
+        // The cap, and the pause after the provider says "too many", keep background naming,
+        // grouping and hover summaries from piling up; a question the user asked and waits for
+        // never loses to them.
         let background = feature != .askOnPage
-        guard !isPrivate, isCurrent(), ready(for: feature), let connection = state.connection(for: feature), !background || inFlight < 2,
-              Date.now >= (limitedUntil[connection.id] ?? .distantPast) else { return nil }
+        guard !isPrivate, isCurrent(), ready(for: feature), let connection = state.connection(for: feature),
+              !background || inFlight < 2 && Date.now >= (limitedUntil[connection.id] ?? .distantPast) else { return nil }
         let revision = revision
         if background { inFlight += 1 }
         defer { if background { inFlight -= 1 } }

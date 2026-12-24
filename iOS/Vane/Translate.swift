@@ -57,6 +57,17 @@ import Translation
         } catch {
             await shared.failed(job, cancelled: Task.isCancelled)
         }
+        // What the page adds later, until it goes or another tab takes the session.
+        while let more = await shared.added(job) {
+            do { try await translate(more.texts, from: more.first, in: session) { await shared.apply($0, job) } }
+            catch { return }
+        }
+    }
+
+    private func added(_ job: Job) async -> (first: Int, texts: [String])? {
+        guard job.tab.translation == job.id else { return nil }
+        let web = job.tab.webView
+        return await Self.added(to: web, id: job.id) { job.tab.translation == job.id ? web.window != nil : nil }
     }
 
     private func begin() -> Job? {

@@ -314,9 +314,12 @@ import vane
         // A password the user made visible is a text field by the time the form is sent. Its
         // name must still say so: a site can reuse one field for the username step.
         function revealed(el) {
-          return el.type === 'text' && wasShown.has(el) && (!!passwordPurpose(el) ||
-            /pass|pwd/i.test(el.name + ' ' + el.id + ' ' + (el.getAttribute('aria-label') || '')));
+          return el.type === 'text' && wasShown.has(el) && (!!passwordPurpose(el) || namedPassword(el));
         }
+        function namedPassword(el) {
+          return /pass|pwd/i.test(named(el));
+        }
+        function named(el) { return el.name + ' ' + el.id + ' ' + (el.getAttribute('aria-label') || ''); }
         // Prefer semantic autocomplete attributes, then the nearest preceding username.
         // Never use a registration/reset password as an existing sign-in password.
         function pair(root, capture) {
@@ -336,8 +339,11 @@ import vane
             if (explicit.length && explicit.some(function (el) { return el.value !== pw.value; })) return null;
             if (!pw && passwords.length === 1) pw = passwords[0];
             if (!pw && passwords.length > 1) {
-              var news = passwords.length === 3 ? passwords.slice(1) : passwords;
-              if (passwords.length > 3 || news.some(function (el) { return !el.value || el.value !== news[0].value; })) return null;
+              var news = passwords.filter(function (el) { return passwordPurpose(el) !== 'current'; });
+              if (news.length === 3) news = news.slice(1);
+              // Beside a current password, one more field may be a PIN, a passcode or a memorable word.
+              if (news.length === 1 && (!namedPassword(news[0]) || /pass.?code/i.test(named(news[0])))) return null;
+              if (!news.length || news.length > 3 || news.some(function (el) { return !el.value || el.value !== news[0].value; })) return null;
               pw = news[0];
             }
           } else {

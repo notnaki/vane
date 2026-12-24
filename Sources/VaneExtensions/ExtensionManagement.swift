@@ -641,7 +641,7 @@ private struct ExtensionCard: View, Equatable {
             }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("This removes the installation, its approval, and toolbar pin. Your original source folder is kept. Reinstalling creates a new extension identity and cannot restore its old settings.")
+            Text(ExtensionMenu.removalText)
         }
     }
 }
@@ -682,7 +682,7 @@ private struct ExtensionDetailView: View {
             }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("This removes the installation, its approval, and toolbar pin. Your original source folder is kept. Reinstalling creates a new extension identity and cannot restore its old settings.")
+            Text(ExtensionMenu.removalText)
         }
         .alert("Revoke additional access?", isPresented: $confirmingRevocation) {
             Button("Revoke Additional Access", role: .destructive) {

@@ -1,5 +1,6 @@
 import vane
 import VaneAI
+import VaneBlocker
 import VaneCore
 import VanePasswords
 import VaneSpaceTools
@@ -144,6 +145,10 @@ package struct BackupLibrary: @unchecked Sendable {
                 let local = incoming[key] as? [String] ?? []
                 incoming[key] = Set(local + fromFile).sorted()
             }
+        }
+        // Only the addresses of the lists: `FilterSubscriptions` adds and fetches them once Vane starts.
+        if !includeLocal, let lists = incoming.removeValue(forKey: FilterSubscriptions.backupKey) {
+            incoming[FilterSubscriptions.restoredKey] = lists
         }
         defaults.setPersistentDomain(incoming, forName: domain)
         guard defaults.synchronize() else { throw BackupError.storage("Could not persist restored settings.") }

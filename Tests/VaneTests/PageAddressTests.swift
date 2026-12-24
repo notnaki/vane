@@ -26,4 +26,13 @@ import VaneCore
         }
         XCTAssertTrue(AddressText.looksLikeHost("ada:secret@example.com/a b"))
     }
+
+    func testAFileNameIsASearch() {
+        for text in ["node.js", "three.js", "notes.TXT", "main.swift", "asp.net core.pdf"] {
+            XCTAssertFalse(AddressText.looksLikeHost(text), text)
+        }
+        for text in ["node.js:8080", "wiki.html/start", "vane.app", "get.zip", "readme.md", "wiki.corp", "printer.local"] {
+            XCTAssertTrue(AddressText.looksLikeHost(text), text)
+        }
+    }
 }

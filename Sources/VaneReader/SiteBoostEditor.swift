@@ -30,6 +30,7 @@ extension SiteBoostEditor {
     private var subscriptions: Set<AnyCancellable> = []
     private weak var parent: NSWindow?
     private var closed = false
+    private var reloading = false
 
     init(tab: Tab, origin: String, parent: NSWindow) {
         self.tab = tab; self.origin = origin; self.parent = parent
@@ -73,6 +74,21 @@ extension SiteBoostEditor {
     }
     func focus() { panel.makeKeyAndOrderFront(nil) }
     func close() { panel.close() }
+    /// The panel's own Reload button, which leaves the panel open: the site is still this one.
+    func reload() {
+        setZap(false)
+        reloading = tab.existingWeb?.reload() != nil
+    }
+    func pageLeaving() {
+        if !reloading || tab.existingWeb?.url.flatMap(SiteBoosts.origin) != origin { close() }
+    }
+    func pageArrived(_ origin: String) {
+        reloading = false
+        // Turned on while the page was on its way, for the one before it.
+        setZap(false)
+        // Sent to another site, such as a sign-in page.
+        if origin != self.origin { close() }
+    }
     func report(_ result: String) { status = result }
     func show() {
         guard let parent else { return }
@@ -372,7 +388,7 @@ private struct BoostEditorView: View {
                     Toggle("Run JavaScript", isOn: session.binding(\.scriptEnabled)).toggleStyle(.switch).controlSize(.small)
                     Spacer()
                     Button("Run") { session.run() }.disabled(!boost.scriptEnabled)
-                    Button { session.tab.existingWeb?.reload() } label: { Image(systemName: "arrow.clockwise") }
+                    Button { session.reload() } label: { Image(systemName: "arrow.clockwise") }
                         .accessibilityLabel("Reload Page")
                 } else {
                     Text("CSS previews as you type.").font(Look.caption).foregroundStyle(.secondary)

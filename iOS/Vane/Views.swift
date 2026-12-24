@@ -917,6 +917,15 @@ struct TabCard: View {
     }
 }
 
+/// What the Paste button takes: text, or a link copied as nothing but a link.
+private struct Pasted: Transferable {
+    let text: String
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(importing: { (text: String) in Pasted(text: text) })
+        ProxyRepresentation(importing: { (url: URL) in Pasted(text: url.absoluteString) })
+    }
+}
+
 /// Searching, as Arc Search does it: a sheet up from the bottom with the field on top and the
 /// keyboard already up; the Space's favourites and pinned tabs wait between them.
 struct SearchSheet: View {
@@ -1038,8 +1047,8 @@ struct SearchSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             if UIPasteboard.general.hasStrings || UIPasteboard.general.hasURLs {
                 // The system's paste button reads the clipboard without the paste prompt; it goes straight there.
-                PasteButton(payloadType: String.self) { strings in
-                    Task { @MainActor in browser.go(typed: strings.first ?? "") }
+                PasteButton(payloadType: Pasted.self) { pasted in
+                    Task { @MainActor in browser.go(typed: pasted.first?.text ?? "") }
                 }
                 .buttonBorderShape(.capsule).labelStyle(.titleAndIcon).tint(.secondary)
                 .padding(.top, 6)
@@ -1092,7 +1101,7 @@ struct SearchSheet: View {
     /// While typing: the search (or address) first, the engine's completions when they're on, then history matches.
     private var matches: some View {
         VStack(spacing: 2) {
-            if let destination = browser.destination(for: text) {
+            if let destination = Browser.otherApp(text) ?? browser.destination(for: text) {
                 let search = destination == browser.engine.url(for: text.trimmingCharacters(in: .whitespacesAndNewlines))
                 Row(title: search ? "Search for \u{201C}\(text)\u{201D}" : destination.absoluteString,
                     icon: AnyView(Image(systemName: search ? "magnifyingglass" : "arrow.up.right"))) { browser.go(typed: text) }
@@ -1479,8 +1488,11 @@ struct BookmarksView: View {
         alert.addAction(UIAlertAction(title: "OK", style: .default))
         present(alert)
     }
+    /// A share sheet `present` put up: SwiftUI knows nothing of it, so a link from another app closes it here.
+    private(set) static weak var share: UIViewController?
     /// On the topmost screen still showing; after one that is coming or going has settled.
     static func present(_ alert: UIViewController, tries: Int = 10) {
+        if alert is UIActivityViewController { share = alert }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         // Opened from Files on a cold launch, the window may not be key (or there) yet: wait for it.
         guard var top = (scenes.compactMap(\.keyWindow).first ?? scenes.first { $0.activationState == .foregroundActive }?.windows.first)?.rootViewController else {

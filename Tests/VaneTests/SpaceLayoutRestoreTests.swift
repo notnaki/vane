@@ -136,6 +136,72 @@ import XCTest
         XCTAssertTrue(store.stashes[left]?.tabs.contains { $0 === tab } == true)
     }
 
+    /// Move to Space takes the page itself where the Space is alive, and the pages there stay:
+    /// a form half written on either side is still there.
+    func testATabMovedToASpaceStillOpenTakesItsPageAndLeavesTheOthersAlone() throws {
+        let store = store()
+        let first = try XCTUnwrap(store.currentSpace)
+        let second = ProfileManager.shared.createSpace(name: "Second", in: store.profileID)
+        func page(_ name: String, in owner: TabStore) -> Tab {
+            let tab = owner.newBlankTab(focus: false)
+            tab.park(url: URL(string: "https://example.test/\(name)")!, Parked(title: name))
+            return tab
+        }
+        store.switchTo(space: second)
+        let there = page("there", in: store)
+        store.switchTo(space: first)
+        let moved = page("moved", in: store), pinned = page("pinned", in: store), stays = page("stays", in: store)
+        store.current = moved.id
+
+        Spaces.move(moved.id, to: second.id, as: .today, from: store)
+        Spaces.move(pinned.id, to: second.id, as: .pinned, from: store)
+        XCTAssertEqual(store.tabs.map(\.id), [stays.id])
+        XCTAssertEqual(store.current, stays.id)
+        let saved = try XCTUnwrap(ProfileManager.shared.spaces(for: store.profileID).first { $0.id == second.id })
+        XCTAssertEqual(saved.tabURLs.map(\.lastPathComponent), ["there", "moved"])
+        XCTAssertEqual(saved.pinnedTabURLs?.map(\.lastPathComponent), ["pinned"])
+        store.switchTo(space: second)
+        XCTAssertTrue(store.tabs.elementsEqual([pinned, there, moved], by: ===), "the same pages, none loaded again")
+        XCTAssertEqual(pinned.kind, .pinned)
+
+        // On another window's screen it arrives there, and both windows have the one page.
+        let other = TabStore(profileID: store.profileID, space: first, session: [])
+        addTeardownBlock { @MainActor in
+            other.dropStashes()
+            TabStore.all.removeAll { $0 === other }
+        }
+        XCTAssertTrue(other.tabs.contains { $0 === stays })
+        Spaces.move(there.id, to: first.id, as: .today, from: store)
+        XCTAssertTrue(other.tabs.last === there)
+        XCTAssertFalse(store.tabs.contains { $0 === there })
+        store.switchTo(space: first)
+        XCTAssertTrue(store.tabs.elementsEqual([stays, there], by: ===))
+    }
+
+    /// A Space edited from elsewhere while a window keeps it, by the Library or another Mac,
+    /// comes back as edited, around the pages still open in it.
+    func testAHiddenSpaceEditedElsewhereKeepsThePagesItStillHas() throws {
+        let store = store()
+        let first = try XCTUnwrap(store.currentSpace)
+        let second = ProfileManager.shared.createSpace(name: "Second", in: store.profileID)
+        let tabs = ["pin", "gone", "left", "right"].map { name -> Tab in
+            let tab = store.newBlankTab(focus: false)
+            tab.park(url: URL(string: "https://example.test/\(name)")!, Parked(title: name))
+            if name == "pin" { store.move(tab.id, to: .pinned) }
+            return tab
+        }
+        store.splits = [try XCTUnwrap(Split(tabs: [tabs[2].id, tabs[3].id]))]
+        store.switchTo(space: second)
+        var edited = try XCTUnwrap(ProfileManager.shared.spaces(for: store.profileID).first { $0.id == first.id })
+        edited.tabURLs = ["left", "new", "right"].map { URL(string: "https://example.test/\($0)")! }
+        XCTAssertTrue(ProfileManager.shared.updateSpace(edited))
+        store.switchTo(space: edited)
+        XCTAssertEqual(store.tabs.map { $0.currentURL?.lastPathComponent }, ["pin", "left", "new", "right"])
+        XCTAssertTrue(store.tabs[0] === tabs[0] && store.tabs[1] === tabs[2] && store.tabs[3] === tabs[3])
+        XCTAssertEqual(store.splits.map(\.tabs), [[tabs[2].id, tabs[3].id]])
+        XCTAssertFalse(TabStore.all.flatMap(\.everyTab).contains { $0 === tabs[1] })
+    }
+
     /// The video being watched is asked to pop out, as it is when only the tab changes: every
     /// pane of a split, and nothing that was not on screen.
     func testLeavingASpaceAsksTheVideoOnScreenToPopOut() throws {

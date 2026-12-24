@@ -1,6 +1,7 @@
 import XCTest
 @testable import vane
 @testable import VaneBlocker
+@testable import VaneSync
 import VaneCore
 
 @MainActor final class BlockerSubscriptionTests: XCTestCase {
@@ -53,6 +54,40 @@ import VaneCore
         XCTAssertEqual(manager.items[0].etag, "one")
         XCTAssertNotNil(manager.items[0].lastError)
         XCTAssertEqual(try FilterSubscriptions.read(directory: directory).first?.text, "||working.example^")
+    }
+
+    /// A backup carries the addresses of the lists, not the lists.
+    func testARestoredBackupBringsItsListsBack() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let domains = (0..<2).map { _ in "vane.tests.filters.\(UUID().uuidString)" }
+        let defaults = try domains.map { try XCTUnwrap(UserDefaults(suiteName: $0)) }
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            for (domain, store) in zip(domains, defaults) { store.removePersistentDomain(forName: domain) }
+        }
+        func manager(_ index: Int) -> FilterSubscriptions {
+            FilterSubscriptions(directory: directory.appendingPathComponent("\(index)"),
+                                fetch: { .init(status: 200, text: "||\($0.url.host!)^") }, validate: { _ in }, defaults: defaults[index])
+        }
+        let old = manager(0), new = manager(1)
+        try await old.add(URL(string: "https://one.example/filter.txt")!)
+        try await old.add(URL(string: "https://two.example/filter.txt")!)
+        try await new.add(URL(string: "https://two.example/filter.txt")!)
+        try await new.add(URL(string: "https://mine.example/filter.txt")!)
+
+        func library(_ index: Int) -> BackupLibrary {
+            BackupLibrary(directory: directory, defaults: defaults[index], domain: domains[index])
+        }
+        try library(1).applyPreferences(library(0).currentPreferences())
+        await new.adoptRestored()
+        await new.updateDue()
+
+        XCTAssertEqual(new.items.map { $0.url.host }, ["two.example", "mine.example", "one.example"])
+        XCTAssertEqual(new.items.last?.id, old.items.first?.id)
+        XCTAssertEqual(new.items.last?.text, "||one.example^")
+        XCTAssertNil(defaults[1].object(forKey: FilterSubscriptions.restoredKey), "once")
+        XCTAssertEqual((defaults[1].array(forKey: FilterSubscriptions.backupKey) as? [[String]])?.count, 3)
     }
 
     func testNotModifiedRequiresAcceptedSourceAndRetainsDiagnostics() async throws {

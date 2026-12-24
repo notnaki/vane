@@ -217,10 +217,10 @@ Open **Settings → Advanced → Backup and Restore**.
 
 **Export Backup…** saves one `.vanebackup` file with every regular profile, Space, saved
 tab and session, bookmark, history, Space template, offline article, Easel, imported
-filter list, and your settings, including Reader preferences and Boosts. It's encrypted
-by default with a password you choose (AES-256-GCM, key from PBKDF2-HMAC-SHA256 with
-600,000 iterations). Vane can't recover a lost password. **Export Without Password** is
-also offered. Backups are limited to 512 MB.
+filter list, the addresses of filter lists you subscribe to, and your settings, including
+Reader preferences and Boosts. It's encrypted by default with a password you choose
+(AES-256-GCM, key from PBKDF2-HMAC-SHA256 with 600,000 iterations). Vane can't recover a
+lost password. **Export Without Password** is also offered. Backups are limited to 512 MB.
 
 A backup does **not** contain:
 
@@ -231,10 +231,10 @@ A backup does **not** contain:
 
 **Restore Backup…** shows the backup's date, profiles and item counts beside your current
 ones before changing anything. **Restore and Restart** saves a recovery point, then
-replaces your library; it doesn't merge. If a restore is interrupted, Vane rolls back at
-the next launch. After a restore, Boost scripts start turned off, and certificate
-exceptions, camera, microphone and location answers, app-opening grants, HTTP exceptions
-and extension approvals ask again.
+replaces your library; it doesn't merge. Only filter-list subscriptions are added to the
+ones you have. If a restore is interrupted, Vane rolls back at the next launch. After a
+restore, Boost scripts start turned off, and certificate exceptions, camera, microphone and
+location answers, app-opening grants, HTTP exceptions and extension approvals ask again.
 
 **Recovery points.** Vane saves one after launch and checks hourly, saving again only
 when something changed. The last ten are kept by default (**Automatic local recovery**

@@ -90,6 +90,7 @@ import AVFoundation
     func handle(_ link: VaneLink) {
         // Recent, so the new-search sheet doesn't open over the page as Vane comes forward; it also closes open sheets.
         browser.externalOpen = .now
+        MacBackupImport.share?.presentingViewController?.dismiss(animated: true)
         switch link {
         case .search:
             browser.editing = .newTab

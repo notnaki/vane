@@ -150,6 +150,34 @@ import XCTest
         XCTAssertFalse(remaining, "Uninstall must delete storage even when the extension is never installed again")
     }
 
+    /// What it registered by itself: WebKit's data types do not include it.
+    func testReinstallingStartsWithoutTheOldRulesAndScripts() async throws {
+        try write(version: "1.0", permissions: ["storage", "declarativeNetRequest", "scripting"])
+        try Data("true;".utf8).write(to: folder.appendingPathComponent("added.js"))
+        let host = ExtensionHost.host(for: profile)
+        func registered(_ script: String) async throws -> String? {
+            let context = try XCTUnwrap(host.installed.first)
+            let web = WKWebView(frame: .zero, configuration: try XCTUnwrap(context.webViewConfiguration))
+            defer { web.stopLoading() }
+            web.load(URLRequest(url: try XCTUnwrap(context.optionsPageURL)))
+            try await compatibilityWait { !web.isLoading && web.title == "Store options" }
+            return try await web.callAsyncJavaScript(script + """
+                return [(await browser.declarativeNetRequest.getDynamicRules()).length,
+                        (await browser.scripting.getRegisteredContentScripts()).length].join();
+                """, arguments: [:], in: nil, contentWorld: .page) as? String
+        }
+        _ = try await install(host)
+        let before = try await registered("""
+            await browser.declarativeNetRequest.updateDynamicRules({ addRules: [{ id: 1, action: { type: 'block' }, condition: { urlFilter: 'ads' } }] });
+            await browser.scripting.registerContentScripts([{ id: 'a', js: ['added.js'], matches: ['https://store.test/*'] }]);
+            """)
+        XCTAssertEqual(before, "1,1")
+        try host.remove(folder: source.key)
+        _ = try await install(host)
+        let after = try await registered("")
+        XCTAssertEqual(after, "0,0")
+    }
+
     func testProfileDeletionPurgeDeletesPersistentStorage() async throws {
         let host = ExtensionHost.host(for: profile)
         _ = try await install(host)

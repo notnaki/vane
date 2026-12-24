@@ -8,10 +8,9 @@ extension Spaces {
     /// "Move to Space ▸ Work ▸ Pinned". The tab's page is written into the target Space on
     /// disk and the tab is closed here.
     ///
-    /// ponytail: the url moves, not the `WKWebView`. A Space that is not on screen has no
-    /// window, no web view and no strip to insert into — handing it a live tab would mean
-    /// keeping every Space's tabs alive at once, which is the opposite of what a Space is
-    /// for. Ceiling: the moved tab loses its scroll position and back/forward list.
+    /// A Space some window has open, or has left since launch, takes the page itself (see
+    /// `SharedTabs.hand`). Any other has only its saved list: the url goes there with the page's
+    /// history and scroll position, and it loads when that Space is opened.
     @MainActor static func moveTab(_ id: Tab.ID, to spaceID: UUID, as kind: TabKind,
                                 from store: TabStore) {
         // A Space kept alive behind a window is newer than its saved list: tabs may have
@@ -26,6 +25,7 @@ extension Spaces {
               var space = store.spaces.first(where: { $0.id == spaceID }),
               space.id != store.currentSpaceID
         else { return }
+        if SharedTabs.hand(tab, from: store, to: spaceID, as: kind) { return store.spacesChanged() }
         switch kind {
         case .pinned: space.pinnedTabURLs = appending(url, to: space.pinnedTabURLs ?? [])
         default:      space.tabURLs = appending(url, to: space.tabURLs)
@@ -76,6 +76,7 @@ extension Spaces {
         let destinationBefore = space
         let profile = space.profileID
         let sameProfile = profile == store.profileID
+        if sameProfile, SharedTabs.hand(tab, from: store, to: spaceID, as: kind) { return store.spacesChanged() }
         switch kind {
         case .pinned: space.pinnedTabURLs = appending(url, to: space.pinnedTabURLs ?? [])
         default:      space.tabURLs = appending(url, to: space.tabURLs)

@@ -103,17 +103,25 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         return requested(super.reloadFromOrigin())
     }
 
+    /// Reader ends first: a page that goes back by its own script has to be there to do it.
+    private func leaveReader(for item: WKBackForwardListItem?) {
+        if item != nil, let navigationOwner { Reader.exit(navigationOwner) }
+    }
+
     package override func goBack() -> WKNavigation? {
+        leaveReader(for: backForwardList.backItem)
         navigationOwner?.prepareNavigation(to: backForwardList.backItem?.url)
         return requested(super.goBack(), own: false)
     }
 
     package override func goForward() -> WKNavigation? {
+        leaveReader(for: backForwardList.forwardItem)
         navigationOwner?.prepareNavigation(to: backForwardList.forwardItem?.url)
         return requested(super.goForward(), own: false)
     }
 
     package override func go(to item: WKBackForwardListItem) -> WKNavigation? {
+        leaveReader(for: item)
         navigationOwner?.prepareNavigation(to: item.url)
         return requested(super.go(to: item), own: false)
     }
@@ -650,10 +658,8 @@ package struct TitleReveal: Equatable, Sendable {
     private var passwordSaveReadRequest = UUID()
     /// `origin` is the top-level page the submission was made on; a navigation away ends it.
     private var passwordSubmission: (request: UUID, origin: PasswordOrigin, expires: Date)?
-    /// The last password this tab generated and filled; a submission of it is followed across
-    /// its own navigation's redirects (`GeneratedSubmission`), not dropped at another origin.
-    private var generatedPassword: GeneratedPasswordMemory?
-    private var generatedSubmission: GeneratedSubmission?
+    /// It and its offer are followed to the page the sign-in lands on, not dropped at another origin.
+    private var followedSubmission: FollowedSubmission?
     /// A cross-origin frame that owns a login (a sign-in widget in an iframe), keyed by the
     /// isolated script's target for it. Its origin is WebKit's, from the frame's
     /// `WKFrameInfo`, and is the only origin its credentials are read, filled or saved for.
@@ -1116,6 +1122,7 @@ package struct TitleReveal: Equatable, Sendable {
         web.configuration.userContentController.add(WeakHandler(self), name: MediaTray.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: StatusBar.world, name: StatusBar.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: LiveFavicon.world, name: LiveFavicon.messageName)
+        web.configuration.userContentController.add(WeakHandler(self), contentWorld: Reader.world, name: Reader.messageName)
         web.configuration.userContentController.add(WeakHandler(self),
                                                     contentWorld: PageFocus.world,
                                                     name: PageFocus.messageName)
@@ -1409,8 +1416,8 @@ package struct TitleReveal: Equatable, Sendable {
 
     fileprivate func prepareNavigation(to url: URL?, reload: Bool = false) {
         // Vane started this load (address bar, reload, history, an extension), not the page:
-        // it is never a generated password submission's own navigation.
-        generatedSubmission = nil
+        // it is never a password submission's own navigation.
+        followedSubmission = nil
         guard !tornDown, !suspended, let url else { return }
         httpsOnlyContinuation = nil
         // Anything you load yourself ends the way to a Wi-Fi login page; the check's own load doesn't.
@@ -1576,7 +1583,8 @@ package struct TitleReveal: Equatable, Sendable {
             return
         }
         if vanePage != nil { suspended = true; return }
-        guard !suspended, let url = existingWeb?.url else { return }
+        // Not `existingWeb.url`: that is already the next page while this one is still showing.
+        guard !suspended, existingWeb?.url != nil, let url = currentURL else { return }
         Session.dirty = true
         parkedState = web.interactionState as? Data
         parkedURL = url
@@ -1626,7 +1634,7 @@ package struct TitleReveal: Equatable, Sendable {
         passwordReadTask?.cancel(); passwordSaveReadTask?.cancel()
         passwordReadRequest = UUID(); passwordSaveReadRequest = UUID()
         passwordSubmission = nil
-        generatedSubmission = nil; generatedPassword = nil
+        followedSubmission = nil
         forgetPasswordFrames()
         viewSourceTask?.cancel(); viewSourceRequest = UUID()
         readingDocumentGeneration = UUID()
@@ -2313,7 +2321,6 @@ package struct TitleReveal: Equatable, Sendable {
                   self.readingDocumentGeneration == document,
                   self.secureOrigin == generation.origin, self.passwordGeneration == generation else { return }
             if case .success(let value) = result, value as? Bool == true {
-                self.generatedPassword = GeneratedPasswordMemory(origin: generation.origin, password: password)
                 self.lastFilledAt = .now
                 self.closeChooser(.filled)
                 axAnnounce("Generated password filled. Review the form before submitting.")
@@ -2371,8 +2378,10 @@ package struct TitleReveal: Equatable, Sendable {
         if !isPrivate { history.recordNavigation(url, title: w.title ?? "") }
     }
 
-    func allowCertificateNavigation(to url: URL?) {
-        if generatedSubmission?.mayBeOwn(active: navigationState.active, finished: navigationState.finished) != true {
+    func allowCertificateNavigation(to url: URL?, byUser: Bool = false, link: Bool = false) {
+        if followedSubmission?.mayBeOwn(active: navigationState.active, finished: navigationState.finished,
+                                        byUser: byUser, link: link) != true {
+            followedSubmission = nil
             validatePasswordSubmissionNavigation(to: url)
         }
         navigationState.cancelPrompt()
@@ -2432,9 +2441,9 @@ package struct TitleReveal: Equatable, Sendable {
         #endif
         provisional = true
         retitleTask?.cancel()
-        if var follow = generatedSubmission {
-            if follow.started(navigation) { generatedSubmission = follow }
-            else { generatedSubmission = nil; validatePasswordSubmissionNavigation(to: w.url) }
+        if var follow = followedSubmission {
+            if follow.started(navigation) { followedSubmission = follow }
+            else { followedSubmission = nil; validatePasswordSubmissionNavigation(to: w.url) }
         }
         // A fill waiting on Touch ID belongs to the page that asked; cancelling it takes the
         // prompt down, so approving it afterwards cannot open the window for nothing.
@@ -2555,7 +2564,7 @@ package struct TitleReveal: Equatable, Sendable {
         guard ownsNavigation(navigation, in: w) else { return }
         certificateNavigation = navigation
         certificateDestinationURL = w.url
-        if generatedSubmission?.owns(navigation) == true { followGeneratedSubmission(to: w.url) }
+        if followedSubmission?.owns(navigation) == true { followSubmission(to: w.url) }
         else { validatePasswordSubmissionNavigation(to: w.url) }
     }
 
@@ -2697,11 +2706,11 @@ package struct TitleReveal: Equatable, Sendable {
         Zoom.apply(to: self)
         DeveloperMode.apply(to: self)   // localhost → deployed site, and back
         closeChooser(.navigate)       // a redirect lands here without a fresh provisional
-        // A generated password's submission lands with its own navigation, wherever that is.
-        if let follow = generatedSubmission {
-            if follow.owns(navigation) { followGeneratedSubmission(to: w.url) }
-            generatedSubmission = nil
-        }
+        // A password's submission lands with its own navigation, wherever that is.
+        if followedSubmission?.owns(navigation) == true {
+            followSubmission(to: w.url)
+            followedSubmission?.land(at: w.url)
+        } else { followedSubmission = nil }
         validatePasswordSubmissionNavigation(to: w.url)
         forgetPasswordFrames()
         if let offer = pendingSave, offer.pageOrigin != secureOrigin { pendingSave = nil; passwordSaveProblem = nil }
@@ -2773,10 +2782,10 @@ package struct TitleReveal: Equatable, Sendable {
             #endif
             let n = self.actAsChromeRetries + 1
             let downloads = self.autoDownloads   // the page's own navigation, re-issued
-            let follow = self.generatedSubmission   // still the page's, though Vane re-loads it
+            let follow = self.followedSubmission   // still the page's, though Vane re-loads it
             self.expectNavigation(w.load(retry))   // requested() marks it ours and resets the count
             self.autoDownloads = downloads
-            self.generatedSubmission = follow
+            self.followedSubmission = follow
             self.actAsChromeRetries = n
         }
     }
@@ -2987,7 +2996,9 @@ package struct TitleReveal: Equatable, Sendable {
                 if #available(macOS 27.0, *) { expectNavigation(navigationAction.mainFrameNavigation) }
                 #endif
                 navigationState.restoringHistory = navigationAction.navigationType == .backForward
-                allowCertificateNavigation(to: navigationAction.request.url)
+                allowCertificateNavigation(to: navigationAction.request.url, byUser: Popup.userInitiated(navigationAction),
+                                           link: navigationAction.navigationType == .linkActivated
+                                               && !Self.sameDocument(navigationAction, from: committedURL))
             }
             decisionHandler(.allow)
         case .upgrade(let to):
@@ -3157,6 +3168,7 @@ package struct TitleReveal: Equatable, Sendable {
         if m.name == StatusBar.messageName || m.name == Previews.messageName,
            !m.frameInfo.isMainFrame { return }
         if m.name == StatusBar.messageName { hoveredLink = StatusBar.hover(from: m.body); Predictive.linkHovered(in: self); return }
+        if m.name == Reader.messageName { Reader.forget(tab: self); return }
         if m.name == PageFocus.messageName {
             editableFrames = PageFocus.frames(m.body, in: editableFrames)
             return
@@ -3390,15 +3402,14 @@ package struct TitleReveal: Equatable, Sendable {
         let page = web, profile = profileID, reader = passwordReader
         passwordSaveReadRequest = request
         passwordSubmission = (request, pageOrigin, .now.addingTimeInterval(300))
-        generatedSubmission = pageOrigin == origin && generatedPassword?.matches(origin: origin, password: password) == true
-            ? GeneratedSubmission(request: request) : nil
+        followedSubmission = pageOrigin == origin ? FollowedSubmission(request: request, origin: origin) : nil
         passwordSaveReadTask = Task { [weak self, weak page] in
             let outcome: Result<(String?, Passwords.Revision?), Error>
             do { outcome = .success(try await reader.saved(origin: origin, account: account, profileID: profile)) }
             catch { outcome = .failure(error) }
-            // The page the offer lives on: where it was submitted, or where a generated
-            // password's own navigation has since gone, which may still be loading.
-            let following = self?.generatedSubmission?.request == request
+            // The page the offer lives on: where it was submitted, or where its own
+            // navigation has since gone, which may still be loading.
+            let following = self?.followedSubmission?.request == request
             guard let self, let page, !Task.isCancelled, !self.tornDown, !self.suspended,
                   !self.isPrivate, self.profileID == profile, self.existingWeb === page,
                   Passwords.offersSaving(profileID: profile),
@@ -3428,16 +3439,16 @@ package struct TitleReveal: Equatable, Sendable {
                 self.pendingSave = PendingSave(attempt: attempt, port: origin.port,
                     host: host, account: account, password: password, page: pageOrigin == origin ? nil : pageOrigin)
             }
-            if following { self.generatedSubmission?.offer = self.pendingSave?.id }
+            if following { self.followedSubmission?.offer = self.pendingSave?.id }
         }
     }
 
-    /// The generated password's own navigation moved to `url`: its submission and offer move
+    /// The submission's own navigation moved to `url`: it and its offer move
     /// with it. A page that is not HTTPS ends the following, and the ordinary check applies.
-    private func followGeneratedSubmission(to url: URL?) {
-        guard let follow = generatedSubmission, let landed = url.flatMap(PasswordOrigin.init(url:)),
+    private func followSubmission(to url: URL?) {
+        guard let follow = followedSubmission, let landed = url.flatMap(PasswordOrigin.init(url:)),
               landed.scheme == "https" else {
-            generatedSubmission = nil; validatePasswordSubmissionNavigation(to: url); return
+            followedSubmission = nil; validatePasswordSubmissionNavigation(to: url); return
         }
         if passwordSubmission?.request == follow.request { passwordSubmission?.origin = landed }
         if let offer = pendingSave, offer.id == follow.offer {
@@ -3681,7 +3692,25 @@ package struct TitleReveal: Equatable, Sendable {
     /// sitting in the sidebar for the user to tidy up.
     package func webViewDidClose(_ w: WKWebView) {
         guard w === existingWeb, !tornDown, !suspended else { return }
-        onClose?()
+        // A sign-in pop-up closes itself once it is done, often before the Keychain has said
+        // whether the password is new. Its save offer goes to the page that opened it.
+        guard passwordSubmission != nil || pendingSave != nil, let opener = extensionParent else { onClose?(); return }
+        Task { [weak self] in
+            for _ in 0..<40 where self?.passwordSubmission != nil { try? await Task.sleep(for: .milliseconds(25)) }
+            guard let self, !tornDown else { return }
+            opener.takeSaveOffer(from: self)
+            onClose?()
+        }
+    }
+
+    private func takeSaveOffer(from popup: Tab) {
+        guard var offer = popup.pendingSave, pendingSave == nil, !tornDown, !suspended, !isPrivate,
+              profileID == popup.profileID, let here = secureOrigin else { return }
+        offer.page = here == offer.origin ? nil : here
+        passwordSaveProblem = popup.passwordSaveProblem
+        pendingSave = offer
+        // It may only now move on to what was signed in to.
+        followedSubmission = FollowedSubmission(request: UUID(), offer: offer.id, origin: offer.origin)
     }
 }
 
@@ -3713,7 +3742,7 @@ package struct Stash {
     /// What `saveCurrentSpace` had just written for this Space, read back off the disk. It is
     /// checked again on the way in: anything that edited the Space from somewhere else — Move
     /// to Space, a Library edit, another window saving it — moves this on, and a stash that no
-    /// longer describes what is on disk is thrown away rather than drawn over the top of it.
+    /// longer describes what is on disk gives way to it, less the pages the two still share.
     /// Nil for a stash that was never on disk, which matches nothing.
     package var fingerprint: SpaceFingerprint?
     /// When its tabs' clocks were last written down. See `TabStore.saveStashesInUse`.
@@ -3752,6 +3781,13 @@ package struct Stash {
         todayShape.sync(tabs: tabs.filter { $0.kind == .today }.map(\.id.uuidString))
         let loose = todayShape.entries.contains { $0.tab == opener.uuidString && $0.parent == nil }
         todayShape.insert(tab.id.uuidString, after: loose ? opener.uuidString : nil)
+    }
+
+    /// A tab moved here from another Space, at the end of its section.
+    @MainActor mutating func append(_ tab: Tab) {
+        tabs.insert(tab, at: TabStore.clampedDestination(others: tabs.map(\.kind), moving: tab.kind, to: tabs.count))
+        let rows = tabs.filter { $0.kind == tab.kind }.map(\.id.uuidString)
+        if tab.kind == .pinned { pins.sync(tabs: rows) } else { todayShape.sync(tabs: rows) }
     }
 
     @MainActor mutating func remove(_ id: Tab.ID) -> Tab? {
@@ -4536,18 +4572,18 @@ package struct Stash {
     /// eight of them at launch are eight processes for pages nobody is looking at.
     /// `parked` may carry the state each one was last on.
     @discardableResult
-    package func restore(_ urls: [URL], as kind: TabKind, parked: [String: Parked]) -> [Tab] {
+    package func restore(_ urls: [URL], as kind: TabKind, parked: [String: Parked], reusing open: [Tab] = []) -> [Tab] {
         guard !urls.isEmpty else { return [] }
         if sharingReady { SharedTabs.flush() }
         var seen = Set<Tab.ID>()
-        var favourites = (kind == .favourite && sharesTabs
-            ? tabs.filter { $0.kind == .favourite } + SharedTabs.favourites(for: self) : [])
+        var live = (kind == .favourite && sharesTabs
+            ? tabs.filter { $0.kind == .favourite } + SharedTabs.favourites(for: self) : open.filter { $0.kind == kind })
             .filter { seen.insert($0.id).inserted }  // peers share tile objects: each once
         // Restore off-strip, then publish the finished collection. Interactive insertion
         // rescans shapes and invalidates every browser observer once per saved row.
         let restored = urls.map { url -> Tab in
-            // Each live tile answers for one entry, so two favourites on the same url stay two.
-            if let i = favourites.firstIndex(where: { $0.pinnedURL == url }) { return favourites.remove(at: i) }
+            // Each live tab answers for one entry, so two favourites on the same url stay two.
+            if let i = live.firstIndex(where: { $0.pinnedURL == url }) { return live.remove(at: i) }
             let tab = makeBlankTab(as: kind)
             let saved = parked[url.absoluteString] ?? Parked()
             tab.restore(url: saved.page ?? url, home: kind == .today ? nil : url, parked: saved)
@@ -4986,7 +5022,7 @@ package struct Stash {
     /// Pinned rows and favourites are shared objects: a window still showing this one gets
     /// its home page loaded rather than a blank card.
     @discardableResult
-    private func sendHome(_ tab: Tab) -> Bool {
+    func sendHome(_ tab: Tab) -> Bool {
         guard let home = TabStore.goesHome(home: tab.homeURL, at: tab.currentURL) else { return false }
         tab.suspend()
         tab.park(url: home, Parked(title: TabStore.homeTitle(
@@ -5032,15 +5068,17 @@ package struct Stash {
     /// — see `closeSplit` and `TabRowGlyph.isPane`.
     /// `moving`: the page is not closing but leaving for somewhere else (another Space),
     /// so there is nothing for Reopen Closed Tab to bring back.
-    package func close(_ id: Tab.ID, byScript: Bool = false, asPane: Bool = false, moving: Bool = false) {
+    /// `handing`: it leaves with its page, for whoever this gives it to. See `SharedTabs.hand`.
+    package func close(_ id: Tab.ID, byScript: Bool = false, asPane: Bool = false, moving: Bool = false,
+                       handing: ((Tab) -> Void)? = nil) {
         Motion.animate(Look.tabClose) {
             sidebarObservation.withCompletedChanges {
-                closeNow(id, byScript: byScript, asPane: asPane, moving: moving)
+                closeNow(id, byScript: byScript, asPane: asPane, moving: moving || handing != nil, handing: handing)
             }
         }
     }
 
-    private func closeNow(_ id: Tab.ID, byScript: Bool, asPane: Bool, moving: Bool) {
+    private func closeNow(_ id: Tab.ID, byScript: Bool, asPane: Bool, moving: Bool, handing: ((Tab) -> Void)?) {
         SharedTabs.flush()
         guard !isTabLocked(id), let i = tabs.firstIndex(where: { $0.id == id }) else { return }
         // The page closed had the keyboard and is gone before the next one is up, so nothing
@@ -5119,9 +5157,9 @@ package struct Stash {
             if TabStore.remembersClosed(keep: outcome.keep, byScript: byScript,
                                         isPrivate: isPrivate, moving: moving) { ClosedTabs.push(tab) }
             SharedTabs.remove(id, from: self)
-            tab.tearDown()
+            if handing == nil { tab.tearDown() }
             _ = tabs.remove(at: i)
-            TabAudio.forget(id)        // else the maps grow by one per tab ever opened
+            if handing == nil { TabAudio.forget(id) } // else the maps grow by one per tab ever opened
             // Mutating @Published values also publishes when the mutation is a
             // no-op. Closing Today must not invalidate the unchanged pinned outline.
             var remainingPins = pins
@@ -5133,13 +5171,17 @@ package struct Stash {
             remainingToday.remove(tab: id.uuidString)
             remainingToday.removeEmptyFolders()
             if remainingToday != todayShape { todayShape = remainingToday }
-            MediaState.shared.forget(id)
-            // Closing GitHub's consent page by hand is abandoning the sign-in: the next
-            // "New Live Folder…" starts a fresh one rather than pointing at a tab that has
-            // gone. A no-op for every other tab, which is nearly all of them — and
-            // `existing`, not `shared`: a closing tab is no reason to make a live folders
-            // instance for a profile that never signed in.
-            LiveFoldersHooks.forgetAuthTab(profileID, id)
+            if let handing {
+                handing(tab)
+            } else {
+                MediaState.shared.forget(id)
+                // Closing GitHub's consent page by hand is abandoning the sign-in: the next
+                // "New Live Folder…" starts a fresh one rather than pointing at a tab that has
+                // gone. A no-op for every other tab, which is nearly all of them — and
+                // `existing`, not `shared`: a closing tab is no reason to make a live folders
+                // instance for a profile that never signed in.
+                LiveFoldersHooks.forgetAuthTab(profileID, id)
+            }
         }
         if renamingTab == id { renamingTab = nil }
         // A selection may only ever name tabs that exist: one closed under it — by ⌘W, by a
@@ -6259,11 +6301,16 @@ package struct Stash {
             splits += kept.splits
             current = kept.current ?? landing(in: space.id)
         } else {
-            drop(stash: space.id)       // somebody else edited the Space; start again from disk
+            // Somebody else edited the Space: a Library edit, a pin made on another Mac. Start
+            // again from disk, around the pages still open in it.
+            let left = stashes.removeValue(forKey: space.id), open = left?.tabs ?? []
+            defer { SharedTabs.release(open) }  // the ones the edit took out
             let parked = Suspension.SpaceState.load(space: space.id, profileID: profileID, in: Store.directory)
-            if !restoreWorkspaceLayout(space, parked: parked) {
-                restorePins(urls: space.pinnedTabURLs ?? [], parked: parked)
-                let restored = restore(space.tabURLs, as: .today, parked: parked)
+            if !restoreWorkspaceLayout(space, parked: parked, reusing: open) {
+                restorePins(urls: space.pinnedTabURLs ?? [], parked: parked, reusing: open)
+                let restored = restore(space.tabURLs, as: .today, parked: parked, reusing: open)
+                let ids = Set(tabs.map(\.id))
+                splits += left?.splits.filter { $0.tabs.allSatisfy(ids.contains) } ?? []
                 adoptTodayShape(tabs: zip(space.tabURLs, restored).map { (url: $0, tab: $1) })
                 // Arc lands on the tab this Space was left on; `Spaces.landing` is the ladder down
                 // to the first Today tab, the first pinned row, and finally an empty pill.

@@ -311,7 +311,7 @@ extension SiteBoost {
     }
 
     /// A provisional load can be cancelled or turn into a download; its old document survives.
-    static func beginNavigation(tab: Tab) { SiteBoostEditor.close(tab: tab) }
+    static func beginNavigation(tab: Tab) { SiteBoostEditor.pageLeaving(tab: tab) }
 
     static func navigation(tab: Tab) {
         SiteBoostEditor.close(tab: tab)

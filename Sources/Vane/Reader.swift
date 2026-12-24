@@ -26,6 +26,8 @@ import SwiftUI
     /// Page scripts can replace JavaScript builtins and DOM prototypes in their own
     /// world. Keep extraction and its document identity in a separate wrapper world.
     package static let world = WKContentWorld.world(name: "vane-reader")
+    /// Posted when the site has put another page of its own in the article's place.
+    package static let messageName = "vaneReaderOver"
 
     // MARK: - State
 
@@ -140,18 +142,21 @@ import SwiftUI
     /// Entering extracts the article, in VaneReader (`Reader.enter`).
     package static func toggle(_ tab: Tab) { isOn(tab) ? exit(tab) : ReaderHooks.enter(tab) }
 
-    /// reload(), not goBack(): entering reader mode never pushed a history entry, so there
-    /// is nothing to go back *to* — the tab is still sitting on the same session-history
-    /// item it was on. Reload re-fetches that item and hands back the live, scripted page
-    /// with the back and forward lists exactly as they were.
-    /// ponytail: costs one round trip, and a page reached by POST will ask to re-submit.
-    /// Stashing the original innerHTML and putting it back is cheaper but restores a corpse
-    /// — inline <script> never re-runs when reinserted that way.
+    /// `enter` set the page's own nodes aside; they go back as they were, scripts, typed text
+    /// and scrolling included. A page that lost them is loaded again: entering pushed no
+    /// history entry, so the tab is still on the item it was on.
     package static func exit(_ tab: Tab) {
         guard ReaderState.shared.tabs.remove(tab.id) != nil else { return }
         watch[tab.id] = nil
         retained[tab.id] = nil
-        tab.web.reload()
+        let document = tab.readingDocumentGeneration
+        // Without one, the site has just put another of its pages there itself.
+        tab.web.evaluateJavaScript("window.__vaneReaderBack?.(); true", in: nil, in: world) { [weak tab] result in
+            if case .success = result { return }
+            guard let tab, let web = tab.existingWeb, tab.readingDocumentGeneration == document,
+                  !web.isLoading, !isOn(tab) else { return }
+            web.reload()
+        }
     }
 
     // MARK: - The extraction contract

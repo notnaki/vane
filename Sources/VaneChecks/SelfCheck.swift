@@ -161,7 +161,7 @@ import WebKit
             ("pinned folders", Pins.check),
             ("local files", Files.check),
             ("saved passwords", Passwords.check),
-            ("generated password redirects", GeneratedSubmission.check),
+            ("submitted password redirects", FollowedSubmission.check),
             ("passwords pane", { PasswordsHooks.paneCheck() }),
             ("window.open popups", Popup.check),
             ("app icon", AppIcon.check),

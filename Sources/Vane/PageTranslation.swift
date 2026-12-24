@@ -12,10 +12,8 @@ import VaneCore
 /// Only `Text.data` is ever written — no element is added, removed or restyled, and form
 /// fields, code and anything marked `translate="no"` are skipped — so layout and inputs
 /// are the page's own. The only thing persisted is the per-profile "Never translate this
-/// site" list, and a private window neither offers nor writes it.
-/// ponytail: text the page adds after the walk stays as it came (a long feed keeps its new
-/// items in the original language) — upgrade path is a MutationObserver feeding the same
-/// batches.
+/// site" list, and a private window neither offers nor writes it. Text the page adds later is
+/// translated as it comes (`addedJS`).
 @MainActor package final class PageTranslation: ObservableObject, PageTranslating {
     package static let shared = PageTranslation()
     /// Tabs showing a translation, each with the job filling it in. Cleared when a new
@@ -73,6 +71,10 @@ import VaneCore
     }
 
     package static func isOn(_ tab: Tab?) -> Bool { tab.map { shared.tabs[$0.id] != nil } ?? false }
+    /// On, and no longer filling in.
+    package static func isDone(_ tab: Tab) -> Bool {
+        shared.tabs[tab.id].map { !shared.running.values.contains($0) } ?? false
+    }
     package static func title(for tab: Tab?) -> String { isOn(tab) ? "Show Original" : "Translate Page" }
     /// On main-frame commit and on release: the new document is untranslated and unoffered.
     /// Release also forgets the site answered in the tab.

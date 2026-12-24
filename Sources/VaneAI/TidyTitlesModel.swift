@@ -246,6 +246,18 @@ extension TidyTitles {
         assert("a forgotten profile takes its pinned names with it",
                pinnedName(for: docs, in: beta) == nil)
 
+        // Names pile up when their pins go unseen; clearing them out spares the rows that stay.
+        let favourites = TabStore.defaultsKey(.favourite, beta)
+        func gone(_ n: Int) -> URL { URL(string: "https://gone.example/\(n)")! }
+        UserDefaults.vane.set([docs.absoluteString], forKey: favourites)
+        recordPinnedName("Guide", for: docs, in: beta)
+        for n in 0...200 { recordPinnedName("Gone", for: gone(n), in: beta) }
+        assert("too many pinned names drops the ones no row wears, and only those",
+               pinnedName(for: docs, in: beta) == "Guide" && pinnedName(for: gone(0), in: beta) == nil
+                   && pinnedName(for: gone(200), in: beta) == "Gone")
+        UserDefaults.vane.removeObject(forKey: favourites)
+        forget(beta)
+
         // The precedence, in the order the row reads it.
         assert("a name the user typed beats everything",
                pick(override: "Mine", tidied: "Tidied", recorded: "Recorded",

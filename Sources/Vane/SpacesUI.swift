@@ -799,10 +799,11 @@ package struct SpacePreviewList: View, Equatable {
     let pinnedCollapsed: Bool
     let eagerlyMountsVisibleRows: Bool
     private let tracksNativePopulation: Bool
-    /// Eager rows past the tallest screen below `scrollOffset` can never show in a swipe
+    /// Eager rows more than a window's height below `scrollOffset` can never show in a swipe
     /// (it moves layers, not the scroll). A full Space mounted all of them: ~100 rows
     /// per tree, four trees, 50–80 ms of main thread after every tab change. A spacer
-    /// keeps the full extent; `coveredOffset` is how far the outgoing list may scroll.
+    /// keeps the full extent; `coveredOffset` is how far the outgoing list may scroll. The
+    /// incoming one never does, so it has half the rows.
     private let rowBudget: Int
     let coveredOffset: CGFloat
 
@@ -813,7 +814,7 @@ package struct SpacePreviewList: View, Equatable {
          live: LiveFoldersState? = nil, renderStore: TabStore? = nil,
          favoriteTabs: [Tab] = [], unlocked: Set<UUID> = [], newProfile: Bool = false,
          selection: Set<UUID> = [], scrollOffset: CGFloat = 0, preservesSelection: Bool = false,
-         pointer: SidebarPointer? = nil) {
+         viewHeight: CGFloat? = nil, scrolls: Bool = true, pointer: SidebarPointer? = nil) {
         self.pointer = pointer
         tracksNativePopulation = NativeCachedSidebarBatchesExperiment.enabled
         var space = requested
@@ -897,10 +898,10 @@ package struct SpacePreviewList: View, Equatable {
         eagerlyMountsVisibleRows = Feel02SidebarRowsCache.usesBoundedEagerRows(
             tabCount: tabCount, folderCount: folderCount)
         rows = (pinnedCollapsed ? [] : pinned.rows, today.rows)
-        let screen = NSScreen.screens.map(\.frame.height).max() ?? 1600
+        let height = viewHeight ?? NSScreen.screens.map(\.frame.height).max() ?? 1600
         let pitch = Look.rowHeight + Look.rowGap
-        rowBudget = Int(((scrollOffset + 2 * screen) / pitch).rounded(.up))
-        coveredOffset = scrollOffset + screen
+        coveredOffset = scrollOffset + (scrolls ? height : 0)
+        rowBudget = Int(((coveredOffset + height) / pitch).rounded(.up))
     }
 
     package nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity }
@@ -1294,6 +1295,8 @@ extension TabStore {
                                        scrollOffset: presentationOwner?.currentSpaceID == space.id
                                            ? presentationOwner?.spaceGesture.sidebarOffset ?? 0 : 0,
                                        preservesSelection: presentationOwner?.currentSpaceID == space.id,
+                                       viewHeight: window?.contentView?.bounds.height,
+                                       scrolls: space.id == swipeSpace?.id,
                                        pointer: sidebarPointer)
         if spaceSwiping && !includingFavorites { spaceGesture.previews[space.id] = preview }
         return preview

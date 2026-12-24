@@ -86,6 +86,22 @@ import vane
             await stopped(job, window: window, cancelled: Task.isCancelled)
         }
         await finished(job, window: window)
+        // A feed goes on, a menu opens: what the page adds is translated as it comes, for as
+        // long as the page stays translated.
+        // ponytail: a window has one session, so this ends when another of its tabs translates;
+        // a queue feeding the one session from every translated tab if that is ever missed.
+        while let more = await added(job) {
+            do { try await translate(more.texts, from: more.first, in: session) { await apply($0, job) } }
+            catch { return }
+        }
+    }
+
+    private static func added(_ job: Job) async -> (first: Int, texts: [String])? {
+        guard shared.tabs[job.tab.id] == job.id, let web = job.tab.existingWeb else { return nil }
+        return await added(to: web, id: job.id) {
+            shared.tabs[job.tab.id] == job.id
+                ? !web.isOutOfSight && web.window?.occlusionState.contains(.visible) == true : nil
+        }
     }
 
     /// The session is free again; a translation left on screen does not keep it busy.

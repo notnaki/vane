@@ -271,7 +271,9 @@ import WebKit
     }
 
     /// Reload, for the page on screen; a tab whose first load failed has none, so it loads its address again.
-    func reload() {
+    func reload(keepingReader: Bool = false) {
+        // The article is the old copy's.
+        if !keepingReader { reading = nil }
         // Asked for here, so its questions ask even after a Cancel.
         typed = webView.url ?? url; guessed = false
         if webView.url != nil { webView.reload() } else { webView.load(URLRequest(url: url)) }
@@ -292,7 +294,7 @@ import WebKit
         recoverWhenShown = false
         guard view != nil, Date.now.timeIntervalSince(lastRecovery) > 10 else { return }
         lastRecovery = .now
-        reload()
+        reload(keepingReader: true)
     }
 
     private func scrolled(_ scroll: UIScrollView) {
@@ -505,6 +507,11 @@ final class PopupOpener: NSObject, WKUIDelegate {
         // Web pages only: loading the page's own data: pop-up from here would get past
         // WebKit's block on pages sending themselves to a top-level data: URL.
         guard let url = address else { return nil }
+        // `window.open('mailto:…')`: WebKit asks about these here only, not as a page to load.
+        if !PageDelegate.webSchemes.contains(scheme) {
+            (webView.navigationDelegate as? PageDelegate)?.appLink(url, from: navigationAction)
+            return nil
+        }
         // blob: too from the page itself — a PDF it just made — which WebKit lets it open anyway.
         if navigationAction.sourceFrame.isMainFrame, ["http", "https", "blob"].contains(scheme) {
             // The load below no longer carries the tap that asked for it.
@@ -639,10 +646,11 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
             return select(existing, snapshot: !searching)
         }
         if !newTab, let tab = selected {
+            tab.reading = nil
             tab.webView.load(URLRequest(url: url))
             return
         }
-        let tab = Tab(.init(id: UUID(), spaceID: spaceID, url: url, title: url.host() ?? url.absoluteString, home: home))
+        let tab = Tab(.init(id: UUID(), spaceID: spaceID, url: url, title: url.host(percentEncoded: false) ?? url.absoluteString, home: home))
         watch(tab)
         tabs.append(tab)
         select(tab, snapshot: !searching)
@@ -674,6 +682,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         }
         try? FileManager.default.removeItem(at: Tab.stateFile(tab.id))
         forgetPrivateData()
+        // The address being edited was this tab's.
+        if selectedID == tab.id, editing == .current { editing = nil }
         if selectedID == tab.id { select(spaceTabs.first { $0.id == tab.opener } ?? spaceTabs.last) }
         save()
     }
@@ -751,9 +761,22 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         selected?.guessed = false
         editing = nil
     }
+    /// Another app's address, as a QR code may hold.
+    static func otherApp(_ text: String) -> URL? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // "sms: what is it" is a question; "tel:+90 555 123" is a number.
+        guard !text.contains(": "), let url = URL(string: text),
+              ["mailto", "tel", "sms", "facetime", "facetime-audio"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        return url
+    }
     /// Typed text, read as `destination(for:)` does. A bare address Vane sent to https itself may
     /// offer its http version if nothing answers there (PageDelegate).
     func go(typed text: String) {
+        if let url = Self.otherApp(text) {
+            editing = nil
+            UIApplication.shared.open(url)
+            return
+        }
         let url = destination(for: text)
         go(url)
         if let url, url == Self.guess(text) { selected?.guessed = true }
@@ -816,7 +839,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         // ponytail: newest 500 kept; plenty for a phone's archive.
         archived = Array(archived.prefix(500))
         tabs.removeAll { tab in idle.contains { $0.id == tab.id } }
-        for tab in idle { try? FileManager.default.removeItem(at: Tab.stateFile(tab.id)) }
+        // As in `close`: a running translation would keep the page.
+        for tab in idle { tab.translation = nil; try? FileManager.default.removeItem(at: Tab.stateFile(tab.id)) }
         // Both files at once: a kill between them would leave a tab open and archived.
         save(); saveArchive(); flush()
     }
@@ -1017,5 +1041,7 @@ struct WebContainer: UIViewRepresentable {
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.addSubview(web)
         if tab.recoverWhenShown { tab.recover() }
+        // Set in another tab of the site, meanwhile.
+        else if let url = web.url { SitePrefs.applyZoom(tab.zoom ?? SitePrefs.zoom(url), to: web) }
     }
 }
