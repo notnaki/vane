@@ -94,6 +94,8 @@ import WebKit
         // iPhone only: an iPad's recommended mode is often the Mac one, where WebKit would append
         // this phone suffix to the Mac user agent.
         if UIDevice.current.userInterfaceIdiom == .phone { configuration.applicationNameForUserAgent = Tab.userAgentSuffix }
+        // As in Safari, on iPad only: without it a site's own player (YouTube's) says it can't fill the screen.
+        else { configuration.preferences.isElementFullscreenEnabled = true }
         // A script's window keeps the store of the page that opened it, which WebKit requires.
         if popup == nil { configuration.websiteDataStore = isPrivate ? Browser.privateStore : ProfileStores.store(for: ProfileStores.profile(spaceID)) }
         Blocker.apply(to: configuration.userContentController)
@@ -206,7 +208,9 @@ import WebKit
             // As in Chrome, only a drag that starts at the top pulls: a long scroll up that reaches
             // the top and keeps going doesn't. One finger only, so a pinch never pulls.
             if pan.state == .began { sampleEdges(); pullStart = atTop ? (0, scroll.contentOffset.x) : nil }
-            guard let start = pullStart, atTop || pullAnchor != nil, pan.numberOfTouches <= 1, !scroll.isZooming, reading == nil else {
+            // Not while the page fills the screen: a swipe down there is WebKit's, to leave it.
+            guard let start = pullStart, atTop || pullAnchor != nil, pan.numberOfTouches <= 1, !scroll.isZooming, reading == nil,
+                  view?.fullscreenState == .notInFullscreen else {
                 retract(); return
             }
             // A finger moves the touch point; a trackpad or mouse wheel (the Simulator, iPad)
@@ -302,6 +306,28 @@ import WebKit
     func find() {
         reading = nil
         webView.findInteraction?.presentFindNavigator(showingReplace: false)
+    }
+
+    /// Counts changes to the site's size: the settings that keep it can't be observed.
+    private var textSizeChanges = 0
+    /// The page's text size: the site's, or this tab's own in Incognito.
+    var textSize: CGFloat { _ = textSizeChanges; return zoom ?? SitePrefs.zoom(url) }
+    /// Safari's aA: a step smaller or larger, or nil for 100%. Reader has its own size, for every article.
+    func stepTextSize(_ step: Int?) {
+        if reading != nil {
+            let current = CGFloat(UserDefaults.standard.object(forKey: "readerSize") as? Double ?? 1)
+            let next = Double(SitePrefs.zoom(from: current, step: step))
+            return withAnimation(.smooth(duration: 0.2)) { UserDefaults.standard.set(next, forKey: "readerSize") }
+        }
+        let next = SitePrefs.zoom(from: textSize, step: step)
+        SitePrefs.applyZoom(next, to: webView)
+        if isPrivate { zoom = next } else { SitePrefs.setZoom(next, for: url) }
+        textSizeChanges += 1
+    }
+
+    /// A page that fills the screen (a video, a game) has a window of its own, over whatever tab is shown next.
+    func leaveFullscreen() {
+        if let view, view.fullscreenState != .notInFullscreen { view.closeAllMediaPresentations {} }
     }
 
     /// Set when the web content process died while the tab was out of view.
@@ -496,8 +522,8 @@ final class FingerX: UIGestureRecognizer, UIGestureRecognizerDelegate {
 /// gets a tab of its own, which the script can talk to. A long-pressed link offers a new tab.
 final class PopupOpener: NSObject, WKUIDelegate {
     @MainActor static let shared = PopupOpener()
-    /// Opens a URL in a new tab; set by the browser.
-    @MainActor var openInNewTab: (URL) -> Void = { _ in }
+    /// Opens a URL in a new tab, shown at once or left behind this one; set by the browser.
+    @MainActor var openInNewTab: (_ url: URL, _ show: Bool) -> Void = { _, _ in }
     /// Makes a tab for a script's window; set by the browser.
     @MainActor var openWindow: (WKWebViewConfiguration, Tab) -> WKWebView? = { _, _ in nil }
     func webView(_ webView: WKWebView, contextMenuConfigurationFor elementInfo: WKContextMenuElementInfo) async -> UIContextMenuConfiguration? {
@@ -505,7 +531,7 @@ final class PopupOpener: NSObject, WKUIDelegate {
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { suggested in
             UIMenu(children: [
                 UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { _ in
-                    MainActor.assumeIsolated { PopupOpener.shared.openInNewTab(url) }
+                    MainActor.assumeIsolated { PopupOpener.shared.openInNewTab(url, true) }
                 },
                 UIAction(title: "Copy Link", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.url = url },
             ] + suggested)
@@ -540,7 +566,7 @@ final class PopupOpener: NSObject, WKUIDelegate {
             }
             webView.load(navigationAction.request)
         }
-        else if ["http", "https"].contains(scheme) { PopupOpener.shared.openInNewTab(url) }
+        else if ["http", "https"].contains(scheme) { PopupOpener.shared.openInNewTab(url, true) }
         return nil
     }
     /// window.close(), which only a window a script opened may do.
@@ -625,7 +651,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         tabs = Store.list(Tab.Saved.self, in: tabsFile).map(Tab.init).filter { !$0.isPrivate }; tabs.forEach(watch)
         history = Store.list(Visit.self, in: historyFile)
         archived = Store.list(Archived.self, in: archiveFile)
-        PopupOpener.shared.openInNewTab = { [weak self] url in self?.open(url) }
+        PopupOpener.shared.openInNewTab = { [weak self] url, show in self?.open(url, show: show) }
         PopupOpener.shared.openWindow = { [weak self] configuration, opener in self?.openWindow(configuration, from: opener) }
         selectedID = UserDefaults.standard.string(forKey: "tab").flatMap(UUID.init(uuidString:))
         if selected?.spaceID != spaceID { selectedID = nil }
@@ -642,6 +668,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     func select(_ tab: Tab?, snapshot: Bool = true) {
         if tab?.id != selectedID {
             if snapshot { selected?.takeSnapshot() }
+            selected?.leaveFullscreen()
             selected?.active = .now
             // Each tab shows with its bar out; a shrunk bar is about the page that was scrolled.
             tab?.collapsed = false
@@ -654,9 +681,18 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         save(sync: false)
     }
 
+    /// The tab after or before the one on screen, round at the ends; the newest when none is.
+    func selectNext(_ step: Int) {
+        let tabs = spaceTabs
+        guard !tabs.isEmpty else { return }
+        let index = tabs.firstIndex { $0.id == selectedID }.map { ($0 + step + tabs.count) % tabs.count }
+        select(tabs[index ?? tabs.count - 1])
+    }
+
     /// Favourites and pinned links return to the tab they opened, like on the Mac. `shared` is
     /// the other Spaces a favourite belongs to (its profile's): it is one tab, and it follows you.
-    func open(_ url: URL, home: URL? = nil, shared: [UUID] = [], newTab: Bool = true) {
+    /// `show: false` loads a new tab behind the one on screen.
+    func open(_ url: URL, home: URL? = nil, shared: [UUID] = [], newTab: Bool = true, show: Bool = true) {
         // Whatever opens a page (a link from another app, a favourite) closes the search sheet over it.
         let searching = editing != nil
         editing = nil
@@ -673,7 +709,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         let tab = Tab(.init(id: UUID(), spaceID: spaceID, url: url, title: url.host(percentEncoded: false) ?? url.absoluteString, home: home))
         watch(tab)
         tabs.append(tab)
-        select(tab, snapshot: !searching)
+        if show { select(tab, snapshot: !searching) } else { _ = tab.webView }
         save()
     }
     /// A tab for a window the opener's script asked for. WebKit loads it, so the two pages can
@@ -770,10 +806,12 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     }
     /// On the Spaces home you stay on the home; on a page you land on that Space's last tab.
     func switchSpace(_ id: UUID) {
+        // Already there (New Incognito Tab in Incognito): the page on screen stays.
+        guard id != spaceID else { return }
         let home = selectedID == nil
         // Leaving Incognito with the search sheet open is its switch: back to the page under the sheet.
         let back = editing != nil && spaceID == SpaceRow.incognito.id ? tabs.first { $0.id == tabBeforeIncognito && $0.spaceID == id } : nil
-        if id == SpaceRow.incognito.id, spaceID != id { beforeIncognito = spaceID; tabBeforeIncognito = selectedID }
+        if id == SpaceRow.incognito.id { beforeIncognito = spaceID; tabBeforeIncognito = selectedID }
         spaceID = id
         select(back ?? (home ? nil : spaceTabs.last))
     }
@@ -1140,6 +1178,8 @@ struct WebContainer: UIViewRepresentable {
     func updateUIView(_ host: UIView, context: Context) {
         let web = tab.webView
         guard web.superview !== host else { return }
+        // It fills the screen (a video, a game): WebKit left a stand-in here and brings the page back itself. Taking it now would end that.
+        if web.fullscreenState != .notInFullscreen, !host.subviews.isEmpty { return }
         host.subviews.forEach { $0.removeFromSuperview() }
         web.frame = host.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]

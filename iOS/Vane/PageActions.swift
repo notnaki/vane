@@ -15,6 +15,12 @@ enum SitePrefs {
         all[url.host() ?? ""] = zoom == 1 ? nil : Double(zoom)
         UserDefaults.standard.set(all, forKey: "pageZoom")
     }
+    /// The next size along, smaller or larger; nil is back to 100%.
+    nonisolated static func zoom(from current: CGFloat, step: Int?) -> CGFloat {
+        guard let step else { return 1 }
+        let index = zoomSteps.firstIndex { $0 >= current - 0.001 } ?? 3
+        return zoomSteps[max(0, min(zoomSteps.count - 1, index + step))]
+    }
     /// Text only, as the aA menu promises: pages with a mobile viewport ignore `pageZoom`.
     @MainActor static func applyZoom(_ zoom: CGFloat, to web: WKWebView) {
         // Unset at 100%, which is the page's own size: a page brought back by Back still has the last one.
@@ -166,6 +172,12 @@ enum SitePrefs {
         if !Self.webSchemes.contains(url.scheme?.lowercased() ?? "") {
             appLink(url, from: action)
             return decisionHandler(.cancel, preferences)
+        }
+        // ⌘-click, or a mouse's wheel click: the link gets a tab of its own, behind this one, or in front with ⇧, as on the Mac.
+        if action.navigationType == .linkActivated, !action.shouldPerformDownload, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+           Self.userInitiated(action), action.modifierFlags.contains(.command) || action.buttonNumber.contains(.button(3)) {
+            decisionHandler(.cancel, preferences)
+            return PopupOpener.shared.openInNewTab(url, action.modifierFlags.contains(.shift))
         }
         // Anything else this tab loads (a link, the page's own script) ends what you typed, so its
         // failure can't be offered over http. A redirect of the typed load is still that load.
@@ -448,6 +460,8 @@ enum SitePrefs {
     /// The page never came: say why, rather than leave a blank or unchanged page. Hushed like a
     /// download after the first, so a page sending itself to dead addresses can't keep it coming.
     private func tellFailed(_ error: NSError, in webView: WKWebView, tapped: Bool) {
+        // A tab opened behind the page on screen: tried again, and told, once it is shown.
+        if error.domain == NSURLErrorDomain, webView.window == nil, webView.backForwardList.currentItem == nil { tab?.recoverWhenShown = true }
         guard error.domain == NSURLErrorDomain, webView.window != nil, questions.mayAsk(tapped: tapped) else { return }
         let host = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.host()
         let tell = UIAlertController(title: "Couldn’t open \(host ?? "this page")", message: error.localizedDescription, preferredStyle: .alert)
@@ -485,6 +499,7 @@ enum SitePrefs {
         questions.committed()
         tab?.typed = nil; tab?.guessed = false
         portalChain = false
+        tab?.recoverWhenShown = false
         // A new page starts with the bar out, whatever the last one's scroll left it at.
         tab?.collapsed = false
         // Its url already names a load asked for since this one started; the list has this page,
