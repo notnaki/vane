@@ -1583,7 +1583,8 @@ package struct TitleReveal: Equatable, Sendable {
             return
         }
         if vanePage != nil { suspended = true; return }
-        guard !suspended, let url = existingWeb?.url else { return }
+        // Not `existingWeb.url`: that is already the next page while this one is still showing.
+        guard !suspended, existingWeb?.url != nil, let url = currentURL else { return }
         Session.dirty = true
         parkedState = web.interactionState as? Data
         parkedURL = url
