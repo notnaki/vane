@@ -64,7 +64,7 @@ import SwiftUI
             finish($0)
         }
         let view = (self.content?(respond) ?? PermissionsHooks.promptContent(
-            messageText, informativeText, persistentAllowTitle, symbol, respond))
+            messageText, informativeText, persistentAllowTitle, symbol, true, respond))
             .frame(width: min(width, max(180, content.bounds.width - 24)))
             // The popover's own material lets a pale page wash out the question.
             .background(PopoverGround())

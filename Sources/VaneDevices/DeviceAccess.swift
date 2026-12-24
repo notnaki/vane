@@ -23,6 +23,7 @@ typealias Tab = vane.Tab
             WebHID.install(on: c)
             WebUSB.install(on: c)
             WebBluetooth.install(on: c)
+            ProtocolHandlers.install(on: c)
         }
         DevicesHooks.attach = { tab, web in
             web.configuration.userContentController.add(WeakHandler(tab), contentWorld: WebSerial.gestureWorld, name: WebSerial.gestureName)
@@ -34,6 +35,7 @@ typealias Tab = vane.Tab
             WebUSB.attach(tab, to: web)
             web.configuration.userContentController.add(WeakHandler(tab), contentWorld: WebBluetooth.gestureWorld, name: WebBluetooth.gestureName)
             WebBluetooth.attach(tab, to: web)
+            ProtocolHandlers.attach(tab, to: web)
         }
         DevicesHooks.detach = { old in
             WebSerial.detach(from: old)
@@ -41,6 +43,7 @@ typealias Tab = vane.Tab
             WebHID.detach(from: old)
             WebUSB.detach(from: old)
             WebBluetooth.detach(from: old)
+            ProtocolHandlers.detach(from: old)
         }
         DevicesHooks.gesture = { m, tab in
             // Only the user's own click or key counts.
@@ -49,6 +52,7 @@ typealias Tab = vane.Tab
             if m.name == WebHID.gestureName { if vouched { WebHID.gesture(m, tab: tab) }; return true }
             if m.name == WebUSB.gestureName { if vouched { WebUSB.gesture(m, tab: tab) }; return true }
             if m.name == WebBluetooth.gestureName { if vouched { WebBluetooth.gesture(m, tab: tab) }; return true }
+            if m.name == ProtocolHandlers.messageName { ProtocolHandlers.receive(m, tab: tab); return true }
             return false
         }
         DevicesHooks.forgetPrivate = { tabID in
@@ -61,7 +65,7 @@ typealias Tab = vane.Tab
         }
         DevicesHooks.forgetAll = { forgetAll(profileID: $0) }
         DevicesHooks.inUse = { inUse(tabID: $0) }
-        DevicesHooks.prompt = { chooser(in: $0) ?? FileSystemAccess.prompt(in: $0) }
+        DevicesHooks.prompt = { chooser(in: $0) ?? FileSystemAccess.prompt(in: $0) ?? ProtocolHandlers.prompt(in: $0) }
         DevicesHooks.grantNames = { kind, scope in
             switch kind {
             case .serial: WebSerial.grants(scope: scope).map(\.name)
@@ -86,7 +90,10 @@ typealias Tab = vane.Tab
                 if all.indices.contains(i) { WebBluetooth.forget(scope: scope, id: all[i].id) }
             }
         }
-        DevicesHooks.listed = { listed(profileID: $0) }
+        DevicesHooks.listed = { listed(profileID: $0) + ProtocolHandlers.listed(profileID: $0) }
+        DevicesHooks.linkAddress = { ProtocolHandlers.address(for: $0, profileID: $1) }
+        DevicesHooks.linkHandlers = { ProtocolHandlers.rows(on: $0) }
+        DevicesHooks.toggleLinkHandler = { ProtocolHandlers.toggle($0, on: $1) }
     }
 
     /// A profile is going, or Reset Permissions (every profile when nil).
@@ -95,6 +102,7 @@ typealias Tab = vane.Tab
         WebHID.forgetAll(profileID: profileID)
         WebUSB.forgetAll(profileID: profileID)
         WebBluetooth.forgetAll(profileID: profileID)
+        ProtocolHandlers.forgetAll(profileID: profileID)
     }
 
     static func forgetPrivate(tabID: UUID) {
@@ -109,6 +117,7 @@ typealias Tab = vane.Tab
         WebHID.endDocument(tabID: tabID, navigationStarted: navigationStarted)
         WebUSB.endDocument(tabID: tabID, navigationStarted: navigationStarted)
         WebBluetooth.endDocument(tabID: tabID, navigationStarted: navigationStarted)
+        ProtocolHandlers.endDocument(tabID: tabID, navigationStarted: navigationStarted)
     }
 
     /// A tab talking to hardware is busy, however long it has been in the background.

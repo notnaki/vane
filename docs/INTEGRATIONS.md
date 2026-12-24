@@ -184,6 +184,14 @@ Sites can show notifications in Notification Center once allowed. A site can onl
 after you click or type on it. Each notification names its site; clicking one brings
 back its tab. macOS asks once whether Vane may show notifications.
 
+### Email links
+
+A web mail site such as Gmail or Fastmail can open the email links you click, in place of your
+Mac's mail app. When it asks after a click, choose **Allow**. If it asks only as it loads, open
+**Site Controls** on its page and turn on **Open Email Links**. From then on an email link on any
+site in that profile opens a new message there in a new tab. The last site you allow has the
+links. Turn the row off to go back to your Mac's app. Private windows always use the Mac's app.
+
 ### Serial ports
 
 Sites that talk to hardware over Web Serial work in Vane: ESP Web Tools, esptool-js,

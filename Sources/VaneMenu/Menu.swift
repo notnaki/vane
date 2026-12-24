@@ -283,7 +283,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         },
         item(.resetMediaPermissions) {
             let a = NSAlert()
-            a.messageText = "Forget camera, microphone, location, notification, pop-up, serial port, HID, USB and Bluetooth device permissions for every site?"
+            a.messageText = "Forget camera, microphone, location, notification, pop-up, link, serial port, HID, USB and Bluetooth device permissions for every site?"
             a.addButton(withTitle: "Reset"); a.addButton(withTitle: "Cancel")
             if a.runModal() == .alertFirstButtonReturn {
                 SitePermissions.resetAll()

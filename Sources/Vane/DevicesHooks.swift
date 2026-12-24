@@ -1,4 +1,4 @@
-// How `vane` reaches the web device APIs and File System Access in VaneDevices; see docs/agents/modules.md.
+// How `vane` reaches the web device APIs, File System Access and link handlers in VaneDevices; see docs/agents/modules.md.
 import AppKit
 import WebKit
 
@@ -40,6 +40,11 @@ import WebKit
     package static var grantNames: (Kind, SitePermissions.Scope?) -> [String] = { _, _ in [] }
     /// Forgets the `index`th device of `grantNames`, if it is still there.
     package static var forget: (Kind, SitePermissions.Scope?, _ index: Int) -> Void = { _, _, _ in }
-    /// Every device this profile's sites were given.
+    /// Every device this profile's sites were given, and every kind of link they open.
     package static var listed: (_ profileID: UUID) -> [Listed] = { _ in [] }
+    /// Where a link opens when this profile let a site have its scheme (`registerProtocolHandler`).
+    package static var linkAddress: (_ url: URL, _ profileID: UUID) -> URL? = { _, _ in nil }
+    /// The kinds of link this tab's site opens, may not open, or asks to open.
+    package static var linkHandlers: (Tab) -> [SiteControlModel.LinkHandler] = { _ in [] }
+    package static var toggleLinkHandler: (_ scheme: String, Tab) -> Void = { _, _ in }
 }

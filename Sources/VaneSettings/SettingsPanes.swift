@@ -1291,7 +1291,7 @@ struct PrivacyPane: View {
             SettingsSection("Site Permissions") {
                 SettingsCard {
                     if grants.isEmpty && deviceGrants.isEmpty && httpExceptions.isEmpty {
-                        Footnote("No camera, microphone, location, notification, pop-up, serial port, HID, USB or Bluetooth device decisions are saved, and no "
+                        Footnote("No camera, microphone, location, notification, pop-up, link, serial port, HID, USB or Bluetooth device decisions are saved, and no "
                                  + "site has been allowed to load without encryption.")
                     }
                     ForEach(grants) { grant in
@@ -1332,7 +1332,7 @@ struct PrivacyPane: View {
                     }
                     SettingsRow("Site permissions", icon: "checkmark.shield.fill", tint: .green) {
                         Button("Reset Permissions…") {
-                            if confirm("Forget camera, microphone, location, notification, pop-up, serial port, HID, USB and Bluetooth device permissions for every site in this profile?",
+                            if confirm("Forget camera, microphone, location, notification, pop-up, link, serial port, HID, USB and Bluetooth device permissions for every site in this profile?",
                                        "Reset") {
                                 SitePermissions.resetAll(profileID: profile.id)
                                 DevicesHooks.forgetAll(profile.id)

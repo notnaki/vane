@@ -48,7 +48,7 @@ package struct BackupLibrary: @unchecked Sendable {
                 PasswordSeal.stampedKey, WebApps.recordsKey].contains(key)
     }
     private static func isRememberedSecurityDecision(_ key: String) -> Bool {
-        if ["certException.", "sitePermission.", "externalApp.", "serialPort.", "hidDevice.", "usbDevice.", "bluetoothDevice."].contains(where: { key.hasPrefix($0) }) { return true }
+        if ["certException.", "sitePermission.", "externalApp.", "linkHandler.", "serialPort.", "hidDevice.", "usbDevice.", "bluetoothDevice."].contains(where: { key.hasPrefix($0) }) { return true }
         // Turning password authentication off asks for it first; a restored file must not
         // do it without asking. Dropped, so the restore leaves it on (the default).
         if key == PasswordFillGate.requiredKey || key == PasswordsHooks.paneLockRequiredKey { return true }

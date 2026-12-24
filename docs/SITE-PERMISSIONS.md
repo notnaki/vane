@@ -18,7 +18,9 @@ External-app links use the requesting frame's exact web origin and profile, sepa
 from device permissions. The prompt names that origin, including scheme and nondefault
 port. Private grants stay within one private tab and are not saved. Host-only permissions
 from older versions require a new answer. Navigating or closing the owning tab dismisses
-its pending app request. Restoring a backup requires fresh security consent; see
+its pending app request. A scheme the user gave to a site (see
+[Links a site opens](#links-a-site-opens)) goes there instead, with no question about an
+app. Restoring a backup requires fresh security consent; see
 [the security review](SECURITY-AUDIT.md).
 
 | Capability | Supported application hooks | Vane behavior and limits |
@@ -32,6 +34,7 @@ its pending app request. Restoring a backup requires fresh security consent; see
 | HID devices | None in WebKit. Vane injects `navigator.hid` and does the I/O itself; see [HID devices](#hid-devices) | A chooser per request; the picked device is remembered for that origin and profile until forgotten. No Ask/Allow/Block answer: there is nothing to allow without a device. |
 | USB devices | None in WebKit. Vane injects `navigator.usb` and does the I/O itself with IOUSBLib; see [USB devices](#usb-devices) | As for HID devices. |
 | Bluetooth devices | None in WebKit. Vane injects `navigator.bluetooth` and talks to the radio with CoreBluetooth; see [Bluetooth devices](#bluetooth-devices) | As for HID devices; the grant also names the GATT services the site may use. macOS asks once whether Vane may use Bluetooth. |
+| Links (`mailto:` and others) | None in WebKit. Vane injects `navigator.registerProtocolHandler`; see [Links a site opens](#links-a-site-opens) | Saved Allow/Block per scheme, origin and profile, no Allow Once. The last site allowed for a scheme has it. |
 | Screen sharing | Vane's picker (Tab, Window, Entire Screen), then WebKit/macOS for Window and Entire Screen | Picking a tab shares it from Vane, not from WebKit: a live `browser` track (60 fps unless the site asks for less, at the tab's own size within 1080p unless the site asks for more, following the tab as it resizes, with the pointer drawn while it moves over the tab, as Chrome does; macOS captures Vane's own window, cropped to the page, which needs no Screen Recording permission but shows the macOS sharing indicator, whose Stop ends the share, and anything of Vane's over the page is left out of the picture) sites like Meet send as video, and, with "Also share tab audio" on (the default), that page's own sound only, as the page plays it (after each element's volume and mute): Web Audio, and `<audio>`/`<video>` whose sound Vane decodes itself from what the element plays — MediaSource players such as YouTube and Twitch from what the page appends (fragmented MP4 or WebM; AAC, Opus, MP3, Vorbis, FLAC), and files the page may read (same origin or CORS, blobs, `data:`; MP4/M4A, MP3, AAC, WAV, WebM, Ogg Opus) with range reads while shared (whole, up to 32 MB, from a server without ranges), and not while they are muted. Vane never changes how the element plays for you. DRM, HLS, web radio and other streams with no end, `srcObject` and cross-origin media without CORS are left out. Only sound the page is playing is shared; a site asking for `suppressLocalAudioPlayback` mutes the tab for you (not shown as your mute) while the share still hears it. The tab keeps being shared behind other tabs, Spaces and profiles, and with its window minimised or Vane hidden. The display stays awake while a tab is shared. Only from the main frame or a same-origin frame, within 5 s of a click, in a secure context (HTTPS, a file, or localhost, `*.localhost`, 127.0.0.0/8, ::1), and not where the committed page's `Permissions-Policy` refuses `display-capture`. The picker closes if the asking page navigates, and steps aside while you are on another tab, as Chrome's does. Delivery never gives the page a user activation. A bar above the shared page shows the share with Stop sharing, and a yellow line runs around its card, neither in the picture; other tabs the picker would list offer "Share this tab instead" when the site asked for `surfaceSwitching: "include"`. A shared page can name itself to the origins it lists (`setCaptureHandleConfig`), and only those read it (`getCaptureHandle`), never between private tabs. Stop (every track and clone), closing either tab, locking the shared tab's folder or leaving the asking page ends the share. Window and Entire Screen hand off to WebKit's `getDisplayMedia` and the macOS chooser as before. No per-site persistence. |
 
 Location decisions and the Location row are available on the minimum macOS 26 runtime,
@@ -179,6 +182,31 @@ instead); `navigator.serial` is not in workers or frames. A page restored from t
 back/forward cache finds its ports closed and must reopen them, and gets no `connect` or
 `disconnect` events until it next calls `getPorts()`, `requestPort()` or
 `addEventListener()` on `navigator.serial`.
+
+## Links a site opens
+
+System WebKit has no `navigator.registerProtocolHandler` or `unregisterProtocolHandler`.
+Vane adds both without patching WebKit, so a web mail site can open `mailto:` links. They
+follow the HTML standard: its schemes plus Chrome's ten more, or `web+` and letters; a URL of
+the page's own origin with `%s` in it; `SecurityError` or `SyntaxError` otherwise; and no
+result for the page to read. Every call is checked again natively.
+
+- Only the page itself on HTTPS or `localhost`. In a private tab the calls do nothing.
+- A call within five seconds of a click or key press asks in the permission bubble, one
+  question a click. A call with no click (Gmail makes one as it loads) asks nothing: it waits
+  as an **Open Email Links** row in **Site Controls**, off, while that page is open.
+- Allow gives the site that scheme in that profile and takes it from any other site there.
+  Turning the row off, **Settings → Profiles → Privacy and Security → Site Permissions**, the
+  resets, `unregisterProtocolHandler` and deleting the profile take it back, and the links go
+  to the Mac's app again. **Don't Allow** is remembered: the site can't ask again.
+- A clicked link, on any site in the profile, opens the site's page in a new tab beside it: one
+  tab a click, none without a click. A link typed in the command bar opens in its tab, and
+  links in saved articles and Ask on Page answers go to the site too. The link replaces the
+  first `%s`, percent-encoded, with any name and password taken out.
+- Answers are saved on this Mac only. Backups leave them out, like other security decisions.
+
+Limits: installed site web apps (Add to Dock) and private windows still use the Mac's app.
+Vane does not become the Mac's mail app, so links in other apps are not affected.
 
 ## Files and folders
 

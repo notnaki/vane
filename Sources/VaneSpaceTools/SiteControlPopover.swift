@@ -44,6 +44,7 @@ extension SiteControl {
         // The switch is on because the answer exists; the only thing it can do is take it
         // back, which puts the site back to being asked.
         case .app(let i): forgetApp(i, on: tab)
+        case .links(let scheme): DevicesHooks.toggleLinkHandler(scheme, tab)
         case .serial(let i):
             // Indexed and re-read the way `forgetApp` is, so a stale row forgets nothing.
             DevicesHooks.forget(.serial, SitePermissions.scope(for: tab), i)
@@ -315,6 +316,7 @@ struct SiteControlPopover: View {
             .accessibilityLabel("Back")
             ForEach(rows.filter { row in
                 if case .app = row.id { return true }
+                if case .links = row.id { return true }
                 if case .serial = row.id { return true }
                 if case .hid = row.id { return true }
                 if case .usb = row.id { return true }

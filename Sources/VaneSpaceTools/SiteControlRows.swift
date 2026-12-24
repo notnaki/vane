@@ -12,6 +12,9 @@ extension SiteControlModel {
         case ext(Int)
         /// The index into `apps`: one remembered "Always Allow" for another app.
         case app(Int)
+        /// One kind of link the site opens or asks to, by scheme: a page can ask for another
+        /// one while the popover is up, and an index would then turn on the wrong one.
+        case links(String)
         /// The index into `serialPorts`: one device picked in the serial port chooser.
         case serial(Int)
         /// The index into `hidDevices`: one device picked in the HID device chooser.
@@ -112,6 +115,12 @@ extension SiteControlModel {
                            control: .toggle(true),
                            note: "Always opens " + app.scheme + ": links from this site."))
         }
+        for link in linkHandlers {
+            out.append(Row(id: .links(link.scheme), title: "Open " + link.name, glyph: "link",
+                           control: .toggle(link.allowed == true),
+                           note: link.allowed == true ? "Opens \(link.scheme): links from every site. Turn off to use your Mac’s app."
+                               : "This site asks to open \(link.scheme): links from every site."))
+        }
         for (i, port) in serialPorts.enumerated() {
             out.append(Row(id: .serial(i), title: "Serial Port: " + port, glyph: "cable.connector",
                            control: .toggle(true),
@@ -203,6 +212,11 @@ extension SiteControlModel {
         for (i, app) in apps.enumerated() {
             out.append(Setting(id: .app(i), title: "Open " + app.name, value: "Allowed",
                                glyph: "arrow.up.forward.app.fill", on: true))
+        }
+        for link in linkHandlers {
+            out.append(Setting(id: .links(link.scheme), title: "Open " + link.name,
+                               value: link.allowed.map { $0 ? "Allowed" : "Blocked" } ?? "Off",
+                               glyph: "link", on: link.allowed == true))
         }
         for (i, port) in serialPorts.enumerated() {
             out.append(Setting(id: .serial(i), title: "Serial Port: " + port, value: "Allowed",
