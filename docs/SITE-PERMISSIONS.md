@@ -31,6 +31,7 @@ app. Restoring a backup requires fresh security consent; see
 | Notifications | None in WebKit on macOS. Vane injects `Notification` into the main frame of secure http(s) pages and posts through a `WKScriptMessageHandlerWithReply` bridge to `UNUserNotificationCenter` | Allow Once, saved Allow/Block and Ask/reset, keyed like camera; private tabs are always denied, as in Chrome. `requestPermission()` prompts only during a user gesture (`navigator.userActivation`); otherwise it resolves to the current answer. A blocked or unanswered site's `new Notification` fires `error`. `Notification.permission` is right at document start: an isolated-world script holds the profile's saved answers and hands the page only its own; later changes are pushed to open pages. Each web view's shim carries a random key the page can't read, so page code can't post to the bridge directly. Clicking focuses the tab and fires `click` if the same document is still loaded (each document gets a random id, so a reload or later page ignores it); dismissing fires `close`; a closed tab's notifications are removed, and any left from an earlier run (a crash) at launch. Icons stream through a cookieless session, cut off at 1 MB. Embedded frames have no `Notification`. A page's `registration.showNotification` shows the same way and `getNotifications` lists what the page still has up; nothing from inside a service worker, no `notificationclick` and no Push. macOS asks once whether Vane may notify; no entitlement or Info.plist key is needed. |
 | Serial ports | None in WebKit. Vane injects `navigator.serial` and does the I/O itself; see [Serial ports](#serial-ports) | A chooser per request; the picked device is remembered for that origin and profile until forgotten. No Ask/Allow/Block answer: there is nothing to allow without a device. |
 | Files and folders | None in WebKit for the user's own files (it has the handle classes only for the origin private file system). Vane injects `showOpenFilePicker`, `showSaveFilePicker` and `showDirectoryPicker`; see [Files and folders](#files-and-folders) | Picking is the grant. Edit access to an opened file or a folder asks again in the permission bubble. Lasts for the document only; nothing is saved. |
+| Fonts | None in WebKit. Vane injects `queryLocalFonts` and `FontData`; see [Fonts and colors](#fonts-and-colors) | Allow Once, saved Allow/Block, private-tab answers and Ask/reset, keyed like camera. Asks only after a click or key. A blocked or unanswered site gets an empty list, as in Chrome. |
 | HID devices | None in WebKit. Vane injects `navigator.hid` and does the I/O itself; see [HID devices](#hid-devices) | A chooser per request; the picked device is remembered for that origin and profile until forgotten. No Ask/Allow/Block answer: there is nothing to allow without a device. |
 | USB devices | None in WebKit. Vane injects `navigator.usb` and does the I/O itself with IOUSBLib; see [USB devices](#usb-devices) | As for HID devices. |
 | Bluetooth devices | None in WebKit. Vane injects `navigator.bluetooth` and talks to the radio with CoreBluetooth; see [Bluetooth devices](#bluetooth-devices) | As for HID devices; the grant also names the GATT services the site may use. macOS asks once whether Vane may use Bluetooth. |
@@ -287,6 +288,31 @@ list of either, so `postMessage` to a worker or nesting it deeper gives a plain 
 filter the open panel only with `excludeAcceptAllOption` (there is no type menu);
 `getFile()` reads the whole file into memory and refuses files over 2 GiB; picks are not listed in Site Controls.
 
+## Fonts and colors
+
+`DesignTools.swift` adds two APIs that design sites such as Photopea, Figma, Canva and Boxy
+SVG use in Chrome. Both work only in the main frame of a page on HTTPS or `localhost`, and
+every message is checked again natively.
+
+**`queryLocalFonts({postscriptNames})`** asks through the permission bubble and then lists the
+installed fonts, sorted by PostScript name. The names come from CoreText, which doesn't open
+the files; Vane's own Easel fonts are left out. Only the question needs a click: an allowed
+site can list fonts whenever it likes. `navigator.permissions.query({name: "local-fonts"})`
+gives the page's answer. An answer changed in Site Controls applies to the next call.
+
+`FontData.blob()` builds a font file from the face's own tables, as Chrome does on a Mac, so
+a face from a `.ttc` comes out as a font of its own. It is sent in 4 MB parts, one font at a
+time. The app sandbox lets Vane read `/System`, `/Library` and `~/Library/Fonts`. A font
+kept anywhere else is listed, but `blob()` rejects with a `TypeError` if Vane can't open its file.
+Some macOS fonts (PingFang, for example) use an Apple outline format that sites can't draw.
+
+**`new EyeDropper().open({signal})`** shows macOS's own magnifier (`NSColorSampler`), which
+works on every display, needs no Screen Recording permission and gives Vane only the color
+picked. The page gets it as sRGB `#rrggbb`. One click opens it once, only for the page in the
+front window, and a color picked in the first half second doesn't count. Escape rejects
+with `AbortError`. When the page aborts or navigates, it hears nothing more, but macOS has no
+way to take the magnifier down: it stays until the next click or Escape.
+
 ## HID devices
 
 System WebKit has no WebHID API. Vane adds one without patching WebKit: a page script
@@ -491,6 +517,9 @@ arithmetic and by hand on hardware, not by a fixture.
 boot keyboard, a FIDO key, a gaming mouse) and opens no window. `WebHIDWebKitTests`
 uses fake devices and answers the chooser itself; real IOKit opens, Input Monitoring and
 Bluetooth are checked by hand on hardware.
+
+`DesignToolsWebKitTests` picks the colors itself and reads fonts every Mac has; the real
+magnifier, on more than one display, is checked by hand.
 
 `WebUSBTests` parses a real configuration descriptor (bulk, interrupt and isochronous
 endpoints, two alternates, a HID interface) and `WebUSBWebKitTests` drives a page against a

@@ -24,6 +24,7 @@ typealias Tab = vane.Tab
             WebUSB.install(on: c)
             WebBluetooth.install(on: c)
             ProtocolHandlers.install(on: c)
+            DesignTools.install(on: c)
         }
         DevicesHooks.attach = { tab, web in
             web.configuration.userContentController.add(WeakHandler(tab), contentWorld: WebSerial.gestureWorld, name: WebSerial.gestureName)
@@ -36,6 +37,7 @@ typealias Tab = vane.Tab
             web.configuration.userContentController.add(WeakHandler(tab), contentWorld: WebBluetooth.gestureWorld, name: WebBluetooth.gestureName)
             WebBluetooth.attach(tab, to: web)
             ProtocolHandlers.attach(tab, to: web)
+            DesignTools.attach(tab, to: web)
         }
         DevicesHooks.detach = { old in
             WebSerial.detach(from: old)
@@ -44,6 +46,7 @@ typealias Tab = vane.Tab
             WebUSB.detach(from: old)
             WebBluetooth.detach(from: old)
             ProtocolHandlers.detach(from: old)
+            DesignTools.detach(from: old)
         }
         DevicesHooks.gesture = { m, tab in
             // Only the user's own click or key counts.
@@ -62,6 +65,7 @@ typealias Tab = vane.Tab
         DevicesHooks.endDocument = { tabID, navigationStarted in
             endDocument(tabID: tabID, navigationStarted: navigationStarted)
             FileSystemAccess.endDocument(tabID: tabID, navigationStarted: navigationStarted)
+            DesignTools.endDocument(tabID: tabID)
         }
         DevicesHooks.forgetAll = { forgetAll(profileID: $0) }
         DevicesHooks.inUse = { inUse(tabID: $0) }

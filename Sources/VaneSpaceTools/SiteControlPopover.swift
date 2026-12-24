@@ -20,6 +20,7 @@ extension SiteControl {
         case .location: cycle(.location, on: tab)
         case .popups: cycle(.popups, on: tab)
         case .notifications: cycle(.notifications, on: tab)
+        case .localFonts: cycle(.localFonts, on: tab)
         case .pictureInPicture: PictureInPicture.toggle(tab)
         case .zoom: Zoom.reset(tab)
         case .blocker:
@@ -297,7 +298,7 @@ struct SiteControlPopover: View {
 
     /// Every setting this site has, as rows with their controls, one page in.
     private func siteSettings(_ model: SiteControlModel, rows: [SiteControlModel.Row]) -> some View {
-        let shown: Set<SiteControlModel.RowID> = [.camera, .microphone, .location, .popups, .notifications, .pictureInPicture,
+        let shown: Set<SiteControlModel.RowID> = [.camera, .microphone, .location, .popups, .notifications, .localFonts, .pictureInPicture,
                                                   .zoom, .blocker, .translateOffers, .actAsChrome, .developer]
         return VStack(alignment: .leading, spacing: 0) {
             Button { show(allSettings: false) } label: {
@@ -342,6 +343,7 @@ private struct SettingItem: View {
         case .location: .location
         case .popups: .popups
         case .notifications: .notifications
+        case .localFonts: .localFonts
         default: nil
         }
     }
@@ -653,6 +655,7 @@ private struct SiteControlRow: View {
         case .location: .location
         case .popups: .popups
         case .notifications: .notifications
+        case .localFonts: .localFonts
         default: .microphone
         }
     }

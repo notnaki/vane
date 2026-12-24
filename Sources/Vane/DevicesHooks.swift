@@ -1,4 +1,4 @@
-// How `vane` reaches the web device APIs, File System Access and link handlers in VaneDevices; see docs/agents/modules.md.
+// How `vane` reaches the web device APIs, File System Access, link handlers, EyeDropper and local fonts in VaneDevices; see docs/agents/modules.md.
 import AppKit
 import WebKit
 

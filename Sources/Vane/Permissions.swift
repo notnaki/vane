@@ -12,6 +12,8 @@ import WebKit
         case popups
         /// The page `Notification` API, which only `WebNotifications`' shim gives a page.
         case notifications
+        /// `queryLocalFonts`, which only VaneDevices' `DesignTools` gives a page.
+        case localFonts
         init?(_ media: WKMediaCaptureType) {
             switch media {
             case .camera: self = .camera
@@ -140,6 +142,7 @@ import WebKit
         case .location: "access your location"
         case .popups: "open pop-up windows"
         case .notifications: "show notifications"
+        case .localFonts: "use the fonts installed on your Mac"
         }
     }
 
@@ -186,7 +189,7 @@ import WebKit
         let once = tabID.flatMap { onceAnswers[$0]?[scope] } ?? []
         // Notification Center keeps delivered ones outside Vane; private tabs say no, as Chrome's do.
         if type == .notifications, scope.privateTabID != nil { return false }
-        if type == .location || type == .popups || type == .notifications {
+        if type == .location || type == .popups || type == .notifications || type == .localFonts {
             return remembered(scope: scope, type: type) ?? (once.contains(type) ? true : nil)
         }
         let oncePair: Bool? = once.contains(.cameraAndMicrophone) ? true : nil
@@ -203,7 +206,7 @@ import WebKit
             if pair == false || camera == false || microphone == false { return false }
             if pair == true { return true }
             return cameraAnswer == true && microphoneAnswer == true ? true : nil
-        case .location, .popups, .notifications: return nil
+        case .location, .popups, .notifications, .localFonts: return nil
         }
     }
 
@@ -253,6 +256,7 @@ import WebKit
         case .location: "location.fill"
         case .popups: "macwindow.on.rectangle"
         case .notifications: "bell.fill"
+        case .localFonts: "textformat"
         }
         let site = scope.scheme == "https" ? String(scope.origin.dropFirst("https://".count)) : scope.origin
         return SitePermissionPrompt(
@@ -260,7 +264,8 @@ import WebKit
             information: "\(scope.origin) — Allow Once lasts until this tab navigates or closes. " +
                 (scope.privateTabID == nil ? "Allow remembers your choice for this site in this profile."
                  : "Private permissions are never saved and last only in this private tab.")
-                + " macOS authorization is separate and may still prevent access.",
+                + (type == .localFonts ? " The list of fonts can help the site recognize this Mac."
+                   : " macOS authorization is separate and may still prevent access."),
             persistentAllowTitle: scope.privateTabID == nil ? "Always Allow" : "Allow for This Private Tab",
             symbol: symbol)
     }
@@ -461,6 +466,7 @@ import WebKit
         case .location: "Location"
         case .popups: "Pop-ups"
         case .notifications: "Notifications"
+        case .localFonts: "Fonts"
         }
         return (scope, type, what)
     }

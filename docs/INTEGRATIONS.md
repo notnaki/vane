@@ -166,7 +166,7 @@ Site exceptions and the on/off switch apply to scriptlets too.
 
 ## Site permissions
 
-When a site asks for your camera, microphone, location or to show notifications, choose **Allow**
+When a site asks for your camera, microphone, location, installed fonts or to show notifications, choose **Allow**
 to let it from now on, or **Not Now**. Right-click **Allow** for **Allow Once**, which lasts until
 the page navigates or closes, and **Don't Allow**, which blocks it for good. After **Not Now** to
 location, a site that asks as its pages load stays quiet until Vane restarts; to let it sooner, set

@@ -7,7 +7,7 @@ import vane
 extension SiteControlModel {
     /// Which row, so the view can act on one without matching on its title.
     package enum RowID: Hashable, Sendable {
-        case camera, microphone, location, popups, notifications, pictureInPicture, zoom, blocker, blockerSettings, reader, translate, translateOffers, actAsChrome, capture, boost, clearData, developer
+        case camera, microphone, location, popups, notifications, localFonts, pictureInPicture, zoom, blocker, blockerSettings, reader, translate, translateOffers, actAsChrome, capture, boost, clearData, developer
         /// The index into `extensions`, which is also the index into the host's contexts.
         case ext(Int)
         /// The index into `apps`: one remembered "Always Allow" for another app.
@@ -69,6 +69,9 @@ extension SiteControlModel {
             Row(id: .notifications, title: "Notifications", glyph: "bell",
                 control: .permission(notifications),
                 note: notificationsOnce ? "Allowed once, until this tab navigates or closes." : nil),
+            Row(id: .localFonts, title: "Fonts", glyph: "textformat",
+                control: .permission(localFonts),
+                note: localFontsOnce ? "Allowed once, until this tab navigates or closes." : nil),
             // ponytail: the switch is offered whatever the page holds, because whether
             // there is a detachable video is a question only the page can answer and only
             // asynchronously — `window.__vanePiP()` returns 'unsupported' and the switch
@@ -187,6 +190,7 @@ extension SiteControlModel {
             (.location, "Location", "location.fill", location, locationOnce),
             (.popups, "Pop-ups", "macwindow.on.rectangle", popups, false),
             (.notifications, "Notifications", "bell.fill", notifications, notificationsOnce),
+            (.localFonts, "Fonts", "textformat", localFonts, localFontsOnce),
         ]
         for (id, title, glyph, answer, once) in permissions {
             guard let answer else { continue }
