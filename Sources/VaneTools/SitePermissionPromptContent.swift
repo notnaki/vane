@@ -5,9 +5,9 @@ import vane
 extension PermissionsHooks {
     /// Fills the hook vane's `SitePermissionPrompt` builds its Allow question from.
     package static func install() {
-        promptContent = { message, information, persistentAllowTitle, icon, respond in
+        promptContent = { message, information, persistentAllowTitle, icon, once, respond in
             AnyView(PermissionPromptContent(message: message, information: information,
-                                            persistentAllowTitle: persistentAllowTitle, icon: icon, respond: respond))
+                                            persistentAllowTitle: persistentAllowTitle, icon: icon, once: once, respond: respond))
         }
     }
 }
@@ -18,6 +18,7 @@ struct PermissionPromptContent: View {
     let information: String
     let persistentAllowTitle: String
     let icon: String
+    let once: Bool
     let respond: (NSApplication.ModalResponse) -> Void
 
     /// Nothing to remember for some questions (file access).
@@ -55,12 +56,12 @@ struct PermissionPromptContent: View {
                 .help((remembers ? persistentAllowTitle : "Allow Once, until this tab navigates or closes")
                       + ". More choices are available in the context menu.")
                 .contextMenu {
-                    Button("Allow Once") { respond(.alertFirstButtonReturn) }
+                    if once { Button("Allow Once") { respond(.alertFirstButtonReturn) } }
                     if remembers { Button(persistentAllowTitle) { respond(.alertSecondButtonReturn) } }
                     Divider()
                     Button("Don’t Allow") { respond(.alertThirdButtonReturn) }
                 }
-                .accessibilityAction(named: "Allow Once") { respond(.alertFirstButtonReturn) }
+                .accessibilityActions { if once { Button("Allow Once") { respond(.alertFirstButtonReturn) } } }
                 .accessibilityAction(named: "Don’t Allow") { respond(.alertThirdButtonReturn) }
             }
             .font(.system(size: 14, weight: .semibold))

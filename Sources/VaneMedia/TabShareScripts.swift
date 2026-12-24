@@ -973,10 +973,67 @@ import vane
               defineProperty(window, 'CaptureController', { value: Controller, writable: true, configurable: true, enumerable: false });
             }
 
+            // Capture handles: what a page lets the one it is shared with know of it, which is
+            // how Meet finds the deck behind a shared Slides tab. Native keeps it, and tells
+            // only the origins allowed. A page back from the back/forward cache says it again:
+            // native forgot it when the page left.
+            let captureHandle = null;
+            const tellHandle = () => { post(captureHandle).catch(() => {}); };
+            replace(devices, 'setCaptureHandleConfig', 0, ({ setCaptureHandleConfig(config) {
+              if (!(this instanceof MediaDevices)) throw new TypeError('Can only call MediaDevices.setCaptureHandleConfig on instances of MediaDevices');
+              const say = message => "Failed to execute 'setCaptureHandleConfig' on 'MediaDevices': " + message;
+              const refuse = (message, name) => new DOMException(say(message), name);
+              if (config === undefined || config === null) config = {};
+              if (typeof config !== 'object' && typeof config !== 'function') throw new TypeError(say("The provided value is not of type 'CaptureHandleConfig'."));
+              const { exposeOrigin, handle = '', permittedOrigins = [] } = config, text = `${handle}`;
+              if (permittedOrigins === null || typeof permittedOrigins !== 'object')
+                throw new TypeError(say("Failed to read the 'permittedOrigins' property from 'CaptureHandleConfig': The provided value cannot be converted to a sequence."));
+              let origins = [...permittedOrigins].map(o => `${o}`);
+              if (text.length > 1024) throw new TypeError(say('Handle length exceeds 1024 16-bit characters.'));
+              if (window !== top) throw refuse('Can only be called from the top-level document.', 'InvalidStateError');
+              if (origins.length !== 1 || origins[0] !== '*') origins = origins.map(o => {
+                if (o === '*') throw refuse('Wildcard only valid in isolation.', 'NotSupportedError');
+                let origin = 'null';
+                try { origin = new URL(o).origin; } catch (e) {}
+                if (origin === 'null') throw refuse('Invalid origin encountered.', 'NotSupportedError');
+                return origin;
+              });
+              if (!captureHandle) apply(listen, window, ['pageshow', e => { if (e.persisted) tellHandle(); }]);
+              captureHandle = { op: 'handle', expose: !!exposeOrigin, handle: text, origins };
+              tellHandle();
+            } }).setCaptureHandleConfig);
+
             // The tracks look like Chrome's: a tab is a 'browser' surface, and the user's Stop
             // ends them with an 'ended' event, which `stop()` by itself never fires. Patched on
             // the prototype, once a tab is first shared, so a track carries no own properties.
             const dressed = new WeakMap();
+            // The shared page's capture handle, on its live picture tracks; null on any other.
+            replace(MediaStreamTrack.prototype, 'getCaptureHandle', 0, ({ getCaptureHandle() {
+              if (!(this instanceof MediaStreamTrack)) throw new TypeError('Can only call MediaStreamTrack.getCaptureHandle on instances of MediaStreamTrack');
+              const d = dressed.get(this), h = d && d.video && this.readyState === 'live' ? d.share.handle : null;
+              return h ? { ...h } : null;
+            } }).getCaptureHandle);
+            const handleListeners = new WeakMap();
+            const onHandle = {
+              get() { const l = handleListeners.get(this); return l ? l.fn : null; },
+              set(fn) {
+                let l = handleListeners.get(this);
+                if (!l) {
+                  apply(listen, this, ['capturehandlechange', e => { if (l.fn) apply(l.fn, this, [e]); }]);
+                  handleListeners.set(this, l = { fn: null });
+                }
+                l.fn = typeof fn === 'function' ? fn : null;
+              },
+            };
+            defineProperty(MediaStreamTrack.prototype, 'oncapturehandlechange', { enumerable: true, configurable: true,
+              get: disguise(onHandle.get, 'get oncapturehandlechange', 0), set: disguise(onHandle.set, 'set oncapturehandlechange', 1) });
+            function handleChanged(share, handle) {
+              share.handle = handle;
+              // A copy: a listener may clone its track.
+              for (const t of [...share.tracks]) {
+                if (dressed.get(t).video && t.readyState === 'live') apply(dispatch, t, [new EventC('capturehandlechange')]);
+              }
+            }
             let native = null;
             function dressTracks() {
               if (native) return;
@@ -1176,6 +1233,7 @@ import vane
                 try { reply = await post({ op: 'pull', id: share.id, kind: 'video' }); } catch (e) {}
                 if (shares.get(share.id) !== share || share.videoGone) return;
                 if (!reply || reply.ended) { end(share.id, false, true); return; }
+                if (reply.handle !== undefined) handleChanged(share, reply.handle);
                 const chunks = isArray(reply.chunks) ? reply.chunks : [];
                 for (const c of chunks) { try { feed(share, c); } catch (e) {} }
                 const before = decoding;
@@ -1270,7 +1328,7 @@ import vane
               }
               dressTracks();
               const share = { id: String(reply.id), width: reply.width, height: reply.height, fps: reply.fps,
-                              suppress: !!reply.suppress, tracks: [], configured: null, controller: control };
+                              suppress: !!reply.suppress, tracks: [], configured: null, controller: control, handle: reply.handle };
               shares.set(share.id, share);
               const tracks = [];
               let video = await workerVideo(share);

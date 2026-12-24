@@ -7,11 +7,14 @@ import vane
 extension SiteControlModel {
     /// Which row, so the view can act on one without matching on its title.
     package enum RowID: Hashable, Sendable {
-        case camera, microphone, location, popups, notifications, pictureInPicture, zoom, blocker, blockerSettings, reader, translate, translateOffers, actAsChrome, capture, boost, clearData, developer
+        case camera, microphone, location, popups, notifications, localFonts, windowManagement, midi, midiSysex, pictureInPicture, zoom, blocker, blockerSettings, reader, translate, translateOffers, actAsChrome, capture, boost, clearData, developer
         /// The index into `extensions`, which is also the index into the host's contexts.
         case ext(Int)
         /// The index into `apps`: one remembered "Always Allow" for another app.
         case app(Int)
+        /// One kind of link the site opens or asks to, by scheme: a page can ask for another
+        /// one while the popover is up, and an index would then turn on the wrong one.
+        case links(String)
         /// The index into `serialPorts`: one device picked in the serial port chooser.
         case serial(Int)
         /// The index into `hidDevices`: one device picked in the HID device chooser.
@@ -66,6 +69,9 @@ extension SiteControlModel {
             Row(id: .notifications, title: "Notifications", glyph: "bell",
                 control: .permission(notifications),
                 note: notificationsOnce ? "Allowed once, until this tab navigates or closes." : nil),
+            Row(id: .localFonts, title: "Fonts", glyph: "textformat",
+                control: .permission(localFonts),
+                note: localFontsOnce ? "Allowed once, until this tab navigates or closes." : nil),
             // ponytail: the switch is offered whatever the page holds, because whether
             // there is a detachable video is a question only the page can answer and only
             // asynchronously — `window.__vanePiP()` returns 'unsupported' and the switch
@@ -103,6 +109,12 @@ extension SiteControlModel {
                                : ext.enabled ? nil : "Not available on this page.",
                            badge: ext.badge, dim: !ext.enabled))
         }
+        // Few sites ask, so only once this one has an answer.
+        if windowManagement != nil {
+            out.append(Row(id: .windowManagement, title: "Window Management", glyph: "display.2", control: .permission(windowManagement),
+                           note: windowManagementOnce ? "Allowed once, until this tab navigates or closes."
+                            : "See your displays and put its windows on them."))
+        }
         // What this site may open outside the browser. Only ever the answers that exist: a
         // site that has never been allowed an app has no row here, the same way a site with
         // no extensions has none for those.
@@ -111,6 +123,21 @@ extension SiteControlModel {
                            glyph: "arrow.up.forward.app",
                            control: .toggle(true),
                            note: "Always opens " + app.scheme + ": links from this site."))
+        }
+        for link in linkHandlers {
+            out.append(Row(id: .links(link.scheme), title: "Open " + link.name, glyph: "link",
+                           control: .toggle(link.allowed == true),
+                           note: link.allowed == true ? "Opens \(link.scheme): links from every site. Turn off to use your Mac’s app."
+                               : "This site asks to open \(link.scheme): links from every site."))
+        }
+        // Only once there is an answer: few sites ever ask.
+        if midi != nil {
+            out.append(Row(id: .midi, title: "MIDI Devices", glyph: "pianokeys", control: .permission(midi),
+                           note: midiOnce ? "Allowed once, until this tab navigates or closes." : nil))
+        }
+        if midiSysex != nil {
+            out.append(Row(id: .midiSysex, title: "Reprogram MIDI Devices", glyph: "pianokeys", control: .permission(midiSysex),
+                           note: midiSysexOnce ? "Allowed once, until this tab navigates or closes." : nil))
         }
         for (i, port) in serialPorts.enumerated() {
             out.append(Row(id: .serial(i), title: "Serial Port: " + port, glyph: "cable.connector",
@@ -178,6 +205,10 @@ extension SiteControlModel {
             (.location, "Location", "location.fill", location, locationOnce),
             (.popups, "Pop-ups", "macwindow.on.rectangle", popups, false),
             (.notifications, "Notifications", "bell.fill", notifications, notificationsOnce),
+            (.localFonts, "Fonts", "textformat", localFonts, localFontsOnce),
+            (.windowManagement, "Window Management", "display.2", windowManagement, windowManagementOnce),
+            (.midi, "MIDI Devices", "pianokeys", midi, midiOnce),
+            (.midiSysex, "Reprogram MIDI Devices", "pianokeys", midiSysex, midiSysexOnce),
         ]
         for (id, title, glyph, answer, once) in permissions {
             guard let answer else { continue }
@@ -203,6 +234,11 @@ extension SiteControlModel {
         for (i, app) in apps.enumerated() {
             out.append(Setting(id: .app(i), title: "Open " + app.name, value: "Allowed",
                                glyph: "arrow.up.forward.app.fill", on: true))
+        }
+        for link in linkHandlers {
+            out.append(Setting(id: .links(link.scheme), title: "Open " + link.name,
+                               value: link.allowed.map { $0 ? "Allowed" : "Blocked" } ?? "Off",
+                               glyph: "link", on: link.allowed == true))
         }
         for (i, port) in serialPorts.enumerated() {
             out.append(Setting(id: .serial(i), title: "Serial Port: " + port, value: "Allowed",

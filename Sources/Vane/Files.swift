@@ -179,6 +179,8 @@ extension Tab {
         // WebKit can execute these without asking the navigation delegate. Guard before
         // recovery, page-state changes, or creating/loading the web view.
         guard !Search.isJavaScriptURL(url.absoluteString) else { return }
+        // `mailto:` typed in the bar: the page of the site it was given to, if any.
+        if let site = ExternalApps.siteHandler(for: url, tab: self) { go(site); return }
         // Address-bar and home actions are explicit navigation too. Clear crash state
         // without assigning the old interactionState (which may contain a POST).
         if needsRecovery { navigate(to: url); return }

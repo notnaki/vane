@@ -240,8 +240,11 @@ It works like Safari's Add to Dock:
   the app. A link clicked in another profile stays in its tab: the app has the login of the
   profile it was added from. Links that leave the site go to your default browser, except to
   the page where the site signs in.
-- The app has no extensions, password autofill or iCloud sync. To remove it, move it to the
-  Trash.
+- A site that counts unread messages for its Dock icon, as it can in Chrome, shows the number
+  there. It goes when you leave the site or quit the app. An app added before this came needs
+  its site added again.
+- The app has no notifications, extensions, password autofill or iCloud sync. To remove it,
+  move it to the Trash.
 
 Adding the same site again from the same profile replaces the app with a fresh one: it
 starts signed in again, and the old copy's other data (site settings, camera and microphone

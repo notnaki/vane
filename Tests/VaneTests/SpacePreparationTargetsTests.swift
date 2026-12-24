@@ -19,9 +19,10 @@ import XCTest
         XCTAssertEqual(SwipeMonitor.preparationTargets(around: 3, in: other).map(\.space.name), ["S2"])
     }
 
-    /// A tab switch retires the prepared neighbours. They are refreshed, not built again; a
-    /// neighbour whose own rows changed is, when its list is lazy.
-    func testATabSwitchRefreshesThePreparedNeighbours() async throws {
+    /// Any change retires the prepared neighbours at once, but only a side whose own rows
+    /// changed is handed new rows: this Space's after a tab switch, one neighbour's after an edit
+    /// there, neither after a change that shows in no row. While something is locked, every one.
+    func testAChangeRedrawsOnlyTheSidesItShowsIn() async throws {
         try XCTSkipIf(Motion.spaceReduced, "system Reduce Motion is on: nothing slides, so nothing is prepared")
         TestEnvironment.prepare()
         _ = NSApplication.shared
@@ -61,18 +62,51 @@ import XCTest
             XCTAssertTrue(monitor.preparedSlides.values.allSatisfy(\.preparedPopulationReady))
             return monitor.preparedSlides.mapValues(ObjectIdentifier.init)
         }
-        let first = try await prepared()
+        // For the Space before and the one after: the capture that the trees of this Space and of that one were given.
+        func drawn() throws -> [[SpacePreviewList?]] {
+            try [spaces[0], spaces[2]].map { try XCTUnwrap(monitor.preparedSlides[$0.id]).drawnPreviews }
+        }
+        let first = try await prepared(), start = try drawn()
         let kept = Array(monitor.preparedSlides.values)     // or a new one could take an old one's address
         store.current = tabs[1].id
-        let second = try await prepared()
+        XCTAssertTrue(monitor.preparedSlides.isEmpty)
+        let second = try await prepared(), switched = try drawn()
         XCTAssertEqual(first, second)
+        for side in 0...1 {
+            XCTAssertNotEqual(start[side][0], switched[side][0])
+            XCTAssertEqual(start[side][1], switched[side][1])
+        }
 
-        var edited = spaces[2]
-        edited.tabURLs.removeFirst()
-        manager.updateSpace(edited)
-        let third = try await prepared()
-        XCTAssertEqual(first[spaces[0].id], third[spaces[0].id])
-        XCTAssertNotEqual(first[edited.id], third[edited.id])
+        var space = spaces[2]
+        space.tabURLs.removeFirst()
+        manager.updateSpace(space)
+        XCTAssertTrue(monitor.preparedSlides.isEmpty)
+        let third = try await prepared(), edited = try drawn()
+        XCTAssertEqual(first, third)
+        XCTAssertEqual(edited[0], switched[0])
+        XCTAssertEqual(edited[1][0], switched[1][0])
+        XCTAssertNotEqual(edited[1][1], switched[1][1])
+        XCTAssertEqual(edited[1][1]?.rows.today.count, 11)
+
+        manager.objectWillChange.send()
+        XCTAssertTrue(monitor.preparedSlides.isEmpty)
+        _ = try await prepared()
+        XCTAssertEqual(try drawn(), edited)
+
+        let folder = Folder(name: "Secret", requiresAuthentication: true)
+        store.todayShape = Pins(entries: [.init(row: .tab(tabs[1].id.uuidString)), .init(row: .tab(tabs[2].id.uuidString)),
+            .init(row: .folder(folder)), .init(row: .tab(tabs[0].id.uuidString), parent: folder.id)])
+        XCTAssertTrue(monitor.preparedSlides.isEmpty)
+        _ = try await prepared()
+        let locked = try drawn()
+        XCTAssertEqual(locked[0][0]?.rows.today.count, 3)
+        manager.objectWillChange.send()
+        _ = try await prepared()
+        let again = try drawn()
+        for side in 0...1 {
+            XCTAssertNotEqual(locked[side][0], again[side][0])
+            XCTAssertNotEqual(locked[side][1], again[side][1])
+        }
         withExtendedLifetime(kept) {}
     }
 }

@@ -44,11 +44,11 @@ package struct BackupLibrary: @unchecked Sendable {
 
     static func isLocalPreference(_ key: String) -> Bool {
         key.hasPrefix("backup.") || key.hasPrefix("icloud.") || key.hasPrefix("extensionFilterBridge.")
-            || ["blockerLastGoodList", "blockerLastGoodSnapshot", "firstLaunchWelcome", "lastLaunchedVersion",
+            || ["blockerLastGoodList", "blockerLastGoodSnapshot", "midiPortSecret", "firstLaunchWelcome", "lastLaunchedVersion",
                 PasswordSeal.stampedKey, WebApps.recordsKey].contains(key)
     }
     private static func isRememberedSecurityDecision(_ key: String) -> Bool {
-        if ["certException.", "sitePermission.", "externalApp.", "serialPort.", "hidDevice.", "usbDevice.", "bluetoothDevice."].contains(where: { key.hasPrefix($0) }) { return true }
+        if ["certException.", "sitePermission.", "externalApp.", "linkHandler.", "serialPort.", "hidDevice.", "usbDevice.", "bluetoothDevice."].contains(where: { key.hasPrefix($0) }) { return true }
         // Turning password authentication off asks for it first; a restored file must not
         // do it without asking. Dropped, so the restore leaves it on (the default).
         if key == PasswordFillGate.requiredKey || key == PasswordsHooks.paneLockRequiredKey { return true }

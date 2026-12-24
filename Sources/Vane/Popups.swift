@@ -113,6 +113,16 @@ package enum Popup {
     /// Set for the one synchronous `onPopup` call of a `target=_blank` link the user
     /// clicked: that is an ordinary tab, not a sign-in or compose page tied to its opener.
     @MainActor static var linkClick = false
+    /// Set for the one synchronous `onPopup` call of a pop-up from a site that may manage
+    /// windows: the top left corner it asked for, in screen coordinates. See `Tab.popupSpot`.
+    @MainActor static var spot: NSPoint?
+
+    /// A window of `size` with its top left corner at `spot`, moved and cut to stay inside `area`.
+    nonisolated static func frame(size: NSSize, at spot: NSPoint, in area: NSRect) -> NSRect {
+        let width = min(size.width, area.width), height = min(size.height, area.height)
+        return NSRect(x: min(max(spot.x, area.minX), area.maxX - width),
+                      y: min(max(spot.y - height, area.minY), area.maxY - height), width: width, height: height)
+    }
 
     /// Keep the placement's focus intent when a floating opener has no tab strip.
     package nonisolated static func takesFocus(_ placement: Placement) -> Bool {
@@ -124,6 +134,21 @@ package enum Popup {
 }
 
 // MARK: - Where the popup lands
+
+extension Tab {
+    /// Where the page put its pop-up (`left` and `top` count from the main display's top left
+    /// corner), if the user lets the site manage windows. Any other site's opens in the middle
+    /// of its opener's display, so a page can't put one over something.
+    func popupSpot(_ features: WKWindowFeatures, from source: WKFrameInfo) -> NSPoint? {
+        let origin = source.securityOrigin
+        guard source.isMainFrame, let left = features.x?.doubleValue, let top = features.y?.doubleValue, left.isFinite, top.isFinite,
+              let main = NSScreen.screens.first,
+              let scope = SitePermissions.Scope(scheme: origin.protocol, host: origin.host, port: origin.port, profileID: profileID,
+                                                privateTabID: isPrivate ? id : nil),
+              SitePermissions.effective(scope: scope, type: .windowManagement, tabID: id) == true else { return nil }
+        return NSPoint(x: left, y: main.frame.maxY - top)
+    }
+}
 
 extension TabStore {
     /// WebKit is asking this window for a page to put a popup in. It gets a real one, in a

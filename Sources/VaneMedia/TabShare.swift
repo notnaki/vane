@@ -93,6 +93,8 @@ import vane
     private static var policies: [UUID: Bool] = [:]
     /// Each tab's next document's policy, from its response, until that document commits.
     private static var staged: [UUID: (url: URL?, allowed: Bool)] = [:]
+    /// What each tab's document lets a page it is shared with know of it, until it goes.
+    private static var handles: [UUID: CaptureHandle] = [:]
     /// Each back/forward entry's policy, for a page that comes back from the back/forward
     /// cache with no response of its own.
     private static let entryPolicies = NSMapTable<WKBackForwardListItem, NSNumber>.weakToStrongObjects()
@@ -244,6 +246,7 @@ import vane
             }
             return
         }
+        if op == "handle" { setHandle(body, from: message.frameInfo, of: tab); reply(nil); return }
         // Everything else names a share this very frame asked for.
         guard let id = (body["id"] as? String).flatMap(UUID.init), let capture = captures[id],
               capture.session.requester === tab, sameFrame(capture.frame, message.frameInfo)
@@ -335,7 +338,7 @@ import vane
             TabShares.shared.add(session)
             capture.armTimeout()
             return ["choice": "tab", "id": session.id.uuidString, "audio": session.audio, "suppress": quiet,
-                    "width": capture.size.width, "height": capture.size.height, "fps": capture.fps]
+                    "width": capture.size.width, "height": capture.size.height, "fps": capture.fps, "handle": capture.toldHandle]
         }
     }
 
@@ -488,6 +491,49 @@ import vane
         }
     }
 
+    // MARK: - Capture handles
+
+    /// `setCaptureHandleConfig`, as the page gave it. Its origin is WebKit's word, not the page's.
+    struct CaptureHandle {
+        private let handle: String, origin: String?, permitted: Set<String>
+
+        /// Nil for one that tells nothing, and for one the page's script would never send.
+        init?(_ body: [String: Any], origin: String) {
+            guard let handle = body["handle"] as? String, handle.utf16.count <= 1024,
+                  let origins = body["origins"] as? [String], origins.reduce(0, { $0 + $1.utf8.count }) <= 64 * 1024 else { return nil }
+            self.handle = handle
+            self.origin = body["expose"] as? Bool == true ? origin : nil
+            permitted = Set(origins)
+            if handle.isEmpty, self.origin == nil { return nil }
+        }
+
+        func shown(to asker: String) -> [String: String]? {
+            guard permitted == ["*"] || permitted.contains(asker) else { return nil }
+            var shown = ["handle": handle]
+            shown["origin"] = origin
+            return shown
+        }
+    }
+
+    /// The main document's own only, and not one that has just been replaced: the message of a
+    /// page in another process may come after the commit.
+    private static func setHandle(_ body: [String: Any], from frame: WKFrameInfo, of tab: Tab) {
+        guard frame.isMainFrame, trustworthy(frame.securityOrigin), let url = tab.currentURL, sameOrigin(frame.securityOrigin, url) else { return }
+        handles[tab.id] = CaptureHandle(body, origin: originString(frame.securityOrigin))
+        handleChanged(tab)
+    }
+
+    private static func handleChanged(_ tab: Tab) {
+        for capture in captures.values where capture.session.source === tab { capture.handleChanged() }
+    }
+
+    /// What the asking page may know of the page it is shown. As in Chrome, private tabs tell
+    /// each other nothing.
+    private static func handle(for capture: Capture) -> [String: String]? {
+        guard let source = capture.session.source, !source.isPrivate || source === capture.session.requester else { return nil }
+        return handles[source.id]?.shown(to: originString(capture.frame.securityOrigin))
+    }
+
     // MARK: - Ending
 
     static func stop(_ session: TabShares.Session) {
@@ -510,6 +556,8 @@ import vane
         commitPolicy(tab)
         for frame in audioFrames.removeValue(forKey: tab.id) ?? [] { frame.answer(nil) }
         for capture in Array(captures.values) where capture.session.requester === tab { end(capture) }
+        // A closing tab's share is about to end, which is all its asking page hears.
+        if handles.removeValue(forKey: tab.id) != nil, !tab.tornDown { handleChanged(tab) }
     }
 
     /// The tab let go of its page — a close, or a suspension — so nothing is left to show.
@@ -829,11 +877,16 @@ import vane
         private var video: [[String: Any]] = [], audio: [[String: Any]] = []
         private var videoPull: (reply: Reply, id: Int)?, audioPull: (reply: Reply, id: Int)?
         private var pulls = 0
+        /// The shared page's capture handle as the asking page last heard it, and whether that
+        /// is out of date: the next answered pull puts it right.
+        private var told: [String: String]?, stale = false
+        var toldHandle: Any { told.map { $0 as Any } ?? NSNull() }
         private var readyTimeout: Task<Void, Never>?
 
         init(session: TabShares.Session, web: WKWebView, frame: WKFrameInfo, video: [String: Any]?, quiet: Bool) {
             self.session = session; self.web = web; self.frame = frame; self.quiet = quiet
             constrain(video)
+            told = TabShareService.handle(for: self)
         }
 
         /// The site's video constraints, at the request or from `applyConstraints`.
@@ -948,7 +1001,7 @@ import vane
             if wantsVideo {
                 videoPull.map { $0.reply(["chunks": []]) }
                 videoPull = nil
-                if !video.isEmpty { reply(["chunks": video]); video = []; return }
+                if !video.isEmpty || stale { answer(reply, video); video = []; return }
             } else {
                 audioPull.map { $0.reply(["chunks": []]) }
                 audioPull = nil
@@ -965,11 +1018,27 @@ import vane
             }
         }
 
+        private func answer(_ reply: Reply, _ chunks: [[String: Any]]) {
+            var body: [String: Any] = ["chunks": chunks]
+            if stale {
+                stale = false
+                told = TabShareService.handle(for: self)
+                body["handle"] = toldHandle
+            }
+            reply(body)
+        }
+
+        /// The shared page set another handle or was replaced, or another tab is shared instead.
+        fileprivate func handleChanged() {
+            stale = TabShareService.handle(for: self) != told
+            if stale, let videoPull { self.videoPull = nil; answer(videoPull.reply, []) }
+        }
+
         private func deliver(_ chunk: [String: Any]) {
             #if DEBUG
             delivered += 1
             #endif
-            if let videoPull { self.videoPull = nil; videoPull.reply(["chunks": [chunk]]); return }
+            if let videoPull { self.videoPull = nil; answer(videoPull.reply, [chunk]); return }
             video.append(chunk)
         }
 
@@ -1106,6 +1175,7 @@ import vane
             latest = nil; unsent = false; looks = []
             starved = CACurrentMediaTime()
             forceKeyFrame = true
+            handleChanged()
         }
 
         private func snapshot(_ page: WKWebView, _ scale: Double, _ now: Double) {
