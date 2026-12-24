@@ -277,6 +277,7 @@ import WebKit
                 && Popup.firstForInput(true, input: AutoDownloads.lastInput, last: &tab.popupInput)
             if stamped && ((activated ?? userInitiated) || main && tab.hasRecentUserInput) || counted {
                 siteClicks[tab.id] = tab.userInputAt
+                tab.popupInput = AutoDownloads.lastInput    // nor one more from a frame in it
                 tab.onOpenBeside?(site, true)
             }
             return

@@ -102,7 +102,7 @@ import XCTest
             XCTAssertEqual(store.tabs.count, count, why)
         }
         // The next click, answered by the page's script a moment later.
-        tab.userInputAt = press.advanced(by: .seconds(2))
+        tab.userInputAt = max(.now, press.advanced(by: .seconds(2)))
         _ = try await tab.web.evaluateJavaScript("const later = n => n ? setTimeout(later, 20, n - 1) : document.getElementById('mail').click(); later(5); 0")
         try await compatibilityWait { self.store.tabs.count == count + 1 }
 
