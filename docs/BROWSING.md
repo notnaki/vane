@@ -83,6 +83,15 @@ reloads it with the previous user agent. Pages you type, reload or open from Van
 the redirects they follow, send the right one where WebKit lets Vane recognize its own
 loads, up to a few redirects across the switch. Error pages are never retried.
 
+## Continue on another device
+
+The page in front is offered to your iPhone, iPad and other Macs through macOS's Handoff, and
+a page open on one of them shows its browser in the Dock on your Mac. Click it to open the
+page as a link from another app would. macOS offers it to your default browser, so make Vane
+the default. Private windows and tabs in locked folders are never offered, even while the
+folder is unlocked. To turn Handoff off, use macOS's **System Settings → General → AirDrop &
+Handoff**.
+
 ## Copy a clean link
 
 <kbd>⇧⌘C</kbd> (**View → Copy Page URL**) or **Copy Link** copies the address with

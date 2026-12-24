@@ -210,6 +210,12 @@ extension TabStore {
         return !lockedFolders(for: id.uuidString).isEmpty
     }
 
+    /// In a Touch ID folder, even an unlocked one. Cheap: the index is cached.
+    func isTabProtected(_ id: UUID) -> Bool {
+        let access = folderProtectionIndex.resolve(in: [pins, todayShape], unlocked: [])
+        return access.blockedIDs.contains(id) || !access.canRejectUnblockedRows
+    }
+
     /// A tab to select next, unless it sits behind a lock: selection never hands over to a
     /// lock screen when there is somewhere else to go.
     func unlocked(_ id: Tab.ID?) -> Tab.ID? { id.flatMap { isTabLocked($0) ? nil : $0 } }

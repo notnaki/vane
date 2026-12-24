@@ -323,6 +323,7 @@ requests are below; the [privacy policy](../PRIVACY.md) describes them in more d
 | Predictive loading | Resting on a link, selecting a history or bookmark row in the command bar, or typing an address it completes opens a connection to that site, without a page address or cookies. Never from private windows. | On (off in 0.3.0 and earlier) |
 | Wi-Fi sign-in check | When a secure page fails to connect in a way a sign-in network can cause: an unencrypted request to `captive.apple.com`, without cookies or the page's address. Also in private windows | On |
 | Fraudulent website warning | WebKit's check, done by Apple's system service, which may contact a safe browsing provider. Also in private windows | On |
+| [Handoff](BROWSING.md#continue-on-another-device) | The address of the page in front, to your own nearby devices, by macOS. Never from private windows or locked folders | macOS's own Handoff switch |
 | iCloud sync | The categories you choose | Off |
 | [Translate Page](FEATURES.md#translate-page) | Nothing: translation runs on device | Offered for pages in other languages |
 

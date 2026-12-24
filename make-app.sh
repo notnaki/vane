@@ -244,6 +244,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
       <key>CFBundleURLSchemes</key>       <array><string>http</string><string>https</string></array>
     </dict>
   </array>
+  <!-- Handoff: a page open on another device continues here. -->
+  <key>NSUserActivityTypes</key>        <array><string>NSUserActivityTypeBrowsingWeb</string></array>
   <!-- Finder ▸ Open With ▸ Vane. Every type here is one WebKit already draws, so claiming
        it costs no code of ours; Files.swift keeps the same list. Alternate rank throughout:
        Vane offers to open a PDF, it does not take it away from Preview. -->
