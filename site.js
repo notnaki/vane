@@ -207,7 +207,7 @@
       const status = button.parentElement.querySelector('[role="status"]');
       try {
         await navigator.clipboard.writeText(document.getElementById(button.dataset.copyCommand).textContent);
-        status.textContent = 'Command copied.';
+        status.textContent = 'Copied.';
       } catch (error) {
         status.textContent = 'Couldn’t copy. Select the command to copy it manually.';
       }
