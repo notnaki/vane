@@ -13,6 +13,7 @@ import VaneMenu
 import VaneLinks
 import VaneControl
 import SwiftUI
+import WebKit
 
 // ponytail: no AppDelegate, no @main App struct — plain bootstrap, same shape as Vesta.
 // main.swift calls this; `app.run()` never returns, so nothing here is released.
@@ -159,9 +160,15 @@ if args.first == "import" {
     // Peek knows whether one is up. See Peek.handleKey.
     NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
         if FirstLaunch.isPresenting { return $0 }
-        return AppLifecycle.shared.quitOverSheet($0) || PasswordChooser.handleKey($0) || Peek.handleKey($0) || LittleArc.handleKey($0)
+        // A page in full screen that locked this key has it ahead of all of them.
+        if let locked = DevicesHooks.lockedKey($0) { return locked }
+        if AppLifecycle.shared.quitOverSheet($0) || PasswordChooser.handleKey($0) || Peek.handleKey($0) || LittleArc.handleKey($0)
             || ExtensionManagement.handleKey($0)
-            || Keybindings.handle($0) || ExtensionCommands.handle($0) ? nil : $0
+            || Keybindings.handle($0) || ExtensionCommands.handle($0) { return nil }
+        // Quit and Hide work whatever the page does with keys: AppKit would offer it them before the menu.
+        guard $0.window?.firstResponder is WKWebView, $0.modifierFlags.intersection([.command, .shift, .control, .option]) == .command,
+              ["q", "h"].contains($0.chordCharacters?.lowercased()) else { return $0 }
+        return NSApp.mainMenu?.performKeyEquivalent(with: $0) == true ? nil : $0
     }
     app.activate(ignoringOtherApps: true)
     let opened = Date.now
@@ -192,6 +199,7 @@ if args.first == "import" {
     Task.detached(priority: .utility) { _ = try? await Passwords.perform { Passwords.settleInterruptedSaves() } }
     ICloudController.shared.start()
     Screenshots.watch()
+    Task { await AddToDock.mentionUpdates() }
     LittleVaneHotKey.start()
     // Agent control: always on for a VANE_DATA_DIR copy, else only behind Settings' switch.
     ControlServer.apply()

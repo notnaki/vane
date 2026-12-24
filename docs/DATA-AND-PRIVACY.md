@@ -71,6 +71,7 @@ the CSV. The copy doesn't follow later changes on your other devices.
 | Source | Command | What comes across |
 | --- | --- | --- |
 | Arc | **Vane → Import from Arc…** | Spaces and tabs, pinned split views, Space icons, history, bookmarks, passwords, Air Traffic Control rules, and sessions (cookies) |
+| An Arc that is gone from this Mac | **Vane → Import Arc Export File…** | Spaces, folders and tab addresses, from the `Arc Data Export.md` that Arc's **Settings → Advanced → Export Data** saved |
 | Every other browser below | **Vane → Import History & Bookmarks…** | See the table below |
 | A password CSV | **Vane → Passwords → Import Passwords…** | Website, username and password |
 
@@ -183,6 +184,11 @@ use **Vane → Import History & Bookmarks…** for its Spaces and Essentials.
 From Arc, **Import** leaves Spaces you already have by name as they are. **Update Existing**
 replaces them with Arc's, moving their tabs to the Archive, and takes Arc's password where it
 differs from yours.
+
+Arc's export file lists only addresses, under each Space and folder. It doesn't say which tabs
+were favourites, pinned or Today tabs, so they all come in pinned, and a tab shows its site's
+name until you open it. A Space whose name the profile already has is skipped. If Arc's data is
+still on this Mac, **Import from Arc…** brings much more.
 
 From Arc, Air Traffic Control rules are added after your existing Vane rules. Rules for
 Spaces you didn't import are skipped and listed. Arc's "open in a chosen Space" default has
@@ -316,7 +322,7 @@ requests are below; the [privacy policy](../PRIVACY.md) describes them in more d
 | Search suggestions | What you type in the address bar, to the suggestion provider you choose | Off |
 | Instant Links (<kbd>⇧Return</kbd>) | Your query to DuckDuckGo | On; never in private windows |
 | [AI features](INTEGRATIONS.md#ai-connections-and-feature-routing) with a cloud connection | Tab titles, hostnames and download names; for summaries and Ask on Page, page text and your question. Never from private windows. | AI off; Apple on-device unless you pick a cloud connection |
-| [Filter subscriptions](INTEGRATIONS.md#content-blocking-and-filter-subscriptions) | A request for each list URL you add, without cookies | Built-in list only |
+| [Filter subscriptions](INTEGRATIONS.md#content-blocking-and-filter-subscriptions) | A request for each list URL you add, without cookies; **Hide cookie banners** adds one, from GitHub Pages | Built-in list only |
 | [Live Folders](INTEGRATIONS.md#live-folders) | GitHub folders: pull request or issue searches, and check status unless you turn it off, to GitHub with your token. Feed folders: a request for the feed's address, without cookies, at most every 15 minutes while a window shows the folder, plus one retry about a minute after a failed connection | Off until you create one |
 | Chrome Web Store extensions | The extension ID to Google, without cookies, at install and in a daily update check | Only for store extensions you install |
 | Link and favourite previews | Resting on a link with Shift held loads the linked page with your cookies; search results and shared links on supported sites need no Shift. Hovering a GitHub, Gmail or Calendar favourite loads its page with your cookies. A link preview sends only that site's own cookies (never SameSite=Strict ones), sends no forms or POSTs, and any other site it reaches loads signed out. Favourite previews also refresh in the background. Turn link previews off in **Settings → Max → Link Previews**, favourite previews in **Settings → General → Previews**. | On |

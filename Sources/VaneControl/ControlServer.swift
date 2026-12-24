@@ -133,11 +133,13 @@ import vane
         // A request that touches nothing (an `events` long poll) doesn't hold the pill up.
         if touch != .nothing { activity.requests += 1 }
         if touch != .nothing, let used = tab?.0 { activity.mark(used, acting: touch == .acts) }
+        let stepID = UUID()
+        if touch != .nothing, let step = ControlStep.text(request) { activity.beginStep(step, for: stepID) }
         // Native UI this tab opens is held for the agent only while it acts there (`drives`).
         let acting = touch == .acts ? tab.map { activity.beginActing($0.0.id) } : nil
         // The hold runs from the end of the agent's last request: a long one doesn't use it up.
         defer {
-            if touch != .nothing { activity.requests -= 1 }
+            if touch != .nothing { activity.requests -= 1; activity.finishStep(for: stepID) }
             if let acting { activity.endActing(acting) }
             if listener != nil { showPill(touch, tab: tab) }
         }
@@ -145,7 +147,7 @@ import vane
         // A tab picked by site: the reply says which one, so a loose read never passes unnoticed.
         let named = request.string("tab").flatMap { ControlMethods.bySite($0) ? tab.map { ControlMethods.label(tab: $0.0) + " " + ($0.0.currentURL?.host() ?? $0.0.title) } : nil }
         do {
-            let result = try await method.run(request)
+            let result = try await ControlStep.$request.withValue(stepID) { try await method.run(request) }
             return ControlReply.line(id: request.id, result: result, tab: named)
         } catch let error as ControlError {
             return ControlReply.line(id: request.id, error: error)

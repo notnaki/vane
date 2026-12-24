@@ -551,6 +551,7 @@ struct TabPage: View {
                         .overlay {
                             if !offscreen { LinkPreviewOverlay(tab: tab) }
                         }
+                        .overlay { if !offscreen { AgentPointerOverlay(tab: tab.id) } }
                     }
                 }
                 .modifier(TabShareOutline(on: shared))
@@ -3886,6 +3887,8 @@ struct PaneStrip: View {
     /// The ghost includes the same controls and frozen hover fill as the source row.
     var held = false
     var previewPRs: [UUID: GitHub.Row]? = nil
+    /// Each pane's, for a strip that does not observe its tabs. Compared, not read: see `SidebarTabFacts`.
+    var facts: [SidebarTabFacts] = []
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.ghostTileMorph) private var morph
@@ -3907,7 +3910,8 @@ struct PaneStrip: View {
                     }
                     PanePill(store: store, tab: pane, active: pane.id == split.activeTab,
                              index: i, of: panes.count, held: held, previewing: previewPRs != nil,
-                             pilled: selected, closable: selected && hover && panes.count < 4)
+                             pilled: selected, closable: selected && hover && panes.count < 4,
+                             facts: SidebarTabFacts(pane))
                         .environment(\.livePR, presentation(of: pane))
                 }
             }
@@ -4036,6 +4040,8 @@ private struct PanePill: View {
     var pilled = true
     /// Its own ×, which closes this pane's tab.
     var closable = false
+    /// Compared, not read: a change here is what redraws this pill. See `SidebarTabFacts`.
+    let facts: SidebarTabFacts
     @Environment(\.ghostTileMorph) private var morph
 
     var body: some View {

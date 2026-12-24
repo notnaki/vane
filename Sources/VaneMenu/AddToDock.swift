@@ -9,7 +9,7 @@ import WebKit
 /// WebAppInstaller service build and sign the app (WebAppInstalling.swift), then opens it
 /// with the site's login. Routing links into installed apps is `WebApps` in vane.
 /// Design: docs/superpowers/specs/2026-12-15-site-web-apps-design.md.
-@MainActor enum AddToDock {
+@MainActor package enum AddToDock {
 
     static func canAdd(_ tab: Tab?) -> Bool {
         guard let tab, !tab.isPrivate, tab.existingWeb != nil,
@@ -30,9 +30,8 @@ import WebKit
             let image = await page.icon() ?? tab.favicon
             let tile = Tile.render(image, letter: page.name)
             let profile = tab.profileID
-            // A new id each time; the copies this replaces are the ones recorded for the same
-            // site and profile, plus the id such a copy had before ids were per install.
-            let bundleID = WebAppRules.newBundleID()
+            // The copies this replaces are the ones recorded for the same site and profile,
+            // plus the id such a copy had before ids were per install.
             let replaces = WebApps.recordedIDs(scope: page.scope, profile: profile)
                 + [WebAppRules.legacyBundleID(scope: page.scope, profile: profile.uuidString)]
             var name = page.name
@@ -40,47 +39,53 @@ import WebKit
                let profileName = ProfileManager.shared.profiles.first(where: { $0.id == profile })?.name {
                 name += " (\(profileName))"
             }
-            let outdated = WebAppBundle.outdated(in: WebApps.applicationsFolder)
+            // From before per-install ids: these take no links any more.
+            let outdated = oldApps().filter { WebAppBundle.isWebAppID($0.id, hexDigits: 12) }
             guard let chosen = await ask(name: name, host: page.scope.host ?? "", tile: tile,
                                          outdated: outdated.map(\.name), in: window) else { return }
-            guard let pixels = AppIconPersistence.pixels(from: tile) else { return fail("The icon could not be drawn.", in: window) }
-            let request = ["name": chosen, "bundleID": bundleID,
-                           "replaces": replaces.joined(separator: " "),
-                           "startURL": page.start.absoluteString, "scope": page.scope.absoluteString]
-            let result = await install(request, icon: pixels)
-            guard let path = result.path, let signature = result.signature else {
-                return fail(result.error ?? "The installer did not answer.", in: window)
-            }
-            // Recorded under the signature the installer replied with, which links and the
-            // sign-in hand-off go by.
-            let app = URL(fileURLWithPath: path)
-            guard WebApps.record(id: bundleID, app: app, signature: signature, scope: page.scope,
-                                 profile: profile, name: chosen) else {
-                return fail("The new app could not be verified.", in: window)
-            }
-
-            let domains = WebAppRules.cookieDomains(scopeHost: page.scope.host ?? "")
-            let cookies = await ProfileManager.dataStore(for: profile).httpCookieStore.allCookies()
-                .filter { WebAppRules.cookieMatches($0.domain, domains: domains) }
-            // Checked again after the wait above.
-            guard WebApps.isRecorded(bundleID, at: app) else {
-                return fail("The new app changed before it could be opened.", in: window)
-            }
-            open(app, handingOver: cookies)
-            if let old = outdated.first(where: { replaces.contains($0.id) }) { explainLeftovers(of: old.id, in: window) }
+            if let error = await make(chosen, start: page.start, scope: page.scope, profile: profile,
+                                      replaces: replaces, icon: tile) { return fail(error, in: window) }
+            if let old = outdated.first(where: { replaces.contains($0.id) }) { explainLeftovers(of: [old.id], in: window) }
         }
     }
 
-    /// The installer replaced a copy from before per-install ids. macOS keeps Vane out of that
-    /// copy's container, so only the user can delete it.
-    private static func explainLeftovers(of id: String, in window: NSWindow?) {
-        let alert = NSAlert()
-        alert.messageText = "The old app was replaced"
-        alert.informativeText = """
-            Its saved data, including its login, is still on this Mac. To remove it, quit the old app if it is open, \
-            choose Go ▸ Go to Folder in Finder, enter the path below, and move that folder to the Trash.
+    /// Installs, records and opens one app, signed in as `profile`. What went wrong, or nil.
+    static func make(_ name: String, start: URL, scope: URL, profile: UUID, replaces: [String], icon: NSImage) async -> String? {
+        guard let pixels = AppIconPersistence.pixels(from: icon) else { return "The icon could not be drawn." }
+        // A new id each time: see `WebAppRules.newBundleID`.
+        let bundleID = WebAppRules.newBundleID()
+        let request = ["name": name, "bundleID": bundleID, "replaces": replaces.joined(separator: " "),
+                       "startURL": start.absoluteString, "scope": scope.absoluteString]
+        let result = await install(request, icon: pixels)
+        guard let path = result.path, let signature = result.signature else {
+            return result.error ?? "The installer did not answer."
+        }
+        // Recorded under the signature the installer replied with, which links and the
+        // sign-in hand-off go by.
+        let app = URL(fileURLWithPath: path)
+        guard WebApps.record(id: bundleID, app: app, signature: signature, scope: scope, profile: profile, name: name) else {
+            return "The new app could not be verified."
+        }
+        let domains = WebAppRules.cookieDomains(scopeHost: scope.host ?? "")
+        let cookies = await ProfileManager.dataStore(for: profile).httpCookieStore.allCookies()
+            .filter { WebAppRules.cookieMatches($0.domain, domains: domains) }
+        // Checked again after the wait above.
+        guard WebApps.isRecorded(bundleID, at: app) else { return "The new app changed before it could be opened." }
+        open(app, handingOver: cookies)
+        return nil
+    }
 
-            ~/Library/Containers/\(id)
+    /// The installer replaced these copies. macOS keeps Vane out of their containers, so only
+    /// the user can delete them.
+    static func explainLeftovers(of ids: [String], in window: NSWindow?) {
+        let alert = NSAlert(), one = ids.count == 1
+        alert.messageText = one ? "The old app was replaced" : "The old apps were replaced"
+        alert.informativeText = """
+            \(one ? "Its" : "Their") saved data, including \(one ? "its login" : "their logins"), is still on this Mac. To remove it, \
+            quit the old \(one ? "app if it is" : "apps if they are") open, choose Go ▸ Go to Folder in Finder, enter \
+            \(one ? "the path below, and move that folder" : "each path below, and move those folders") to the Trash.
+
+            \(ids.map { "~/Library/Containers/" + $0 }.joined(separator: "\n"))
             """
         if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
@@ -122,7 +127,7 @@ import WebKit
         alert.informativeText = "Adds an app for \(host) to your Applications folder. It opens in its own window, signed in as you are here."
         if !outdated.isEmpty {
             alert.informativeText += "\n\nAdded by an earlier version of Vane, and no longer opening links: "
-                + "\(outdated.formatted(.list(type: .and))). To replace an app, add its site again."
+                + "\(outdated.formatted(.list(type: .and))). To replace them, choose File ▸ Update Dock Apps…"
         }
         alert.icon = tile
         let field = NSTextField(string: name)
@@ -132,19 +137,18 @@ import WebKit
         alert.addButton(withTitle: "Add")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = field
-        let response: NSApplication.ModalResponse
-        if let window {
-            response = await withCheckedContinuation { done in alert.beginSheetModal(for: window) { done.resume(returning: $0) } }
-        } else {
-            response = alert.runModal()
-        }
-        guard response == .alertFirstButtonReturn else { return nil }
+        guard await run(alert, in: window) == .alertFirstButtonReturn else { return nil }
         return WebAppRules.fileName(field.stringValue)
     }
 
-    private static func fail(_ message: String, in window: NSWindow?) {
+    static func run(_ alert: NSAlert, in window: NSWindow?) async -> NSApplication.ModalResponse {
+        guard let window else { return alert.runModal() }
+        return await withCheckedContinuation { done in alert.beginSheetModal(for: window) { done.resume(returning: $0) } }
+    }
+
+    static func fail(_ message: String, title: String = "Couldn’t add this site to the Dock", in window: NSWindow?) {
         let alert = NSAlert()
-        alert.messageText = "Couldn’t add this site to the Dock"
+        alert.messageText = title
         alert.informativeText = message
         if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }

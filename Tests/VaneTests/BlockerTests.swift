@@ -294,6 +294,27 @@ extension BlockerTests {
 }
 
 extension BlockerTests {
+    /// A site a `#@#` names keeps the element, in whichever list the hiding rule is.
+    func testHidingExceptionsLeaveTheirSitesOutOfTheRules() async throws {
+        let result = Blocker.convertSources(["##.notice\na.example,www.b.example,c.example##.bar\n##.gone\nd.example##.only",
+                                             "keep.example,b.example#@#.notice\nb.example#@#.bar\n#@#.gone\nd.example#@#.only\nsub.c.example#@#.bar"])
+        let rules = try JSONDecoder().decode([BlockRule].self, from: Data(result.json.utf8))
+        XCTAssertEqual(rules.map(\.action.selector), [".notice", ".bar"])
+        XCTAssertEqual(rules[0].trigger.unlessDomain, ["*keep.example", "*b.example"])
+        XCTAssertNil(rules[0].trigger.ifDomain)
+        XCTAssertEqual(rules[1].trigger.ifDomain, ["*a.example", "*c.example"])
+        XCTAssertEqual(result.rules, 6, "two rules and the four exceptions that apply")
+        // WebKit has no "c.example, but not sub.c.example": said, not approximated.
+        XCTAssertEqual(result.diagnostics.map(\.sample), ["sub.c.example#@#.bar"])
+        XCTAssertEqual(result.diagnostics.map(\.source), [2])
+        XCTAssertEqual(result.diagnostics.map(\.line), [5])
+        let store = try XCTUnwrap(WKContentRuleListStore.default())
+        let id = "vane-hiding-exception-test-\(UUID())"
+        let compiled = try await store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: result.json)
+        XCTAssertNotNil(compiled)
+        try await store.removeContentRuleList(forIdentifier: id)
+    }
+
     func testBadfilterRejectsRepeatedOrderSensitiveOptionsWithoutRemovingDifferentRule() {
         for source in [
             "/ad.js$domain=a.example,domain=b.example\n/ad.js$domain=b.example,domain=a.example,badfilter",

@@ -12,6 +12,14 @@ import WebKit
         case popups
         /// The page `Notification` API, which only `WebNotifications`' shim gives a page.
         case notifications
+        /// `queryLocalFonts`, which only VaneDevices' `DesignTools` gives a page.
+        case localFonts
+        /// The displays by name and place, and putting windows and full screen on them
+        /// (`WindowManagement` in VaneDevices).
+        case windowManagement
+        /// Every MIDI port, for a page in WebMIDI.swift; the second also with system exclusive
+        /// messages, which can reprogram an instrument.
+        case midi, midiSysex
         init?(_ media: WKMediaCaptureType) {
             switch media {
             case .camera: self = .camera
@@ -64,10 +72,13 @@ import WebKit
     package static var defaults: UserDefaults = .vane
     package static var privateAnswers: [UUID: [String: Bool]] = [:]
     package static var onceAnswers: [UUID: [Scope: Set<Kind>]] = [:]
-    /// Sites whose location question the user left unanswered (Not Now, or navigating past
-    /// it). Search pages ask on every load, so until Vane quits these ask again only on a click,
-    /// and only in a document that hasn't asked yet: WebKit keeps a denial for its lifetime.
-    private static var unansweredLocation: Set<Scope> = []
+    /// What a page may ask for without a click.
+    private static let clickless: Set<Kind> = [.location, .midi, .midiSysex]
+    private struct Question: Hashable { let scope: Scope, type: Kind }
+    /// Those the user left unanswered (Not Now, or navigating past it). Search pages ask for the
+    /// location on every load, so until Vane quits these are asked again only on a click, and
+    /// location only in a document that hasn't asked yet: WebKit keeps a denial for its lifetime.
+    private static var unanswered: Set<Question> = []
     @MainActor private final class Pending {
         let token = UUID()
         let scope: Scope
@@ -140,6 +151,10 @@ import WebKit
         case .location: "access your location"
         case .popups: "open pop-up windows"
         case .notifications: "show notifications"
+        case .localFonts: "use the fonts installed on your Mac"
+        case .windowManagement: "manage windows on all your displays"
+        case .midi: "use your MIDI devices"
+        case .midiSysex: "control and reprogram your MIDI devices"
         }
     }
 
@@ -156,7 +171,7 @@ import WebKit
 
     package static func remember(scope: Scope, type: Kind, allow: Bool) {
         cancelPrompts(scope: scope, type: type)
-        if type == .location { unansweredLocation.remove(scope) }
+        unanswered.remove(Question(scope: scope, type: type))
         let name = key(scope: scope, type: type)
         if let tabID = scope.privateTabID { privateAnswers[tabID, default: [:]][name] = allow }
         else { defaults.set(allow, forKey: name) }
@@ -165,7 +180,7 @@ import WebKit
     }
 
     private static func forget(scope: Scope, type: Kind) {
-        if type == .location { unansweredLocation.remove(scope) }
+        unanswered.remove(Question(scope: scope, type: type))
         let name = key(scope: scope, type: type)
         if let tabID = scope.privateTabID { privateAnswers[tabID]?.removeValue(forKey: name) }
         else { defaults.removeObject(forKey: name) }
@@ -186,8 +201,16 @@ import WebKit
         let once = tabID.flatMap { onceAnswers[$0]?[scope] } ?? []
         // Notification Center keeps delivered ones outside Vane; private tabs say no, as Chrome's do.
         if type == .notifications, scope.privateTabID != nil { return false }
-        if type == .location || type == .popups || type == .notifications {
+        if type == .location || type == .popups || type == .notifications || type == .localFonts || type == .windowManagement {
             return remembered(scope: scope, type: type) ?? (once.contains(type) ? true : nil)
+        }
+        if type == .midi || type == .midiSysex {
+            // The two go together as in Chrome: whoever may reprogram a device may use it, and
+            // a site that may not use them may not reprogram them.
+            let midi = remembered(scope: scope, type: .midi)
+            let sysex = remembered(scope: scope, type: .midiSysex) ?? (once.contains(.midiSysex) ? true : nil)
+            if type == .midiSysex { return midi == false ? false : sysex }
+            return midi ?? (once.contains(.midi) || sysex == true ? true : nil)
         }
         let oncePair: Bool? = once.contains(.cameraAndMicrophone) ? true : nil
         let cameraAnswer = camera ?? pair ?? (once.contains(.camera) ? true : nil) ?? oncePair
@@ -203,7 +226,7 @@ import WebKit
             if pair == false || camera == false || microphone == false { return false }
             if pair == true { return true }
             return cameraAnswer == true && microphoneAnswer == true ? true : nil
-        case .location, .popups, .notifications: return nil
+        case .location, .popups, .notifications, .localFonts, .windowManagement, .midi, .midiSysex: return nil
         }
     }
 
@@ -243,6 +266,10 @@ import WebKit
         if let answer { remember(scope: scope, type: type, allow: answer) }
         else { forget(scope: scope, type: type) }
         if answer == nil { revoke(scope: scope, type: type) }
+        // An allowed Reprogram would keep plain use allowed too, or bring itself back with it later.
+        if type == .midi, answer != true, remembered(scope: scope, type: .midiSysex) != false {
+            set(scope: scope, type: .midiSysex, answer: nil, tabID: tabID)
+        }
     }
 
     static func makePrompt(scope: Scope, type: Kind) -> SitePermissionPrompt {
@@ -253,6 +280,9 @@ import WebKit
         case .location: "location.fill"
         case .popups: "macwindow.on.rectangle"
         case .notifications: "bell.fill"
+        case .localFonts: "textformat"
+        case .windowManagement: "display.2"
+        case .midi, .midiSysex: "pianokeys"
         }
         let site = scope.scheme == "https" ? String(scope.origin.dropFirst("https://".count)) : scope.origin
         return SitePermissionPrompt(
@@ -260,7 +290,9 @@ import WebKit
             information: "\(scope.origin) — Allow Once lasts until this tab navigates or closes. " +
                 (scope.privateTabID == nil ? "Allow remembers your choice for this site in this profile."
                  : "Private permissions are never saved and last only in this private tab.")
-                + " macOS authorization is separate and may still prevent access.",
+                // macOS has no question of its own for these.
+                + (type == .localFonts ? " The list of fonts can help the site recognize this Mac."
+                   : [.windowManagement, .midi, .midiSysex].contains(type) ? "" : " macOS authorization is separate and may still prevent access."),
             persistentAllowTitle: scope.privateTabID == nil ? "Always Allow" : "Allow for This Private Tab",
             symbol: symbol)
     }
@@ -315,9 +347,10 @@ import WebKit
             return known ? .grant : .deny
         }
         guard pending[tabID] == nil, activePrompt(in: window) == nil, window.attachedSheet == nil else { return .deny }
-        if type == .location {
-            guard clicked || !unansweredLocation.contains(scope) else { return .deny }
-            unansweredLocation.insert(scope)  // until an answer below, or Site Controls, takes it out
+        let question = Question(scope: scope, type: type)
+        if clickless.contains(type) {
+            guard clicked || !unanswered.contains(question) else { return .deny }
+            unanswered.insert(question)  // until an answer below, or Site Controls, takes it out
         }
         let presentation = makePrompt(scope: scope, type: type)
         let prompt = Pending(scope: scope, type: type, presentation: presentation, window: window)
@@ -360,7 +393,7 @@ import WebKit
         case .alertFirstButtonReturn, .alertSecondButtonReturn:
             // A saved Allow is also this document's: an extension's Ask rule hides the saved one.
             onceAnswers[tabID, default: [:]][scope, default: []].insert(type)
-            if type == .location { unansweredLocation.remove(scope) }
+            unanswered.remove(question)
             if response == .alertSecondButtonReturn { remember(scope: scope, type: type, allow: true) }
         case .alertThirdButtonReturn:
             remember(scope: scope, type: type, allow: false)
@@ -419,7 +452,7 @@ import WebKit
 
     package static func forgetPrivate(tabID: UUID) {
         endDocument(tabID: tabID)
-        unansweredLocation = unansweredLocation.filter { $0.privateTabID != tabID }
+        unanswered = unanswered.filter { $0.scope.privateTabID != tabID }
         privateAnswers.removeValue(forKey: tabID)
     }
 
@@ -461,6 +494,10 @@ import WebKit
         case .location: "Location"
         case .popups: "Pop-ups"
         case .notifications: "Notifications"
+        case .localFonts: "Fonts"
+        case .windowManagement: "Window management"
+        case .midi: "MIDI devices"
+        case .midiSysex: "Reprogram MIDI devices"
         }
         return (scope, type, what)
     }
@@ -485,7 +522,7 @@ import WebKit
             onceAnswers[id] = onceAnswers[id]?.filter { profileID != nil && $0.key.profileID != profileID }
             if onceAnswers[id]?.isEmpty == true { onceAnswers.removeValue(forKey: id) }
         }
-        unansweredLocation = unansweredLocation.filter { profileID != nil && $0.profileID != profileID }
+        unanswered = unanswered.filter { profileID != nil && $0.scope.profileID != profileID }
         for name in defaults.dictionaryRepresentation().keys where name.hasPrefix("sitePermission.") {
             if let profileID, parse(key: name)?.scope.profileID != profileID { continue }
             defaults.removeObject(forKey: name)

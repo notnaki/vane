@@ -243,7 +243,8 @@ import VaneCore
     /// loads, private-session reads or work after pointer exit is introduced.
     private func monitorSession(_ id: Int) {
         sessionTask?.cancel()
-        sessionTask = Task(priority: .background) { [weak self] in
+        // Not `.background`: a busy Mac can hold its sleeps back for as long as it is busy.
+        sessionTask = Task(priority: .utility) { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard let self, !Task.isCancelled, self.latest == id else { return }

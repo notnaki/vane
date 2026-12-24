@@ -218,9 +218,11 @@ living inside Vane.
 - No in-place rebuilds. With a cdhash signature a rebuilt bundle is a different app to its own
   container and to camera/mic grants, so a rebuild could not keep the app's data. Installed
   apps keep the host they were built with; to update one, the user re-adds the site, which
-  makes a fresh app and copies the login again (its other data is lost). A per-app "Update"
-  that does this, offered when `VaneWebAppVersion` is older than the shipped template's, is
-  left for later.
+  makes a fresh app and copies the login again (its other data is lost). File ▸ Update Dock
+  Apps… does this for the apps the user ticks, keeping their names, icons and start pages. It
+  lists apps whose `VaneWebAppVersion` is older than the shipped template's `CFBundleVersion`,
+  a whole number raised by hand when a host change is worth that loss, and apps from before
+  per-install ids, whose profile is found by matching the id. Nothing updates on its own.
 
 ### Spike first (from the builder check; do this before the main plan)
 

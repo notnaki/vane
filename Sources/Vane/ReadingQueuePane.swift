@@ -203,6 +203,7 @@ struct ReadingQueuePane: View {
     @discardableResult package static func open(_ url: URL, profileID: UUID) -> TabStore? {
         guard profileID != Profile.incognito.id,
               let profile = ProfileManager.shared.profiles.first(where: { $0.id == profileID }) else { return nil }
+        let url = DevicesHooks.linkAddress(url, profileID) ?? url
         if ReadingArticleCodec.webURL(url.absoluteString) != nil {
             let store = Windows.switchTo(profile: profile)
             store.newTab(url); store.window?.makeKeyAndOrderFront(nil)

@@ -336,27 +336,30 @@ import XCTest
         XCTAssertNil(SitePermissions.effective(scope: s, type: .location))
     }
 
-    func testUnansweredLocationAsksAgainOnlyOnAClickOrAfterReset() async throws {
+    func testUnansweredLocationAsksAgainOnlyOnAClickOrAfterReset() async throws { try await unansweredAsksAgainOnlyOnAClickOrAfterReset(.location) }
+    func testUnansweredMIDIAsksAgainOnlyOnAClickOrAfterReset() async throws { try await unansweredAsksAgainOnlyOnAClickOrAfterReset(.midi) }
+
+    private func unansweredAsksAgainOnlyOnAClickOrAfterReset(_ type: SitePermissions.Kind) async throws {
         let s = scope(), host = window()
-        _ = try await answer(s, type: .location, tabID: tabID(), response: .abort)
+        _ = try await answer(s, type: type, tabID: tabID(), response: .abort)
         // A new page, in any tab, asking as it loads: denied without a bubble.
-        let load = Task { await SitePermissions.request(scope: s, type: .location, tabID: self.tabID(),
+        let load = Task { await SitePermissions.request(scope: s, type: type, tabID: self.tabID(),
                                                        window: host, clicked: false, isCurrent: { true }) }
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertNil(SitePermissions.activePrompt(in: host))
         SitePermissions.activePrompt(in: host)?.finish(.abort)
         let quiet = await load.value
         XCTAssertEqual(quiet, .deny)
-        // Clicking the page's own location button asks (`answer` counts as clicked); once is not an unanswered question.
-        let clicked = try await answer(s, type: .location, tabID: tabID(), response: .alertFirstButtonReturn)
+        // Clicking the page's own button asks (`answer` counts as clicked); once is not an unanswered question.
+        let clicked = try await answer(s, type: type, tabID: tabID(), response: .alertFirstButtonReturn)
         XCTAssertEqual(clicked, .grant)
         for reset in [false, true] {
             if reset {
-                _ = try await answer(s, type: .location, tabID: tabID(), response: .abort)
-                SitePermissions.set(scope: s, type: .location, answer: nil)
+                _ = try await answer(s, type: type, tabID: tabID(), response: .abort)
+                SitePermissions.set(scope: s, type: type, answer: nil)
             }
             let id = tabID()
-            let task = Task { await SitePermissions.request(scope: s, type: .location, tabID: id,
+            let task = Task { await SitePermissions.request(scope: s, type: type, tabID: id,
                                                            window: host, clicked: false, isCurrent: { true }) }
             try await waitForPrompt(host).finish(.alertFirstButtonReturn)
             let result = await task.value

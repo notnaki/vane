@@ -160,8 +160,8 @@ import XCTest
 
     // MARK: - Fixture
 
-    private func load(_ path: String, inHost: Bool, in store: TabStore? = nil, as kind: TabKind = .today) async throws -> Tab {
-        let tab = store?.newBlankTab(focus: false, as: kind) ?? Tab(profileID: UUID())
+    private func load(_ path: String, inHost: Bool, in store: TabStore? = nil, as kind: TabKind = .today, isPrivate: Bool = false) async throws -> Tab {
+        let tab = store?.newBlankTab(focus: false, as: kind) ?? Tab(isPrivate: isPrivate, profileID: UUID())
         tabs.append(tab)
         if inHost { host.show(tab.web, keeping: tabs.compactMap(\.existingWeb)) }
         else {
@@ -574,6 +574,92 @@ import XCTest
         }
         let state = try await requester.web.evaluateJavaScript("video.readyState + ',' + ended") as? String
         XCTAssertEqual(state, "live,0")
+    }
+
+    /// The asking page's side of a capture handle: what each of its tracks says, and what it
+    /// heard, the original's word first.
+    private static let handles = """
+        window.heard = [];
+        window.known = t => { const h = t.getCaptureHandle(); return h ? h.handle + ' of ' + h.origin : 'none'; };
+        window.listen = () => {
+          window.copy = video.clone();
+          video.oncapturehandlechange = () => heard.push(known(video));
+          copy.addEventListener('capturehandlechange', () => heard.push('copy ' + known(copy)));
+          return known(video);
+        };
+        """
+
+    /// What a shared page says of itself (`setCaptureHandleConfig`) reaches the origins it
+    /// names and no other, as in Chrome: it is how Meet finds the deck behind a Slides tab.
+    /// The asking page hears of every change, a page that goes and a tab shared instead included.
+    func testACaptureHandleReachesOnlyTheOriginsThePageAllows() async throws {
+        let site = try server.url("").absoluteString
+        server.pages["/deck"] = """
+            <title>Deck</title><body><script>
+            window.say = config => { try { return String(navigator.mediaDevices.setCaptureHandleConfig(config)); } catch (e) { return e.name; } };
+            say({ exposeOrigin: true, handle: 'deck', permittedOrigins: ['\(site)/any/path', 'https://meet.example'] });
+            </script></body>
+            """
+        let profile = store()
+        let blue = try await load("/blue", inHost: true, in: profile)
+        let deck = try await load("/deck", inHost: true, in: profile)
+        let requester = try await load("/meet", inHost: false, in: profile)
+        pick(deck)
+        let first = try await js(requester, Self.handles + "await share(false); return listen();")
+        XCTAssertEqual(first, "deck of \(site)", "Known as soon as the tab is shared")
+        func hears(_ handle: String, line: UInt = #line) async throws {
+            try await until(line: line) { try await requester.web.evaluateJavaScript("heard.join('; ')") as? String == "\(handle); copy \(handle)" }
+            _ = try await requester.web.evaluateJavaScript("heard.length = 0")
+        }
+
+        // The document takes its handle with it, and brings it back.
+        deck.navigate(to: try server.url("/offline"))
+        try await hears("none")
+        deck.back()
+        try await hears("deck of \(site)")
+
+        // Chrome's refusals change nothing. In a frame it is the page's to say, not the frame's.
+        let refused = try await js(deck, """
+            const f = document.createElement('iframe'); f.src = '/blue';
+            await new Promise(r => { f.onload = r; document.body.append(f); });
+            let framed; try { framed = String(f.contentWindow.navigator.mediaDevices.setCaptureHandleConfig()); } catch (e) { framed = e.name; }
+            return [framed, say({ handle: 'x'.repeat(1025) }), say({ permittedOrigins: ['*', '\(site)'] }), say({ permittedOrigins: ['nowhere'] })].join(' ');
+            """)
+        XCTAssertEqual(refused, "InvalidStateError TypeError NotSupportedError NotSupportedError")
+
+        _ = try await js(deck, "return say({ handle: 'slide 2', permittedOrigins: ['*'] });")
+        try await hears("slide 2 of undefined")
+        _ = try await js(deck, "return say({ exposeOrigin: true, handle: 'slide 3', permittedOrigins: ['https://meet.example'] });")
+        try await hears("none")
+        // An origin is WebKit's to name, whatever a page posts by itself.
+        _ = try await js(deck, """
+            await webkit.messageHandlers.\(TabShareScripts.requestName).postMessage({ op: 'handle', expose: true, origin: 'https://docs.example', handle: 'forged', origins: ['*'] });
+            return 'sent';
+            """)
+        try await hears("forged of \(site)")
+
+        TabShares.shareInstead(try XCTUnwrap(TabShares.shared.sessions.first), blue)
+        try await hears("none")
+        _ = try await js(blue, "navigator.mediaDevices.setCaptureHandleConfig({ handle: 'blue', permittedOrigins: ['*'] }); return 'set';")
+        try await hears("blue of undefined")
+        let stopped = try await js(requester, "video.stop(); return known(video) + ', ' + known(copy);")
+        XCTAssertEqual(stopped, "none, blue of undefined")
+    }
+
+    /// As in Chrome, private tabs tell each other nothing; one that shares itself knows itself.
+    func testAPrivateTabTellsOnlyItselfItsCaptureHandle() async throws {
+        let shown = try await load("/blue", inHost: true, isPrivate: true)
+        let requester = try await load("/meet", inHost: true, isPrivate: true)
+        for tab in [shown, requester] {
+            _ = try await js(tab, "navigator.mediaDevices.setCaptureHandleConfig({ handle: 'private', permittedOrigins: ['*'] }); return 'set';")
+        }
+        pick(shown)
+        let other = try await js(requester, Self.handles + "await share(false); return known(video);")
+        XCTAssertEqual(other, "none")
+        TabShares.stop(try XCTUnwrap(TabShares.shared.sessions.first))
+        pick(requester)
+        let own = try await js(requester, "await share(false); return known(video);")
+        XCTAssertEqual(own, "private of undefined")
     }
 
     func testASharedTabInTheBackgroundKeepsDrawing() async throws {

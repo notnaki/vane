@@ -26,6 +26,29 @@ import XCTest
         }
     }
 
+    /// A capture handle is for the origins it names, `*` only by itself, and what the page's
+    /// script would never send tells nothing.
+    func testACaptureHandleIsForTheOriginsItNames() {
+        func shown(_ body: [String: Any], to asker: String = "https://meet.example") -> [String: String]? {
+            TabShareService.CaptureHandle(body, origin: "https://docs.example")?.shown(to: asker)
+        }
+        let named: [String: Any] = ["handle": "deck", "expose": true, "origins": ["https://meet.example"]]
+        XCTAssertEqual(shown(named), ["handle": "deck", "origin": "https://docs.example"])
+        for asker in ["https://meet.example:8443", "http://meet.example", "https://meet.example.evil", "*", ""] {
+            XCTAssertNil(shown(named, to: asker), asker)
+        }
+        XCTAssertEqual(shown(["handle": "deck", "origins": ["*"]]), ["handle": "deck"])
+        XCTAssertEqual(shown(["handle": "", "expose": true, "origins": ["*"]]), ["handle": "", "origin": "https://docs.example"])
+        let nothing: [[String: Any]] = [
+            [:], ["handle": "deck"], ["handle": "deck", "origins": [String]()], ["handle": "", "origins": ["*"]],
+            ["handle": 5, "origins": ["*"]], ["handle": "deck", "origins": "*"], ["handle": "deck", "origins": ["*", 5] as [Any]],
+            ["handle": "deck", "origins": ["*", "https://other.example"]],
+            ["handle": String(repeating: "x", count: 1025), "origins": ["*"]],
+            ["handle": "deck", "origins": [String(repeating: "x", count: 70_000), "https://meet.example"]],
+        ]
+        for body in nothing { XCTAssertNil(shown(body), "\(body.keys)") }
+    }
+
     func testPermissionsPolicyIsReadAsChromeReadsIt() throws {
         let page = try XCTUnwrap(URL(string: "https://meet.example.com/call"))
         func allows(_ permissions: String? = nil, feature: String? = nil) -> Bool {

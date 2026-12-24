@@ -1,4 +1,5 @@
 import Foundation
+import JavaScriptCore
 import XCTest
 @testable import VaneCore
 
@@ -34,6 +35,44 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertFalse(WebAppRules.downloads(try response("inline"), canShow: true))
         XCTAssertFalse(WebAppRules.downloads(try response(nil), canShow: true))
         XCTAssertTrue(WebAppRules.downloads(try response(nil), canShow: false))
+    }
+
+    /// The script in a bare JSContext, and what the Dock icon would show for each call.
+    func testASitesAppBadgeReadsAsInChrome() throws {
+        func page(secure: Bool) throws -> JSContext {
+            let context = try XCTUnwrap(JSContext())
+            context.exceptionHandler = { _, exception in XCTFail(exception?.toString() ?? "exception") }
+            context.evaluateScript("""
+                var isSecureContext = \(secure), posted = [], errors = [];
+                class Navigator {}
+                var navigator = new Navigator();
+                var webkit = {messageHandlers: {\(WebAppRules.badgeMessage): {postMessage(m) { posted.push(m); }}}};
+                """)
+            context.evaluateScript(WebAppRules.badgeScript)
+            return context
+        }
+        let context = try page(secure: true)
+        for (call, label) in [("setAppBadge(5)", "5"), ("setAppBadge()", "•"), ("setAppBadge(undefined)", "•"),
+                              ("setAppBadge(99)", "99"), ("setAppBadge(100)", "99+"), ("setAppBadge('7')", "7"), ("setAppBadge(1.9)", "1"),
+                              ("setAppBadge(0)", nil), ("setAppBadge(null)", nil), ("clearAppBadge()", nil)] as [(String, String?)] {
+            context.evaluateScript("posted = []; navigator.\(call).catch(e => errors.push(e.name));")
+            let sent = try XCTUnwrap(context.objectForKeyedSubscript("posted")?.toArray(), call)
+            XCTAssertEqual(sent.count, 1, call)
+            XCTAssertEqual(sent.first.flatMap { WebAppRules.badgeLabel($0) }, label, call)
+        }
+        context.evaluateScript("""
+            posted = [];
+            for (const bad of [-1, NaN, 'x', Infinity, Symbol()]) navigator.setAppBadge(bad).catch(e => errors.push(e.name));
+            navigator.setAppBadge.call({}, 1).catch(e => errors.push(e.name));
+            """)
+        XCTAssertEqual(context.evaluateScript("posted.length + ' ' + errors")?.toString(),
+                       "0 " + Array(repeating: "TypeError", count: 6).joined(separator: ","))
+        XCTAssertEqual(context.evaluateScript("Object.keys(Navigator.prototype) + ' ' + navigator.setAppBadge.length")?.toString(),
+                       "setAppBadge,clearAppBadge 0")
+        XCTAssertEqual(try page(secure: false).evaluateScript("typeof navigator.setAppBadge")?.toString(), "undefined")
+        // A page can post what it likes past the script.
+        for junk in ["12", -3, Double.nan, ["n": 1]] as [Any] { XCTAssertNil(WebAppRules.badgeLabel(junk)) }
+        XCTAssertEqual(WebAppRules.badgeLabel(Double.infinity), "99+")
     }
 
     func testScopeFromManifestStaysOnTheStartOrigin() {

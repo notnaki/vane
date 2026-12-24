@@ -1854,6 +1854,7 @@ fileprivate struct NativeSpacePreview: View {
     let preview: SpacePreviewList
     let scope: SidebarNativeReadinessScope
     let theme: SpaceChromeTheme
+    let scheme: ColorScheme
     let windowWidth: CGFloat
 
     var body: some View {
@@ -1861,7 +1862,7 @@ fileprivate struct NativeSpacePreview: View {
             .environment(\.sidebarWindowWidth, windowWidth)
             .environment(\.sidebarNativeReadinessScope, scope)
             .environment(\.spaceChromeTheme, theme)
-            .environment(\.colorScheme, preview.colorScheme)
+            .environment(\.colorScheme, scheme)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .drawnActive()
     }
@@ -1873,6 +1874,8 @@ fileprivate struct NativeSpacePreview: View {
 /// question does not walk its SwiftUI focus tree while it slides.
 private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
     override var acceptsFirstResponder: Bool { false }
+    /// What idle preparation last drew here; nil if that has to be drawn again regardless.
+    var ink: SpacePreviewList.Ink?
 }
 
 @MainActor final class ProfileSpaceSlide: NSView {
@@ -1922,16 +1925,8 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
         let incomingScope = SidebarNativeReadinessScope(store: source, spaceID: incoming.space.id, surfaceID: UUID())
         outgoingReadinessScope = outgoingScope
         incomingReadinessScope = incomingScope
-        let outgoingHost = SpacePreviewHost(rootView: Self.root(outgoing, scope: outgoingScope, in: source))
-        let incomingHost = SpacePreviewHost(rootView: Self.root(incoming, scope: incomingScope, in: source))
-        // Both captures have an explicit native frame. Intrinsic/min/max fitting
-        // probes otherwise lay out the frozen rows again during window layout.
-        outgoingHost.sizingOptions = []
-        incomingHost.sizingOptions = []
-        WindowActivation.ignore(in: outgoingHost)
-        WindowActivation.ignore(in: incomingHost)
-        self.outgoing = outgoingHost
-        self.incoming = incomingHost
+        self.outgoing = Self.tree(outgoing, scope: outgoingScope, in: source)
+        self.incoming = Self.tree(incoming, scope: incomingScope, in: source)
         self.direction = direction
         targetID = incoming.space.id
         originPreview = outgoing
@@ -1947,8 +1942,6 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
         super.init(frame: frame.insetBy(dx: -contentInset, dy: 0))
         wantsLayer = true
         layer?.masksToBounds = true
-        self.outgoing.wantsLayer = true
-        self.incoming.wantsLayer = true
         self.outgoing.frame = NSRect(origin: NSPoint(x: drag + contentInset, y: 0), size: frame.size)
         self.incoming.frame = NSRect(origin: NSPoint(x: drag + CGFloat(direction) * travelWidth + contentInset, y: 0), size: frame.size)
         // Idle preparation attaches each tree in its own turn: mounted together, the
@@ -1975,46 +1968,71 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
         let profile = ProfileManager.shared.profiles.first { $0.id == preview.space.profileID } ?? store.profile
         return NativeSpacePreview(preview: preview, scope: scope,
                                   theme: SpaceChromeTheme(space: preview.space, fallback: profile.colorHex),
+                                  scheme: preview.colorScheme,
                                   windowWidth: store.window?.contentView?.bounds.width ?? .infinity)
     }
 
+    private static func tree(_ preview: SpacePreviewList, scope: SidebarNativeReadinessScope,
+                             in store: TabStore) -> NSView {
+        let host = SpacePreviewHost(rootView: root(preview, scope: scope, in: store))
+        // Both captures have an explicit native frame. Intrinsic/min/max fitting
+        // probes otherwise lay out the frozen rows again during window layout.
+        host.sizingOptions = []
+        WindowActivation.ignore(in: host)
+        host.wantsLayer = true
+        return host
+    }
+
     /// Takes a capture that a change retired (`revokePreparation`) back for the next
-    /// preparation. Its two hosting trees stay, and the prepare steps give them the new rows:
-    /// SwiftUI then draws the few that differ, where building the trees again drew every row
-    /// of both sidebars after each tab switch.
+    /// preparation, which draws again only the side that changed: a tab switch leaves the
+    /// neighbours' trees as they are, a change in one neighbour all but that neighbour's.
     /// False for one that was used, or that is not for this place: build a new one then.
     func renew(outgoing: SpacePreviewList, incoming: SpacePreviewList, frame: NSRect, direction: Int,
                source: TabStore, includesFavorites: Bool, travelWidth: CGFloat) -> Bool {
         guard finished, !retired, superview != nil, lastTracking == nil, !hasStartedLanding,
               self.source === source, targetID == incoming.space.id, preparedFrame == frame, self.direction == direction,
-              self.includesFavorites == includesFavorites, self.travelWidth == travelWidth,
-              Self.takes(outgoing, self.outgoing), Self.takes(incoming, self.incoming) else { return false }
+              self.includesFavorites == includesFavorites, self.travelWidth == travelWidth else { return false }
+        self.outgoing = Self.keep(self.outgoing, for: outgoing, scope: outgoingReadinessScope, in: source)
+        self.incoming = Self.keep(self.incoming, for: incoming, scope: incomingReadinessScope, in: source)
         originPreview = outgoing
         targetPreview = incoming
         preparedOrigin = outgoing.space
         preparedTarget = incoming.space
         finished = false
-        stale = [self.outgoing, self.incoming]
         observeMotion()
         return true
     }
 
-    private static func takes(_ preview: SpacePreviewList, _ view: NSView) -> Bool {
-        (view as? SpacePreviewHost<NativeSpacePreview>).map { preview.canReplace($0.rootView.preview) } ?? false
+    private static func shown(in view: NSView) -> NativeSpacePreview? {
+        (view as? SpacePreviewHost<NativeSpacePreview>)?.rootView
     }
 
-    /// The sides `renew` took back that still draw the last capture. Only those are ever
-    /// refreshed: a landing prepares again, over rows that are already moving.
-    private var stale: [NSView] = []
+    /// The captures the two trees were last handed.
+    var drawnPreviews: [SpacePreviewList?] { [outgoing, incoming].map { Self.shown(in: $0)?.preview } }
 
-    /// The rows `renew` left for this step, at the offset a new capture would open at.
+    /// The tree a side goes on with: its own, or a new one where a lazy list has other rows.
+    private static func keep(_ view: NSView, for preview: SpacePreviewList, scope: SidebarNativeReadinessScope,
+                             in store: TabStore) -> NSView {
+        if let shown = Self.shown(in: view), preview.canReplace(shown.preview) { return view }
+        let fresh = Self.tree(preview, scope: scope, in: store)
+        fresh.frame = view.frame
+        view.removeFromSuperview()
+        return fresh
+    }
+
+    /// Hands a tree its side's new capture, at the offset a new tree would open at, unless it
+    /// would draw the same again. Only while hidden, which is idle preparation: a landing
+    /// prepares again, over rows that are already moving.
     private func refresh(_ view: NSView, with preview: SpacePreviewList, scope: SidebarNativeReadinessScope) {
         defer { view.layoutSubtreeIfNeeded() }
-        guard let index = stale.firstIndex(where: { $0 === view }) else { return }
-        stale.remove(at: index)
-        guard let source, let host = view as? SpacePreviewHost<NativeSpacePreview> else { return }
-        let shown = host.rootView, root = Self.root(preview, scope: scope, in: source)
-        guard shown.preview != preview || shown.theme != root.theme || shown.windowWidth != root.windowWidth else { return }
+        guard isHidden, let source, let host = view as? SpacePreviewHost<NativeSpacePreview> else { return }
+        let shown = host.rootView, root = Self.root(preview, scope: scope, in: source), ink = preview.ink()
+        // Rows that are not all in place would be refused at the swipe: draw those again too.
+        let same = shown.preview == preview || ink != nil && ink == host.ink
+            && (!requiresNativePopulation || SidebarPreviewPopulation.isReady(in: host))
+        host.ink = ink
+        guard !same || shown.theme != root.theme || shown.scheme != root.scheme
+                || shown.windowWidth != root.windowWidth else { return }
         Motion.instant { host.rootView = root }
         host.layoutSubtreeIfNeeded()
         scroll(host, to: preview.scrollOffset)
@@ -2092,6 +2110,9 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
     func preparedFor(origin: Space, target: Space, frame: NSRect, width: CGFloat) -> Bool {
         !finished && preparedOrigin == origin && preparedTarget == target
             && preparedFrame == frame && travelWidth == width
+            // The Mac turning light or dark redraws no hidden rows, and changes no Space.
+            && Self.shown(in: outgoing)?.scheme == originPreview.colorScheme
+            && Self.shown(in: incoming)?.scheme == targetPreview.colorScheme
     }
 
     /// Catch a returning strip or reverse a committed landing. Rebase the same native

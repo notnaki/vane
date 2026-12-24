@@ -83,6 +83,29 @@ import VaneCore
         XCTAssertTrue(started.isDue(at: attempt.addingTimeInterval(3601)))
     }
 
+    func testHideCookieBannersAddsItsListOnceAndTakesItAway() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = FilterSubscriptions(directory: directory, fetch: { _ in .init(status: 200, text: "##.cookie-notice") }, validate: { _ in })
+        let other = URL(string: "https://lists.example/filter.txt")!
+        try await manager.add(other)
+        XCTAssertNil(manager.cookieBannerList)
+        // Twice at once, as a second click while the first waits for another list's update.
+        async let first: Void = manager.hideCookieBanners(true)
+        async let second: Void = manager.hideCookieBanners(true)
+        _ = try await (first, second)
+        XCTAssertEqual(manager.items.map(\.url), [other, FilterSubscriptions.cookieBanners.url])
+        XCTAssertEqual(manager.cookieBannerList?.id, FilterSubscriptions.cookieBanners.id)
+        XCTAssertEqual(manager.cookieBannerList?.text, "##.cookie-notice")
+        try await manager.hideCookieBanners(false)
+        XCTAssertEqual(manager.items.map(\.url), [other])
+        // The same list, subscribed by hand, turns the switch on, and the switch takes it away.
+        try await manager.add(FilterSubscriptions.cookieBanners.url)
+        XCTAssertNotNil(manager.cookieBannerList)
+        try await manager.hideCookieBanners(false)
+        XCTAssertNil(manager.cookieBannerList)
+    }
+
     /// A backup carries the addresses of the lists, not the lists.
     func testARestoredBackupBringsItsListsBack() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

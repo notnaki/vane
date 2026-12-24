@@ -23,6 +23,7 @@ import VaneCore
         let access = ExtensionAccess(permissions: ["tabs", "scripting"], sites: ["https://accounts.example/*"])
         var decisions: [String: Any] = [certificateKey: true,
             "externalApp.v2.\(profile)." + Data(site.origin.utf8).base64EncodedString(): ["zoommtg"],
+            "linkHandler.v1.\(profile)." + Data(site.origin.utf8).base64EncodedString(): Data("[]".utf8),
             ProfileManager.defaultsKey(HTTPSOnly.exceptionsKey, profileID): ["accounts.example"],
             ProfileManager.defaultsKey(ExtensionConsent.baseKey, profileID):
                 ["/Applications/Vane extensions/test-extension": try JSONEncoder().encode(access)]]
