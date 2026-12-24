@@ -1,0 +1,80 @@
+import SwiftUI
+import XCTest
+@testable import vane
+
+/// Shift+Return in the search bar, from the key to the page: the tab the bar makes is the one
+/// the answer has to open in.
+@MainActor final class InstantLinksPaletteTests: XCTestCase {
+    func testShiftReturnInANewTabOpensTheAnswerInThatTab() async throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        let answer = URL(string: "http://127.0.0.1:2/answer")!
+        let saved = CommandsHooks.topResult
+        defer { CommandsHooks.topResult = saved }
+        var asked: [String] = []
+        CommandsHooks.topResult = { query, _, _, _ in
+            asked.append(query)
+            try? await Task.sleep(for: .milliseconds(600))
+            return answer
+        }
+        let store = TabStore(profileID: UUID(), session: [])
+        store.palette = .newTab
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless,
+                              backing: .buffered, defer: true)   // never ordered in
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: BrowserPaletteOverlay()
+            .environmentObject(store).environmentObject(ProfileManager.shared))
+        defer {
+            window.contentView = nil
+            for tab in store.everyTab { tab.tearDown() }
+            TabStore.all.removeAll { $0 === store }
+        }
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        func fields(_ view: NSView) -> [NSTextField] {
+            ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields)
+        }
+        let field = try XCTUnwrap(fields(window.contentView!).first { $0.delegate is CommandField.Coordinator })
+        let coordinator = try XCTUnwrap(field.delegate as? CommandField.Coordinator)
+        field.stringValue = "swift docs"
+        coordinator.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(coordinator.parent.onKey(.shiftEnter))
+        let made = try XCTUnwrap(store.active)
+        // Until the answer comes the tab says what it is doing, rather than sit there as "New Tab".
+        XCTAssertTrue(made.loading)
+        XCTAssertEqual(made.title, "swift docs")
+        XCTAssertEqual(made.address, "swift docs")
+        for _ in 0..<250 where made.currentURL == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(asked, ["swift docs"])
+        XCTAssertEqual(store.tabs.count, 1)
+        XCTAssertEqual(made.currentURL, answer)
+    }
+
+    func testStopEndsTheLookup() async throws {
+        TestEnvironment.prepare()
+        let saved = CommandsHooks.topResult
+        defer { CommandsHooks.topResult = saved }
+        var answered = false
+        CommandsHooks.topResult = { _, _, _, _ in
+            try? await Task.sleep(for: .milliseconds(200))
+            answered = true
+            return URL(string: "http://127.0.0.1:2/answer")
+        }
+        let store = TabStore(profileID: UUID(), session: [])
+        defer {
+            for tab in store.everyTab { tab.tearDown() }
+            TabStore.all.removeAll { $0 === store }
+        }
+        let tab = store.newBlankTab()
+        store.goInstant("swift docs", from: tab)
+        XCTAssertTrue(tab.loading)
+        await Task.yield()
+        tab.stop()
+        XCTAssertFalse(tab.loading)
+        for _ in 0..<100 where !answered { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNil(tab.currentURL)
+        XCTAssertEqual(store.tabs.count, 1)
+    }
+}

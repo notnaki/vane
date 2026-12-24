@@ -633,6 +633,8 @@ package struct TitleReveal: Equatable, Sendable {
     }
     let pageActivity = TabPageActivity()
     @Published package var loading = false
+    /// Shift-Return's lookup, shown as this tab's load until it answers. See `TabStore.goInstant`.
+    var instantLookup: Task<Void, Never>?
     /// Only an actual provisional load may offer a certificate exception. An anchor
     /// navigation receives policy approval too, but never starts a new document load.
     package var certificateNavigationURL: URL? {
@@ -3661,6 +3663,12 @@ package struct TitleReveal: Equatable, Sendable {
         else if easelSession == nil, vanePage == nil { expectNavigation(existingWeb?.reloadFromOrigin()) }
     }
     func stop() {
+        if let lookup = instantLookup {
+            lookup.cancel()
+            instantLookup = nil
+            // Only the lookup was loading: the page under it, if any, finished long ago.
+            if existingWeb?.isLoading != true { loading = false; return }
+        }
         // Loading but no longer provisional: the page committed and is on screen.
         let committedUnfinished = loading && !provisional
         if !navigationState.finished { stoppedLoad = navigationState.active }
@@ -4762,10 +4770,23 @@ package struct Stash {
     /// opens in new tabs instead, and the selection is whatever it was when the answer came
     /// (the first target, if nothing was selected). If the window itself closed, nothing opens:
     /// a store taken down with its window would hold a windowless page that keeps loading.
+    /// The tab shows the lookup as a load: blank for that second or more, it read as a search
+    /// that went nowhere. Stop ends it.
     func goInstant(_ input: String, from tab: Tab) {
         let id = tab.id, page = tab.existingWeb?.url
-        Task { [isPrivate, profileID] in
+        let looksUp = InstantLinks.split(input).contains { InstantLinks.shouldResolve($0, isPrivate: isPrivate) }
+        tab.instantLookup?.cancel()
+        if looksUp {
+            if tab.currentURL == nil { tab.title = input; tab.address = input }
+            tab.progress = 0.08
+            tab.loading = true
+        }
+        let lookup = Task { [isPrivate, profileID, weak tab] in
             let urls = await InstantLinks.targets(for: input, isPrivate: isPrivate, profileID: profileID)
+            guard !Task.isCancelled else { return }
+            tab?.instantLookup = nil
+            // A page that started loading meanwhile keeps its own bar.
+            if looksUp, let tab, tab.existingWeb?.isLoading != true { tab.loading = false }
             guard let first = urls.first, TabStore.all.contains(where: { $0 === self }) else { return }
             guard let tab = tabs.first(where: { $0.id == id && !$0.tornDown }), !isTabLocked(id),
                   tab.existingWeb?.url == page else {
@@ -4777,6 +4798,7 @@ package struct Stash {
             tab.go(first)
             openBeside(urls.dropFirst())
         }
+        tab.instantLookup = lookup
     }
     /// Behind what is showing, and any command bar opened since. Little Vane has one page each.
     private func openBeside(_ urls: ArraySlice<URL>) {
