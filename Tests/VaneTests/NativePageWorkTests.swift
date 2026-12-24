@@ -45,7 +45,7 @@ private final class PasswordReadGate: @unchecked Sendable {
         tab.passwordReader = reader
         tab.web.loadSimulatedRequest(URLRequest(url: URL(string: "https://worker.invalid/")!),
             responseHTML: "<form><input autocomplete=username><input type=password></form>")
-        let deadline = Date.now.addingTimeInterval(5)
+        let deadline = Date.now.addingTimeInterval(15)
         while tab.web.isLoading || tab.web.url == nil {
             if Date.now > deadline { tab.tearDown(); throw NSError(domain: "WorkerFixtureTimeout", code: 1) }
             try await Task.sleep(for: .milliseconds(20))
@@ -183,14 +183,14 @@ private final class PasswordReadGate: @unchecked Sendable {
 
     /// What a page the sign-in went to looks like, without a network.
     private func show(_ address: String, in tab: Tab) async throws {
-        let url = URL(string: address)!, deadline = Date.now.addingTimeInterval(5)
+        let url = URL(string: address)!, deadline = Date.now.addingTimeInterval(15)   // a busy Mac starts a page's process late
         // Owned, it would pass for a load the user asked Vane for.
         let web = tab.web as? LinkContextWebView
         web?.navigationOwner = nil
         tab.web.loadSimulatedRequest(URLRequest(url: url), responseHTML: "<p>Signed in</p>")
         web?.navigationOwner = tab
         while tab.web.isLoading || tab.web.url != url {
-            if Date.now > deadline { return XCTFail("\(address) did not load") }
+            if Date.now > deadline { return XCTFail("\(address) did not load: at \(tab.web.url?.absoluteString ?? "nothing"), loading \(tab.web.isLoading)") }
             try await Task.sleep(for: .milliseconds(20))
         }
     }
