@@ -4643,10 +4643,11 @@ package struct Stash {
         // outside every Space" — that would clear the Space the next window comes up in.
         guard !isPrivate, !isLittle else { return }
         let key = TabStore.lastSpaceKey(profileID)
+        // Through `vaneState`: every new window and Space switch writes this, and no view reads it.
         if let id = currentSpaceID {
-            UserDefaults.vane.set(id.uuidString, forKey: key)
+            UserDefaults.vaneState.set(id.uuidString, forKey: key)
         } else {
-            UserDefaults.vane.removeObject(forKey: key)
+            UserDefaults.vaneState.removeObject(forKey: key)
         }
     }
 

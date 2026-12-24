@@ -48,17 +48,24 @@ import AppKit
     /// A dev build is the bare binary out of `.build`: no bundle, so no catalogue and no
     /// choice. Dark alone then, and nothing crashes.
     package static var variants: [(name: String, image: NSImage)] {
-        catalogue.compactMap { row in
-            if let asset = row.asset, let image = NSImage(named: asset) { return (row.name, image) }
-            return row.name == `default` ? (row.name, composed) : nil
-        }
+        catalogue.compactMap { row in artwork(for: row).map { (name: row.name, image: $0) } }
+    }
+
+    /// One icon, without loading the rest: launch needs only the chosen one.
+    private static func artwork(named name: String) -> NSImage? {
+        catalogue.first { $0.name == name }.flatMap { artwork(for: $0) }
+    }
+
+    private static func artwork(for row: (name: String, asset: String?)) -> NSImage? {
+        if let asset = row.asset, let image = NSImage(named: asset) { return image }
+        return row.name == `default` ? composed : nil
     }
 
     /// The chosen icon's name — the default whenever nothing is chosen, or the chosen one is
     /// no longer in the bundle (an older release, a dev build).
     package static var current: String {
         let saved = canonicalName(UserDefaults.vane.string(forKey: key) ?? `default`)
-        return variants.contains { $0.name == saved } ? saved : `default`
+        return artwork(named: saved) != nil ? saved : `default`
     }
 
     /// Switch to the icon named `name`: the live Dock tile, the persisted choice, and — when
@@ -68,25 +75,22 @@ import AppKit
     @discardableResult
     package static func apply(_ name: String) -> Bool {
         let name = canonicalName(name)
-        guard let v = variants.first(where: { $0.name == name }) else { return false }
+        guard let chosen = artwork(named: name) else { return false }
         // Only a resource-free dev build hands the tile back to AppKit. Every bundled
         // finish, including Dark, supplies the same artwork to the picker, Dock and Finder.
-        let image = name == `default` && NSImage(named: "AppIcon-Dark") == nil ? nil : v.image
+        let image = name == `default` && NSImage(named: "AppIcon-Dark") == nil ? nil : chosen
         NSApp.applicationIconImage = image
         MinimizedWindowIcon.apply(image)
         UserDefaults.vane.set(name, forKey: key)
         guard canPersist else { return false }
         if isSandboxed {
-            // Send fixed-size raw pixels while still on the main actor.
-            let data: Data?
-            if let image {
-                guard let encoded = AppIconPersistence.pixels(from: image) else {
-                    enqueuePersistence { false }
-                    return false
-                }
-                data = encoded
-            } else { data = nil }
-            enqueuePersistence { await AppIconPersistence.setIcon(data) }
+            // Send fixed-size raw pixels. Drawn on the main actor, but in the queued save: at
+            // launch that is after the first window is on screen, not before it.
+            enqueuePersistence {
+                guard let image else { return await AppIconPersistence.setIcon(nil) }
+                guard let pixels = AppIconPersistence.pixels(from: image) else { return false }
+                return await AppIconPersistence.setIcon(pixels)
+            }
         } else {
             enqueuePersistence { AppIconPersistence.stamp(image, at: Bundle.main.bundleURL) }
         }
