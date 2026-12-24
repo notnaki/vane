@@ -2,6 +2,7 @@ import AppKit
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneTools
 
 @MainActor final class PageDialogsTests: XCTestCase {
     private var tab: Tab!
@@ -113,6 +114,42 @@ import XCTest
         let silenced = try await tab.web.evaluateJavaScript("confirm('Third')")
         XCTAssertEqual(silenced as? Bool, false)
         XCTAssertNil(window.attachedSheet)
+    }
+
+    func testLeavingAPageThatObjectsAsksOverItsWindow() async throws {
+        _ = try await tab.web.evaluateJavaScript("window.onbeforeunload = e => e.preventDefault(); 1")
+        tab.touched = true
+        _ = try? await tab.web.evaluateJavaScript("setTimeout(() => location.href = 'about:blank')")
+        try await wait { self.window.attachedSheet != nil }
+        var sheet = try XCTUnwrap(window.attachedSheet)
+        XCTAssertEqual(try labels(sheet), ["Leave this page?", "Changes you made on “Dialog fixture” may not be saved."])
+        XCTAssertEqual(try card(sheet).buttons.map(\.keyEquivalent), ["\r", "\u{1b}"])
+        try press("Stay", in: sheet)
+        try await wait { self.window.attachedSheet == nil }
+        XCTAssertEqual(tab.web.title, "Dialog fixture")
+
+        _ = try? await tab.web.evaluateJavaScript("setTimeout(() => location.href = 'about:blank')")
+        try await wait { self.window.attachedSheet != nil }
+        sheet = try XCTUnwrap(window.attachedSheet)
+        try await wait { (try? self.card(sheet).buttons[0].isEnabled) == true }
+        try press("Leave", in: sheet)
+        try await wait { self.tab.web.url?.absoluteString == "about:blank" }
+    }
+
+    func testAPageThatMovesOnDoesNotAnswerTheQuestionAboutClosingIt() async throws {
+        let store = TabStore(isPrivate: true, session: [])
+        store.tabs = [tab]
+        store.current = tab.id
+        store.window = window
+        defer { store.tabs = []; TabStore.all.removeAll { $0 === store } }
+        var answers: [Bool] = []
+        PageDialogSheets.askToLeave(tab, names: ["Dialog fixture"], navigating: false) { answers.append($0) }
+        try await wait { self.window.attachedSheet != nil }
+        _ = try? await tab.web.evaluateJavaScript("setTimeout(() => location.href = 'about:blank')")
+        try await wait { self.tab.web.url?.absoluteString == "about:blank" && !self.tab.web.isLoading }
+        XCTAssertEqual(answers, [])
+        try press("Leave", in: try XCTUnwrap(window.attachedSheet))
+        try await wait { answers == [true] }
     }
 
     func testSuppressionIsOfferedOnlyForQuickRepeatsOfTheSameSite() {

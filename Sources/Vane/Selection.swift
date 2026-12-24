@@ -247,7 +247,15 @@ extension TabStore {
     /// ⌘W with a selection, and "Archive N Tabs". Today leaves as one batch;
     /// pinned rows retain their individual unload/unpin behavior.
     func archiveSelection() {
-        let pages = selectedPages, ids = pages.map(\.id)
+        let pages = selectedPages
+        leaving(pages.filter { closingDrops($0) }) { [weak self] in
+            // Closed or moved away while one was asked: not this window's to archive any more.
+            self?.archiveNow(pages.filter { page in self?.tabs.contains { $0 === page } == true })
+        }
+    }
+
+    private func archiveNow(_ pages: [Tab]) {
+        let ids = pages.map(\.id)
         guard !ids.isEmpty else { return }
         let today = pages.allSatisfy { $0.kind == .today }
         // Asked before any of them close: the last pane of a split is still a pane.
@@ -256,7 +264,7 @@ extension TabStore {
             sidebarObservation.withCompletedChanges {
                 selection.clear()
                 if today { archiveToday(ids) }
-                else { ids.forEach { archive($0, asPane: panes.contains($0)) } }
+                else { ids.forEach { archiveNow($0, asPane: panes.contains($0)) } }
             }
         }
         axAnnounce("Archived \(ids.count) tab\(ids.count == 1 ? "" : "s").")
@@ -306,7 +314,8 @@ extension TabStore {
         // worse than saying nothing.
         Task { [weak self] in
             guard let self else { return }
-            for id in ids { await Spaces.moveAsync(id, to: space, as: kind, from: self) }
+            guard await leaves(reloading(ids, movedTo: space, as: kind)) else { return }
+            for id in ids { await SpaceToolsHooks.moveTabAsync(id, space, kind, self) }
             let gone = ids.filter { id in !tabs.contains { $0.id == id } }.count
             let name = strip.first { $0.id == space }?.name ?? "the space"
             axAnnounce(gone == ids.count ? "Moved \(gone) tab\(gone == 1 ? "" : "s") to \(name)."

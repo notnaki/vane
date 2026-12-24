@@ -10,7 +10,8 @@ import VaneCore
 extension TabStore {
     /// Capture one sweep's eligibility and Space ownership before removing anything.
     /// A peer's selection must never wake the next page the sweep intends to retire.
-    package func archiveIdleToday(now: Date, after: TimeInterval) {
+    /// `cleared`: a page already asked, with nothing unsaved.
+    package func archiveIdleToday(now: Date, after: TimeInterval, cleared: Tab.ID? = nil) {
         SharedTabs.flush()
         let unlocked = unlockedFolders
         let shapes = [pins, todayShape] + stashes.values.flatMap { [$0.pins, $0.todayShape] }
@@ -39,6 +40,14 @@ extension TabStore {
                     playing: tab.inMeetCall || TabAudio.isPlaying(tab)) else { return nil }
             return (tab, stashedSpaces[tab.id])
         }
-        _ = finishArchivingToday(doomed)
+        // A page that would ask before it is closed stays: nobody is here to answer.
+        _ = finishArchivingToday(doomed.filter { item in
+            if let cleared { return item.tab.id == cleared }   // the others hear for themselves
+            // It said so already, and nobody has used it since: not asked again every minute.
+            if let objected = item.tab.objectedAt, objected > item.tab.lastActive { return false }
+            return item.tab.canLeave { [weak self] objects in
+                if !objects, item.tab.leaveHeard { self?.archiveIdleToday(now: now, after: after, cleared: item.tab.id) }
+            }
+        })
     }
 }

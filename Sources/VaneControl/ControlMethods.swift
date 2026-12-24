@@ -105,7 +105,7 @@ import VaneLiveFolders
             if let name = request.string("space") {
                 let target = try space(named: name, in: store.profileID)
                 guard target.id != store.currentSpaceID else { return nil }
-                await Spaces.moveAsync(tab.id, to: target.id, as: .today, from: store)
+                await SpaceToolsHooks.moveTabAsync(tab.id, target.id, .today, store)   // no question to the user
                 guard !store.tabs.contains(where: { $0 === tab }) else {
                     throw ControlError.refused("\(label(tab: tab)) can't be moved to \(target.name)")
                 }
