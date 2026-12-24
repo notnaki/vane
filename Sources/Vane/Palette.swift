@@ -1538,7 +1538,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                                  focusRequest: fieldFocusRequest,
                                  canFocus: { acceptingInput }, completion: completion?.text,
                                  closedKeyLoop: true,
-                                 onPasteAndGo: actionsOnly || keyword != nil || mode == .tabs ? nil : pasteAndGo,
+                                 onPasteAndGo: opensTyped ? { pasteAndGo() } : nil,
                                  onKey: key)
                 }
                 if let candidate = bangCandidate {
@@ -1932,6 +1932,9 @@ private struct PaletteSuggestionWatch: View, Equatable {
             store.focusPage(from: previousPage)
         }
     }
+
+    /// Whether the bar takes an address or a search, rather than an action, a tab or an extension's input.
+    private var opensTyped: Bool { !actionsOnly && keyword == nil && mode != .tabs }
 
     /// What was pasted, as pasted: not what it completes to, nor a better match below it.
     private func pasteAndGo() {
