@@ -162,7 +162,9 @@ import XCTest
         let (store, spaces) = store(tabs: 100, spaces: 10)
         let ids = store.tabs.prefix(50).map(\.id)
         let start = Mark()
-        await Spaces.moveAsync(ids, to: spaces[1].id, as: .today, from: store)
+        let leave = await store.leaves(store.reloading(ids, movedTo: spaces[1].id, as: .today))
+        XCTAssertTrue(leave)
+        await SpaceToolsHooks.moveTabsAsync(ids, spaces[1].id, .today, store)
         report("move 50 tabs to a Space", [start.elapsed])
         XCTAssertEqual(store.tabs.count, 50)
     }
@@ -185,7 +187,9 @@ import XCTest
         XCTAssertNotNil(store.stashes[spaces[1].id])
         let ids = store.tabs.filter { $0.kind == .today }.prefix(50).map(\.id), before = store.tabs.count
         let start = Mark()
-        await Spaces.moveAsync(ids, to: spaces[1].id, as: .today, from: store)
+        let leave = await store.leaves(store.reloading(ids, movedTo: spaces[1].id, as: .today))
+        XCTAssertTrue(leave)
+        await SpaceToolsHooks.moveTabsAsync(ids, spaces[1].id, .today, store)
         report("move 50 tabs to a loaded Space", [start.elapsed])
         XCTAssertEqual(store.tabs.count, before - 50)
         XCTAssertEqual(store.stashes[spaces[1].id]?.tabs.count, 150)

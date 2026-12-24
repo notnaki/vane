@@ -41,7 +41,12 @@ import WebKit
     package static var presentPageDialog: (_ message: String, _ frame: WKFrameInfo, _ tab: Tab, _ web: WKWebView,
         _ cancellable: Bool, _ field: NSTextField?, _ completion: @escaping @MainActor (Bool) -> Void) -> Void
         = { _, _, _, _, _, _, completion in completion(false) }
-    package static var cancelPageDialog: (_ tabID: UUID) -> Void = { _ in }
+    package static var cancelPageDialog: (_ tabID: UUID, _ moved: Bool) -> Void = { _, _ in }
+    /// "Leave this page?" (VaneTools' `PageDialogSheets`), for pages that say they have unsaved
+    /// work; see `LeavePrompt`. `names` are their titles, nil for one not to be named here.
+    /// `navigating`: `tab` itself is moving on, maybe by its own script. The default leaves.
+    package static var askToLeave: (_ tab: Tab, _ names: [String?], _ navigating: Bool,
+        _ completion: @escaping @MainActor (Bool) -> Void) -> Void = { _, _, _, completion in completion(true) }
 
     // The authentication challenges (VaneTools' `CertificateChallenges`, with its
     // `CertificatePrompts` dialogs). Once per challenge, never per frame; `CertificateTrust`

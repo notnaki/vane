@@ -174,6 +174,25 @@ import WebKit
         }
     }
 
+    /// The windows showing `space`, or keeping it alive behind another, that can take the page
+    /// itself. Nil when there is only the saved Space to add it to.
+    private static func takers(of tab: Tab, from store: TabStore, to space: UUID,
+                               as kind: TabKind) -> (shown: TabStore?, kept: [TabStore])? {
+        let peers = TabStore.all.filter { $0.sharesTabs && $0.profileID == store.profileID }
+        let shown = peers.first { $0.currentSpaceID == space }
+        // Edited on disk since a window left it, a Space is rebuilt from there instead.
+        let saved = store.fingerprint(of: space)
+        let kept = peers.filter { $0.stashes[space]?.fingerprint == saved }
+        guard let there = shown?.tabs ?? kept.first?.stashes[space]?.tabs, let url = tab.pinnedURL,
+              !there.contains(where: { $0.kind == kind && $0.pinnedURL == url }) else { return nil }
+        return (shown, kept)
+    }
+
+    /// Whether Move to Space would leave the page as it is (`hand`), not load it again.
+    static func keepsPage(_ tab: Tab, from store: TabStore, to space: UUID, as kind: TabKind) -> Bool {
+        tab.atHome && takers(of: tab, from: store, to: space, as: kind) != nil
+    }
+
     /// Move to Space, when the Space is on another window's screen or kept alive behind one: the
     /// page goes over as it is, a half-written form or a song and all, and the pages already
     /// there stay. False when there is only the saved Space to add it to.
@@ -182,13 +201,7 @@ import WebKit
     package static func hand(_ tab: Tab, from store: TabStore, to space: UUID, as kind: TabKind,
                              saving: Bool = true) -> Bool {
         flush()
-        let peers = TabStore.all.filter { $0.sharesTabs && $0.profileID == store.profileID }
-        let shown = peers.first { $0.currentSpaceID == space }
-        // Edited on disk since a window left it, a Space is rebuilt from there instead.
-        let saved = store.fingerprint(of: space)
-        let kept = peers.filter { $0.stashes[space]?.fingerprint == saved }
-        guard let there = shown?.tabs ?? kept.first?.stashes[space]?.tabs, let url = tab.pinnedURL,
-              !there.contains(where: { $0.kind == kind && $0.pinnedURL == url }) else { return false }
+        guard let url = tab.pinnedURL, let (shown, kept) = takers(of: tab, from: store, to: space, as: kind) else { return false }
         // Away from its home, it is handed over the way its × would: the row is its home page.
         store.sendHome(tab)
         // A favourite is the profile's: out of the grid first, so it leaves like any other tab.

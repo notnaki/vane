@@ -3462,7 +3462,7 @@ private struct FavoriteTile: View {
             .accessibilityAction(named: "Rename Tab") { store.renamingTab = tab.id }
             .accessibilityAction(named: "Unfavourite Tab") { store.toggleFavourite(tab.id) }
             .accessibilityAction(named: "Pin Tab") { store.move(tab.id, to: .pinned) }
-            .accessibilityAction(named: "Close Tab") { store.close(tab.id) }
+            .accessibilityAction(named: "Close Tab") { store.archive(tab.id) }
             .favouritePreview(tab: tab, store: store, hover: favouriteHover) { previewFocusRequested = true }
             .overlay(alignment: .topTrailing) {
                 PeekBadge(source: tab.id).offset(x: Look.peekBadgeSize / 3)   // top flush with the tile, as Arc's
@@ -6419,8 +6419,10 @@ struct SplitMenu: View {
         if let lead, lead.kind == .today {
             Button("Archive Tabs Below") {
                 let below = store.todayBelow(lead.id)
-                store.archiveToday(below.map(\.id))
-                axAnnounce("Archived \(below.count) tab\(below.count == 1 ? "" : "s").")
+                store.leaving(below) {
+                    store.archiveToday(below.map(\.id))
+                    axAnnounce("Archived \(below.count) tab\(below.count == 1 ? "" : "s").")
+                }
             }
             .disabled(store.todayBelow(lead.id).isEmpty)
         }
@@ -6852,7 +6854,8 @@ private struct TabRowContent: View {
         // Favourites and pinned tabs are not "other tabs" — they stay whatever happens, and
         // neither do the panes of this tab's own split, which are one row with it.
         let keep = Set(store.split(containing: tab.id)?.tabs ?? [tab.id])
-        store.archiveToday(store.tabs.filter { !keep.contains($0.id) && $0.kind == .today }.map(\.id))
+        let others = store.tabs.filter { !keep.contains($0.id) && $0.kind == .today }
+        store.leaving(others) { [store] in store.archiveToday(others.map(\.id)) }
     }
 }
 
@@ -6915,8 +6918,12 @@ package struct TabMenu: View {
         RegenerateTitleItem(tab: tab)
         Button("Duplicate") { TabActions.duplicate(tab, in: store) }
             .disabled(tab.currentURL == nil)
-        Button("Reload") { tab.reload() }
-            .disabled(tab.currentURL == nil)
+        Button("Reload") {
+            // A page out of sight is taken to be moving on by itself, and not asked about.
+            guard tab.existingWeb?.isOutOfSight == true else { return tab.reload() }
+            store.leaving([tab]) { tab.leaveAgreed = true; tab.reload() }
+        }
+        .disabled(tab.currentURL == nil)
         Button(TabAudio.isMuted(tab) ? "Unmute" : "Mute") { TabAudio.toggleMute(tab) }
         Divider()
         SplitItems(store: store, tab: tab)
@@ -6994,8 +7001,10 @@ package struct TabMenu: View {
     /// Arc's "Archive Tabs Below": everything after this one in Today, and nothing above it.
     private func archiveBelow() {
         let below = store.todayBelow(tab.id)
-        store.archiveToday(below.map(\.id))
-        axAnnounce("Archived \(below.count) tab\(below.count == 1 ? "" : "s").")
+        store.leaving(below) { [store] in
+            store.archiveToday(below.map(\.id))
+            axAnnounce("Archived \(below.count) tab\(below.count == 1 ? "" : "s").")
+        }
     }
 }
 

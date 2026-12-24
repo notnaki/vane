@@ -133,6 +133,7 @@ import vane
         // A request that touches nothing (an `events` long poll) doesn't hold the pill up.
         if touch != .nothing { activity.requests += 1 }
         if touch != .nothing, let used = tab?.0 { activity.mark(used, acting: touch == .acts) }
+        if touch == .acts { tab?.0.touched = true }     // some of its work reaches the page as script
         let stepID = UUID()
         if touch != .nothing, let step = ControlStep.text(request) { activity.beginStep(step, for: stepID) }
         // Native UI this tab opens is held for the agent only while it acts there (`drives`).

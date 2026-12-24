@@ -34,6 +34,12 @@ package enum QuitAsk {
         eventClass == 0x6165_7674 && id == 0x7175_6974   // 'aevt', 'quit'
     }
 
+    /// A quit event with a reason ('why?') is part of a logout, restart or shutdown. The
+    /// Dock's Quit and a script send none.
+    static func isLoggingOut(_ event: NSAppleEventDescriptor) -> Bool {
+        event.attributeDescriptor(forKeyword: 0x7768_793F) != nil || event.paramDescriptor(forKeyword: 0x7768_793F) != nil
+    }
+
     /// A keystroke counts only if it is the one being answered now — not one AppKit still
     /// reports as current because its keyUp never arrived. Both times are system uptime.
     nonisolated static func isFresh(_ eventTime: TimeInterval, now: TimeInterval) -> Bool {
@@ -203,8 +209,10 @@ package enum QuitAsk {
     private var askingAboutUnsavedProfiles = false
     private var terminating = false
     private var waitingForBootstrap = false
-    /// A quit has been accepted and is still on its way — waiting out bootstrap, or saving.
-    package var quitInProgress: Bool { terminating || waitingForBootstrap }
+    private var askingToLeave = false
+    /// A quit has been accepted and is still on its way — waiting out bootstrap, asking about
+    /// unsaved pages, or saving.
+    package var quitInProgress: Bool { terminating || waitingForBootstrap || askingToLeave }
     /// main.swift installs its asynchronous recovery/bootstrap task before NSApp.run.
     private let bootstrapIngress = BootstrapIngressGate()
     package var bootstrapTask: Task<Void, Never>? {
@@ -294,7 +302,11 @@ package enum QuitAsk {
             }
             return .terminateLater
         }
-        guard !terminating, !persistenceExitInProgress else { return .terminateCancel }
+        if askingToLeave, let ae = NSAppleEventManager.shared().currentAppleEvent,
+           QuitAsk.isQuitAppleEvent(class: ae.eventClass, id: ae.eventID), QuitAsk.isLoggingOut(ae) {
+            askingToLeave = false   // a logout does not wait for the question
+        }
+        guard !terminating, !askingToLeave, !persistenceExitInProgress else { return .terminateCancel }
         // Before every other route out of here, all of which end in a terminate.
         if QuitAsk.refuses(whileAsking: QuitDialog.isUp) { return .terminateCancel }
         guard !askingAboutUnsavedProfiles else { return .terminateCancel }
@@ -309,7 +321,9 @@ package enum QuitAsk {
         guard savedOrDiscarded else { return .terminateCancel }
         if discarded { return finishTermination(in: app, discarding: true) }
         if let ae = NSAppleEventManager.shared().currentAppleEvent,
-           QuitAsk.isQuitAppleEvent(class: ae.eventClass, id: ae.eventID) { return finishTermination(in: app) }
+           QuitAsk.isQuitAppleEvent(class: ae.eventClass, id: ae.eventID) {
+            return QuitAsk.isLoggingOut(ae) ? finishTermination(in: app) : leavePagesAndTerminate(app)
+        }
         // Closed windows can linger in AppKit, and the offscreen preview renderer stays
         // visible. Neither needs a warning; minimized user windows still do.
         guard !confirmed, Prefs.warnBeforeQuit,
@@ -319,12 +333,27 @@ package enum QuitAsk {
               QuitAsk.isQuitChord(type: event.type, characters: event.chordCharacters,
                                   flags: event.modifierFlags),
               QuitAsk.isFresh(event.timestamp, now: ProcessInfo.processInfo.systemUptime)
-        else { return finishTermination(in: app) }
+        else { return leavePagesAndTerminate(app) }
         switch QuitDialog.ask(over: app.keyWindow) {
         case .cancel: return .terminateCancel
         case .quitForever: Prefs.warnBeforeQuit = false; fallthrough
-        case .quit: confirmed = true; return finishTermination(in: app)
+        case .quit: confirmed = true; return leavePagesAndTerminate(app)
         }
+    }
+
+    /// Pages with unsaved work are asked about before the quit starts; see `LeavePrompt`.
+    private func leavePagesAndTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard !LeavePrompt.clear(LeavePrompt.everyPage, { [self] leave in
+            guard askingToLeave else { return }   // a logout went ahead without the answer
+            askingToLeave = false
+            let reply = leave ? finishTermination(in: app) : .terminateCancel
+            guard reply == .terminateCancel else { return }   // it answers for itself, once saved
+            confirmed = false
+            UpdaterHooks.quitCancelled()
+            terminationReply(app, false)
+        }) else { return finishTermination(in: app) }
+        askingToLeave = true
+        return .terminateLater
     }
 
     /// ⌘Q while a window has a sheet up. AppKit refuses `terminate:` over a modal sheet
@@ -337,6 +366,7 @@ package enum QuitAsk {
               !QuitDialog.isUp, !terminating, !persistenceExitInProgress, NSApp.modalWindow == nil
         else { return false }
         guard NSApp.windows.contains(where: { $0.isVisible && $0.attachedSheet != nil }) else { return false }
+        if askingToLeave { return true }    // the sheet is this quit's own question
         if Prefs.warnBeforeQuit {
             switch QuitDialog.ask(over: NSApp.keyWindow) {
             case .cancel: return true

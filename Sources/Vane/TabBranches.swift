@@ -209,7 +209,7 @@ struct BranchMenu: View {
                 Divider()
                 Button(store.isPrivate ? "Close Tree" : "Archive Tree") {
                     guard store.branchIDs(tab.id) == ids else { return }
-                    store.archiveToday(ids)
+                    store.leaving(ids) { store.archiveToday(ids) }
                 }
             }
         }

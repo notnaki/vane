@@ -120,7 +120,7 @@ import XCTest
         let blank = Tab(profileID: store.profileID)
         store.tabs.insert(blank, at: 2)
         store.syncShapes()
-        await Spaces.moveAsync(store.tabs.map(\.id), to: spaces[1].id, as: .today, from: store)
+        await SpaceToolsHooks.moveTabsAsync(store.tabs.map(\.id), spaces[1].id, .today, store)
         XCTAssertEqual(store.tabs.filter { $0.pinnedURL != nil }.count, 0)
         XCTAssertTrue(store.tabs.contains { $0 === blank }, "a tab with no page has nothing to write into a Space")
         XCTAssertEqual(paths(saved(spaces[1]).tabURLs), ["3", "0", "1", "2", "4"], "a page already there stays where it was")
@@ -134,7 +134,7 @@ import XCTest
         store.switchTo(space: spaces[0])
         let moving = store.tabs.filter { $0.pinnedURL != nil && $0.kind == .today }
         XCTAssertEqual(moving.count, 5)
-        await Spaces.moveAsync(moving.map(\.id), to: spaces[1].id, as: .pinned, from: store)
+        await SpaceToolsHooks.moveTabsAsync(moving.map(\.id), spaces[1].id, .pinned, store)
         XCTAssertFalse(store.tabs.contains { tab in moving.contains { $0 === tab } })
         XCTAssertEqual(store.stashes[spaces[1].id]?.tabs.filter { $0.kind == .pinned }.map(\.id), moving.map(\.id),
                        "the same live tabs, in order")

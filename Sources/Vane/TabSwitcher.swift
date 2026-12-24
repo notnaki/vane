@@ -32,9 +32,12 @@ package struct TabSwitcher: Equatable {
 
     /// The highlighted tab is going (⌃W). The highlight keeps its slot, so the next card
     /// slides under it; off the end it steps back one. False when the row is now empty.
-    mutating func removeHighlighted() -> Bool {
-        ids.remove(at: index)
+    /// `id` may no longer be the highlighted one: its page was asked first.
+    mutating func remove(_ id: UUID) -> Bool {
+        guard let at = ids.firstIndex(of: id) else { return true }
+        ids.remove(at: at)
         guard !ids.isEmpty else { return false }
+        if at < index { index -= 1 }
         index = min(index, ids.count - 1)
         return true
     }
@@ -154,9 +157,11 @@ package struct TabSwitcher: Equatable {
     func closeHighlighted() {
         guard let id = state?.highlighted, let store,
               let tab = store.accessibleTabs.first(where: { $0.id == id }) else { return }
-        store.archive(id)
-        if tab.kind == .today {
-            guard state?.removeHighlighted() == true else { return end() }
+        let today = tab.kind == .today
+        store.leaving(store.closingDrops(tab) ? [tab] : []) { [weak self] in
+            store.archiveNow(id)
+            guard let self, today, self.store === store else { return }
+            guard state?.remove(id) == true else { return end() }
             announce()
         }
     }
