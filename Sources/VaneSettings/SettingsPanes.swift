@@ -710,6 +710,7 @@ struct LinksPane: View {
     @AppStorage(LinkInteraction.Preferences.littleKey) private var littleLinks = true
     @AppStorage(LinkInteraction.Preferences.shiftKey) private var shiftPeek = true
     @AppStorage(CompactBar.prefKey) private var autoHideBar = false
+    @AppStorage(LittleVaneHotKey.prefKey) private var fromAnyApp = false
     @AppStorage(TabBranches.preference) private var tabTrees = false
     @AppStorage(Peek.prefKey) private var peekLinks = true
 
@@ -753,6 +754,18 @@ struct LinksPane: View {
                     Toggle("Open links from pinned tabs in Peek", isOn: $peekLinks).labelsHidden()
                 }
                 Footnote("Links to other sites open over your window, keeping your pinned tab in place. Escape closes the preview; ⌘O keeps it as a tab. Command-click opens a link in a new tab instead.")
+            }
+
+            SettingsCard {
+                SettingsRow("New Little Vane from any app", icon: "keyboard", tint: .green) {
+                    Toggle("New Little Vane from any app", isOn: $fromAnyApp).labelsHidden()
+                }
+                let chord = Keybindings.binding(for: .newLittleArc)
+                Footnote(chord.isAssigned
+                         ? "While Vane is running, press \(chord.display) in any app for a Little Vane to search "
+                         + "or type an address in. Other apps can\u{2019}t use that shortcut while this is on. "
+                         + "Change it in Shortcuts."
+                         : "New Little Vane Window has no shortcut. Choose one in Shortcuts.")
             }
 
             SettingsCard {

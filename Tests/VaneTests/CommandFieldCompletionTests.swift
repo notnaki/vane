@@ -127,3 +127,28 @@ import XCTest
                       "The AutoFill check must not search the window for key views")
     }
 }
+
+/// The search field's own menu. No window is shown, and the clipboard is not touched.
+@MainActor final class PasteAndGoTests: XCTestCase {
+    func testTheFieldOffersPasteAndGoUnderPaste() throws {
+        TestEnvironment.prepare()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 60), styleMask: .titled,
+                              backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let field = CommandField.BarField(string: "")
+        window.contentView?.addSubview(field)
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        func titles() -> [String] {
+            let menu = NSMenu()
+            menu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: "Other", action: nil, keyEquivalent: "")
+            return editor.delegate?.textView?(editor, menu: menu, for: click, at: 0)?.items.map(\.title) ?? []
+        }
+        XCTAssertEqual(titles(), ["Paste", "Other"], "a field with nowhere to go, like Find's")
+        field.onPasteAndGo = {}
+        XCTAssertEqual(titles(), ["Paste", "Paste and Go", "Other"])
+    }
+}
