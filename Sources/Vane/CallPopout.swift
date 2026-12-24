@@ -155,8 +155,6 @@ import WebKit
             : NSSize(width: least.width, height: least.height + Self.siteHeaderHeight)
         for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { standardWindowButton(type)?.isHidden = true }
         let root = NSView()
-        root.wantsLayer = true
-        root.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         contentView = root
         let header = NSStackView()
         header.orientation = .horizontal
