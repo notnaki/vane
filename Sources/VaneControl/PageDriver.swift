@@ -515,7 +515,7 @@ import VaneTools
           // The element's name for the person watching. Not an editor's: that is what they wrote in it.
           // Nor that of a wrapper round one, whose text includes it.
           const called = el => !el.getAttribute('aria-label')
-            && (el.isContentEditable || el.querySelector('[contenteditable]:not([contenteditable="false"])')) ? '' : name(el);
+            && (el.isContentEditable || el.querySelector('textarea, [contenteditable]:not([contenteditable="false"])')) ? '' : name(el);
           // Where an element that isn't clicked is, brought into view so it can be watched. A
           // styled checkbox is often a hidden speck: its label is what people see.
           const small = b => b.width < 5 || b.height < 5;
@@ -1095,6 +1095,8 @@ import VaneTools
             show(first, web, verb)
             try await Task.sleep(for: .seconds(AgentControlActivity.glide))
             found = try await locate()
+            // Another page may have come in meanwhile, with an element that matches too.
+            try sameDocument(first["doc"] as? String, found?["doc"] as? String ?? "")
         }
         guard let point = found,
               let x = point["x"] as? Double, let y = point["y"] as? Double,
