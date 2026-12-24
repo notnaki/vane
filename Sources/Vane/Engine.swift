@@ -937,7 +937,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// long as a toast stays up (`Prefs.toastSeconds`), not the window's toast slot to itself.
     private var popupNoticeAt: ContinuousClock.Instant?
     /// The input the last gesture pop-up used; one click opens one pop-up.
-    private var popupInput: TimeInterval?
+    var popupInput: TimeInterval?
     /// `window.close()`. Only ever called for a page a script opened, which is why every tab
     /// can carry it: WebKit refuses the call on a page the user navigated to themselves.
     package var onClose: (() -> Void)?
