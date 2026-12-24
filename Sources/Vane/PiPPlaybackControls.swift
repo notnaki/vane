@@ -246,7 +246,7 @@ private final class PiPSeekCell: NSSliderCell {
 @MainActor private final class PiPButton: NSButton {
     private let clickedAction: () -> Void
     private var symbolSize: CGFloat = 16
-    var symbol: String { didSet { setSymbolSize(symbolSize) } }
+    var symbol: String { didSet { if symbol != oldValue { setSymbolSize(symbolSize) } } }
 
     init(symbol: String, id: String, label: String, action: @escaping () -> Void) {
         self.symbol = symbol
