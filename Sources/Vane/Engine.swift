@@ -2336,6 +2336,8 @@ package struct TitleReveal: Equatable, Sendable {
                 sinceFill: Date.now.timeIntervalSince(lastFilledAt), pointerInside: chooserHovered) {
             passwordReadTask?.cancel()
             passwordReadRequest = UUID()
+            // The page's own field losing focus is how the keyboard gets into a frame's field.
+            if event != .blur { passwordFrameWaiters.removeAll() }
         }
 
         guard passwordChoice != nil || passwordGeneration != nil,
@@ -2466,6 +2468,7 @@ package struct TitleReveal: Equatable, Sendable {
     private func cancelPasswordRead() {
         passwordReadTask?.cancel()
         passwordReadRequest = UUID()
+        passwordFrameWaiters.removeAll()
     }
 
     package func webView(_ w: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

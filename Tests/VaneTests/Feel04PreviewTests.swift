@@ -26,7 +26,7 @@ import XCTest
 
 /// A miss ends the test. Going on would answer a load that has not started yet, leave that
 /// load waiting for ever, and report the wrong step as the stuck one.
-@MainActor private func settle(_ condition: () -> Bool, diagnostics: () -> String = { "" },
+@MainActor private func waitUntilSettled(_ condition: () -> Bool, diagnostics: () -> String = { "" },
                                file: StaticString = #filePath, line: UInt = #line) async throws {
     let deadline = ContinuousClock.now + .seconds(15)  // CI runners can stall for seconds (#1002)
     while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
@@ -86,21 +86,21 @@ import XCTest
         BatterySaver.shared.setMode(.off)
         defer { previews.dismiss(owner: second); loader.finish(); BatterySaver.shared.setMode(mode) }
         previews.prepare(a, owner: first)
-        try await settle { loader.contexts.count == 1 }
+        try await waitUntilSettled { loader.contexts.count == 1 }
         previews.sessionChanged(profileID: a.profileID)
         loader.finish()
         await Task.yield()
         XCTAssertEqual(previews.state, .unavailable)
         XCTAssertEqual(loader.contexts.count, 1, "Session changes must not restart speculative preparation")
         previews.prepare(a, owner: first)
-        try await settle { loader.contexts.count == 2 }
+        try await waitUntilSettled { loader.contexts.count == 2 }
         previews.prepare(b, owner: second)
-        try await settle { loader.contexts.count == 3 }
+        try await waitUntilSettled { loader.contexts.count == 3 }
         previews.dismiss(owner: first)
         XCTAssertEqual(previews.owner, second)
         previews.request(b, owner: second)
         loader.finish()
-        try await settle { previews.state == .ready(.init(account: "fixture", items: [])) }
+        try await waitUntilSettled { previews.state == .ready(.init(account: "fixture", items: [])) }
         XCTAssertEqual(previews.owner, second)
     }
 
@@ -114,12 +114,12 @@ import XCTest
         defer { previews.dismiss(owner: owner); loader.finish(); BatterySaver.shared.setMode(mode) }
         // Not awaited: that would raise the priority this checks.
         Task(priority: .background) { await previews.warm(target) }
-        try await settle { loader.contexts.count == 1 }
+        try await waitUntilSettled { loader.contexts.count == 1 }
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(loader.priority), .utility)
         previews.prepare(target, owner: owner)
         previews.request(target, owner: owner)
         loader.finish()
-        try await settle { previews.state == .ready(.init(account: "fixture", items: [])) }
+        try await waitUntilSettled { previews.state == .ready(.init(account: "fixture", items: [])) }
         XCTAssertEqual(loader.contexts.count, 1, "The hover takes over the warm-up instead of loading again")
     }
 }
@@ -183,14 +183,14 @@ import XCTest
             let target = FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com/")!)!, owner = UUID()
             defer { previews.dismiss(owner: owner); loader.finish() }
             previews.prepare(target, owner: owner, source: source)
-            try await settle { loader.contexts.count == 1 }
+            try await waitUntilSettled { loader.contexts.count == 1 }
             loader.finish()
-            try await settle { loader.completed == 1 }
+            try await waitUntilSettled { loader.completed == 1 }
             try await Task.sleep(for: .milliseconds(30))
             XCTAssertEqual(previews.state, .loading, "Preparation must not expose account content before the card opens")
             let changedAccount = try await source.evaluateJavaScript("document.querySelector('meta').content = 'other'") as? String
             previews.request(target, owner: owner, source: source)
-            try await settle({ previews.state == .unavailable }, diagnostics: {
+            try await waitUntilSettled({ previews.state == .unavailable }, diagnostics: {
                 "changed=\(String(describing: changedAccount)), \(self.diagnostics(previews, source: source, loader: loader))"
             })
             XCTAssertEqual(loader.contexts.count, 1)
@@ -208,7 +208,7 @@ import XCTest
             let target = FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com/")!)!, owner = UUID()
             defer { previews.dismiss(owner: owner); loader.finish(); source.captured = nil }
             previews.prepare(target, owner: owner, source: source)
-            try await settle { loader.contexts.count == 1 }
+            try await waitUntilSettled { loader.contexts.count == 1 }
             source.captured = { old, current, elapsed in
                 XCTAssertEqual(old, "fixture", "The gated proof must come from the actual earlier identity read")
                 XCTAssertEqual(current, changingAccount ? "other" : "fixture", "The actual document supplies the current account")
@@ -221,9 +221,9 @@ import XCTest
             }
             source.gateNextIdentity = true
             loader.finish()
-            try await settle { source.gated }
+            try await waitUntilSettled { source.gated }
             let expected: FavouritePreviewState = changingAccount ? .unavailable : .ready(.init(account: "fixture", items: []))
-            try await settle({ previews.state == expected }, diagnostics: {
+            try await waitUntilSettled({ previews.state == expected }, diagnostics: {
                 self.diagnostics(previews, source: source, loader: loader)
             })
             print("ACCOUNT PROOF gated final: changing=\(changingAccount), reads=\(source.identityReplies), \(diagnostics(previews, source: source, loader: loader))")
@@ -238,20 +238,20 @@ import XCTest
             let target = FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com/")!)!, owner = UUID()
             defer { previews.dismiss(owner: owner); loader.finish() }
             previews.prepare(target, owner: owner, source: source)
-            try await settle { loader.contexts.count == 1 }
+            try await waitUntilSettled { loader.contexts.count == 1 }
             previews.request(target, owner: owner, source: source)
             XCTAssertEqual(previews.state, .loading, "Opening must not bypass the account-proof barrier")
             print("ACCOUNT RETRY before session change: \(diagnostics(previews, source: source, loader: loader))")
             previews.sessionChanged(profileID: target.profileID)
-            try await settle({ loader.contexts.count == 2 }, diagnostics: {
+            try await waitUntilSettled({ loader.contexts.count == 2 }, diagnostics: {
                 "Explicitly opened preparation requires its one foreground retry: \(self.diagnostics(previews, source: source, loader: loader))"
             })
             guard loader.contexts.count == 2 else { return }
             let account = try await source.evaluateJavaScript("document.querySelector('meta').content = 'other'") as? String
             XCTAssertEqual(account, "other")
             loader.finish()
-            try await settle { loader.completed == 2 }
-            try await settle({ previews.state == .unavailable }, diagnostics: {
+            try await waitUntilSettled { loader.completed == 2 }
+            try await waitUntilSettled({ previews.state == .unavailable }, diagnostics: {
                 "The retry must retain the live source proof: \(self.diagnostics(previews, source: source, loader: loader))"
             })
             print("ACCOUNT RETRY final: reads=\(source.identityReplies), \(diagnostics(previews, source: source, loader: loader))")
@@ -282,10 +282,10 @@ import XCTest
                     && window.isKeyWindow && NSApp.keyWindow === window
                     && NativeFixtureMountAdmission.surfaceReady(source, in: window)
             }
-            try await settle(ready)
+            try await waitUntilSettled(ready)
             guard ready() else { throw NSError(domain: "AccountProofFixtureAdmission", code: 1) }
             source.loadHTMLString("<meta name='user-login' content='fixture'><body>Fixture</body>", baseURL: url)
-            try await settle { source.url == url && !source.isLoading }
+            try await waitUntilSettled { source.url == url && !source.isLoading }
             let document = try await source.evaluateJavaScript("({ready: document.readyState, account: document.querySelector('meta').content})") as? [String: String]
             XCTAssertEqual(document?["ready"], "complete")
             XCTAssertEqual(document?["account"], "fixture")
@@ -313,10 +313,10 @@ import XCTest
             let target = FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com/")!)!, owner = UUID()
             defer { previews.dismiss(owner: owner); loader.finish() }
             previews.request(target, owner: owner, source: source)
-            try await settle { loader.contexts.count == 1 }
+            try await waitUntilSettled { loader.contexts.count == 1 }
             _ = try await source.evaluateJavaScript("document.querySelector('meta').content = 'other'")
             loader.finish()
-            try await settle { previews.state == .unavailable }
+            try await waitUntilSettled { previews.state == .unavailable }
         }
     }
 
@@ -326,11 +326,11 @@ import XCTest
             let target = FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com/")!)!, owner = UUID()
             defer { previews.dismiss(owner: owner); loader.finish() }
             previews.request(target, owner: owner, source: source)
-            try await settle { loader.contexts.count == 1 }
+            try await waitUntilSettled { loader.contexts.count == 1 }
             previews.sessionChanged(profileID: target.profileID)
-            try await settle { loader.contexts.count == 2 }
+            try await waitUntilSettled { loader.contexts.count == 2 }
             loader.finish(.ready(.init(account: "other", items: [])))
-            try await settle { loader.completed == 2 && previews.state != .loading }
+            try await waitUntilSettled { loader.completed == 2 && previews.state != .loading }
             XCTAssertEqual(previews.state, .unavailable, "The retry must not publish another account over the live favourite")
         }
     }
@@ -343,11 +343,11 @@ import XCTest
         let target = FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com/")!)!, owner = UUID()
         defer { previews.dismiss(owner: owner); loader.finish() }
         previews.request(target, owner: owner, account: "fixture")
-        try await settle { loader.contexts.count == 1 }
+        try await waitUntilSettled { loader.contexts.count == 1 }
         previews.sessionChanged(profileID: target.profileID)
-        try await settle { loader.contexts.count == 2 }
+        try await waitUntilSettled { loader.contexts.count == 2 }
         loader.finish(.ready(.init(account: "other", items: [])))
-        try await settle { loader.completed == 2 && previews.state != .loading }
+        try await waitUntilSettled { loader.completed == 2 && previews.state != .loading }
         XCTAssertEqual(previews.state, .unavailable)
     }
 }

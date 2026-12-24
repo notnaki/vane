@@ -1027,8 +1027,9 @@ import vane
         topWindow.__vaneArmPlacement = function (nonce) {
           if (typeof nonce !== 'string' || !/^[0-9-]{1,64}$/.test(nonce)) return false;
           disarmExpired();
-          if (armed.size >= 4) return false;
-          armed.set(nonce, Date.now() + 5000);
+          // A new focus is always answered: an unanswered older one gives up its place.
+          if (armed.size >= 4) armed.delete(armed.keys().next().value);
+          armed.set(nonce, Date.now() + 60000);
           return true;
         };
         var frameElementIn = function (doc, win) {

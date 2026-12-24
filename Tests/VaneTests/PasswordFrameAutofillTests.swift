@@ -303,7 +303,9 @@ import XCTest
         // A busy page may deliver the frame's post long after arming: it is still answered.
         let late = Tab.passwordFrameNonce()
         _ = try await js(web, Autofill.armPlacementJS(nonce: late), world: Autofill.world)
-        _ = try await js(web, "(() => { const now = Date.now(); Date.now = () => now + 60000 })(); true", world: Autofill.world)
+        _ = try await js(web, "(() => { const now = Date.now(); Date.now = () => now + 50000 })(); true", world: Autofill.world)
+        // Another message first, which is what makes the main frame drop the ones that ran out.
+        _ = try await js(web, Autofill.locateJS(nonce: early), frame: frame, world: Autofill.world)
         _ = try await js(web, Autofill.locateJS(nonce: late), frame: frame, world: Autofill.world)
         try await wait { capture.messages.contains { $0.body["frameRect"] as? String == late } }
     }

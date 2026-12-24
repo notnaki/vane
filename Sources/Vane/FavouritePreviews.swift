@@ -400,7 +400,7 @@ struct FavouriteSessionFingerprint: Equatable {
         dirty = true
         guard update == nil else { return }
         // Serialize/coalesce reads so an older callback cannot overwrite newer proof.
-        update = Task { @MainActor [weak self] in
+        update = Task(priority: .userInitiated) { @MainActor [weak self] in
             guard let self else { return }
             while dirty && !Task.isCancelled {
                 dirty = false
