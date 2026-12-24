@@ -70,6 +70,7 @@ import XCTest
     /// (macOS 26, the CI runners) then wipes every window's activation, as any of Vane's own
     /// scripts can do to a real click. Only a check made before that first `await` holds.
     private func js(_ tab: Tab, _ body: String, whileAnotherScriptEnds: Bool = false) async throws -> String? {
+        tab.userInputAt = .now
         _ = try await tab.web.callAsyncJavaScript("\(FileSystemAccess.gestureUsed) = false", arguments: [:], in: nil,
                                                   contentWorld: FileSystemAccess.gestureWorld)
         let source = """

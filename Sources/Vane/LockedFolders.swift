@@ -1,5 +1,26 @@
 import AppKit
+import Combine
 import LocalAuthentication
+
+/// The moments whoever authenticated may no longer be at the Mac: the screen locks, the
+/// displays or the Mac sleep, or another user's session comes forward. Everything an
+/// authentication opened closes on these. All of them arrive on the main thread.
+package enum SessionLock {
+    package static let screenIsLocked = Notification.Name("com.apple.screenIsLocked")
+
+    /// The centers are injectable so a test never broadcasts a real screen lock.
+    @MainActor package static func publisher(
+        workspace: NotificationCenter = NSWorkspace.shared.notificationCenter,
+        distributed: NotificationCenter = DistributedNotificationCenter.default()
+    ) -> AnyPublisher<Notification, Never> {
+        Publishers.MergeMany([
+            workspace.publisher(for: NSWorkspace.sessionDidResignActiveNotification),
+            workspace.publisher(for: NSWorkspace.willSleepNotification),
+            workspace.publisher(for: NSWorkspace.screensDidSleepNotification),
+            distributed.publisher(for: screenIsLocked),
+        ]).eraseToAnyPublisher()
+    }
+}
 
 /// Unlock grants are scoped to a profile and folder, live only in memory, and are shared
 /// by all windows. Locking invalidates outstanding authentication replies as well.
@@ -22,22 +43,14 @@ import LocalAuthentication
         LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
     }
     package var systemAuthenticator: Authenticator = FolderAuthentication.systemAuthentication
-    private var observers: [NSObjectProtocol] = []
+    private var session: AnyCancellable?
 
     init(observingSession: Bool = false,
          authenticate: Authenticator? = nil) {
         self.authenticate = authenticate ?? FolderAuthentication.systemAuthentication
         needsInlineAuthentication = authenticate == nil
         if observingSession {
-            for name in [NSWorkspace.sessionDidResignActiveNotification,
-                         NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
-                observers.append(NSWorkspace.shared.notificationCenter.addObserver(
-                    forName: name, object: nil, queue: .main
-                ) { [weak self] _ in MainActor.assumeIsolated { self?.lockAll() } })
-            }
-            observers.append(DistributedNotificationCenter.default().addObserver(
-                forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
-            ) { [weak self] _ in MainActor.assumeIsolated { self?.lockAll() } })
+            session = SessionLock.publisher().sink { [weak self] _ in self?.lockAll() }
         }
     }
 

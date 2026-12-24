@@ -92,6 +92,18 @@ package enum AppIconPersistence {
         return string as String?
     }
 
+    /// Nothing in `bundle` was changed since it was signed, and its signature meets
+    /// `requirement`.
+    package static func verified(_ bundle: URL, requirement: String) -> Bool {
+        var code: SecStaticCode?
+        var req: SecRequirement?
+        guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(requirement as CFString, [], &req) == errSecSuccess, let req
+        else { return false }
+        let flags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSRestrictSymlinks)
+        return SecStaticCodeCheckValidity(code, flags, req) == errSecSuccess
+    }
+
     /// XPC setup/signature reads and the helper reply never block the app's actor.
     static func setIcon(_ image: Data?) async -> Bool {
         await Task.detached(priority: .utility) {

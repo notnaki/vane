@@ -74,6 +74,8 @@ import SwiftUI
             active = false
             clear()
         }
+        // Neither the displays sleeping nor a user switch has to resign the app.
+        .onReceive(SessionLock.publisher()) { _ in clear() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in active = true }
         .onChange(of: admission()) { _, allowed in
             if !allowed { clear(); problem = "Sync changed. Close this review and sync again before comparing credentials." }

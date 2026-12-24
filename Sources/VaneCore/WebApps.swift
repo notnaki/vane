@@ -46,18 +46,26 @@ public enum WebAppRules {
         return path.isEmpty ? "/" : path
     }
 
-    /// Same site from the same profile → same app, so a reinstall keeps its data.
-    public static func bundleID(scope: URL, profile: String) -> String {
+    /// A fresh random id for every install, a re-add of the same site included: each gets its
+    /// own sandbox container, which belongs to the signature that build was given. Vane
+    /// records the site and profile each id was made for.
+    public static func newBundleID() -> String {
+        bundlePrefix + (0..<16).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
+    }
+
+    /// The id apps added before per-install ids used; re-adding the same site replaces that copy.
+    public static func legacyBundleID(scope: URL, profile: String) -> String {
         let digest = SHA256.hash(data: Data((scope.absoluteString + "|" + profile).utf8))
         return bundlePrefix + digest.prefix(6).map { String(format: "%02x", $0) }.joined()
     }
 
     /// A name that is safe as `~/Applications/<name>.app`.
     public static func fileName(_ name: String) -> String {
-        var cleaned = name.filter { !"/:\0".contains($0) && !$0.isNewline }
-            .trimmingCharacters(in: .whitespaces)
-        while cleaned.hasPrefix(".") { cleaned.removeFirst() }
-        cleaned = String(cleaned.prefix(60)).trimmingCharacters(in: .whitespaces)
+        // By scalar, as the disk reads it.
+        let kept = FileName.withoutBidiControls(name).unicodeScalars
+            .filter { !["/", ":", "\0"].contains($0) && !CharacterSet.newlines.contains($0) }
+            .drop { FileName.hides($0) || CharacterSet.whitespaces.contains($0) }
+        let cleaned = String(String(String.UnicodeScalarView(kept)).prefix(60)).trimmingCharacters(in: .whitespaces)
         return cleaned.isEmpty ? "Web App" : cleaned
     }
 
@@ -99,21 +107,75 @@ public enum WebAppRules {
     /// the profile it was made from, so a tab's link only goes to one made from its own
     /// (`profile`): another profile's would open the page signed in as somebody else. nil for
     /// a link from another app, which belongs to no profile.
-    public static func route(_ url: URL, apps: [(scope: URL, id: String)], profile: String? = nil) -> String? {
-        apps.filter { app in
-            inScope(url, scope: app.scope) && (profile.map { app.id == bundleID(scope: app.scope, profile: $0) } ?? true)
-        }.max { rawPath($0.scope).count < rawPath($1.scope).count }?.id
+    public static func route(_ url: URL, apps: [(scope: URL, id: String, profile: String?)], profile: String? = nil) -> String? {
+        apps.filter { app in inScope(url, scope: app.scope) && (profile == nil || app.profile == profile) }
+            .max { rawPath($0.scope).count < rawPath($1.scope).count }?.id
     }
 
-    // ponytail: a two-level heuristic with the common second-level suffixes, not the full
-    // public suffix list; good enough to pick which cookies to copy.
+    /// What the title bar names for a page outside the app's scope, so the user can tell
+    /// whose page it is (Chrome and Arc show the origin there too); nil inside the scope.
+    public static func originLabel(_ url: URL?, scope: URL) -> String? {
+        guard let url, !inScope(url, scope: scope) else { return nil }
+        return hostLabel(url)
+    }
+
+    /// The page's host, or its scheme when it has none (`data:`, `about:`).
+    /// A long host loses its front, so the domain at its end always shows.
+    public static func hostLabel(_ url: URL?) -> String {
+        if let host = url?.host, !host.isEmpty { return shortened(host) }
+        return (url?.scheme?.lowercased()).map { $0 + ":" } ?? ""
+    }
+
+    static func shortened(_ host: String) -> String {
+        host.count > 40 ? "…" + host.lowercased().suffix(40) : host.lowercased()
+    }
+
+    /// Who an alert(), confirm() or prompt() is from: the asking frame's own site, and the
+    /// page it is embedded in when it isn't the page itself.
+    public static func dialogTitle(host: String, mainFrame: Bool, page: URL?) -> String {
+        let site = shortened(host)
+        guard mainFrame else {
+            let top = hostLabel(page)
+            return "An embedded page" + (top.isEmpty ? "" : " on “\(top)”") + (site.isEmpty ? "" : " (from “\(site)”)") + " says"
+        }
+        return site.isEmpty ? "A page with an opaque origin says" : "\(site) says"
+    }
+
+    /// The dialog's text, short enough that a page can't push the buttons off screen (as
+    /// Vane's PageDialogs.clipped).
+    public static func dialogText(_ message: String) -> String {
+        let lines = message.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        let clipped = String(lines.prefix(24).joined(separator: "\n").prefix(1024))
+        return clipped.count < message.count ? clipped + "…" : message
+    }
+
+    /// Shown when a page takes the whole screen. It names the page, not who asked: WebKit does
+    /// not say which frame did.
+    public static func fullscreenNotice(_ page: URL?) -> String {
+        let host = hostLabel(page)
+        return "Full screen" + (host.isEmpty ? "" : " · Browsing \(host)") + " · Press Esc to exit"
+    }
+
+    // ponytail: a two-level heuristic with the common second-level suffixes and hosting
+    // domains, not the full public suffix list; good enough to pick which cookies to copy.
     static func registrableDomain(_ host: String) -> String {
         let labels = host.split(separator: ".").map(String.init)
+        // Hosting domains: each subdomain is its own site. Azure's have a number and often a region too.
+        if host.hasSuffix(".azurestaticapps.net") { return host }
+        if let shared = sharedHosts.first(where: { host.hasSuffix("." + $0) }) {
+            return labels.suffix(shared.split(separator: ".").count + 1).joined(separator: ".")
+        }
         guard labels.count > 2, !labels.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return host } // an IP address is whole
         let second = labels[labels.count - 2], tld = labels[labels.count - 1]
-        let take = tld.count == 2 && ["co", "com", "org", "net", "ac", "gov", "edu"].contains(second) ? 3 : 2
+        let take = tld.count == 2 && ["co", "com", "org", "net", "ac", "gov", "edu", "or", "ne", "go"].contains(second) ? 3 : 2
         return labels.suffix(take).joined(separator: ".")
     }
+
+    static let sharedHosts = ["github.io", "gitlab.io", "vercel.app", "netlify.app", "pages.dev",
+                              "workers.dev", "herokuapp.com", "web.app", "firebaseapp.com",
+                              "appspot.com", "azurewebsites.net", "onrender.com", "fly.dev",
+                              "glitch.me", "blogspot.com", "cloudfront.net", "myshopify.com",
+                              "surge.sh"]
 
     static func origin(of url: URL) -> URL {
         var c = URLComponents()
@@ -148,6 +210,14 @@ public enum WebAppRules {
         }
         guard let data = try? JSONSerialization.data(withJSONObject: list) else { return nil }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// The hand-off's cookies this app takes: only its own site's and that site's sign-in
+    /// sites', the ones Vane copies (see `cookieDomains`).
+    public static func decodeCookies(_ json: String, scope: URL) -> [HTTPCookie] {
+        guard let host = scope.host, !host.isEmpty else { return [] }
+        let domains = cookieDomains(scopeHost: host)
+        return decodeCookies(json).filter { cookieMatches($0.domain, domains: domains) }
     }
 
     public static func decodeCookies(_ json: String) -> [HTTPCookie] {

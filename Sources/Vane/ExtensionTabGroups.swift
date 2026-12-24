@@ -120,7 +120,7 @@ import WebKit
             if on {
                 for folder in folders where !isHome(folder) { gather(folder.id, owner: owner, name: name, in: &shape) }
             } else {
-                for home in folders where isHome(home) {
+                for home in folders where isHome(home) && !protected(home.id, in: shape) {
                     // Last first, so the groups keep their order where the folder was.
                     for child in shape.entries.filter({ $0.parent == home.id }).map(\.id).reversed() {
                         shape.move(child, next: home.id.uuidString, after: true)

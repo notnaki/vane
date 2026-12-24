@@ -869,7 +869,7 @@ private struct ExtensionDetailView: View {
         grants.sites = sites.keys.sorted { $0.string < $1.string }.map { ($0.string, sites[$0] ?? .distantFuture) }
         grants.usesActiveTab = required.permissions.contains("activeTab") || entry.optionalAccess?.permissions.contains("activeTab") == true
         grants.revocable = grants.usesActiveTab || !grants.isEmpty
-            || !context.deniedPermissions.isEmpty || !context.deniedPermissionMatchPatterns.isEmpty
+            || !context.deniedPermissions.isEmpty || context.deniedPermissionMatchPatterns.values.contains { $0 != .distantFuture }
         return grants
     }
 

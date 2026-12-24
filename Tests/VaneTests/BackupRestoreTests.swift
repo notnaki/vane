@@ -116,11 +116,31 @@ import VaneCore
         XCTAssertEqual(restored.css, "p { color: red; }")
         XCTAssertTrue(restored.enabled)
         XCTAssertFalse(restored.scriptEnabled, "Restored code must wait for an explicit enable in the destination profile.")
+        XCTAssertFalse(restored.cssEnabled, "Restored CSS must wait for an explicit enable in the destination profile.")
+        XCTAssertFalse(restored.style.contains("color: red"))
 
         restored.scriptEnabled = true
         restoredStore.set(restored, origin: origin, profile: profileID)
         XCTAssertTrue(restoredStore.get(origin: origin, profile: profileID).scriptEnabled,
                       "A user must still be able to enable the retained script normally.")
+    }
+
+    func testRestoredBoostKeepsOnlySingleSelectorHiddenEntries() throws {
+        let source = try fixture(), target = try fixture()
+        let profileID = source.seed().active.id
+        let origin = "https://accounts.example", picked = "#main\\{x > div:nth-of-type(2)"
+        let boost = SiteBoost(hidden: [picked, "x{} body{color:red} y"])
+        source.defaults.set(try JSONEncoder().encode([origin: boost]), forKey: SiteBoostStore.key(profileID))
+
+        let restore = BackupRestore(library: target.library)
+        try restore.prepare(try source.library.capture(reason: .manual))
+        XCTAssertEqual(try restore.recoverAtLaunch(), .restored)
+
+        let data = try XCTUnwrap(target.defaults.data(forKey: SiteBoostStore.key(profileID)))
+        let raw = try XCTUnwrap(try JSONDecoder().decode([String: SiteBoost].self, from: data)[origin])
+        XCTAssertEqual(raw.hidden, [picked])
+        XCTAssertTrue(raw.cssEnabled, "A Boost without custom CSS keeps its switch on.")
+        XCTAssertFalse(SiteBoostStore(defaults: target.defaults).get(origin: origin, profile: profileID).style.contains("color:red"))
     }
 
     func testRestoreDiscardsRememberedSecurityDecisionsAcrossProfiles() throws {
@@ -193,12 +213,17 @@ import VaneCore
         source.defaults.set(["/extensions/a", "/extensions/b"], forKey: main)
         source.defaults.set(["/extensions/c"], forKey: other)
         target.defaults.set(["/extensions/b", "/extensions/d"], forKey: main)
+        let sites = ProfileManager.defaultsKey(ExtensionHost.deniedSitesKey, ProfileManager.defaultID)
+        source.defaults.set(["/extensions/a": ["*://a.example/*"], "/extensions/b": ["*://b.example/*"]], forKey: sites)
+        target.defaults.set(["/extensions/b": ["*://c.example/*"]], forKey: sites)
         let restore = BackupRestore(library: target.library)
         try restore.prepare(source.library.capture(reason: .manual))
         XCTAssertEqual(try restore.recoverAtLaunch(), .restored)
 
         XCTAssertEqual(target.defaults.stringArray(forKey: main), ["/extensions/a", "/extensions/b", "/extensions/d"])
         XCTAssertEqual(target.defaults.stringArray(forKey: other), ["/extensions/c"], "a new Mac keeps the backup's turned-off list")
+        XCTAssertEqual(target.defaults.dictionary(forKey: sites) as? [String: [String]],
+                       ["/extensions/a": ["*://a.example/*"], "/extensions/b": ["*://b.example/*", "*://c.example/*"]])
     }
 
     func testInterruptedRestoreRollsBackRememberedSecurityDecisionsExactly() throws {

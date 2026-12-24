@@ -52,6 +52,7 @@ extension TabStore {
     @discardableResult
     func restoreWorkspaceLayout(_ space: Space, parked: [String: Parked], reusing open: [Tab] = []) -> Bool {
         guard let layout = space.layout, layout.matches(space), (try? layout.validate()) != nil else { return false }
+        let unnamed = layout.pins.inLiveFolders
         let restored = layout.tabs.map { page in
             let live = open.first { $0.id == page.id && $0.kind == page.kind && $0.pinnedURL == page.savedURL }
             // Its successor has its id, which closing it later would clear up after.
@@ -61,7 +62,8 @@ extension TabStore {
             tab.workspaceName = page.customName.flatMap { TidyTitles.restoredName($0, at: page.savedURL, in: profileID, besides: tab) }
             if live == nil {
                 tab.restore(url: page.url, home: page.home,
-                            parked: parked[page.savedURL.absoluteString] ?? Parked(title: page.title))
+                            parked: parked[page.savedURL.absoluteString] ?? Parked(title: page.title),
+                            freezesName: !unnamed.contains(page.id.uuidString))
             }
             return tab
         }

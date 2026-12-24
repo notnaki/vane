@@ -43,10 +43,12 @@ typealias Tab = vane.Tab
             WebBluetooth.detach(from: old)
         }
         DevicesHooks.gesture = { m, tab in
-            if m.name == WebSerial.gestureName { WebSerial.gesture(m, tab: tab); return true }
-            if m.name == WebHID.gestureName { WebHID.gesture(m, tab: tab); return true }
-            if m.name == WebUSB.gestureName { WebUSB.gesture(m, tab: tab); return true }
-            if m.name == WebBluetooth.gestureName { WebBluetooth.gesture(m, tab: tab); return true }
+            // Only the user's own click or key counts.
+            let vouched = tab.hasRecentUserInput
+            if m.name == WebSerial.gestureName { if vouched { WebSerial.gesture(m, tab: tab) }; return true }
+            if m.name == WebHID.gestureName { if vouched { WebHID.gesture(m, tab: tab) }; return true }
+            if m.name == WebUSB.gestureName { if vouched { WebUSB.gesture(m, tab: tab) }; return true }
+            if m.name == WebBluetooth.gestureName { if vouched { WebBluetooth.gesture(m, tab: tab) }; return true }
             return false
         }
         DevicesHooks.forgetPrivate = { tabID in

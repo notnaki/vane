@@ -119,7 +119,7 @@ public enum Scriptlets {
         switch name {
         case "set-constant":
             let value = at(1)
-            let number = value.wholeMatch(of: /-?\d+/) != nil && abs(Int(value) ?? .max) <= 0x7fff
+            let number = value.wholeMatch(of: /-?\d+/) != nil && (Int(value)?.magnitude ?? .max) <= 0x7fff
             return !at(0).isEmpty && (constants.contains(value) || number)
                 && pairs(from: 2, ["as"], ["as": ["function", "callback", "resolved", "rejected"]])
         case "abort-on-property-read", "abort-on-property-write": return !at(0).isEmpty && a.count <= 1

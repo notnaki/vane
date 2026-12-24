@@ -18,15 +18,31 @@ import vane
         """#
 
     static func save(_ tab: ExtTab?, for context: WKWebExtensionContext) async throws -> String {
-        guard let tab, let web = tab.tab?.existingWeb, let url = web.url else { throw ExtensionHost.Failure("The tab has no page to capture.") }
-        guard ["http", "https", "file"].contains(url.scheme?.lowercased()),
-              [.grantedExplicitly, .grantedImplicitly].contains(context.permissionStatus(for: url, in: tab)) else {
-            throw ExtensionHost.Failure("Don't have permissions required to capture this page.")
+        // Only a page that has settled is captured, not one on its way to another address.
+        guard let tab, let web = tab.tab?.existingWeb, let url = web.url,
+              url == tab.tab?.currentURL else { throw ExtensionHost.Failure("The tab has no page to capture.") }
+        func allowed(_ url: URL) -> Bool {
+            ["http", "https", "file"].contains(url.scheme?.lowercased())
+                && [.grantedExplicitly, .grantedImplicitly].contains(context.permissionStatus(for: url, in: tab))
         }
+        guard allowed(url) else { throw ExtensionHost.Failure("Don't have permissions required to capture this page.") }
         let archive = try await withCheckedThrowingContinuation { (done: CheckedContinuation<Data, any Error>) in
             web.createWebArchiveData { done.resume(with: $0) }
         }
+        // Checked for the page the archive holds, and the one showing now.
+        guard let archived = mainResourceURL(archive), allowed(archived),
+              let now = web.url, now == tab.tab?.currentURL, allowed(now) else {
+            throw ExtensionHost.Failure("Don't have permissions required to capture this page.")
+        }
         return try mhtml(archive, title: web.title ?? "", date: .now).base64EncodedString()
+    }
+
+    /// The address of the document a WebKit web archive holds.
+    nonisolated static func mainResourceURL(_ archive: Data) -> URL? {
+        guard let root = try? PropertyListSerialization.propertyList(from: archive, format: nil) as? [String: Any],
+              let main = root["WebMainResource"] as? [String: Any],
+              let url = main["WebResourceURL"] as? String else { return nil }
+        return URL(string: url)
     }
 
     /// A WebKit web archive (a property list) as MHTML: the main resource first, then every

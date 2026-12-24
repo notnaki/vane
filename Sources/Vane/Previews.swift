@@ -385,6 +385,9 @@ import VaneCore
             guard !Task.isCancelled, self.latest == id, Previews.enabled,
                   !BatterySaver.shared.isActive else { return }
             web.customUserAgent = ActAsChrome.userAgent(for: url, profileID: tab.profileID, isPrivate: tab.isPrivate)
+            // The view's own store, so it needs the profile's proxies of the moment.
+            let store = web.configuration.websiteDataStore, proxies = ProfileProxies.proxies(for: tab.profileID)
+            if !proxies.isEmpty || !store.proxyConfigurations.isEmpty { store.proxyConfigurations = proxies }
             self.navigation = web.load(URLRequest(url: target))
             if !tab.isPrivate { self.monitorSession(id) }
             self.paintTask = Task(priority: .utility) { [weak self] in await self?.paint(id: id, web: web) }

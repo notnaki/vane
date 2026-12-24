@@ -31,7 +31,7 @@ package struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
     // Sendable. Only its documented concurrent read/set/synchronize API crosses here.
     private struct Preferences: @unchecked Sendable { let defaults: UserDefaults }
 
-    @Published package private(set) var items: [LocalFilterSource] = []
+    @Published package private(set) var items: [LocalFilterSource] = [] { didSet { poll() } }
     @Published package private(set) var updating: Set<UUID> = []
     @Published package private(set) var storageError: String?
     private let loading: Task<[LocalFilterSource], Error>
@@ -45,6 +45,7 @@ package struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
     private let changed: () -> Void
     private let gate = BlockerAsyncGate()
     private var timer: Timer?
+    private var started = false
     private var wakeObserver: NSObjectProtocol?
     private var scheduledRefresh: Task<Void, Never>?
     /// File identity, size and times at each source's last accepted read. Automatic
@@ -83,14 +84,21 @@ package struct LocalFilterSource: Codable, Equatable, Identifiable, Sendable {
     /// Poll the pathname, not an inode: atomic editor replacement, missing files and
     /// repaired drives all recover. Only one bounded worker batch may be scheduled.
     package func start() {
+        guard !started else { return }
+        started = true
+        poll()
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
+            object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.scheduleRefresh() } }
+        scheduleRefresh()
+    }
+    /// Only while a file is linked to follow: hardly anyone has one.
+    private func poll() {
+        guard started, items.contains(where: { $0.enabled && $0.automaticUpdates }) else { timer?.invalidate(); timer = nil; return }
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.scheduleRefresh() }
         }
         timer?.tolerance = 3
-        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
-            object: nil, queue: .main) { [weak self] _ in Task { @MainActor in self?.scheduleRefresh() } }
-        scheduleRefresh()
     }
     private func scheduleRefresh() {
         guard scheduledRefresh == nil else { return }

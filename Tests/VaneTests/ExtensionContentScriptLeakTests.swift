@@ -106,4 +106,47 @@ final class ExtensionContentScriptLeakTests: XCTestCase {
         context.evaluateScript("fire('pageshow', {persisted: true})")
         XCTAssertEqual(counts(context), [1, 2, 1, 1, 1])
     }
+
+    /// WebKit never closes a port a page leaves behind, and closes one nothing refers to at once.
+    func testPortsCloseWithThePage() throws {
+        let context = try prelude()
+        context.evaluateScript("""
+            let opened = 0;
+            const closed = [], heard = [];
+            // Shared by both: a new API after an update makes ports the same way.
+            var connect = function ({name}) {
+              const id = 'port ' + opened++, port = {name, onMessage: new Event(id + ' message'), onDisconnect: new Event(id + ' gone')};
+              port.disconnect = () => { if (closed.includes(name)) return; closed.push(name); live.get(id + ' gone').forEach(call => call(port)); };
+              return port;
+            };
+            const api = () => ({runtime: {onMessage: new Event('new message'), onConnect: new Event('new connect'), connect, getManifest: () => ({manifest_version: 3})}});
+            globalThis.chrome = api();
+            """)
+        context.evaluateScript(ExtensionChromiumGaps.contentScript)
+        func state() -> String? { context.evaluateScript("closed.join() + ' heard ' + heard.join()")?.toString() }
+        context.evaluateScript("""
+            const open = name => { const port = chrome.runtime.connect({name}); port.onDisconnect.addListener(() => heard.push(name)); return port; };
+            open('left'); open('ended by itself').disconnect();
+            """)
+        XCTAssertEqual(state(), "ended by itself heard ended by itself")
+        context.evaluateScript("fire('pagehide')")
+        XCTAssertEqual(state(), "ended by itself heard ended by itself", "The page may still say goodbye")
+        context.evaluateScript("open('goodbye'); fire('visibilitychange'); open('too late')")
+        XCTAssertEqual(state(), "ended by itself,left,goodbye,too late heard ended by itself")
+        context.evaluateScript("fire('pageshow', {persisted: true}); open('back again')")
+        XCTAssertEqual(state(), "ended by itself,left,goodbye,too late heard ended by itself")
+    }
+
+    /// After an update the same page has the new version's API: its listeners go with the page too.
+    func testAReplacedAPIIsReleasedAsWell() throws {
+        let context = try prelude()
+        context.evaluateScript("globalThis.chrome = {runtime: {onMessage: new Event('updated'), onConnect: new Event('updated connect'), getManifest: () => ({manifest_version: 3})}}")
+        context.evaluateScript(ExtensionChromiumGaps.contentScript)
+        context.evaluateScript("chrome.runtime.onMessage.addListener(listener)")
+        XCTAssertEqual(context.evaluateScript("count('updated')")?.toInt32(), 1)
+        context.evaluateScript("fire('pagehide')")
+        XCTAssertEqual(context.evaluateScript("count('updated')")?.toInt32(), 0)
+        context.evaluateScript("fire('pageshow', {persisted: true})")
+        XCTAssertEqual(context.evaluateScript("count('updated')")?.toInt32(), 1)
+    }
 }

@@ -102,6 +102,7 @@ import WebKit
             // PIPPanel hosts a remotely rendered video; PIPAgent owns the visible window
             // and mouse events. A subview in that host is painted but cannot be clicked.
             let frame = window.frame
+            PictureInPicture.lastPanelFrame = frame
             let wanted = NSRect(x: frame.maxX - 84, y: frame.maxY - 40, width: 76, height: 34)
             if panel.frame != wanted { panel.setFrame(wanted, display: true) }
             if frame.contains(pointer) {
@@ -117,6 +118,7 @@ import WebKit
             tracking?.cancel()
             tracking = nil
             restoreVideo()
+            if videoView == nil { PictureInPicture.lastPanelFrame = nil }
             nativeSession?.endPresentation()
             panel.orderOut(nil)
             panel.close()

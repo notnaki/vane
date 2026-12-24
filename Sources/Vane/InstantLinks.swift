@@ -85,7 +85,7 @@ import Foundation
     /// three all resolved. ponytail: ceiling is that a five-query input takes five round
     /// trips and may still trip the limiter — at which point the extra tabs open on their
     /// DuckDuckGo results pages.
-    static func targets(for input: String, isPrivate: Bool = false,
+    static func targets(for input: String, isPrivate: Bool = false, profileID: UUID = ProfileManager.defaultID,
                         using requestSession: URLSession? = nil) async -> [URL] {
         // Worked out up front: every query already has an answer before a single request
         // goes out, which is what makes "fall back" a one-liner instead of a code path.
@@ -97,7 +97,7 @@ import Foundation
         }
         var out: [URL] = []
         for (query, fallback, resolve) in planned {
-            let result = resolve ? await CommandsHooks.topResult(query, isPrivate,
+            let result = resolve ? await CommandsHooks.topResult(query, isPrivate, profileID,
                                                                 requestSession) : nil
             out.append(result ?? fallback)
         }

@@ -10,6 +10,14 @@ import XCTest
         WebKitStartup.prepare()
     }
 
+    func testAPageTheSiteMadeIsNamedByTheSite() {
+        func shown(_ raw: String) -> String { WebsitePopupWindow.shownAddress(URL(string: raw)) }
+        XCTAssertEqual(shown("blob:https://site.test/1b2c"), "blob:https://site.test")
+        XCTAssertEqual(shown("data:text/html,hi"), "data:")
+        XCTAssertEqual(shown("https://site.test:8443/a?b"), "https://site.test:8443")
+        XCTAssertEqual(shown("about:blank"), "about:blank")
+    }
+
     func testDeletingProfileClosesOnlyItsWebsitePopups() async throws {
         // Never inherit a pending or prohibited policy from an earlier fixture.
         let callerPolicy = NSApp.activationPolicy()

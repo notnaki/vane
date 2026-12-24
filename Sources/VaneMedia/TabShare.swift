@@ -53,7 +53,8 @@ import vane
         init(_ tab: Tab) { self.tab = tab }
         func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
             MainActor.assumeIsolated {
-                guard let tab, let web = tab.existingWeb, message.webView === web,
+                // Only the user's own click or key counts.
+                guard let tab, let web = tab.existingWeb, message.webView === web, tab.hasRecentUserInput,
                       TabShareService.mayAsk(message.frameInfo, in: tab) else { return }
                 gestures[tab.id] = .now
             }
@@ -267,7 +268,9 @@ import vane
         // The click must be the user's, seen by the world the page cannot reach. Without it,
         // the page gets whatever WebKit itself says to a call with no gesture. Five seconds,
         // Chrome's transient activation.
-        guard let gesture = gestures.removeValue(forKey: tab.id), ContinuousClock.now - gesture < .seconds(5) else { return webkit }
+        // With no recent input the request is refused here.
+        guard let gesture = gestures.removeValue(forKey: tab.id), ContinuousClock.now - gesture < .seconds(5)
+        else { return tab.hasRecentUserInput ? webkit : ["choice": "cancel"] }
         let frame = message.frameInfo
         // The document that asked: the question goes away with it (`choose`), and nothing is
         // done for whatever document is in its place once the picker answers.

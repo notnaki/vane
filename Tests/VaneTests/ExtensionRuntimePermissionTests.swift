@@ -116,6 +116,47 @@ import XCTest
         XCTAssertFalse(restored.hasAccess(to: URL(string: "https://example.test/page")!))
         XCTAssertFalse(host.controller.extensionContexts.contains(context))
     }
+    func testASiteTurnedOffStaysOffAfterARelaunch() async throws {
+        try Data(#"{"manifest_version":3,"name":"Runtime Fixture","version":"1.0","host_permissions":["<all_urls>"]}"#.utf8)
+            .write(to: folder.appendingPathComponent("manifest.json"))
+        let off = URL(string: "https://off.test/page")!, on = URL(string: "https://on.test/page")!
+        func settle() async { for _ in 0..<5 { await withCheckedContinuation { done in RunLoop.main.perform { done.resume() } } } }
+        func relaunched() async throws -> WKWebExtensionContext {
+            await settle()
+            ExtensionHost.forget(profile)
+            let host = ExtensionHost.host(for: profile)
+            let deadline = ContinuousClock.now + .seconds(10)
+            while host.installed.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            return try XCTUnwrap(host.installed.first)
+        }
+        var (_, context) = try await load()
+        XCTAssertTrue(context.hasAccess(to: off))
+        context.setPermissionStatus(.deniedExplicitly, for: off)
+        context = try await relaunched()
+        XCTAssertFalse(context.hasAccess(to: off))
+        XCTAssertTrue(context.hasAccess(to: on))
+        ExtensionHost.host(for: profile).revokeRuntimeAccess(context)
+        XCTAssertFalse(context.hasAccess(to: off), "revoking access gives none back")
+        // Allowed again on a site under it, which its being off hid, and that lasts too.
+        SiteControl.setAccess(true, of: context, to: URL(string: "https://mail.off.test/page")!)
+        context = try await relaunched()
+        XCTAssertTrue(context.hasAccess(to: off))
+        XCTAssertTrue(context.hasAccess(to: URL(string: "https://mail.off.test/page")!))
+        let host = ExtensionHost.host(for: profile)
+        context.setPermissionStatus(.deniedExplicitly, for: off)
+        await settle()
+        XCTAssertEqual(host.deniedSites.count, 1)
+        // What the extension's own request turns back on, and so names: nothing for every site.
+        func turnedOff(_ site: String) throws -> [String] {
+            ExtensionHost.turnedOff(over: [try WKWebExtension.MatchPattern(string: site)], in: context).map(\.string)
+        }
+        XCTAssertEqual(try turnedOff("https://mail.off.test/x/*"), ["*://*.off.test/*"])
+        XCTAssertEqual(try turnedOff("https://on.test/*"), [])
+        XCTAssertEqual(try turnedOff("<all_urls>"), [])
+        host.remove(context)
+        XCTAssertTrue(host.deniedSites.isEmpty, "gone with the extension")
+    }
+
     private func options(_ context: WKWebExtensionContext) async throws -> WKWebView {
         let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: try XCTUnwrap(context.webViewConfiguration))
         view = web

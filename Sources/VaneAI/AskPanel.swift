@@ -71,6 +71,11 @@ struct AskPanel: View {
                                                 .font(Look.Typography.secondary.font).lineSpacing(3)
                                                 .foregroundStyle(.primary.opacity(0.85))
                                                 .textSelection(.enabled)
+                                                // Opens like a link on a page.
+                                                .environment(\.openURL, OpenURLAction { url in
+                                                    ExternalApps.openFromAnswer(url, tab: tab, in: store)
+                                                    return .handled
+                                                })
                                         }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)

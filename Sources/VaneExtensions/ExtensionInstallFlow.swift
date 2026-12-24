@@ -121,8 +121,10 @@ extension ExtensionHost {
 
     /// Store downloads reserve the same operation key as activation. Removing or
     /// disabling during any await invalidates that reservation and cannot resurrect it.
+    /// `latest` can say which version the store has before anything is downloaded.
     @discardableResult
     package func installStore(_ source: ChromeWebStore, automatic: Bool = false,
+        latest: @Sendable (ChromeWebStore) async -> String? = { _ in nil },
         fetch: @Sendable (ChromeWebStore, URL) async throws -> URL = { try await $0.prepare(in: $1) },
         review: @MainActor (ExtensionConsent.Review) -> Bool = ExtensionConsent.ask) async throws -> Bool {
         guard source.isValid, !invalidated, profileID != Profile.incognito.id else { throw CancellationError() }
@@ -132,13 +134,19 @@ extension ExtensionHost {
         operations[path] = token
         rebuild()
         defer { if operations[path] == token { operations[path] = nil }; rebuild() }
+        var checkedSource = source
+        if let old = records[path], let version = await latest(source), !ChromeWebStore.isNewer(version, than: old.version) {
+            guard !invalidated, operations[path] == token else { throw CancellationError() }
+            checkedSource.checkedAt = Date()
+            try markCurrent(path, checkedSource)
+            return false
+        }
         let workspace = FileManager.default.temporaryDirectory.appendingPathComponent("vane-store-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: workspace) }
         let folder = try await fetch(source, workspace)
         try Task.checkCancellation()
         guard !invalidated, operations[path] == token else { throw CancellationError() }
-        var checkedSource = source
         checkedSource.checkedAt = Date()
         let manifest = try Self.validate(folder)
         if let old = records[path], let version = manifest["version"] as? String,
@@ -156,17 +164,27 @@ extension ExtensionHost {
                 } catch { repair = true }
             }
             if !repair {
-                var next = records
-                next[path]?.store = checkedSource
-                try codeStore.save(next)
-                records = next
-                if disabled.contains(path) || loaded.contains(where: { $0.path == path }) { failures[path] = nil }
+                try markCurrent(path, checkedSource)
                 return false
             }
         }
         return try await loadCandidate(folder, path: path, installing: folders[path] == nil,
             replacing: folders[path] != nil, enable: !disabled.contains(path), storeSource: checkedSource,
             operationToken: token, automatic: automatic, review: review)
+    }
+
+    /// An update nobody asked for: it says nothing when there is none, and never repairs.
+    func updateFromStore(_ source: ChromeWebStore) async throws -> Bool {
+        try await installStore(source, automatic: true, latest: { await $0.latestVersion() }, review: { _ in false })
+    }
+
+    /// The store has nothing newer than what is installed.
+    private func markCurrent(_ path: String, _ checked: ChromeWebStore) throws {
+        var next = records
+        next[path]?.store = checked
+        try codeStore.save(next)
+        records = next
+        if disabled.contains(path) || loaded.contains(where: { $0.path == path }) { failures[path] = nil }
     }
 
     func scheduleStoreUpdates() {
@@ -189,18 +207,31 @@ extension ExtensionHost {
         return (error as? URLError).map { codes.contains($0.code) } ?? false
     }
 
+    /// Whether a page of the extension's own is open: a tab in any Space, a window, a popup,
+    /// its side panel.
+    func showsPages(at path: String) -> Bool {
+        guard let context = loaded.first(where: { $0.path == path })?.context else { return false }
+        return extensionContexts(context).contains { !["BACKGROUND", "OFFSCREEN_DOCUMENT"].contains($0["contextType"] as? String ?? "") }
+            || pages.contains { $0.context === context && ($0.window.isVisible || $0.window.isMiniaturized) }
+            || TabStore.all.contains { $0.profileID == profileID && $0.everyTab.contains { $0.extensionPageContext === context } }
+            || WebsitePopupWindow.live.contains { $0.tab.extensionPageContext === context }
+    }
+
     func checkStoreUpdates() {
         guard !invalidated else { return }
         let now = Date()
         for (path, record) in records {
             guard let source = record.store, operations[path] == nil, restoring[path] == nil else { continue }
             let checked = storeCheckDates[path] ?? source.checkedAt ?? .distantPast
+            // An update closes the extension's own pages, and with them what is typed there: as
+            // in Chrome it waits for them, though not for one that is never closed.
+            let interval: TimeInterval = showsPages(at: path) ? 7 * 86_400 : 86_400
             // A check dated ahead of the clock (it was set back) is due, not a wait until then.
-            guard now < checked || now.timeIntervalSince(checked) >= 86_400 else { continue }
+            guard now < checked || now.timeIntervalSince(checked) >= interval else { continue }
             storeCheckDates[path] = now
             Task { [weak self] in
                 guard let self, !invalidated else { return }
-                do { _ = try await installStore(source, automatic: true, review: { _ in false }) }
+                do { _ = try await updateFromStore(source) }
                 catch is CancellationError { }
                 // The Mac woke before its network did: nothing is wrong with the extension,
                 // and the next hourly tick asks again.
@@ -255,6 +286,7 @@ extension ExtensionHost {
         legacyMetadata[path] = nil
         disabled.remove(path)
         ExtensionUserScriptsAPI.forget(path: path, profileID: profileID)
+        deniedSites[path] = nil
         saveManagement()
         setPins(pins.filter { $0 != path })
         if let runtimeID {
@@ -450,7 +482,7 @@ extension ExtensionHost {
             if enable {
                 try deactivate(path)
                 replaced = true
-                let context = try makeContext(ext, identity: identity, runtimeID: storeSource?.id,
+                let context = try makeContext(ext, path: path, identity: identity, runtimeID: storeSource?.id,
                     safariScheme: record.usesSafariWebExtensionScheme == true, pageHost: record.pageHost,
                     nativeMessagingErrorCompatibilityVersion: record.nativeMessagingErrorCompatibilityVersion)
                 candidates[path] = context
@@ -712,7 +744,7 @@ extension ExtensionHost {
                 for: record.required, optional: record.optional, safari: true)
             if enable {
                 try deactivate(path); replaced = true
-                let context = try makeContext(ext, identity: identity, runtimeID: candidate.source.runtimeID,
+                let context = try makeContext(ext, path: path, identity: identity, runtimeID: candidate.source.runtimeID,
                     nativeMessagingErrorCompatibilityVersion: record.nativeMessagingErrorCompatibilityVersion, safari: true)
                 candidates[path] = context
                 try await waitForDataPurge(candidate.source.runtimeID, checkLifetime: checkLifetime)
@@ -880,7 +912,7 @@ extension ExtensionHost {
         return URL(string: "\(scheme)://\(identity.lowercased())/")
     }
 
-    func makeContext(_ ext: WKWebExtension, identity: String, runtimeID: String? = nil, safariScheme: Bool = false, pageHost: String? = nil,
+    func makeContext(_ ext: WKWebExtension, path: String, identity: String, runtimeID: String? = nil, safariScheme: Bool = false, pageHost: String? = nil,
                              nativeMessagingErrorCompatibilityVersion: Int? = nil, safari: Bool = false) throws -> WKWebExtensionContext {
         if safari { markSafariPages(host: identity.lowercased()) }
         let context = WKWebExtensionContext(for: ext)
@@ -911,6 +943,9 @@ extension ExtensionHost {
             context.setPermissionStatus(.grantedExplicitly, for: permission)
         }
         for pattern in ext.requestedPermissionMatchPatterns.union(ext.allRequestedMatchPatterns) { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
+        for site in deniedSites[path] ?? [] {
+            if let pattern = try? WKWebExtension.MatchPattern(string: site) { context.setPermissionStatus(.deniedExplicitly, for: pattern) }
+        }
         return context
     }
 
@@ -939,7 +974,7 @@ extension ExtensionHost {
         // Record access is checked against the actual code before anything can execute.
         guard ExtensionAccess(ext) == record.required else { throw Failure("The accepted extension files changed. Choose " + (record.safari == nil ? "Update from Folder" : "Update from App") + " to validate and review a fresh copy.") }
         try checkLifetime()
-        let context = try makeContext(ext, identity: record.identity, runtimeID: record.safari?.runtimeID ?? record.store?.id,
+        let context = try makeContext(ext, path: path, identity: record.identity, runtimeID: record.safari?.runtimeID ?? record.store?.id,
             safariScheme: record.usesSafariWebExtensionScheme == true, pageHost: record.pageHost,
             nativeMessagingErrorCompatibilityVersion: record.nativeMessagingErrorCompatibilityVersion, safari: record.safari != nil)
         access?.apply(to: context)

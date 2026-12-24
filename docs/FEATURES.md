@@ -243,7 +243,9 @@ It works like Safari's Add to Dock:
 - The app has no extensions, password autofill or iCloud sync. To remove it, move it to the
   Trash.
 
-Adding the same site again from the same profile rebuilds the app in place.
+Adding the same site again from the same profile replaces the app with a fresh one: it
+starts signed in again, and the old copy's other data (site settings, camera and microphone
+answers) is not kept.
 
 
 - Reader and offline saves work on articles. Very short, paywalled, or embedded content

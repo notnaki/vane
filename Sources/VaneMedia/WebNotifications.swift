@@ -271,7 +271,8 @@ import vane
                 let answer = { SitePermissions.effective(scope: scope, type: .notifications, tabID: tab.id) }
                 switch body["op"] as? String {
                 case "request":
-                    guard answer() == nil, body["gesture"] as? Bool == true else { replyHandler(state(answer()), nil); return }
+                    // Only the user's own click or key counts.
+                    guard answer() == nil, body["gesture"] as? Bool == true, tab.hasRecentUserInput else { replyHandler(state(answer()), nil); return }
                     SitePermissions.handle(origin: message.frameInfo.securityOrigin, frame: message.frameInfo,
                                            type: .notifications, tab: tab, web: web) { decision in
                         if decision == .grant { WebNotificationService.authorize() }
@@ -303,7 +304,7 @@ import vane
                         // One icon load per tab at a time: a page showing many at once gets the rest without.
                         if let icon = (body["icon"] as? String).flatMap(URL.init(string:)),
                            !HTTPSOnly.reachesLocal(icon, from: scope.host), loadingIcon.insert(tabID).inserted {
-                            file = await Self.iconFile(icon)
+                            file = await Self.iconFile(icon, session: Self.iconSessions.session(for: tab.profileID))
                             loadingIcon.remove(tabID)
                         }
                         defer { if let file { try? FileManager.default.removeItem(at: file) } }
@@ -338,7 +339,7 @@ import vane
             }
         }
 
-        private static let iconSession: URLSession = {
+        private static let iconSessions = ProfileSessions(delegate: FaviconRequestPolicy()) {
             let configuration = URLSessionConfiguration.ephemeral
             configuration.httpCookieAcceptPolicy = .never
             configuration.httpShouldSetCookies = false
@@ -347,15 +348,15 @@ import vane
             configuration.timeoutIntervalForRequest = 3
             configuration.timeoutIntervalForResource = 5
             configuration.httpAdditionalHeaders = ["User-Agent": InstantLinks.userAgent]
-            return URLSession(configuration: configuration, delegate: FaviconRequestPolicy(), delegateQueue: nil)
-        }()
+            return configuration
+        }
 
         /// Best effort: an http(s) or data image of up to 1 MB, fetched without cookies, into
         /// a temporary file the caller deletes. A bigger body is cut off as it streams.
-        nonisolated static func iconFile(_ url: URL) async -> URL? {
+        nonisolated static func iconFile(_ url: URL, session: URLSession) async -> URL? {
             guard ["http", "https", "data"].contains(url.scheme?.lowercased()) else { return nil }
             let limit = 1 << 20
-            guard let (bytes, response) = try? await iconSession.bytes(for: URLRequest(url: url)) else { return nil }
+            guard let (bytes, response) = try? await session.bytes(for: URLRequest(url: url)) else { return nil }
             defer { bytes.task.cancel() }
             guard response.expectedContentLength <= limit, (response as? HTTPURLResponse)?.statusCode ?? 200 == 200,
                   let type = response.mimeType, type.hasPrefix("image/") else { return nil }

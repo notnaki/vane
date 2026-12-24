@@ -5,6 +5,9 @@ import UniformTypeIdentifiers
 #if canImport(VaneCore)
 import VaneCore
 #endif
+#if canImport(vane)
+import vane
+#endif
 
 /// Site web apps: the XPC contract between Vane and the unsandboxed WebAppInstaller
 /// service, and the bundle building the service does. Compiled into both (make-app.sh lists
@@ -13,11 +16,14 @@ import VaneCore
 /// The service is unsandboxed so the app it writes to ~/Applications carries no quarantine
 /// and can be ad-hoc signed. Everything it is sent is checked here as untrusted input.
 @objc package protocol VaneWebAppInstalling {
-    /// `request` keys: name, bundleID, startURL, scope. `icon` is raw 1024² premultiplied sRGB
-    /// RGBA (AppIconPersistence's wire format), never an encoded image. Replies with the
-    /// installed app's path, or nil and an error message.
+    /// `request` keys: name, bundleID, startURL, scope, and optionally replaces (the ids,
+    /// space-separated, the same site and profile was installed under before). `icon` is raw
+    /// 1024² premultiplied sRGB RGBA (AppIconPersistence's wire format), never an encoded
+    /// image. Replies with the installed app's path and the designated requirement it was
+    /// signed with (read before the app left the installer's own folder), or nils and an
+    /// error message.
     func install(_ request: [String: String], icon: Data,
-                 withReply reply: @escaping @Sendable (String?, String?) -> Void)
+                 withReply reply: @escaping @Sendable (String?, String?, String?) -> Void)
 }
 
 package enum WebAppBundle {
@@ -39,35 +45,69 @@ package enum WebAppBundle {
         return host
     }
 
+    /// What a copy of the template must be signed as. In a Developer ID build that is the
+    /// service's own requirement (its signer) under the template's identifier; an ad-hoc
+    /// build has only the template's own hash to go by.
+    static func templateRequirement(service: String, template: String?) -> String? {
+        let own = "identifier \"\(serviceName)\""
+        guard service.contains(own) else { return template }
+        return service.replacingOccurrences(of: own, with: "identifier \"\(WebAppRules.bundlePrefix)template\"")
+    }
+
+    /// Apps added before per-install ids, which take no links until their site is added again.
+    package static func outdated(in folder: URL) -> [(id: String, name: String)] {
+        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .compactMap { app in
+                guard app.pathExtension == "app", let info = info(app), info.scope != nil,
+                      isWebAppID(info.id, hexDigits: 12) else { return nil }
+                return (id: info.id, name: app.deletingPathExtension().lastPathComponent)
+            }
+            .sorted { $0.name < $1.name }
+    }
+
     /// Builds the app in a temporary folder next to `folder`, signs it, and moves it into
-    /// `folder`. An app with the same bundle id already there is replaced (same name or not:
-    /// the user may have renamed it); any other app keeps its name and this one gets " 2".
-    static func build(template: URL, request: [String: String], icon: Data,
-                      entitlements: URL, into folder: URL) throws -> URL {
+    /// `folder`; returns where it went and its signature. An app already there with the same
+    /// bundle id (or one of the `replaces` ids) and the same scope is replaced (same name or
+    /// not: the user may have renamed it); any other app keeps its name and this one gets
+    /// " 2". An app for another scope is never replaced: one under this very bundle id fails
+    /// the install instead.
+    static func build(template: URL, templateRequirement: String, request: [String: String], icon: Data,
+                      entitlements: URL, into folder: URL) throws -> (app: URL, signature: String) {
+        let replaced = (request["replaces"] ?? "").split(separator: " ").map(String.init)
         guard let rawName = request["name"], let bundleID = request["bundleID"],
               let startString = request["startURL"], let scopeString = request["scope"],
               let start = URL(string: startString), let scope = URL(string: scopeString),
               ["http", "https"].contains(start.scheme?.lowercased() ?? ""),
               ["http", "https"].contains(scope.scheme?.lowercased() ?? ""),
               WebAppRules.inScope(start, scope: scope),
-              bundleID.hasPrefix(WebAppRules.bundlePrefix),
-              bundleID.dropFirst(WebAppRules.bundlePrefix.count).allSatisfy({ "0123456789abcdef".contains($0) }),
-              bundleID.count == WebAppRules.bundlePrefix.count + 12
+              isWebAppID(bundleID, hexDigits: 32),
+              replaced.allSatisfy({ isWebAppID($0, hexDigits: 12) || isWebAppID($0, hexDigits: 32) })
         else { throw Failure(description: "invalid request") }
         let name = WebAppRules.fileName(rawName)
         guard let icns = icns(fromPixels: icon) else { throw Failure(description: "invalid icon") }
 
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let ids = Set([bundleID] + replaced)
+        let existing = ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "app" }
+        if existing.contains(where: { info($0)?.id == bundleID && !replaceable($0, ids: ids, scope: scope) }) {
+            throw Failure(description: "another site's app is installed under this id")
+        }
         let scratch = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                  appropriateFor: folder, create: true)
         defer { try? fm.removeItem(at: scratch) }
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scratch.path)
         let app = scratch.appendingPathComponent(name + ".app")
         try fm.copyItem(at: template, to: app)
         // copyItem keeps extended attributes: a Vane.app dragged out of a downloaded disk
         // image would pass its quarantine to every file here, and Gatekeeper would then block
         // this ad-hoc signed app on first launch.
         removeQuarantine(app)
+        // The copy, not the original: what is checked is what gets signed.
+        guard AppIconPersistence.verified(app, requirement: templateRequirement) else {
+            throw Failure(description: "the web-app template in this copy of Vane is damaged")
+        }
 
         let plistURL = app.appendingPathComponent("Contents/Info.plist")
         guard var plist = NSDictionary(contentsOf: plistURL) as? [String: Any] else {
@@ -85,25 +125,52 @@ package enum WebAppBundle {
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)
         try icns.write(to: resources.appendingPathComponent("AppIcon.icns"))
 
-        // The explicit designated requirement names the bundle id rather than the cdhash, so
-        // a rebuilt app is still the same app to the sandbox container and to TCC.
-        try run("/usr/bin/codesign", ["--force", "--sign", "-",
-                                      "-r", "=designated => identifier \"\(bundleID)\"",
+        // No explicit requirement: an ad-hoc signature's designated requirement is then its
+        // cdhash, so the sandbox container and camera/microphone grants belong to this exact
+        // build. A rebuild is a new app to them.
+        try run("/usr/bin/codesign", ["--force", "--sign", "-", "--options", "runtime",
                                       "--entitlements", entitlements.path, app.path])
+        // Read here, before the move, and sent back with the reply.
+        guard let signature = AppIconPersistence.signingRequirement(for: app), signature.hasPrefix("cdhash H\"")
+        else { throw Failure(description: "the signed app has no cdhash requirement") }
+        // Checked whole before it can replace a working copy. Vane checks the same hash again
+        // at the destination before it records the app or sends the login (WebApps.record).
+        guard AppIconPersistence.verified(app, requirement: "identifier \"\(bundleID)\" and (\(signature))"),
+              (try? Data(contentsOf: plistURL)) == data
+        else { throw Failure(description: "the new app changed while it was being signed") }
 
-        let target = destination(for: name, bundleID: bundleID, in: folder)
+        let target = destination(for: name, in: folder) { replaceable($0, ids: ids, scope: scope) }
         if fm.fileExists(atPath: target.path) {
             _ = try fm.replaceItemAt(target, withItemAt: app)
         } else {
             try fm.moveItem(at: app, to: target)
         }
-        // A rename by the user leaves the old copy under another name: drop it.
-        for other in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        where other.pathExtension == "app" && other.lastPathComponent != target.lastPathComponent
-            && Bundle(url: other)?.bundleIdentifier == bundleID {
+        // A rename by the user, or the shorter id of an older install, leaves the old copy
+        // under another name: drop it.
+        for other in existing
+        where other.lastPathComponent != target.lastPathComponent && replaceable(other, ids: ids, scope: scope) {
             try? fm.trashItem(at: other, resultingItemURL: nil)
         }
-        return target
+        return (target, signature)
+    }
+
+    static func isWebAppID(_ id: String, hexDigits: Int) -> Bool {
+        id.hasPrefix(WebAppRules.bundlePrefix) && id.count == WebAppRules.bundlePrefix.count + hexDigits
+            && id.dropFirst(WebAppRules.bundlePrefix.count).allSatisfy { "0123456789abcdef".contains($0) }
+    }
+
+    /// Read from disk each time (Bundle caches by path, and this service outlives installs).
+    static func info(_ app: URL) -> (id: String, scope: String?)? {
+        guard let plist = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
+              let id = plist["CFBundleIdentifier"] as? String else { return nil }
+        return (id, plist[WebAppRules.scopeKey] as? String)
+    }
+
+    /// One of `ids`, made for the same scope: the same web app, which this install updates.
+    static func replaceable(_ app: URL, ids: Set<String>, scope: URL) -> Bool {
+        guard let info = info(app), ids.contains(info.id), let theirs = info.scope.flatMap(URL.init(string:))
+        else { return false }
+        return theirs.absoluteString == scope.absoluteString
     }
 
     static func removeQuarantine(_ root: URL) {
@@ -114,13 +181,13 @@ package enum WebAppBundle {
         for path in paths { removexattr(path, "com.apple.quarantine", XATTR_NOFOLLOW) }
     }
 
-    static func destination(for name: String, bundleID: String, in folder: URL) -> URL {
+    static func destination(for name: String, in folder: URL, replacing: (URL) -> Bool) -> URL {
         let fm = FileManager.default
         var n = 1
         while true {
             let candidate = folder.appendingPathComponent((n == 1 ? name : "\(name) \(n)") + ".app")
             if !fm.fileExists(atPath: candidate.path) { return candidate }
-            if Bundle(url: candidate)?.bundleIdentifier == bundleID { return candidate }
+            if replacing(candidate) { return candidate }
             n += 1
         }
     }
