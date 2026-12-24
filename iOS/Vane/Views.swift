@@ -1609,7 +1609,7 @@ struct SettingsView: View {
                     Toggle(isOn: $sync.enabled) { Self.row("Sync with iCloud", "icloud.fill", .blue) }.disabled(!sync.available)
                     Toggle(isOn: $library.syncHistory) { Self.row("Include History", "clock.fill", .indigo) }.disabled(!sync.enabled)
                     // Spoken when it's done, or stopped by a problem: the row only says so to whoever is looking at it.
-                    Button { Task { await sync.run(); UIAccessibility.post(notification: .announcement, argument: sync.status) } } label: {
+                    Button { Task { await sync.syncEverything(); UIAccessibility.post(notification: .announcement, argument: sync.status) } } label: {
                         LabeledContent {
                             // Problems always show; "Up to date" becomes when.
                             Text(sync.busy ? "Syncing…" : sync.status == "Up to date" ? sync.lastSuccess.map { "Synced \($0.formatted(date: .omitted, time: .shortened))" } ?? sync.status : sync.status)

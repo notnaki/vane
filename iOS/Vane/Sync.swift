@@ -112,6 +112,9 @@ import UIKit
         return status == "Up to date"
     }
 
+    /// The Sync Now button: applies everything again, as on the Mac.
+    func syncEverything() async { settled = nil; await run() }
+
     func run() async {
         guard enabled, available else { return }
         guard !busy else { again = true; return }

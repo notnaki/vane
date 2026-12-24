@@ -7,6 +7,8 @@ import AVFoundation
     private var model: AppModel { .shared }
     private var browser: Browser { model.browser }
     @Environment(\.scenePhase) private var phase
+    /// Vane has been in the background since it was last in front.
+    @State private var away = false
     var body: some Scene {
         WindowGroup {
             RootView().environment(model.library).environment(model.browser).environment(model.sync)
@@ -21,9 +23,15 @@ import AVFoundation
                 }
         }
         .onChange(of: phase) { _, phase in
-            if phase == .active { model.browser.archiveIdle(); Task { await model.sync.run() } }
+            if phase == .active {
+                model.browser.archiveIdle()
+                // Control Center, a notification or a Face ID prompt also ends here: no second
+                // exchange within a minute for those. Coming back from another app always syncs.
+                if away || (model.sync.lastSuccess?.timeIntervalSinceNow ?? -.infinity) < -60 { Task { await model.sync.run() } }
+                away = false
+            }
             // Pending tab and history writes land before the app can be suspended.
-            if phase == .background { model.browser.flush(wait: true); model.library.flush(); model.sync.finishInBackground() }
+            if phase == .background { away = true; model.browser.flush(wait: true); model.library.flush(); model.sync.finishInBackground() }
         }
         // A hardware keyboard on iPad (and iPhone): the Mac's shortcuts, listed when ⌘ is held.
         .commands {
