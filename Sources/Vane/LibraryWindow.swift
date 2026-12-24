@@ -1129,6 +1129,7 @@ struct LibraryHead<Filter: View, Actions: View>: View {
             HStack(spacing: 11.5) {
                 Image(systemName: "magnifyingglass").font(.system(size: 16))
                     .foregroundStyle(Look.inkTertiary)
+                    .accessibilityHidden(true)
                 CommandField(text: $query, prompt: section.searchPrompt,
                              selectAll: false, label: section.searchPrompt, hint: "",
                              font: Look.libraryControlText.native,
@@ -2300,6 +2301,7 @@ private struct SpaceCard: View {
         .onChange(of: store.libraryOpen) { if !store.libraryOpen { editing = nil } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(space.name), \(pinned.count + today.count) page\(pinned.count + today.count == 1 ? "" : "s")")
+        .accessibilityValue(space.id == store.currentSpaceID ? "Current Space" : "")
     }
 
     /// The Space's icon and name, whose profile it belongs to, and the pencil that opens the
@@ -2362,6 +2364,8 @@ private struct SpaceCard: View {
                 .onDrag { SpaceCardDragging.provider(for: space) }
                 .vaneTooltip("Reorder \(space.name)", hint: "Drag onto any Space to move it there")
                 .accessibilityLabel("Reorder \(space.name)")
+                .accessibilityAction(named: "Move Left") { reorder(by: -1) }
+                .accessibilityAction(named: "Move Right") { reorder(by: 1) }
             Spacer(minLength: 0)
             Menu {
                 Button("Go to \(space.name)") { Library.show(space, from: store) }
@@ -2380,6 +2384,13 @@ private struct SpaceCard: View {
         }
         .padding(.horizontal, Look.inset)
         .frame(height: Look.cardRow)
+    }
+
+    /// One place along the strip, by the same drop a drag of the handle makes.
+    private func reorder(by step: Int) {
+        let list = profiles.allSpaces
+        guard let at = list.firstIndex(where: { $0.id == space.id }), list.indices.contains(at + step) else { return }
+        SpaceCardDragging.accept(SpaceCardDragging.start(space), onto: list[at + step], in: store)
     }
 
     @discardableResult private func beginEditing() -> Bool {
@@ -2523,19 +2534,11 @@ private struct PageRow: View {
             Button("Open") { open() }
             Menu("Move to Space") {
                 ForEach(destinations) { other in
-                    Button(other.name) {
-                        Task { @MainActor in
-                            await Library.moveAsync(url, from: space.id, to: other.id, pinned: pinned, profile: space.profileID, occurrence: occurrence)
-                        }
-                    }
+                    Button(other.name) { move(to: other) }
                 }
             }
             Divider()
-            Button("Copy Link") {
-                if Library.copyPageLink(url, in: space, pinned: pinned, occurrence: occurrence) {
-                    axAnnounce("Link copied.")
-                }
-            }
+            Button("Copy Link") { copyLink() }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
@@ -2543,12 +2546,30 @@ private struct PageRow: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens this page.")
         .accessibilityAction { open() }
+        .accessibilityActions {
+            ForEach(destinations) { other in Button("Move to \(other.name)") { move(to: other) } }
+            Button("Copy Link") { copyLink() }
+        }
     }
 
     /// Clicking a page in another Space goes to that Space first — a page opened out of a
     /// Space it does not belong to would be a tab in the wrong list.
     private func open() {
         Library.openPage(url, in: space, pinned: pinned, occurrence: occurrence, from: store)
+    }
+
+    private func move(to other: Space) {
+        Task { @MainActor in
+            if await Library.moveAsync(url, from: space.id, to: other.id, pinned: pinned, profile: space.profileID, occurrence: occurrence) {
+                axAnnounce("Moved to \(other.name).")
+            }
+        }
+    }
+
+    private func copyLink() {
+        if Library.copyPageLink(url, in: space, pinned: pinned, occurrence: occurrence) {
+            axAnnounce("Link copied.")
+        }
     }
 
     private func payload() -> NSItemProvider {
