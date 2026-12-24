@@ -33,6 +33,7 @@ struct SearchWidget: Widget {
 struct SearchWidgetView: View {
     @Environment(\.widgetFamily) private var family
     @Environment(\.widgetRenderingMode) private var mode
+    @Environment(\.dynamicTypeSize) private var type
     // The default Space's colours.
     private static let gradient = LinearGradient(
         colors: [Color(red: 0x8F / 255, green: 0xA6 / 255, blue: 0xDD / 255),
@@ -56,8 +57,12 @@ struct SearchWidgetView: View {
                     Text("Vane").font(.headline).foregroundStyle(plain ? .white : .black.opacity(0.6))
                     Spacer(minLength: 0)
                     HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).opacity(0.5)
+                        // The small one hasn't the width for both at the accessibility text sizes.
+                        if family != .systemSmall || !type.isAccessibilitySize {
+                            Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).opacity(0.5)
+                        }
                         Text("Search…").foregroundStyle(.secondary)
+                            .lineLimit(type > .large ? 1 : nil).minimumScaleFactor(type > .large ? 0.5 : 1)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 12).frame(height: 44)
@@ -67,6 +72,8 @@ struct SearchWidgetView: View {
                 .containerBackground(Self.gradient, for: .widget)
             }
         }
+        // A widget keeps its size: past this the text no longer fits in it.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         // One thing to press, not a name, a glyph and a field.
         .accessibilityElement(children: .ignore).accessibilityLabel("New Search in Vane").accessibilityAddTraits(.isButton)
         .widgetURL(VaneLink.search.url)

@@ -10,6 +10,8 @@ struct ThemeEditor: View {
     private let original: SpaceRow
     @State private var slot = 0
     @State private var emoji = ""
+    /// The line the Space's name takes in the preview.
+    @ScaledMetric(relativeTo: .title3) private var nameLine: CGFloat = 24
 
     init(space: SpaceRow) {
         var space = space
@@ -91,7 +93,7 @@ struct ThemeEditor: View {
             }
             .padding(14)
         }
-        .frame(height: 190)
+        .frame(height: 190 + max(0, nameLine - 24))
     }
 
     private var colours: some View {
@@ -108,8 +110,8 @@ struct ThemeEditor: View {
                     } label: {
                         Circle().fill(index < colors.count ? (Color(hex: colors[index]) ?? .gray) : .clear)
                             .overlay(Circle().strokeBorder(index == slot ? Color.primary : .primary.opacity(0.25), lineWidth: index == slot ? 2 : 1))
-                            .overlay { if index >= colors.count { Image(systemName: "plus").font(.caption.weight(.bold)) } }
-                            .frame(width: 30, height: 30)
+                            .overlay { if index >= colors.count { Image(systemName: "plus").font(.caption.weight(.bold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge) } }
+                            .frame(width: 30, height: 30).reach(x: 4, y: 7)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(index < colors.count ? "Colour \(index + 1)" : "Add colour")
@@ -125,7 +127,7 @@ struct ThemeEditor: View {
                         Circle().fill(Color(hex: hex)!)
                             .overlay(Circle().strokeBorder(.primary.opacity(0.15), lineWidth: 1))
                             .overlay { if draft.palette.indices.contains(slot), draft.palette[slot] == hex { Circle().strokeBorder(.primary, lineWidth: 2).padding(-3) } }
-                            .aspectRatio(1, contentMode: .fit)
+                            .aspectRatio(1, contentMode: .fit).reach(x: 4, y: 4)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Self.spoken(hex))
@@ -200,7 +202,7 @@ struct ThemeEditor: View {
                         if value.count > 1 { emoji = String(value.suffix(1)) }
                     }
             }
-            .padding(.horizontal, 12).frame(height: 44)
+            .padding(.horizontal, 12).room(height: 44)
             .background(GroundFill(), in: RoundedRectangle(cornerRadius: Look.rowRadius, style: .continuous))
         }
     }
@@ -208,6 +210,7 @@ struct ThemeEditor: View {
     private func iconTile<Content: View>(selected: Bool, @ViewBuilder _ content: () -> Content) -> some View {
         content().font(.system(size: 16, weight: .medium)).frame(maxWidth: .infinity).frame(height: 38)
             .background(GroundFill(strength: selected ? 2.4 : 0.8), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .reach(x: 3, y: 3)
     }
 
     private func set(_ hex: String) {
@@ -233,9 +236,12 @@ struct AppIconPicker: View {
         ("AppIcon-Candy", "Candy"), ("AppIcon-Schoolbook", "Schoolbook"),
     ]
     @Binding var current: String?
+    @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric(relativeTo: .caption2) private var column: CGFloat = 68
     var body: some View {
+        let grows = type > .large
         // Every icon at once, in rows, rather than a strip cut off at the card's edge.
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 10)], spacing: 14) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: max(68, column)), spacing: 10)], spacing: 14) {
             Group {
                 ForEach(Self.icons, id: \.title) { icon in
                     Button {
@@ -246,8 +252,8 @@ struct AppIconPicker: View {
                         VStack(spacing: 6) {
                             Image("Preview-" + (icon.name ?? "AppIcon")).resizable().scaledToFit().frame(width: 56, height: 56)
                                 .overlay { if current == icon.name { RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(.primary, lineWidth: 2).padding(-4) } }
-                            Text(icon.title).font(.caption2).lineLimit(2).multilineTextAlignment(.center)
-                                .frame(height: 26, alignment: .top)
+                            Text(icon.title).font(.caption2).lineLimit(2, reservesSpace: grows).multilineTextAlignment(.center)
+                                .frame(height: grows ? nil : 26, alignment: .top)
                         }
                         .frame(maxWidth: .infinity)
                     }

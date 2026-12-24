@@ -238,20 +238,30 @@ struct SpaceMark: View {
 /// A row in the Space column: icon, title, and the white fill when it is the current tab.
 struct Row<Trailing: View>: View {
     let title: String
+    /// Its site, after the title; under it at the accessibility text sizes, where the two don't fit side by side.
+    var detail: String?
     var selected = false
     let icon: AnyView
     let action: () -> Void
     @ViewBuilder var trailing: Trailing
+    @Environment(\.dynamicTypeSize) private var type
     var body: some View {
+        let under = type.isAccessibilitySize
+        let detail = detail.map { Text($0).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(under ? 0.6 : 1) }
         Button(action: action) {
             HStack(spacing: 12) {
                 // Beside its name: read out, it's the site's first letter or a symbol's name.
-                icon.frame(width: 22).accessibilityHidden(true)
-                Text(title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                icon.iconColumn().accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).titleLines()
+                    if under { detail }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !under { detail }
                 trailing
             }
             .font(.body.weight(selected ? .medium : .regular))
-            .padding(.horizontal, 12).frame(height: Look.rowHeight)
+            .padding(.horizontal, 12).room(height: Look.rowHeight)
             .background(selected ? AnyShapeStyle(GroundFill(strength: 1.5)) : AnyShapeStyle(.clear),
                         in: RoundedRectangle(cornerRadius: Look.rowRadius, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: Look.rowRadius, style: .continuous))
@@ -262,8 +272,8 @@ struct Row<Trailing: View>: View {
     }
 }
 extension Row where Trailing == EmptyView {
-    init(title: String, selected: Bool = false, icon: AnyView, action: @escaping () -> Void) {
-        self.init(title: title, selected: selected, icon: icon, action: action) { EmptyView() }
+    init(title: String, detail: String? = nil, selected: Bool = false, icon: AnyView, action: @escaping () -> Void) {
+        self.init(title: title, detail: detail, selected: selected, icon: icon, action: action) { EmptyView() }
     }
 }
 

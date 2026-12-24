@@ -366,9 +366,12 @@ struct BottomBar: View {
                 SiteIcon(url: tab.url, size: 12)
                 Text(URL.shownHost(tab.url.host() ?? "")).font(.caption.weight(.semibold)).lineLimit(1).truncationMode(.head)
             }
-            .padding(.horizontal, 12).frame(height: 28)
+            .padding(.horizontal, 12).room(height: 28)
             .glassEffect(.regular.interactive(), in: Capsule())
+            .reach(y: 8)
         }
+        // Out of the way while you read, so it grows only a little; held, it shows large.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1).accessibilityShowsLargeContentViewer()
         .buttonStyle(.plain)
         .padding(.bottom, -18)
         .accessibilityLabel("Show controls, \(tab.url.host() ?? "")")
@@ -391,7 +394,7 @@ struct BottomBar: View {
             Spacer()
             Button { browser.editing = .newTab } label: {
                 Image(systemName: "plus").font(.system(size: 17, weight: .medium))
-                    .frame(width: 72, height: 34).glassEffect(.clear.interactive(), in: Capsule()).contentShape(Capsule())
+                    .frame(width: 72, height: 34).glassEffect(.clear.interactive(), in: Capsule()).reach(x: 5, y: 5)
             }
             .accessibilityLabel("New Search")
             // Held: tabs closed lately, newest first, as Safari's + does.
@@ -418,7 +421,7 @@ struct BottomBar: View {
                         .rotationEffect(.degrees(menu ? 180 : 0))
                         .frame(width: 34, height: 34)
                         .glassEffect(menu ? .regular.tint(Color(.systemBackground)).interactive() : .clear.interactive(), in: Circle())
-                        .contentShape(Circle())
+                        .reach(x: 5, y: 5)
                         .onTapGesture { menu.toggle() }
                         // Holding the chevron goes straight to Share, as in Arc Search.
                         .onLongPressGesture { UIImpactFeedbackGenerator(style: .medium).impactOccurred(); menu = false; sharing = true }
@@ -444,9 +447,11 @@ struct BottomBar: View {
     private func round(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 13, weight: .medium))
-                .frame(width: 34, height: 34).glassEffect(.clear.interactive(), in: Circle()).contentShape(Circle())
+                .frame(width: 34, height: 34).glassEffect(.clear.interactive(), in: Circle()).reach(x: 5, y: 5)
         }
         .accessibilityLabel(label)
+        // The bar's symbols keep their size, as in Safari: held at the accessibility text sizes, one shows large.
+        .accessibilityShowsLargeContentViewer { Label(label, systemImage: symbol) }
     }
 }
 
@@ -464,7 +469,7 @@ struct TabStack: View {
             card(tab).rotationEffect(.degrees(6)).offset(x: 5, y: lift)
         }
         .frame(width: 44, height: Look.barHeight)
-        .contentShape(Rectangle())
+        .reach(y: 1)
         .onTapGesture { tab.takeSnapshot(); browser.select(nil) }
         .gesture(DragGesture(minimumDistance: 8).onChanged { value in
             lift = max(-14, min(0, value.translation.height * 0.4))
@@ -481,6 +486,7 @@ struct TabStack: View {
         .accessibilityAction { tab.takeSnapshot(); browser.select(nil) }
         .accessibilityActions { if let previous { Button("Previous Tab") { browser.select(previous) } } }
         .accessibilityInputLabels(["Tabs"])
+        .accessibilityShowsLargeContentViewer { Label("Tabs", systemImage: "square.on.square") }
     }
 
     private func card(_ tab: Tab) -> some View {
@@ -508,58 +514,79 @@ struct PageMenu: View {
     let close: () -> Void
     @Binding var noArticle: Bool
     @AccessibilityFocusState private var onAddress: Bool
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                Button { close(); browser.editing = .current } label: {
-                    HStack(spacing: 8) {
-                        SiteIcon(url: tab.url, size: 16)
-                        // The site first and never cut from its end (that is where the real
-                        // domain is); the path gives way before it.
-                        let parts = URL.shownParts(tab.url.absoluteString)
-                        HStack(spacing: 0) {
-                            Text(parts.site).lineLimit(1).truncationMode(.head).layoutPriority(1)
-                            Text(parts.rest).lineLimit(1).truncationMode(.tail)
-                        }
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Edit Address, \(tab.url.host() ?? "")")
-                .accessibilityInputLabels(["Edit Address", URL.shownHost(tab.url.host() ?? "")])
-                .accessibilityFocused($onAddress)
-                Button { UIPasteboard.general.url = tab.url; UINotificationFeedbackGenerator().notificationOccurred(.success); close() } label: {
-                    Image(systemName: "doc.on.doc").font(.subheadline)
-                }
-                .accessibilityLabel("Copy Address")
-            }
-            .font(.subheadline.weight(.medium))
-            .padding(.horizontal, 12).frame(height: 40)
-            .background(GroundFill(strength: 1.4), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            HStack(spacing: 8) {
-                tile("Back", "chevron.backward") { tab.webView.goBack() }.disabled(!tab.canGoBack)
-                tile("Forward", "chevron.forward") { tab.webView.goForward() }.disabled(!tab.canGoForward)
-                tile("Reload", "arrow.clockwise") { tab.reload(); close() }
-                tile("Share", "square.and.arrow.up") { close(); MacBackupImport.present(UIActivityViewController(activityItems: shareItems(tab), applicationActivities: nil)) }
-            }
-            // Sideways an iPhone has no room for them all.
-            ViewThatFits(in: .vertical) {
-                rows
-                ScrollView { rows }
+        Group {
+            // The top stays while the actions scroll, but at the accessibility sizes it fills a phone on its side by itself.
+            if type.isAccessibilitySize {
+                fitted(VStack(spacing: 10) { top; rows })
+            } else {
+                VStack(spacing: 10) { top; fitted(rows) }
             }
         }
         .buttonStyle(.plain)
         .padding(10)
-        .frame(maxWidth: 420)
+        .frame(maxWidth: type.isAccessibilitySize ? 560 : 420)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: 18, y: 6)
         // Not .isModal: the chevron under it closes it, for Switch Control and Voice Control too. The page is hidden instead.
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape, close)
         .onAppear { onAddress = true }
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        // Over the chevron, which on a wide screen is at the end of the bar (560 at most), not of the screen.
+        .frame(maxWidth: 560, alignment: .trailing)
+    }
+
+    /// Sideways an iPhone has no room for it all, and with large text not upright either.
+    private func fitted(_ content: some View) -> some View {
+        ViewThatFits(in: .vertical) {
+            content
+            // Without the material's own text colours, which come out almost invisible inside a scroll view.
+            ScrollView { content }.environment(\.backgroundMaterial, nil)
+        }
+    }
+
+    @ViewBuilder private var top: some View {
+        HStack(spacing: 10) {
+            Button { close(); browser.editing = .current } label: {
+                HStack(spacing: 8) {
+                    SiteIcon(url: tab.url, size: 16)
+                    // The site first and never cut from its end (that is where the real
+                    // domain is); the path gives way before it.
+                    let parts = URL.shownParts(tab.url.absoluteString)
+                    HStack(spacing: 0) {
+                        Text(parts.site).lineLimit(1).truncationMode(.head).layoutPriority(1)
+                            // At the accessibility sizes it has the row alone, and shrinks before it is cut.
+                            .minimumScaleFactor(type.isAccessibilitySize ? 0.5 : 1)
+                        if !type.isAccessibilitySize { Text(parts.rest).lineLimit(1).truncationMode(.tail) }
+                    }
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .reach(y: 13)
+            }
+            .accessibilityLabel("Edit Address, \(tab.url.host() ?? "")")
+            .accessibilityInputLabels(["Edit Address", URL.shownHost(tab.url.host() ?? "")])
+            .accessibilityFocused($onAddress)
+            Button { UIPasteboard.general.url = tab.url; UINotificationFeedbackGenerator().notificationOccurred(.success); close() } label: {
+                Image(systemName: "doc.on.doc").font(.subheadline).reach(x: 10, y: 13).dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            }
+            .accessibilityLabel("Copy Address")
+        }
+        .font(.subheadline.weight(.medium))
+        .padding(.horizontal, 12).room(height: 40)
+        .background(GroundFill(strength: 1.4), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        // Two by two at the accessibility sizes, where a quarter of the width doesn't hold "Forward".
+        if type.isAccessibilitySize {
+            HStack(spacing: 8) { moves }
+            HStack(spacing: 8) { sends }
+        } else {
+            HStack(spacing: 8) {
+                moves
+                sends
+            }
+        }
     }
 
     private var rows: some View {
@@ -597,6 +624,14 @@ struct PageMenu: View {
         }
     }
 
+    @ViewBuilder private var moves: some View {
+        tile("Back", "chevron.backward") { tab.webView.goBack() }.disabled(!tab.canGoBack)
+        tile("Forward", "chevron.forward") { tab.webView.goForward() }.disabled(!tab.canGoForward)
+    }
+    @ViewBuilder private var sends: some View {
+        tile("Reload", "arrow.clockwise") { tab.reload(); close() }
+        tile("Share", "square.and.arrow.up") { close(); MacBackupImport.present(UIActivityViewController(activityItems: shareItems(tab), applicationActivities: nil)) }
+    }
     private func tile(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { tileLabel(title, symbol) }
     }
@@ -608,25 +643,43 @@ struct PageMenu: View {
         let current = tab.reading != nil ? CGFloat(readerSize) : tab.textSize
         let index = SitePrefs.zoomSteps.firstIndex { $0 >= current - 0.001 } ?? 3
         let percent = "\(Int((current * 100).rounded()))%"
-        return HStack {
-            Text("Text Size")
-            Spacer()
-            Button { tab.stepTextSize(-1) } label: { Image(systemName: "textformat.size.smaller").frame(width: 36, height: 36) }
+        let steps = Group {
+            Button { tab.stepTextSize(-1) } label: { step("textformat.size.smaller") }
                 .disabled(index == 0).accessibilityLabel("Smaller Text").accessibilityValue(percent)
             Text(percent).monospacedDigit().font(.subheadline).frame(minWidth: 44)
                 .accessibilityHidden(true)
-            Button { tab.stepTextSize(1) } label: { Image(systemName: "textformat.size.larger").frame(width: 36, height: 36) }
+            Button { tab.stepTextSize(1) } label: { step("textformat.size.larger") }
                 .disabled(index == SitePrefs.zoomSteps.count - 1).accessibilityLabel("Larger Text").accessibilityValue(percent)
         }
-        .padding(.leading, 12).padding(.trailing, 4).frame(height: 44)
+        return Group {
+            if type.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Text Size")
+                    HStack { steps }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack {
+                    Text("Text Size")
+                    Spacer()
+                    steps
+                }
+            }
+        }
+        .padding(.leading, 12).padding(.trailing, 4).room(height: 44)
         .overlay(alignment: .top) { Color.primary.opacity(0.04).frame(height: 0.5).padding(.horizontal, 12) }
+    }
+    private func step(_ symbol: String) -> some View {
+        Image(systemName: symbol).room(width: 36, height: 36).reach(x: 4, y: 4).dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
     private func tileLabel(_ title: String, _ symbol: String) -> some View {
         VStack(spacing: 3) {
             Image(systemName: symbol).font(.system(size: 16, weight: .medium)).accessibilityHidden(true)
-            Text(title).font(.caption2)
+                // Tiles that grow with their text stay as tall as each other, whatever their symbol.
+                .frame(height: type > .large ? 22 : nil)
+            Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
         }
-        .frame(maxWidth: .infinity).frame(height: 52)
+        .frame(maxWidth: .infinity).room(height: 52)
         .background(GroundFill(strength: 1.4), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .contentShape(Rectangle())
     }
@@ -635,10 +688,10 @@ struct PageMenu: View {
             HStack {
                 Text(title)
                 Spacer()
-                Image(systemName: symbol).frame(width: 22).accessibilityHidden(true)
+                Image(systemName: symbol).iconColumn().accessibilityHidden(true)
             }
             .foregroundStyle(role == .destructive ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
-            .padding(.horizontal, 12).frame(height: 44)
+            .padding(.horizontal, 12).room(height: 44)
             .contentShape(Rectangle())
         }
         .overlay(alignment: .top) { Color.primary.opacity(0.04).frame(height: 0.5).padding(.horizontal, 12) }
@@ -667,6 +720,9 @@ struct TabSwitcher: View {
     @State private var creating = false
     @State private var name = ""
     @State private var naming: LinkRow?
+    @Environment(\.dynamicTypeSize) private var type
+    /// The height of a line of a card's title.
+    @ScaledMetric(relativeTo: .caption) private var titleLine: CGFloat = 16
 
     var body: some View {
         let space = library.space(browser.spaceID)
@@ -675,7 +731,11 @@ struct TabSwitcher: View {
             header(space)
             if let space, !space.isIncognito { favourites(space) }
             if tabs.isEmpty {
-                empty(space).frame(maxHeight: .infinity)
+                ViewThatFits(in: .vertical) {
+                    empty(space)
+                    ScrollView { empty(space).frame(maxWidth: .infinity) }
+                }
+                .frame(maxHeight: .infinity)
             } else {
                 carousel(tabs)
             }
@@ -724,8 +784,9 @@ struct TabSwitcher: View {
                 Text(space?.name ?? "Vane").font(.headline).lineLimit(1)
                 Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 16).frame(height: 38)
+            .padding(.horizontal, 16).room(height: 38)
             .glassEffect(.clear.interactive(), in: Capsule())
+            .reach(y: 3)
             Group {
                 if let space, !space.isIncognito {
                     Menu {
@@ -753,7 +814,7 @@ struct TabSwitcher: View {
                 ForEach(pages) { page in
                     let here = page.id == browser.spaceID
                     Button { withAnimation(.smooth) { browser.switchSpace(page.id) } } label: {
-                        Circle().fill(.primary.opacity(here ? 0.85 : 0.25)).frame(width: 6, height: 6).frame(width: 24, height: 30).contentShape(Rectangle())
+                        Circle().fill(.primary.opacity(here ? 0.85 : 0.25)).frame(width: 6, height: 6).frame(width: 24, height: 30).reach(y: 5)
                     }
                     .accessibilityLabel(page.name)
                     .accessibilityAddTraits(here ? .isSelected : [])
@@ -813,7 +874,9 @@ struct TabSwitcher: View {
     private func carousel(_ tabs: [Tab]) -> some View {
         GeometryReader { geo in
             let width = min(geo.size.width * 0.6, 300)
-            let height = min(geo.size.height - 70, width * 1.85)
+            // A card's title takes a second line at the accessibility sizes, unless the screen is too low for it.
+            let lines = type.isAccessibilitySize && geo.size.height > 320 ? 2 : 1
+            let height = min(geo.size.height - (lines == 1 ? 70 : 54 + 2 * titleLine), width * 1.85)
             let archived = browser.archived.contains { $0.spaceID == browser.spaceID }
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .center, spacing: 14) {
@@ -823,12 +886,12 @@ struct TabSwitcher: View {
                                 Image(systemName: "archivebox").font(.system(size: 18, weight: .medium)).accessibilityHidden(true)
                                 Text("Archive").font(.caption2.weight(.medium))
                             }
-                            .frame(width: 64, height: 88).glassEffect(.clear.interactive(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .room(width: 64, height: 88).glassEffect(.clear.interactive(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
                     ForEach(tabs) { tab in
-                        TabCard(tab: tab, width: width, height: height)
+                        TabCard(tab: tab, width: width, height: height, lines: lines)
                             .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .top).combined(with: .opacity)))
                     }
                 }
@@ -847,6 +910,7 @@ struct TabSwitcher: View {
     private func empty(_ space: SpaceRow?) -> some View {
         VStack(spacing: 10) {
             Text(space?.isIncognito == true ? "You're browsing Incognito" : "No open tabs").font(.headline)
+                .multilineTextAlignment(type.isAccessibilitySize ? .center : .leading)
             Text(space?.isIncognito == true ? "Nothing here is saved or synced. Close the last tab and it's gone." : "Tap + to search or open a page.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             if browser.archived.contains(where: { $0.spaceID == browser.spaceID }) {
@@ -865,7 +929,10 @@ struct TabCard: View {
     let tab: Tab
     let width: CGFloat
     let height: CGFloat
+    /// The title's, one or two.
+    let lines: Int
     @State private var lift: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         let space = library.space(tab.spaceID)
@@ -875,7 +942,8 @@ struct TabCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 SiteIcon(url: tab.url, size: 14)
-                Text(tab.title).font(.caption.weight(.semibold)).lineLimit(1)
+                // Both lines' height, whether it needs them or not: the cards stay level.
+                Text(tab.title).font(.caption.weight(.semibold)).lineLimit(lines, reservesSpace: lines > 1)
                 // Marks a tab that is kept, so pinning from the menu shows up here.
                 if pin != nil || favourite != nil {
                     Image(systemName: pin != nil ? "pin.fill" : "star.fill").font(.caption2).foregroundStyle(.secondary)
@@ -893,6 +961,9 @@ struct TabCard: View {
                     VStack(spacing: 10) {
                         SiteIcon(url: tab.url, size: 52).shadow(color: .black.opacity(0.12), radius: 8, y: 3)
                         Text(URL.shownHost(tab.url.host() ?? "")).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                            // The card is as wide at every text size: the name shrinks to it before it breaks.
+                            .lineLimit(type.isAccessibilitySize ? 1 : nil).minimumScaleFactor(type.isAccessibilitySize ? 0.4 : 1)
+                            .padding(.horizontal, type.isAccessibilitySize ? 12 : 0)
                     }
                     .frame(width: width, height: height)
                     .background(GroundFill(strength: 0.6))
@@ -984,13 +1055,16 @@ struct SearchSheet: View {
     /// The match a hardware keyboard's arrows are on; Return opens it.
     @State private var picked: Match?
     @State private var field: UITextField?
+    @Environment(\.dynamicTypeSize) private var type
     private var text: String { browser.query }
 
     var body: some View {
+        // The accessibility text sizes: what isn't needed beside the field leaves its width to what you type.
+        let large = type.isAccessibilitySize
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).opacity(0.5).accessibilityHidden(true)
+                    if !large { Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).opacity(0.5).accessibilityHidden(true) }
                     TextField("Search…", text: Binding(get: { browser.query }, set: { browser.query = $0 }), selection: $selection)
                         .focused($focused).keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .submitLabel(.go).onSubmit { submit() }
@@ -998,14 +1072,16 @@ struct SearchSheet: View {
                         .onKeyPress(.upArrow) { move(-1) }
                         .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { field = $0.object as? UITextField }
                     if !text.isEmpty {
-                        Button { browser.query = "" } label: { Image(systemName: "xmark.circle.fill").opacity(0.4) }
+                        Button { browser.query = "" } label: { Image(systemName: "xmark.circle.fill").opacity(0.4).reach(x: 8, y: 12) }
+                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                             .accessibilityLabel("Clear")
                     } else if QRScanner.available, !refusedCamera {
-                        Button { Task { scanning = await AVCaptureDevice.requestAccess(for: .video); refusedCamera = !scanning } } label: { Image(systemName: "qrcode.viewfinder").opacity(0.55) }
+                        Button { Task { scanning = await AVCaptureDevice.requestAccess(for: .video); refusedCamera = !scanning } } label: { Image(systemName: "qrcode.viewfinder").opacity(0.55).reach(x: 8, y: 12) }
+                            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                             .accessibilityLabel("Scan QR Code")
                     }
                 }
-                .padding(.horizontal, 12).frame(height: 44)
+                .padding(.horizontal, 12).room(height: 44)
                 .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 if browser.editing == .newTab {
                     // Arc Search's Incognito switch, beside the field; just its glasses once you type.
@@ -1015,19 +1091,23 @@ struct SearchSheet: View {
                         browser.switchSpace(on ? back ?? library.spaces.first?.id ?? Local.space : SpaceRow.incognito.id)
                     } label: {
                         HStack(spacing: 5) {
-                            if text.isEmpty { Text("Incognito").font(.subheadline.weight(.medium)).transition(.opacity) }
+                            if text.isEmpty, !large { Text("Incognito").font(.subheadline.weight(.medium)).transition(.opacity) }
                             Image(systemName: on ? "eyeglasses.slash" : "eyeglasses")
                         }
-                        .padding(.horizontal, text.isEmpty ? 12 : 0).frame(minWidth: 44).frame(height: 44)
+                        .padding(.horizontal, text.isEmpty || large ? 12 : 0).frame(minWidth: 44).room(height: 44)
+                        // As tall as the field beside it.
+                        .frame(maxHeight: large ? .infinity : nil)
                         .background(on ? AnyShapeStyle(Color.primary.opacity(0.85)) : AnyShapeStyle(Color(.systemBackground)),
                                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .foregroundStyle(on ? AnyShapeStyle(Color(.systemBackground)) : AnyShapeStyle(.primary))
                     }
                     .buttonStyle(.plain)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .accessibilityLabel("Incognito").accessibilityAddTraits(on ? .isSelected : [])
                     .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))
                 }
             }
+            .fixedSize(horizontal: false, vertical: large)
             .padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 6)
             .animation(.smooth(duration: 0.2), value: text.isEmpty)
             .fullScreenCover(isPresented: $scanning) {
@@ -1159,7 +1239,8 @@ struct SearchSheet: View {
             }
             if !favourites.isEmpty {
                 section("Favourites")
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 12) {
+                let large = type.isAccessibilitySize
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: large ? 2 : 4), spacing: 12) {
                     ForEach(favourites.prefix(12)) { link in
                         Button { browser.editing = nil; browser.open(link.url, home: link.url, shared: library.spaceIDs(profile: space!.profileID)) } label: {
                             VStack(spacing: 5) {
@@ -1167,7 +1248,7 @@ struct SearchSheet: View {
                                     .frame(maxWidth: .infinity).frame(height: 52)
                                     .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                     .accessibilityHidden(true)
-                                Text(link.title).font(.caption2).lineLimit(1)
+                                Text(link.title).font(.caption2).lineLimit(large ? 2 : 1, reservesSpace: large).multilineTextAlignment(large ? .center : .leading)
                             }
                         }
                         .buttonStyle(.plain)
@@ -1186,9 +1267,7 @@ struct SearchSheet: View {
                 section("Recently Visited")
                 VStack(spacing: 2) {
                     ForEach(recent, id: \.self) { visit in
-                        Row(title: visit.title, icon: AnyView(SiteIcon(url: visit.url, size: 18))) { browser.go(visit.url) } trailing: {
-                            Text(host(visit.url)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                        }
+                        Row(title: visit.title, detail: host(visit.url), icon: AnyView(SiteIcon(url: visit.url, size: 18))) { browser.go(visit.url) }
                     }
                 }
             }
@@ -1218,7 +1297,7 @@ struct SearchSheet: View {
                     // Safari's arrow: the phrase into the field, to keep typing from it.
                     Button { browser.query = phrase + " "; selection = nil } label: {
                         Image(systemName: "arrow.up.left").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                            .frame(width: 36, height: 36).contentShape(Rectangle())
+                            .room(width: 36, height: 36).reach(x: 4, y: 4).dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     }
                     .buttonStyle(.plain).accessibilityHidden(true)
                 }
@@ -1227,9 +1306,7 @@ struct SearchSheet: View {
                 .id(Match.phrase(phrase))
             }
             ForEach(browser.suggestions(for: text), id: \.self) { visit in
-                Row(title: visit.title, selected: picked == .visit(visit), icon: AnyView(SiteIcon(url: visit.url, size: 18))) { open(.visit(visit)) } trailing: {
-                    Text(host(visit.url)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                }
+                Row(title: visit.title, detail: host(visit.url), selected: picked == .visit(visit), icon: AnyView(SiteIcon(url: visit.url, size: 18))) { open(.visit(visit)) }
                 .id(Match.visit(visit))
             }
         }
@@ -1258,7 +1335,7 @@ struct MacView: View {
                                 HStack(spacing: 12) {
                                     SiteIcon(url: tab.url, size: 20).accessibilityHidden(true)
                                     VStack(alignment: .leading) {
-                                        Text(tab.title.isEmpty ? tab.url.absoluteString : tab.title).lineLimit(1)
+                                        Text(tab.title.isEmpty ? tab.url.absoluteString : tab.title).titleLines()
                                         Text(URL.shownHost(tab.url.host() ?? "")).font(.caption).foregroundStyle(.secondary)
                                     }
                                 }
@@ -1278,8 +1355,11 @@ struct MacView: View {
 struct ArchiveView: View {
     @Environment(Browser.self) private var browser
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var type
     @State private var query = ""
     var body: some View {
+        // Over the list the empty note would run into the footer at the accessibility text sizes: there it is the first row.
+        let note = ContentUnavailableView("No archived tabs", systemImage: "archivebox"), inList = type.isAccessibilitySize
         @Bindable var browser = browser
         let items = browser.archived.filter {
             $0.spaceID == browser.spaceID && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.url.absoluteString.localizedCaseInsensitiveContains(query))
@@ -1292,6 +1372,7 @@ struct ArchiveView: View {
         ].filter { !$0.1.isEmpty }
         NavigationStack {
             List {
+                if inList, items.isEmpty, query.isEmpty { note.listRowBackground(Color.clear) }
                 ForEach(groups, id: \.0) { title, rows in
                     Section(title) {
                         ForEach(rows) { item in
@@ -1299,7 +1380,7 @@ struct ArchiveView: View {
                                 HStack(spacing: 12) {
                                     SiteIcon(url: item.url, size: 20).accessibilityHidden(true)
                                     VStack(alignment: .leading) {
-                                        Text(item.title).lineLimit(1)
+                                        Text(item.title).titleLines()
                                         Text(URL.shownHost(item.url.host() ?? "")).font(.caption).foregroundStyle(.secondary)
                                     }
                                 }
@@ -1312,7 +1393,7 @@ struct ArchiveView: View {
                 } footer: { Text("Tabs you haven't opened in this long move here. Tabs opened from a favourite or pinned tab stay.") }
             }
             .searchable(text: $query, prompt: "Search archive")
-            .overlay { if items.isEmpty && query.isEmpty { ContentUnavailableView("No archived tabs", systemImage: "archivebox") } }
+            .overlay { if !inList, items.isEmpty, query.isEmpty { note } }
             .navigationTitle("Archived Tabs").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }
@@ -1339,8 +1420,10 @@ struct ArchivePicker: View {
 /// The Settings app's look: a white glyph on a small coloured tile.
 struct Glyph: LabelStyle {
     let color: Color
-    @ScaledMetric(relativeTo: .body) private var size = 28
+    @ScaledMetric(relativeTo: .body) private var scaled = 28
     func makeBody(configuration: Configuration) -> some View {
+        // A picture beside its row's title, which needs the width more at the largest text sizes.
+        let size = min(scaled, 46)
         Label {
             configuration.title
         } icon: {
@@ -1401,9 +1484,12 @@ struct FolderView: View {
                 if folder.live != nil {
                     Text("Live").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                         .padding(.horizontal, 6).padding(.vertical, 2).background(.quaternary, in: Capsule())
+                        // Marks beside the folder's name, which needs the width more.
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 }
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).opacity(0.5)
                     .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .accessibilityHidden(true)
             }
             // The chevron's turn is the only sign it is open, and the lock glyph that it is locked.
@@ -1470,17 +1556,25 @@ struct ReaderView: View {
     @ScaledMetric(relativeTo: .title2) private var headingSize = 24
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 32
     @AccessibilityFocusState private var onTitle: Bool
+    @Environment(\.dynamicTypeSize) private var type
     var body: some View {
         let words = article.blocks.reduce(0) { $0 + $1.text.split(whereSeparator: \.isWhitespace).count }
+        // ponytail: 230 words a minute, an adult's usual pace.
+        let length = Text("\(max(1, words / 230)) min read")
         ScrollView {
             // Lazy: an article can run to thousands of blocks. Selection is per block either way.
             LazyVStack(alignment: .leading, spacing: 16 * size) {
-                HStack(spacing: 6) {
-                    SiteIcon(url: URL(string: "https://" + article.site) ?? URL(string: "https://example.com")!, size: 14).accessibilityHidden(true)
-                    Text(URL.shownHost(article.site))
-                    Text("·").accessibilityHidden(true)
-                    // ponytail: 230 words a minute, an adult's usual pace.
-                    Text("\(max(1, words / 230)) min read")
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        SiteIcon(url: URL(string: "https://" + article.site) ?? URL(string: "https://example.com")!, size: 14).accessibilityHidden(true)
+                        Text(URL.shownHost(article.site))
+                        if !type.isAccessibilitySize {
+                            Text("·").accessibilityHidden(true)
+                            length
+                        }
+                    }
+                    // Both don't fit side by side.
+                    if type.isAccessibilitySize { length }
                 }
                 .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
                 .padding(.top, 8)
@@ -1527,7 +1621,7 @@ struct BookmarksView: View {
                                 HStack(spacing: 12) {
                                     SiteIcon(url: link.url, size: 20).accessibilityHidden(true)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(link.title).lineLimit(1)
+                                        Text(link.title).titleLines()
                                         Text(URL.shownHost(link.url.host() ?? "")).font(.caption).foregroundStyle(.secondary)
                                     }
                                 }
@@ -1762,6 +1856,7 @@ struct HistoryView: View {
     let onOpen: () -> Void
     @Environment(Browser.self) private var browser
     @Environment(Library.self) private var library
+    @Environment(\.dynamicTypeSize) private var type
     @State private var query = ""
     /// Read in the body so the sections are named again at midnight, when "Today" becomes "Yesterday".
     @State private var today = Calendar.current.startOfDay(for: .now)
@@ -1779,15 +1874,19 @@ struct HistoryView: View {
                         : Calendar.current.isDate(day, equalTo: .now, toGranularity: .year) ? day.formatted(.dateTime.weekday(.wide).day().month(.wide))
                         : day.formatted(.dateTime.weekday(.wide).day().month(.wide).year())) {
                     ForEach(visits, id: \.self) { visit in
+                        let time = Text(visit.at.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.tertiary)
                         Button { browser.open(visit.url); onOpen() } label: {
                             HStack(spacing: 12) {
                                 SiteIcon(url: visit.url, size: 20).accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(visit.title.isEmpty ? visit.url.absoluteString : visit.title).lineLimit(1)
+                                    Text(visit.title.isEmpty ? visit.url.absoluteString : visit.title).titleLines()
                                     Text(URL.shownHost(visit.url.host() ?? "")).font(.caption).foregroundStyle(.secondary)
+                                    if type.isAccessibilitySize { time }
                                 }
-                                Spacer()
-                                Text(visit.at.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.tertiary)
+                                if !type.isAccessibilitySize {
+                                    Spacer()
+                                    time
+                                }
                             }
                         }
                         .foregroundStyle(.primary)
@@ -1856,6 +1955,8 @@ struct PullActions: View {
         // or a fast pull would open a gap between them for the Space to show through.
         .animation(.spring(duration: 0.3, bounce: 0.35), value: pull.choice)
         .animation(.spring(duration: 0.3, bounce: 0.35), value: armed)
+        // The strip is only as deep as the pull.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.top, 4)
         .opacity(Double(min(1, pull.progress * 1.6)))
         // Fades with the strip's height too, so as it folds away no sliver of an icon is left at its edge.
