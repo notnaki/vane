@@ -178,7 +178,6 @@ import SwiftUI
         SitePermissionPrompt.uncoveredAt = .now
         if let frame = window?.frame { page?.pictureInPicturePlacement?.frame = frame }
         page?.lastQuiet = .now   // in use until now, as a tab that played
-        SitePermissionPrompt.uncoveredAt = .now
         observation = nil
         tab.onPopup = nil
         tab.onClose = nil
