@@ -72,7 +72,7 @@ struct SearchWidgetView: View {
 struct SearchControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "io.github.notnaki.vane.iphone.widgets.search") {
-            ControlWidgetButton(action: OpenURLIntent(VaneLink.search.url)) {
+            ControlWidgetButton(action: NewSearchIntent()) {
                 Label("New Search", systemImage: "magnifyingglass")
             }
         }

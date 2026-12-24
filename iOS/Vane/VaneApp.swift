@@ -28,20 +28,26 @@ import AVFoundation
         // A hardware keyboard on iPad (and iPhone): the Mac's shortcuts, listed when ⌘ is held.
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Tab") { browser.editing = .newTab }.keyboardShortcut("t")
-                Button("Open Location") { browser.editing = browser.selected == nil ? .newTab : .current }.keyboardShortcut("l")
-                Button("Close Tab") { if let tab = browser.selected { browser.close(tab) } }.keyboardShortcut("w")
-                Button("Reopen Closed Tab") { browser.reopenClosed() }.keyboardShortcut("t", modifiers: [.command, .shift])
+                Button("New Tab") { uncovered { browser.editing = .newTab } }.keyboardShortcut("t")
+                Button("Open Location") { uncovered { browser.editing = browser.selected == nil ? .newTab : .current } }.keyboardShortcut("l")
+                Button("Close Tab") { uncovered { if let tab = browser.selected { browser.close(tab) } } }.keyboardShortcut("w")
+                Button("Reopen Closed Tab") { uncovered { browser.reopenClosed() } }.keyboardShortcut("t", modifiers: [.command, .shift])
             }
             CommandMenu("Page") {
-                Button("Reload") { browser.selected?.reload() }.keyboardShortcut("r")
-                Button("Back") { browser.selected?.webView.goBack() }.keyboardShortcut("[")
-                Button("Forward") { browser.selected?.webView.goForward() }.keyboardShortcut("]")
-                Button("Find on Page") { browser.selected?.find() }.keyboardShortcut("f")
-                Button("Show All Tabs") { browser.editing = nil; browser.select(nil) }.keyboardShortcut("\\", modifiers: [.command, .shift])
+                Button("Reload") { uncovered { browser.selected?.reload() } }.keyboardShortcut("r")
+                Button("Back") { uncovered { browser.selected?.webView.goBack() } }.keyboardShortcut("[")
+                Button("Forward") { uncovered { browser.selected?.webView.goForward() } }.keyboardShortcut("]")
+                Button("Find on Page") { uncovered { browser.selected?.find() } }.keyboardShortcut("f")
+                Button("Show All Tabs") { uncovered { browser.editing = nil; browser.select(nil) } }.keyboardShortcut("\\", modifiers: [.command, .shift])
             }
         }
     }
+}
+
+/// Not while a sheet or a question is up: a shortcut would act on the page behind it.
+@MainActor private func uncovered(_ action: () -> Void) {
+    let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+    if window?.rootViewController?.presentedViewController == nil { action() }
 }
 
 @MainActor final class AppModel {

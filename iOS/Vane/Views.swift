@@ -1,3 +1,4 @@
+import AVFoundation
 import Combine
 import SwiftUI
 import LocalAuthentication
@@ -162,7 +163,8 @@ struct RootView: View {
         .animation(.smooth(duration: 0.3), value: browser.selected?.progress ?? 0 > 0)
         .animation(.easeInOut(duration: 0.25), value: browser.selected?.reading)
         .onChange(of: browser.selectedID) { menu = false }
-        .onChange(of: browser.editing) {
+        // Initial: a control or a shortcut that launches Vane asks for a search before this view is there.
+        .onChange(of: browser.editing, initial: true) { old, _ in
             if browser.editing != nil {
                 // The card's picture is taken now, before the keyboard covers part of the page.
                 menu = false; browser.selected?.takeSnapshot()
@@ -173,6 +175,7 @@ struct RootView: View {
                 Task { try? await Task.sleep(for: .milliseconds(250)); raise() }
                 return
             }
+            guard old != nil else { return }
             // The keyboard leaves first and the sheet goes down with it: removed while its field still
             // had focus, the sheet used to vanish at once and the keyboard linger over the page after it.
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -929,6 +932,8 @@ struct SearchSheet: View {
     @State private var selection: TextSelection?
     @FocusState private var focused: Bool
     @State private var scanning = false
+    /// You just said no to the camera: the button goes, as it does at the next launch.
+    @State private var refusedCamera = false
     /// The engine's completions for what's typed (Settings → Search Suggestions).
     @State private var completions: [String] = []
     private var text: String { browser.query }
@@ -944,8 +949,8 @@ struct SearchSheet: View {
                     if !text.isEmpty {
                         Button { browser.query = "" } label: { Image(systemName: "xmark.circle.fill").opacity(0.4) }
                             .accessibilityLabel("Clear")
-                    } else if QRScanner.available {
-                        Button { scanning = true } label: { Image(systemName: "qrcode.viewfinder").opacity(0.55) }
+                    } else if QRScanner.available, !refusedCamera {
+                        Button { Task { scanning = await AVCaptureDevice.requestAccess(for: .video); refusedCamera = !scanning } } label: { Image(systemName: "qrcode.viewfinder").opacity(0.55) }
                             .accessibilityLabel("Scan QR Code")
                     }
                 }
@@ -999,6 +1004,7 @@ struct SearchSheet: View {
         .padding(.top, browser.selected == nil ? 110 : 70)
         .onAppear(perform: begin)
         .onChange(of: browser.editing) { begin() }
+        .onChange(of: browser.externalOpen) { scanning = false }
         // Taking focus puts the caret at the end, undoing the select-all set before it: select the
         // address again once the field has focus, or typing a new one tacked it onto the old.
         .onChange(of: focused) {

@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import WebKit
 import VisionKit
@@ -716,7 +717,10 @@ struct DownloadPill: View {
 
 /// Points the camera at a QR code; a link opens, anything else is searched.
 struct QRScanner: UIViewControllerRepresentable {
-    static var available: Bool { DataScannerViewController.isSupported && DataScannerViewController.isAvailable }
+    /// Not `isAvailable`, which is false until you have allowed the camera once: the button asks.
+    static var available: Bool {
+        DataScannerViewController.isSupported && ![.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video))
+    }
     let found: (String) -> Void
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])], isHighlightingEnabled: true)
