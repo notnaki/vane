@@ -153,6 +153,7 @@ import XCTest
     /// What it registered by itself: WebKit's data types do not include it.
     func testReinstallingStartsWithoutTheOldRulesAndScripts() async throws {
         try write(version: "1.0", permissions: ["storage", "declarativeNetRequest", "scripting"])
+        try Data("true;".utf8).write(to: folder.appendingPathComponent("added.js"))
         let host = ExtensionHost.host(for: profile)
         func registered(_ script: String) async throws -> String? {
             let context = try XCTUnwrap(host.installed.first)
@@ -168,7 +169,7 @@ import XCTest
         _ = try await install(host)
         let before = try await registered("""
             await browser.declarativeNetRequest.updateDynamicRules({ addRules: [{ id: 1, action: { type: 'block' }, condition: { urlFilter: 'ads' } }] });
-            await browser.scripting.registerContentScripts([{ id: 'a', js: ['options.html'], matches: ['https://store.test/*'] }]);
+            await browser.scripting.registerContentScripts([{ id: 'a', js: ['added.js'], matches: ['https://store.test/*'] }]);
             """)
         XCTAssertEqual(before, "1,1")
         try host.remove(folder: source.key)
