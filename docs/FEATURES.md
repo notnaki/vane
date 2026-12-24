@@ -242,7 +242,7 @@ It works like Safari's Add to Dock:
   the page where the site signs in.
 - A site that counts unread messages for its Dock icon, as it can in Chrome, shows the number
   there. It goes when you leave the site or quit the app. An app added before this came needs
-  its site added again.
+  **File → Update Dock Apps…**.
 - The app has no notifications, extensions, password autofill or iCloud sync. To remove it,
   move it to the Trash.
 
