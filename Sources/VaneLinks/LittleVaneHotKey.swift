@@ -24,11 +24,18 @@ import vane
         for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, Keybindings.changed] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main, using: update)
         }
-        // The key a letter is on moves with the keyboard layout.
+        // The key a letter is on moves with the keyboard layout. At once: the center holds what
+        // it has for an app in the background, which is the only time the key is asked for.
         DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil,
-            queue: .main, using: update)
+            LayoutWatch.shared, selector: #selector(LayoutWatch.changed),
+            name: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil,
+            suspensionBehavior: .deliverImmediately)
         self.update()
+    }
+
+    private final class LayoutWatch: NSObject {
+        static let shared = LayoutWatch()
+        @objc func changed() { LittleVaneHotKey.update() }
     }
 
     private static func update() {
@@ -41,18 +48,22 @@ import vane
     }
 
     private static func pressed() {
-        // Behind a dialog of Vane's own, the shortcut only brings that forward.
-        if Keybindings.runs(modal: NSApp.modalWindow != nil) { LittleArc.open(nil) }
-        // Not `activate()`: from the background macOS may turn that down.
-        NSApp.activate(ignoringOtherApps: true)
+        AppLifecycle.shared.afterBootstrap {
+            // Behind a dialog of Vane's own, the shortcut only brings that forward.
+            if Keybindings.runs(modal: NSApp.modalWindow != nil) { LittleArc.open(nil) }
+            // Not `activate()`: from the background macOS may turn that down.
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     /// The key and Carbon modifiers that type `binding` on the current layout, found by asking
     /// what each key would be to Vane's own monitor.
     static func chord(for binding: Keybinding) -> (code: CGKeyCode, modifiers: Int)? {
         guard binding.isAssigned else { return nil }
-        // "+" and its like are kept without the ⇧ they may need.
-        for mods in [binding.mods, binding.mods.union(.shift)] {
+        // "+" and its like are kept without the ⇧ they may need. On the number pad they need
+        // none, so its keys, which a laptop has not got, come last.
+        let pad: ClosedRange<CGKeyCode> = 65...92
+        for (mods, onPad) in [(binding.mods, false), (binding.mods.union(.shift), false), (binding.mods, true)] {
             var flags: CGEventFlags = [], modifiers = 0
             for (mod, flag, carbon) in [(Keybinding.Mods.command, CGEventFlags.maskCommand, cmdKey),
                                         (.option, .maskAlternate, optionKey), (.shift, .maskShift, shiftKey),
@@ -60,8 +71,10 @@ import vane
                 flags.insert(flag)
                 modifiers |= carbon
             }
-            for code in CGKeyCode(0)..<128 {
-                guard let press = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true) else { continue }
+            for code in CGKeyCode(0)..<128 where pad.contains(code) == onPad {
+                // ⇧ and its like have no character, and AppKit raises when asked for one.
+                guard let press = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
+                      press.type == .keyDown else { continue }
                 press.flags = flags
                 if let event = NSEvent(cgEvent: press), Keybinding(event: event) == binding { return (code, modifiers) }
             }

@@ -10,6 +10,9 @@ import XCTest
         let chord = try XCTUnwrap(LittleVaneHotKey.chord(for: Keybinding("n", [.command, .option])))
         XCTAssertEqual(chord.modifiers, 0x0900, "Carbon's ⌘ and ⌥")
         XCTAssertEqual(LittleVaneHotKey.chord(for: Keybinding("\u{F702}", [.command, .shift]))?.code, 123, "←")
+        let plus = try XCTUnwrap(LittleVaneHotKey.chord(for: Keybinding("+", [.command, .option])))
+        XCTAssertFalse((65...92).contains(plus.code), "not the number pad's")
+        XCTAssertNil(LittleVaneHotKey.chord(for: Keybinding("\u{E000}", .command)), "on no key")
         XCTAssertNil(LittleVaneHotKey.chord(for: .unassigned))
     }
 

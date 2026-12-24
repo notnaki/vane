@@ -760,9 +760,12 @@ struct LinksPane: View {
                 SettingsRow("New Little Vane from any app", icon: "keyboard", tint: .green) {
                     Toggle("New Little Vane from any app", isOn: $fromAnyApp).labelsHidden()
                 }
-                Footnote("While Vane is running, press \(Keybindings.binding(for: .newLittleArc).display) in "
-                         + "any app for a Little Vane to search or type an address in. Other apps "
-                         + "can\u{2019}t use that shortcut while this is on. Change it in Shortcuts.")
+                let chord = Keybindings.binding(for: .newLittleArc)
+                Footnote(chord.isAssigned
+                         ? "While Vane is running, press \(chord.display) in any app for a Little Vane to search "
+                         + "or type an address in. Other apps can\u{2019}t use that shortcut while this is on. "
+                         + "Change it in Shortcuts."
+                         : "New Little Vane Window has no shortcut. Choose one in Shortcuts.")
             }
 
             SettingsCard {

@@ -1938,7 +1938,9 @@ private struct PaletteSuggestionWatch: View, Equatable {
         seededAddress = nil
         completionAllowed = false
         refresh(reset: false)
-        index = rows.firstIndex { $0.id == "typed" } ?? 0
+        // Nothing but spaces is nothing to go to.
+        guard let typed = rows.firstIndex(where: { $0.id == "typed" }) else { return }
+        index = typed
         activate()
     }
 
