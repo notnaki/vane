@@ -481,7 +481,25 @@ import vane
     private static func applyProxy(_ profileID: UUID, _ value: Any) {
         let value = value as? [String: Any] ?? ["mode": "system"]
         proxies[profileID] = value["mode"] as? String == "system" ? nil : value
-        ProfileManager.dataStore(for: profileID).proxyConfigurations = configurations(value)
+        let applied = configurations(value)
+        ProfileManager.dataStore(for: profileID).proxyConfigurations = applied
+        ProfileProxies.apply(applied, to: profileID)
+        proxyLogins[profileID] = nil
+    }
+    /// The sign-in the extension last gave its proxy, for Vane's own fetches: they can't ask it.
+    /// Until a page has asked once they fail rather than go direct.
+    private static var proxyLogins: [UUID: [String]] = [:]
+    private static func signIn(_ profileID: UUID, user: String, password: String) {
+        guard let value = proxies[profileID], proxyLogins[profileID] != [user, password] else { return }
+        // Made anew: the data store holds the others, whose pages are challenged as before.
+        let made = configurations(value)
+        guard !made.isEmpty else { return } // a script out of time: none would mean going direct
+        proxyLogins[profileID] = [user, password]
+        ProfileProxies.apply(made.map {
+            var proxy = $0
+            proxy.applyCredential(username: user, password: password)
+            return proxy
+        }, to: profileID)
     }
 
     // MARK: proxy sign-in, answered by the extension that set the proxy
@@ -519,7 +537,7 @@ import vane
         // A new request id each time, so an extension can't tell a retry and would offer a
         // rejected credential for ever. The second rejection fails the request.
         guard challenge.previousFailureCount < 2 else { return (.cancelAuthenticationChallenge, nil) }
-        let id = UUID().uuidString
+        let id = UUID().uuidString, asked = proxies[profileID] ?? [:]
         let details: [String: Any] = [
             "requestId": id, "url": url?.absoluteString ?? "", "method": "GET", "frameId": 0, "parentFrameId": -1, "tabId": -1,
             "type": "main_frame", "timeStamp": Date().timeIntervalSince1970 * 1000, "isProxy": true, "statusCode": 407,
@@ -535,7 +553,12 @@ import vane
             }
         }
         switch answer {
-        case let .credential(user, password): return (.useCredential, URLCredential(user: user, password: password, persistence: .none))
+        case let .credential(user, password):
+            // The answer can come after the proxy changed: it is only for the one that asked.
+            if let now = proxies[profileID], NSDictionary(dictionary: now).isEqual(to: asked) {
+                signIn(profileID, user: user, password: password)
+            }
+            return (.useCredential, URLCredential(user: user, password: password, persistence: .none))
         case .cancel: return (.cancelAuthenticationChallenge, nil)
         case .none: return nil
         }

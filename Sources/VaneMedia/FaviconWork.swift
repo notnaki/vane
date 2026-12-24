@@ -3,14 +3,16 @@ import CryptoKit
 import ImageIO
 import vane
 
-final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+package final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
+    package override init() { super.init() }
+
+    package func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                            newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(FaviconWork.redirect(from: response.url, to: request))
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
-                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    package func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                            completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust {
             completionHandler(.performDefaultHandling, nil)
         } else { completionHandler(.cancelAuthenticationChallenge, nil) }
@@ -19,7 +21,7 @@ final class FaviconRequestPolicy: NSObject, URLSessionTaskDelegate, Sendable {
 
 /// Favicon network fetches, decoding and disk pruning, reached from `Favicons` in vane
 /// through `MediaHooks`. All of it runs on detached or background tasks, never in a row's body.
-enum FaviconWork {
+package enum FaviconWork {
     nonisolated static func fetch(_ url: URL, session: URLSession) async -> Data? {
         guard !Task.isCancelled, var req = cleanRequest(URLRequest(url: url)) else { return nil }
         req.timeoutInterval = 8
@@ -73,22 +75,59 @@ enum FaviconWork {
     /// Applied on decode so old disk entries benefit without changing the cached bytes.
     nonisolated static func image(from data: Data) -> NSImage? {
         guard !data.isEmpty, data.count <= Favicons.maxBytes else { return nil }
-        guard let bitmap = thumbnail(from: data) ?? vectorBitmap(from: data),
+        guard let bitmap = thumbnail(from: data) ?? vector(from: data).flatMap({ vectorBitmap($0) }),
               bitmap.width > 0, bitmap.height > 0,
               bitmap.width <= Favicons.maxPixelDimension, bitmap.height <= Favicons.maxPixelDimension else { return nil }
         return displayImage(bitmap)
     }
 
-    private nonisolated static func thumbnail(from data: Data) -> CGImage? {
+    /// A site's icon for the Dock: the same formats and source size as a favicon, up to
+    /// `side` pixels, colours kept. Its size is the artwork's own, so `Tile` can tell a big
+    /// icon from a small one.
+    package nonisolated static func appIcon(from data: Data, side: Int = 1024) -> NSImage? {
+        if let bitmap = thumbnail(from: data, side: side, largest: true) {
+            return NSImage(cgImage: bitmap, size: NSSize(width: bitmap.width, height: bitmap.height))
+        }
+        guard let vector = Self.vector(from: data), let bitmap = vectorBitmap(vector, side: side) else { return nil }
+        return NSImage(cgImage: bitmap, size: vector.size)
+    }
+
+    /// Favicons are small raster artwork, so only these formats are decoded; anything
+    /// else ImageIO recognises (PDF, TIFF, RAW, HEIF, ...) is turned away unread.
+    private nonisolated static let rasterTypes: Set<String> = [
+        "public.png", "com.microsoft.ico", "public.jpeg", "com.compuserve.gif",
+        "org.webmproject.webp", "com.microsoft.bmp",
+    ]
+
+    /// Larger than any real icon (touch tiles run 180-1024 px) but small enough that the
+    /// full decode behind the thumbnail stays cheap.
+    private nonisolated static let maxSourcePixels = 2048
+
+    /// `largest` picks the biggest picture in a file that holds several sizes (an .ico).
+    private nonisolated static func thumbnail(from data: Data, side: Int = Favicons.maxPixelDimension,
+                                              largest: Bool = false) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData,
-            [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
-        guard let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            [kCGImageSourceShouldCache: false] as CFDictionary),
+              let type = CGImageSourceGetType(source) as String?, rasterTypes.contains(type) else { return nil }
+        func size(_ index: Int) -> (width: Int, height: Int)? {
+            guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
+            return (width, height)
+        }
+        var index = 0
+        if largest, type == "com.microsoft.ico" {
+            index = (0..<min(CGImageSourceGetCount(source), 32)).max { (size($0)?.width ?? 0) < (size($1)?.width ?? 0) } ?? 0
+        }
+        guard let (width, height) = size(index),
+              (1...maxSourcePixels).contains(width), (1...maxSourcePixels).contains(height) else { return nil }
+        guard let bitmap = CGImageSourceCreateThumbnailAtIndex(source, index, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: Favicons.maxPixelDimension,
+            kCGImageSourceThumbnailMaxPixelSize: side,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true
         ] as CFDictionary), bitmap.width > 0, bitmap.height > 0,
-              bitmap.width <= Favicons.maxPixelDimension, bitmap.height <= Favicons.maxPixelDimension else { return nil }
+              bitmap.width <= side, bitmap.height <= side else { return nil }
         return bitmap
     }
 
@@ -100,24 +139,38 @@ enum FaviconWork {
         return image
     }
 
-    /// ImageIO does not decode SVG. AppKit's SVG representation is a vector; draw it
-    /// into our own small bitmap rather than asking it to create an intrinsic-size image.
-    /// Production callers use a worker for this path, including pre-existing disk entries.
-    private nonisolated static func vectorBitmap(from data: Data) -> CGImage? {
-        guard let vector = NSImage(data: data),
+    /// Only bytes that read as an SVG document reach AppKit, so a PDF or another format
+    /// NSImage would also accept never gets that far.
+    private nonisolated static func looksLikeSVG(_ data: Data) -> Bool {
+        let head = String(decoding: data.prefix(4096), as: UTF8.self)
+            .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(["\u{FEFF}"]))
+        return head.hasPrefix("<") && head.range(of: "<svg", options: .caseInsensitive) != nil
+    }
+
+    /// ImageIO does not decode SVG. AppKit's SVG representation is a vector.
+    private nonisolated static func vector(from data: Data) -> NSImage? {
+        guard looksLikeSVG(data), let svgRep = NSImageRep.class(forType: "public.svg-image"),
+              let vector = NSImage(data: data),
+              vector.representations.allSatisfy({ type(of: $0) == svgRep }),
               vector.size.width.isFinite, vector.size.height.isFinite,
               vector.size.width > 0, vector.size.height > 0,
               vector.size.width <= 16_384, vector.size.height <= 16_384,
               !vector.representations.isEmpty,
-              vector.representations.allSatisfy({ $0.pixelsWide == 0 && $0.pixelsHigh == 0 }),
-              let context = CGContext(data: nil, width: Favicons.maxPixelDimension, height: Favicons.maxPixelDimension,
-                bitsPerComponent: 8, bytesPerRow: Favicons.maxPixelDimension * 4,
+              vector.representations.allSatisfy({ $0.pixelsWide == 0 && $0.pixelsHigh == 0 }) else { return nil }
+        return vector
+    }
+
+    /// Draws a vector into our own small bitmap rather than asking it to create an
+    /// intrinsic-size image. Production favicon callers use a worker for this path,
+    /// including pre-existing disk entries.
+    private nonisolated static func vectorBitmap(_ vector: NSImage, side: Int = Favicons.maxPixelDimension) -> CGImage? {
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
                 space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        vector.draw(in: NSRect(x: 0, y: 0, width: Favicons.maxPixelDimension, height: Favicons.maxPixelDimension),
+        vector.draw(in: NSRect(x: 0, y: 0, width: side, height: side),
                     from: .zero, operation: .copy, fraction: 1)
         return context.makeImage()
     }

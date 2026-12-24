@@ -83,7 +83,8 @@ final class FakeHIDTransport: HIDTransport, @unchecked Sendable {
     /// Runs as the body of an async function in the page. WebKit runs it as a user gesture,
     /// which is what a click on a Connect button is. A hung promise fails instead of stalling CI.
     private func js(_ tab: Tab, _ body: String) async throws -> String? {
-        try await tab.web.callAsyncJavaScript("""
+        tab.userInputAt = .now    // stands in for a click
+        return try await tab.web.callAsyncJavaScript("""
             return await Promise.race([(async () => { \(body) })(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('hid fixture timed out')), 20000))]);
             """, arguments: [:], in: nil, contentWorld: .page) as? String

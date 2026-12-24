@@ -201,4 +201,32 @@ final class LiveFolderPresentationTests: XCTestCase {
         store.pins = Pins(entries: [.init(row: .folder(folder))])
         try body(store, live, folder)
     }
+
+    /// A refresh renames the rows the folder made (rows saved before that was recorded
+    /// included), and never one the user dragged in.
+    @MainActor func testRefreshRenamesOnlyTheRowsTheFolderMade() throws {
+        TestEnvironment.prepare()
+        let store = TabStore(profileID: UUID(), session: [])
+        defer {
+            store.tabs.forEach { $0.tearDown() }
+            TabStore.all.removeAll { $0 === store }
+            Store.forget(store.profileID)
+        }
+        let url = "https://github.com/notnaki/vane/pull/195", mine = "https://github.com/notnaki/vane/pull/2"
+        let made = store.newBlankTab(focus: false, as: .pinned), dragged = store.newBlankTab(focus: false, as: .pinned)
+        made.park(url: URL(string: url)!, Parked(title: "Old name"))
+        dragged.park(url: URL(string: mine)!, Parked(title: "My page"))
+        let folder = Folder(name: "PRs", live: .github(GitHubQuery()), owned: [url, mine])
+        store.pins = Pins(entries: [.init(row: .folder(folder)),
+                                   .init(row: .tab(made.id.uuidString), parent: folder.id),
+                                   .init(row: .tab(dragged.id.uuidString), parent: folder.id)])
+        var plan = GitHub.Plan()
+        plan.order = [url, mine]
+        plan.titles = [url: "Old name", mine: "Source name"]
+        store.applyLive(plan, to: folder.id)
+        plan.titles = [url: "New name", mine: "Source name 2"]
+        store.applyLive(plan, to: folder.id)
+        XCTAssertEqual(made.title, "New name")
+        XCTAssertEqual(dragged.title, "My page")
+    }
 }

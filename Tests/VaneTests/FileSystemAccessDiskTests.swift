@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 import XCTest
 @testable import vane
 @testable import VaneDevices
@@ -194,12 +195,28 @@ final class FileSystemAccessDiskTests: XCTestCase {
         XCTAssertEqual(FileAccessDisk.safeSaveName("run.command"), "run.command.download")
         XCTAssertEqual(FileAccessDisk.safeSaveName("Evil.APP"), "Evil.APP.download")
         XCTAssertEqual(FileAccessDisk.safeSaveName("site.webloc"), "site.webloc.download")
+        XCTAssertEqual(FileAccessDisk.safeSaveName("share.AFPLOC"), "share.AFPLOC.download")
         XCTAssertEqual(FileAccessDisk.safeSaveName("notes.txt"), "notes.txt")
         XCTAssertNil(FileAccessDisk.safeSaveName(".."))
+        for ext in ["webloc", "terminal", "fileloc", "inetloc", "command", "app", "url", "sh"] {
+            XCTAssertTrue(FileAccessDisk.isLaunchable(UTType(filenameExtension: ext)!), ext)
+        }
+        XCTAssertFalse(FileAccessDisk.isLaunchable(.plainText))
+        XCTAssertFalse(FileAccessDisk.isLaunchable(.json))
+        XCTAssertFalse(FileAccessDisk.isLaunchable(UTType(filenameExtension: "js")!), "source code is not run on a double-click")
         XCTAssertEqual(error { try FileAccessDisk.child(root: root, [], name: "x.webloc", kind: .file, create: true) }, "TypeError")
         XCTAssertFalse(FileManager.default.fileExists(atPath: root + "/x.webloc"))
         XCTAssertNoThrow(try FileAccessDisk.child(root: root, [], name: "deploy.sh", kind: .file, create: true),
                          "a web IDE may make a script; it isn't executable and commits are quarantined")
+    }
+
+    func testSavePickersOfferNoLaunchableTypes() throws {
+        let webloc = try FileSystemAccess.PickRequest(type: "save", options: ["types": [["application/octet-stream": [".webloc"]]]])
+        XCTAssertEqual(webloc.contentTypes, [.data], "the MIME type stays; the .webloc type goes")
+        let js = try FileSystemAccess.PickRequest(type: "save", options: ["types": [["text/javascript": [".js", ".mjs"]]]])
+        XCTAssertFalse(js.contentTypes.isEmpty, "ordinary script types stay")
+        let open = try FileSystemAccess.PickRequest(type: "open", options: ["types": [["application/octet-stream": [".webloc"]]]])
+        XCTAssertTrue(open.contentTypes.contains(UTType(filenameExtension: "webloc")!), "an open picker may still filter to them")
     }
 
     func testSavePickerJudgesThePlaceBeforeCreatingAndEmptiesAnExistingFile() throws {

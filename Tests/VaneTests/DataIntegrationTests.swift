@@ -85,6 +85,7 @@ import VaneCore
             for (origin, originalBoost) in original {
                 var boost = originalBoost
                 boost.scriptEnabled = false
+                if !boost.css.isEmpty { boost.cssEnabled = false }
                 expectedBoosts[origin] = boost
             }
             let actualBoosts = try JSONDecoder().decode([String: SiteBoost].self, from: XCTUnwrap(actual.removeValue(forKey: key) as? Data))

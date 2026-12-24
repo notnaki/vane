@@ -812,13 +812,17 @@ import vane
                 let owners = live + stashed + keepIn
                 guard !owners.isEmpty else { continue }
                 let shown = owners.first { $0.window != nil } ?? owners[0]
+                let unnamed = state.pins.inLiveFolders
                 let tabs = state.records.map { record -> Tab in
                     if let existing = materialized[record.id] { return existing }
                     let tab = record.tab ?? Tab(id: record.id, profileID: profileID)
                     tab.workspaceName = record.customName
                     if record.tab == nil {
                         tab.kind = record.kind
-                        if let url = record.url { tab.restore(url: url, home: record.home, parked: record.parked) }
+                        if let url = record.url {
+                            tab.restore(url: url, home: record.home, parked: record.parked,
+                                        freezesName: !unnamed.contains(record.id.uuidString))
+                        }
                     }
                     tab.sharedSpaceID = state.space.id
                     // The window presenting the page gets its links, as `SharedTabs` leaves it.

@@ -708,7 +708,7 @@ import VaneCore
     /// the user's real ~/Downloads.
     package nonisolated static func uniqueDestination(in dir: URL, suggested: String,
                                               fm: FileManager = .default, reserved: [URL] = []) -> URL {
-        let safe = filenameWithoutBidiControls(suggested).replacingOccurrences(of: "/", with: ":")
+        let safe = filenameWithoutBidiControls(suggested).replacingOccurrences(of: "/", with: ":", options: .literal)
         let (stem, ext) = FileName.parts(safe.isEmpty ? "download" : safe)
         var target = dir.appendingPathComponent(stem + ext)
         let occupied = Set(reserved.map(pathKey))

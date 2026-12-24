@@ -11,6 +11,13 @@ import XCTest
         XCTAssertTrue(PictureInPicture.followsAClick(secondsSinceMouseUp: 0.2, secondsSinceBrowserMouseUp: 4))
     }
 
+    func testReturnToTabNeedsTheClickOnThePiPPanel() {
+        let panel = NSRect(x: 100, y: 100, width: 320, height: 180)
+        XCTAssertTrue(PictureInPicture.lands(NSPoint(x: 120, y: 260), onAnyOf: [panel]))
+        XCTAssertFalse(PictureInPicture.lands(NSPoint(x: 600, y: 600), onAnyOf: [panel]), "the click was in another app")
+        XCTAssertFalse(PictureInPicture.lands(NSPoint(x: 120, y: 120), onAnyOf: []), "no panel is up")
+    }
+
     func testLiveAndMalformedPlaybackRangesAreHandled() {
         let live = PictureInPicture.Playback(from: ["playing": true, "position": 42.0, "duration": Double.infinity,
                                                    "ranges": [[30.0, 50.0], [70.0, 90.0], [5.0, 2.0]]])

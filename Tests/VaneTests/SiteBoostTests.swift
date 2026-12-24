@@ -34,6 +34,17 @@ import XCTest
         XCTAssertEqual(store.get(origin: origin, profile: profile), SiteBoost())
     }
 
+    func testHiddenEntriesStaySingleSelectorsAndCSSFollowsItsSwitch() {
+        let kept = ["#a\\{b", "body > div:nth-of-type(3) > p:nth-of-type(1)", "a[href]", "#\\31 23", "#a\u{600}\\{b"]
+        let dropped = ["x{} body{color:red} y", "x;", "a[title=\"x\"]", "x /* y", "@media print", "a(", "a)", "a[", "x\\",
+                       "a\u{600}{color:red}", "a;\u{301}"]
+        XCTAssertEqual(SiteBoost(hidden: kept + dropped).sanitized.hidden, kept)
+        var boost = SiteBoost(css: "p { color: red }")
+        XCTAssertTrue(boost.style.contains("color: red"))
+        boost.cssEnabled = false
+        XCTAssertFalse(boost.style.contains("color: red"))
+    }
+
     func testPrivateBoostIsPerTabAndDoesNotInheritSavedScripts() {
         let tab = Tab(isPrivate: true), other = Tab(isPrivate: true)
         let origin = "https://example.com"

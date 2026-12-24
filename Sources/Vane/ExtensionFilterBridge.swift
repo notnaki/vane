@@ -85,11 +85,26 @@ import WebKit
         let patterns = Set(context.grantedPermissionMatchPatterns.filter { $0.value > Date() }.keys.map(\.string))
         guard patterns.contains("<all_urls>") || patterns.contains("*://*/*")
             || patterns.isSuperset(of: ["http://*/*", "https://*/*"]) else { return false }
-        // A global compiled list cannot reproduce arbitrary per-site runtime grants.
-        return !context.deniedPermissionMatchPatterns.values.contains { $0 > Date() }
+        return offSites != nil
     }
 
+    /// The hosts the user turned the extension off on, which the lists then leave alone like
+    /// uBlock's own trusted sites. nil: access is refused in a way a compiled list cannot follow.
+    package var offSites: [String]? {
+        var hosts: [String] = []
+        for (pattern, until) in context?.deniedPermissionMatchPatterns ?? [:] where until > Date() {
+            guard until == .distantFuture, pattern.scheme == "*", pattern.path == "/*",
+                  let host = pattern.host, host.hasPrefix("*."), host.count > 2 else { return nil }
+            hosts.append(String(host.dropFirst(2)))
+        }
+        return hosts.sorted()
+    }
+    /// What `offSites` was when the last refresh started.
+    package var madeFor: [String] = []
+
     func permissionsChanged() {
+        // A refresh for other sites is no use; the one after it makes the lists for these.
+        if let offSites, offSites != madeFor { task?.cancel() }
         if !canApply {
             task?.cancel()
             failedDigest = ""

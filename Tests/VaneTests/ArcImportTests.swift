@@ -297,6 +297,18 @@ import CryptoKit
         XCTAssertEqual(parsed.map(\.account), entries.map(\.account))
     }
 
+    func testCSVExportQuotesFormulaCellsAndImportRestoresThem() throws {
+        let values = ["=1+1", "+x", "-x", "@x", "\tx", "\rx", " =x", "'=x", "''=x", "'plain", "plain", "a=b", ""]
+        let entries = values.map { PasswordImport.Entry(origin: PasswordOrigin(host: "example.com"), account: $0, password: $0 + "!") }
+        let csv = Export.passwordsCSV(entries)
+        for row in CSV.rows(csv).dropFirst() {
+            for cell in [row[2], row[3]] { XCTAssertFalse(cell.first.map { "=+-@\t\r".contains($0) } ?? false, cell) }
+        }
+        let parsed = try PasswordImport.parse(csv).entries
+        XCTAssertEqual(parsed.map(\.account), values)
+        XCTAssertEqual(parsed.map(\.password), values.map { $0 + "!" })
+    }
+
     func testKeychainSeparatesOriginsThroughSaveReadUpdateAndDelete() throws {
         TestEnvironment.prepare()
         guard ProcessInfo.processInfo.environment["VANE_TEST_KEYCHAIN"] == "1" else {

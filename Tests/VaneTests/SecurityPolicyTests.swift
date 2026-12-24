@@ -281,4 +281,16 @@ import XCTest
         XCTAssertFalse(ExternalApps.hushed(tab, scheme: "zoommtg", input: 11), "A real click lifts it")
         XCTAssertFalse(ExternalApps.hushed(tab, scheme: "zoommtg", input: 10), "and it stays lifted")
     }
+
+    func testFeedTagsAndTitlesAreReadInOnePass() throws {
+        let base = try XCTUnwrap(URL(string: "https://a.com/blog/"))
+        let html = #"<linker rel=1><LINK rel=stylesheet href=x.css><link title='a<b' data-x type="application/rss+xml" rel = "alternate home" href='/f?a=1&amp;b=2'/>"#
+        XCTAssertEqual(Feeds.discover(Data(html.utf8), base: base)?.absoluteString, "https://a.com/f?a=1&b=2")
+        XCTAssertEqual(Feeds.links(#"<link a="b c='d' e=f><link g>"#), [["c": "d", "e": "f"], [:]])
+        XCTAssertEqual(Feeds.plain("a <b>c</b> &amp;amp; d <i"), "a c & d <i")
+        XCTAssertEqual(Feeds.plain("1 < 2"), "1 < 2")
+        // Large input.
+        XCTAssertTrue(Feeds.links(String(repeating: "<link ", count: 200_000)).isEmpty)
+        XCTAssertEqual(Feeds.plain(String(repeating: "<", count: 1_000_000)).count, Feeds.titleCap)
+    }
 }

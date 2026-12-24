@@ -15,11 +15,13 @@ enum ExtensionFilterRules {
         init(_ message: String) { errorDescription = message }
     }
 
-    static func compile(texts: [String], trustedSites: [String], chunkLimit: Int = 40_000) throws -> Compilation {
+    /// `offHosts`: sites Vane itself keeps the extension off, subdomains included.
+    static func compile(texts: [String], trustedSites: [String], offHosts: [String] = [], chunkLimit: Int = 40_000) throws -> Compilation {
         // Enforce the existing byte/line limits before expanding any arrays.
         try Blocker.validateSourceBounds(texts)
         guard trustedSites.count <= 10_000, chunkLimit > 0 else { throw Failure("The filter policy exceeds the bridge limits.") }
-        let exclusions = try trustedSites.compactMap(trustedPattern)
+        // WebKit's patterns are ASCII, and so is a host as WebKit gives it.
+        let exclusions = try trustedSites.compactMap(trustedPattern) + offHosts.filter { $0.allSatisfy(\.isASCII) }.map(hostPattern)
         // A conditional in one list cannot change the meaning of the next list.
         let lines = texts.enumerated().flatMap { source, text in text.components(separatedBy: .newlines).map { (source, $0) } }
         var ordinary: [String] = [], important: [String] = []
@@ -121,13 +123,15 @@ enum ExtensionFilterRules {
         }
     }
 
+    private static func hostPattern(_ host: String) -> String {
+        "^https?://([^/]+\\.)?" + NSRegularExpression.escapedPattern(for: host.lowercased()) + "(:[0-9]+)?/"
+    }
+
     private static func trustedPattern(_ raw: String) throws -> String? {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value.utf8.count <= 4096 else { throw Failure("A trusted-site directive exceeds the bridge limit.") }
         if value.isEmpty || value.hasPrefix("#") || value.hasSuffix("-scheme") { return nil }
-        if validHost(value) {
-            return "^https?://([^/]+\\.)?" + NSRegularExpression.escapedPattern(for: value.lowercased()) + "(:[0-9]+)?/"
-        }
+        if validHost(value) { return hostPattern(value) }
         guard value.hasPrefix("http://") || value.hasPrefix("https://"), !value.contains(where: \.isWhitespace),
               !value.contains("\\"), !value.contains("@") else {
             throw Failure("A trusted-site directive cannot be translated safely. Static filter compatibility is paused.")

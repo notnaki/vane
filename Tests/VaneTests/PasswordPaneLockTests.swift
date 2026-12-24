@@ -230,6 +230,7 @@ final class SpyContext: LAContext {
         let posts: [(NotificationCenter, Notification.Name)] = [
             (distributed, Notification.Name("com.apple.screenIsLocked")),
             (workspace, NSWorkspace.willSleepNotification),
+            (workspace, NSWorkspace.screensDidSleepNotification),
             (workspace, NSWorkspace.sessionDidResignActiveNotification),
         ]
         for (center, name) in posts {

@@ -36,13 +36,22 @@ package enum SecurityOptOut {
 package enum SecurityOptIn {
     /// Swapped for an in-memory one under test, like `SecurityOptOut.markers`.
     nonisolated(unsafe) static var markers = SecurityOptOut.Markers.stored(service: "vane.security-opt-in", payload: "on")
+    /// Keeps the removal below off the main thread at launch, and in order with turning it on.
+    private nonisolated static let queue = DispatchQueue(label: "vane.security-opt-in")
 
+    /// The marker lasts only as long as its preference is on.
     package nonisolated static func isOn(_ key: String) -> Bool {
-        UserDefaults.vane.bool(forKey: key) && markers.has(SecurityOptOut.account(key))
+        let account = SecurityOptOut.account(key)
+        guard UserDefaults.vane.bool(forKey: key) else {
+            queue.async { markers.set(account, false) }
+            return false
+        }
+        return queue.sync { markers.has(account) }
     }
 
     package nonisolated static func set(_ key: String, on: Bool) {
-        markers.set(SecurityOptOut.account(key), on)
+        let account = SecurityOptOut.account(key)
+        queue.sync { markers.set(account, on) }
         UserDefaults.vane.set(on, forKey: key)
     }
 }

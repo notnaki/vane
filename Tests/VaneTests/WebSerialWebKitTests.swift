@@ -53,7 +53,8 @@ import XCTest
     /// Runs as the body of an async function in the page. WebKit runs it as a user gesture,
     /// which is what a click on a Connect button is. A hung promise fails instead of stalling CI.
     private func js(_ tab: Tab, _ body: String) async throws -> String? {
-        try await tab.web.callAsyncJavaScript("""
+        tab.userInputAt = .now    // stands in for a click
+        return try await tab.web.callAsyncJavaScript("""
             return await Promise.race([(async () => { \(body) })(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('serial fixture timed out')), 20000))]);
             """, arguments: [:], in: nil, contentWorld: .page) as? String
@@ -89,6 +90,24 @@ import XCTest
         XCTAssertTrue(WebSerial.grants(scope: scope).isEmpty, "Nothing may be granted without the user asking for it")
         let frame = try await tab.web.evaluateJavaScript("String(frames[0].navigator.serial) + ',' + ('serial' in navigator)") as? String
         XCTAssertEqual(frame, "undefined,true", "Only the main frame gets the API")
+    }
+
+    func testAnActivationWithoutInputCannotAsk() async throws {
+        let tab = try await load("/serial")
+        // Events the page makes are no input.
+        let asked = try await tab.web.callAsyncJavaScript("""
+            const box = Object.assign(document.createElement('input'), { type: 'checkbox' }), label = document.createElement('label');
+            label.append(box); document.documentElement.append(label);
+            box.click(); label.click();
+            for (const type of ['keydown', 'pointerdown', 'click']) box.dispatchEvent(new Event(type, { bubbles: true }));
+            return navigator.userActivation.isActive + ' ' + await navigator.serial.requestPort().then(() => 'granted', error => error.name);
+            """, arguments: [:], in: nil, contentWorld: .page) as? String
+        XCTAssertEqual(asked, "true SecurityError")
+        XCTAssertNil(tab.userInputAt)
+        let clicked = try await js(tab, "return navigator.serial.requestPort().then(() => 'granted', error => error.name);")
+        XCTAssertEqual(clicked, "granted")
+        _ = try await load("/other", in: tab)
+        XCTAssertNil(tab.userInputAt, "a new document starts with no input")
     }
 
     func testNavigationClosesThePortAndTheGrantStaysWithItsOrigin() async throws {

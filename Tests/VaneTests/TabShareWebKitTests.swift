@@ -208,7 +208,8 @@ import XCTest
     /// Runs as the body of an async function in the page, as a user gesture.
     @discardableResult
     private func js(_ tab: Tab, _ body: String) async throws -> String? {
-        try await tab.web.callAsyncJavaScript("""
+        tab.userInputAt = .now    // stands in for a click
+        return try await tab.web.callAsyncJavaScript("""
             return await Promise.race([(async () => { \(body) })(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('tab share fixture timed out')), 20000))]);
             """, arguments: [:], in: nil, contentWorld: .page) as? String
@@ -311,7 +312,7 @@ import XCTest
           }
           return heard;
         };
-        // Without a click: the isolated world does not vouch, so native answers 'webkit'.
+        // Without a click: the isolated world does not vouch, so native refuses.
         window.forged = 'pending';
         // Even a page that found its gesture event's name gets no vouching without a click.
         dispatchEvent(new Event(Object.getOwnPropertyNames(window).find(n => /^_[0-9a-f]{16}$/.test(n)) || 'none'));
@@ -438,10 +439,10 @@ import XCTest
         let source = try await load("/source", inHost: true)
         let requester = try await load("/meet", inHost: false)
         pick(source)
-        // A page that skips the script, or calls without a click, gets WebKit's own answer.
+        // A call without a click is refused.
         try await until { try await requester.web.evaluateJavaScript("forged") as? String != "pending" }
         let forged = try await requester.web.evaluateJavaScript("forged") as? String
-        XCTAssertEqual(forged, "webkit")
+        XCTAssertEqual(forged, "cancel")
         XCTAssertEqual(picks, 0, "A call without a click must never reach the picker")
 
         let shared = try await js(requester, "return await share(false);")
@@ -1084,6 +1085,7 @@ import XCTest
             return .tab(source, audio: false)
         }
         // Not awaited: the page that asks is gone before its promise could settle.
+        requester.userInputAt = .now
         _ = try await requester.web.evaluateJavaScript("share(false).catch(() => {}); 1")
         try await until { self.picks == 1 && requester.web.url == elsewhere && !requester.web.isLoading }
         // The picker's answer is weighed after the navigation; give it the turn it needs.

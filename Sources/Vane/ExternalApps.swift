@@ -154,7 +154,7 @@ import WebKit
         let documentID: UUID
         package let id = UUID().uuidString
         var host: String { scope?.host ?? "" }
-        package var originLabel: String { scope?.origin ?? "" }
+        package var originLabel: String { scope?.origin ?? asker ?? "" }
         package let scheme: String
         /// Where the handler lives, so the card can draw its icon. Nil when nothing on this
         /// Mac claims the scheme, which is a different card with one button.
@@ -162,6 +162,8 @@ import WebKit
         /// Its display name — "Zoom", not "zoom.us.app".
         package let name: String?
         package var embeddedOn: String? = nil
+        /// Who asked when no page origin did: Ask on Page, for a link in an answer.
+        var asker: String? = nil
         /// When the card was raised; an Allow sooner than `armDelay` after it is ignored.
         var raisedAt = ContinuousClock.now
     }
@@ -267,6 +269,25 @@ import WebKit
                                 embeddedOn: frame.isMainFrame ? nil : topOrigin)
             if let store { store.externalApp = prompt } else if let popup { ask(prompt, on: popup, tab: tab) }
         }
+    }
+
+    /// A link in an Ask on Page answer goes where the same link clicked on a page would: a web
+    /// link opens in a tab beside the page, another app's link puts the card up, and any other
+    /// scheme goes nowhere. Nothing is remembered: there is no origin to hold an Always against.
+    package static func openFromAnswer(_ url: URL, tab: Tab, in store: TabStore) {
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "http" || scheme == "https" {
+            if store.isLittle { LittleArc.open(url, isPrivate: store.isPrivate, profileID: store.profileID) }
+            else { store.openBeside(url, focus: true) }
+            return
+        }
+        guard isExternal(scheme), tab.existingWeb != nil, !tab.suspended,
+              store.active === tab, store.externalApp == nil else { return }
+        let app = handler(for: url)
+        store.externalApp = Prompt(url: url, scope: nil, tabID: tab.id,
+                                   documentID: tab.readingDocumentGeneration,
+                                   scheme: scheme, app: app, name: name(of: app),
+                                   asker: "Ask on Page")
     }
 
     /// A Cancel holds for that scheme in that tab until your next click or key press: a

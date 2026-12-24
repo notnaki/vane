@@ -160,6 +160,12 @@ import VaneCore
         var names = defaults.dictionary(forKey: labelsKey) ?? [:]
         names.removeValue(forKey: old)
         defaults.set(names, forKey: labelsKey)
+        let deniedKey = ProfileManager.defaultsKey(deniedSitesKey, profile)
+        var denied = defaults.dictionary(forKey: deniedKey) ?? [:]
+        if let sites = denied.removeValue(forKey: old) {
+            if let path { denied[path] = sites }
+            defaults.set(denied, forKey: deniedKey)
+        }
         if path == nil {
             let key = ProfileManager.defaultsKey(schemeIDsKey, profile)
             let hosts = defaults.stringArray(forKey: key) ?? []
@@ -362,6 +368,7 @@ import VaneCore
                 .sink { [weak self] note in
                     guard let self, let context = note.object as? WKWebExtensionContext,
                           self.installed.contains(where: { $0 === context }) else { return }
+                    self.saveDeniedSites(of: context)
                     self.filterBridges[ObjectIdentifier(context)]?.permissionsChanged()
                     // User scripts run only where the extension may: the granted sites changed.
                     self.userScripts.apply()
@@ -505,6 +512,19 @@ import VaneCore
         UserDefaults.vane.set(disabled.sorted(), forKey: ProfileManager.defaultsKey(Self.disabledKey, profileID))
     }
 
+    /// Match patterns, by installation. Setting an installation's to `[]` forgets it.
+    package var deniedSites: [String: [String]] {
+        get { UserDefaults.vane.dictionary(forKey: ProfileManager.defaultsKey(Self.deniedSitesKey, profileID)) as? [String: [String]] ?? [:] }
+        set { UserDefaults.vane.set(newValue.filter { !$0.value.isEmpty }, forKey: ProfileManager.defaultsKey(Self.deniedSitesKey, profileID)) }
+    }
+
+    private func saveDeniedSites(of context: WKWebExtensionContext) {
+        guard profileID != Profile.incognito.id, let path = loaded.first(where: { $0.context === context })?.path else { return }
+        // One with an end date is WebKit's own, for a request it won't repeat for a while.
+        let sites = context.deniedPermissionMatchPatterns.filter { $0.value == .distantFuture }.map(\.key.string).sorted()
+        if deniedSites[path, default: []] != sites { deniedSites[path] = sites }
+    }
+
     package var invalidated = false
     package var restoring: [String: Task<Void, Never>] = [:]
 
@@ -646,6 +666,9 @@ import VaneCore
     static let identifiersKey = "extensionIdentifiers"
     package static let namesKey = "extensionNames"
     package nonisolated static let disabledKey = "extensionDisabled"
+    /// By installation, the sites the user turned an extension off on. WebKit keeps them only
+    /// as long as the context, and a new one starts out allowed everywhere the manifest asks.
+    package nonisolated static let deniedSitesKey = "extensionDeniedSites"
     static let bookmarksKey = "extensionBookmarks"
 
     /// Per profile, so an extension installed in one profile is not loaded into another.
@@ -1196,13 +1219,14 @@ import VaneCore
         "\(profileID)/\(context.uniqueIdentifier)"
     }
 
-    package let fetchSession: URLSession = {
+    package var fetchSession: URLSession { fetchSessions.session(for: profileID) }
+    private let fetchSessions = ProfileSessions {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
-        return URLSession(configuration: configuration)
-    }()
+        return configuration
+    }
 
     // MARK: Web sign-in
 
@@ -1630,6 +1654,12 @@ private extension Tab {
         return !store.isTabLocked(tab.id)
     }
 
+    /// In a Touch ID folder, even an unlocked one: see `ExtensionTabGroups.protected`.
+    private var inLockedFolder: Bool {
+        guard let tab, let store else { return false }
+        return [store.pins, store.todayShape].contains { ExtensionTabGroups.protected(tab.id, in: $0) }
+    }
+
     package func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
         guard accessible else { return nil }
         return store.map { ExtensionHost.host(for: $0.profileID).adapter(for: $0) }
@@ -1716,6 +1746,7 @@ private extension Tab {
         guard accessible, let tab, let store else { throw ExtensionHost.Failure("This tab is locked or closed.") }
         guard !store.isLittle else { throw ExtensionHost.Failure("A Little Vane window has no pinned tabs.") }
         guard pinned != tab.stays else { return }
+        guard !inLockedFolder else { throw ExtensionHost.Failure("This tab is in a locked folder.") }
         // Pinned to an extension, but "unpin all" would empty the grid in every Space and on every Mac.
         guard tab.kind != .favourite else { throw ExtensionHost.Failure("Favourites stay where the user put them.") }
         store.move(tab.id, to: pinned ? .pinned : .today)
@@ -1772,6 +1803,10 @@ private extension Tab {
     package func close(for context: WKWebExtensionContext) async throws {
         guard accessible else { throw ExtensionHost.Failure("This tab is locked or closed.") }
         guard let tab, let store else { return }
+        // Taking the pin off would move the row, and a locked folder keeps its rows.
+        guard tab.kind != .pinned || (tab.suspended ? !tab.atHome : tab.hasEverLoaded) || !inLockedFolder else {
+            throw ExtensionHost.Failure("This tab is in a locked folder.")
+        }
         store.close(tab.id)
         ExtensionHost.host(for: store.profileID).sync()
     }
@@ -1779,6 +1814,7 @@ private extension Tab {
     package func duplicate(using configuration: WKWebExtension.TabConfiguration,
                    for context: WKWebExtensionContext) async throws -> (any WKWebExtensionTab)? {
         guard accessible else { throw ExtensionHost.Failure("This tab is locked or closed.") }
+        guard !inLockedFolder else { throw ExtensionHost.Failure("This tab is in a locked folder.") }
         guard let source = store, let url = tab?.currentURL else { return nil }
         let host = ExtensionHost.host(for: source.profileID)
         let store = host.strip(for: source)

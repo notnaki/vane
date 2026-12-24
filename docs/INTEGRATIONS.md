@@ -438,7 +438,7 @@ The extension's tabs sit next to Elements and Console.
   scheme. `<local>`, address ranges and entries with a port in the bypass list are accepted, but those hosts still
   go through the proxy. It never fires `onProxyError`, and can't go direct while macOS has a
   proxy on. The extension that set the proxy answers its sign-in through a blocking
-  `webRequest.onAuthRequired` listener (`webRequestAuthProvider`), as VPN extensions do. Private windows belong to no profile, so they keep macOS's proxy settings. A new `contentSettings` rule applies to the next request, not to a camera
+  `webRequest.onAuthRequired` listener (`webRequestAuthProvider`), as VPN extensions do. Site icons, search suggestions, feeds and other fetches Vane makes for the profile use the proxy too; where it needs a sign-in, only once a page has signed in. GitHub Live Folders, AI, updates and filter lists belong to the whole app and don't use it. Private windows belong to no profile, so they keep macOS's proxy settings. A new `contentSettings` rule applies to the next request, not to a camera
   already on. `system.storage.ejectDevice` always fails, and `accessibilityFeatures` is
   missing.
 - **Embedded frames** can't use the camera, microphone, location or notifications.

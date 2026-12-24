@@ -108,15 +108,15 @@ import Foundation
     // MARK: - Fetch
 
     /// Ephemeral, so a completion request carries no cookie and leaves none behind.
-    private static let session: URLSession = {
+    private static let sessions = ProfileSessions {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = timeout
         c.timeoutIntervalForResource = timeout
         c.httpCookieStorage = nil
         c.urlCache = nil
         c.httpShouldSetCookies = false
-        return URLSession(configuration: c)
-    }()
+        return c
+    }
 
     /// "Which query is newest", per caller. The in-flight Task is cancelled when a newer
     /// query arrives, but cancellation is cooperative and a socket read that already
@@ -154,6 +154,7 @@ import Foundation
     /// suppressed query, an engine with no endpoint, a timeout, a broken body, or a
     /// response that a newer query has already made stale.
     static func fetch(_ query: String, isPrivate: Bool = false, owner: AnyHashable = sharedOwner,
+                      profileID: UUID = ProfileManager.defaultID,
                       using requestSession: URLSession? = nil,
                       debounceSleep: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async -> [String] {
         guard !Task.isCancelled, shouldSend(query, isPrivate: isPrivate) else { return [] }
@@ -169,7 +170,7 @@ import Foundation
             try? await debounceSleep(debounce)
             guard !Task.isCancelled, Search.current.id == id,
                   shouldSend(query, isPrivate: isPrivate),
-                  let (data, _) = try? await (requestSession ?? session).data(from: url) else { return [] }
+                  let (data, _) = try? await (requestSession ?? sessions.session(for: profileID)).data(from: url) else { return [] }
             return parse(data, engine: id)
         }
         inFlight[owner] = task

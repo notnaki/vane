@@ -391,8 +391,9 @@ private struct BoostEditorView: View {
                     Button { session.reload() } label: { Image(systemName: "arrow.clockwise") }
                         .accessibilityLabel("Reload Page")
                 } else {
-                    Text("CSS previews as you type.").font(Look.caption).foregroundStyle(.secondary)
+                    Toggle("Apply CSS", isOn: session.binding(\.cssEnabled)).toggleStyle(.switch).controlSize(.small)
                     Spacer()
+                    Text(boost.cssEnabled ? "CSS previews as you type." : "Turn on Apply CSS to see it.").font(Look.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 12).frame(height: 44)

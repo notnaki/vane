@@ -131,6 +131,7 @@ extension Export {
     // A single forward lexer: an unfinished anchor/quote is consumed once, rather than
     // retrying a whole-document closing-tag regex from every subsequent opening tag.
     package static let maximumBookmarkBytes = 64 * 1024 * 1024
+    package static let maximumFolderDepth = 64
 
     package static func parseNetscape(_ html: String) -> [Row] { parseNetscapeEntries(html).map(\.row) }
 
@@ -194,7 +195,7 @@ extension Export {
                             .flatMap { usableEpoch($0) ? Date(timeIntervalSince1970: $0) : nil }
                         out.append(BookmarkEntry(row: Row(url: unescape(href), title: title,
                             at: at ?? Date(timeIntervalSince1970: 0)),
-                            folder: folders.isEmpty ? nil : folders.joined(separator: " / "), importedAt: at))
+                            folder: folders.last, importedAt: at))
                     }
                 }
             } else if name == "dl" {
@@ -204,9 +205,14 @@ extension Export {
                         continue
                     }
                     if level { _ = folders.popLast() }
-                } else if let folder = pending {
-                    folders.append(folder); pending = nil; levels.append(true)
-                } else { levels.append(false) }
+                } else if let folder = pending, folders.count < maximumFolderDepth {
+                    // Each entry is the whole path so far, so a bookmark never rejoins it.
+                    folders.append(folders.last.map { "\($0) / \(folder)" } ?? folder)
+                    pending = nil; levels.append(true)
+                } else {
+                    // Folders nested past the limit keep the deepest path already built.
+                    pending = nil; levels.append(false)
+                }
             }
         }
         if validate, malformed || opened != completed || !levels.isEmpty || pending != nil {

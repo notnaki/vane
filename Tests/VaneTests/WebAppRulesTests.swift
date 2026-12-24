@@ -48,10 +48,10 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertEqual(WebAppRules.scope(start: start, manifestScope: "/elsewhere/"), u("https://mail.example.com/"))
     }
 
-    func testBundleIDIsStablePerSiteAndProfile() {
-        let a = WebAppRules.bundleID(scope: u("https://youtube.com/"), profile: "p1")
-        XCTAssertEqual(a, WebAppRules.bundleID(scope: u("https://youtube.com/"), profile: "p1"))
-        XCTAssertNotEqual(a, WebAppRules.bundleID(scope: u("https://youtube.com/"), profile: "p2"))
+    func testLegacyBundleIDIsStablePerSiteAndProfile() {
+        let a = WebAppRules.legacyBundleID(scope: u("https://youtube.com/"), profile: "p1")
+        XCTAssertEqual(a, WebAppRules.legacyBundleID(scope: u("https://youtube.com/"), profile: "p1"))
+        XCTAssertNotEqual(a, WebAppRules.legacyBundleID(scope: u("https://youtube.com/"), profile: "p2"))
         XCTAssertTrue(a.hasPrefix(WebAppRules.bundlePrefix))
         XCTAssertEqual(a.count, WebAppRules.bundlePrefix.count + 12)
     }
@@ -61,6 +61,8 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertEqual(WebAppRules.fileName(""), "Web App")
         XCTAssertEqual(WebAppRules.fileName("  ..x "), "x")
         XCTAssertEqual(WebAppRules.fileName("../.."), "Web App")
+        for name in [".\u{301}Mail", ". .Mail", ".\u{200B}.Mail", "\u{202E}.Mail"] { XCTAssertEqual(WebAppRules.fileName(name), "Mail") }
+        XCTAssertFalse(WebAppRules.fileName("Notes/\u{301}x").unicodeScalars.contains("/"))
         XCTAssertEqual(WebAppRules.fileName(String(repeating: "y", count: 100)).count, 60)
     }
 
@@ -69,6 +71,8 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertEqual(WebAppRules.cookieDomains(scopeHost: "news.bbc.co.uk"), ["bbc.co.uk"])
         XCTAssertEqual(WebAppRules.cookieDomains(scopeHost: "linear.app"), ["linear.app"])
         XCTAssertEqual(WebAppRules.cookieDomains(scopeHost: "192.168.0.5"), ["192.168.0.5"])
+        XCTAssertEqual(WebAppRules.cookieDomains(scopeHost: "www.foo.github.io"), ["foo.github.io"])
+        XCTAssertEqual(WebAppRules.cookieDomains(scopeHost: "x.vercel.app"), ["x.vercel.app"])
         let domains = WebAppRules.cookieDomains(scopeHost: "youtube.com")
         XCTAssertTrue(WebAppRules.cookieMatches(".accounts.google.com", domains: domains))
         XCTAssertTrue(WebAppRules.cookieMatches("youtube.com", domains: domains))
@@ -83,19 +87,28 @@ final class WebAppRulesTests: XCTestCase {
         }
     }
 
+    func testNewBundleIDIsRandom128BitHex() {
+        let prefix = WebAppRules.bundlePrefix
+        let a = WebAppRules.newBundleID(), b = WebAppRules.newBundleID()
+        XCTAssertNotEqual(a, b)
+        XCTAssertTrue(a.hasPrefix(prefix))
+        XCTAssertEqual(a.count, prefix.count + 32)
+        XCTAssertTrue(a.dropFirst(prefix.count).allSatisfy { "0123456789abcdef".contains($0) })
+    }
+
     func testRouteTakesTheLongestScope() {
-        let apps = [(scope: u("https://example.com/"), id: "root"), (scope: u("https://example.com/app/"), id: "app")]
+        let apps: [(scope: URL, id: String, profile: String?)] =
+            [(u("https://example.com/"), "root", nil), (u("https://example.com/app/"), "app", nil)]
         XCTAssertEqual(WebAppRules.route(u("https://example.com/app/x"), apps: apps), "app")
         XCTAssertEqual(WebAppRules.route(u("https://example.com/blog"), apps: apps), "root")
         XCTAssertNil(WebAppRules.route(u("https://other.com/"), apps: apps))
         // The same site from two profiles, nested under a root app: a tab's link only goes to
         // an app made from the tab's own profile, whatever order the folder lists them in.
         let app = u("https://ex.com/app/"), root = u("https://ex.com/")
-        let personal = WebAppRules.bundleID(scope: app, profile: "personal")
-        let work = WebAppRules.bundleID(scope: app, profile: "work")
-        let rootID = WebAppRules.bundleID(scope: root, profile: "personal")
-        for apps in [[(scope: root, id: rootID), (scope: app, id: work), (scope: app, id: personal)],
-                     [(scope: app, id: personal), (scope: app, id: work), (scope: root, id: rootID)]] {
+        let personal = "personal-app", work = "work-app", rootID = "personal-root"
+        let p: [(scope: URL, id: String, profile: String?)] =
+            [(root, rootID, "personal"), (app, work, "work"), (app, personal, "personal")]
+        for apps in [p, p.reversed()] {
             XCTAssertEqual(WebAppRules.route(u("https://ex.com/app/x"), apps: apps, profile: "personal"), personal)
             XCTAssertEqual(WebAppRules.route(u("https://ex.com/app/x"), apps: apps, profile: "work"), work)
             XCTAssertNil(WebAppRules.route(u("https://ex.com/blog"), apps: apps, profile: "work"),
@@ -117,5 +130,45 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertEqual(back.first?.domain, ".google.com")
         XCTAssertEqual(back.first?.isSecure, true)
         XCTAssertEqual(back.first?.expiresDate, expires)
+    }
+
+    func testHandOffTakesOnlyTheAppsOwnSitesCookies() throws {
+        func cookie(_ domain: String) throws -> HTTPCookie {
+            try XCTUnwrap(HTTPCookie(properties: [.name: "a", .value: "b", .domain: domain, .path: "/"]))
+        }
+        let json = try XCTUnwrap(WebAppRules.encodeCookies([cookie(".youtube.com"), cookie(".google.com"),
+                                                            cookie("github.com"), cookie(".bank.example")]))
+        let kept = WebAppRules.decodeCookies(json, scope: u("https://www.youtube.com/")).map(\.domain)
+        XCTAssertEqual(kept, [".youtube.com", ".google.com"])
+        XCTAssertEqual(WebAppRules.decodeCookies(json, scope: u("https://linear.app/")).count, 0)
+    }
+
+    func testOriginLabelOnlyOutsideTheScope() {
+        let scope = u("https://example.com/app/")
+        XCTAssertNil(WebAppRules.originLabel(u("https://example.com/app/inbox"), scope: scope))
+        XCTAssertEqual(WebAppRules.originLabel(u("https://Accounts.Google.com/x"), scope: scope), "accounts.google.com")
+        XCTAssertEqual(WebAppRules.originLabel(u("https://example.com/other"), scope: scope), "example.com")
+        XCTAssertEqual(WebAppRules.originLabel(u("data:text/html,hi"), scope: scope), "data:")
+        let long = "https://a.example.com." + String(repeating: "x", count: 60) + ".long.example/"
+        XCTAssertTrue(WebAppRules.hostLabel(u(long)).hasPrefix("…"))
+        XCTAssertTrue(WebAppRules.hostLabel(u(long)).hasSuffix(".long.example"))
+    }
+
+    func testFullscreenNoticeNamesThePageAndTheWayOut() {
+        XCTAssertEqual(WebAppRules.fullscreenNotice(u("https://Example.com/watch?v=1")),
+                       "Full screen · Browsing example.com · Press Esc to exit")
+        XCTAssertEqual(WebAppRules.fullscreenNotice(nil), "Full screen · Press Esc to exit")
+    }
+
+    func testDialogsNameTheAskingSiteAndKeepTheirTextShort() {
+        let page = u("https://example.com/app/")
+        XCTAssertEqual(WebAppRules.dialogTitle(host: "Example.com", mainFrame: true, page: page), "example.com says")
+        XCTAssertEqual(WebAppRules.dialogTitle(host: "ads.example", mainFrame: false, page: page),
+                       "An embedded page on “example.com” (from “ads.example”) says")
+        XCTAssertEqual(WebAppRules.dialogTitle(host: "", mainFrame: false, page: nil), "An embedded page says")
+        XCTAssertEqual(WebAppRules.dialogTitle(host: "", mainFrame: true, page: page), "A page with an opaque origin says")
+        XCTAssertEqual(WebAppRules.dialogText("Delete?\nReally?"), "Delete?\nReally?")
+        XCTAssertEqual(WebAppRules.dialogText(String(repeating: "\n", count: 500)), String(repeating: "\n", count: 23) + "…")
+        XCTAssertEqual(WebAppRules.dialogText(String(repeating: "x", count: 5000)).count, 1025)
     }
 }

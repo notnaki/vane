@@ -5,7 +5,7 @@ import VaneCore
 /// Feed folders: an RSS or Atom feed's newest entries as rows. Everything here that does not
 /// touch the network is pure, so `selfcheck` proves it with inline fixtures.
 ///
-/// ponytail: Foundation's `XMLParser` and one regex for discovery, no feed or HTML library.
+/// ponytail: Foundation's `XMLParser` and a tag scan for discovery, no feed or HTML library.
 /// A row needs a link, a title and a date; discovery needs one `<link rel=alternate>`.
 package enum Feeds {
     package struct Entry: Equatable, Sendable {
@@ -69,11 +69,7 @@ package enum Feeds {
     package static func discover(_ html: Data, base: URL) -> URL? {
         guard let text = String(data: html.prefix(maxBytes), encoding: .utf8)
                 ?? String(data: html.prefix(maxBytes), encoding: .isoLatin1) else { return nil }
-        for tag in text.matches(of: /(?i)<link\b[^>]*>/) {
-            var attrs: [String: String] = [:]
-            for m in String(tag.0).matches(of: /(?i)([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/) {
-                attrs[String(m.1).lowercased()] = String(m.2 ?? m.3 ?? m.4 ?? "")
-            }
+        for attrs in links(text) {
             let rel = attrs["rel"]?.lowercased().split(separator: " ") ?? []
             let type = attrs["type"]?.lowercased() ?? ""
             guard rel.contains("alternate"),
@@ -84,6 +80,56 @@ package enum Feeds {
             return url
         }
         return nil
+    }
+
+    /// The attributes of each `<link …>` in `html`, names in lowercase. One pass over the bytes.
+    package static func links(_ html: String) -> [[String: String]] {
+        let bytes = Array(html.utf8), name = Array("link".utf8)
+        var found: [[String: String]] = []
+        var at = 0
+        while let open = bytes[at...].firstIndex(of: UInt8(ascii: "<")) {
+            at = open + 1
+            let end = at + name.count
+            guard end < bytes.count, zip(bytes[at..<end], name).allSatisfy({ $0 | 0x20 == $1 }),
+                  !isWord(bytes[end]) else { continue }
+            guard let close = bytes[end...].firstIndex(of: UInt8(ascii: ">")) else { break }
+            found.append(attributes(bytes[end..<close]))
+            at = close + 1
+        }
+        return found
+    }
+
+    private static func isLetter(_ byte: UInt8) -> Bool { (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte | 0x20) }
+    private static func isWord(_ byte: UInt8) -> Bool {
+        isLetter(byte) || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) || byte == UInt8(ascii: "_") || byte >= 0x80
+    }
+    private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || (0x09...0x0D).contains(byte) }
+
+    /// `name=value` pairs, the value in either quotes or none.
+    private static func attributes(_ tag: ArraySlice<UInt8>) -> [String: String] {
+        let quotes = [UInt8(ascii: "\""), UInt8(ascii: "'")]
+        var attrs: [String: String] = [:]
+        var rest = tag
+        while let start = rest.firstIndex(where: { isLetter($0) || $0 == UInt8(ascii: "-") }) {
+            rest = rest[start...]
+            let key = rest.prefix { isLetter($0) || $0 == UInt8(ascii: "-") }
+            rest = rest[key.endIndex...].drop { isSpace($0) }
+            guard rest.first == UInt8(ascii: "=") else { continue }
+            rest = rest.dropFirst().drop { isSpace($0) }
+            let value: ArraySlice<UInt8>
+            if let quote = rest.first, quotes.contains(quote) {
+                rest = rest.dropFirst()
+                guard let end = rest.firstIndex(of: quote) else { continue }
+                value = rest[..<end]
+                rest = rest[(end + 1)...]
+            } else {
+                value = rest.prefix { !isSpace($0) && !quotes.contains($0) }
+                guard !value.isEmpty else { continue }
+                rest = rest[value.endIndex...]
+            }
+            attrs[String(decoding: key, as: UTF8.self).lowercased()] = String(decoding: value, as: UTF8.self)
+        }
+        return attrs
     }
 
     /// What the folder shows: one entry per url, newest first when every entry has a date
@@ -130,7 +176,7 @@ package enum Feeds {
     /// GET a feed or page: an ephemeral session with no cookies, no credentials and no shared
     /// cache, so a feed folder tells the site nothing about who is reading it. Capped at
     /// `maxBytes`. Returns the body and the url it finally came from.
-    package static func get(_ url: URL) async -> Result<(Data, URL), GitHub.Trouble> {
+    package static func get(_ url: URL, profileID: UUID) async -> Result<(Data, URL), GitHub.Trouble> {
         guard web(url.absoluteString) != nil else { return .failure(.badQuery) }
         let url = secure(url)
         let config = URLSessionConfiguration.ephemeral
@@ -139,6 +185,7 @@ package enum Feeds {
         config.urlCredentialStorage = nil
         config.urlCache = nil
         config.timeoutIntervalForRequest = 20
+        config.useProxies(of: profileID)
         // Request timeouts reset with every byte; a feed that drips forever would keep the
         // folder busy, refusing even Refresh, until relaunch.
         config.timeoutIntervalForResource = 60
@@ -165,8 +212,8 @@ package enum Feeds {
     }
 
     /// A feed folder's refresh: the feed, parsed. A body that is not a feed is `.badQuery`.
-    package static func fetch(_ url: URL) async -> Result<Parsed, GitHub.Trouble> {
-        switch await get(url) {
+    package static func fetch(_ url: URL, profileID: UUID) async -> Result<Parsed, GitHub.Trouble> {
+        switch await get(url, profileID: profileID) {
         case .failure(let trouble): return .failure(trouble)
         case .success(let (data, final)): return parse(data, base: final).map { .success($0) } ?? .failure(.badQuery)
         }
@@ -174,17 +221,17 @@ package enum Feeds {
 
     /// What the user typed, made into a feed: the address itself if it is one, else the feed
     /// its page advertises. `https://` is assumed when no scheme is given.
-    package static func resolve(_ raw: String) async -> Result<(FeedSource, Parsed), GitHub.Trouble> {
+    package static func resolve(_ raw: String, profileID: UUID) async -> Result<(FeedSource, Parsed), GitHub.Trouble> {
         let typed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: typed.contains("://") ? typed : "https://" + typed) else {
             return .failure(.badQuery)
         }
-        switch await get(url) {
+        switch await get(url, profileID: profileID) {
         case .failure(let trouble): return .failure(trouble)
         case .success(let (data, final)):
             if let parsed = parse(data, base: final) { return .success((source(final, parsed), parsed)) }
             guard let found = discover(data, base: final) else { return .failure(.badQuery) }
-            switch await get(found) {
+            switch await get(found, profileID: profileID) {
             case .failure(let trouble): return .failure(trouble)
             case .success(let (data, final)):
                 guard let parsed = parse(data, base: final) else { return .failure(.badQuery) }
@@ -199,10 +246,19 @@ package enum Feeds {
                           site: name.isEmpty ? (url.host ?? url.absoluteString) : name)
     }
 
+    /// How much of a title is read. Far past any real one, markup included.
+    package static let titleCap = 10_000
+
     /// A title as text. Feeds escape titles once, twice, or put HTML in a CDATA block; a
     /// sidebar row shows none of that.
     package static func plain(_ raw: String) -> String {
-        var text = raw.replacing(/<[^>]*>/, with: "")
+        var kept = String.UnicodeScalarView(), rest = raw.unicodeScalars.prefix(titleCap)
+        while let open = rest.firstIndex(of: "<"), let close = rest[open...].firstIndex(of: ">") {
+            kept.append(contentsOf: rest[..<open])
+            rest = rest[rest.index(after: close)...]
+        }
+        kept.append(contentsOf: rest)
+        var text = String(kept)
         for _ in 0..<2 { text = unescape(text) }      // `&amp;amp;` is escaped twice
         return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }

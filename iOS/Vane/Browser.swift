@@ -46,6 +46,8 @@ import WebKit
     /// questions ask even after a Cancel. `guessed` when Vane put the https:// in front itself.
     var typed: URL?
     var guessed = false
+    /// A page load has started and not committed or failed yet (PageDelegate).
+    @ObservationIgnored var provisional = false
     /// The tab was opened straight onto a file that downloaded instead: nothing is left to show.
     var onDownloadOnly: () -> Void = {}
     /// Set when a drag starts at the top of the page: travel down counts from 0 and the page's
@@ -92,7 +94,8 @@ import WebKit
         // iPhone only: an iPad's recommended mode is often the Mac one, where WebKit would append
         // this phone suffix to the Mac user agent.
         if UIDevice.current.userInterfaceIdiom == .phone { configuration.applicationNameForUserAgent = Tab.userAgentSuffix }
-        if isPrivate, popup == nil { configuration.websiteDataStore = Browser.privateStore }
+        // A script's window keeps the store of the page that opened it, which WebKit requires.
+        if popup == nil { configuration.websiteDataStore = isPrivate ? Browser.privateStore : ProfileStores.store(for: ProfileStores.profile(spaceID)) }
         Blocker.apply(to: configuration.userContentController)
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.allowsBackForwardNavigationGestures = true
@@ -117,9 +120,15 @@ import WebKit
                 // on screen and running, so another site only shows once it commits (see
                 // PageDelegate didCommit) — otherwise a page could wear any address it stalls on, and
                 // one that never opened would be a visit.
-                guard let self, let u = web.url,
-                      !Tab.pending(u, loading: web.isLoading, current: web.backForwardList.currentItem?.url) else { return }
-                self.show(u)
+                guard let self else { return }
+                if !web.isLoading { if let u = web.url { self.show(u) }; return }
+                // WebKit changes the address just before it says a load started (`provisional`), so
+                // while loading it is judged right after.
+                Task { @MainActor [weak self, weak web] in
+                    guard let self, let web, self.view === web, let u = web.url,
+                          !Tab.pending(u, loading: web.isLoading, provisional: self.provisional, current: web.backForwardList.currentItem?.url) else { return }
+                    self.show(u)
+                }
             } },
             web.observe(\.estimatedProgress) { [weak self] web, _ in MainActor.assumeIsolated {
                 guard let self else { return }
@@ -165,9 +174,19 @@ import WebKit
         observations = []
         view.removeFromSuperview()
         self.view = nil
+        provisional = false
         progress = 0
         // The page comes back untranslated.
         translation = nil
+    }
+    /// How often the page changed profile, so the view on screen takes the new web view.
+    private(set) var profileChanges = 0
+    /// Its Space is in another profile now: the page loads again with that profile's website data.
+    func followProfile() {
+        guard let view, !isPrivate,
+              view.configuration.websiteDataStore.identifier != ProfileStores.identifier(for: ProfileStores.profile(spaceID)) else { return }
+        unload()
+        profileChanges += 1
     }
     nonisolated static let statesFolder = Store.directory.appending(path: "states")
     nonisolated static func stateFile(_ id: UUID) -> URL { statesFolder.appending(path: id.uuidString) }
@@ -324,8 +343,9 @@ import WebKit
     }
 
     /// A load still on its way: not on screen yet, so not shown yet. An address the page took
-    /// on itself while loading (`pushState`) is already the current one in WebKit's list.
-    nonisolated static func pending(_ url: URL, loading: Bool, current: URL?) -> Bool { loading && url != current }
+    /// on itself while loading (`pushState`) is already the current one in WebKit's list. So is
+    /// where history.back() leads, before that page is there: `provisional` tells them apart.
+    nonisolated static func pending(_ url: URL, loading: Bool, provisional: Bool, current: URL?) -> Bool { loading && (provisional || url != current) }
 
     /// A page committed. A different one has its own title, or its host until (or unless, as with a PDF) it has one.
     func commit(_ u: URL, title: String?) {
@@ -737,6 +757,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         for tab in tabs where !live.contains(tab.spaceID) { tab.spaceID = fallback; moved = true }
         for index in archived.indices where !live.contains(archived[index].spaceID) { archived[index].spaceID = fallback; moved = true }
         if moved { save(); saveArchive() }
+        // Moved just now, or with its Space on the Mac.
+        for tab in tabs { tab.followProfile() }
         // Reopen Closed Tab in Incognito goes back to it, which must not be a Space gone now.
         if let before = beforeIncognito, !live.contains(before) { beforeIncognito = fallback }
         guard !live.contains(spaceID) else { return }
@@ -762,7 +784,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         editing = nil
     }
     /// Another app's address, as a QR code may hold.
-    static func otherApp(_ text: String) -> URL? {
+    nonisolated static func otherApp(_ text: String) -> URL? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // "sms: what is it" is a question; "tel:+90 555 123" is a number.
         guard !text.contains(": "), let url = URL(string: text),
@@ -852,11 +874,13 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
 
     func clearHistory() {
         history = []; saveHistory(); flush(); clearArchive()
-        for file in [tabsFile, historyFile, archiveFile] { Store.forgetUnreadable(file) }
+        for file in [tabsFile, historyFile, archiveFile, Library.file] { Store.forgetUnreadable(file) }
+        SitePrefs.forget()
+        for tab in tabs { tab.insecureHosts = [] }
         // Closed tabs and saved back lists are history too.
         closed = []
         try? FileManager.default.removeItem(at: Tab.statesFolder)
-        WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
+        ProfileStores.clear()
     }
 
     /// The last Incognito tab closed: drop its cookies and website data with the store.
@@ -969,6 +993,75 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     private func saveHistory() { historyDirty = true; scheduleWrite() }
 }
 
+/// Each profile's cookies and website data, apart from the others', as on the Mac
+/// (`ProfileManager.dataStore`). Which store is whose follows from the profile's id alone, so it
+/// is the same at every launch, whenever the profile arrives from iCloud.
+@MainActor enum ProfileStores {
+    /// The profile a Space is in; set by the app.
+    static var profile: (UUID) -> UUID? = { _ in nil }
+    /// Kept while Vane runs: a store let go would lose its session cookies.
+    private static var stores: [UUID: WKWebsiteDataStore] = [:]
+
+    /// Nil is WebKit's default store. It belongs to the Mac's first profile and to this phone's
+    /// own Spaces, which are all there is before the first sync.
+    nonisolated static func identifier(for profile: UUID?) -> UUID? {
+        guard let profile, profile != MacBackup.defaultProfile, profile != Local.profile else { return nil }
+        // WebKit raises an exception for the all-zero id, so a damaged record gets another.
+        return profile.uuidString == "00000000-0000-0000-0000-000000000000" ? Local.space : profile
+    }
+    static func store(for profile: UUID?) -> WKWebsiteDataStore {
+        guard let id = identifier(for: profile) else { return .default() }
+        if let store = stores[id] { return store }
+        let store = WKWebsiteDataStore(forIdentifier: id)
+        stores[id] = store
+        return store
+    }
+
+    private static func registered() async -> [UUID] {
+        // Asked before any WebKit object exists, WebKit crashes (see the Mac's `registeredDataStores`).
+        _ = Browser.privateStore
+        return await withCheckedContinuation { done in
+            WKWebsiteDataStore.fetchAllDataStoreIdentifiers { ids in done.resume(returning: ids) }
+        }
+    }
+    private static func empty(_ store: WKWebsiteDataStore) async {
+        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+    }
+    /// Empties every profile's store.
+    static func clear() {
+        // The ones in use at once, then those not opened since launch.
+        let known = Set(stores.keys)
+        for store in [WKWebsiteDataStore.default()] + Array(stores.values) {
+            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
+        }
+        Task {
+            for id in await registered() where !known.contains(id) {
+                await empty(WKWebsiteDataStore(forIdentifier: id))
+            }
+        }
+    }
+
+    nonisolated static func orphaned(_ id: UUID, profiles: Set<UUID>) -> Bool {
+        !profiles.contains { identifier(for: $0) == id }
+    }
+    /// Removes the stores of profiles that are gone. `profiles` is asked again for each one, as
+    /// a sync can bring a profile back meanwhile; nil when it can't say, and nothing is removed.
+    static func sweep(keeping profiles: @escaping @MainActor () -> Set<UUID>?) {
+        Task {
+            for id in await registered() {
+                guard let live = profiles(), orphaned(id, profiles: live) else { continue }
+                stores[id] = nil
+                do { try await WKWebsiteDataStore.remove(forIdentifier: id) }
+                catch {
+                    // Still in use: emptied now, and removed at a later launch.
+                    guard let live = profiles(), orphaned(id, profiles: live) else { continue }
+                    await empty(WKWebsiteDataStore(forIdentifier: id))
+                }
+            }
+        }
+    }
+}
+
 enum SearchEngine: String, CaseIterable, Identifiable {
     case google, duckduckgo, bing, ecosia
     var id: String { rawValue }
@@ -987,7 +1080,8 @@ enum SearchEngine: String, CaseIterable, Identifiable {
     static var suggests: Bool { UserDefaults.standard.bool(forKey: "searchSuggestions") }
     nonisolated static func mayAsk(_ text: String) -> Bool {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard q.count >= 2, !q.contains("://"), !q.contains("@"), !q.hasPrefix("/"), !q.hasPrefix("~") else { return false }
+        guard q.count >= 2, !q.contains("://"), !q.contains("@"), !q.hasPrefix("/"), !q.hasPrefix("~"),
+              !AddressText.looksLikeHost(q), Browser.otherApp(q) == nil else { return false }
         // A single word with a dot (a host, a file name) stays here.
         return q.contains(" ") || !q.contains(".")
     }

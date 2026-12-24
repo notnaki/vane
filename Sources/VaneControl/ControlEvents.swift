@@ -142,9 +142,16 @@ import vane
         }
     }
 
+    /// `text` as an event keeps it: a page writes its own title and address, at any length.
+    nonisolated static func clipped(_ text: String, to length: Int = 2000) -> String {
+        let scalars = text.unicodeScalars
+        guard let end = scalars.index(scalars.startIndex, offsetBy: length, limitedBy: scalars.endIndex),
+              end != scalars.endIndex else { return text }
+        return String(String.UnicodeScalarView(scalars[..<end])) + "…"
+    }
 
     private static func add(_ event: String, _ data: [String: Any]) {
-        var entry = data
+        var entry = data.mapValues { value -> Any in (value as? String).map { clipped($0) } ?? value }
         entry["event"] = event
         entry["seq"] = next
         entry["time"] = ISO8601DateFormatter().string(from: .now)

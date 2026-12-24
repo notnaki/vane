@@ -541,7 +541,11 @@ import vane
         guard let tab, !tab.tornDown, let web = tab.existingWeb, message.webView === web, message.frameInfo.isMainFrame,
               let scope = scope(of: message, tab: tab) else { throw unavailable }
         let session = session(tab: tab, scope: scope)
-        if message.name == gestureName { session.gesture = .now; return nil }
+        if message.name == gestureName {
+            // Only the user's own click or key counts.
+            if tab.hasRecentUserInput { session.gesture = .now }
+            return nil
+        }
         guard let body = message.body as? [String: Any], let op = body["op"] as? String else { throw unavailable }
         // Work that waits can outlive its document; nothing it produced may be handed on then.
         var current: Bool { sessions[tab.id] === session && tab.existingWeb === web }
@@ -736,6 +740,9 @@ import vane
                     }
                 }
             }
+            // A save panel puts an accepted type's extension on the name, so it follows the
+            // same rule as `safeSaveName`.
+            if kind == .save { contentTypes.removeAll(where: FileAccessDisk.isLaunchable) }
             acceptAll = kind == .directory || options["excludeAcceptAllOption"] as? Bool != true
             if !acceptAll && types.isEmpty { throw .type("Need at least one accepted type") }
             if let id = options["id"] as? String {

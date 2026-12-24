@@ -92,21 +92,36 @@ living inside Vane.
   the service with a requirement of `identifier "io.github.notnaki.vane"` only, chosen at build
   time in `make-app.sh`. That way agent and dev builds can install, and release builds never
   accept an ad-hoc caller. Input: name, start URL, scope, icon PNG data, target bundle id. It:
-  1. copies the template to a temp folder,
+  1. copies the template to a private (0700) temp folder and checks the copy's signature
+     (the service's own signer in a release, the template's hash in an ad-hoc build),
   2. writes the Info.plist keys (`CFBundleIdentifier`, `CFBundleName`, `CFBundleDisplayName`,
      the three `VaneWebApp*` keys) and `AppIcon.icns` built from the PNG,
-  3. signs it with `codesign --force --sign - -r='designated => identifier "<bundle id>"'
-     --entitlements <web-app entitlements>`. The explicit designated requirement keeps the
-     app's identity stable across rebuilds (see Spike).
+  3. signs it with `codesign --force --sign - --options runtime --entitlements <web-app
+     entitlements>`. With no explicit requirement the designated requirement is the cdhash,
+     so the container and camera/microphone grants belong to this build; a rebuild is a new
+     app to them. It reads that requirement (`cdhash H"…"`) back, checks the whole app
+     against it before the move, and replies with it.
   4. moves it atomically to `~/Applications/<Name>.app` (create the folder if missing; on a
-     name clash with a different app, add " 2"; replacing an existing web app with the same
-     bundle id is an update),
+     name clash with a different app, add " 2"; an existing web app is replaced only when its
+     id is one Vane named in `replaces` and its scope is the same; an app under the new id for
+     another scope is never replaced, and the install fails),
   5. registers it with LaunchServices.
   Vane then opens it, passing the cookies (see Cookies). No login secrets are ever written into the bundle.
-- **Bundle id**: `io.github.notnaki.vane.webapp.<short hash of the scope URL and profile id>`, so the
-  same site from the same profile reinstalls as the same app and keeps its data. The same site
-  installed from two profiles makes two apps (my call). The sheet prefills the second one's
-  name as "<Name> (<Profile>)", so the two don't look identical in the Dock.
+- **Bundle id**: `io.github.notnaki.vane.webapp.<128 random bits>`, new for every install.
+  Each install, a re-add included, gets a fresh sandbox container: since macOS 14 a container belongs to the signature that made it,
+  and the cdhash signature changes with every build, so reusing an id would leave the new
+  build facing its predecessor's container (an "access data from other apps" prompt, or no
+  access). Re-adding a site is therefore a fresh app: the old copy and its data are replaced,
+  and the login is copied again. Vane records which site and profile each id was made for and
+  sends the recorded ids of the same site and profile as `replaces`. The same site installed
+  from two profiles makes two apps (my call). The sheet prefills the second one's name as
+  "<Name> (<Profile>)", so the two don't look identical in the Dock.
+- **Apps added before per-install ids**: they used an id made from the scope URL and
+  profile id. They are not recorded, so they no longer take links, and re-adding the site trashes the bundle (that id
+  is sent in `replaces`). Their container, `~/Library/Containers/<old id>`, stays behind.
+  The Add to Dock sheet names such apps while any are left, and after one is replaced Vane
+  says where its container is; macOS keeps Vane out of it, so the user deletes it. Release
+  notes must say so too.
 - **Web-app entitlements** (new file next to `Vane.entitlements`): app-sandbox, network
   client, camera, microphone, audio-input, location, downloads read-write, user-selected
   read-write, print, and the `mach-lookup.global-name` exceptions for
@@ -159,11 +174,14 @@ living inside Vane.
 
 ### Link routing (user's choice: links open in the installed app)
 
-- **Index**: Vane keeps an in-memory list of installed web apps (bundle URL, bundle id, scope).
-  It builds the list by scanning `~/Applications` for bundles with the
-  `io.github.notnaki.vane.webapp.` prefix (Vane already has read access there), at launch and
-  after each install. It's also refreshed when a routed open fails, since the user may have
-  trashed the app. No persisted copy.
+- **Index**: at each install Vane records the app's bundle id, scope, profile, name and
+  signature (`identifier "<id>" and cdhash H"…"`, with the cdhash the installer replied
+  with) in its own defaults, and drops records whose bundle is no longer in `~/Applications`.
+  The sign-in hand-off checks the bundle against that record again right before it opens it. The in-memory list comes from
+  scanning `~/Applications` for bundles with a recorded id, using the recorded scope and
+  name, never the bundle's plist. Before a link goes to an app, its signature is checked
+  against the record; other bundles with a web-app id are ignored. The list is refreshed when
+  a routed open fails, since the user may have trashed the app.
 - **From other apps**: in `URLHandling.open` / `LinksHooks.openURLs`, a URL whose prefix matches
   an installed app's scope goes to that app (`NSWorkspace.open([url], withApplicationAt:)`)
   before Air Traffic and Little Vane rules. The longest scope wins.
@@ -197,13 +215,12 @@ living inside Vane.
 
 ### Keeping installed apps current
 
-- On launch, Vane lists `~/Applications` for bundles whose id starts with
-  `io.github.notnaki.vane.webapp.` and whose `VaneWebAppVersion` is older than the shipped
-  template's. For each, it asks the helper to rebuild the bundle in place (same id, name, icon,
-  and plist keys), which leaves the app's data alone. It doesn't rebuild apps that are running;
-  it retries at the next launch.
-- Known cost: re-signing ad-hoc may make macOS ask again for camera/mic access after a Vane
-  update that changed the host. Acceptable for v1.
+- No in-place rebuilds. With a cdhash signature a rebuilt bundle is a different app to its own
+  container and to camera/mic grants, so a rebuild could not keep the app's data. Installed
+  apps keep the host they were built with; to update one, the user re-adds the site, which
+  makes a fresh app and copies the login again (its other data is lost). A per-app "Update"
+  that does this, offered when `VaneWebAppVersion` is older than the shipped template's, is
+  left for later.
 
 ### Spike first (from the builder check; do this before the main plan)
 
@@ -215,7 +232,9 @@ Prove both by hand on this Mac (macOS 27), with a throwaway ad-hoc host:
    Is the cookie still there, with no "access data from other apps" prompt?
 2. Can the unsandboxed helper replace that bundle in `~/Applications` without a prompt or
    denial?
-If (1) fails, drop automatic host updates: installed apps keep the host they were built with,
+Superseded: apps are now signed with their cdhash requirement and get a new id per install
+(see Bundle id), so (1) no longer applies and there are no automatic host updates. Original
+plan: if (1) fails, drop automatic host updates: installed apps keep the host they were built with,
 and Vane offers "Update" per app, which reinstalls the app and so copies the cookies again
 (its data is lost). If (2) prompts, updates and reinstalls replace the bundle in place and
 the prompt is documented.

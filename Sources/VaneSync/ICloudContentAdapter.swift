@@ -683,6 +683,9 @@ import Darwin
             if baseline[incoming.key] != nil, !boosts.records(profile: profile).keys.contains(origin) { return }
             var value = updated
             value.scriptEnabled = current.scriptEnabled && current.script == value.script
+            // Synced Boosts carry no CSS switch: new or changed CSS applies as it arrives, and
+            // unchanged CSS keeps this Mac's choice.
+            value.cssEnabled = current.cssEnabled || current.css != value.css
             // The owner cache is the native mutation boundary. Its already-admitted
             // ordinary writer may finish after revocation, preserving existing copies.
             boosts.set(value, origin: origin, profile: profile)

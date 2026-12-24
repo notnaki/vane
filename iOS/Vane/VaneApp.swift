@@ -50,6 +50,7 @@ import AVFoundation
     let library: Library
     let browser = Browser()
     let sync: Sync
+    private let cover: PrivacyCover
     private init() {
         // Video and audio keep playing with the screen locked or in another app, as in Safari.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
@@ -59,9 +60,15 @@ import AVFoundation
         library = Library(deviceID: device)
         library.deviceName = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         sync = Sync(library: library)
+        cover = PrivacyCover { [library, browser] in PrivacyCover.hides(browser, library) }
         let (library, browser, sync) = (library, browser, sync)
+        ProfileStores.profile = { space in library.spaces.first { $0.id == space }?.profileID }
         library.onSpacesChanged = {
             if let first = library.spaces.first { browser.adoptTabs(keeping: Set(library.spaces.map(\.id)), fallback: first.id) }
+            // Now that no tab is in it: what a deleted profile left behind, also from an earlier launch.
+            // Not while no synced profile is here: removing iCloud data drops them without deleting
+            // them, and they come back with the same ids.
+            ProfileStores.sweep { library.profileIDs.flatMap { $0.isSubset(of: [Local.profile]) ? nil : $0 } }
         }
         library.onSpacesChanged()
         library.onEdit = { sync.soon() }

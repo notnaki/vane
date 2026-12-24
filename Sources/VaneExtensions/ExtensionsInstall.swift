@@ -109,7 +109,7 @@ extension ExtensionHost {
     var downloads: ExtensionDownloads { feature { ExtensionDownloads(profileID: profileID) } }
     /// Chrome's APIs over bookmarks, history and the rest; see ExtensionBrowsingAPIs.swift.
     var browsing: ExtensionBrowsing { feature { ExtensionBrowsing(profileID: profileID) } }
-    var webSockets: ExtensionWebSockets { feature { ExtensionWebSockets() } }
+    var webSockets: ExtensionWebSockets { feature { ExtensionWebSockets(profileID: profileID) } }
 
     /// What the stand-ins script still asks for in a Safari app extension.
     static func isWebKitRepair(_ request: ExtensionChromiumGaps.Request) -> Bool {

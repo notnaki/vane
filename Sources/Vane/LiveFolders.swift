@@ -614,19 +614,43 @@ extension TabStore {
     @discardableResult
     package func applyLive(_ plan: GitHub.Plan, to folder: UUID) -> [String] {
         if sharingReady { SharedTabs.flush() }
-        guard pins.folder(folder) != nil else { return [] }
+        guard let live = pins.folder(folder) else { return [] }
+        // Rows saved before `liveMade` existed, or brought back by iCloud: GitHub's own title
+        // on a row the folder owns says the folder made it. A page dragged in wears the page's
+        // title. Not for feeds, which choose their titles.
+        if live.live?.isFeed == false, let owned = live.owned {
+            var adopted = false
+            for id in pins.children(of: folder) {
+                guard let i = pins.index(of: id), pins.entries[i].liveMade == nil,
+                      let url = rowURL(id), owned.contains(url), let title = plan.titles[url],
+                      let tab = tabs.first(where: { $0.id.uuidString == id }),
+                      tab.suspended, tab.title == title else { continue }
+                pins.entries[i].liveMade = true
+                adopted = true
+            }
+            if adopted { savePins() }
+        }
         // A pull request renamed on GitHub renames its row, as Arc does — but only a parked
         // one: a loaded page has a title of its own, and the next refresh of that page is
         // GitHub's to retitle. Before the guard below, because a rename changes no rows.
+        // Only rows the folder made: one the user dragged in keeps the name it has, even
+        // once the source lists its page and the folder takes it over.
         for id in pins.children(of: folder) {
-            guard let url = rowURL(id), let title = plan.titles[url],
+            guard pins.index(of: id).map({ pins.entries[$0].liveMade == true }) == true,
+                  let url = rowURL(id), let title = plan.titles[url],
                   let tab = tabs.first(where: { $0.id.uuidString == id }),
                   tab.suspended, tab.title != title else { continue }
             tab.title = title
             // And the name frozen against that page, or the row would go on wearing the
             // title the pull request had when it was pinned: the frozen name sits above the
             // live one (`TidyTitles.pick`), which is the whole point of it everywhere else.
-            if !tab.isPrivate, let home = URL(string: url) {
+            // The frozen names are per profile and keyed by url, so only when every other
+            // row standing for that page is also a live folder's own row: a pinned tab or
+            // Favourite on the same page keeps the name it was given. And only over a name
+            // already there: with none, the row's title is what it shows.
+            if !tab.isPrivate, let home = URL(string: url),
+               TidyTitles.pinnedName(for: home, in: profileID) != nil,
+               !Self.othersStand(for: home, in: profileID, besides: tab) {
                 TidyTitles.recordPinnedName(title, for: home, in: profileID)
             }
         }
@@ -679,10 +703,12 @@ extension TabStore {
         // Parked, and unfocused, and inside the Pinned run: see `newBlankTab(focus:as:)`.
         // A row already sitting on that exact url — one dragged in by hand before the folder
         // found it — becomes the folder's row instead of getting a twin.
+        var made = Set<String>()
         for url in plan.add.compactMap(URL.init(string:)) where byURL[url.absoluteString] == nil {
             let tab = newBlankTab(focus: false, as: .pinned)
             tab.park(url: url, Parked(title: plan.titles[url.absoluteString] ?? ""))
             byURL[url.absoluteString] = tab.id
+            made.insert(tab.id.uuidString)
         }
         syncShapes()
         Motion.list {
@@ -699,6 +725,10 @@ extension TabStore {
                 }
                 previous = id
             }
+            for index in pins.entries.indices
+            where pins.entries[index].parent == folder && made.contains(pins.entries[index].id) {
+                pins.entries[index].liveMade = true
+            }
             // The rows already belong to the folder. Expose only the new arrivals while
             // it stays folded, retaining row identity and the usual list animation.
             if pins.folder(folder)?.collapsed == true {
@@ -713,6 +743,21 @@ extension TabStore {
         }
         savePins()
         return held
+    }
+
+    /// Whether a row other than `tab` stands for `home` without being one a live folder
+    /// made.
+    private static func othersStand(for home: URL, in profileID: UUID, besides tab: Tab) -> Bool {
+        all.contains { store in
+            store.profileID == profileID && store.everyTab.contains { other in
+                guard other !== tab, other.stays, !other.isPrivate, other.homeURL == home else { return false }
+                let id = other.id.uuidString
+                return !([store.pins] + store.stashes.values.map(\.pins)).contains { pins in
+                    pins.index(of: id).map { pins.entries[$0].liveMade == true } == true
+                        && pins.folder(holding: id)?.live != nil
+                }
+            }
+        }
     }
 
     /// The folder's owned rows as they stand, for the "nothing to do" test. Takes the plan

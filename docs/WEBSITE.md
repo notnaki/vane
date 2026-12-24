@@ -17,6 +17,13 @@ existing required checks. A normal all-branch clone can still fetch both histori
 use `git clone --single-branch --branch main --depth 1 https://github.com/notnaki/vane.git`
 for an app-only shallow checkout. Existing Git history is not rewritten.
 
+## Privacy policy
+
+`PRIVACY.md` on `main` is the source; `privacy.html` on `website` is its copy.
+Copy PRIVACY.md to the website when it changes, including the "last updated" date.
+The iPhone app links to `PRIVACY.md` on GitHub, and the website links to its own page.
+Check the guide (`docs.html`) for the same statements.
+
 ## Search identity and discovery
 
 - Use `https://vane.so/` as the homepage canonical URL, and the matching absolute

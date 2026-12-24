@@ -50,7 +50,7 @@ struct RootView: View {
                     .padding(.bottom, tab.collapsed ? 0 : Look.barRoom)
                     .ignoresSafeArea(edges: tab.collapsed ? [.top, .bottom] : .top)
                     .animation(.smooth(duration: 0.3), value: tab.collapsed)
-                WebContainer(tab: tab).id(tab.id)
+                WebContainer(tab: tab).id("\(tab.id) \(tab.profileChanges)")
                     // Under the status bar while a page loads: the page's colour (or a plain one), never the Space's grain.
                     .background(Color(uiColor: tab.pageColor ?? .systemBackground))
                     .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: tab.collapsed ? 0 : Look.pageRadius,
@@ -193,13 +193,6 @@ struct RootView: View {
         .preferredColorScheme(space?.appearance == "dark" ? .dark : space?.appearance == "light" ? .light : nil)
         .tint(.primary)
         // Arc Search opens on a new search: at launch, and when you come back after a while.
-        // The app switcher's snapshot of an Incognito page would outlive the tab, as Safari knows.
-        // So would the Incognito Space's grid of its tabs' pictures.
-        .overlay {
-            if phase != .active, browser.selected?.isPrivate == true || browser.spaceID == SpaceRow.incognito.id {
-                Rectangle().fill(.background).ignoresSafeArea()
-            }
-        }
         .onChange(of: phase) { _, phase in
             if phase == .background { away = .now }
             if phase == .active, let left = away {
@@ -1279,6 +1272,9 @@ struct FolderView: View {
     @State private var expanded = false
     @State private var unlocked = false
     @State private var noPasscode = false
+    @Environment(\.scenePhase) private var phase
+    /// This view's name in `PrivacyCover.openFolders`: a folder can be on the home and in search at once.
+    @State private var shown = UUID()
     var body: some View {
         VStack(spacing: 2) {
             Row(title: folder.name, icon: glyph) { toggle() } trailing: {
@@ -1311,9 +1307,21 @@ struct FolderView: View {
             }
         }
         .clipped()
+        // Vane left the screen: whoever holds the phone next is asked again.
+        .onChange(of: phase) { _, now in
+            guard now == .background, folder.locked else { return }
+            unlocked = false; expanded = false
+        }
+        .onAppear { cover(folder.locked && expanded) }
+        .onChange(of: folder.locked && expanded) { _, open in cover(open) }
+        .onDisappear { cover(false) }
         .alert("Set a passcode to open this folder", isPresented: $noPasscode) {} message: {
             Text("It opens with Face ID, Touch ID or this device's passcode. Turn one on in the Settings app.")
         }
+    }
+    /// What an open locked folder holds stays out of the app switcher.
+    private func cover(_ open: Bool) {
+        if open { PrivacyCover.openFolders.insert(shown) } else { PrivacyCover.openFolders.remove(shown) }
     }
     /// The Mac's glyph: an SF Symbol name, or an emoji (never ASCII), as `Folder.iconIsEmoji` decides.
     private var glyph: AnyView {

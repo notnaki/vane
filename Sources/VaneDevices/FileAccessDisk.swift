@@ -354,7 +354,8 @@ extension FileAccessDisk {
         "saver", "jar", "osax", "shortcut"]
 
     nonisolated static func isLaunchable(_ name: String) -> Bool {
-        launchable.contains((name as NSString).pathExtension.lowercased())
+        let ext = (name as NSString).pathExtension.lowercased()
+        return launchable.contains(ext) || followable.contains(ext)
     }
 
     /// The few kinds that do something on a double-click with no execute bit and no
@@ -362,6 +363,12 @@ extension FileAccessDisk {
     /// in a web IDE) is fine, since new files aren't executable and commits are quarantined.
     nonisolated static let followable: Set<String> = ["terminal", "fileloc", "inetloc", "webloc", "url",
                                                       "afploc", "ftploc", "mailloc", "newsloc", "telnetloc"]
+
+    /// Whether a type's extension is one `safeSaveName` keeps off a name. Save panels leave
+    /// such a type out.
+    package nonisolated static func isLaunchable(_ type: UTType) -> Bool {
+        (type.tags[.filenameExtension] ?? []).contains { isLaunchable("x." + $0) }
+    }
 
     /// `suggestedName` made safe: no leading dots (a hidden file the user can't see being
     /// made), and a launchable kind gets `.download` after it, as Chrome does for downloads.

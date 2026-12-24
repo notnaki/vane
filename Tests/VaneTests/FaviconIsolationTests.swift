@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import XCTest
 @testable import vane
 @testable import VaneMedia
@@ -74,6 +75,29 @@ private final class IsolatedFaviconProtocol: URLProtocol, @unchecked Sendable {
         await Favicons.forget(firstID).value
         await Favicons.forget(secondID).value
         await privateCache.retire().value
+    }
+
+    func testSessionsFollowTheProfilesProxies() async {
+        TestEnvironment.prepare()
+        let profile = UUID(), other = UUID()
+        let cache = Favicons(profileID: profile)
+        let sessions = ProfileSessions { .ephemeral }
+        let direct = cache.session, plain = sessions.session(for: other)
+        XCTAssertTrue(direct.configuration.proxyConfigurations.isEmpty)
+
+        ProfileProxies.apply([ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: 9))], to: profile)
+        let proxied = cache.session
+        XCTAssertFalse(proxied === direct)
+        XCTAssertTrue(cache.session === proxied, "kept until the proxies change again")
+        XCTAssertEqual(proxied.configuration.proxyConfigurations.count, 1)
+        XCTAssertEqual(proxied.configuration.proxyConfigurations.first?.allowFailover, false)
+        XCTAssertNil(proxied.configuration.httpCookieStorage)
+        XCTAssertEqual(sessions.session(for: profile).configuration.proxyConfigurations.count, 1)
+        XCTAssertTrue(sessions.session(for: other) === plain, "another profile keeps its own")
+
+        ProfileProxies.apply([], to: profile)
+        XCTAssertTrue(cache.session.configuration.proxyConfigurations.isEmpty)
+        await cache.retire().value
     }
 
     func testFetchDisablesCookieHandlingAndNetworkCaching() async throws {
