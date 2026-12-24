@@ -988,7 +988,6 @@ struct SearchSheet: View {
                         .submitLabel(.go).onSubmit { submit() }
                         .onKeyPress(.downArrow) { move(1) }
                         .onKeyPress(.upArrow) { move(-1) }
-                        .onKeyPress(.escape) { cancel() }
                         .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { field = $0.object as? UITextField }
                     if !text.isEmpty {
                         Button { browser.query = "" } label: { Image(systemName: "xmark.circle.fill").opacity(0.4) }
@@ -1046,6 +1045,8 @@ struct SearchSheet: View {
         .background(Color(.secondarySystemBackground), in: UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous))
         .background(Color(.secondarySystemBackground).ignoresSafeArea(edges: .bottom).padding(.top, 26))
         .padding(.top, browser.selected == nil ? 110 : 70)
+        // Escape. A shortcut works wherever the focus is; the text field keeps the key while it is composing.
+        .background { Button("Close") { if !composing { browser.editing = nil } }.keyboardShortcut(.cancelAction).hidden() }
         .onAppear(perform: begin)
         .onChange(of: browser.editing) { begin() }
         .onChange(of: browser.externalOpen) { scanning = false }
@@ -1101,11 +1102,6 @@ struct SearchSheet: View {
         }
         // The list may have changed under the arrows' choice: only what still shows opens.
         if let picked, rows.contains(picked) { open(picked) } else { open(.typed) }
-    }
-    private func cancel() -> KeyPress.Result {
-        guard !composing else { return .ignored }
-        browser.editing = nil
-        return .handled
     }
     private func move(_ step: Int) -> KeyPress.Result {
         guard !idle, !composing, picked != nil || step > 0 else { return .ignored }
