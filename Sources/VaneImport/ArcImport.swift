@@ -1144,7 +1144,8 @@ extension ArcImport {
                 let a = StyledAlert()
                 a.symbol = "lock.shield"
                 a.messageText = "Arc data isn’t available to import."
-                a.informativeText = "Vane checks Arc’s data automatically. If macOS protects it, allow access in Privacy & Security and try again."
+                a.informativeText = "Vane checks Arc’s data automatically. If macOS protects it, allow access in Privacy & Security and try again. "
+                    + "If Arc is gone from this Mac but you exported its data, choose Vane ▸ Import Arc Export File…"
                 a.runModal()
                 return
             }
