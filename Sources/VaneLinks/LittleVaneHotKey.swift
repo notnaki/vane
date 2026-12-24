@@ -33,7 +33,7 @@ import vane
         self.update()
     }
 
-    private final class LayoutWatch: NSObject {
+    @MainActor private final class LayoutWatch: NSObject {
         static let shared = LayoutWatch()
         @objc func changed() { LittleVaneHotKey.update() }
     }
