@@ -173,7 +173,7 @@ enum SitePrefs {
             appLink(url, from: action)
             return decisionHandler(.cancel, preferences)
         }
-        // ⌘-click, or a mouse's wheel click: the link gets a tab of its own, behind this one, or in front with ⇧, as on the Mac.
+        // ⌘-click, a mouse's wheel click or a two-finger tap (WebKit adds ⌘ to it), as in Safari: the link gets a tab of its own, behind this one, or in front with ⇧, as on the Mac.
         if action.navigationType == .linkActivated, !action.shouldPerformDownload, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
            Self.userInitiated(action), action.modifierFlags.contains(.command) || action.buttonNumber.contains(.button(3)) {
             decisionHandler(.cancel, preferences)

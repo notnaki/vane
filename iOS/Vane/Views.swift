@@ -1094,7 +1094,11 @@ struct SearchSheet: View {
     private var composing: Bool { field?.markedTextRange != nil }
     private func submit() {
         // Return takes the field's focus, and with nothing to open that left typing and Escape dead.
-        guard !text.allSatisfy(\.isWhitespace) else { Task { focused = true }; return }
+        // On iPhone, Go puts the keyboard away.
+        guard !text.allSatisfy(\.isWhitespace) else {
+            if UIDevice.current.userInterfaceIdiom == .pad { Task { focused = true } }
+            return
+        }
         // The list may have changed under the arrows' choice: only what still shows opens.
         if let picked, rows.contains(picked) { open(picked) } else { open(.typed) }
     }

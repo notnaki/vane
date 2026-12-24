@@ -13,6 +13,8 @@ import AVFoundation
         WindowGroup {
             RootView().environment(model.library).environment(model.browser).environment(model.sync)
                 .task { await model.sync.run() }
+                // ⌘= as well, as on the Mac: + is on the same key with Shift.
+                .background { Button("Zoom In") { onPage { $0.stepTextSize(1) } }.keyboardShortcut("=").hidden() }
                 // Links from other apps, including when Vane is the default browser,
                 // a Mac backup opened from Files or AirDrop, and `vane://` links from widgets and controls.
                 .onOpenURL { url in

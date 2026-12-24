@@ -707,7 +707,11 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         let tab = Tab(.init(id: UUID(), spaceID: spaceID, url: url, title: url.host(percentEncoded: false) ?? url.absoluteString, home: home))
         watch(tab)
         tabs.append(tab)
-        if show { select(tab, snapshot: !searching) } else { _ = tab.webView }
+        if show { select(tab, snapshot: !searching) } else {
+            // The size it will be shown at: a page may measure itself as it loads.
+            let web = tab.webView
+            if let shown = selected, shown.isLoaded { web.frame = shown.webView.bounds }
+        }
         save()
     }
     /// A tab for a window the opener's script asked for. WebKit loads it, so the two pages can
@@ -725,6 +729,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         return web
     }
     func close(_ tab: Tab) {
+        tab.leaveFullscreen()
         tabs.removeAll { $0.id == tab.id }
         // A translation running for it would keep its page, and any sound it plays, alive until done.
         tab.translation = nil
