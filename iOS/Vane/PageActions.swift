@@ -30,8 +30,8 @@ enum SitePrefs {
         let desktop = UIDevice.current.userInterfaceIdiom == .pad ? "navigator.platform === 'MacIntel'" : "false"
         web.evaluateJavaScript("""
             { const style = document.documentElement?.style, desktop = \(desktop)
-              if (style) style.webkitTextSizeAdjust = desktop && '\(size)' ? 'none' : '\(size)'
-              if (style && desktop) style.zoom = '\(size)' }
+              if (style && desktop && ('\(size)' || style.webkitTextSizeAdjust === 'none')) style.zoom = '\(size)'
+              if (style) style.webkitTextSizeAdjust = desktop && '\(size)' ? 'none' : '\(size)' }
             """)
     }
     /// The site you asked for: desktop, mobile, or nil for whichever this device gets by itself.
@@ -371,8 +371,15 @@ enum SitePrefs {
         let space = challenge.protectionSpace
         let site = URL(string: "\(space.protocol ?? "")://\(space.host.contains(":") ? "[\(space.host)]" : space.host):\(space.port)")
         guard [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest].contains(space.authenticationMethod),
-              !space.isProxy(), let site, Self.sameSite(site, webView.url), webView.window != nil,
-              !declined.contains(space.host), questions.mayAsk(tapped: true) else { return completionHandler(.performDefaultHandling, nil) }
+              !space.isProxy(), let site, Self.sameSite(site, webView.url) else { return completionHandler(.performDefaultHandling, nil) }
+        // A tab opened behind the page on screen asks once it is shown.
+        if webView.window == nil, webView.backForwardList.currentItem == nil {
+            tab?.recoverWhenShown = true
+            // Refusing alone would show the site's own refusal.
+            webView.stopLoading()
+            return completionHandler(.cancelAuthenticationChallenge, nil)
+        }
+        guard webView.window != nil, !declined.contains(space.host), questions.mayAsk(tapped: true) else { return completionHandler(.performDefaultHandling, nil) }
         let notes = [challenge.previousFailureCount > 0 ? "That username or password wasn't accepted." : nil,
                      space.protocol == "http" ? "This connection isn't secure, so others on this network could see your password." : nil]
         let ask = UIAlertController(title: "Sign in to \(space.host)", message: notes.compactMap { $0 }.joined(separator: "\n"), preferredStyle: .alert)

@@ -659,7 +659,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
 
     var selected: Tab? { tabs.first { $0.id == selectedID } }
     var spaceTabs: [Tab] { tabs.filter { $0.spaceID == spaceID } }
-    /// The tab you were on before this one, in this Space: a flick up on the bar's tab stack swaps to it.
+    /// The tab you were on, or opened, before this one, in this Space: a flick up on the bar's tab stack swaps to it.
     var previous: Tab? { spaceTabs.filter { $0.id != selectedID }.max { $0.active < $1.active } }
 
     /// `snapshot: false` when the search sheet's keyboard is up: the picture taken as the sheet opened stays.

@@ -1033,13 +1033,21 @@ struct SearchSheet: View {
                         .buttonStyle(.glass).padding(20).accessibilityLabel("Close")
                 }
             }
-            ScrollView {
-                Group { if idle { start } else { matches } }
-                    .padding(.horizontal, 12).padding(.bottom, 16)
+            ScrollViewReader { list in
+                ScrollView {
+                    Group { if idle { start } else { matches } }
+                        .padding(.horizontal, 12).padding(.bottom, 16)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .contentMargins(.bottom, keyboard, for: .scrollContent)
+                .contentMargins(.bottom, keyboard, for: .scrollIndicators)
+                // The focus stays in the field, so VoiceOver has to be told which row Return now opens.
+                .onChange(of: picked) {
+                    guard let picked else { return }
+                    list.scrollTo(picked)
+                    AccessibilityNotification.Announcement(title(picked)).post()
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
-            .contentMargins(.bottom, keyboard, for: .scrollContent)
-            .contentMargins(.bottom, keyboard, for: .scrollIndicators)
         }
         .frame(maxWidth: 600)
         .background(Color(.secondarySystemBackground), in: UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous))
@@ -1082,7 +1090,15 @@ struct SearchSheet: View {
     private var phrases: [String] { completions.filter { $0.caseInsensitiveCompare(text) != .orderedSame } }
     private var rows: [Match] {
         let words = phrases.map { Match.phrase($0) }, visits = browser.suggestions(for: text).map { Match.visit($0) }
-        return [Match.typed] + words + visits
+        return (blank ? [] : [Match.typed]) + words + visits
+    }
+    private var blank: Bool { text.allSatisfy(\.isWhitespace) }
+    private func title(_ match: Match) -> String {
+        switch match {
+        case .typed: text
+        case .phrase(let phrase): phrase
+        case .visit(let visit): visit.title
+        }
     }
     private func open(_ match: Match) {
         switch match {
@@ -1094,18 +1110,20 @@ struct SearchSheet: View {
     /// A Japanese or Chinese keyboard is choosing characters: the arrows and Escape are its own.
     private var composing: Bool { field?.markedTextRange != nil }
     private func submit() {
+        // The list may have changed under the arrows' choice: only what still shows opens.
+        if let picked, rows.contains(picked) { return open(picked) }
         // Return takes the field's focus, and with nothing to open that left typing and Escape dead.
         // On iPhone, Go puts the keyboard away.
-        guard !text.allSatisfy(\.isWhitespace) else {
+        guard !blank else {
             if UIDevice.current.userInterfaceIdiom == .pad { Task { focused = true } }
             return
         }
-        // The list may have changed under the arrows' choice: only what still shows opens.
-        if let picked, rows.contains(picked) { open(picked) } else { open(.typed) }
+        open(.typed)
     }
     private func move(_ step: Int) -> KeyPress.Result {
         guard !idle, !composing, picked != nil || step > 0 else { return .ignored }
         let rows = rows, next = (picked.flatMap { rows.firstIndex(of: $0) } ?? -1) + step
+        guard !rows.isEmpty else { return .ignored }
         picked = next < 0 ? nil : rows[min(next, rows.count - 1)]
         return .handled
     }
@@ -1185,6 +1203,7 @@ struct SearchSheet: View {
                 let search = destination == browser.engine.url(for: text.trimmingCharacters(in: .whitespacesAndNewlines))
                 Row(title: search ? "Search for \u{201C}\(text)\u{201D}" : destination.absoluteString, selected: picked == .typed,
                     icon: AnyView(Image(systemName: search ? "magnifyingglass" : "arrow.up.right"))) { open(.typed) }
+                    .id(Match.typed)
             }
             ForEach(phrases, id: \.self) { phrase in
                 Row(title: phrase, selected: picked == .phrase(phrase), icon: AnyView(Image(systemName: "magnifyingglass").opacity(0.5))) { open(.phrase(phrase)) } trailing: {
@@ -1197,11 +1216,13 @@ struct SearchSheet: View {
                 }
                 // A button inside the row's own button: one element, with the arrow as an action on it.
                 .accessibilityAction(named: "Use \(phrase)") { browser.query = phrase + " "; selection = nil }
+                .id(Match.phrase(phrase))
             }
             ForEach(browser.suggestions(for: text), id: \.self) { visit in
                 Row(title: visit.title, selected: picked == .visit(visit), icon: AnyView(SiteIcon(url: visit.url, size: 18))) { open(.visit(visit)) } trailing: {
                     Text(host(visit.url)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
+                .id(Match.visit(visit))
             }
         }
         .padding(.top, 4)
@@ -1574,7 +1595,7 @@ struct BookmarksView: View {
         }
         let parts = [count(.spaces, "Space", "Spaces"), count(.pinnedTabs, "pinned tab", "pinned tabs"),
                      count(.sidebarFolders, "folder", "folders"), count(.favourites, "favourite", "favourites")].compactMap { $0 }
-        guard !parts.isEmpty else { return "Nothing new: this iPhone already has everything in this backup." }
+        guard !parts.isEmpty else { return "Nothing new: this \(UIDevice.current.model) already has everything in this backup." }
         return "Added " + ListFormatter.localizedString(byJoining: parts) + ". What was already here is unchanged."
     }
     private static func ask(_ data: Data, wrong: Bool, library: Library, sync: Sync, file: URL?) {
@@ -1653,7 +1674,7 @@ struct SettingsView: View {
                 Section {
                     Button { choosing = true } label: { Self.row("Import from Mac Backup…", "square.and.arrow.down.fill", .cyan) }
                 } footer: {
-                    Text("Adds the Spaces, favourites, pinned tabs and folders from a backup exported in Vane on your Mac that this iPhone doesn't have yet. Nothing already here is changed.")
+                    Text("Adds the Spaces, favourites, pinned tabs and folders from a backup exported in Vane on your Mac that this \(UIDevice.current.model) doesn't have yet. Nothing already here is changed.")
                 }
                 Section {
                     NavigationLink {
@@ -1864,7 +1885,7 @@ struct SpaceSwitcher: View {
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(order, id: \.self) { profile in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(profile == Local.profile ? "On This iPhone" : library.profileName(profile) ?? "Profile")
+                            Text(profile == Local.profile ? "On This \(UIDevice.current.model)" : library.profileName(profile) ?? "Profile")
                                 .font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.bottom, 4)
                                 .accessibilityAddTraits(.isHeader)
                             ForEach(groups[profile] ?? []) { space in row(space) }
