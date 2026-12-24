@@ -47,7 +47,6 @@ struct SearchWidgetView: View {
                     AccessoryWidgetBackground()
                     Image(systemName: "magnifyingglass").font(.title2.weight(.semibold))
                 }
-                .accessibilityLabel("New Search in Vane")
                 .containerBackground(.clear, for: .widget)
             } else {
                 // Tinted or clear, iOS paints everything one colour by its opacity and drops the
@@ -68,6 +67,8 @@ struct SearchWidgetView: View {
                 .containerBackground(Self.gradient, for: .widget)
             }
         }
+        // One thing to press, not a name, a glyph and a field.
+        .accessibilityElement(children: .ignore).accessibilityLabel("New Search in Vane").accessibilityAddTraits(.isButton)
         .widgetURL(VaneLink.search.url)
     }
 }
@@ -76,7 +77,7 @@ struct SearchWidgetView: View {
 struct SearchControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "io.github.notnaki.vane.iphone.widgets.search") {
-            ControlWidgetButton(action: OpenURLIntent(VaneLink.search.url)) {
+            ControlWidgetButton(action: NewSearchIntent()) {
                 Label("New Search", systemImage: "magnifyingglass")
             }
         }

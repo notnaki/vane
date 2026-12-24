@@ -766,14 +766,14 @@ import vane
     }
 
     /// `{stamp, value}` once `value()` no longer matches the caller's `after`, re-read at each
-    /// fire and every `step`, or after 25 s, so a call never hangs.
-    func watch(after: String?, every step: Duration = .seconds(25), _ value: () -> Any) async -> [String: Any] {
+    /// fire and every `step` (asked anew each time), or after 25 s, so a call never hangs.
+    func watch(after: String?, every step: @autoclosure () -> Duration = .seconds(25), _ value: () -> Any) async -> [String: Any] {
         let deadline = ContinuousClock.now + .seconds(25)
         while true {
             let current = value(), stamp = Self.stamp(current)
             let left = deadline - .now
             if stamp != after || left <= .zero { return ["stamp": stamp, "value": current] }
-            await next(within: min(step, left))
+            await next(within: min(step(), left))
         }
     }
 }

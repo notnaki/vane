@@ -14,9 +14,10 @@ in **Settings → General → Default browser**.
 ## The sidebar
 
 - **Favourites** belong to a profile and appear in every Space of that profile.
-- **Pinned** and **Today** tabs belong to a Space. Today tabs can archive themselves
-  after a time unused, which includes time Vane was closed; find them in
-  **Library → Archived Tabs**. Right-click a row to pin or unpin it.
+- **Pinned** and **Today** tabs belong to a Space. Today tabs archive themselves
+  after 12 hours unused, which includes time Vane was closed; find them in
+  **Library → Archived Tabs**. Change the time, or choose **Never**, in **Settings →
+  Profiles → Archive tabs after**. Right-click a row to pin or unpin it.
 
 Press <kbd>⌘S</kbd> (**Toggle Sidebar**) to show or hide the sidebar. Each window
 remembers its own choice across all its Spaces. Hiding it also closes Library. In full
@@ -40,7 +41,7 @@ right-click menu instead.
 ## The toolbar
 
 **View → Show Toolbar** (<kbd>⇧⌘D</kbd>) adds a slim strip to the top of the page with
-Back, Forward, Reload, the page's address, **Copy Link**, pinned extensions, and Page
+Back, Forward, Reload, the page's address, **Copy Link**, Extensions, and Page
 Actions. Click the address to edit it. In Split View each pane gets its own strip. With
 the sidebar hidden, the strip also holds the window buttons and the sidebar button, and
 you can drag it to move the window. The setting applies to every window.
@@ -66,8 +67,8 @@ other than Chrome. It is off by default and works per site and per profile. In p
 windows it is kept in memory until Vane quits, shared by all private windows. When on,
 that site sees a Chrome user agent and Chrome's `navigator` details. Other sites keep the
 normal identity. Turning it on reloads the page. Streaming video (Netflix, Disney+) may
-stop working with it on. If you picked a user agent in **Develop → User Agent**, that
-choice applies everywhere and this switch is unavailable. See
+stop working with it on. If you picked a user agent in **View → Developer → User Agent**,
+that choice applies everywhere and this switch is unavailable. See
 [Chrome features](CHROMIUM-GAPS.md#act-as-chrome) for what it does and doesn't do.
 
 It matches the exact host (`www.example.com` and `example.com` are separate). If a site
@@ -90,9 +91,9 @@ fragments stay.
 
 ## Organise tabs
 
-**Reorder.** Drag a tab; a white line shows where it will land. Hold <kbd>⌥</kbd> while
-dropping onto another tab to make a Split View. Drop onto a closed folder to put it
-inside.
+**Reorder.** Drag a tab; a white line shows where it will land. To make a Split View, drop
+it on the page, or rest on the middle of another tab before dropping; hold <kbd>⌥</kbd> to
+skip the wait. Drop onto a closed folder to put it inside.
 
 **Folders.** Rest the pointer on a collapsed folder to see its tabs in a panel, each with
 when you last visited it. Type in **Search *folder*…** to filter, press <kbd>Return</kbd>
@@ -169,8 +170,8 @@ repeating them can be silenced until the tab closes.
 - **Split View** shows two to four pages side by side or stacked, with dividers you can
   drag. <kbd>⌥</kbd>-click a link, or press <kbd>⌃⇧=</kbd>.
 - **Peek** opens a link over the current page. <kbd>⇧</kbd>-click a link. Links from a
-  Favorite or pinned tab to another site, including Google News headlines, open in Peek on
-  their own.
+  Favourite or pinned tab to another site, including Google News headlines, open in Peek
+  on their own.
 - **Little Vane** opens a link in a compact separate window. <kbd>⌥⌘</kbd>-click a link.
   <kbd>⌥⌘N</kbd> opens an empty one; to use it from other apps too, turn on **Settings →
   Links → New Little Vane from any app**.
@@ -221,14 +222,17 @@ Hover the bucket to preview the last four downloads. Click one to open it, or ri
 to show it in Finder. Choose what the preview shows in **Settings → General → Previews →
 Library hover preview**. New downloads fly into the bucket.
 
+To see screenshots you take with <kbd>⌘⇧3</kbd>, <kbd>⌘⇧4</kbd> or <kbd>⌘⇧5</kbd> in Media, turn
+on **Settings → Profiles → Show screenshots in Media** and choose the folder they're saved in.
+
 In Downloads, Archived Tabs, and Reading Queue, **Filter** narrows the list by profile.
 Its **⋯** menu has more filters and actions such as **Clear Downloads**, which leaves
 screenshots saved to Media where they are.
 
-**Reopen Closed Tab** (<kbd>⇧⌘T</kbd>) brings back any of the last 32 closed tabs until
-you quit, with their Back/Forward history. For 10 seconds after a close, <kbd>⌘Z</kbd> does
-the same, as long as nothing else has something to undo (a text field, a rename, or a
-caret in the page).
+**Reopen Closed Tab** (<kbd>⇧⌘T</kbd>) brings back tabs you closed in this profile, from
+the last 32 closed in any, until you quit, with their Back/Forward history. For 10 seconds
+after a close, <kbd>⌘Z</kbd> does the same, as long as nothing else has something to undo
+(a text field, a rename, or a caret in the page).
 
 Downloads can be paused, resumed, or retried where the server allows. See
 [download reliability](DOWNLOAD-RELIABILITY.md).

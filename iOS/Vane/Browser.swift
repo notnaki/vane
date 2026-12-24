@@ -821,8 +821,13 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     }
     func suggestions(for text: String, limit: Int = 8) -> [Visit] {
         guard !text.isEmpty else { return [] }
-        var seen = Set<URL>()
-        return allHistory.lazy.filter { ($0.url.absoluteString.localizedCaseInsensitiveContains(text) || $0.title.localizedCaseInsensitiveContains(text)) && seen.insert($0.url).inserted }.prefix(limit).map { $0 }
+        // Not a lazy filter: one that remembers what it saw gives another answer when it is read a second time.
+        var seen = Set<URL>(), found: [Visit] = []
+        for visit in allHistory where visit.url.absoluteString.localizedCaseInsensitiveContains(text) || visit.title.localizedCaseInsensitiveContains(text) {
+            if seen.insert(visit.url).inserted { found.append(visit) }
+            if found.count == limit { break }
+        }
+        return found
     }
     /// Takes one page out of this device's history, every visit to it.
     func forget(_ visit: Visit) {
@@ -984,7 +989,9 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
             let states = self.tabs.filter { !$0.isPrivate }.compactMap { tab in (tab.interactionState as? Data).map { (tab.id, $0) } }
             Self.disk.async {
                 try? FileManager.default.createDirectory(at: Tab.statesFolder, withIntermediateDirectories: true)
-                for (id, data) in states { try? data.write(to: Tab.stateFile(id), options: options) }
+                for (id, data) in states where (try? Data(contentsOf: Tab.stateFile(id))) != data {
+                    try? data.write(to: Tab.stateFile(id), options: options)
+                }
             }
             Self.disk.sync {}
         }

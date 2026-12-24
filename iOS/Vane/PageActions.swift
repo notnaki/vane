@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import WebKit
 import VisionKit
@@ -328,7 +329,7 @@ enum SitePrefs {
         guard webView.window != nil, !silenced.contains(page), questions.mayAsk(tapped: true) else { return answer(nil) }
         let ask = UIAlertController(title: Self.speaker(host: frame.securityOrigin.host, page: page, mainFrame: frame.isMainFrame),
                                     message: String(message.prefix(1024)), preferredStyle: .alert)
-        if let field { ask.addTextField { $0.text = field } }
+        if let field { ask.addTextField { $0.text = field; $0.accessibilityLabel = String(message.prefix(1024)) } }
         let done = Once { [weak self, weak ask] yes in
             self?.questions.closed()
             self?.lastDialog = .now
@@ -684,15 +685,15 @@ struct DownloadPill: View {
     @ViewBuilder private var content: some View {
         if let item = downloads.current {
             let done = item.progress >= 1 && item.file != nil
+            // No percentage until there is one: a server need not say how long the file is.
+            let status: String = item.failed ? item.retry == nil ? "Download failed" : "Download failed · Retry" : done ? "Saved to Downloads · Open"
+                : item.progress > 0 ? "Downloading… \(Int(item.progress * 100))%" : "Downloading…"
             HStack(spacing: 10) {
                 Image(systemName: item.failed ? "exclamationmark.circle" : done ? "doc.fill" : "arrow.down.circle")
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name).font(.subheadline.weight(.medium)).lineLimit(1)
-                    // No percentage until there is one: a server need not say how long the file is.
-                    Text(item.failed ? item.retry == nil ? "Download failed" : "Download failed · Retry" : done ? "Saved to Downloads · Open"
-                         : item.progress > 0 ? "Downloading… \(Int(item.progress * 100))%" : "Downloading…")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Text(status).font(.caption).foregroundStyle(.secondary)
                 }
                 // The pill's tap is a gesture, not a button: give VoiceOver and Full Keyboard Access the same open/retry.
                 .accessibilityElement(children: .combine)
@@ -706,6 +707,10 @@ struct DownloadPill: View {
             .glassEffect(.regular, in: Capsule())
             .contentShape(Capsule())
             .onTapGesture { if done { preview = item.file } else { item.retry?() } }
+            // Starts, ends or fails while VoiceOver is on the page: said aloud, but not every percent.
+            .onChange(of: "\(item.id) \(done) \(item.failed)", initial: true) {
+                UIAccessibility.post(notification: .announcement, argument: "\(item.name), \(status)")
+            }
             .quickLookPreview($preview)
             .onChange(of: browser.externalOpen) { preview = nil }
             .padding(.horizontal, 16)
@@ -716,7 +721,10 @@ struct DownloadPill: View {
 
 /// Points the camera at a QR code; a link opens, anything else is searched.
 struct QRScanner: UIViewControllerRepresentable {
-    static var available: Bool { DataScannerViewController.isSupported && DataScannerViewController.isAvailable }
+    /// Not `isAvailable`, which is false until you have allowed the camera once: the button asks.
+    static var available: Bool {
+        DataScannerViewController.isSupported && ![.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video))
+    }
     let found: (String) -> Void
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])], isHighlightingEnabled: true)

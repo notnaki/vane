@@ -1,3 +1,4 @@
+import AVFoundation
 import Combine
 import SwiftUI
 import LocalAuthentication
@@ -9,6 +10,7 @@ struct RootView: View {
     @Environment(Library.self) private var library
     @Environment(Browser.self) private var browser
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var still
     @State private var settings = false
     @State private var noArticle = false
     @State private var mac = false
@@ -70,8 +72,8 @@ struct RootView: View {
                     }
                     .animation(.smooth(duration: 0.3), value: tab.collapsed)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                    // Covered by Reader or the raised search sheet: VoiceOver mustn't wander into the page beneath.
-                    .accessibilityHidden(tab.reading != nil || raised)
+                    // Covered by Reader, the page menu or the raised search sheet: VoiceOver mustn't wander into the page beneath.
+                    .accessibilityHidden(tab.reading != nil || menu || raised)
                 // Loading: a short rounded pill at the top of the screen, filling as the page loads.
                 // Always there, so it can fade and grow in as a load starts and fade out as it ends
                 // (progress drops back to 0 once the page has loaded).
@@ -80,6 +82,7 @@ struct RootView: View {
                     .opacity(loading ? 1 : 0)
                     .scaleEffect(loading ? 1 : 0.7, anchor: .top)
                     .animation(.smooth(duration: 0.35), value: loading)
+                    .accessibilityHidden(!loading || menu || raised)
                     .frame(maxHeight: .infinity, alignment: .top)
                 if let pull = tab.pull {
                     PullActions(pull: pull, color: tab.pageColor).frame(maxHeight: .infinity, alignment: .top)
@@ -88,6 +91,9 @@ struct RootView: View {
                 if let article = tab.reading {
                     // Its own per tab: another tab's article opens at its top, not at the scroll of the one before.
                     ReaderView(article: article).id(tab.id).padding(.bottom, Look.barRoom).transition(.opacity)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityAction(.escape) { tab.reading = nil }
+                        .accessibilityHidden(menu || raised)
                 }
             } else {
                 ZStack {
@@ -105,6 +111,7 @@ struct RootView: View {
                 .transition(.opacity.combined(with: .scale(scale: 1.04)))
             }
             DownloadPill().padding(.bottom, Look.barRoom + 8)
+                .accessibilityHidden(menu || raised)
             if menu, let tab = browser.selected, let space = space ?? library.spaces.first {
                 Color.black.opacity(0.25).ignoresSafeArea()
                     .onTapGesture { menu = false }
@@ -117,7 +124,7 @@ struct RootView: View {
                 .modifier(OnWash(space: space))
                 // Out of the way while typing into a page; the keyboard's own bar takes its place.
                 .opacity(pageKeyboard ? 0 : 1)
-                .accessibilityHidden(raised)
+                .accessibilityHidden(pageKeyboard || raised)
             if searching {
                 // The page or Space stays in view above the sheet, dimmed; a tap there cancels.
                 Color.black.opacity(raised ? browser.selected == nil ? 0.08 : 0.3 : 0).ignoresSafeArea()
@@ -127,16 +134,25 @@ struct RootView: View {
                         if browser.selected == nil, spacePill.contains(point) { switcherDemo = true }
                     }
                     .allowsHitTesting(raised)
+                    // VoiceOver can scrub the sheet away; Switch Control and Voice Control need something to press.
+                    .accessibilityElement().accessibilityLabel("Cancel").accessibilityAddTraits(.isButton)
+                    .accessibilityAction { browser.editing = nil }
+                    .accessibilityAction(.escape) { browser.editing = nil }
+                    // After the sheet, whose field comes first.
+                    .accessibilitySortPriority(-1)
+                    .accessibilityHidden(!raised)
                 // The sheet runs to the foot behind the keyboard, so only its list's inset follows the
                 // keyboard; it rises when the keyboard does, on the keyboard's curve, so the two move as one.
                 SearchSheet(space: space, keyboard: keyboard)
-                    .accessibilityHidden(!raised).allowsHitTesting(raised)
-                    .accessibilityAddTraits(raised ? .isModal : [])
-                    // The page and bar are hidden under the sheet, so VoiceOver's scrub is the way out.
+                    // Not .isModal, which would take Cancel (above) away too: what is under the sheet is hidden instead.
+                    .accessibilityElement(children: .contain)
                     .accessibilityAction(.escape) { browser.editing = nil }
+                    .accessibilityHidden(!raised).allowsHitTesting(raised)
                     .visualEffect { [raised] content, proxy in content.offset(y: raised ? 0 : proxy.size.height + 60) }
             }
         }
+        // Reduce Motion: every change in here lands at once, whichever animation it asked for.
+        .transaction { if still { $0.animation = nil; $0.disablesAnimations = true } }
         // A page's keyboard covers the bar, as in Safari, instead of lifting the bar and squeezing
         // the page; WebKit scrolls the focused field into view itself. Only the search sheet rides it.
         .ignoresSafeArea(.keyboard)
@@ -161,8 +177,16 @@ struct RootView: View {
         .animation(.smooth(duration: 0.25), value: menu)
         .animation(.smooth(duration: 0.3), value: browser.selected?.progress ?? 0 > 0)
         .animation(.easeInOut(duration: 0.25), value: browser.selected?.reading)
-        .onChange(of: browser.selectedID) { menu = false }
-        .onChange(of: browser.editing) {
+        .onChange(of: browser.selectedID) {
+            menu = false
+            // Another page, or the tabs, now fill the screen: VoiceOver starts there, not where the old one's focus was.
+            // Under the search sheet (its Incognito switch changes the page too) it stays in the sheet.
+            if browser.editing == nil, !raised { UIAccessibility.post(notification: .screenChanged, argument: nil) }
+        }
+        // The sheet is down, and what was hidden under it is back.
+        .onChange(of: raised) { if !raised { UIAccessibility.post(notification: .screenChanged, argument: nil) } }
+        // Initial: a control or a shortcut that launches Vane asks for a search before this view is there.
+        .onChange(of: browser.editing, initial: true) { old, _ in
             if browser.editing != nil {
                 // The card's picture is taken now, before the keyboard covers part of the page.
                 menu = false; browser.selected?.takeSnapshot()
@@ -173,6 +197,7 @@ struct RootView: View {
                 Task { try? await Task.sleep(for: .milliseconds(250)); raise() }
                 return
             }
+            guard old != nil else { return }
             // The keyboard leaves first and the sheet goes down with it: removed while its field still
             // had focus, the sheet used to vanish at once and the keyboard linger over the page after it.
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -305,7 +330,8 @@ struct LoadPill: View {
             .padding(.top, 4)
             .animation(.smooth(duration: 0.3), value: progress)
             .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            .accessibilityElement().accessibilityLabel("Loading").accessibilityValue("\(Int(progress * 100))%")
+            .accessibilityAddTraits(.updatesFrequently)
     }
 }
 
@@ -346,6 +372,8 @@ struct BottomBar: View {
         .buttonStyle(.plain)
         .padding(.bottom, -18)
         .accessibilityLabel("Show controls, \(tab.url.host() ?? "")")
+        // Voice Control goes by the words on screen.
+        .accessibilityInputLabels([URL.shownHost(tab.url.host() ?? ""), "Show controls"])
         .transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
     }
 
@@ -353,7 +381,8 @@ struct BottomBar: View {
         let tab = browser.selected
         return HStack {
             Group {
-                if let tab { TabStack(tab: tab, previous: browser.previous) } else {
+                // Over a page only the colours tell which Space it is in, or that it is Incognito.
+                if let tab { TabStack(tab: tab, previous: browser.previous).accessibilityValue(space?.name ?? "") } else {
                     round("desktopcomputer", label: "Your Mac", action: openMac)
                         .disabled(library.remoteTabs.isEmpty && library.bookmarks(profile: library.publishingProfile(for: browser.spaceID) ?? Local.profile).isEmpty)
                 }
@@ -378,7 +407,10 @@ struct BottomBar: View {
                 }
                 Button("New Incognito Tab", systemImage: "eyeglasses") { browser.switchSpace(SpaceRow.incognito.id); browser.editing = .newTab }
             }
-            .accessibilityAction(named: "Reopen Closed Tab") { browser.reopenClosed() }
+            .accessibilityActions {
+                if !browser.closed.isEmpty { Button("Reopen Closed Tab") { browser.reopenClosed() } }
+                Button("New Incognito Tab") { browser.switchSpace(SpaceRow.incognito.id); browser.editing = .newTab }
+            }
             Spacer()
             Group {
                 if tab != nil {
@@ -391,6 +423,7 @@ struct BottomBar: View {
                         // Holding the chevron goes straight to Share, as in Arc Search.
                         .onLongPressGesture { UIImpactFeedbackGenerator(style: .medium).impactOccurred(); menu = false; sharing = true }
                         .accessibilityElement().accessibilityLabel("Page Menu").accessibilityAddTraits(.isButton)
+                        .accessibilityValue(menu ? "Expanded" : "Collapsed")
                         .accessibilityAction { menu.toggle() }
                         .accessibilityAction(named: "Share") { sharing = true }
                 } else {
@@ -446,7 +479,8 @@ struct TabStack: View {
         .accessibilityLabel("Tabs, \(browser.spaceTabs.count) open")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { tab.takeSnapshot(); browser.select(nil) }
-        .accessibilityAction(named: "Previous Tab") { if let previous { browser.select(previous) } }
+        .accessibilityActions { if let previous { Button("Previous Tab") { browser.select(previous) } } }
+        .accessibilityInputLabels(["Tabs"])
     }
 
     private func card(_ tab: Tab) -> some View {
@@ -473,6 +507,7 @@ struct PageMenu: View {
     let space: SpaceRow
     let close: () -> Void
     @Binding var noArticle: Bool
+    @AccessibilityFocusState private var onAddress: Bool
 
     var body: some View {
         VStack(spacing: 10) {
@@ -493,6 +528,8 @@ struct PageMenu: View {
                     .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Edit Address, \(tab.url.host() ?? "")")
+                .accessibilityInputLabels(["Edit Address", URL.shownHost(tab.url.host() ?? "")])
+                .accessibilityFocused($onAddress)
                 Button { UIPasteboard.general.url = tab.url; UINotificationFeedbackGenerator().notificationOccurred(.success); close() } label: {
                     Image(systemName: "doc.on.doc").font(.subheadline)
                 }
@@ -518,8 +555,10 @@ struct PageMenu: View {
         .frame(maxWidth: 420)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: 18, y: 6)
-        .accessibilityAddTraits(.isModal)
+        // Not .isModal: the chevron under it closes it, for Switch Control and Voice Control too. The page is hidden instead.
+        .accessibilityElement(children: .contain)
         .accessibilityAction(.escape, close)
+        .onAppear { onAddress = true }
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
@@ -571,6 +610,7 @@ struct PageMenu: View {
         let reading = tab.reading != nil
         let current = reading ? readerSize : zoom ?? tab.zoom ?? SitePrefs.zoom(tab.url)
         let index = SitePrefs.zoomSteps.firstIndex { $0 >= current - 0.001 } ?? 3
+        let percent = "\(Int((current * 100).rounded()))%"
         func step(_ by: Int) {
             let next = SitePrefs.zoomSteps[max(0, min(SitePrefs.zoomSteps.count - 1, index + by))]
             if reading { return withAnimation(.smooth(duration: 0.2)) { readerSize = next } }
@@ -581,22 +621,20 @@ struct PageMenu: View {
             Text("Text Size")
             Spacer()
             Button { step(-1) } label: { Image(systemName: "textformat.size.smaller").frame(width: 36, height: 36) }
-                .disabled(index == 0).accessibilityLabel("Smaller Text")
-            Text("\(Int((current * 100).rounded()))%").monospacedDigit().font(.subheadline).frame(minWidth: 44)
+                .disabled(index == 0).accessibilityLabel("Smaller Text").accessibilityValue(percent)
+            Text(percent).monospacedDigit().font(.subheadline).frame(minWidth: 44)
                 .accessibilityHidden(true)
             Button { step(1) } label: { Image(systemName: "textformat.size.larger").frame(width: 36, height: 36) }
-                .disabled(index == SitePrefs.zoomSteps.count - 1).accessibilityLabel("Larger Text")
+                .disabled(index == SitePrefs.zoomSteps.count - 1).accessibilityLabel("Larger Text").accessibilityValue(percent)
         }
         .padding(.leading, 12).padding(.trailing, 4).frame(height: 44)
         .overlay(alignment: .top) { Color.primary.opacity(0.04).frame(height: 0.5).padding(.horizontal, 12) }
-        .accessibilityElement(children: .contain)
-        .accessibilityValue("\(Int((current * 100).rounded())) percent")
         // Back or Forward to another site, with the menu still open: that site's own size.
         .onChange(of: tab.url.host()) { zoom = nil }
     }
     private func tileLabel(_ title: String, _ symbol: String) -> some View {
         VStack(spacing: 3) {
-            Image(systemName: symbol).font(.system(size: 16, weight: .medium))
+            Image(systemName: symbol).font(.system(size: 16, weight: .medium)).accessibilityHidden(true)
             Text(title).font(.caption2)
         }
         .frame(maxWidth: .infinity).frame(height: 52)
@@ -608,7 +646,7 @@ struct PageMenu: View {
             HStack {
                 Text(title)
                 Spacer()
-                Image(systemName: symbol).frame(width: 22)
+                Image(systemName: symbol).frame(width: 22).accessibilityHidden(true)
             }
             .foregroundStyle(role == .destructive ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
             .padding(.horizontal, 12).frame(height: 44)
@@ -712,6 +750,7 @@ struct TabSwitcher: View {
                 }
             }
             .accessibilityLabel("Space, \(space?.name ?? ""). Switch Space")
+            .accessibilityInputLabels([space?.name ?? "Vane", "Switch Space"])
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pillFrame = $0 }
             .accessibilityActions {
                 if let space, !space.isIncognito {
@@ -759,9 +798,9 @@ struct TabSwitcher: View {
                     .draggable(link.url)
                     .contextMenu {
                         Text(link.title)
-                        Button("Rename", systemImage: "pencil") { name = link.title; naming = link }
-                        Button("Remove Favourite", systemImage: "star.slash", role: .destructive) { library.remove(link.id); browser.release(link.url) }
+                        edits(link)
                     }
+                    .accessibilityActions { edits(link) }
                 }
             }
         }
@@ -776,6 +815,12 @@ struct TabSwitcher: View {
         .frame(maxWidth: 520)
     }
 
+    /// A favourite's options, held for or in VoiceOver's actions.
+    @ViewBuilder private func edits(_ link: LinkRow) -> some View {
+        Button("Rename", systemImage: "pencil") { name = link.title; naming = link }
+        Button("Remove Favourite", systemImage: "star.slash", role: .destructive) { library.remove(link.id); browser.release(link.url) }
+    }
+
     private func carousel(_ tabs: [Tab]) -> some View {
         GeometryReader { geo in
             let width = min(geo.size.width * 0.6, 300)
@@ -786,7 +831,7 @@ struct TabSwitcher: View {
                     if archived {
                         Button(action: openArchive) {
                             VStack(spacing: 6) {
-                                Image(systemName: "archivebox").font(.system(size: 18, weight: .medium))
+                                Image(systemName: "archivebox").font(.system(size: 18, weight: .medium)).accessibilityHidden(true)
                                 Text("Archive").font(.caption2.weight(.medium))
                             }
                             .frame(width: 64, height: 88).glassEffect(.clear.interactive(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -871,18 +916,7 @@ struct TabCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .onTapGesture { browser.select(tab) }
             .contextMenu {
-                if let space, keeps, Library.canKeep(tab.url) {
-                    if let favourite {
-                        Button("Remove from Favourites", systemImage: "star.slash") { library.remove(favourite.id); browser.release(favourite.url) }
-                    } else {
-                        Button("Add to Favourites", systemImage: "star") { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab) }
-                    }
-                    if let pin {
-                        Button("Unpin", systemImage: "pin.slash") { library.remove(pin.id); browser.release(pin.url) }
-                    } else {
-                        Button("Pin to \(space.name)", systemImage: "pin") { library.addPinned(tab.url, title: tab.title, space: space); browser.keep(tab) }
-                    }
-                }
+                if let space, keeps { keeping(space, pin: pin, favourite: favourite) }
                 Button("Close Tab", systemImage: "xmark", role: .destructive) { close() }
             }
         }
@@ -910,6 +944,23 @@ struct TabCard: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { browser.select(tab) }
         .accessibilityAction(named: "Close Tab") { close() }
+        .accessibilityActions { if let space, keeps { keeping(space, pin: pin, favourite: favourite) } }
+    }
+
+    /// Each way to keep the tab, held for or in VoiceOver's actions.
+    @ViewBuilder private func keeping(_ space: SpaceRow, pin: LinkRow?, favourite: LinkRow?) -> some View {
+        if Library.canKeep(tab.url) {
+            if let favourite {
+                Button("Remove from Favourites", systemImage: "star.slash") { library.remove(favourite.id); browser.release(favourite.url) }
+            } else {
+                Button("Add to Favourites", systemImage: "star") { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab) }
+            }
+            if let pin {
+                Button("Unpin", systemImage: "pin.slash") { library.remove(pin.id); browser.release(pin.url) }
+            } else {
+                Button("Pin to \(space.name)", systemImage: "pin") { library.addPinned(tab.url, title: tab.title, space: space); browser.keep(tab) }
+            }
+        }
     }
 
     private func close() {
@@ -937,6 +988,8 @@ struct SearchSheet: View {
     @State private var selection: TextSelection?
     @FocusState private var focused: Bool
     @State private var scanning = false
+    /// You just said no to the camera: the button goes, as it does at the next launch.
+    @State private var refusedCamera = false
     /// The engine's completions for what's typed (Settings → Search Suggestions).
     @State private var completions: [String] = []
     private var text: String { browser.query }
@@ -945,15 +998,15 @@ struct SearchSheet: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).opacity(0.5)
+                    Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).opacity(0.5).accessibilityHidden(true)
                     TextField("Search…", text: Binding(get: { browser.query }, set: { browser.query = $0 }), selection: $selection)
                         .focused($focused).keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .submitLabel(.go).onSubmit { browser.go(typed: browser.query) }
                     if !text.isEmpty {
                         Button { browser.query = "" } label: { Image(systemName: "xmark.circle.fill").opacity(0.4) }
                             .accessibilityLabel("Clear")
-                    } else if QRScanner.available {
-                        Button { scanning = true } label: { Image(systemName: "qrcode.viewfinder").opacity(0.55) }
+                    } else if QRScanner.available, !refusedCamera {
+                        Button { Task { scanning = await AVCaptureDevice.requestAccess(for: .video); refusedCamera = !scanning } } label: { Image(systemName: "qrcode.viewfinder").opacity(0.55) }
                             .accessibilityLabel("Scan QR Code")
                     }
                 }
@@ -1007,6 +1060,7 @@ struct SearchSheet: View {
         .padding(.top, browser.selected == nil ? 110 : 70)
         .onAppear(perform: begin)
         .onChange(of: browser.editing) { begin() }
+        .onChange(of: browser.externalOpen) { scanning = false }
         // Taking focus puts the caret at the end, undoing the select-all set before it: select the
         // address again once the field has focus, or typing a new one tacked it onto the old.
         .onChange(of: focused) {
@@ -1063,6 +1117,7 @@ struct SearchSheet: View {
                                 SiteIcon(url: link.url, size: 24)
                                     .frame(maxWidth: .infinity).frame(height: 52)
                                     .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .accessibilityHidden(true)
                                 Text(link.title).font(.caption2).lineLimit(1)
                             }
                         }
@@ -1097,6 +1152,7 @@ struct SearchSheet: View {
 
     private func section(_ title: String) -> some View {
         Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 4).padding(.top, 14)
+            .accessibilityAddTraits(.isHeader)
     }
 
     /// While typing: the search (or address) first, the engine's completions when they're on, then history matches.
@@ -1114,8 +1170,10 @@ struct SearchSheet: View {
                         Image(systemName: "arrow.up.left").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                             .frame(width: 36, height: 36).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).accessibilityLabel("Use \(phrase)")
+                    .buttonStyle(.plain).accessibilityHidden(true)
                 }
+                // A button inside the row's own button: one element, with the arrow as an action on it.
+                .accessibilityAction(named: "Use \(phrase)") { browser.query = phrase + " "; selection = nil }
             }
             ForEach(browser.suggestions(for: text), id: \.self) { visit in
                 Row(title: visit.title, icon: AnyView(SiteIcon(url: visit.url, size: 18))) { browser.go(visit.url) } trailing: {
@@ -1146,7 +1204,7 @@ struct MacView: View {
                         ForEach(group.tabs) { tab in
                             Button { browser.open(tab.url); dismiss() } label: {
                                 HStack(spacing: 12) {
-                                    SiteIcon(url: tab.url, size: 20)
+                                    SiteIcon(url: tab.url, size: 20).accessibilityHidden(true)
                                     VStack(alignment: .leading) {
                                         Text(tab.title.isEmpty ? tab.url.absoluteString : tab.title).lineLimit(1)
                                         Text(URL.shownHost(tab.url.host() ?? "")).font(.caption).foregroundStyle(.secondary)
@@ -1187,7 +1245,7 @@ struct ArchiveView: View {
                         ForEach(rows) { item in
                             Button { browser.unarchive(item); dismiss() } label: {
                                 HStack(spacing: 12) {
-                                    SiteIcon(url: item.url, size: 20)
+                                    SiteIcon(url: item.url, size: 20).accessibilityHidden(true)
                                     VStack(alignment: .leading) {
                                         Text(item.title).lineLimit(1)
                                         Text(URL.shownHost(item.url.host() ?? "")).font(.caption).foregroundStyle(.secondary)
@@ -1261,16 +1319,18 @@ struct LinkButton: View {
     var body: some View {
         Row(title: link.title, selected: browser.selected?.home == link.url, icon: AnyView(SiteIcon(url: link.url, size: 18))) { open(link) }
             .draggable(link.url)
-            .contextMenu {
-                Button("Rename", systemImage: "pencil") { name = link.title; renaming = true }
-                Button("Unpin", systemImage: "pin.slash", role: .destructive) { library.remove(link.id); browser.release(link.url) }
-            }
+            .contextMenu { edits }
+            .accessibilityActions { edits }
             .alert("Rename", isPresented: $renaming) {
                 TextField(link.url.host() ?? "Name", text: $name)
                 Button("Rename") { library.setCustomName(link.id, to: name) }
                 Button("Use Page Title") { library.setCustomName(link.id, to: nil) }
                 Button("Cancel", role: .cancel) {}
             }
+    }
+    @ViewBuilder private var edits: some View {
+        Button("Rename", systemImage: "pencil") { name = link.title; renaming = true }
+        Button("Unpin", systemImage: "pin.slash", role: .destructive) { library.remove(link.id); browser.release(link.url) }
     }
 }
 
@@ -1294,8 +1354,8 @@ struct FolderView: View {
                     .rotationEffect(.degrees(expanded ? 90 : 0))
                     .accessibilityHidden(true)
             }
-            // The chevron's turn is the only sign it is open.
-            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            // The chevron's turn is the only sign it is open, and the lock glyph that it is locked.
+            .accessibilityValue(expanded ? "Expanded" : folder.locked && !unlocked ? "Locked" : "Collapsed")
             if expanded {
                 VStack(spacing: 2) {
                     ForEach(folder.folders) { FolderView(folder: $0, open: open) }
@@ -1357,22 +1417,25 @@ struct ReaderView: View {
     @ScaledMetric(relativeTo: .body) private var bodySize = 19
     @ScaledMetric(relativeTo: .title2) private var headingSize = 24
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 32
+    @AccessibilityFocusState private var onTitle: Bool
     var body: some View {
         let words = article.blocks.reduce(0) { $0 + $1.text.split(whereSeparator: \.isWhitespace).count }
         ScrollView {
             // Lazy: an article can run to thousands of blocks. Selection is per block either way.
             LazyVStack(alignment: .leading, spacing: 16 * size) {
                 HStack(spacing: 6) {
-                    SiteIcon(url: URL(string: "https://" + article.site) ?? URL(string: "https://example.com")!, size: 14)
+                    SiteIcon(url: URL(string: "https://" + article.site) ?? URL(string: "https://example.com")!, size: 14).accessibilityHidden(true)
                     Text(URL.shownHost(article.site))
-                    Text("·")
+                    Text("·").accessibilityHidden(true)
                     // ponytail: 230 words a minute, an adult's usual pace.
                     Text("\(max(1, words / 230)) min read")
                 }
                 .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
                 .padding(.top, 8)
+                .accessibilityElement(children: .combine)
                 Text(article.title).font(.system(size: titleSize * size, weight: .bold, design: .serif))
                     .lineSpacing(2).padding(.bottom, 6)
+                    .accessibilityAddTraits(.isHeader).accessibilityFocused($onTitle)
                 // The page's own h1 is usually the title again; it shows once.
                 let blocks = article.blocks.first.map { $0.heading && $0.text == article.title } == true ? Array(article.blocks.dropFirst()) : article.blocks
                 ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
@@ -1391,6 +1454,8 @@ struct ReaderView: View {
         // Text scrolls away under an opaque strip instead of running through the clock.
         .scrollEdgeEffectStyle(.hard, for: .top)
         .background(Color(.systemBackground).ignoresSafeArea())
+        // The article takes the page's place without a new screen: VoiceOver goes to its title.
+        .onAppear { onTitle = true }
     }
 }
 
@@ -1408,7 +1473,7 @@ struct BookmarksView: View {
                         ForEach(group.links) { link in
                             Button { browser.open(link.url); onOpen() } label: {
                                 HStack(spacing: 12) {
-                                    SiteIcon(url: link.url, size: 20)
+                                    SiteIcon(url: link.url, size: 20).accessibilityHidden(true)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(link.title).lineLimit(1)
                                         Text(URL.shownHost(link.url.host() ?? "")).font(.caption).foregroundStyle(.secondary)
@@ -1551,7 +1616,8 @@ struct SettingsView: View {
                 Section {
                     Toggle(isOn: $sync.enabled) { Self.row("Sync with iCloud", "icloud.fill", .blue) }.disabled(!sync.available)
                     Toggle(isOn: $library.syncHistory) { Self.row("Include History", "clock.fill", .indigo) }.disabled(!sync.enabled)
-                    Button { Task { await sync.run() } } label: {
+                    // Spoken when it's done, or stopped by a problem: the row only says so to whoever is looking at it.
+                    Button { Task { await sync.syncEverything(); UIAccessibility.post(notification: .announcement, argument: sync.status) } } label: {
                         LabeledContent {
                             // Problems always show; "Up to date" becomes when.
                             Text(sync.busy ? "Syncing…" : sync.status == "Up to date" ? sync.lastSuccess.map { "Synced \($0.formatted(date: .omitted, time: .shortened))" } ?? sync.status : sync.status)
@@ -1663,7 +1729,7 @@ struct HistoryView: View {
                     ForEach(visits, id: \.self) { visit in
                         Button { browser.open(visit.url); onOpen() } label: {
                             HStack(spacing: 12) {
-                                SiteIcon(url: visit.url, size: 20)
+                                SiteIcon(url: visit.url, size: 20).accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(visit.title.isEmpty ? visit.url.absoluteString : visit.title).lineLimit(1)
                                     Text(URL.shownHost(visit.url.host() ?? "")).font(.caption).foregroundStyle(.secondary)
@@ -1731,7 +1797,6 @@ struct PullActions: View {
                     }
                     .frame(width: spacing)
                     .opacity(on ? 1 : 0.4)
-                    .accessibilityLabel(title)
                 }
             }
         }
@@ -1756,6 +1821,8 @@ struct PullActions: View {
         .background(Color(color ?? .systemBackground).ignoresSafeArea(edges: .top))
         .environment(\.colorScheme, Self.dark(color) ?? scheme)
         .allowsHitTesting(false)
+        // Pictures of the drag, nothing to press; the strip also stays, folded, while the page reloads. The bar and its menu do all three.
+        .accessibilityHidden(true)
     }
 }
 
@@ -1776,6 +1843,7 @@ struct SpaceSwitcher: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(profile == Local.profile ? "On This iPhone" : library.profileName(profile) ?? "Profile")
                                 .font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.bottom, 4)
+                                .accessibilityAddTraits(.isHeader)
                             ForEach(groups[profile] ?? []) { space in row(space) }
                         }
                     }
@@ -1806,7 +1874,7 @@ struct SpaceSwitcher: View {
             withAnimation(.smooth) { browser.switchSpace(space.id) }
             dismiss()
         } trailing: {
-            if space.id == browser.spaceID { Image(systemName: "checkmark").font(.footnote.weight(.semibold)) }
+            if space.id == browser.spaceID { Image(systemName: "checkmark").font(.footnote.weight(.semibold)).accessibilityHidden(true) }
         }
     }
 }

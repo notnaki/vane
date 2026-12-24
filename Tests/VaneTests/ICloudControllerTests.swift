@@ -82,6 +82,9 @@ import VaneCore
         XCTAssertEqual(transport.calls, 0)
         XCTAssertNil(controller.lastSuccess)
     }
+    func testAnUnseenVaneSyncsWhatWasJustChangedThenEveryTenthMinute() {
+        XCTAssertEqual((0...30).filter { ICloudController.polls(unseen: $0) }, [0, 1, 2, 10, 20, 30])
+    }
     func testSyncSwitchesAndIdentityStayOutOfPortableBackups() {
         XCTAssertTrue(BackupLibrary.isLocalPreference("icloud.enabled"))
         XCTAssertTrue(BackupLibrary.isLocalPreference(WebApps.recordsKey), "the web apps on this Mac")

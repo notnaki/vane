@@ -2042,8 +2042,9 @@ package struct TitleReveal: Equatable, Sendable {
         passwordReadFrame = nil
     }
 
-    /// Runs `then` with the main frame's placement of `frame`, if it comes within five
-    /// seconds (a busy Mac can take more than one) and the frame still wants its list.
+    /// Runs `then` with the main frame's placement of `frame`, if the frame still wants its
+    /// list by then: its dismiss or a navigation ends the wait, not a clock. Nothing asks
+    /// again, so a frame whose busy page answered too late would never get its list.
     /// The main frame's script reads no cross-frame message until armed with this nonce,
     /// and the frame posts it only once the main frame is armed.
     private func placePasswordFrame(_ frame: PasswordFrame, then: @escaping @MainActor ([String: Double]) -> Void) {
@@ -2051,10 +2052,6 @@ package struct TitleReveal: Equatable, Sendable {
         let nonce = Tab.passwordFrameNonce()
         if passwordFrameWaiters.count >= 4 { passwordFrameWaiters.removeAll() }
         passwordFrameWaiters[nonce] = (frame, then)
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
-            self?.passwordFrameWaiters[nonce] = nil
-        }
         page.evaluateJavaScript(Autofill.armPlacementJS(nonce: nonce), in: nil, in: Autofill.world) { [weak self, weak page] result in
             guard let self, let page, self.existingWeb === page, self.passwordFrameWaiters[nonce] != nil,
                   case .success(let armed) = result, armed as? Bool == true else { return }
@@ -2194,6 +2191,8 @@ package struct TitleReveal: Equatable, Sendable {
             return
         }
         closeChooser(.filled)
+        // A list still on its way has been answered: opening it now would cancel this fill.
+        if !automatic { passwordFrameWaiters.removeAll() }
         passwordReadTask?.cancel()
         let request = UUID(), document = readingDocumentGeneration
         let page = web, pageURL = page.url, profile = profileID, reader = passwordReader
@@ -2337,6 +2336,8 @@ package struct TitleReveal: Equatable, Sendable {
                 sinceFill: Date.now.timeIntervalSince(lastFilledAt), pointerInside: chooserHovered) {
             passwordReadTask?.cancel()
             passwordReadRequest = UUID()
+            // The page's own events can be the keyboard moving on into a frame's field.
+            if event == .resign || event == .tabSwitch { passwordFrameWaiters.removeAll() }
         }
 
         guard passwordChoice != nil || passwordGeneration != nil,
@@ -2467,6 +2468,7 @@ package struct TitleReveal: Equatable, Sendable {
     private func cancelPasswordRead() {
         passwordReadTask?.cancel()
         passwordReadRequest = UUID()
+        passwordFrameWaiters.removeAll()
     }
 
     package func webView(_ w: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -2680,6 +2682,17 @@ package struct TitleReveal: Equatable, Sendable {
     func legacyLocationPermission(_ w: WKWebView, origin: WKSecurityOrigin, frame: WKFrameInfo,
                                   decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
         SitePermissions.handle(origin: origin, frame: frame, type: .location, tab: self, web: w, completion: decisionHandler)
+    }
+
+    /// `navigator.permissions.query`. Unanswered, WebKit says "prompt" even to a site that is always
+    /// allowed, and a call page then stops to ask for a camera it already has. No public API yet.
+    @objc(_webView:queryPermission:forOrigin:completionHandler:)
+    func queryPermission(_ w: WKWebView, name: String, origin: WKSecurityOrigin,
+                         completionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        let scope = SitePermissions.Scope(scheme: origin.protocol, host: origin.host, port: origin.port,
+                                          profileID: profileID, privateTabID: isPrivate ? id : nil)
+        completionHandler(SitePermissions.queried(name, scope: scope, tabID: id,
+                                                  visible: w.window?.isVisible == true && !w.isOutOfSight))
     }
 
     #if compiler(>=6.4)
@@ -4630,10 +4643,11 @@ package struct Stash {
         // outside every Space" — that would clear the Space the next window comes up in.
         guard !isPrivate, !isLittle else { return }
         let key = TabStore.lastSpaceKey(profileID)
+        // Through `vaneState`: every new window and Space switch writes this, and no view reads it.
         if let id = currentSpaceID {
-            UserDefaults.vane.set(id.uuidString, forKey: key)
+            UserDefaults.vaneState.set(id.uuidString, forKey: key)
         } else {
-            UserDefaults.vane.removeObject(forKey: key)
+            UserDefaults.vaneState.removeObject(forKey: key)
         }
     }
 

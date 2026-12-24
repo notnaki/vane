@@ -152,6 +152,8 @@ import Foundation
     /// The journal as a round that applied all of it left it. A round that finds it the same,
     /// and is sent nothing, has nothing to do here.
     private var settled: (revision: UUID, enabled: Set<ICloudCategory>, at: Date)?
+    /// Minutes in a row with nothing of Vane on screen; see `polls`.
+    private var unseen = 0
     private func revoke() {
         syncAgain = false; settled = nil
         generation &+= 1
@@ -180,7 +182,9 @@ import Foundation
             // sync captures everything. Activation only skips a sync the poll just ran; a
             // dirty-category capture needs change marks from each local owner first.
             MainActor.assumeIsolated {
-                guard let self, (self.lastSuccess?.timeIntervalSinceNow ?? -.infinity) < -60 else { return }
+                guard let self else { return }
+                self.unseen = 0     // what is changed now is sent within a minute of being covered again
+                guard (self.lastSuccess?.timeIntervalSinceNow ?? -.infinity) < -60 else { return }
                 Task { @MainActor in await self.syncNow() }
             }
         }
@@ -188,7 +192,10 @@ import Foundation
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60), tolerance: .seconds(15)) } catch { return }
                 guard let self, !self.stopped else { return }
-                await self.syncNow()
+                // A round that failed is tried again at the usual pace.
+                let seen = NSApplication.shared.occlusionState.contains(.visible)
+                self.unseen = seen || self.lastError != nil ? 0 : self.unseen + 1
+                if Self.polls(unseen: self.unseen) { await self.syncNow() }
             }
         }
         Task {
@@ -199,6 +206,11 @@ import Foundation
             }
         }
     }
+
+    /// Whether to sync at the `unseen`th minute with every window covered, minimised or on
+    /// another Space, or the display off. The first two send what was changed just before; then
+    /// every tenth, as each reads the whole library and asks iCloud. Coming back syncs at once.
+    nonisolated static func polls(unseen: Int) -> Bool { unseen < 3 || unseen.isMultiple(of: 10) }
 
     func setEnabled(_ enabled: Bool, for category: ICloudCategory) {
         revoke()

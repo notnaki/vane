@@ -1,7 +1,7 @@
 # Vane for iOS
 
-A SwiftUI + WebKit browser that syncs Spaces, favourites, pinned tabs and open tabs with
-Vane on the Mac. It compiles the Mac app's own sync engine (`ICloudModel`, `ICloudJournal`,
+A SwiftUI + WebKit browser that syncs Spaces, favourites, pinned tabs, folders, bookmarks
+and open tabs with Vane on the Mac. It compiles the Mac app's own sync engine (`ICloudModel`, `ICloudJournal`,
 `ICloudTransport`, `ICloudRemoval`, `ICloudApplyContext`) so both apps speak one format.
 Every record is kept verbatim, so fields the iOS app doesn't show go back unchanged.
 Each profile has its own cookies and website data (`ProfileStores`): the Mac's first profile and

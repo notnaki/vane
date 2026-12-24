@@ -894,6 +894,13 @@ struct MediaTrayView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Mini player, \(title)")
         .accessibilityFocused($focused)
+        // The title row's own buttons are there only under the pointer.
+        .accessibilityActions {
+            if info.video, !tab.pictureInPicture {
+                Button("Show Picture in Picture") { media.restore(tab) }
+            }
+            Button("Close Player and Pause") { media.dismiss(tab) }
+        }
         // Keyboard and VoiceOver users can reach the same actions without a pointer hover.
         .contextMenu {
             Button("Open Playing Tab") { open(tab) }

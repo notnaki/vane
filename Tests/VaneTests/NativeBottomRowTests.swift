@@ -170,6 +170,18 @@ extension XCTestCase {
         XCTAssertEqual(dots[1].accessibilityLabel(), "Renamed")
     }
 
+    /// A dot added in front is the last subview: VoiceOver still reads the strip in its order.
+    func testAccessibilityChildrenFollowTheStripsOrder() {
+        let store = fixture()
+        let (_, _, row) = mount(store)
+        spaces.insert(Space(name: "First", profileID: store.profileID), at: 0)
+        XCTAssertTrue(ProfileManager.shared.saveSpaces(spaces, for: store.profileID))
+        settle { ours(row.strip).map(\.space.id) == spaces.map(\.id) }
+        let ids = Set(spaces.map(\.id))
+        let read = (row.strip.content.accessibilityChildren() ?? []).compactMap { ($0 as? NativeSpaceDotView)?.space.id }
+        XCTAssertEqual(read.filter { ids.contains($0) }, spaces.map(\.id))
+    }
+
     /// The pull's dot stands after the strip while a Space is being made.
     func testCreatingASpaceAddsTheNewDot() {
         let store = fixture()

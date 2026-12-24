@@ -983,6 +983,10 @@ private enum CommandInk {
         .accessibilityHint(Text(verbatim: arrowOnly ? row.trailing : ""))
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { activate() }
+        // The × is the pointer's, and ⌥⌘⌫ the keyboard's.
+        .accessibilityActions {
+            if row.forget != nil { Button("Remove from history", action: forget) }
+        }
     }
 
 }
@@ -1660,7 +1664,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
 
     @ViewBuilder private func siteSection(_ title: String, indices: [Int]) -> some View {
         if !indices.isEmpty {
-            Text(title).font(.headline)
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 84))], spacing: 8) {
                 ForEach(indices, id: \.self) { i in
                     let row = rows[i]
@@ -1684,6 +1688,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
                     }
                     .buttonStyle(.plain).focusable(false)
                     .help(row.matchURL)
+                    .accessibilityLabel(row.title)
+                    .accessibilityAddTraits(index == i ? .isSelected : [])
                 }
             }
         }

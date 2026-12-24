@@ -1,15 +1,7 @@
 import AppIntents
 
-/// Shortcuts, Siri and Spotlight actions; they open Vane and route like `vane://` links.
-struct NewSearchIntent: AppIntent {
-    static let title: LocalizedStringResource = "New Search in Vane"
-    static let description = IntentDescription("Opens Vane with a new search.")
-    static let supportedModes: IntentModes = .foreground
-    @MainActor func perform() async throws -> some IntentResult {
-        AppModel.shared.handle(.search)
-        return .result()
-    }
-}
+// Shortcuts, Siri and Spotlight actions; they open Vane and route like `vane://` links.
+// `NewSearchIntent` is in Shared: the control uses it too.
 
 struct OpenURLInVaneIntent: AppIntent {
     static let title: LocalizedStringResource = "Open URL in Vane"

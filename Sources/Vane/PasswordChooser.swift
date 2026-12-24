@@ -56,6 +56,8 @@ package struct PasswordChooser: View {
                     .offset(x: min(at.x, max(0, geo.size.width - 320)), y: at.y)
                     .onHover { tab.chooserHovered = $0 }
                     .transition(reduced ? .identity : .opacity)
+                    // Like the list of logins: it appears with no focus change, so say so.
+                    .onAppear { axAnnounce("Password generator for \(generation.origin.host). Escape to dismiss.") }
             }
             if let choice = tab.passwordChoice {
                 if let at = PasswordChooser.place(
@@ -132,7 +134,14 @@ struct PasswordChooserCard: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: height - PasswordChooser.chromeHeight)
-                .onChange(of: choice.selected) { proxy.scrollTo(choice.selected) }
+                .onChange(of: choice.selected) {
+                    proxy.scrollTo(choice.selected)
+                    // The keyboard is still in the page's field, so nothing else says where ↑↓ went.
+                    guard choice.accounts.indices.contains(choice.selected) else { return }
+                    let account = choice.accounts[choice.selected]
+                    axAnnounce("\(account.isEmpty ? "No username" : account), "
+                               + "\(choice.selected + 1) of \(choice.accounts.count)")
+                }
                 .onAppear { proxy.scrollTo(choice.selected) }
             }
             .padding(.vertical, Look.passwordChooserInset)

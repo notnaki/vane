@@ -15,7 +15,8 @@ import vane
 /// the page cannot read; it hands the page its own origin's answer only. Changes reach
 /// open pages by push. Each web view's shim carries a random key in its closure, so page
 /// code cannot post to the bridge itself and skip the user-gesture check.
-/// Service-worker `showNotification` and Push are absent: they need Apple push delivery.
+/// Push, and `showNotification` from inside a service worker, are absent: they need Apple push
+/// delivery. A page's own `registration.showNotification` shows as `new Notification` does.
 @MainActor package final class WebNotificationService: NSObject, UNUserNotificationCenterDelegate {
     static let shared = WebNotificationService()
     nonisolated static let messageName = "vaneNotifications"
@@ -119,6 +120,22 @@ import vane
             }
           }
           define(globalThis, 'Notification', {value: Notification, writable: true, configurable: true});
+          // WebKit's own is there but always refuses, whatever `Notification.permission` says here.
+          // The page's call shows the same way; the worker hears no `notificationclick`.
+          const registration = globalThis.ServiceWorkerRegistration?.prototype;
+          if (registration?.showNotification) {
+            define(registration, 'showNotification', {configurable: true, enumerable: true, writable: true,
+              value: async function showNotification(title, options = undefined) {
+                if (!arguments.length) throw new TypeError("Failed to execute 'showNotification' on 'ServiceWorkerRegistration': 1 argument required.");
+                if (permission() !== 'granted') throw new TypeError("Failed to execute 'showNotification' on 'ServiceWorkerRegistration': No notification permission has been granted for this origin.");
+                new Notification(title, options);
+              }});
+            define(registration, 'getNotifications', {configurable: true, enumerable: true, writable: true,
+              value: async function getNotifications(options = undefined) {
+                const tag = String(options?.tag ?? '');
+                return [...live.values()].filter(shown => !tag || shown.tag === tag);
+              }});
+          }
           const permissions = navigator.permissions, query = permissions?.query;
           if (typeof query === 'function') define(permissions, 'query', {configurable: true, writable: true, value: function (descriptor) {
             if (descriptor?.name !== 'notifications') return query.apply(this, arguments);
@@ -480,6 +497,8 @@ import vane
         var poller = ""
         /// Resumed with `true` when a newer poll takes over.
         var waiter: CheckedContinuation<Bool, Never>?
+        /// The one timer behind `waiter`: a new poll replaces it.
+        var timeout: Task<Void, Never>?
         var wake: @MainActor () -> Void = {}
     }
     private static var owners: [String: Owner] = [:]
@@ -546,8 +565,11 @@ import vane
                 owners[owner]?.waiter?.resume(returning: true)
                 let superseded = await withCheckedContinuation { continuation in
                     owners[owner]?.waiter = continuation
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(25))
+                    // Left running, the timer of a poll an event answered would cut the next
+                    // poll short, and every one after it: one more poll each 25 s per event.
+                    owners[owner]?.timeout?.cancel()
+                    owners[owner]?.timeout = Task { @MainActor in
+                        guard (try? await Task.sleep(for: .seconds(25))) != nil else { return }
                         release(owner)
                     }
                 }

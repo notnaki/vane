@@ -226,7 +226,7 @@ private struct EaselEditor: View {
                 Button("Paste") { paste() }
                 Divider()
                 Button("Duplicate Easel") {
-                    session.performAsync(mutation: false) {
+                    afterTyping {
                         let snapshot = try await repository.snapshotAsync(boardID)
                         let data = try await Task.detached { try JSONEncoder().encode(snapshot) }.value
                         openBoard(try await repository.importBoardAsync(data).id)
@@ -410,10 +410,15 @@ private struct EaselEditor: View {
         }
     }
     private func paste() { session.paste() }
+    /// For a copy or an export, which reads what is saved: an open text box saves first, as on quit.
+    private func afterTyping(_ work: @escaping @MainActor () async throws -> Void) {
+        NotificationCenter.default.post(name: AppLifecycle.savesDrafts, object: nil)
+        session.performAsync(mutation: false, work)
+    }
     private func exportBoard() {
         let panel = NSSavePanel(); panel.allowedContentTypes = [.json]; panel.nameFieldStringValue = "Easel.json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        session.performAsync(mutation: false) {
+        afterTyping {
             let snapshot = try await repository.snapshotAsync(boardID)
             try await Task.detached { try JSONEncoder().encode(snapshot).write(to: url, options: .atomic) }.value
         }
@@ -421,7 +426,7 @@ private struct EaselEditor: View {
     private func exportPNG() {
         let panel = NSSavePanel(); panel.allowedContentTypes = [.png]; panel.nameFieldStringValue = "Easel.png"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        session.performAsync(mutation: false) {
+        afterTyping {
             let snapshot = try await repository.snapshotAsync(boardID)
             let pixels = try EaselWindow.png(for: snapshot, profileID: repository.profileID)
             try await Task.detached { try pixels.write(to: url, options: .atomic) }.value

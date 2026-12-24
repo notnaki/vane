@@ -25,7 +25,8 @@ translated too, until another tab in the window is. Choose **Show Original** to 
 When a page loads in another language, Vane offers **Translate this page?** under the
 address bar: **Translate**, **Not now**, or **Never Translate This Site**. After you
 translate, later pages on that site in the same tab translate automatically. To be
-offered again on a site, turn on **Offer to Translate** in Site Controls.
+offered again on a site, turn on **Offer to Translate** in Site Controls. Private windows
+don't make the offer.
 
 ## Ask on Page
 
@@ -106,8 +107,8 @@ Click **Boost** in Site Controls to restyle a site. The Boost panel floats over 
 - **Type.** A font grid, **Size**, and **Case**.
 - **Zap.** Click an element, then choose **Zap this** or **Zap all related elements** to
   hide it. <kbd>⌘Z</kbd> undoes; <kbd>Esc</kbd> finishes.
-- **Code.** Custom CSS, and JavaScript that runs on each page load once you turn on **Run
-  JavaScript**.
+- **Code.** Custom CSS, which **Apply CSS** turns on or off, and JavaScript that runs on each
+  page load once you turn on **Run JavaScript**.
 
 Boosts are saved per profile and per site; subdomains have their own. Manage them in
 **Library → Boosts**. To remove every Boost in a profile, use **Settings → Profiles →
@@ -148,8 +149,7 @@ bubble; the Library opens with ⇧⌘L or the Archive menu, and its button appea
 only while something downloads. Rows are roomier, folders use Finder's folder, the command
 bar and the sidebar's menus use the system's material and colours with your accent marking
 the selected row, and with the window border hidden a hairline separates the page from the
-sidebar. Switching between Default and Streamlined updates open windows immediately;
-switching to or from Mac takes effect the next time Vane opens.
+sidebar. Switching styles updates open windows immediately.
 
 **Glass floating surfaces.** This switch in **Settings → Appearance** puts Liquid Glass
 behind menus, the command bar, the tab switcher, the Find bar and Ask panel, toasts, the
@@ -247,6 +247,7 @@ Adding the same site again from the same profile replaces the app with a fresh o
 starts signed in again, and the old copy's other data (site settings, camera and microphone
 answers) is not kept.
 
+## Limits
 
 - Reader and offline saves work on articles. Very short, paywalled, or embedded content
   isn't captured. The queue holds up to 1,000 articles per profile, 20 MB each; some

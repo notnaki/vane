@@ -561,6 +561,7 @@ struct NativePillEnvironment: Equatable {
     // The pill is a group of its endpoint and its controls (`.accessibilityElement(children: .contain)`).
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Address" }
 }
 
 // MARK: - SwiftUI parts

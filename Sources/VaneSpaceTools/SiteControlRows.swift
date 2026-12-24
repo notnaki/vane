@@ -136,7 +136,7 @@ extension SiteControlModel {
             out.append(Row(id: .boost, title: boosted ? "Edit Boost" : "Boost This Site", glyph: "paintbrush.pointed", control: .action))
             out.append(Row(id: .actAsChrome, title: "Act as Chrome", glyph: "theatermasks",
                            control: .toggle(actAsChrome && !userAgentOverridden),
-                           note: userAgentOverridden ? "Develop → User Agent is set and applies to every site."
+                           note: userAgentOverridden ? "View → Developer → User Agent is set and applies to every site."
                             : "For sites that turn away other browsers. Streaming video may stop working with it on. Changing it reloads the page.",
                            inert: userAgentOverridden))
         }

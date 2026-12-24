@@ -180,8 +180,9 @@ import SwiftUI
         let toast = Toast(id: id, text: text, action: action, sticky: true, updateReady: updateReady,
                           status: status, updateComplete: updateComplete, title: title)
         shared.queue.stick(toast)
-        // Once: the same notice is rewritten on every percent of a download.
-        if previous?.id != id { shared.announce(toast) }
+        // Once: the same notice is rewritten on every percent of a download. And again when
+        // it has something new to press: the download is ready, or failed.
+        if previous?.id != id || (action != nil && previous?.action?.title != action?.title) { shared.announce(toast) }
     }
 
     /// Only the toast that put it there can take it back, by id — a stale caller must not
@@ -642,6 +643,10 @@ struct UpdateReadyPill: View {
                 .monospacedDigit()
                 .foregroundStyle(Look.barSelectedText)
                 .frame(maxWidth: .infinity, minHeight: Look.toastHeight)
+                // The pointer opens the card by resting on it; this is everyone else's way in.
+                .accessibilityAddTraits(.isButton)
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                .accessibilityAction { toggle() }
             if expanded {
                 // Inset by the border's width: run to the edge and the two 1pt strokes
                 // overlap, leaving a brighter pixel at each end.
@@ -726,6 +731,11 @@ struct UpdateReadyPill: View {
                 Button(action.title) { toasts.act(toast) }
             }
         }
+    }
+
+    private func toggle() {
+        dwell?.cancel()
+        setExpanded(!expanded)
     }
 
     private func setExpanded(_ value: Bool) {
