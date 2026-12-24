@@ -468,9 +468,14 @@ public enum ICloudAccountChangeAdmission {
         guard !categories.isEmpty else { return [:] }
         _ = try await database.save(CKRecordZone(zoneID: Self.controlZone))
         try check(ticket)
+        // One request for all of them, every round. Only one not there yet goes by itself.
+        let known = try await ICloudServerRecordLookup.loadAll(categories.map(Self.controlID), cached: [:],
+            admitted: { try self.check(ticket) }) { try await self.database.records(for: $0) }
         var result: [ICloudCategory: String] = [:]
         for category in categories.sorted(by: { $0.rawValue < $1.rawValue }) {
-            let record = try await control(category)
+            let record: CKRecord
+            if let found = known[Self.controlID(category)] ?? nil { try validateControl(found); record = found }
+            else { record = try await control(category) }
             try check(ticket)
             result[category] = record["epoch"] as? String
         }
@@ -498,10 +503,11 @@ public enum ICloudAccountChangeAdmission {
         engine.state.remove(pendingRecordZoneChanges: engine.state.pendingRecordZoneChanges)
         engine.state.remove(pendingDatabaseChanges: engine.state.pendingDatabaseChanges)
         guard !admittedZones.isEmpty else { return result() }
+        let zones = try await database.modifyRecordZones(saving: admittedZones.map { CKRecordZone(zoneID: $0) }, deleting: [])
+        try check(ticket)
         for zone in admittedZones {
-            try check(ticket)
-            _ = try await database.save(CKRecordZone(zoneID: zone))
-            try check(ticket)
+            guard let saved = zones.saveResults[zone] else { throw ICloudFailure.storage("CloudKit did not acknowledge an iCloud namespace.") }
+            _ = try saved.get()
         }
         do { try await engine.fetchChanges(.init(scope: .zoneIDs(Array(admittedZones)))) }
         catch where budget.truncated {} // Stopped here on purpose; what was kept is whole.

@@ -243,6 +243,34 @@ import VaneCore
         let pending = await journal.pending(enabled: [.bookmarks])
         XCTAssertEqual(pending.count, 1)
     }
+    func testARoundThatBringsNothingLeavesTheLibraryAlone() async throws {
+        let (directory, defaults) = try fixture()
+        let transport = ControllerCloud(), adapter = ControllerAdapter()
+        let controller = ICloudController(directory: directory, defaults: defaults, transport: transport, adapters: [adapter], recovery: {})
+        await controller.setMasterEnabled(true)
+        await controller.syncNow()
+        XCTAssertNil(controller.lastError)
+        let applied = adapter.applications, captured = adapter.captures
+        for _ in 0..<3 { await controller.syncNow() }
+        XCTAssertEqual(adapter.applications, applied)
+        XCTAssertEqual(adapter.captures, captured + 3, "read once a round, for changes made here")
+        XCTAssertEqual(controller.status, "Your selected data is up to date")
+
+        // A change made here is sent, and one made elsewhere is applied.
+        transport.sent = []
+        adapter.title = "renamed"
+        await controller.syncNow()
+        XCTAssertEqual(transport.sent.map(\.id), ["local"])
+        XCTAssertGreaterThan(adapter.applications, applied)
+        await controller.syncNow()
+        let donor = try ICloudJournal(directory: directory.appendingPathComponent("donor"))
+        try await donor.capture([ICloudItem(category: .bookmarks, id: "there", profileID: nil, parentID: nil, fields: [:])], enabled: [.bookmarks])
+        let before = adapter.applications
+        transport.received = await donor.pending(enabled: [.bookmarks])
+        await controller.syncNow()
+        XCTAssertEqual(adapter.applications, before + 1)
+        XCTAssertNil(controller.lastError)
+    }
     func testRevocationCancelsInFlightAdapterWork() async throws {
         let (directory, defaults) = try fixture()
         let adapter = ControllerAdapter()
@@ -311,10 +339,11 @@ import VaneCore
     var captures = 0
     var applications = 0
     var failApply = false
+    var title = "title"
     var onApply: (() async throws -> Void)?
     func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] {
         captures += 1
-        return [ICloudItem(category: .bookmarks, id: "local", profileID: nil, parentID: nil, fields: ["title": Data("title".utf8)])]
+        return [ICloudItem(category: .bookmarks, id: "local", profileID: nil, parentID: nil, fields: ["title": Data(title.utf8)])]
     }
     func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
         try await onApply?()
