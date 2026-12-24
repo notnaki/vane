@@ -44,7 +44,7 @@ struct ICloudSettings: View {
                 Footnote("With sync enabled, deletions and changes made on other Macs also apply on this Mac. Deleting a profile removes its passwords and website data here too. Changes to locked folders and their contents also sync, without another confirmation on this Mac.")
                 SettingsRow(controller.status, icon: "arrow.triangle.2.circlepath", tint: .blue) {
                     if controller.busy { ProgressView().controlSize(.small) }
-                    Button("Sync Now") { Task { await controller.syncNow() } }
+                    Button("Sync Now") { Task { await controller.syncEverything() } }
                         .disabled(controller.busy || !controller.masterEnabled || controller.needsAccountConsent)
                 }
                 if let date = controller.lastSuccess {

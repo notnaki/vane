@@ -52,6 +52,8 @@ public actor ICloudJournal {
     /// The journal on disk is from a version that kept the token in it.
     private var holdsToken = false
     private var state: State
+    /// Changes with everything saved but the engine's token.
+    public private(set) var revision = UUID()
     public var joined: Bool { state.joinedCategories?.isEmpty == false }
     public func joining(_ enabled: Set<ICloudCategory>) -> Set<ICloudCategory> {
         enabled.filter { !$0.isSecret }.subtracting(state.joinedCategories ?? [])
@@ -123,6 +125,7 @@ public actor ICloudJournal {
                 let data = try JSONEncoder().encode(records)
                 guard data.count <= 512 * 1024 * 1024 else { throw ICloudFailure.limitExceeded }
                 try write(data, to: file)
+                revision = UUID()
             }
             // After the records: a lost token only fetches again, one that is ahead of them loses changes.
             let token = Token(next)

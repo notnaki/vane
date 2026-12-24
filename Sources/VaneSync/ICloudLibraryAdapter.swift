@@ -972,7 +972,9 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             let key = TabStore.shapeKey(section, space: sid, profileID: pid)
             let bytes = try data(savedShape)
             try ICloudApplyContext.check()
-            if defaults.data(forKey: key) != bytes { shapeChanged = true }
+            // By value: an encoder writes the same outline in a different order each time.
+            if let saved = defaults.data(forKey: key), let old = try? JSONDecoder().decode(Pins.self, from: saved), old == savedShape { continue }
+            shapeChanged = true
             defaults.set(bytes, forKey: key)
             guard defaults.data(forKey: key) == bytes else { throw CocoaError(.fileWriteUnknown) }
         }

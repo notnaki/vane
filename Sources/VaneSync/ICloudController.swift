@@ -21,7 +21,7 @@ import Foundation
     static func resumeIfRunning() { activeInstance?.start() }
     static func requestSyncIfRunning() {
         guard let controller = activeInstance, controller.masterEnabled, !controller.stopped else { return }
-        Task { @MainActor in await controller.syncNow() }
+        Task { @MainActor in await controller.syncSoon() }
     }
     @Published private(set) var masterEnabled: Bool
     @Published private(set) var enabledCategories: Set<ICloudCategory>
@@ -149,8 +149,11 @@ import Foundation
     }
 
     private static func key(_ category: ICloudCategory) -> String { "icloud.category." + category.rawValue }
+    /// The journal as a round that applied all of it left it. A round that finds it the same,
+    /// and is sent nothing, has nothing to do here.
+    private var settled: (revision: UUID, enabled: Set<ICloudCategory>, at: Date)?
     private func revoke() {
-        syncAgain = false
+        syncAgain = false; settled = nil
         generation &+= 1
         activeAdmission?.revoke()
         activeSync?.cancel()
@@ -481,6 +484,10 @@ import Foundation
         return items
     }
 
+    /// The Sync Now button: applies everything again, for what an apply had to leave out (a
+    /// Safari extension whose app has been installed since).
+    func syncEverything() async { settled = nil; await syncNow() }
+
     /// A sync now, or once the one running is over.
     private func syncSoon() async {
         guard masterEnabled, canEnable, !stopped, !removalInProgress else { return }
@@ -578,42 +585,52 @@ import Foundation
             guard result.received.allSatisfy({ enabled.contains($0.category) && !$0.category.isSecret }) else {
                 throw ICloudFailure.invalid("iCloud returned a disabled data category.")
             }
-            // Include edits made while the network was awaiting its response before
-            // applying remote fields over the live local owners.
-            let beforeApply = try await capture(enabled, into: journal, admitted: token)
-            _ = try await journal.merge(result.received, modified: result.modified, joining: joining)
-            // Another Mac, copied from this one, writes under this one's identity. The next launch
-            // takes a new one (`prepareJournal`): the adapters were given theirs at this one.
-            if await journal.sharesDevice, defaults.string(forKey: "icloud.deviceID") == deviceID {
-                defaults.set(UUID().uuidString, forKey: "icloud.deviceID")
-            }
-            // After a backup restore, what it brought back wins over what was just merged.
-            try await journal.reassertRestored(beforeApply, enabled: enabled, complete: result.complete)
-            guard admitted(token) else { return }
-            let items = await journal.items(enabled: enabled)
-            let deleted = await journal.deleted(enabled: enabled)
-            let observed = Dictionary(beforeApply.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-            for adapter in adapters {
-                let categories = enabled.intersection(adapter.categories)
-                guard !categories.isEmpty else { continue }
-                try Task.checkCancellation()
-                try await ICloudApplyContext.$baseline.withValue(observed) {
-                    try await ICloudApplyContext.$baselineIsComplete.withValue(true) {
-                        try await adapter.apply(items.filter { categories.contains($0.category) },
-                            deleted: deleted.filter { categories.contains($0.category) }, enabled: categories)
-                    }
+            // Reading the whole library twice more and writing it all back is a stutter a minute.
+            // Once an hour all the same, for anything an apply could not finish.
+            let revision = await journal.revision
+            let idle = settled.map { $0.revision == revision && $0.enabled == enabled && abs($0.at.timeIntervalSinceNow) < 3600 } == true
+                && result.received.isEmpty && result.acknowledged.isEmpty && result.complete && joining.isEmpty && pending.isEmpty
+            var whole = true
+            if !idle {
+                // Include edits made while the network was awaiting its response before
+                // applying remote fields over the live local owners.
+                let beforeApply = try await capture(enabled, into: journal, admitted: token)
+                _ = try await journal.merge(result.received, modified: result.modified, joining: joining)
+                // Another Mac, copied from this one, writes under this one's identity. The next launch
+                // takes a new one (`prepareJournal`): the adapters were given theirs at this one.
+                if await journal.sharesDevice, defaults.string(forKey: "icloud.deviceID") == deviceID {
+                    defaults.set(UUID().uuidString, forKey: "icloud.deviceID")
                 }
+                // After a backup restore, what it brought back wins over what was just merged.
+                try await journal.reassertRestored(beforeApply, enabled: enabled, complete: result.complete)
                 guard admitted(token) else { return }
+                let items = await journal.items(enabled: enabled)
+                let deleted = await journal.deleted(enabled: enabled)
+                let observed = Dictionary(beforeApply.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+                for adapter in adapters {
+                    let categories = enabled.intersection(adapter.categories)
+                    guard !categories.isEmpty else { continue }
+                    try Task.checkCancellation()
+                    try await ICloudApplyContext.$baseline.withValue(observed) {
+                        try await ICloudApplyContext.$baselineIsComplete.withValue(true) {
+                            try await adapter.apply(items.filter { categories.contains($0.category) },
+                                deleted: deleted.filter { categories.contains($0.category) }, enabled: categories)
+                        }
+                    }
+                    guard admitted(token) else { return }
+                }
+                // Read back exactly what each local owner durably accepted. Redacted
+                // permissions and local-only details must not turn into echo writes.
+                var applied: [ICloudItem] = []
+                for adapter in adapters {
+                    let categories = enabled.intersection(adapter.categories)
+                    if !categories.isEmpty { applied += try await captureAdapter(adapter, categories, journal: journal, merged: true) }
+                    guard admitted(token) else { return }
+                }
+                // Deleted elsewhere and still here: added again while this ran, or not let go yet.
+                whole = Set(applied.map(\.key)).isDisjoint(with: deleted.map(\.key))
+                try await journal.markApplied(applied, enabled: enabled.filter { !$0.isSecret }, joined: result.complete)
             }
-            // Read back exactly what each local owner durably accepted. Redacted
-            // permissions and local-only details must not turn into echo writes.
-            var applied: [ICloudItem] = []
-            for adapter in adapters {
-                let categories = enabled.intersection(adapter.categories)
-                if !categories.isEmpty { applied += try await captureAdapter(adapter, categories, journal: journal, merged: true) }
-                guard admitted(token) else { return }
-            }
-            try await journal.markApplied(applied, enabled: enabled.filter { !$0.isSecret }, joined: result.complete)
             try await journal.acknowledge(result.acknowledged)
             if let state = result.state { try await journal.setEngineState(state, expectedAccount: account, refetches: refetches) }
             try await journal.setEpochs(result.epochs)
@@ -639,6 +656,7 @@ import Foundation
             let pendingExtensions = enabled.contains(.extensionSyncData)
                 ? adapters.compactMap { $0 as? ICloudExtensionStorageAdapter }.reduce(0) { $0 + $1.pendingExtensionCount } : 0
             let kept = await journal.kept, local = library?.profiles.profiles.filter { kept.contains($0.id) }.map(\.name) ?? []
+            if pendingExtensions > 0 || !whole { settled = nil } else if !idle { settled = (await journal.revision, enabled, .now) }
             status = pendingExtensions > 0
                 ? "Library synced; data for \(pendingExtensions) extension(s) awaits local activation"
                 : local.isEmpty ? "Your selected data is up to date"

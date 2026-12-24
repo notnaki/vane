@@ -174,9 +174,9 @@ import vane
         case "power.release": release(owner: owner)
         case "idle.query": return idleState(threshold: threshold(arguments["seconds"]))
         case "idle.watch":
-            // Chrome also polls once a second while anything listens.
-            let seconds = threshold(arguments["seconds"])
-            return await ExtensionSignal().watch(after: arguments["after"] as? String, every: .seconds(1)) { idleState(threshold: seconds) }
+            // Chrome also polls once a second while anything listens. Not all night, though.
+            let seconds = threshold(arguments["seconds"]), asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+            return await ExtensionSignal().watch(after: arguments["after"] as? String, every: .seconds(asleep ? 5 : 1)) { idleState(threshold: seconds) }
         case "i18n.detect": return detectLanguage(arguments["text"] as? String ?? "")
         default: throw ExtensionHost.Failure("Vane does not answer \(operation).")
         }
