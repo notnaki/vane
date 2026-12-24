@@ -231,10 +231,10 @@ A backup does **not** contain:
 
 **Restore Backup…** shows the backup's date, profiles and item counts beside your current
 ones before changing anything. **Restore and Restart** saves a recovery point, then
-replaces your library; it doesn't merge. If a restore is interrupted, Vane rolls back at
-the next launch. After a restore, Boost scripts start turned off, and certificate
-exceptions, camera, microphone and location answers, app-opening grants, HTTP exceptions
-and extension approvals ask again.
+replaces your library; it doesn't merge. Only filter-list subscriptions are added to the
+ones you have. If a restore is interrupted, Vane rolls back at the next launch. After a
+restore, Boost scripts start turned off, and certificate exceptions, camera, microphone and
+location answers, app-opening grants, HTTP exceptions and extension approvals ask again.
 
 **Recovery points.** Vane saves one after launch and checks hourly, saving again only
 when something changed. The last ten are kept by default (**Automatic local recovery**

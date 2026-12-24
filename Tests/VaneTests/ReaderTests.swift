@@ -289,9 +289,8 @@ import XCTest
         let routed = try await tab.web.evaluateJavaScript("""
             document.addEventListener('click', event => { event.preventDefault(); window.routed = true; });
             document.querySelector('article p').click();
-            const other = document.createElement('body');
-            other.innerHTML = '<p id=note>Another page</p>';
-            document.body.replaceWith(other);
+            for (const each of [...document.body.children]) each.remove();
+            document.body.insertAdjacentHTML('beforeend', '<p id=note>Another page</p>');
             !!window.routed
             """) as? Bool
         XCTAssertEqual(routed, false)

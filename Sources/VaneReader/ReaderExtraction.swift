@@ -79,7 +79,7 @@ extension Reader {
                   // False once the site has put another page of its own there: that one stays,
                   // with its styles, and Reader is over.
                   const standing = () => document.documentElement === root && article.isConnected &&
-                    [...own].some(n => n.parentNode === article);
+                    [...own].some(n => n.nodeType === 1 && article.contains(n));
                   const swapped = new MutationObserver(() => {
                     if (standing()) return;
                     back();
@@ -93,7 +93,7 @@ extension Reader {
                     head?.removeEventListener('load', quiet, true);
                     const mine = standing();
                     if (mine) {
-                      const since = [...article.childNodes].filter(n => !own.has(n));  // the page's, meanwhile
+                      const since = [...article.childNodes].filter(n => ![...own].some(o => n.contains(o)));  // the page's, meanwhile
                       article.replaceWith(...page);
                       document.body?.append(...since);
                     }
