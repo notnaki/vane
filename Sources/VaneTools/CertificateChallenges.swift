@@ -193,6 +193,7 @@ import vane
         guard response != .abort else { return (.cancelAuthenticationChallenge, nil) }
         // Some routers and printers sign in with a password and a blank username.
         guard response == .alertFirstButtonReturn, !(user.isEmpty && password.isEmpty) else { return without }
+        ExtensionHooks.proxySignedIn(space, tab.profileID, user, password)
         return (.useCredential, CertificateTrust.loginCredential(user: user,
                                                 password: password))
     }

@@ -296,8 +296,8 @@ profile/private bridge behavior and navigation-continuation integration still re
 existing foreground suites in required CI; focus-free fixtures do not prove those UI checks.
 
 These are controlled fixtures, not verified provider sign-ins. Unusual SPA login-completion
-signals, closed shadow roots, nested cross-origin frames (the list may sit slightly off
-the field) and nonstandard fetch buttons can require manual entry or adding a login in Settings. Visible rejection markers
+signals, closed shadow roots, sign-in frames inside another site's
+frame (no list and no fill; saving still works) and nonstandard fetch buttons can require manual entry or adding a login in Settings. Visible rejection markers
 are heuristics and cannot establish authentication success. The autofill requirement is a
 preference: someone who can already edit the app's preferences outside Vane can turn it
 off, and a Mac that cannot evaluate device-owner authentication cannot fill while it is on.

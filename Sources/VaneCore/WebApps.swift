@@ -160,20 +160,22 @@ public enum WebAppRules {
     // domains, not the full public suffix list; good enough to pick which cookies to copy.
     static func registrableDomain(_ host: String) -> String {
         let labels = host.split(separator: ".").map(String.init)
-        // Hosting domains: each subdomain is its own site.
+        // Hosting domains: each subdomain is its own site. Azure's have a number and often a region too.
+        if host.hasSuffix(".azurestaticapps.net") { return host }
         if let shared = sharedHosts.first(where: { host.hasSuffix("." + $0) }) {
             return labels.suffix(shared.split(separator: ".").count + 1).joined(separator: ".")
         }
         guard labels.count > 2, !labels.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return host } // an IP address is whole
         let second = labels[labels.count - 2], tld = labels[labels.count - 1]
-        let take = tld.count == 2 && ["co", "com", "org", "net", "ac", "gov", "edu"].contains(second) ? 3 : 2
+        let take = tld.count == 2 && ["co", "com", "org", "net", "ac", "gov", "edu", "or", "ne", "go"].contains(second) ? 3 : 2
         return labels.suffix(take).joined(separator: ".")
     }
 
     static let sharedHosts = ["github.io", "gitlab.io", "vercel.app", "netlify.app", "pages.dev",
                               "workers.dev", "herokuapp.com", "web.app", "firebaseapp.com",
                               "appspot.com", "azurewebsites.net", "onrender.com", "fly.dev",
-                              "glitch.me", "blogspot.com", "cloudfront.net"]
+                              "glitch.me", "blogspot.com", "cloudfront.net", "myshopify.com",
+                              "surge.sh"]
 
     static func origin(of url: URL) -> URL {
         var c = URLComponents()

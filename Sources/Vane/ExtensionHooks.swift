@@ -22,6 +22,8 @@ import WebKit
     package static var minimumFontSize: (_ profileID: UUID) -> Int = { _ in 0 }
     package static var proxySignIn: @MainActor (URLAuthenticationChallenge, _ profileID: UUID, _ url: URL?) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?)? = { _, _, _ in nil }
+    /// The user answered a proxy's challenge that no extension did.
+    package static var proxySignedIn: (URLProtectionSpace, _ profileID: UUID, _ user: String, _ password: String) -> Void = { _, _, _, _ in }
     package static var forcedContentSetting: (SitePermissions.Scope, SitePermissions.Kind,
                                               (SitePermissions.Kind) -> Bool?) -> Bool?? = { _, _, _ in nil }
     // A Manifest V3 worker's bootstrap (ExtensionWorkerIdentity).

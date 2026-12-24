@@ -129,8 +129,8 @@ enum SitePrefs {
     /// Another app only opens once you say so, as in Safari's "Open in …?". A tap always gets
     /// the question, even after a Cancel; a page sending itself there (a script, a redirect)
     /// asks only until you cancel once. A frame that nobody activated never does. "Tapped" is a
-    /// link or form navigation the user started (`userInitiated`) and not a redirect: a script's
-    /// `a.click()` is a link navigation too, but counts as the page's own.
+    /// link or form navigation the user started (`userInitiated`), wherever the server sends it
+    /// on to: a script's `a.click()` is a link navigation too, but counts as the page's own.
     nonisolated static func appLink(tapped: Bool, fromMainFrame: Bool, toMainFrame: Bool) -> AppLink {
         tapped || toMainFrame ? .ask : .cancel
     }
@@ -156,7 +156,7 @@ enum SitePrefs {
         return a.host(percentEncoded: false)?.lowercased() == b.host(percentEncoded: false)?.lowercased() && port(a) == port(b)
     }
     static func tapped(_ action: WKNavigationAction) -> Bool {
-        [.linkActivated, .formSubmitted].contains(action.navigationType) && userInitiated(action) && !isRedirect(action)
+        [.linkActivated, .formSubmitted].contains(action.navigationType) && userInitiated(action)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
@@ -300,7 +300,7 @@ enum SitePrefs {
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         let site = navigationAction.sourceFrame.securityOrigin.host, tapped = Self.tappedDownload(navigationAction)
         // Held until answered: closing a tab opened onto the file waits for the answer.
-        Downloads.shared.start(download, store: webView.configuration.websiteDataStore) { name in
+        Downloads.shared.start(download, store: webView.configuration.websiteDataStore, tapped: tapped) { name in
             let yes = await withCheckedContinuation { done in
                 self.confirmDownload(name, from: site, tapped: tapped) { done.resume(returning: $0) }
             }
@@ -530,7 +530,7 @@ enum SitePrefs {
     }
     @ObservationIgnored private var running: [ObjectIdentifier: Running] = [:]
     /// Downloads still to be confirmed under the name WebKit picked; shown only once you agree.
-    @ObservationIgnored private var asks: [ObjectIdentifier: (question: @MainActor (String) async -> Bool, store: WKWebsiteDataStore)] = [:]
+    @ObservationIgnored private var asks: [ObjectIdentifier: (question: @MainActor (String) async -> Bool, store: WKWebsiteDataStore, tapped: Bool)] = [:]
     /// Those whose question is up, and whether the download failed meanwhile.
     @ObservationIgnored private var asking: [ObjectIdentifier: Bool] = [:]
     @ObservationIgnored private lazy var delegate = DownloadDelegate(self)
@@ -539,9 +539,9 @@ enum SitePrefs {
 
     /// `file` is the one a continued download goes on with: WebKit doesn't ask for it again.
     func start(_ download: WKDownload, store: WKWebsiteDataStore, request: URLRequest? = nil, resuming file: URL? = nil, from data: Data? = nil, had: Int = 0,
-               approved: String? = nil, ask: (@MainActor (String) async -> Bool)? = nil) {
+               approved: String? = nil, tapped: Bool = false, ask: (@MainActor (String) async -> Bool)? = nil) {
         download.delegate = delegate
-        if let ask { asks[ObjectIdentifier(download)] = (ask, store); return }
+        if let ask { asks[ObjectIdentifier(download)] = (ask, store, tapped); return }
         let request = request ?? download.originalRequest
         let approved = approved.flatMap { $0.isEmpty ? nil : $0 }
         let name = file?.lastPathComponent ?? approved ?? Self.name(request?.url)
@@ -583,7 +583,11 @@ enum SitePrefs {
         end(download)
     }
     fileprivate func failed(_ download: WKDownload, resumeData: Data?) {
-        asks[ObjectIdentifier(download)] = nil
+        // Failed before there was a name to ask about: a link you tapped says so and offers
+        // Retry, a page's own goes without a word.
+        if let ask = asks.removeValue(forKey: ObjectIdentifier(download)), ask.tapped {
+            start(download, store: ask.store, approved: Self.name(download.originalRequest?.url))
+        }
         // Told once you answer (see `destination`).
         if asking[ObjectIdentifier(download)] != nil { asking[ObjectIdentifier(download)] = true; return }
         guard let was = running[ObjectIdentifier(download)] else { return }

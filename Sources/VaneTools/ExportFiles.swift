@@ -193,12 +193,9 @@ extension Export {
     /// Chrome's column names, because that is the header `PasswordImport` matches on and the
     /// one every other password manager also accepts. The url is written with a scheme —
     /// `PasswordImport` copes with a bare host, but 1Password and Bitwarden want the scheme.
-    /// A username or password a spreadsheet would read as a formula gets a leading
-    /// apostrophe; `PasswordImport` takes it off again.
     static func passwordsCSV(_ entries: [PasswordImport.Entry]) -> String {
         csv([["name", "url", "username", "password", "note"]] + entries.map {
-            [PasswordImport.quoted($0.host), $0.origin.url.absoluteString,
-             PasswordImport.quoted($0.account), PasswordImport.quoted($0.password), ""]
+            [$0.host, $0.origin.url.absoluteString, $0.account, $0.password, ""]
         })
     }
 

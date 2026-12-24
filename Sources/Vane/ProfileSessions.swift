@@ -23,7 +23,7 @@ package enum ProfileProxies {
         applied.withLock { $0[profileID]?.revision ?? 0 }
     }
 
-    fileprivate static func proxies(for profileID: UUID) -> [ProxyConfiguration] {
+    static func proxies(for profileID: UUID) -> [ProxyConfiguration] {
         applied.withLock { $0[profileID]?.proxies ?? [] }
     }
 }

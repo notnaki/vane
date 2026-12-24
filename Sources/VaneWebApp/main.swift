@@ -35,6 +35,11 @@ import WebKit
     var lastInput: TimeInterval = 0
     weak var lastInputWindow: NSWindow?
     var spentInput: TimeInterval = 0
+    /// A site in a page: the one a download question names.
+    struct DownloadSite: Hashable { let page: ObjectIdentifier, host: String }
+    /// Allowed for as long as that page is on screen, and what waits for an open question.
+    var downloadsAllowed: Set<DownloadSite> = []
+    var downloadsWaiting: [DownloadSite: [Once]] = [:]
 
     override init() {
         let info = Bundle.main.infoDictionary ?? [:]
@@ -72,8 +77,12 @@ import WebKit
         watch(web)
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { event in
             MainActor.assumeIsolated {
+                // Not in a sheet or alert: an answer there is no click on the page.
+                // The page's own window, which in element full screen is WebKit's, not ours.
+                guard let window = event.window, window === self.web.window
+                        || self.popups.values.contains(where: { $0.window === window }) else { return }
                 self.lastInput = event.timestamp
-                self.lastInputWindow = event.window
+                self.lastInputWindow = window
             }
             return event
         }
@@ -223,6 +232,7 @@ import WebKit
         if closing === window { closed = true; web.pauseAllMediaPlayback(completionHandler: nil) }
         else if let child = popups.removeValue(forKey: closing) {
             shown[ObjectIdentifier(child)] = nil
+            downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(child) }
             lastCrashReload[ObjectIdentifier(child)] = nil
         }
     }
@@ -261,9 +271,11 @@ import WebKit
         }
         if action.shouldPerformDownload {
             // Main frame means the page itself asked (a new-window link has no target yet): a
-            // frame's link aimed at the top still asks.
-            let mainFrame = action.targetFrame?.isMainFrame != false && action.sourceFrame.isMainFrame
+            // frame's link aimed at the top still asks. A frame of the page's own site is the
+            // page; one without a site of its own (empty host) is not.
             let origin = action.sourceFrame.securityOrigin
+            let mainFrame = action.targetFrame?.isMainFrame != false && action.sourceFrame.isMainFrame
+                || origin.host.lowercased() == shown[ObjectIdentifier(w)]?.host?.lowercased()
             let host = origin.host.isEmpty ? WebAppRules.hostLabel(w.url) : origin.host.lowercased()
             gateDownload(w, mainFrame: mainFrame, host: host) { decisionHandler($0 ? .download : .cancel) }
             return
@@ -283,18 +295,34 @@ import WebKit
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         guard WebAppRules.downloads(response.response, canShow: response.canShowMIMEType) else { decisionHandler(.allow); return }
         let host = WebAppRules.hostLabel(response.isForMainFrame ? w.url : response.response.url)
-        gateDownload(w, mainFrame: response.isForMainFrame, host: host) { decisionHandler($0 ? .download : .cancel) }
+        // From the page's own site in a hidden frame: the usual way for a page to save a file.
+        gateDownload(w, mainFrame: response.isForMainFrame || host == WebAppRules.hostLabel(shown[ObjectIdentifier(w)]),
+                     host: host) { decisionHandler($0 ? .download : .cancel) }
     }
 
     /// One download per click or key in the page's window, as in the browser; another one,
-    /// or one from a frame inside the page, asks first. A sheet already up (or no window to
-    /// put one on) refuses it. `host` is who asked: the page, or the frame inside it.
+    /// or one from another site's frame inside the page, asks first, once for the page on
+    /// screen. Files that arrive while it asks wait for the answer. Some other sheet already
+    /// up (or no window to put one on) refuses it. `host` is who asked: the page, or the
+    /// frame inside it.
     func gateDownload(_ w: WKWebView, mainFrame: Bool, host: String, done answer: @escaping @MainActor (Bool) -> Void) {
-        if mainFrame, lastInput != 0, lastInput != spentInput, lastInputWindow != nil, lastInputWindow === w.window {
+        let site = DownloadSite(page: ObjectIdentifier(w), host: host), page = shown[site.page]
+        if downloadsAllowed.contains(site) { return answer(true) }
+        if mainFrame, lastInput != 0, lastInput != spentInput,
+           lastInputWindow != nil, lastInputWindow === w.window {
             spentInput = lastInput
             return answer(true)
         }
-        ask("Allow \(host) to download files?", "This page wants to download a file.", in: w.window, answer)
+        if let waiting = downloadsWaiting[site] {
+            if waiting.count < 200 { downloadsWaiting[site] = waiting + [Once(answer)] } else { answer(false) }
+            return
+        }
+        downloadsWaiting[site] = []
+        ask("Allow \(host) to download files?", "This page wants to download a file.", in: w.window) { [self] yes in
+            if yes, shown[site.page]?.host == page?.host { downloadsAllowed.insert(site) }
+            answer(yes)
+            downloadsWaiting.removeValue(forKey: site)?.forEach { $0(yes) }
+        }
     }
 
     /// A sheet for something a page asked for, refused unless the user picks `allow`. False
@@ -328,6 +356,7 @@ import WebKit
     /// A new page in a window gets no click made on the one before it.
     func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) {
         if lastInputWindow === w.window { spentInput = lastInput }
+        downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(w) }
         show(w.url, in: w)
     }
 
@@ -535,6 +564,8 @@ import WebKit
         popup.center()
         popup.makeKeyAndOrderFront(nil)
         popups[popup] = child
+        // The click that opened it goes with it, for a window opened only to fetch a file.
+        if action.sourceFrame.isMainFrame, let from = w.window, lastInputWindow === from { lastInputWindow = popup }
         // Until it commits a page of its own, a popup shows what its opener writes in it.
         let opener = action.sourceFrame.securityOrigin
         shown[ObjectIdentifier(child)] = URL(string: "\(opener.protocol)://\(opener.host)" + (opener.port == 0 ? "" : ":\(opener.port)"))

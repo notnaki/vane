@@ -101,12 +101,16 @@ import WebKit
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         let file = folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(WebAppRules.cookiesExtension)
+        // The copy this one replaced may still be open, at the same path: without this, macOS
+        // would bring that one forward and give it the login.
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
         guard let json = WebAppRules.encodeCookies(cookies),
               FileManager.default.createFile(atPath: file.path, contents: Data(json.utf8),
                                              attributes: [.posixPermissions: 0o600]) else {
-            NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()); return
+            NSWorkspace.shared.openApplication(at: app, configuration: configuration); return
         }
-        NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, _ in
+        NSWorkspace.shared.open([file], withApplicationAt: app, configuration: configuration) { _, _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 30) { try? FileManager.default.removeItem(at: file) }
         }
     }
@@ -206,6 +210,7 @@ import WebKit
                             iconCandidates: (found["icons"] as? [String] ?? []).compactMap(URL.init(string:)),
                             profileID: profileID)
         if let manifestString = found["manifest"] as? String, let manifestURL = URL(string: manifestString),
+           !HTTPSOnly.reachesLocal(manifestURL, from: pageURL.host()),
            let manifest = await fetchJSON(manifestURL, profileID: profileID) {
             if let n = (manifest["short_name"] as? String) ?? (manifest["name"] as? String), !n.isEmpty { info.name = n }
             if let s = manifest["start_url"] as? String, let start = URL(string: s, relativeTo: manifestURL)?.absoluteURL,
@@ -217,6 +222,7 @@ import WebKit
                 .compactMap { ($0["src"] as? String).flatMap { URL(string: $0, relativeTo: manifestURL)?.absoluteURL } }
             info.iconCandidates = icons + info.iconCandidates
         }
+        info.iconCandidates.removeAll { HTTPSOnly.reachesLocal($0, from: pageURL.host()) }
         // A start url outside its own scope would open the browser on launch.
         if !WebAppRules.inScope(info.start, scope: info.scope) { info.scope = WebAppRules.scope(start: info.start, manifestScope: nil) }
         let trimmed = info.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -229,7 +235,7 @@ import WebKit
             .compactMap { Int($0.split(separator: "x").first ?? "") }.max() ?? 0
     }
 
-    private static let sessions = ProfileSessions {
+    private static let sessions = ProfileSessions(delegate: FaviconRequestPolicy()) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false

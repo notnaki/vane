@@ -92,7 +92,9 @@ import WebKit
     /// uBlock's own trusted sites. nil: access is refused in a way a compiled list cannot follow.
     package var offSites: [String]? {
         var hosts: [String] = []
-        for (pattern, until) in context?.deniedPermissionMatchPatterns ?? [:] where until > Date() {
+        for (pattern, until) in context?.deniedPermissionMatchPatterns ?? [:]
+        // Turned off on a page of its own, say: the lists never apply there.
+        where until > Date() && ["*", "http", "https"].contains(pattern.scheme ?? "*") {
             guard until == .distantFuture, pattern.scheme == "*", pattern.path == "/*",
                   let host = pattern.host, host.hasPrefix("*."), host.count > 2 else { return nil }
             hosts.append(String(host.dropFirst(2)))
@@ -104,7 +106,13 @@ import WebKit
 
     func permissionsChanged() {
         // A refresh for other sites is no use; the one after it makes the lists for these.
-        if let offSites, offSites != madeFor { task?.cancel() }
+        // A site just turned off is free of the old lists at once, for its next reload.
+        if let offSites, offSites != madeFor {
+            task?.cancel()
+            if !Set(offSites).isSubset(of: madeFor) {
+                clear(); failedDigest = ""; setStatus("Static filter compatibility is preparing.")
+            }
+        }
         if !canApply {
             task?.cancel()
             failedDigest = ""

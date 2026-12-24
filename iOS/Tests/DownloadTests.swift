@@ -130,6 +130,19 @@ import XCTest
         server.listener.cancel()
     }
 
+    /// No answer at all, so nothing to ask about: a link you tapped still says it failed.
+    func testATappedLinkWhoseServerIsGoneShowsAsFailed() async throws {
+        let downloads = Downloads.shared, web = WKWebView()
+        downloads.current = nil
+        web.startDownload(using: URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:2/report.pdf")))) { download in
+            downloads.start(download, store: .nonPersistent(), tapped: true) { _ in XCTFail("nothing to ask about"); return false }
+        }
+        try await wait("shown as failed") { downloads.current?.failed == true }
+        XCTAssertEqual(downloads.current?.name, "report.pdf")
+        XCTAssertNotNil(downloads.current?.retry)
+        downloads.current = nil
+    }
+
     func testARefusalToGoOnIsNotTheFile() async throws {
         let server = try await download(cuts: 1, tag: true, refuses: true, kept: [true, false])
         XCTAssertEqual(server.continued, 1)

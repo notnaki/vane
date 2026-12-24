@@ -391,7 +391,12 @@ extension ExtensionHost {
         let key = ObjectIdentifier(context)
         guard !refusedSites.contains(key) || hasOwnPageGesture(context) else { return false }
         guard await askForSites(Set(sites), for: context) else { refusedSites.insert(key); return false }
+        // Allowing a site also ends what is turned off under it, which the dialog did not name.
+        let off = context.deniedPermissionMatchPatterns
         for site in sites { context.setPermissionStatus(.grantedExplicitly, for: site) }
+        for (site, until) in off where context.deniedPermissionMatchPatterns[site] == nil {
+            context.setPermissionStatus(.deniedExplicitly, for: site, expirationDate: until)
+        }
         return true
     }
 

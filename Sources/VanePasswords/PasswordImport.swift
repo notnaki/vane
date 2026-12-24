@@ -95,33 +95,13 @@ extension PasswordImport {
                 guard let i, i < row.count else { return "" }
                 return row[i]
             }
-            let password = unquoted(field(p)), account = unquoted(accounts.map(field).first { !$0.isEmpty } ?? "")
+            let password = field(p)
             let origins = origins(from: field(u), joined: joinsURIs)
             guard !password.isEmpty, !origins.isEmpty else { skipped += 1; continue }
+            let account = accounts.map(field).first { !$0.isEmpty } ?? ""
             for origin in origins { entries.append(Entry(origin: origin, account: account, password: password)) }
         }
         return (entries, skipped)
-    }
-
-    /// A cell a spreadsheet would read as a formula: one starting, after any blanks, with
-    /// = + - or @, or with a tab or line break. One starting with an apostrophe before such
-    /// a cell counts too, so `quoted` and `unquoted` undo each other exactly.
-    static func readsAsFormula(_ value: Substring) -> Bool {
-        if value.first == "'" { return readsAsFormula(value.dropFirst()) }
-        let blanks = value.prefix(while: \.isWhitespace)
-        if blanks.contains(where: { $0 == "\t" || $0 == "\r" || $0 == "\n" || $0 == "\r\n" }) { return true }
-        return value.dropFirst(blanks.count).first.map { "=+-@".contains($0) } ?? false
-    }
-
-    /// The export's form of a cell: an apostrophe in front when a spreadsheet would read
-    /// it as a formula, so it opens as text.
-    package static func quoted(_ value: String) -> String {
-        readsAsFormula(value[...]) ? "'" + value : value
-    }
-
-    /// The saved value of a cell `quoted` wrote.
-    package static func unquoted(_ value: String) -> String {
-        value.first == "'" && readsAsFormula(value.dropFirst()) ? String(value.dropFirst()) : value
     }
 
     /// One origin per distinct web site in the cell, in order. A login Bitwarden keeps for

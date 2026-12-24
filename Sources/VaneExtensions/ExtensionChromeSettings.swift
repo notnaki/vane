@@ -486,7 +486,8 @@ import vane
         ProfileProxies.apply(applied, to: profileID)
         proxyLogins[profileID] = nil
     }
-    /// The sign-in the extension last gave its proxy, for Vane's own fetches: they can't ask it.
+    /// The sign-in last given for the extension's proxy, by it or by the user, for Vane's own
+    /// fetches: they can't ask.
     /// Until a page has asked once they fail rather than go direct.
     private static var proxyLogins: [UUID: [String]] = [:]
     private static func signIn(_ profileID: UUID, user: String, password: String) {
@@ -500,6 +501,15 @@ import vane
             proxy.applyCredential(username: user, password: password)
             return proxy
         }, to: profileID)
+    }
+
+    /// `ExtensionHooks.proxySignedIn`: the user's own answer, when the extension gave none.
+    static func proxySignedIn(_ space: URLProtectionSpace, profileID: UUID, user: String, password: String) {
+        guard isExtensionProxy(space, profileID) else { return }
+        signIn(profileID, user: user, password: password)
+    }
+    private static func isExtensionProxy(_ space: URLProtectionSpace, _ profileID: UUID) -> Bool {
+        space.isProxy() && proxies[profileID].flatMap(route)?.server.host.caseInsensitiveCompare(space.host) == .orderedSame
     }
 
     // MARK: proxy sign-in, answered by the extension that set the proxy
@@ -531,8 +541,7 @@ import vane
     static func proxySignIn(_ challenge: URLAuthenticationChallenge, profileID: UUID, url: URL?) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?)? {
         let space = challenge.protectionSpace
-        guard space.isProxy(), let owner = winner("proxy.settings", profileID)?.first as? String,
-              let host = proxies[profileID].flatMap(route)?.server.host, host.caseInsensitiveCompare(space.host) == .orderedSame,
+        guard isExtensionProxy(space, profileID), let owner = winner("proxy.settings", profileID)?.first as? String,
               let heard = proxyListeners["\(profileID)/\(owner)"], ContinuousClock.now - heard < .seconds(40) else { return nil }
         // A new request id each time, so an extension can't tell a retry and would offer a
         // rejected credential for ever. The second rejection fails the request.

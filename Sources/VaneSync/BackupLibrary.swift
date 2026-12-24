@@ -66,9 +66,9 @@ package struct BackupLibrary: @unchecked Sendable {
     /// What this Mac's extensions have set or been allowed: settings they hold, their
     /// per-site content rules, menu items and alarms, user scripts and whether they may run, sites they are off on, and which are turned
     /// off. A restore keeps this Mac's values rather than taking the file's, even though
-    /// the backup carries the extension list itself. The turned-off list is the exception:
-    /// it becomes both lists together, so a restore never turns an extension back on and
-    /// keeps off every extension either side had off.
+    /// the backup carries the extension list itself. The turned-off lists, of extensions and of
+    /// sites one is off on, are the exception: each becomes both lists together, so a restore
+    /// never turns anything back on and keeps off everything either side had off.
     static let localExtensionStateKeys = ["extensionSettings", "extensionContentSettings", "extensionStartup", "extensionUserScriptsAllowed",
                                           ExtensionUserScriptsAPI.storeKey, ExtensionHost.disabledKey, ExtensionHost.deniedSitesKey]
     private static func isLocalExtensionState(_ key: String) -> Bool {
@@ -145,6 +145,11 @@ package struct BackupLibrary: @unchecked Sendable {
                 guard let fromFile = value as? [String] else { continue }
                 let local = incoming[key] as? [String] ?? []
                 incoming[key] = Set(local + fromFile).sorted()
+            }
+            for (key, value) in values where Self.isProfileKey(key, base: ExtensionHost.deniedSitesKey) {
+                guard let fromFile = value as? [String: [String]] else { continue }
+                let local = incoming[key] as? [String: [String]] ?? [:]
+                incoming[key] = local.merging(fromFile) { Set($0 + $1).sorted() }
             }
         }
         // Only the addresses of the lists: `FilterSubscriptions` adds and fetches them once Vane starts.

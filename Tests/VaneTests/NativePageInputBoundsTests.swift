@@ -54,7 +54,7 @@ import XCTest
         }
         XCTAssertEqual(FaviconWork.appIcon(from: try bitmap(512, 512, .png))?.size, NSSize(width: 512, height: 512))
         XCTAssertEqual(FaviconWork.appIcon(from: try bitmap(2048, 2048, .png))?.size, NSSize(width: 1024, height: 1024))
-        XCTAssertNil(FaviconWork.appIcon(from: try bitmap(2049, 16, .png)))
+        XCTAssertNil(FaviconWork.appIcon(from: try bitmap(4097, 16, .png)))
         XCTAssertNil(FaviconWork.appIcon(from: try bitmap(512, 512, .tiff)))
         let svg = Data("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32'/></svg>".utf8)
         XCTAssertEqual(FaviconWork.appIcon(from: svg)?.size, NSSize(width: 32, height: 32))

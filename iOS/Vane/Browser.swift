@@ -720,13 +720,16 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     /// Tabs closed this session, newest last. Memory only.
     struct Closed { var saved: Tab.Saved; var state: Any? }
     private(set) var closed: [Closed] = []
-    /// The last closed tab back, with its back and forward list, in the Space on screen.
+    /// The last closed tab back, with its back and forward list, in the Space on screen; in its
+    /// own if that one belongs to another profile, whose sign-ins it needs.
     func reopenClosed(_ id: UUID? = nil) {
         let found = id.map { id in closed.lastIndex { $0.saved.id == id } } ?? closed.indices.last
         guard let index = found else { return }
         let item = closed.remove(at: index)
         var saved = item.saved
-        saved.spaceID = spaceID == SpaceRow.incognito.id ? beforeIncognito ?? Local.space : spaceID
+        let here = spaceID == SpaceRow.incognito.id ? beforeIncognito ?? Local.space : spaceID
+        let own = ProfileStores.profile(saved.spaceID)
+        if own == nil || ProfileStores.identifier(for: own) == ProfileStores.identifier(for: ProfileStores.profile(here)) { saved.spaceID = here }
         if saved.spaceID != spaceID { switchSpace(saved.spaceID) }
         saved.active = .now
         let tab = Tab(saved)

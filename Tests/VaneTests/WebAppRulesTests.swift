@@ -73,6 +73,7 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertEqual(WebAppRules.cookieDomains(scopeHost: "192.168.0.5"), ["192.168.0.5"])
         XCTAssertEqual(WebAppRules.cookieDomains(scopeHost: "www.foo.github.io"), ["foo.github.io"])
         XCTAssertEqual(WebAppRules.cookieDomains(scopeHost: "x.vercel.app"), ["x.vercel.app"])
+        XCTAssertEqual(WebAppRules.cookieDomains(scopeHost: "x.centralus.2.azurestaticapps.net"), ["x.centralus.2.azurestaticapps.net"])
         let domains = WebAppRules.cookieDomains(scopeHost: "youtube.com")
         XCTAssertTrue(WebAppRules.cookieMatches(".accounts.google.com", domains: domains))
         XCTAssertTrue(WebAppRules.cookieMatches("youtube.com", domains: domains))

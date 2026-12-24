@@ -213,12 +213,17 @@ import VaneCore
         source.defaults.set(["/extensions/a", "/extensions/b"], forKey: main)
         source.defaults.set(["/extensions/c"], forKey: other)
         target.defaults.set(["/extensions/b", "/extensions/d"], forKey: main)
+        let sites = ProfileManager.defaultsKey(ExtensionHost.deniedSitesKey, ProfileManager.defaultID)
+        source.defaults.set(["/extensions/a": ["*://a.example/*"], "/extensions/b": ["*://b.example/*"]], forKey: sites)
+        target.defaults.set(["/extensions/b": ["*://c.example/*"]], forKey: sites)
         let restore = BackupRestore(library: target.library)
         try restore.prepare(source.library.capture(reason: .manual))
         XCTAssertEqual(try restore.recoverAtLaunch(), .restored)
 
         XCTAssertEqual(target.defaults.stringArray(forKey: main), ["/extensions/a", "/extensions/b", "/extensions/d"])
         XCTAssertEqual(target.defaults.stringArray(forKey: other), ["/extensions/c"], "a new Mac keeps the backup's turned-off list")
+        XCTAssertEqual(target.defaults.dictionary(forKey: sites) as? [String: [String]],
+                       ["/extensions/a": ["*://a.example/*"], "/extensions/b": ["*://b.example/*", "*://c.example/*"]])
     }
 
     func testInterruptedRestoreRollsBackRememberedSecurityDecisionsExactly() throws {

@@ -95,13 +95,13 @@ package enum FaviconWork {
     /// Favicons are small raster artwork, so only these formats are decoded; anything
     /// else ImageIO recognises (PDF, TIFF, RAW, HEIF, ...) is turned away unread.
     private nonisolated static let rasterTypes: Set<String> = [
-        "public.png", "com.microsoft.ico", "public.jpeg", "com.compuserve.gif",
+        "public.png", "com.microsoft.ico", "com.microsoft.cur", "public.jpeg", "com.compuserve.gif",
         "org.webmproject.webp", "com.microsoft.bmp",
     ]
 
-    /// Larger than any real icon (touch tiles run 180-1024 px) but small enough that the
-    /// full decode behind the thumbnail stays cheap.
-    private nonisolated static let maxSourcePixels = 2048
+    /// Larger than any real icon (touch tiles run 180-1024 px, a few sites serve 3000) but
+    /// small enough that the full decode behind the thumbnail stays cheap.
+    private nonisolated static let maxSourcePixels = 4096
 
     /// `largest` picks the biggest picture in a file that holds several sizes (an .ico).
     private nonisolated static func thumbnail(from data: Data, side: Int = Favicons.maxPixelDimension,
