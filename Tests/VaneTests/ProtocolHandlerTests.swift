@@ -94,7 +94,7 @@ import XCTest
         store.current = tab.id
         let count = store.tabs.count
         let press = try XCTUnwrap(tab.userInputAt)
-        for (stamp, why) in [(press.advanced(by: .milliseconds(100)), "A press and its click are one"), (nil, "The page spent it")] {
+        for (stamp, why) in [(press.advanced(by: .milliseconds(100)), "A press and its click are one"), (nil, "The page spent it")] as [(ContinuousClock.Instant?, String)] {
             tab.userInputAt = stamp
             ExternalApps.offersForTesting = []
             _ = try await tab.web.evaluateJavaScript("document.getElementById('mail').click(); 0")
