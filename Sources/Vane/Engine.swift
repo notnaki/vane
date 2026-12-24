@@ -186,18 +186,10 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         contextFilename = nil
         contextLink = nil
         contextArmedAt = Date().timeIntervalSince1970
-        navigationOwner?.touched = true
         super.rightMouseDown(with: event)
     }
 
-    /// Not a shortcut of Vane's that the page was offered first.
-    package override func keyDown(with event: NSEvent) {
-        if !event.modifierFlags.contains(.command) { navigationOwner?.touched = true }
-        super.keyDown(with: event)
-    }
-
     package override func mouseDown(with event: NSEvent) {
-        navigationOwner?.touched = true
         if event.modifierFlags.contains(.control) {
             contextFilename = nil
             contextLink = nil
@@ -1084,7 +1076,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// because suspension swaps the web view out from under all of it.
     private func attach() {
         draftProtection.bind(to: web)
-        draftProtection.edited = { [weak self] in self?.touched = true }
+        draftProtection.used = { [weak self] in self?.touched = true }
         web.configuration.userContentController.add(draftProtection, contentWorld: DraftProtection.world, name: DraftProtection.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: SiteBoostScripts.world, name: SiteBoostScripts.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: ChromeWebStorePage.world, name: ChromeWebStorePage.messageName)
@@ -1384,10 +1376,10 @@ package struct TitleReveal: Equatable, Sendable {
     /// When the page last objected, or the user kept it. WebKit's own question about the same
     /// leave can come after that.
     package var objectedAt: Date?
-    /// The user clicked, typed or edited something in this document. Without that a page may not
-    /// ask to be kept. WebKit has the same rule, but takes any script Vane runs in a page for
-    /// the user, and one runs in every page.
-    var touched = false
+    /// The user, or an agent, has done something in this document (`DraftProtection`). Without
+    /// that a page may not ask to be kept. WebKit has the same rule, but takes any script Vane
+    /// runs in a page for the user, and one runs in every page.
+    package var touched = false
     /// The page is being asked whether it can go; see `canLeave`.
     var leaveCheck: LeaveCheck?
     /// Whether the last check ended with the page's own answer.
@@ -2725,7 +2717,7 @@ package struct TitleReveal: Equatable, Sendable {
         // page's declared icons. Heavy pages like Gmail paint seconds before they finish.
         favicons.load(for: self)
         if w === existingWeb {
-            touched = false
+            touched = false; objectedAt = nil
             Reader.navigationCommitted(self)
             // At commit, not provisional start: a link that turns out to be a download
             // leaves the translated page on screen, and its state with it.

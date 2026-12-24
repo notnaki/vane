@@ -9,8 +9,8 @@ import WebKit
     private var frames: [String: WKFrameInfo] = [:]
     private var mainToken: String?
     private var revision: UInt = 0
-    /// The user (or an agent) has changed something in the page. See `Tab.touched`.
-    var edited: () -> Void = {}
+    /// The user has done something in the page. See `Tab.touched`.
+    var used: () -> Void = {}
 
     static func install(on controller: WKUserContentController) {
         controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart,
@@ -24,7 +24,7 @@ import WebKit
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let web, message.webView === web, let body = message.body as? [String: Any], let token = body["token"] as? String else { return }
         revision &+= 1
-        if body["dirty"] as? Bool == true { edited() }
+        if body["used"] as? Bool == true { used() }
         if body["gone"] as? Bool == true {
             frames.removeValue(forKey: token)
             if mainToken == token { mainToken = nil }
@@ -166,6 +166,8 @@ import WebKit
       // An edited, removed control the page has let go of: still the user's work.
       let lost = false;
       let last = null;
+      // The user clicked, typed, dropped or pasted something here: real input only.
+      let used = false;
       let alive = true;
       const ignored = new Set(['hidden','submit','button','reset','image']);
       function kind(e, editing) {
@@ -231,7 +233,7 @@ import WebKit
         const current = dirty();
         if (current === last) return;
         last = current;
-        webkit.messageHandlers.vanedraft.postMessage({token, dirty:current});
+        webkit.messageHandlers.vanedraft.postMessage({token, dirty:current, used});
       }
       function scan(root) {
         let result = false;
@@ -261,7 +263,7 @@ import WebKit
         document.addEventListener('reset', reset, true);
         addEventListener('pagehide', hide);
         addEventListener('pageshow', show);
-        if (window !== top) for (const type of ['mousedown', 'keydown']) addEventListener(type, used, {capture:true, once:true});
+        for (const type of ['mousedown', 'click', 'keydown', 'input', 'change', 'drop', 'paste']) addEventListener(type, use, true);
       }
       // A page can fill a control with no edit event (a date picker, an emoji button) and
       // move its default too, so baselines are taken soon after controls appear. WebKit
@@ -311,15 +313,22 @@ import WebKit
       }
       // Reports with `plan`, by when Vane knows this document is back.
       function show() { alive = true; last = null; plan(); }
-      // WebKit asks a page's frames before it closes only when the page itself has a leave
-      // handler. One that does nothing, once the user is in a frame of the same site: it lets
-      // no other object.
-      function used() { try { top.addEventListener('beforeunload', () => {}); } catch {} }
+      // Not a shortcut of Vane's, which some pages are offered first.
+      function use(event) {
+        if (used || !event.isTrusted || event.type === 'keydown' && event.metaKey) return;
+        used = true;
+        last = null;
+        send();
+        // WebKit asks a page's frames before it closes only when the page itself has a leave
+        // handler. One that does nothing, for a frame of the same site: it lets no other
+        // object. The page's own function, or it would keep this frame after its removal.
+        if (window !== top) try { top.addEventListener('beforeunload', top.__vaneDraft.leave); } catch {}
+      }
       globalThis.__vaneDraft = {check:() => {
         if (!alive) throw new Error('retired document');
         const page = scan(document), held = dirty(true);
         return {token, dirty:page || held, children:window.length};
-      }, held:() => [...edited].filter(b => b.pin).length};
+      }, leave() {}, held:() => [...edited].filter(b => b.pin).length};
       listen();
       plan();
       send();

@@ -56,8 +56,8 @@ that. A page that itself warns about unsaved changes (`beforeunload`) is asked f
 when you navigate away from it, close its tab or window, archive it, move its tab to a
 Space where it has to load again, or quit; see [Browsing](BROWSING.md). Automatic
 unloading and Auto Archive leave such a page where it is. As in other browsers, a page
-counts only once you have clicked, typed or edited something in it, and a frame inside it
-only when it is from the same site.
+counts only once you have clicked, typed, dropped or pasted something in it, and a frame
+inside it only when it is from the same site.
 
 The question is the site's to raise: Vane does not raise it from the draft detector
 above. It is not raised for a page out of sight that moves on by itself, for a tab the

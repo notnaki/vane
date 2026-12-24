@@ -138,24 +138,36 @@ import XCTest
         XCTAssertEqual(asked.count, 0)
     }
 
-    func testTypingOrEditingIsATouchAndAShortcutIsNot() async throws {
-        let tab = try await open("/edit")
+    /// A window that is never ordered in, for real events.
+    private func window(for tab: Tab) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        tab.web.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        window.contentView?.addSubview(tab.web)
+        return window
+    }
+
+    func testOnlyRealInputCountsAsTheUsers() async throws {
+        let tab = try await open("/edit"), window = window(for: tab)
+        defer { tab.web.removeFromSuperview() }
         func press(_ flags: NSEvent.ModifierFlags) throws {
             let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-                windowNumber: 0, context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
+                windowNumber: window.windowNumber, context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
             tab.web.keyDown(with: key)
         }
-        try press(.command)
-        XCTAssertFalse(tab.touched)
-        try press([])
-        XCTAssertTrue(tab.touched)
-        try await show("/first", in: tab)
-        XCTAssertFalse(tab.touched, "another document")
         _ = try await tab.web.evaluateJavaScript("""
+            window.keys = 0; addEventListener('keydown', () => { window.keys++; });
             const field = document.body.appendChild(document.createElement('input'));
             field.value = 'draft'; field.dispatchEvent(new Event('input', {bubbles: true}));
+            field.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true}));
             """)
+        try press(.command)
+        try await compatibilityWait { try await tab.web.evaluateJavaScript("window.keys") as? Int == 2 }
+        XCTAssertFalse(tab.touched, "the page's own events, and a shortcut")
+        try press([])
         try await compatibilityWait { tab.touched }
+        try await show("/first", in: tab)
+        XCTAssertFalse(tab.touched, "another document")
     }
 
     /// WebKit answers for a page with no leave handler of its own without asking its frames.
@@ -165,7 +177,15 @@ import XCTest
         _ = try await tab.web.evaluateJavaScript("frames[0].dirty = true")
         tab.touched = true
         XCTAssertTrue(tab.canLeave { _ in XCTFail("answered twice") }, "the user was never in the frame")
-        _ = try await tab.web.evaluateJavaScript("frames[0].dispatchEvent(new MouseEvent('mousedown'))")
+        tab.touched = false
+        let window = window(for: tab)
+        defer { tab.web.removeFromSuperview() }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let click = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: 100, y: 320), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            if type == .leftMouseDown { tab.web.mouseDown(with: click) } else { tab.web.mouseUp(with: click) }
+        }
+        try await compatibilityWait { tab.touched }
         store.archive(tab.id)
         try await compatibilityWait { self.asked.count == 1 }
         XCTAssertEqual(store.tabs.map(\.id), [tab.id])
@@ -230,7 +250,8 @@ import XCTest
     }
 
     func testAutoArchiveLeavesAPageWithUnsavedWork() async throws {
-        let draft = try await open("/edit", dirty: true), clean = try await open("/edit")
+        let draft = try await open("/edit", dirty: true), clean = try await open("/edit", dirty: true)
+        _ = try await clean.web.evaluateJavaScript("window.dirty = false")
         let other = try await open("/first")
         store.current = other.id
         let day: TimeInterval = 86_400
