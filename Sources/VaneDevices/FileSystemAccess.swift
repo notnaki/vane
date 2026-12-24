@@ -163,12 +163,8 @@ import vane
       });
       method(F, 'createWritable', async function (options) {
         const s = slot(this, 'file'), keep = !!(options && options.keepExistingData);
-        // Only a copy so far: you say where it goes, and from then on the handle is that file's.
-        if (s.file && !keep) {
-          if (!gesture()) throw fail('SecurityError', 'Must be handling a user gesture to show a file picker.');
-          const [saved] = await call('pick', { type: 'save', options: { suggestedName: s.name } });
-          Object.assign(s, { root: saved.root, name: saved.name, file: null });
-        }
+        // A copy has no file to save to: the answer a site gets when you say no, so it offers its own Save As.
+        if (s.file) throw fail('NotAllowedError', 'This file can only be read.');
         await writing(s);
         return writable(await call('open', { h: ref(s), keep }));
       });

@@ -246,17 +246,15 @@ import XCTest
         XCTAssertEqual(try String(contentsOfFile: folder + "/readme.txt", encoding: .utf8), "changed")
 
         try await drop(files, on: tab, from: tab.web)
-        picks = [URL(fileURLWithPath: folder + "/copy.txt")]
         let own = try await js(tab, """
             const raw = await webkit.messageHandlers.\(FileSystemAccess.messageName).postMessage({ op: 'dropped', name: 'readme.txt', index: 0 });
             const [copy, dir] = await drops[1];
             const before = [raw.value, dir, await (await copy.getFile()).text(), await copy.requestPermission({ mode: 'readwrite' }),
                             await copy.isSameEntry(file), await (await drops[0])[1].resolve(copy)];
-            const w = await copy.createWritable(); await w.write('mine'); await w.close();
-            return [...before, copy.name, await (await copy.getFile()).text()].join(' ');
+            const refused = await copy.createWritable().catch(error => error.name);
+            return [...before, refused, await (await copy.getFile()).text()].join(' ');
             """)
-        XCTAssertEqual(own, "  changed denied false  copy.txt mine", "a drag that began in a page names no files, but its copies can be read")
-        XCTAssertEqual(requests.map(\.suggestedName), ["readme.txt"], "and saving one asks where")
+        XCTAssertEqual(own, "  changed denied false  NotAllowedError changed", "a drag that began in a page names no files, but its copies can be read")
         XCTAssertEqual(try String(contentsOfFile: folder + "/readme.txt", encoding: .utf8), "changed")
     }
 
