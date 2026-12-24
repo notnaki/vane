@@ -9,8 +9,10 @@ import XCTest
     var contexts: [FavouritePreviewContext] = []
     var replies: [CheckedContinuation<FavouritePreviewResult, Never>] = []
     var completed = 0
+    var priority: TaskPriority?
     func load(_ context: FavouritePreviewContext) async -> FavouritePreviewResult {
         contexts.append(context)
+        priority = Task.currentPriority
         let result = await withCheckedContinuation { replies.append($0) }
         completed += 1
         return result
@@ -20,6 +22,17 @@ import XCTest
         let pending = replies; replies = []
         pending.forEach { $0.resume(returning: result) }
     }
+}
+
+/// A miss ends the test. Going on would answer a load that has not started yet, leave that
+/// load waiting for ever, and report the wrong step as the stuck one.
+@MainActor private func settle(_ condition: () -> Bool, diagnostics: () -> String = { "" },
+                               file: StaticString = #filePath, line: UInt = #line) async throws {
+    let deadline = ContinuousClock.now + .seconds(15)  // CI runners can stall for seconds (#1002)
+    while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    if condition() { return }
+    XCTFail("Did not settle. \(diagnostics())", file: file, line: line)
+    throw NSError(domain: "Feel04Settle", code: 1)
 }
 
 @MainActor final class Feel04PreparationTests: XCTestCase {
@@ -64,11 +77,6 @@ import XCTest
 }
 
 @MainActor final class Feel04SessionTests: XCTestCase {
-    private func settle(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now + .seconds(15)  // CI runners can starve background-priority preparation (#1002)
-        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(condition(), file: file, line: line)
-    }
     func testPreparationCannotSurviveSessionInvalidationOrReplaceAnotherOwnersReply() async throws {
         TestEnvironment.prepare()
         let loader = Feel04Loader(), previews = FavouritePreviews(loader: loader)
@@ -94,6 +102,25 @@ import XCTest
         loader.finish()
         try await settle { previews.state == .ready(.init(account: "fixture", items: [])) }
         XCTAssertEqual(previews.owner, second)
+    }
+
+    /// The warm-up clock runs at `.background`, which a busy Mac can hold back while the card waits.
+    func testAHoverAdoptsAWarmUpThatIsNotBackgroundWork() async throws {
+        TestEnvironment.prepare()
+        let loader = Feel04Loader(), previews = FavouritePreviews(loader: loader)
+        let target = FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com")!)!
+        let owner = UUID(), mode = BatterySaver.shared.mode
+        BatterySaver.shared.setMode(.off)
+        defer { previews.dismiss(owner: owner); loader.finish(); BatterySaver.shared.setMode(mode) }
+        // Not awaited: that would raise the priority this checks.
+        Task(priority: .background) { await previews.warm(target) }
+        try await settle { loader.contexts.count == 1 }
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(loader.priority), .utility)
+        previews.prepare(target, owner: owner)
+        previews.request(target, owner: owner)
+        loader.finish()
+        try await settle { previews.state == .ready(.init(account: "fixture", items: [])) }
+        XCTAssertEqual(loader.contexts.count, 1, "The hover takes over the warm-up instead of loading again")
     }
 }
 
@@ -139,12 +166,6 @@ import XCTest
 }
 
 @MainActor final class Feel04AccountProofTests: XCTestCase {
-    private func settle(_ condition: () -> Bool, diagnostics: () -> String = { "" },
-                        file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now + .seconds(15)  // CI runners can starve background-priority preparation (#1002)
-        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(condition(), diagnostics(), file: file, line: line)
-    }
     private func diagnostics(_ previews: FavouritePreviews, source: WKWebView, loader: Feel04Loader) -> String {
         let fields = Set(["generation", "loading", "loadingOwner", "preparing", "foregroundIntent", "preparedState", "accountHint"])
         let internals = Mirror(reflecting: previews).children.compactMap { child -> String? in
@@ -316,11 +337,6 @@ import XCTest
 }
 
 @MainActor final class Feel04RetryProofTests: XCTestCase {
-    private func settle(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now + .seconds(15)  // CI runners can starve background-priority preparation (#1002)
-        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(condition(), file: file, line: line)
-    }
     func testSessionRetryPreservesExplicitAccountProof() async throws {
         TestEnvironment.prepare()
         let loader = Feel04Loader(), previews = FavouritePreviews(loader: loader)
