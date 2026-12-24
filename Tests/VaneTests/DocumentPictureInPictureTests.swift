@@ -44,6 +44,7 @@ import XCTest
     }
 
     func testAPageFillsItsWindowAndHasItsElementsBackWhenItCloses() async throws {
+        tab.userInputAt = .now
         let entered = try await js("""
             const entered = new Promise(done => documentPictureInPicture.onenter = done);
             window.pip = await documentPictureInPicture.requestWindow({ width: 320, height: 240 });
@@ -56,6 +57,7 @@ import XCTest
             """)
         XCTAssertEqual(entered, "[object DocumentPictureInPictureEvent],true,true")
 
+        XCTAssertNil(tab.userInputAt, "The click is used up")
         let made = try XCTUnwrap(DocumentPictureInPicture.window(of: tab))
         let panel = try XCTUnwrap(made.window as? CallPopoutWindow)
         XCTAssertEqual(panel.frame.size, NSSize(width: 320, height: 240 + CallPopoutWindow.siteHeaderHeight))
@@ -70,6 +72,9 @@ import XCTest
             return [document.compatMode, opener.document.title, matchMedia('(display-mode: picture-in-picture)').matches].join();
             """, in: made.tab.web)
         XCTAssertEqual(inside, "CSS1Compat,Clicked,true")
+        TabAudio.setMuted(tab, true)
+        XCTAssertTrue(TabAudio.isMuted(made.tab), "Muting the tab mutes its window")
+        TabAudio.setMuted(tab, false)
 
         panel.performClose(nil)
         try await compatibilityWait {

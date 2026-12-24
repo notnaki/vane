@@ -158,7 +158,10 @@ import WebKit
                        gesture: Bool, opener: Tab) -> WKWebView? {
         if ask == "focus" {
             // Only a click in the window counts, or a page could pull its tab forward at will.
-            if let made = window(of: opener), made.tab.hasRecentUserInput { goBack(to: opener) }
+            if let made = window(of: opener), made.tab.hasRecentUserInput {
+                made.tab.userInputAt = nil   // one click, one time
+                goBack(to: opener)
+            }
             return nil
         }
         let origin = frame.securityOrigin
@@ -168,6 +171,7 @@ import WebKit
               !MeetCall.supports(URL(string: scope.origin)),
               Popup.firstForInput(gesture || opener.hasRecentUserInput, input: AutoDownloads.lastInput, last: &opener.popupInput)
         else { return nil }
+        opener.userInputAt = nil   // used up, as in Chrome: the page can't open it again as it closes
         window(of: opener)?.window?.close()   // one for each page
 
         let tab = Tab(popup: configuration, isPrivate: opener.isPrivate, profileID: opener.profileID)
@@ -194,6 +198,7 @@ import WebKit
             close()
         }, dismiss: close)
         _ = WebsitePopupWindow(pictureInPicture: tab, of: opener, in: panel)
+        if TabAudio.isMuted(opener) { TabAudio.setMuted(tab, true) }
         show(panel)
         return tab.web
     }

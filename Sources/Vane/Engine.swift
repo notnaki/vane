@@ -1356,7 +1356,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// The write is deliberately not tied to the tab's life: a tab closed inside the window
     /// still leaves the title it earned behind.
     private func scheduleRetitle(_ url: URL, title: String) {
-        guard !isPrivate, !displayingNavigationError,
+        guard !isPrivate, !displayingNavigationError, !isPictureInPictureWindow,   // that has its page's address
               (navigationState.simulated == nil || navigationState.active !== navigationState.simulated),
               TidyTitles.realTitle(title, at: url) else { return }
         retitleTask?.cancel()

@@ -320,6 +320,7 @@ import WebKit
         guard tab.easelID == nil else { return }
         setMuted(tab.id, on)
         apply(tab)
+        if let made = DocumentPictureInPicture.window(of: tab) { setMuted(made.tab, on) }   // the page's own window
         tab.extensions.setNeedsSync()
         // Muting does not stop the player, which is exactly why the tray stays up for it.
         tell(tab.id, isAudible(tab), playing: playingAudio(tab.web) ?? audibleIDs.contains(tab.id))
