@@ -209,6 +209,8 @@ import WebKit
 
     /// What `navigator.permissions.query` tells a page: what asking now would get it. A page that
     /// can't be seen is refused even with an Allow (`decide`), so it isn't told "granted".
+    /// WebKit names only the page, so a frame inside it hears the page's answer, though its own
+    /// request is refused; and a later change reaches the page only when it asks again.
     static func queried(_ name: String, scope: Scope?, tabID: UUID, visible: Bool) -> WKPermissionDecision {
         let kinds: [String: Kind] = ["camera": .camera, "microphone": .microphone, "geolocation": .location]
         guard let type = kinds[name], let scope, let answer = effective(scope: scope, type: type, tabID: tabID) else { return .prompt }

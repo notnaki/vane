@@ -123,14 +123,19 @@ import vane
           // WebKit's own is there but always refuses, whatever `Notification.permission` says here.
           // The page's call shows the same way; the worker hears no `notificationclick`.
           const registration = globalThis.ServiceWorkerRegistration?.prototype;
-          if (registration?.showNotification) define(registration, 'showNotification', {configurable: true, enumerable: true,
-            writable: true, value: async function showNotification(title, options = undefined) {
-              const refused = () => new TypeError("Failed to execute 'showNotification' on 'ServiceWorkerRegistration': No notification permission has been granted for this origin.");
-              if (!arguments.length) throw new TypeError("Failed to execute 'showNotification' on 'ServiceWorkerRegistration': 1 argument required.");
-              if (permission() !== 'granted') throw refused();
-              const shown = new Notification(title, options);
-              await new Promise((resolve, reject) => { shown.onshow = () => resolve(); shown.onerror = () => reject(refused()); });
-            }});
+          if (registration?.showNotification) {
+            define(registration, 'showNotification', {configurable: true, enumerable: true, writable: true,
+              value: async function showNotification(title, options = undefined) {
+                if (!arguments.length) throw new TypeError("Failed to execute 'showNotification' on 'ServiceWorkerRegistration': 1 argument required.");
+                if (permission() !== 'granted') throw new TypeError("Failed to execute 'showNotification' on 'ServiceWorkerRegistration': No notification permission has been granted for this origin.");
+                new Notification(title, options);
+              }});
+            define(registration, 'getNotifications', {configurable: true, enumerable: true, writable: true,
+              value: async function getNotifications(options = undefined) {
+                const tag = String(options?.tag ?? '');
+                return [...live.values()].filter(shown => !tag || shown.tag === tag);
+              }});
+          }
           const permissions = navigator.permissions, query = permissions?.query;
           if (typeof query === 'function') define(permissions, 'query', {configurable: true, writable: true, value: function (descriptor) {
             if (descriptor?.name !== 'notifications') return query.apply(this, arguments);

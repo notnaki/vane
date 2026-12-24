@@ -200,6 +200,12 @@ import XCTest
             """)
         XCTAssertEqual(value(context, "events.join()"), "shown undefined")
         XCTAssertEqual(value(context, "[posted[0].op, posted[0].title, posted[0].body, posted[0].tag].join()"), "show,Hi,There,t")
+        context.evaluateScript("""
+            const all = new ServiceWorkerRegistration();
+            Promise.all([all.getNotifications(), all.getNotifications({tag: 't'}), all.getNotifications({tag: 'u'})])
+              .then(lists => events.push(lists.map(l => l.length).join('/') + lists[1][0].title));
+            """)
+        XCTAssertEqual(value(context, "events.at(-1)"), "1/1/0Hi")
         let unanswered = try page()
         unanswered.evaluateScript("new ServiceWorkerRegistration().showNotification('No').catch(e => events.push(e.name));")
         XCTAssertEqual(value(unanswered, "events.join() + ' ' + posted.length"), "TypeError 0")
