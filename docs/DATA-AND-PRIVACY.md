@@ -71,6 +71,7 @@ the CSV. The copy doesn't follow later changes on your other devices.
 | Source | Command | What comes across |
 | --- | --- | --- |
 | Arc | **Vane → Import from Arc…** | Spaces and tabs, pinned split views, Space icons, history, bookmarks, passwords, Air Traffic Control rules, and sessions (cookies) |
+| An Arc that is gone from this Mac | **Vane → Import Arc Export File…** | Spaces, folders and tab addresses, from the `Arc Data Export.md` that Arc's **Settings → Advanced → Export Data** saved |
 | Every other browser below | **Vane → Import History & Bookmarks…** | See the table below |
 | A password CSV | **Vane → Passwords → Import Passwords…** | Website, username and password |
 
@@ -183,6 +184,11 @@ use **Vane → Import History & Bookmarks…** for its Spaces and Essentials.
 From Arc, **Import** leaves Spaces you already have by name as they are. **Update Existing**
 replaces them with Arc's, moving their tabs to the Archive, and takes Arc's password where it
 differs from yours.
+
+Arc's export file lists only addresses, under each Space and folder. It doesn't say which tabs
+were favourites, pinned or Today tabs, so they all come in pinned, and a tab shows its site's
+name until you open it. A Space whose name the profile already has is skipped. If Arc's data is
+still on this Mac, **Import from Arc…** brings much more.
 
 From Arc, Air Traffic Control rules are added after your existing Vane rules. Rules for
 Spaces you didn't import are skipped and listed. Arc's "open in a chosen Space" default has

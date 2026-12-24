@@ -694,6 +694,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         // Beside it rather than under Passwords: this is the item someone switching from Arc
         // comes looking for, and it brings across everything the one above it does and more.
         item(.importFromArc) { ImportHooks.chooseArc() },
+        // For an Arc that is gone from this Mac: what its Export Data saved.
+        item("Import Arc Export File…", "") { ImportHooks.chooseArcExport() },
         makeDefaultApp,
         .separator(),
         menu("Passwords", passwordItems()),

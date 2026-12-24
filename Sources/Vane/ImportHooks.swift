@@ -25,6 +25,8 @@ import SwiftUI
     package static var chooseBrowser: () -> Void = {}
     /// Import from Arc…
     package static var chooseArc: () -> Void = {}
+    /// Import Arc Export File…
+    package static var chooseArcExport: () -> Void = {}
     /// The welcome's importer for a window's store, reading browsers under a home folder.
     package static var welcome: (TabStore, URL) -> (any WelcomeImport)? = { _, _ in nil }
     /// `vane selfcheck`'s import checks.
