@@ -80,8 +80,11 @@ extension ExtensionOmnibox {
             if queue.events.isEmpty {
                 let superseded = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                     queues[id]?.waiter = continuation
-                    Task { @MainActor [weak self] in
-                        try? await Task.sleep(for: .seconds(25))
+                    // Left running, the timer of a call an event answered would cut the next
+                    // call short, and every one after it: one more call each 25 s per event.
+                    queues[id]?.timeout?.cancel()
+                    queues[id]?.timeout = Task { @MainActor [weak self] in
+                        guard (try? await Task.sleep(for: .seconds(25))) != nil else { return }
                         self?.queues[id]?.waiter?.resume(returning: false)
                         self?.queues[id]?.waiter = nil
                     }

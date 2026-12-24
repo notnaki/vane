@@ -131,8 +131,17 @@ import vane
     /// Locked while the screen is locked; idle once no input came for `threshold` seconds.
     static func idleState(threshold: Int) -> String {
         if (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true { return "locked" }
-        let any = CGEventType(rawValue: ~0)!  // kCGAnyInputEventType
-        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) >= Double(threshold) ? "idle" : "active"
+        return secondsWithoutInput >= Double(threshold) ? "idle" : "active"
+    }
+
+    private static var secondsWithoutInput: Double {
+        CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)  // kCGAnyInputEventType
+    }
+
+    /// Seconds until a watch need read the state again. In use it can't turn idle before
+    /// `threshold`, and a locked screen is seen within five; input or an unlock within one.
+    nonisolated static func nextLook(state: String, withoutInput: Double, threshold: Int, asleep: Bool) -> Double {
+        state == "active" ? min(5, max(1, Double(threshold) - withoutInput)) : asleep ? 5 : 1
     }
 
     /// Chrome's floor for a detection interval.
@@ -174,9 +183,11 @@ import vane
         case "power.release": release(owner: owner)
         case "idle.query": return idleState(threshold: threshold(arguments["seconds"]))
         case "idle.watch":
-            // Chrome also polls once a second while anything listens. Not all night, though.
-            let seconds = threshold(arguments["seconds"]), asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
-            return await ExtensionSignal().watch(after: arguments["after"] as? String, every: .seconds(asleep ? 5 : 1)) { idleState(threshold: seconds) }
+            // Chrome polls once a second while anything listens. Not all day and night, though.
+            let seconds = threshold(arguments["seconds"])
+            return await ExtensionSignal().watch(after: arguments["after"] as? String,
+                every: .seconds(nextLook(state: idleState(threshold: seconds), withoutInput: secondsWithoutInput, threshold: seconds,
+                                         asleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0))) { idleState(threshold: seconds) }
         case "i18n.detect": return detectLanguage(arguments["text"] as? String ?? "")
         default: throw ExtensionHost.Failure("Vane does not answer \(operation).")
         }

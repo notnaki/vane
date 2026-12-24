@@ -984,7 +984,9 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
             let states = self.tabs.filter { !$0.isPrivate }.compactMap { tab in (tab.interactionState as? Data).map { (tab.id, $0) } }
             Self.disk.async {
                 try? FileManager.default.createDirectory(at: Tab.statesFolder, withIntermediateDirectories: true)
-                for (id, data) in states { try? data.write(to: Tab.stateFile(id), options: options) }
+                for (id, data) in states where (try? Data(contentsOf: Tab.stateFile(id))) != data {
+                    try? data.write(to: Tab.stateFile(id), options: options)
+                }
             }
             Self.disk.sync {}
         }

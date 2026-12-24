@@ -480,6 +480,8 @@ import vane
         var poller = ""
         /// Resumed with `true` when a newer poll takes over.
         var waiter: CheckedContinuation<Bool, Never>?
+        /// The one timer behind `waiter`: a new poll replaces it.
+        var timeout: Task<Void, Never>?
         var wake: @MainActor () -> Void = {}
     }
     private static var owners: [String: Owner] = [:]
@@ -546,8 +548,11 @@ import vane
                 owners[owner]?.waiter?.resume(returning: true)
                 let superseded = await withCheckedContinuation { continuation in
                     owners[owner]?.waiter = continuation
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(25))
+                    // Left running, the timer of a poll an event answered would cut the next
+                    // poll short, and every one after it: one more poll each 25 s per event.
+                    owners[owner]?.timeout?.cancel()
+                    owners[owner]?.timeout = Task { @MainActor in
+                        guard (try? await Task.sleep(for: .seconds(25))) != nil else { return }
                         release(owner)
                     }
                 }

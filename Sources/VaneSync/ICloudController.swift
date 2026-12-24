@@ -185,10 +185,14 @@ import Foundation
             }
         }
         polling = Task { [weak self] in
+            var unseen = 0
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60), tolerance: .seconds(15)) } catch { return }
                 guard let self, !self.stopped else { return }
-                await self.syncNow()
+                // A round that failed is tried again at the usual pace.
+                let seen = NSApplication.shared.isActive || NSApplication.shared.occlusionState.contains(.visible)
+                unseen = seen || self.lastError != nil ? 0 : unseen + 1
+                if Self.polls(unseen: unseen) { await self.syncNow() }
             }
         }
         Task {
@@ -199,6 +203,11 @@ import Foundation
             }
         }
     }
+
+    /// Whether to sync at the `unseen`th minute with every window covered, minimised or on
+    /// another Space, or the display off. The first two send what was changed just before; then
+    /// every tenth, as each reads the whole library and asks iCloud. Coming back syncs at once.
+    nonisolated static func polls(unseen: Int) -> Bool { unseen < 3 || unseen.isMultiple(of: 10) }
 
     func setEnabled(_ enabled: Bool, for category: ICloudCategory) {
         revoke()
