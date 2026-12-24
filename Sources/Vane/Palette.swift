@@ -2236,7 +2236,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                                                         place: place),
                           trailing: isCurrent ? "" : "Switch to Tab", kind: "Open tab") { [weak tab, weak owner] _ in
             guard let tab, let owner else { return }
-            Windows.reveal(tab, in: owner)
+            Peek.leaves(for: owner) { Windows.reveal(tab, in: owner) }
         }
     }
 

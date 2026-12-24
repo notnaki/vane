@@ -1374,13 +1374,13 @@ package struct TitleReveal: Equatable, Sendable {
     var leaveAgreed = false
     /// When the page last objected, or the user kept it. WebKit's own question about the same
     /// leave can come after that.
-    var objectedAt: ContinuousClock.Instant?
+    package var objectedAt: Date?
     /// The page is being asked whether it can go; see `canLeave`.
     var leaveCheck: LeaveCheck?
     /// Whether the last check ended with the page's own answer.
     var leaveHeard = true
-    /// When WebKit was asked to close the page and has not said yet; see `tryClose`.
-    var closeAskedAt: ContinuousClock.Instant?
+    /// The checks whose question the page is not through with yet; see `canLeave`.
+    var closesAsked: Set<UUID> = []
     /// The navigation waiting on the page, or on the user; see `canNavigateAway`.
     var leaving: LeaveRequest?
     /// The load Stop ended, until its failure arrives or something else is asked for.
@@ -1644,7 +1644,7 @@ package struct TitleReveal: Equatable, Sendable {
     private func release() {
         MeetCall.reset(self)
         leaveAgreed = false
-        leaving = nil; closeAskedAt = nil
+        leaving = nil; closesAsked = []
         leaveChecked(objects: false, heard: false)   // its page is going: whoever waits on it is not kept waiting
         Previews.shared.cancel(from: self)
         navigationState.invalidate()
@@ -3727,7 +3727,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// sitting in the sidebar for the user to tidy up.
     package func webViewDidClose(_ w: WKWebView) {
         guard w === existingWeb, !tornDown, !suspended else { return }
-        if let closeAskedAt { leaveAllowed(askedAt: closeAskedAt); return }   // the answer to `_tryClose`
+        guard closesAsked.isEmpty else { return }   // WebKit's answer to being asked, not the page's own close
         // A sign-in pop-up closes itself once it is done, often before the Keychain has said
         // whether the password is new. Its save offer goes to the page that opened it.
         guard passwordSubmission != nil || pendingSave != nil, let opener = extensionParent else { onClose?(); return }

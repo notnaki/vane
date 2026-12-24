@@ -358,6 +358,7 @@ package enum QuitAsk {
               !QuitDialog.isUp, !terminating, !persistenceExitInProgress, NSApp.modalWindow == nil
         else { return false }
         guard NSApp.windows.contains(where: { $0.isVisible && $0.attachedSheet != nil }) else { return false }
+        if askingToLeave { return true }    // the sheet is this quit's own question
         if Prefs.warnBeforeQuit {
             switch QuitDialog.ask(over: NSApp.keyWindow) {
             case .cancel: return true

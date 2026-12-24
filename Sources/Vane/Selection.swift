@@ -247,11 +247,15 @@ extension TabStore {
     /// ⌘W with a selection, and "Archive N Tabs". Today leaves as one batch;
     /// pinned rows retain their individual unload/unpin behavior.
     func archiveSelection() {
-        leaving(selectedPages.filter { closingDrops($0) }) { [weak self] in self?.archiveSelectionNow() }
+        let pages = selectedPages
+        leaving(pages.filter { closingDrops($0) }) { [weak self] in
+            // Closed or moved away while one was asked: not this window's to archive any more.
+            self?.archiveNow(pages.filter { page in self?.tabs.contains { $0 === page } == true })
+        }
     }
 
-    private func archiveSelectionNow() {
-        let pages = selectedPages, ids = pages.map(\.id)
+    private func archiveNow(_ pages: [Tab]) {
+        let ids = pages.map(\.id)
         guard !ids.isEmpty else { return }
         let today = pages.allSatisfy { $0.kind == .today }
         // Asked before any of them close: the last pane of a split is still a pane.

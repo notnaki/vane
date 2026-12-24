@@ -482,6 +482,10 @@ extension TabStore {
 
     /// Explicitly archive in one step; a normal pinned close only parks the page.
     func archivePullRequest(_ id: Tab.ID) {
+        leaving([id]) { [weak self] in self?.archivePullRequestNow(id) }
+    }
+
+    private func archivePullRequestNow(_ id: Tab.ID) {
         if sharingReady { SharedTabs.flush() }
         guard let pr = livePullRequest(id),
               let folder = pins.folder(holding: id.uuidString),

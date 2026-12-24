@@ -299,8 +299,12 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     let incognito = Windows.current?.isPrivate == true
     let switchers = manager.profiles.map { profile in
         let entry = item(profile.name, "") {
-            _ = Windows.switchTo(profile: profile)
-            rebuild()          // switchTo does not rebuild, and every checkmark below moved
+            let held = Windows.current(in: profile.id) == nil
+                ? TabStore.all.first { $0.isParked && $0.profileID == profile.id } : nil
+            Peek.leaves(for: held) {
+                _ = Windows.switchTo(profile: profile)
+                rebuild()          // switchTo does not rebuild, and every checkmark below moved
+            }
         }
         entry.state = !incognito && manager.active.id == profile.id ? .on : .off
         return entry

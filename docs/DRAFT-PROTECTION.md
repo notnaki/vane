@@ -61,7 +61,9 @@ The question is the site's to raise: Vane does not raise it from the draft detec
 above. It is not raised for a page out of sight that moves on by itself, for a tab the
 vane CLI or an extension closes or unloads (a whole window an extension closes is
 asked about), for Organize Tabs, for deleting a Space or profile, for a tab another
-Mac closed (iCloud), or while the Mac logs out. A page that does not answer within a
+Mac closed (iCloud), for a finished row a live folder takes out by itself, for a Peek
+closed by a click on another profile's notification or its picture-in-picture video, or
+while the Mac logs out. A page that does not answer within a
 second is not waited for. Folder locking explicitly parks pages for access protection
 and can also discard volatile form/editor state.
 

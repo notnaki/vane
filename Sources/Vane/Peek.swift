@@ -381,6 +381,12 @@ import WebKit
         live.store.leaving(live.store.tabs, go)
     }
 
+    /// The same for bringing forward `held`, the store of a profile parked behind a window.
+    package static func leaves(for held: TabStore?, _ go: @escaping @MainActor () -> Void) {
+        guard let live, let window = held?.parkedIn, live.parent.window === window else { return go() }
+        leaves(live.parent, go)
+    }
+
     /// Springs out, then really goes. `animated: false` is for the paths where there is
     /// nothing left to animate over: the parent window closing, or a second Peek replacing
     /// this one.

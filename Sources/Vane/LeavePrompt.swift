@@ -152,8 +152,16 @@ extension Tab {
         if leaveCheck != nil { leaveCheck?.answers.append(answer); return false }
         let check = LeaveCheck(answers: [answer]), id = check.id
         leaveCheck = check
-        if tryClose(w) { leaveCheck = nil; return true }
-        // For a page whose process dies meanwhile, or that never answers.
+        guard tryClose(w) else { leaveCheck = nil; return true }
+        // Behind the question in the page's queue: by the time it answers, the page has
+        // objected (`beforeUnload`) or it never will. WebKit's own word for that, a close, comes
+        // after 50 ms whether the page is through or not.
+        closesAsked.insert(id)
+        w.evaluateJavaScript("1", in: nil, in: .defaultClient) { [weak self] _ in
+            guard let self, closesAsked.remove(id) != nil, leaveCheck?.id == id else { return }
+            leaveChecked(objects: false)
+        }
+        // For a page that never answers.
         Task { [weak self] in
             try? await Task.sleep(for: Self.leaveLimit)
             if self?.leaveCheck?.id == id { self?.leaveChecked(objects: false, heard: false) }
@@ -161,29 +169,13 @@ extension Tab {
         return false
     }
 
-    /// What Safari closes a tab with: the handlers run, then WebKit asks through
-    /// `runBeforeUnloadConfirmPanel` or calls `webViewDidClose`. The page stays, though WebKit
-    /// forgets what ⌘Z would undo in it. True when there is nothing to ask.
+    /// What Safari closes a tab with: the page's handlers run, and it stays, though WebKit
+    /// forgets what ⌘Z would undo in it. False when there is nothing to ask.
     private func tryClose(_ w: WKWebView) -> Bool {
         let ask = NSSelectorFromString("_tryClose")
-        guard w.responds(to: ask) else { return true }
+        guard w.responds(to: ask) else { return false }
         typealias TryClose = @convention(c) (WKWebView, Selector) -> Bool
-        closeAskedAt = .now
-        guard unsafeBitCast(w.method(for: ask), to: TryClose.self)(w, ask) else { return false }
-        closeAskedAt = nil
-        return true
-    }
-
-    /// WebKit says the page can go. It says the same of one too busy to answer within 50 ms,
-    /// so that one is asked again, until its time is up. Once it is, or the page has objected,
-    /// what WebKit says is only late: the page is not closing itself.
-    func leaveAllowed(askedAt: ContinuousClock.Instant) {
-        closeAskedAt = nil
-        guard let check = leaveCheck, .now - askedAt > .milliseconds(45) else { return leaveChecked(objects: false) }
-        Task { @MainActor [weak self] in
-            guard let self, leaveCheck?.id == check.id, let w = existingWeb else { return }
-            if tryClose(w) { leaveChecked(objects: false) }
-        }
+        return !unsafeBitCast(w.method(for: ask), to: TryClose.self)(w, ask)
     }
 
     /// On a later turn: WebKit is inside this page's own delegate call, and the answer may
@@ -235,22 +227,16 @@ extension Tab {
     func beforeUnload(_ w: WKWebView, message: String, frame: WKFrameInfo,
                       completionHandler: @escaping @MainActor (Bool) -> Void) {
         guard w === existingWeb, !tornDown else { completionHandler(true); return }
-        if leaveCheck != nil {
+        // The answer to `canLeave`, or too late to be one.
+        guard closesAsked.isEmpty else {
             completionHandler(false)
             leaveChecked(objects: true)
-            // WebKit may still say "close" until it hears that. Later, it is the page closing itself.
-            let asked = closeAskedAt
-            Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(200))
-                if self?.closeAskedAt == asked { self?.closeAskedAt = nil }
-            }
             return
         }
         // Already asked (`canNavigateAway`), or nobody is looking.
         guard !leaveAgreed, !w.isOutOfSight else { completionHandler(true); return }
         // Going back, WebKit asks even after the policy refused it, when nothing is leaving.
-        // So can a busy page asked twice (`leaveAllowed`).
-        if let objectedAt, .now - objectedAt < .seconds(1) { completionHandler(false); return }
+        if let objectedAt, abs(objectedAt.timeIntervalSinceNow) < 1 { completionHandler(false); return }
         askToNavigateAway { [weak w] leave in
             completionHandler(leave)
             // WebKit leaves the refused load half shown (its url, a progress of 0.1).

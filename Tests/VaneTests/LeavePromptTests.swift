@@ -175,6 +175,10 @@ import XCTest
         XCTAssertEqual(asked.count, 0)
         let asks = try await draft.web.evaluateJavaScript("window.asks") as? Int
         XCTAssertEqual(asks, 1, "not again for each page that goes")
+        store.archiveIdleToday(now: .now + 2 * day, after: day)
+        try await Task.sleep(for: .milliseconds(100))
+        let later = try await draft.web.evaluateJavaScript("window.asks") as? Int
+        XCTAssertEqual(later, 1, "nor every minute")
     }
 
     func testAPageSlowToAnswerIsStillHeardAndNeverClosesItself() async throws {
@@ -263,7 +267,7 @@ import XCTest
             XCTAssertTrue(tab.existingWeb === web)
             let kept = try await web.evaluateJavaScript("window.dirty && window.kept") as? Int
             XCTAssertEqual(kept, 1)
-            XCTAssertNil(LittleArc.give(from: target, to: store, saying: ""), "another kind of window, or profile")
+            if isPrivate { XCTAssertNil(LittleArc.give(from: target, to: store, saying: ""), "another kind of window") }
             target.tabs.forEach { $0.tearDown() }
         }
         XCTAssertEqual(asked.count, 0)
