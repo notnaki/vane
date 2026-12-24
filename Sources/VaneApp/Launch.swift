@@ -192,6 +192,7 @@ if args.first == "import" {
     Task.detached(priority: .utility) { _ = try? await Passwords.perform { Passwords.settleInterruptedSaves() } }
     ICloudController.shared.start()
     Screenshots.watch()
+    LittleVaneHotKey.start()
     // Agent control: always on for a VANE_DATA_DIR copy, else only behind Settings' switch.
     ControlServer.apply()
     // Before the default-browser prompt, which waits on the user. A launch that recovered from

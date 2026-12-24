@@ -544,37 +544,10 @@ struct PageMenu: View {
                 tile("Reload", "arrow.clockwise") { tab.reload(); close() }
                 tile("Share", "square.and.arrow.up") { close(); MacBackupImport.present(UIActivityViewController(activityItems: shareItems(tab), applicationActivities: nil)) }
             }
-            VStack(spacing: 0) {
-                if !space.isIncognito, Library.canKeep(tab.url) {
-                    // Each way to keep the page, filled when it already is one; tapping again undoes it.
-                    let favourite = library.favourites(profile: space.profileID).first { $0.url == tab.url }
-                    let pin = library.pin(tab.url, space: space.id)
-                    item(favourite == nil ? "Add to Favourites" : "Remove from Favourites", favourite == nil ? "star" : "star.fill") {
-                        if let favourite { library.remove(favourite.id); browser.release(favourite.url) }
-                        else { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab); Self.confirm() }
-                    }
-                    item(pin == nil ? "Pin to \(space.name)" : "Unpin", pin == nil ? "pin" : "pin.fill") {
-                        if let pin { library.remove(pin.id); browser.release(pin.url) }
-                        else { library.addPinned(tab.url, title: tab.title, space: space); browser.keep(tab); Self.confirm() }
-                    }
-                }
-                item(tab.reading == nil ? "Reader" : "Close Reader", tab.reading == nil ? "doc.plaintext" : "doc.plaintext.fill") {
-                    if tab.reading != nil { tab.reading = nil } else {
-                        let url = tab.url
-                        // Left for another page while the article was read: that page's Reader isn't this one.
-                        Task { let article = await tab.article(); guard tab.url == url else { return }; tab.reading = article; noArticle = article == nil }
-                    }
-                }
-                item(tab.translation == nil ? "Translate Page" : "Show Original", "translate") { PageTranslator.shared.toggle(tab) }
-                textSize
-                let desktop = tab.desktop ?? SitePrefs.desktop(tab.url) ?? SitePrefs.desktopByDefault(tab.webView)
-                item(desktop ? "Request Mobile Site" : "Request Desktop Site", desktop ? "iphone" : "desktopcomputer") {
-                    // Incognito remembers it for this tab only.
-                    if tab.isPrivate { tab.desktop = !desktop } else { SitePrefs.setDesktop(!desktop, for: tab.url) }
-                    tab.reload()
-                }
-                item("Find on Page", "text.magnifyingglass") { tab.find() }
-                item("Close Tab", "xmark", role: .destructive) { withAnimation(.smooth(duration: 0.3)) { browser.close(tab) } }
+            // Sideways an iPhone has no room for them all.
+            ViewThatFits(in: .vertical) {
+                rows
+                ScrollView { rows }
             }
         }
         .buttonStyle(.plain)
@@ -587,6 +560,41 @@ struct PageMenu: View {
         .accessibilityAction(.escape, close)
         .onAppear { onAddress = true }
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var rows: some View {
+        VStack(spacing: 0) {
+            if !space.isIncognito, Library.canKeep(tab.url) {
+                // Each way to keep the page, filled when it already is one; tapping again undoes it.
+                let favourite = library.favourites(profile: space.profileID).first { $0.url == tab.url }
+                let pin = library.pin(tab.url, space: space.id)
+                item(favourite == nil ? "Add to Favourites" : "Remove from Favourites", favourite == nil ? "star" : "star.fill") {
+                    if let favourite { library.remove(favourite.id); browser.release(favourite.url) }
+                    else { library.addFavourite(tab.url, profile: space.profileID); browser.keep(tab); Self.confirm() }
+                }
+                item(pin == nil ? "Pin to \(space.name)" : "Unpin", pin == nil ? "pin" : "pin.fill") {
+                    if let pin { library.remove(pin.id); browser.release(pin.url) }
+                    else { library.addPinned(tab.url, title: tab.title, space: space); browser.keep(tab); Self.confirm() }
+                }
+            }
+            item(tab.reading == nil ? "Reader" : "Close Reader", tab.reading == nil ? "doc.plaintext" : "doc.plaintext.fill") {
+                if tab.reading != nil { tab.reading = nil } else {
+                    let url = tab.url
+                    // Left for another page while the article was read: that page's Reader isn't this one.
+                    Task { let article = await tab.article(); guard tab.url == url else { return }; tab.reading = article; noArticle = article == nil }
+                }
+            }
+            item(tab.translation == nil ? "Translate Page" : "Show Original", "translate") { PageTranslator.shared.toggle(tab) }
+            textSize
+            let desktop = tab.desktop ?? SitePrefs.desktop(tab.url) ?? SitePrefs.desktopByDefault(tab.webView)
+            item(desktop ? "Request Mobile Site" : "Request Desktop Site", desktop ? "iphone" : "desktopcomputer") {
+                // Incognito remembers it for this tab only.
+                if tab.isPrivate { tab.desktop = !desktop } else { SitePrefs.setDesktop(!desktop, for: tab.url) }
+                tab.reload()
+            }
+            item("Find on Page", "text.magnifyingglass") { tab.find() }
+            item("Close Tab", "xmark", role: .destructive) { withAnimation(.smooth(duration: 0.3)) { browser.close(tab) } }
+        }
     }
 
     private func tile(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -611,7 +619,7 @@ struct PageMenu: View {
                 .disabled(index == SitePrefs.zoomSteps.count - 1).accessibilityLabel("Larger Text").accessibilityValue(percent)
         }
         .padding(.leading, 12).padding(.trailing, 4).frame(height: 44)
-        .overlay(alignment: .top) { Rectangle().fill(.primary.opacity(0.08)).frame(height: 0.5).padding(.horizontal, 12) }
+        .overlay(alignment: .top) { Color.primary.opacity(0.04).frame(height: 0.5).padding(.horizontal, 12) }
     }
     private func tileLabel(_ title: String, _ symbol: String) -> some View {
         VStack(spacing: 3) {
@@ -633,7 +641,7 @@ struct PageMenu: View {
             .padding(.horizontal, 12).frame(height: 44)
             .contentShape(Rectangle())
         }
-        .overlay(alignment: .top) { Rectangle().fill(.primary.opacity(0.08)).frame(height: 0.5).padding(.horizontal, 12) }
+        .overlay(alignment: .top) { Color.primary.opacity(0.04).frame(height: 0.5).padding(.horizontal, 12) }
     }
 }
 
