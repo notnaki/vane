@@ -157,6 +157,9 @@ import XCTest
     }
 
     func testAPageWithoutTheAPICannotTakeVanesName() async throws {
+        let upgrades = HTTPSOnly.enabled
+        HTTPSOnly.enabled = false
+        defer { HTTPSOnly.enabled = upgrades }
         tab.web.loadHTMLString("<title>Plain</title>", baseURL: URL(string: "http://plain.test/"))
         try await compatibilityWait { self.tab.web.title == "Plain" && !self.tab.web.isLoading }
         let taken = try await js("""
