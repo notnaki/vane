@@ -495,6 +495,22 @@ import VaneCore
         forget(profileID)
         let records = await controller.dataRecords(ofTypes: persistentExtensionDataTypes)
         await controller.removeData(ofTypes: persistentExtensionDataTypes, from: records)
+        removeStorageFolder(of: controller)
+    }
+
+    /// The folder WebKit keeps for one unloaded extension, or for all of a controller's. Beside
+    /// the storage its API erases, it holds the blocking rules and page scripts the extension
+    /// registered by itself, which would be back, and at work, once it is installed again.
+    package static func removeStorageFolder(of controller: WKWebExtensionController, runtimeID: String? = nil) {
+        let configuration = controller.configuration, key = "_storageDirectoryPath"
+        guard configuration.isPersistent, configuration.responds(to: Selector((key))),
+              let path = configuration.value(forKey: key) as? String, !path.isEmpty else { return }
+        var folder = URL(fileURLWithPath: path, isDirectory: true)
+        if let runtimeID {
+            guard !runtimeID.isEmpty, !runtimeID.hasPrefix("."), !runtimeID.contains("/") else { return }
+            folder.appendPathComponent(runtimeID, isDirectory: true)
+        }
+        try? FileManager.default.removeItem(at: folder)
     }
 
     // Session storage belongs to the old context in memory. WebKit cannot query

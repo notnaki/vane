@@ -457,6 +457,8 @@ extension ExtensionHost {
                 if let storeSource {
                     try await waitForDataPurge(storeSource.id, checkLifetime: checkLifetime)
                     if oldRecord == nil && folders[path] == nil {
+                        // Left by a Vane that did not remove it with the extension.
+                        Self.removeStorageFolder(of: controller, runtimeID: storeSource.id)
                         let data = await controller.dataRecord(ofTypes: Self.persistentExtensionDataTypes, for: context)
                         try checkLifetime()
                         if let data {
@@ -586,6 +588,7 @@ extension ExtensionHost {
             if !errors.isEmpty {
                 warn("Extension data could not be completely erased", ExtensionDiagnostics.describe(errors))
             }
+            Self.removeStorageFolder(of: controller, runtimeID: runtimeID)
             if Self.dataPurges[key]?.token == token { Self.dataPurges[key] = nil }
         }
         // Register before yielding: a same-identity reinstall must await this deletion.
@@ -714,6 +717,7 @@ extension ExtensionHost {
                 candidates[path] = context
                 try await waitForDataPurge(candidate.source.runtimeID, checkLifetime: checkLifetime)
                 if oldRecord == nil && folders[path] == nil {
+                    Self.removeStorageFolder(of: controller, runtimeID: candidate.source.runtimeID)
                     let types = Self.persistentExtensionDataTypes
                     let data = await controller.dataRecord(ofTypes: types, for: context)
                     try checkLifetime()
