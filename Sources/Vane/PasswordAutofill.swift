@@ -60,7 +60,7 @@ import WebKit
 
     static func anchorJS(target: String) -> String { call("__vaneAnchor", [target]) }
 
-    /// Arms the main frame to answer one placement message carrying `nonce`, for a second.
+    /// Arms the main frame to answer one placement message carrying `nonce`.
     static func armPlacementJS(nonce: String) -> String { call("__vaneArmPlacement", [nonce]) }
 
     /// Has a cross-origin frame post `nonce` to the (armed) main frame.

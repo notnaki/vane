@@ -2042,8 +2042,9 @@ package struct TitleReveal: Equatable, Sendable {
         passwordReadFrame = nil
     }
 
-    /// Runs `then` with the main frame's placement of `frame`, if it comes within five
-    /// seconds (a busy Mac can take more than one) and the frame still wants its list.
+    /// Runs `then` with the main frame's placement of `frame`, if the frame still wants its
+    /// list by then: its dismiss or a navigation ends the wait, not a clock. Nothing asks
+    /// again, so a frame whose busy page answered too late would never get its list.
     /// The main frame's script reads no cross-frame message until armed with this nonce,
     /// and the frame posts it only once the main frame is armed.
     private func placePasswordFrame(_ frame: PasswordFrame, then: @escaping @MainActor ([String: Double]) -> Void) {
@@ -2051,10 +2052,6 @@ package struct TitleReveal: Equatable, Sendable {
         let nonce = Tab.passwordFrameNonce()
         if passwordFrameWaiters.count >= 4 { passwordFrameWaiters.removeAll() }
         passwordFrameWaiters[nonce] = (frame, then)
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
-            self?.passwordFrameWaiters[nonce] = nil
-        }
         page.evaluateJavaScript(Autofill.armPlacementJS(nonce: nonce), in: nil, in: Autofill.world) { [weak self, weak page] result in
             guard let self, let page, self.existingWeb === page, self.passwordFrameWaiters[nonce] != nil,
                   case .success(let armed) = result, armed as? Bool == true else { return }
@@ -2194,6 +2191,8 @@ package struct TitleReveal: Equatable, Sendable {
             return
         }
         closeChooser(.filled)
+        // A list still on its way has been answered: opening it now would cancel this fill.
+        if !automatic { passwordFrameWaiters.removeAll() }
         passwordReadTask?.cancel()
         let request = UUID(), document = readingDocumentGeneration
         let page = web, pageURL = page.url, profile = profileID, reader = passwordReader
