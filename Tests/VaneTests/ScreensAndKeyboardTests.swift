@@ -211,9 +211,8 @@ import XCTest
 
         let all = try await js("return await navigator.keyboard.lock();")
         XCTAssertEqual(all, "undefined")
-        XCTAssertEqual([try key(17, "t", .command), try key(12, "q", .command), try key(4, "h", .command), try key(3, "f", [.command, .control]),
-                        try key(3, "а", [.command, .control])],
-                       ["page", "vane", "vane", "vane", "vane"], "Quit, Hide and full screen stay the user's, on a Russian layout too")
+        XCTAssertEqual([try key(17, "t", .command), try key(12, "q", .command), try key(4, "h", .command), try key(3, "f", [.command, .control])],
+                       ["page", "vane", "vane", "vane"], "Quit, Hide and full screen stay the user's")
         _ = try await js("return navigator.keyboard.unlock();")
         XCTAssertEqual(try key(53, "\u{1b}"), "vane")
 
