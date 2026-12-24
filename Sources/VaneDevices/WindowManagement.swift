@@ -19,8 +19,9 @@ import vane
     (() => {
       const handler = window.webkit && webkit.messageHandlers && webkit.messageHandlers.\(messageName);
       if (!isSecureContext || !handler || 'getScreenDetails' in window) {
-        // Vane calls this name in every page; it is never the page's to fill.
-        Object.defineProperty(window, Symbol.for('vane.screens'), { value() {} });
+        // Vane calls this name in every page; it is never the page's to fill. Here already after `document.open()`.
+        const name = Symbol.for('vane.screens');
+        if (!(name in window)) Object.defineProperty(window, name, { value() {} });
         return;
       }
       \(DeviceAccess.pagePrelude(unavailable: "'NotAllowedError', 'Permission denied.'"))

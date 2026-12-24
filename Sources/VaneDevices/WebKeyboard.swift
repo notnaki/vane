@@ -191,7 +191,10 @@ import vane
     static var leave: (WKWebView) -> Void = { web in
         web.window?.cancelOperation(nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak web] in
-            if let web, isFullScreen(web) { web.closeAllMediaPresentations {} }
+            guard let web, isFullScreen(web) else { return }
+            web.closeAllMediaPresentations {}
+            // Until the page answers WebKit still says it is in full screen, and it would keep the keys.
+            for (tabID, lock) in locks where lock.web === web { endDocument(tabID: tabID) }
         }
     }
     static var holdTime = 1.5    // Chrome's

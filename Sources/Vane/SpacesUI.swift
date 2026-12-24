@@ -1229,7 +1229,8 @@ package struct SpacePreviewList: View, Equatable {
             if let tab = liveTab(for: row), let renderStore {
                 if let shown = pane(of: tab) {
                     PaneStrip(store: renderStore, split: shown.split, panes: shown.panes, selected: selected,
-                              ticked: selection.contains(tab.id), previewPRs: capturedPRs)
+                              ticked: selection.contains(tab.id), previewPRs: capturedPRs,
+                              facts: shown.panes.map { SidebarTabFacts($0) })
                 } else {
                     SidebarTabPresentation(store: renderStore, tab: tab, returnHovering: .constant(false),
                                            pr: row.pr, action: {}, selected: selected,

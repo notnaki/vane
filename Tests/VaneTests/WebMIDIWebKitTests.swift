@@ -228,7 +228,7 @@ final class FakeMIDITransport: MIDITransport, @unchecked Sendable {
         // Only the stronger answer goes: notes still pass, both ways.
         let scope = try XCTUnwrap(SitePermissions.scope(for: tab))
         SitePermissions.remember(scope: scope, type: .midi, allow: true)
-        _ = try await js(tab, "for (const data of [[0xF0, 5, 0xF7], [0x90, 63, 1]]) output.send(data, performance.now() + 2000); return 'sent';")
+        _ = try await js(tab, "for (const data of [[0xF0, 5, 0xF7], [0x90, 63, 1]]) output.send(data, performance.now() + 5000); return 'sent';")
         SiteControl.set(.midiSysex, to: false, on: tab)
         transport.play([0xF0, 3, 0xF7], [0xFE])
         _ = try await js(tab, "output.send([0xF0, 4, 0xF7]); output.send([0x90, 60, 1]); return 'sent';")

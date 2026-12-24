@@ -267,11 +267,16 @@ import WebKit
         let scheme = url.scheme?.lowercased() ?? ""
         // A site you gave these links to comes before the Mac's app. It opens a tab, so it takes a click.
         if let site = siteHandler(for: url, tab: tab) {
-            // No input, or input a page spent on something else, opens none. A press and its
-            // click are two stamps.
-            if let at = tab.userInputAt, (activated ?? userInitiated) || tab.hasRecentUserInput,
-               siteClicks[tab.id].map({ $0.advanced(by: .seconds(1)) <= at }) ?? true {
-                siteClicks[tab.id] = at
+            // Once a click, and a press and its click are two stamps. No stamp, or one the page
+            // spent on something else, opens none, except from a frame that runs no scripts, which
+            // leaves none: there WebKit's word counts, once for each input the app saw. Only the
+            // page itself may answer a click late; a frame in it may be anyone's.
+            let main = frame.isMainFrame
+            let stamped = tab.userInputAt.map { at in siteClicks[tab.id].map { $0.advanced(by: .seconds(1)) <= at } ?? true } ?? false
+            let counted = !main && activated == true
+                && Popup.firstForInput(true, input: AutoDownloads.lastInput, last: &tab.popupInput)
+            if stamped && ((activated ?? userInitiated) || main && tab.hasRecentUserInput) || counted {
+                siteClicks[tab.id] = tab.userInputAt
                 tab.onOpenBeside?(site, true)
             }
             return
@@ -330,7 +335,7 @@ import WebKit
 
     static func answer(_ prompt: Prompt, _ answer: Answer, in store: TabStore) {
         // An old SwiftUI button action must not approve a new document or prompt.
-        guard store.externalApp?.id == prompt.id, accepts(answer, raisedAt: prompt.raisedAt) else { return }
+        guard store.externalApp?.id == prompt.id, accepts(answer, raisedAt: SitePermissionPrompt.waits(from: prompt.raisedAt)) else { return }
         store.externalApp = nil
         guard let tab = store.active else { return }
         finish(prompt, answer, tab: tab)
@@ -345,7 +350,7 @@ import WebKit
         sheet.contentViewController = NSHostingController(rootView: LinksHooks.externalAppCard(prompt) {
             [weak window, weak sheet, weak tab] answer in
             guard let window, let sheet, let tab, window.attachedSheet === sheet,
-                  accepts(answer, raisedAt: prompt.raisedAt) else { return }
+                  accepts(answer, raisedAt: SitePermissionPrompt.waits(from: prompt.raisedAt)) else { return }
             window.endSheet(sheet)
             finish(prompt, answer, tab: tab)
         })

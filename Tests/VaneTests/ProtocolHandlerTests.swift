@@ -93,10 +93,18 @@ import XCTest
         XCTAssertEqual(tab.web.url, try server.url("/link"), "The page with the link stays")
         store.current = tab.id
         let count = store.tabs.count
-        ExternalApps.offersForTesting = []
-        _ = try await tab.web.evaluateJavaScript("document.getElementById('mail').click(); 0")
-        try await compatibilityWait { !ExternalApps.offersForTesting.isEmpty }
-        XCTAssertEqual(store.tabs.count, count, "The same click opens no second tab")
+        let press = try XCTUnwrap(tab.userInputAt)
+        for (stamp, why) in [(press.advanced(by: .milliseconds(100)), "A press and its click are one"), (nil, "The page spent it")] {
+            tab.userInputAt = stamp
+            ExternalApps.offersForTesting = []
+            _ = try await tab.web.evaluateJavaScript("document.getElementById('mail').click(); 0")
+            try await compatibilityWait { !ExternalApps.offersForTesting.isEmpty }
+            XCTAssertEqual(store.tabs.count, count, why)
+        }
+        // The next click, answered by the page's script a moment later.
+        tab.userInputAt = press.advanced(by: .seconds(2))
+        _ = try await tab.web.evaluateJavaScript("const later = n => n ? setTimeout(later, 20, n - 1) : document.getElementById('mail').click(); later(5); 0")
+        try await compatibilityWait { self.store.tabs.count == count + 1 }
 
         // Typed in the bar, it loads in the tab it was typed in.
         let typed = try await load("/typed")

@@ -3886,6 +3886,8 @@ struct PaneStrip: View {
     /// The ghost includes the same controls and frozen hover fill as the source row.
     var held = false
     var previewPRs: [UUID: GitHub.Row]? = nil
+    /// Each pane's, for a strip that does not observe its tabs. Compared, not read: see `SidebarTabFacts`.
+    var facts: [SidebarTabFacts] = []
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.ghostTileMorph) private var morph
