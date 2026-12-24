@@ -754,6 +754,10 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         validated(item(.addToDock) { AddToDock.addToDock(Windows.current?.active) }) {
             AddToDock.canAdd(Windows.current?.active)
         },
+        validated(item("Update Dock Apps…", "") { AddToDock.updateApps() }) {
+            WebApps.reindex()   // renamed or trashed in Finder since the last look
+            return !AddToDock.oldApps().isEmpty
+        },
     ]))
     // Every one of these is a standard selector with no target, which is what carries ⌘Z,
     // ⌘X, ⌘C, ⌘V and ⌘A down the responder chain into the address bar, a rename field and

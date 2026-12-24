@@ -55,12 +55,12 @@ package enum WebAppBundle {
     }
 
     /// Apps added before per-install ids, which take no links until their site is added again.
-    package static func outdated(in folder: URL) -> [(id: String, name: String)] {
+    package static func outdated(in folder: URL) -> [(id: String, name: String, url: URL)] {
         ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
             .compactMap { app in
                 guard app.pathExtension == "app", let info = info(app), info.scope != nil,
                       isWebAppID(info.id, hexDigits: 12) else { return nil }
-                return (id: info.id, name: app.deletingPathExtension().lastPathComponent)
+                return (id: info.id, name: app.deletingPathExtension().lastPathComponent, url: app)
             }
             .sorted { $0.name < $1.name }
     }

@@ -247,6 +247,11 @@ Adding the same site again from the same profile replaces the app with a fresh o
 starts signed in again, and the old copy's other data (site settings, camera and microphone
 answers) is not kept.
 
+An app keeps the version of Vane it was made with. When a newer Vane makes better ones, it says
+so once, and **File → Update Dock Apps…** lists yours to replace with fresh copies, keeping
+their names and icons. The same data is kept and lost as when you add the site again: a site
+that keeps its sign-in elsewhere than in cookies, such as WhatsApp Web, asks you to sign in.
+
 ## Limits
 
 - Reader and offline saves work on articles. Very short, paywalled, or embedded content

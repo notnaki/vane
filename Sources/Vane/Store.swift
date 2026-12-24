@@ -1587,7 +1587,7 @@ extension UserDefaults {
     /// window, which lands inside whatever is animating: a folder's disclosure writing its
     /// shape paid about 30 ms for it. State the views never read is written through here.
     /// Follows `vane`: the standard domain when it is that, else its data-dir suite.
-    nonisolated(unsafe) static let vaneState: UserDefaults = {
+    nonisolated(unsafe) package static let vaneState: UserDefaults = {
         guard vane !== UserDefaults.standard, let dir = Store.overrideDirectory else { return UserDefaults() }
         return UserDefaults(suiteName: suiteName(forDataDir: dir)) ?? vane
     }()
