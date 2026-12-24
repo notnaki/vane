@@ -75,7 +75,7 @@ import XCTest
                                                   contentWorld: FileSystemAccess.gestureWorld)
         let source = """
             return await Promise.race([(async () => { \(body) })(),
-                new Promise((_, reject) => setTimeout(() => reject(new Error('file access fixture timed out')), 20000))]);
+                new Promise((_, reject) => setTimeout(() => reject(new Error('file access fixture timed out after: ' + window.step)), 20000))]);
             """
         // The completion-handler forms, so both are sent now and in this order.
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String?, Error>) in
@@ -220,33 +220,43 @@ import XCTest
         try await drop(files, on: tab)
         let first = try await js(tab, """
             const [file, dir, twin] = await drops[0];
-            window.file = file;
+            window.file = file; window.step = 'handles';
             const text = async handle => (await handle.getFile()).text();
             await new Promise((resolve, reject) => {
               const open = indexedDB.open('handles', 1);
               open.onupgradeneeded = () => open.result.createObjectStore('recent', { keyPath: 'id' });
+              open.onerror = () => reject(open.error);
+              open.onblocked = () => reject(new Error('the database is blocked'));
               open.onsuccess = () => {
+                window.step = 'database';
                 const put = open.result.transaction('recent', 'readwrite').objectStore('recent').put({ id: 1, handle: file, all: [dir, twin] });
                 put.onsuccess = () => { window.db = open.result; resolve(); };
                 put.onerror = () => reject(put.error);
               };
             });
-            const recent = await new Promise(resolve => {
+            window.step = 'put';
+            const recent = await new Promise((resolve, reject) => {
               const get = db.transaction('recent').objectStore('recent').getAll();
               get.onsuccess = () => resolve(get.result[0]);
+              get.onerror = () => reject(get.error);
             });
+            window.step = 'read back';
             return [file instanceof FileSystemFileHandle, await text(file), dir.kind, dir.name, await text(twin),
                     await file.queryPermission({ mode: 'readwrite' }), await recent.handle.isSameEntry(file),
                     await text(recent.all[1])].join(' ');
             """)
         XCTAssertEqual(first, "true hello directory src twin prompt true twin")
         XCTAssertTrue(prompts.isEmpty, "reading what was dropped asks nothing")
-        _ = try await js(tab, "const w = await file.createWritable(); await w.write('changed'); await w.close(); return '';")
+        _ = try await js(tab, """
+            window.step = 'save';
+            const w = await file.createWritable(); await w.write('changed'); await w.close(); return '';
+            """)
         XCTAssertEqual(prompts, ["edit readme.txt"])
         XCTAssertEqual(try String(contentsOfFile: folder + "/readme.txt", encoding: .utf8), "changed")
 
         try await drop(files, on: tab, from: tab.web)
         let own = try await js(tab, """
+            window.step = 'second drop';
             const raw = await webkit.messageHandlers.\(FileSystemAccess.messageName).postMessage({ op: 'dropped', name: 'readme.txt', index: 0 });
             const [copy, dir] = await drops[1];
             const before = [raw.value, dir, await (await copy.getFile()).text(), await copy.requestPermission({ mode: 'readwrite' }),
