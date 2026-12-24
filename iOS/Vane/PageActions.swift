@@ -196,10 +196,12 @@ enum SitePrefs {
     /// A link only another app opens: that app, a question, or nothing.
     func appLink(_ url: URL, from action: WKNavigationAction) {
         let tapped = Self.tapped(action)
+        // A tab opened for a page that sent it straight on to the app has nothing to show.
+        let sentOn = Self.isRedirect(action)
         switch Self.appLink(tapped: tapped,
                             fromMainFrame: action.sourceFrame.isMainFrame,
                             toMainFrame: action.targetFrame?.isMainFrame != false) {
-        case .open: openApp(url)
+        case .open: openApp(url, sentOn: sentOn)
         case .cancel: break
         case .ask:
             guard questions.mayAsk(tapped: tapped) else { break }
@@ -209,21 +211,23 @@ enum SitePrefs {
                                         preferredStyle: .alert)
             let done = Once { [weak self] yes in
                 self?.questions.answered(yes: yes)
-                if yes { self?.openApp(url) } else { self?.closeIfEmpty() }
+                if yes { self?.openApp(url, sentOn: sentOn) } else if sentOn { self?.closeIfEmpty() }
             }
             ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { done(false) } })
             ask.addAction(UIAlertAction(title: "Open", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
             Self.show(ask, done)
         }
     }
-    private func openApp(_ url: URL) {
+    private func openApp(_ url: URL, sentOn: Bool) {
         Task {
-            if !(await UIApplication.shared.open(url)) {
+            // iOS has its own word on its own apps' links, and says no to a call you cancelled too.
+            let own = ["tel", "sms", "facetime", "facetime-audio", "mailto", "webcal"].contains(url.scheme?.lowercased() ?? "")
+            if !(await UIApplication.shared.open(url)), !own {
                 let sorry = UIAlertController(title: "Can’t Open Link", message: "No app here opens “\(url.scheme ?? "")” links.", preferredStyle: .alert)
                 sorry.addAction(UIAlertAction(title: "OK", style: .cancel))
                 MacBackupImport.present(sorry)
             }
-            closeIfEmpty()
+            if sentOn { closeIfEmpty() }
         }
     }
     /// Every download asks first, as in Safari, so a page can't fill the Files app on its

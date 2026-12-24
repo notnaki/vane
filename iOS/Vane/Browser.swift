@@ -761,12 +761,17 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         selected?.guessed = false
         editing = nil
     }
+    /// Another app's address, as a QR code may hold.
+    static func otherApp(_ text: String) -> URL? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.contains(" "), let url = URL(string: text),
+              ["mailto", "tel", "sms", "facetime", "facetime-audio"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        return url
+    }
     /// Typed text, read as `destination(for:)` does. A bare address Vane sent to https itself may
     /// offer its http version if nothing answers there (PageDelegate).
     func go(typed text: String) {
-        // Another app's address, as a QR code may hold.
-        if let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
-           ["mailto", "tel", "sms", "facetime", "facetime-audio"].contains(url.scheme?.lowercased() ?? "") {
+        if let url = Self.otherApp(text) {
             editing = nil
             UIApplication.shared.open(url)
             return

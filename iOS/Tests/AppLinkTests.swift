@@ -116,6 +116,8 @@ final class AppLinkTests: XCTestCase {
         for text in ["3.14", "v1.2", "ada@example.com", "hello", "swift 6.2 concurrency"] {
             XCTAssertEqual(browser.destination(for: text), browser.engine.url(for: text), text)
         }
+        XCTAssertEqual(Browser.otherApp(" mailto:ada@example.com ")?.scheme, "mailto")
+        for text in ["sms: what is it", "tel aviv", "https://example.com", "localhost:3000"] { XCTAssertNil(Browser.otherApp(text), text) }
         for text in ["example.com", "example.com:8080/a?b=c", "localhost:3000", "192.168.1.1", "[::1]:80"] {
             XCTAssertEqual(browser.destination(for: text)?.absoluteString, "https://" + text)
         }
@@ -137,18 +139,6 @@ final class AppLinkTests: XCTestCase {
         decide(script)
         XCTAssertFalse(delegate.tapped)
     }
-}
-
-/// A main-frame navigation as WebKit would report it.
-private final class FakeAction: WKNavigationAction {
-    private let type: WKNavigationType, user: Bool, redirected: Bool
-    init(_ type: WKNavigationType, user: Bool, redirect: Bool = false) { self.type = type; self.user = user; redirected = redirect; super.init() }
-    override var navigationType: WKNavigationType { type }
-    override var request: URLRequest { URLRequest(url: URL(string: "https://example.com/file.zip")!) }
-    override var targetFrame: WKFrameInfo? { nil }
-    override var shouldPerformDownload: Bool { false }
-    @objc(_isUserInitiated) func isUserInitiated() -> Bool { user }
-    @objc(_isRedirect) func isRedirect() -> Bool { redirected }
 
     /// A site's phone and desktop addresses share one choice: each sends the other's browser away.
     func testDesktopChoiceIsForTheSite() {
@@ -163,4 +153,16 @@ private final class FakeAction: WKNavigationAction {
         XCTAssertTrue(PageDelegate.sameSite(typed, URL(string: "https://xn--e1afmkfd.xn--p1ai/")))
         XCTAssertFalse(PageDelegate.sameSite(typed, URL(string: "https://example.com/")))
     }
+}
+
+/// A main-frame navigation as WebKit would report it.
+private final class FakeAction: WKNavigationAction {
+    private let type: WKNavigationType, user: Bool, redirected: Bool
+    init(_ type: WKNavigationType, user: Bool, redirect: Bool = false) { self.type = type; self.user = user; redirected = redirect; super.init() }
+    override var navigationType: WKNavigationType { type }
+    override var request: URLRequest { URLRequest(url: URL(string: "https://example.com/file.zip")!) }
+    override var targetFrame: WKFrameInfo? { nil }
+    override var shouldPerformDownload: Bool { false }
+    @objc(_isUserInitiated) func isUserInitiated() -> Bool { user }
+    @objc(_isRedirect) func isRedirect() -> Bool { redirected }
 }

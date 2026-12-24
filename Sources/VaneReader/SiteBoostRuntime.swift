@@ -18,6 +18,7 @@ extension SiteBoosts {
         case "ready", "restored":
             let doc = Document(tab: tab, origin: origin, stamp: stamp, token: token)
             documents[tab.id] = doc
+            SiteBoostEditor.pageArrived(origin, tab: tab)
             apply(to: tab, document: doc)
             if body["kind"] as? String == "restored" {
                 // BFCache restoration does not run document-end scripts again.

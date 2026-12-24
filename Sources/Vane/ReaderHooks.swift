@@ -38,6 +38,8 @@ import WebKit
     func close()
     /// The tab has started for another document, or for its own again.
     func pageLeaving()
+    /// And is now at one of this site's.
+    func pageArrived(_ origin: String)
     func setZap(_ on: Bool)
     func undoPick()
     func pick(_ selector: String)
@@ -55,6 +57,7 @@ import WebKit
     }
     package static func close(tab: Tab) { sessions[tab.id]?.close() }
     static func pageLeaving(tab: Tab) { sessions[tab.id]?.pageLeaving() }
+    package static func pageArrived(_ origin: String, tab: Tab) { sessions[tab.id]?.pageArrived(origin) }
     package static func toggleZap(tab: Tab) { if let session = sessions[tab.id] { session.setZap(!session.zapping) } }
     package static func undo(tab: Tab) { sessions[tab.id]?.undoPick() }
     package static func acceptsPick(tab: Tab) -> Bool { sessions[tab.id]?.zapping == true }

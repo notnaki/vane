@@ -379,11 +379,13 @@ package struct ExtensionMenu: View {
         SiteChanges.shared.bump()
     }
 
+    package static let removalText = "Its settings, approval and toolbar pin go with it. A folder or app it came from is kept. If you install it again, it starts from scratch."
+
     /// The same question the Extensions window asks before removing one.
     package static func confirmRemoval(name: String, remove: () -> Void) {
         let alert = NSAlert()
         alert.messageText = "Remove “\(name)” from this profile?"
-        alert.informativeText = "This removes the installation, its approval, and toolbar pin. Your original source folder is kept. Reinstalling creates a new extension identity and cannot restore its old settings."
+        alert.informativeText = removalText
         alert.addButton(withTitle: "Remove Extension").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }

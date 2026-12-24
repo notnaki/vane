@@ -1101,7 +1101,7 @@ struct SearchSheet: View {
     /// While typing: the search (or address) first, the engine's completions when they're on, then history matches.
     private var matches: some View {
         VStack(spacing: 2) {
-            if let destination = browser.destination(for: text) {
+            if let destination = Browser.otherApp(text) ?? browser.destination(for: text) {
                 let search = destination == browser.engine.url(for: text.trimmingCharacters(in: .whitespacesAndNewlines))
                 Row(title: search ? "Search for \u{201C}\(text)\u{201D}" : destination.absoluteString,
                     icon: AnyView(Image(systemName: search ? "magnifyingglass" : "arrow.up.right"))) { browser.go(typed: text) }

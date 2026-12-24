@@ -641,16 +641,8 @@ private struct ExtensionCard: View, Equatable {
             }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text(entry.removalText)
+            Text(ExtensionMenu.removalText)
         }
-    }
-}
-
-private extension ExtensionHost.Entry {
-    var removalText: String {
-        "This removes the extension from this profile with its settings, its approval and its toolbar pin. "
-            + (storeID == nil && !safariApp ? "Your original source folder is kept. " : "")
-            + "If you install it again, it starts from scratch."
     }
 }
 
@@ -690,7 +682,7 @@ private struct ExtensionDetailView: View {
             }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text(entry.removalText)
+            Text(ExtensionMenu.removalText)
         }
         .alert("Revoke additional access?", isPresented: $confirmingRevocation) {
             Button("Revoke Additional Access", role: .destructive) {
