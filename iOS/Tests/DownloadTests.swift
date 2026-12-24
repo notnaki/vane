@@ -64,7 +64,13 @@ import XCTest
         // kills it, and a download caught in that breaks off with nothing received. A killed one
         // answers too, but without the cookie.
         let cookie = try XCTUnwrap(HTTPCookie(properties: [.name: "up", .value: "1", .domain: "vane.test", .path: "/"]))
-        repeat { await store.httpCookieStore.setCookie(cookie) } while await store.httpCookieStore.allCookies().isEmpty
+        var up = false
+        for _ in 0..<100 where !up {
+            await store.httpCookieStore.setCookie(cookie)
+            up = await !store.httpCookieStore.allCookies().isEmpty
+            if !up { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        XCTAssertTrue(up, "WebKit's network process")
         web?.startDownload(using: URLRequest(url: url)) { downloads.start($0, store: store) }
         try await wait("started") { downloads.current?.name.hasPrefix(stem) == true }
         web = nil

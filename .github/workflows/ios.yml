@@ -43,7 +43,11 @@ jobs:
           cd iOS && xcodegen
 
       - name: Build and test on a simulator
+        timeout-minutes: 25
         run: |
           set -euo pipefail
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r, ds in json.load(sys.stdin)["devices"].items() if "iOS" in r for d in ds if d["name"].startswith("iPhone")))')
-          xcodebuild -project iOS/Vane.xcodeproj -scheme Vane -destination "id=$device" CODE_SIGNING_ALLOWED=NO test
+          # A test that hangs is stopped and named, instead of the job running out its half hour without a log.
+          xcodebuild -project iOS/Vane.xcodeproj -scheme Vane -destination "id=$device" CODE_SIGNING_ALLOWED=NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 120 \
+            -collect-test-diagnostics never test
