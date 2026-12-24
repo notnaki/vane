@@ -36,6 +36,8 @@ import WebKit
     var zapping: Bool { get }
     func focus()
     func close()
+    /// The tab has started for another document, or for its own again.
+    func pageLeaving()
     func setZap(_ on: Bool)
     func undoPick()
     func pick(_ selector: String)
@@ -52,6 +54,7 @@ import WebKit
         ReaderHooks.openBoostEditor(tab)
     }
     package static func close(tab: Tab) { sessions[tab.id]?.close() }
+    static func pageLeaving(tab: Tab) { sessions[tab.id]?.pageLeaving() }
     package static func toggleZap(tab: Tab) { if let session = sessions[tab.id] { session.setZap(!session.zapping) } }
     package static func undo(tab: Tab) { sessions[tab.id]?.undoPick() }
     package static func acceptsPick(tab: Tab) -> Bool { sessions[tab.id]?.zapping == true }
