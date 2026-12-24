@@ -173,6 +173,8 @@ repeating them can be silenced until the tab closes.
   Favourite or pinned tab to another site, including Google News headlines, open in Peek
   on their own.
 - **Little Vane** opens a link in a compact separate window. <kbd>⌥⌘</kbd>-click a link.
+  <kbd>⌥⌘N</kbd> opens an empty one; to use it from other apps too, turn on **Settings →
+  Links → New Little Vane from any app**.
 
 See [link gestures](#link-gestures) for every modifier.
 
@@ -183,6 +185,7 @@ as you type.
 
 - **Autocomplete.** Typing the start of a site you've visited completes it. Press
   <kbd>→</kbd> to accept and keep editing, or <kbd>Delete</kbd> to remove it.
+- **Paste and Go.** Right-click the field to open or search for what you copied in one step.
 - **Site search.** Type a site name such as `youtube` or `github` and press
   <kbd>Tab</kbd> to search that site. Keywords like `yt`, bangs like `!yt` or `!github`,
   and your custom bangs work too. Built-in sites include Twitch, TikTok, Pinterest,
