@@ -156,6 +156,48 @@ public enum WebAppRules {
         return "Full screen" + (host.isEmpty ? "" : " · Browsing \(host)") + " · Press Esc to exit"
     }
 
+    // MARK: Dock badge
+
+    public static let badgeMessage = "vaneBadge"
+
+    /// `navigator.setAppBadge` and `clearAppBadge`. Vane's own tabs have no icon to put a number
+    /// on, so there both are missing, which sites check for. WebKit has them switched off, and
+    /// switched on it stops passing the number along once the page has opened a sign-in
+    /// window. Page world, document start, main frame.
+    /// ponytail: not in workers, where no script of ours runs.
+    public static let badgeScript = #"""
+        (() => {
+          const handler = globalThis.webkit?.messageHandlers?.\#(badgeMessage);
+          if (!globalThis.isSecureContext || !handler) return;
+          const send = handler.postMessage.bind(handler), mine = navigator;
+          const own = (value, name) => {
+            if (value !== mine) throw new TypeError(`Failed to execute '${name}' on 'Navigator': Illegal invocation`);
+          };
+          const api = {
+            async setAppBadge(contents = undefined) {
+              own(this, 'setAppBadge');
+              if (contents === undefined) return void send(null);
+              const number = Math.trunc(+contents);
+              if (!(number >= 0 && number <= Number.MAX_SAFE_INTEGER)) throw new TypeError("Failed to execute 'setAppBadge' on 'Navigator': Value is outside the 'unsigned long long' value range.");
+              send(number);
+            },
+            async clearAppBadge() {
+              own(this, 'clearAppBadge');
+              send(0);
+            },
+          };
+          Object.defineProperties(Navigator.prototype, Object.getOwnPropertyDescriptors(api));
+        })();
+        """#
+
+    /// What the Dock icon shows for what the script sent, as Chrome's apps do: the number, up
+    /// to 99, or a dot for none given. 0 clears it (nil), as does anything else.
+    public static func badgeLabel(_ sent: Any) -> String? {
+        if sent is NSNull { return "•" }
+        guard let number = (sent as? NSNumber)?.doubleValue, number >= 1 else { return nil }
+        return number > 99 ? "99+" : String(Int(number))
+    }
+
     // ponytail: a two-level heuristic with the common second-level suffixes and hosting
     // domains, not the full public suffix list; good enough to pick which cookies to copy.
     static func registrableDomain(_ host: String) -> String {

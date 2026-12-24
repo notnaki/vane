@@ -9,7 +9,7 @@ import WebKit
 // ponytail: no find-in-page, no URL field, no notifications in v1. See the design doc.
 
 @MainActor final class WebApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
-                                WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+                                WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     let start: URL
     let scope: URL
     var window: NSWindow!
@@ -60,6 +60,7 @@ import WebKit
             ?? "\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).0"
         config.applicationNameForUserAgent = "Version/\(safari) Safari/605.1.15"
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        offerBadge(in: config)
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -77,6 +78,8 @@ import WebKit
         window.setFrameAutosaveName("main")
         window.delegate = self
         watch(web)
+        // It can come after the page has loaded, and change later: an unread count.
+        watches.append(web.observe(\.title) { [weak self] w, _ in MainActor.assumeIsolated { self?.showOrigin(w) } })
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { event in
             MainActor.assumeIsolated {
                 // Not in a sheet or alert: an answer there is no click on the page.
@@ -264,14 +267,7 @@ import WebKit
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
         let scheme = url.scheme?.lowercased() ?? ""
-        if !["http", "https", "about", "blob", "data"].contains(scheme) {
-            // mailto:, zoommtg: … belong to other apps. Only a click in the page itself
-            // may ask, and the user decides; a frame or script never opens one (smb:, a
-            // stream of facetime: links).
-            decisionHandler(.cancel)
-            if action.navigationType == .linkActivated, action.sourceFrame.isMainFrame { askToOpen(url, from: w) }
-            return
-        }
+        if leavesForAnotherApp(action, from: w) { decisionHandler(.cancel); return }
         if action.shouldPerformDownload {
             let origin = action.sourceFrame.securityOrigin
             let host = origin.host.isEmpty ? WebAppRules.hostLabel(shown[ObjectIdentifier(w)]) : origin.host.lowercased()
@@ -298,6 +294,26 @@ import WebKit
         let own = response.isForMainFrame && loadIsOwn[ObjectIdentifier(w)] != false
             || host == WebAppRules.hostLabel(shown[ObjectIdentifier(w)])
         gateDownload(w, own: own, host: host) { decisionHandler($0 ? .download : .cancel) }
+    }
+
+    /// mailto:, zoommtg: … belong to other apps, and no page here can load one. Only a link or a
+    /// click in the page itself may ask, and the user decides; a frame, or a script that just
+    /// goes there, never opens one (smb:, a stream of facetime: links).
+    func leavesForAnotherApp(_ action: WKNavigationAction, from w: WKWebView) -> Bool {
+        guard let url = action.request.url, let scheme = url.scheme?.lowercased(),
+              !["http", "https", "about", "blob", "data", "javascript"].contains(scheme) else { return false }
+        if !url.isFileURL, action.sourceFrame.isMainFrame,
+           action.navigationType == .linkActivated || isUserInitiated(action) { askToOpen(url, from: w) }
+        return true
+    }
+
+    /// WebKit's own word that a click or key is behind this, also when the page's script did
+    /// the rest (a button that sets `location`). As in Vane's tabs (Popup.userInitiated).
+    func isUserInitiated(_ action: NSObject) -> Bool {
+        typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
+        let selector = NSSelectorFromString("_isUserInitiated")
+        guard action.responds(to: selector), let getter = action.method(for: selector) else { return false }
+        return unsafeBitCast(getter, to: Getter.self)(action, selector)
     }
 
     /// The page itself, or a frame of its own site in it. A frame without a site (empty host) isn't.
@@ -362,6 +378,7 @@ import WebKit
     func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) {
         if lastInputWindow === w.window { spentInput = lastInput }
         downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(w) }
+        if w === web { NSApp.dockTile.badgeLabel = nil }   // the page that set it is gone
         show(w.url, in: w)
     }
 
@@ -430,10 +447,6 @@ import WebKit
         if window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
-    func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
-        if w === web { showOrigin(w) }
-    }
-
     /// When each page (the app's own or a pop-up's) last crashed and was reloaded.
     var lastCrashReload: [ObjectIdentifier: Date] = [:]
 
@@ -441,6 +454,7 @@ import WebKit
     /// window. Reload it as Safari does, but not a page that crashes again straight away.
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
         guard w === web || popups.values.contains(where: { $0 === w }) else { return }
+        if w === web { NSApp.dockTile.badgeLabel = nil }
         if let last = lastCrashReload[ObjectIdentifier(w)], Date().timeIntervalSince(last) < 10 { return }
         lastCrashReload[ObjectIdentifier(w)] = Date()
         w.reload()
@@ -549,6 +563,8 @@ import WebKit
 
     func webView(_ w: WKWebView, createWebViewWith config: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        // Before there is a window, or an empty one stays behind.
+        if leavesForAnotherApp(action, from: w) { return nil }
         // A plain link with target=_blank: in scope it stays here, else the browser.
         // A page's own blob: or data: opens as a window: nothing else can open one.
         if action.navigationType == .linkActivated, let url = action.request.url,
@@ -572,8 +588,7 @@ import WebKit
         // The click that opened it goes with it, for a window opened only to fetch a file.
         if isOwn(action.sourceFrame, in: w), let from = w.window, lastInputWindow === from { lastInputWindow = popup }
         // Until it commits a page of its own, a popup shows what its opener writes in it.
-        let opener = action.sourceFrame.securityOrigin
-        shown[ObjectIdentifier(child)] = URL(string: "\(opener.protocol)://\(opener.host)" + (opener.port == 0 ? "" : ":\(opener.port)"))
+        shown[ObjectIdentifier(child)] = url(of: action.sourceFrame.securityOrigin)
         watch(child)
         return child
     }
@@ -635,6 +650,30 @@ import WebKit
         panel.allowsMultipleSelection = parameters.allowsMultipleSelection
         panel.canChooseDirectories = parameters.allowsDirectories
         return panel.runModal() == .OK ? panel.urls : nil
+    }
+
+    // MARK: The number on the Dock icon
+
+    /// `navigator.setAppBadge` (see `badgeScript`), for an app on HTTPS or this Mac. Pop-ups
+    /// share it.
+    func offerBadge(in config: WKWebViewConfiguration) {
+        guard scope.scheme?.lowercased() == "https" || ["localhost", "127.0.0.1"].contains(scope.host) else { return }
+        config.userContentController.addUserScript(WKUserScript(source: WebAppRules.badgeScript, injectionTime: .atDocumentStart,
+                                                                forMainFrameOnly: true, in: .page))
+        config.userContentController.add(self, contentWorld: .page, name: WebAppRules.badgeMessage)
+    }
+
+    /// Any page or frame can post here, so only what the app's own page on screen says counts;
+    /// one just left can still be heard.
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let w = message.webView, let page = shown[ObjectIdentifier(w)],
+              WebAppRules.inScope(page, scope: scope),
+              let site = url(of: message.frameInfo.securityOrigin), WebAppRules.inScope(page, scope: site) else { return }
+        NSApp.dockTile.badgeLabel = WebAppRules.badgeLabel(message.body)
+    }
+
+    func url(of origin: WKSecurityOrigin) -> URL? {
+        URL(string: "\(origin.protocol)://\(origin.host)" + (origin.port == 0 ? "" : ":\(origin.port)"))
     }
 
     // MARK: Location
