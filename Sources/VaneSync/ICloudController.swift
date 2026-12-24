@@ -152,6 +152,8 @@ import Foundation
     /// The journal as a round that applied all of it left it. A round that finds it the same,
     /// and is sent nothing, has nothing to do here.
     private var settled: (revision: UUID, enabled: Set<ICloudCategory>, at: Date)?
+    /// Minutes in a row with nothing of Vane on screen; see `polls`.
+    private var unseen = 0
     private func revoke() {
         syncAgain = false; settled = nil
         generation &+= 1
@@ -180,19 +182,20 @@ import Foundation
             // sync captures everything. Activation only skips a sync the poll just ran; a
             // dirty-category capture needs change marks from each local owner first.
             MainActor.assumeIsolated {
-                guard let self, (self.lastSuccess?.timeIntervalSinceNow ?? -.infinity) < -60 else { return }
+                guard let self else { return }
+                self.unseen = 0     // what is changed now is sent within a minute of being covered again
+                guard (self.lastSuccess?.timeIntervalSinceNow ?? -.infinity) < -60 else { return }
                 Task { @MainActor in await self.syncNow() }
             }
         }
         polling = Task { [weak self] in
-            var unseen = 0
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(60), tolerance: .seconds(15)) } catch { return }
                 guard let self, !self.stopped else { return }
                 // A round that failed is tried again at the usual pace.
-                let seen = NSApplication.shared.isActive || NSApplication.shared.occlusionState.contains(.visible)
-                unseen = seen || self.lastError != nil ? 0 : unseen + 1
-                if Self.polls(unseen: unseen) { await self.syncNow() }
+                let seen = NSApplication.shared.occlusionState.contains(.visible)
+                self.unseen = seen || self.lastError != nil ? 0 : self.unseen + 1
+                if Self.polls(unseen: self.unseen) { await self.syncNow() }
             }
         }
         Task {

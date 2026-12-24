@@ -26,8 +26,8 @@ import AVFoundation
             if phase == .active {
                 model.browser.archiveIdle()
                 // Control Center, a notification or a Face ID prompt also ends here: no second
-                // exchange within a minute for those. Coming back from another app always syncs.
-                if away || (model.sync.lastSuccess?.timeIntervalSinceNow ?? -.infinity) < -60 { Task { await model.sync.run() } }
+                // exchange within a minute for those, unless the last one failed. Coming back from another app always syncs.
+                if away || model.sync.status != "Up to date" || (model.sync.lastSuccess?.timeIntervalSinceNow ?? -.infinity) < -60 { Task { await model.sync.run() } }
                 away = false
             }
             // Pending tab and history writes land before the app can be suspended.

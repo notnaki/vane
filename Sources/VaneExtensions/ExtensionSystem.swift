@@ -104,6 +104,15 @@ import vane
         return signal
     }()
 
+    /// A Mac locked and unlocked again between two looks is still "locked" once, as in Chrome.
+    private static let screenLocked: ExtensionSignal = {
+        let signal = ExtensionSignal()
+        DistributedNotificationCenter.default().addObserver(forName: SessionLock.screenIsLocked, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { signal.fire() }
+        }
+        return signal
+    }()
+
     // MARK: power
 
     private static var assertions: [String: IOPMAssertionID] = [:]
@@ -185,7 +194,7 @@ import vane
         case "idle.watch":
             // Chrome polls once a second while anything listens. Not all day and night, though.
             let seconds = threshold(arguments["seconds"])
-            return await ExtensionSignal().watch(after: arguments["after"] as? String,
+            return await screenLocked.watch(after: arguments["after"] as? String,
                 every: .seconds(nextLook(state: idleState(threshold: seconds), withoutInput: secondsWithoutInput, threshold: seconds,
                                          asleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0))) { idleState(threshold: seconds) }
         case "i18n.detect": return detectLanguage(arguments["text"] as? String ?? "")
