@@ -249,7 +249,7 @@ struct RootView: View {
         let presenting = UIApplication.shared.connectedScenes.contains {
             ($0 as? UIWindowScene)?.keyWindow?.rootViewController?.presentedViewController != nil
         }
-        guard browser.editing == nil, !menu, !presenting,
+        guard browser.editing == nil, !menu, !presenting, browser.selected?.isFullscreen != true,
               Date.now.timeIntervalSince(browser.externalOpen ?? .distantPast) > 3 else { return }
         browser.editing = .newTab
     }
@@ -602,35 +602,24 @@ struct PageMenu: View {
     }
     /// The menu closes on tap, so a kept page confirms with a success tap instead.
     static func confirm() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
-    /// Safari's aA: smaller and larger by steps, remembered for the site.
-    @State private var zoom: CGFloat?
     /// Reader's own size, for every article, as in Safari; the menu sets it while Reader is on.
     @AppStorage("readerSize") private var readerSize = 1.0
     private var textSize: some View {
-        let reading = tab.reading != nil
-        let current = reading ? readerSize : zoom ?? tab.zoom ?? SitePrefs.zoom(tab.url)
+        let current = tab.reading != nil ? CGFloat(readerSize) : tab.textSize
         let index = SitePrefs.zoomSteps.firstIndex { $0 >= current - 0.001 } ?? 3
         let percent = "\(Int((current * 100).rounded()))%"
-        func step(_ by: Int) {
-            let next = SitePrefs.zoomSteps[max(0, min(SitePrefs.zoomSteps.count - 1, index + by))]
-            if reading { return withAnimation(.smooth(duration: 0.2)) { readerSize = next } }
-            zoom = next; SitePrefs.applyZoom(next, to: tab.webView)
-            if tab.isPrivate { tab.zoom = next } else { SitePrefs.setZoom(next, for: tab.url) }
-        }
         return HStack {
             Text("Text Size")
             Spacer()
-            Button { step(-1) } label: { Image(systemName: "textformat.size.smaller").frame(width: 36, height: 36) }
+            Button { tab.stepTextSize(-1) } label: { Image(systemName: "textformat.size.smaller").frame(width: 36, height: 36) }
                 .disabled(index == 0).accessibilityLabel("Smaller Text").accessibilityValue(percent)
             Text(percent).monospacedDigit().font(.subheadline).frame(minWidth: 44)
                 .accessibilityHidden(true)
-            Button { step(1) } label: { Image(systemName: "textformat.size.larger").frame(width: 36, height: 36) }
+            Button { tab.stepTextSize(1) } label: { Image(systemName: "textformat.size.larger").frame(width: 36, height: 36) }
                 .disabled(index == SitePrefs.zoomSteps.count - 1).accessibilityLabel("Larger Text").accessibilityValue(percent)
         }
         .padding(.leading, 12).padding(.trailing, 4).frame(height: 44)
         .overlay(alignment: .top) { Color.primary.opacity(0.04).frame(height: 0.5).padding(.horizontal, 12) }
-        // Back or Forward to another site, with the menu still open: that site's own size.
-        .onChange(of: tab.url.host()) { zoom = nil }
     }
     private func tileLabel(_ title: String, _ symbol: String) -> some View {
         VStack(spacing: 3) {
@@ -992,6 +981,9 @@ struct SearchSheet: View {
     @State private var refusedCamera = false
     /// The engine's completions for what's typed (Settings → Search Suggestions).
     @State private var completions: [String] = []
+    /// The match a hardware keyboard's arrows are on; Return opens it.
+    @State private var picked: Match?
+    @State private var field: UITextField?
     private var text: String { browser.query }
 
     var body: some View {
@@ -1001,7 +993,10 @@ struct SearchSheet: View {
                     Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).opacity(0.5).accessibilityHidden(true)
                     TextField("Search…", text: Binding(get: { browser.query }, set: { browser.query = $0 }), selection: $selection)
                         .focused($focused).keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .submitLabel(.go).onSubmit { browser.go(typed: browser.query) }
+                        .submitLabel(.go).onSubmit { submit() }
+                        .onKeyPress(.downArrow) { move(1) }
+                        .onKeyPress(.upArrow) { move(-1) }
+                        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { field = $0.object as? UITextField }
                     if !text.isEmpty {
                         Button { browser.query = "" } label: { Image(systemName: "xmark.circle.fill").opacity(0.4) }
                             .accessibilityLabel("Clear")
@@ -1046,21 +1041,32 @@ struct SearchSheet: View {
                         .buttonStyle(.glass).padding(20).accessibilityLabel("Close")
                 }
             }
-            ScrollView {
-                Group { if idle { start } else { matches } }
-                    .padding(.horizontal, 12).padding(.bottom, 16)
+            ScrollViewReader { list in
+                ScrollView {
+                    Group { if idle { start } else { matches } }
+                        .padding(.horizontal, 12).padding(.bottom, 16)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .contentMargins(.bottom, keyboard, for: .scrollContent)
+                .contentMargins(.bottom, keyboard, for: .scrollIndicators)
+                // The focus stays in the field, so VoiceOver has to be told which row Return now opens.
+                .onChange(of: picked) {
+                    guard let picked else { return }
+                    list.scrollTo(picked)
+                    AccessibilityNotification.Announcement(title(picked)).post()
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
-            .contentMargins(.bottom, keyboard, for: .scrollContent)
-            .contentMargins(.bottom, keyboard, for: .scrollIndicators)
         }
         .frame(maxWidth: 600)
         .background(Color(.secondarySystemBackground), in: UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous))
         .background(Color(.secondarySystemBackground).ignoresSafeArea(edges: .bottom).padding(.top, 26))
         .padding(.top, browser.selected == nil ? 110 : 70)
+        // Escape. A shortcut works wherever the focus is; the text field keeps the key while it is composing.
+        .background { Button("Close") { if !composing { browser.editing = nil } }.keyboardShortcut(.cancelAction).hidden() }
         .onAppear(perform: begin)
         .onChange(of: browser.editing) { begin() }
         .onChange(of: browser.externalOpen) { scanning = false }
+        .onChange(of: text) { picked = nil }
         // Taking focus puts the caret at the end, undoing the select-all set before it: select the
         // address again once the field has focus, or typing a new one tacked it onto the old.
         .onChange(of: focused) {
@@ -1085,6 +1091,49 @@ struct SearchSheet: View {
         browser.query = query
         selection = TextSelection(range: query.startIndex..<query.endIndex)
         focused = true
+    }
+
+    /// What is listed while typing, in order: what you typed itself, the engine's completions, then history.
+    private enum Match: Hashable { case typed, phrase(String), visit(Visit) }
+    private var phrases: [String] { completions.filter { $0.caseInsensitiveCompare(text) != .orderedSame } }
+    private var rows: [Match] {
+        let words = phrases.map { Match.phrase($0) }, visits = browser.suggestions(for: text).map { Match.visit($0) }
+        return (blank ? [] : [Match.typed]) + words + visits
+    }
+    private var blank: Bool { text.allSatisfy(\.isWhitespace) }
+    private func title(_ match: Match) -> String {
+        switch match {
+        case .typed: text
+        case .phrase(let phrase): phrase
+        case .visit(let visit): visit.title
+        }
+    }
+    private func open(_ match: Match) {
+        switch match {
+        case .typed: browser.go(typed: text)
+        case .phrase(let phrase): browser.go(browser.engine.url(for: phrase))
+        case .visit(let visit): browser.go(visit.url)
+        }
+    }
+    /// A Japanese or Chinese keyboard is choosing characters: the arrows and Escape are its own.
+    private var composing: Bool { field?.markedTextRange != nil }
+    private func submit() {
+        // The list may have changed under the arrows' choice: only what still shows opens.
+        if let picked, rows.contains(picked) { return open(picked) }
+        // Return takes the field's focus, and with nothing to open that left typing and Escape dead.
+        // On iPhone, Go puts the keyboard away.
+        guard !blank else {
+            if UIDevice.current.userInterfaceIdiom == .pad { Task { focused = true } }
+            return
+        }
+        open(.typed)
+    }
+    private func move(_ step: Int) -> KeyPress.Result {
+        guard !idle, !composing, picked != nil || step > 0 else { return .ignored }
+        let rows = rows, next = (picked.flatMap { rows.firstIndex(of: $0) } ?? -1) + step
+        guard !rows.isEmpty else { return .ignored }
+        picked = next < 0 ? nil : rows[min(next, rows.count - 1)]
+        return .handled
     }
 
     /// Nothing typed yet (or only the page's own address).
@@ -1160,11 +1209,12 @@ struct SearchSheet: View {
         VStack(spacing: 2) {
             if let destination = Browser.otherApp(text) ?? browser.destination(for: text) {
                 let search = destination == browser.engine.url(for: text.trimmingCharacters(in: .whitespacesAndNewlines))
-                Row(title: search ? "Search for \u{201C}\(text)\u{201D}" : destination.absoluteString,
-                    icon: AnyView(Image(systemName: search ? "magnifyingglass" : "arrow.up.right"))) { browser.go(typed: text) }
+                Row(title: search ? "Search for \u{201C}\(text)\u{201D}" : destination.absoluteString, selected: picked == .typed,
+                    icon: AnyView(Image(systemName: search ? "magnifyingglass" : "arrow.up.right"))) { open(.typed) }
+                    .id(Match.typed)
             }
-            ForEach(completions.filter { $0.caseInsensitiveCompare(text) != .orderedSame }, id: \.self) { phrase in
-                Row(title: phrase, icon: AnyView(Image(systemName: "magnifyingglass").opacity(0.5))) { browser.go(browser.engine.url(for: phrase)) } trailing: {
+            ForEach(phrases, id: \.self) { phrase in
+                Row(title: phrase, selected: picked == .phrase(phrase), icon: AnyView(Image(systemName: "magnifyingglass").opacity(0.5))) { open(.phrase(phrase)) } trailing: {
                     // Safari's arrow: the phrase into the field, to keep typing from it.
                     Button { browser.query = phrase + " "; selection = nil } label: {
                         Image(systemName: "arrow.up.left").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
@@ -1174,11 +1224,13 @@ struct SearchSheet: View {
                 }
                 // A button inside the row's own button: one element, with the arrow as an action on it.
                 .accessibilityAction(named: "Use \(phrase)") { browser.query = phrase + " "; selection = nil }
+                .id(Match.phrase(phrase))
             }
             ForEach(browser.suggestions(for: text), id: \.self) { visit in
-                Row(title: visit.title, icon: AnyView(SiteIcon(url: visit.url, size: 18))) { browser.go(visit.url) } trailing: {
+                Row(title: visit.title, selected: picked == .visit(visit), icon: AnyView(SiteIcon(url: visit.url, size: 18))) { open(.visit(visit)) } trailing: {
                     Text(host(visit.url)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
+                .id(Match.visit(visit))
             }
         }
         .padding(.top, 4)
@@ -1551,7 +1603,7 @@ struct BookmarksView: View {
         }
         let parts = [count(.spaces, "Space", "Spaces"), count(.pinnedTabs, "pinned tab", "pinned tabs"),
                      count(.sidebarFolders, "folder", "folders"), count(.favourites, "favourite", "favourites")].compactMap { $0 }
-        guard !parts.isEmpty else { return "Nothing new: this iPhone already has everything in this backup." }
+        guard !parts.isEmpty else { return "Nothing new: this \(UIDevice.current.model) already has everything in this backup." }
         return "Added " + ListFormatter.localizedString(byJoining: parts) + ". What was already here is unchanged."
     }
     private static func ask(_ data: Data, wrong: Bool, library: Library, sync: Sync, file: URL?) {
@@ -1630,7 +1682,7 @@ struct SettingsView: View {
                 Section {
                     Button { choosing = true } label: { Self.row("Import from Mac Backup…", "square.and.arrow.down.fill", .cyan) }
                 } footer: {
-                    Text("Adds the Spaces, favourites, pinned tabs and folders from a backup exported in Vane on your Mac that this iPhone doesn't have yet. Nothing already here is changed.")
+                    Text("Adds the Spaces, favourites, pinned tabs and folders from a backup exported in Vane on your Mac that this \(UIDevice.current.model) doesn't have yet. Nothing already here is changed.")
                 }
                 Section {
                     NavigationLink {
@@ -1841,7 +1893,7 @@ struct SpaceSwitcher: View {
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(order, id: \.self) { profile in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(profile == Local.profile ? "On This iPhone" : library.profileName(profile) ?? "Profile")
+                            Text(profile == Local.profile ? "On This \(UIDevice.current.model)" : library.profileName(profile) ?? "Profile")
                                 .font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.bottom, 4)
                                 .accessibilityAddTraits(.isHeader)
                             ForEach(groups[profile] ?? []) { space in row(space) }

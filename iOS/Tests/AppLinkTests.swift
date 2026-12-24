@@ -168,6 +168,30 @@ final class AppLinkTests: XCTestCase {
         XCTAssertFalse(delegate.tapped)
     }
 
+    /// ⌘-click and a mouse's wheel click leave the page where it is. A script's own click doesn't count.
+    @MainActor func testACommandClickOpensATabOfItsOwn() {
+        let delegate = PageDelegate(), web = WKWebView(), before = PopupOpener.shared.openInNewTab
+        defer { PopupOpener.shared.openInNewTab = before }
+        var shown: [Bool] = []
+        PopupOpener.shared.openInNewTab = { _, show in shown.append(show) }
+        let clicks = [FakeAction(.linkActivated, user: true, keys: .command), FakeAction(.linkActivated, user: true, keys: [.command, .shift]),
+                      FakeAction(.linkActivated, user: true, button: .button(3)), FakeAction(.linkActivated, user: false, keys: .command),
+                      FakeAction(.linkActivated, user: true, button: .primary)]
+        for action in clicks {
+            _ = Unmanaged.passRetained(action)
+            delegate.webView(web, decidePolicyFor: action, preferences: WKWebpagePreferences()) { _, _ in }
+        }
+        XCTAssertEqual(shown, [false, true, false])
+    }
+
+    func testTextSizeStepsAndGoesBackTo100Percent() {
+        XCTAssertEqual(SitePrefs.zoom(from: 1, step: 1), 1.15)
+        XCTAssertEqual(SitePrefs.zoom(from: 1, step: -1), 0.85)
+        XCTAssertEqual(SitePrefs.zoom(from: 3, step: 1), 3)
+        XCTAssertEqual(SitePrefs.zoom(from: 0.5, step: -1), 0.5)
+        XCTAssertEqual(SitePrefs.zoom(from: 1.75, step: nil), 1)
+    }
+
     /// A site's phone and desktop addresses share one choice: each sends the other's browser away.
     func testDesktopChoiceIsForTheSite() {
         for (host, site) in [("m.facebook.com", "facebook.com"), ("www.facebook.com", "facebook.com"), ("en.m.wikipedia.org", "en.wikipedia.org"),
@@ -185,8 +209,12 @@ final class AppLinkTests: XCTestCase {
 
 /// A main-frame navigation as WebKit would report it.
 private final class FakeAction: WKNavigationAction {
-    private let type: WKNavigationType, user: Bool, redirected: Bool
-    init(_ type: WKNavigationType, user: Bool, redirect: Bool = false) { self.type = type; self.user = user; redirected = redirect; super.init() }
+    private let type: WKNavigationType, user: Bool, redirected: Bool, keys: UIKeyModifierFlags, button: UIEvent.ButtonMask
+    init(_ type: WKNavigationType, user: Bool, redirect: Bool = false, keys: UIKeyModifierFlags = [], button: UIEvent.ButtonMask = []) {
+        self.type = type; self.user = user; redirected = redirect; self.keys = keys; self.button = button; super.init()
+    }
+    override var modifierFlags: UIKeyModifierFlags { keys }
+    override var buttonNumber: UIEvent.ButtonMask { button }
     override var navigationType: WKNavigationType { type }
     override var request: URLRequest { URLRequest(url: URL(string: "https://example.com/file.zip")!) }
     override var targetFrame: WKFrameInfo? { nil }
