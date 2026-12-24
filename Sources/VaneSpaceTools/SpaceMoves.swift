@@ -40,6 +40,7 @@ extension Spaces {
         // at home, and its snapshot is still the wander's.
         parked[url.absoluteString] = tab.currentURL == url ? tab.snapshot
             : Parked(title: TabStore.homeTitle(known: tab.history.title(for: url), url: url))
+        parked[url.absoluteString]?.lastUsed = .now     // moving it is using it
         Suspension.SpaceState.save(parked, space: spaceID, profileID: store.profileID,
                                    in: Store.directory)
         ProfileManager.shared.updateSpace(space)
@@ -90,6 +91,7 @@ extension Spaces {
         // the snapshot was drawn with this profile's cookies, the other profile must load fresh.
         parked[url.absoluteString] = sameProfile && tab.currentURL == url ? tab.snapshot
             : Parked(title: TabStore.homeTitle(known: tab.history.title(for: url), url: url))
+        parked[url.absoluteString]?.lastUsed = .now     // moving it is using it
         let sourceSpace = store.currentSpaceID
         let sourcePage = tab.currentURL
         guard await Suspension.SpaceState.saveAsync(parked, space: spaceID, profileID: profile,

@@ -1,6 +1,7 @@
 import XCTest
 @testable import vane
 @testable import VaneDownloads
+@testable import VaneEasel
 @testable import VaneExtensions
 
 @MainActor final class CaptureMediaTests: XCTestCase {
@@ -11,6 +12,30 @@ import XCTest
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         return directory
     }
+    /// The browser's key monitor runs before AppKit could offer the overlay its own keys.
+    func testAFinishedCaptureKeepsItsOwnCommandKeys() throws {
+        TestEnvironment.prepare()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless,
+                              backing: .buffered, defer: false)     // never shown; a deferred one has no number
+        window.isReleasedWhenClosed = false
+        let overlay = CaptureResultOverlay(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        window.contentView?.addSubview(overlay)
+        let toggle = Keybindings.actions[.toggleSidebar]
+        defer { Keybindings.actions[.toggleSidebar] = toggle; overlay.removeFromSuperview() }
+        var saved = 0, toggled = 0
+        overlay.saveCapture = { saved += 1 }
+        Keybindings.actions[.toggleSidebar] = { toggled += 1 }
+        let press = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "s",
+            charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1))
+        XCTAssertTrue(window.makeFirstResponder(overlay))
+        XCTAssertTrue(Keybindings.handle(press))
+        XCTAssertEqual([saved, toggled], [1, 0])
+        window.makeFirstResponder(nil)
+        XCTAssertTrue(Keybindings.handle(press))
+        XCTAssertEqual([saved, toggled], [1, 1], "anywhere else it is still Toggle Sidebar")
+    }
+
     func testSavedCaptureAppearsInExistingMediaAndSurvivesRelaunch() async throws {
         let root = try directory(), profile = UUID()
         let downloads = Downloads(profileID: profile, directory: root, sandboxed: true)

@@ -763,6 +763,18 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         return nil
     }
 
+    /// The view holding the keyboard, when it has ⌘ keys of its own (`TakesCommandKeys`), gets
+    /// them ahead of the browser's.
+    static func overlayTakes(_ event: NSEvent, in window: NSWindow?) -> Bool {
+        guard event.modifierFlags.contains(.command) else { return false }
+        var view = window?.firstResponder as? NSView
+        while let v = view {
+            if v is any TakesCommandKeys { return v.performKeyEquivalent(with: event) }
+            view = v.superview
+        }
+        return false
+    }
+
     /// Arc's ⌘Z after a close: the tab closed a moment ago comes back, but only while ⌘Z
     /// has nothing else to undo — no address bar or rename field, no caret in the page
     /// (`PageFocus`), and nothing on the focused responder's undo stack. Anywhere else ⌘Z
@@ -810,6 +822,7 @@ package enum Command: String, CaseIterable, Codable, Sendable {
             popup.close()
             return true
         }
+        if overlayTakes(event, in: event.window ?? NSApp.keyWindow) { return true }
         if let duplicate = easelDuplicate(b, in: event.window ?? NSApp.keyWindow) { duplicate(); return true }
         if b == undoClose, reopensJustClosed(in: event.window ?? NSApp.keyWindow) { return true }
         guard let cmd = command(for: b), let action = actions[cmd] else {
@@ -893,6 +906,10 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         return false
     }
 }
+
+/// A view over the page with ⌘ keys of its own, in `performKeyEquivalent`. `Keybindings.handle`
+/// runs before AppKit would ask it: a finished capture's ⌘S is Save, not Toggle Sidebar.
+@MainActor package protocol TakesCommandKeys: NSView {}
 
 extension NSEvent {
     /// What a shortcut check compares, in place of `charactersIgnoringModifiers`. Key events

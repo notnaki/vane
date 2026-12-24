@@ -59,7 +59,7 @@ remain separate. Local copies cannot protect against loss of the disk.
 
 | State | What comes back |
 | --- | --- |
-| Regular profiles/windows | Every regular profile's most recently saved window rows; active profile opens last. Profiles may have been saved at different times. |
+| Regular profiles/windows | Every regular profile's most recently saved window rows; active profile opens last. Profiles may have been saved at different times. A profile whose last window was closed while another profile's window stayed open is left closed; its rows return when that profile is opened again. |
 | Tabs, pinned pages, duplicates | Saved identities, order, current URLs, pinned home URLs, names, selected tab, and supported splits with orientation and divider sizes. |
 | Vane Spaces | Saved Space identities and definitions, plus available sidecars. Deleted/moved Spaces are not resurrected by stale window rows. |
 | macOS desktop Spaces/window geometry | Desktop assignment, window placement, and fullscreen arrangement are not recorded by the session format. |

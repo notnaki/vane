@@ -187,8 +187,9 @@ import SQLite3
                 XCTAssertEqual(toast.owner, ObjectIdentifier(owner))
                 XCTAssertEqual(toast.action?.title, "Retry")
             } else {
-                XCTAssertEqual(Toasts.shared.current?.id, previousToast,
-                               "A retry must not publish into another profile or private window")
+                // Its owner, not `previousToast`: one left by an earlier test can time out meanwhile.
+                XCTAssertNotEqual(Toasts.shared.current?.owner, ObjectIdentifier(owner),
+                                  "A retry must not publish into another profile or private window")
             }
             XCTAssertFalse(window.isVisible)
             XCTAssertFalse(window.isKeyWindow)

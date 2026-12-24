@@ -753,6 +753,9 @@ package struct TitleReveal: Equatable, Sendable {
     /// five of them is a home the sixth quietly forgets.
     @Published package var kind: TabKind = .today {
         didSet {
+            // Pinned rows have no idle clock. One unpinned after a month unvisited would be
+            // archived within the minute, so Today's starts as it arrives there.
+            if oldValue != .today, kind == .today { lastQuiet = .now }
             // The name a row wears is frozen against the page it stands for, so it is
             // written and dropped in the same breath as that page — see
             // `TidyTitles.recordPinnedName`. The old home is still in the field on the way
@@ -833,6 +836,16 @@ package struct TitleReveal: Equatable, Sendable {
     /// auto-archive sweep. A tab that played for eight hours has not been idle for eight
     /// hours, and `Archive.idle` starts its clock here. `.distantPast` until it plays.
     package var lastQuiet = Date.distantPast
+    /// What is written down for the next launch: the clock `Archive.idle` reads, which a tab
+    /// still playing has not started.
+    var lastUsed: Date {
+        max(lastActive, lastQuiet, inMeetCall || TabAudio.isPlaying(self) ? Self.usedNow : .distantPast)
+    }
+    /// Now, for a tab in use for as long as it stays there. By ten minutes, so that an autosave
+    /// with nothing else to say finds the file as it is.
+    static var usedNow: Date {
+        Date(timeIntervalSinceReferenceDate: (Date.now.timeIntervalSinceReferenceDate / 600).rounded(.down) * 600)
+    }
     /// Where a suspended tab is parked, and the state it comes back with.
     private(set) var parkedURL: URL?
     private var parkedState: Data?
@@ -1547,7 +1560,8 @@ package struct TitleReveal: Equatable, Sendable {
         // A host label is a placeholder, not a name: written down it comes back as the
         // name, and the row is called "github.com" for good. See `TabStore.parkedTitle`.
         let snapshot = Parked(title: TidyTitles.realTitle(title, at: currentURL) ? title : "",
-                              state: parkedState ?? existingWeb?.interactionState as? Data, needsRecovery: needsRecovery)
+                              state: parkedState ?? existingWeb?.interactionState as? Data, needsRecovery: needsRecovery,
+                              lastUsed: lastUsed)
         Tab.captureSnapshots?[ObjectIdentifier(self)] = (self, currentURL, snapshot)
         return snapshot
     }
@@ -1732,6 +1746,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// Come up already suspended, so restoring thirty tabs costs one WebContent process
     /// instead of thirty. The strip still has a title and a favicon.
     package func park(url: URL, _ p: Parked) {
+        if let used = p.lastUsed { lastActive = Archive.clock(saved: used, notBefore: Prefs.idleClocksStart) }
         if routeEasel(url, parked: true) { return }
         if let page = VanePage(url) { routeVanePage(page, parked: true); return }
         leaveEasel()
@@ -3701,6 +3716,8 @@ package struct Stash {
     /// longer describes what is on disk is thrown away rather than drawn over the top of it.
     /// Nil for a stash that was never on disk, which matches nothing.
     package var fingerprint: SpaceFingerprint?
+    /// When its tabs' clocks were last written down. See `TabStore.saveStashesInUse`.
+    var saved = Date.now
 
     package init(tabs: [Tab], pins: Pins, todayShape: Pins, splits: [Split], current: Tab.ID? = nil,
                  fingerprint: SpaceFingerprint? = nil) {
@@ -3968,6 +3985,7 @@ package struct Stash {
                     .map { $0.tabs.compactMap { id in tabs.first { $0.id == id } } } ?? [old]
             } ?? []
             // The tab being left behind starts its idle clock now, not when it was opened.
+            leftPanes.forEach { $0.lastActive = .now }
             if let old = previousTab {
                 old.lastActive = .now
                 // Whatever the sidebar does now: a hidden sidebar can still be peeked open.
@@ -3994,8 +4012,12 @@ package struct Stash {
                 for old in leftPanes where old.existingWeb != nil && !isTabLocked(old.id) {
                     PictureInPicture.enterIfPlaying(old)
                 }
-                if let selectedTab, selectedTab.existingWeb != nil {
-                    PictureInPicture.exitIfAuto(selectedTab)
+                // Every pane arrived at, as every pane left was asked.
+                let arrived = splits.first { split in
+                    current.map(split.contains) == true && oldValue.map(split.contains) != true
+                }.map { split in tabs.filter { split.contains($0.id) } } ?? [selectedTab].compactMap { $0 }
+                for tab in arrived where tab.existingWeb != nil && !isTabLocked(tab.id) {
+                    PictureInPicture.exitIfAuto(tab)
                 }
             }
             extensions.sync()
@@ -4717,7 +4739,7 @@ package struct Stash {
             restored.append(tab)
             let parked = Parked(title: entry.title ?? "",
                                 state: entry.state.flatMap { Data(base64Encoded: $0) },
-                                needsRecovery: entry.needsRecovery == true)
+                                needsRecovery: entry.needsRecovery == true, lastUsed: entry.lastUsed)
             let home = entry.home.flatMap(URL.init(string:))
             tab.workspaceName = entry.customName.flatMap {
                 TidyTitles.restoredName($0, at: kind == .today ? url : home ?? url, in: profileID, besides: tab)
@@ -5793,6 +5815,11 @@ package struct Stash {
     @discardableResult
     package func saveCurrentSpace() -> Bool {
         SharedTabs.flush()
+        // What is on screen is in use now, not when it was selected, and this writes that
+        // clock down. Every way out of a Space comes through here: a switch, a profile hop,
+        // a closed window, a quit. Not `lastActive`: an autosave is not a visit, and ⌃⇥ goes
+        // by those.
+        if !isParked { onScreenTabs.forEach { $0.lastQuiet = max($0.lastQuiet, Tab.usedNow) } }
         guard !isPrivate, !isLittle,
               let id = currentSpaceID, var space = spaces.first(where: { $0.id == id })
         else { return true }
@@ -5831,14 +5858,15 @@ package struct Stash {
         // file.
         //
         // Two rows genuinely sharing a url — the same page open twice — are indistinguishable
-        // in a file keyed by url, and the last one written wins. That was as true before this
+        // in a file keyed by url, and the last one written wins, with the later of the two
+        // clocks (see `file`). That was as true before this
         // field existed; re-keying by row identity instead would mean a migration and a new
         // id on disk, for a file whose one job is url → state.
         var parked: [String: Parked] = [:]
         for t in tabs {
             guard let e = TabStore.sidecarEntry(page: t.currentURL, home: t.homeURL,
                                                 snapshot: t.snapshot) else { continue }
-            parked[e.key] = e.parked
+            parked.file(e)
         }
         let savedState = Suspension.SpaceState.enqueueSave(parked, space: id, profileID: profileID, in: Store.directory)
         // And which tab the Space is being left on, so switching back lands on it rather
@@ -5897,7 +5925,7 @@ package struct Stash {
         for tab in stash.tabs {
             guard let entry = TabStore.sidecarEntry(page: tab.currentURL, home: tab.homeURL,
                                                     snapshot: tab.snapshot) else { continue }
-            parked[entry.key] = entry.parked
+            parked.file(entry)
         }
         let saved = background
             ? Suspension.SpaceState.enqueueSave(parked, space: id, profileID: profileID, in: Store.directory)
@@ -5927,6 +5955,16 @@ package struct Stash {
     /// After tabs left a Space this window keeps behind the one it shows: its record on disk
     /// goes with them, or they would be back at the next launch.
     func writeStash(_ id: UUID) { _ = saveStashedSpace(id, background: true) }
+
+    /// A tab can go on playing in a Space behind this one, whose record still has the clock it
+    /// was left with. Written again with the session, or a relaunch would archive the tab for
+    /// the hours it was heard.
+    func saveStashesInUse() {
+        for (id, stash) in stashes where stash.tabs.contains(where: { $0.lastUsed > stash.saved }) {
+            stashes[id]?.saved = .now
+            writeStash(id)
+        }
+    }
 
     package func saveStashedSpaceAsync(_ id: UUID) async -> Bool {
         guard let stash = stashes[id] else { return true }
@@ -5965,7 +6003,7 @@ package struct Stash {
         for tab in capturedPages {
             guard let entry = TabStore.sidecarEntry(page: tab.page, home: tab.home,
                                                     snapshot: tab.snapshot) else { continue }
-            parked[entry.key] = entry.parked
+            parked.file(entry)
         }
         let staged = await Suspension.SpaceState.stageSave(parked, space: id, profileID: profileID, in: Store.directory)
         guard staged.succeeded,
@@ -6090,12 +6128,23 @@ package struct Stash {
         // their rendering bridge only after the destination's entire outline and
         // selection are assigned; snapshot/protection revocation stays immediate.
         let leaving = currentSpaceID
+        let watched = onScreenTabs
         PerformanceLog.measure(.spaceSwitch, if: { currentSpaceID != leaving }) {
             sidebarObservation.withCompletedChanges {
                 switchSpace(to: requested)
             }
         }
         if currentSpaceID != leaving { Habits.switched(self, to: currentSpaceID) }
+        // A video being watched pops out here too. `current`'s didSet looks for the tab it is
+        // leaving in the strip, and a Space's tabs are out of it before the selection moves.
+        if currentSpaceID != leaving {
+            for tab in watched where tab.existingWeb != nil && !tabs.contains(where: { $0 === tab }) {
+                PictureInPicture.enterIfPlaying(tab)
+            }
+        }
+        // Today tabs that came back from disk had no `Tab` for the sweep to find until now.
+        // Due ones go as the Space opens, not up to a minute into using it.
+        if currentSpaceID != leaving { Archive.sweep([self]) }
     }
 
     private func switchSpace(to requested: Space) {

@@ -88,8 +88,8 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertEqual(WebAppRules.route(u("https://example.com/app/x"), apps: apps), "app")
         XCTAssertEqual(WebAppRules.route(u("https://example.com/blog"), apps: apps), "root")
         XCTAssertNil(WebAppRules.route(u("https://other.com/"), apps: apps))
-        // The same site from two profiles, nested under a root app: the tab's profile wins
-        // among the longest scopes, whatever order the folder lists them in.
+        // The same site from two profiles, nested under a root app: a tab's link only goes to
+        // an app made from the tab's own profile, whatever order the folder lists them in.
         let app = u("https://ex.com/app/"), root = u("https://ex.com/")
         let personal = WebAppRules.bundleID(scope: app, profile: "personal")
         let work = WebAppRules.bundleID(scope: app, profile: "work")
@@ -98,7 +98,10 @@ final class WebAppRulesTests: XCTestCase {
                      [(scope: app, id: personal), (scope: app, id: work), (scope: root, id: rootID)]] {
             XCTAssertEqual(WebAppRules.route(u("https://ex.com/app/x"), apps: apps, profile: "personal"), personal)
             XCTAssertEqual(WebAppRules.route(u("https://ex.com/app/x"), apps: apps, profile: "work"), work)
-            XCTAssertEqual(WebAppRules.route(u("https://ex.com/blog"), apps: apps, profile: "work"), rootID)
+            XCTAssertNil(WebAppRules.route(u("https://ex.com/blog"), apps: apps, profile: "work"),
+                         "the only app for this page is signed in as somebody else")
+            XCTAssertEqual(WebAppRules.route(u("https://ex.com/blog"), apps: apps, profile: "personal"), rootID)
+            XCTAssertEqual(WebAppRules.route(u("https://ex.com/blog"), apps: apps), rootID, "a link from another app")
         }
     }
 

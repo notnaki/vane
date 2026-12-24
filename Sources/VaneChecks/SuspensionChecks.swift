@@ -249,13 +249,17 @@ extension SnapshotPersistence {
         let spaceA = UUID(), spaceB = UUID()
         assert("a space with no sidecar loads empty",
                SpaceState.load(space: spaceA, profileID: profile, in: root).isEmpty)
-        SpaceState.save(["https://a.example/": Parked(title: "Alpha", state: state)],
+        let used = Date(timeIntervalSinceReferenceDate: 700_000_000)
+        SpaceState.save(["https://a.example/": Parked(title: "Alpha", state: state, lastUsed: used)],
                         space: spaceA, profileID: profile, in: root)
         SpaceState.save(["https://z.example/": Parked(title: "Zulu", state: nil)],
                         space: spaceB, profileID: profile, in: root)
         let backA = SpaceState.load(space: spaceA, profileID: profile, in: root)
         assert("a space's tab state round-trips",
                backA["https://a.example/"]?.state == state && backA["https://a.example/"]?.title == "Alpha")
+        assert("…and so does when it was last used, which nobody recorded for the other",
+               backA["https://a.example/"]?.lastUsed == used
+                   && SpaceState.load(space: spaceB, profileID: profile, in: root)["https://z.example/"]?.lastUsed == nil)
         assert("writing one space leaves the other alone",
                SpaceState.load(space: spaceB, profileID: profile, in: root)["https://z.example/"]?.title == "Zulu")
         assert("the sidecar is per profile",

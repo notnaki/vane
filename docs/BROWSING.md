@@ -14,8 +14,9 @@ in **Settings → General → Default browser**.
 ## The sidebar
 
 - **Favourites** belong to a profile and appear in every Space of that profile.
-- **Pinned** and **Today** tabs belong to a Space. Today tabs can archive themselves;
-  find them in **Library → Archived Tabs**. Right-click a row to pin or unpin it.
+- **Pinned** and **Today** tabs belong to a Space. Today tabs can archive themselves
+  after a time unused, which includes time Vane was closed; find them in
+  **Library → Archived Tabs**. Right-click a row to pin or unpin it.
 
 Press <kbd>⌘S</kbd> (**Toggle Sidebar**) to show or hide the sidebar. Each window
 remembers its own choice across all its Spaces. Hiding it also closes Library. In full
@@ -241,9 +242,10 @@ has play/pause, 15-second skips, a seek bar, and **Back to Tab**. Drag the seek 
 upward for finer scrubbing. Minimise it to keep listening from a small player in the
 sidebar.
 
-Leaving a tab with a playing video pops it out automatically. Muted videos, such as
-decorative background loops, are skipped. Turn this off in **Settings → General → Media
-and Notifications → Automatically enter Picture in Picture**.
+Leaving a tab with a playing video pops it out automatically, also when you leave it by
+switching Space or profile. Muted videos, such as decorative background loops, are
+skipped. Turn this off in **Settings → General → Media and Notifications → Automatically
+enter Picture in Picture**.
 
 **Pause All Media** (**View** menu or command bar) pauses everything playing in every
 window, Space, and profile, without switching tabs or waking sleeping ones. It never

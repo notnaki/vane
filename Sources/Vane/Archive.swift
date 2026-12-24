@@ -21,6 +21,13 @@ extension Prefs {
         ("After 30 days", 30 * 86_400),
         ("Never", 0),
     ]
+
+    /// No idle clock starts before this. A restored backup sets it: its tabs were last used
+    /// when the backup was made, and they came back to be used now.
+    package static var idleClocksStart: Date {
+        get { UserDefaults.vane.object(forKey: "idleClocksStart") as? Date ?? .distantPast }
+        set { UserDefaults.vane.set(newValue, forKey: "idleClocksStart") }
+    }
 }
 
 /// Arc's archive: where a Today tab goes when it is closed or auto-archived, so closing a
@@ -197,14 +204,21 @@ extension Prefs {
         now.timeIntervalSince(max(lastActive, lastQuiet))
     }
 
+    /// The clock a tab comes back from disk with. Never in the future: a Mac whose date was
+    /// put right since would leave the tab out of the archive until that date came round.
+    package nonisolated static func clock(saved: Date, notBefore start: Date, now: Date = .now) -> Date {
+        min(max(saved, start), now)
+    }
+
     // MARK: Running
 
     /// Called off `Suspension`'s one timer — see `Suspension.begin`. A minute of slop on a
     /// twelve-hour rule is not worth a second timer.
-    static func sweep(now: Date = .now) {
+    /// Also as a session or a Space comes back from disk, before it is drawn.
+    package static func sweep(_ stores: [TabStore] = TabStore.all, now: Date = .now) {
         let after = Prefs.archiveAfter
         guard after > 0 else { return }
-        for store in TabStore.all where !store.isPrivate {
+        for store in stores where !store.isPrivate {
             // `everyTab`, not `tabs`: a tab in a Space the window is keeping alive behind the
             // one it is showing has gone past its day like any other. See `Stash`.
             LibraryHooks.archiveIdleToday(store, now, after)

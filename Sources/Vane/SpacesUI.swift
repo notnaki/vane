@@ -786,7 +786,7 @@ package struct SpacePreviewList: View, Equatable {
     private let capturedPRs: [UUID: GitHub.Row]
     private let renderStore: TabStore?
     private let selection: Set<UUID>
-    private let scrollOffset: CGFloat
+    let scrollOffset: CGFloat
     private let tidyRunning: Bool
     private let pointer: SidebarPointer?
     private let splits: [Split]
@@ -905,10 +905,30 @@ package struct SpacePreviewList: View, Equatable {
 
     package nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity }
 
+    /// Whether a hosting tree drawing `shown` can be handed this capture instead. A lazy list
+    /// keeps the views of rows that have left it, so it can only take the same rows again. The
+    /// favourites' grid is always lazy.
+    func canReplace(_ shown: Self) -> Bool {
+        (!includingFavorites || favoriteItems.map { $0.tab.map(ObjectIdentifier.init) } == shown.favoriteItems.map { $0.tab.map(ObjectIdentifier.init) })
+            && eagerlyMountsVisibleRows == shown.eagerlyMountsVisibleRows && (eagerlyMountsVisibleRows
+            || rows.pinned.map(\.id) == shown.rows.pinned.map(\.id) && rows.today.map(\.id) == shown.rows.today.map(\.id))
+    }
+
     package enum Row {
         case folder(Folder, depth: Int = 0, showsArrivals: Bool = false)
         case blank(Tab, depth: Int = 0)
         case site(URL, TabKind, Tab? = nil, depth: Int = 0, pr: GitHub.Row? = nil, savedIndex: Int? = nil)
+
+        /// The same from one capture to the next, so a refreshed capture (`ProfileSpaceSlide.renew`)
+        /// moves its rows past a new one instead of drawing each of them again.
+        var id: String {
+            switch self {
+            case .folder(let folder, _, _): folder.id.uuidString
+            case .blank(let tab, _): tab.id.uuidString
+            case .site(let url, let kind, let tab, _, _, let index):
+                tab?.id.uuidString ?? "\(kind)-\(index ?? 0)-\(url.absoluteString)"
+            }
+        }
 
         package var depth: Int {
             switch self {
@@ -969,7 +989,7 @@ package struct SpacePreviewList: View, Equatable {
             if eagerlyMountsVisibleRows {
                 let shown = max(0, min(rows.count, budget))
                 VStack(spacing: Look.rowGap) {
-                    ForEach(Array(rows.prefix(shown).enumerated()), id: \.offset) { index, entry in
+                    ForEach(Array(rows.prefix(shown).enumerated()), id: \.element.id) { index, entry in
                         previewRow(entry, index: index, section: section)
                     }
                     if shown < rows.count {
@@ -978,7 +998,7 @@ package struct SpacePreviewList: View, Equatable {
                 }
             } else {
                 LazyVStack(spacing: Look.rowGap) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, entry in
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, entry in
                         previewRow(entry, index: index, section: section)
                     }
                 }
@@ -1533,15 +1553,15 @@ private struct SpaceSwipe: ViewModifier {
             // after travel settles; claim-time validation still rejects a mismatch.
             if self.preparedGeometryMatches(in: store) { return }
             self.invalidatePreparation()
-            self.discardStalePreparation()
+            let strip = store.strip
             guard !Motion.spaceReduced,
                   store.sidebarShown || (store.window as? VaneWindow)?.peekingSidebar == true,
-                  let host = store.window?.contentView as? BrowserWindowHost else { return }
-            let strip = store.strip
-            guard let index = strip.firstIndex(where: { $0.id == store.currentSpaceID }),
-                  let origin = store.swipeSpace else { return }
+                  let host = store.window?.contentView as? BrowserWindowHost,
+                  let index = strip.firstIndex(where: { $0.id == store.currentSpaceID }),
+                  let origin = store.swipeSpace else { self.discardStalePreparation(); return }
             let targets = Self.preparationTargets(around: index, in: strip)
             let adjacent = targets.map(\.space)
+            self.discardStalePreparation(except: Set(adjacent.map(\.id)))
             self.observePreparationPeers(for: Set(adjacent.map(\.profileID) + [origin.profileID]), in: store)
             // Two slides of two hosting trees each were one block of main thread (tens of
             // milliseconds on a full profile, past 200 at worst) that froze any input arriving
@@ -1553,11 +1573,21 @@ private struct SpaceSwipe: ViewModifier {
                       anchor.bounds.width > 0, anchor.bounds.height > 0 else { continue }
                 var slide: ProfileSpaceSlide?
                 steps.append { [unowned self] in
-                    let built = ProfileSpaceSlide(frame: anchor.convert(anchor.bounds, to: host),
-                        outgoing: store.swipePreview(in: origin, includingFavorites: favorites),
-                        incoming: store.swipePreview(in: target), drag: 0, direction: direction,
-                        source: store, includesFavorites: favorites, travelWidth: SidebarWidth.inWindow(store),
-                        attachesTrees: false)
+                    let frame = anchor.convert(anchor.bounds, to: host), width = SidebarWidth.inWindow(store)
+                    let outgoing = store.swipePreview(in: origin, includingFavorites: favorites)
+                    let incoming = store.swipePreview(in: target)
+                    let spare = self.stalePreparedSlides.firstIndex { $0.targetID == target.id }
+                        .map { self.stalePreparedSlides.remove(at: $0) }
+                    if let spare, spare.renew(outgoing: outgoing, incoming: incoming, frame: frame, direction: direction,
+                                              source: store, includesFavorites: favorites, travelWidth: width) {
+                        self.buildingSlides.append(spare)
+                        slide = spare
+                        return
+                    }
+                    spare?.discardPreparation()
+                    let built = ProfileSpaceSlide(frame: frame, outgoing: outgoing, incoming: incoming,
+                        drag: 0, direction: direction, source: store, includesFavorites: favorites,
+                        travelWidth: width, attachesTrees: false)
                     built.isHidden = true
                     // Listed before mounting, so a cancel the mount provokes revokes it too.
                     self.buildingSlides.append(built)
@@ -1645,9 +1675,14 @@ private struct SpaceSwipe: ViewModifier {
         preparedSlides.removeAll()
     }
 
-    private func discardStalePreparation() {
-        for slide in stalePreparedSlides { slide.discardPreparation() }
-        stalePreparedSlides.removeAll()
+    /// All but the newest for each of `targets`, which the next preparation refreshes.
+    private func discardStalePreparation(except targets: Set<UUID> = []) {
+        var kept = targets
+        stalePreparedSlides = stalePreparedSlides.reversed().filter { slide in
+            if kept.remove(slide.targetID) != nil { return true }
+            slide.discardPreparation()
+            return false
+        }
     }
 
     /// Memory pressure: drop the hidden swipe surfaces the way idle preparation does.

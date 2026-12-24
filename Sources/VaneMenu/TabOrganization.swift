@@ -29,6 +29,13 @@ import vane
         var tab: Tab?
         var customName: String? = nil
         var savedURL: URL? { home ?? url }
+        /// Moving a tab is using it: Auto Archive counts from here, as in `Spaces.move`.
+        @MainActor func movedNow() -> Record {
+            var moved = self
+            moved.parked.lastUsed = .now
+            tab?.lastQuiet = .now
+            return moved
+        }
     }
     private struct State {
         var space: Space
@@ -346,7 +353,7 @@ import vane
         let ids = Set(selected.filter { $0.spaceID != destination }.map(\.id))
         guard !ids.isEmpty else { message = "These tabs are already in that Space."; return false }
         var after = before
-        let moved = before.flatMap(\.records).filter { ids.contains($0.id) }
+        let moved = before.flatMap(\.records).filter { ids.contains($0.id) }.map { $0.movedNow() }
         let affected = Set(selected.filter { ids.contains($0.id) }.compactMap(\.spaceID) + [destination])
         for index in after.indices {
             after[index].records.removeAll { ids.contains($0.id) }
@@ -463,12 +470,12 @@ import vane
             // sidecar is URL-keyed; a wandered favourite must not overwrite Today.
             for tab in TabStore.all.first(where: { $0.sharesTabs && $0.profileID == profileID })?.tabs.filter({ $0.kind == .favourite }) ?? [] {
                 if let entry = TabStore.sidecarEntry(page: tab.currentURL, home: tab.homeURL, snapshot: tab.snapshot) {
-                    parked[entry.key] = entry.parked
+                    parked.file(entry)
                 }
             }
             for record in state.records {
                 guard let entry = TabStore.sidecarEntry(page: record.url, home: record.home, snapshot: record.parked) else { continue }
-                parked[entry.key] = entry.parked
+                parked.file(entry)
             }
             guard Suspension.SpaceState.save(parked, space: state.space.id, profileID: profileID, in: Store.directory) else {
                 message = "Could not save page state. No tabs were changed."
@@ -585,7 +592,7 @@ import vane
         let ids = Set(selected.filter { $0.spaceID != destination }.map(\.id))
         guard !ids.isEmpty else { message = "These tabs are already in that Space."; return false }
         var after = before
-        let moved = before.flatMap(\.records).filter { ids.contains($0.id) }
+        let moved = before.flatMap(\.records).filter { ids.contains($0.id) }.map { $0.movedNow() }
         let affected = Set(selected.filter { ids.contains($0.id) }.compactMap(\.spaceID) + [destination])
         for index in after.indices {
             after[index].records.removeAll { ids.contains($0.id) }
@@ -701,12 +708,12 @@ import vane
             // sidecar is URL-keyed; a wandered favourite must not overwrite Today.
             for tab in TabStore.all.first(where: { $0.sharesTabs && $0.profileID == profileID })?.tabs.filter({ $0.kind == .favourite }) ?? [] {
                 if let entry = TabStore.sidecarEntry(page: tab.currentURL, home: tab.homeURL, snapshot: tab.snapshot) {
-                    parked[entry.key] = entry.parked
+                    parked.file(entry)
                 }
             }
             for record in state.records {
                 guard let entry = TabStore.sidecarEntry(page: record.url, home: record.home, snapshot: record.parked) else { continue }
-                parked[entry.key] = entry.parked
+                parked.file(entry)
             }
             sidecarChanges[state.space.id] = parked
             let index = spaces.firstIndex { $0.id == state.space.id }!

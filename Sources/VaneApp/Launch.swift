@@ -120,7 +120,10 @@ if args.first == "import" {
     // After a backup restore, the restored library's identities, for iCloud to compare
     // against. Read before any window opens, so nothing the user does lands in between, and
     // before filter subscriptions start downloading. Local only, and given a few seconds at most.
-    if backupLaunchResult == .restored { await ICloudController.shared.recordRestoredLibrary() }
+    if backupLaunchResult == .restored {
+        Prefs.idleClocksStart = .now
+        await ICloudController.shared.recordRestoredLibrary()
+    }
 
     // Before any window: the refresh reattaches the compiled rules to every live web view, and
     // doing that to pages that are already loading is reconfiguring a load underneath itself.

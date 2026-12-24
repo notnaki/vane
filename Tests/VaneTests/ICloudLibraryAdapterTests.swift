@@ -575,6 +575,9 @@ import VaneCore
         space.layout = SpaceLayout(tabs: [.init(id: pageID, url: pageURL, kind: from, title: "Local page", customName: nil, home: from == .pinned ? pageURL : nil)], pins: from == .pinned ? originalShape : Pins(),
             today: from == .today ? originalShape : Pins(), splits: [], selected: nil)
         XCTAssertTrue(manager.updateSpace(space))
+        let used = Date.now.addingTimeInterval(-30 * 86_400)
+        XCTAssertTrue(Suspension.SpaceState.save([pageURL.absoluteString: Parked(title: "Local page", lastUsed: used)],
+                                                 space: space.id, profileID: pid, in: directory))
         let (controller, transport) = folderController(directory: directory, defaults: defaults, adapter: adapter)
         await controller.setMasterEnabled(true)
         XCTAssertNil(controller.lastError)
@@ -609,6 +612,9 @@ import VaneCore
         XCTAssertEqual(destinationShape.entries.first { $0.tab == pageID.uuidString }?.parent, nested.id)
         XCTAssertEqual(saved.tabs.first { $0.id == pageID }?.kind, to)
         XCTAssertEqual(saved.tabs.first { $0.id == pageID }?.url, pageURL, "Folder move must preserve the existing local page")
+        let row = try XCTUnwrap(Suspension.SpaceState.load(space: space.id, profileID: pid, in: directory)[pageURL.absoluteString])
+        XCTAssertEqual(row.title, "Local page")
+        XCTAssertEqual(row.lastUsed == nil, to == .today, "Auto Archive must not count a page's time as a pin")
         let reopened = try ICloudJournal(directory: directory)
         let readback = await reopened.items(enabled: [.sidebarFolders])
         XCTAssertEqual(readback.count, 2)

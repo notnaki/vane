@@ -217,7 +217,7 @@ import UniformTypeIdentifiers
     }
 }
 
-@MainActor private final class CaptureResultOverlay: NSView {
+@MainActor final class CaptureResultOverlay: NSView, TakesCommandKeys {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     var image: NSImage?
@@ -296,14 +296,20 @@ import UniformTypeIdentifiers
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { cancel?() }
         else if event.keyCode == 36 || event.keyCode == 76 { copyCapture?() }
-        else if event.modifierFlags.contains(.command) {
-            switch event.chordCharacters?.lowercased() {
-            case "c": copyCapture?()
-            case "s": saveCapture?()
-            case "e": editCapture?()
-            default: break
-            }
+    }
+    /// Not `keyDown`: the browser's own keys come first there, and ⌘S is Toggle Sidebar.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+              let focus = window?.firstResponder as? NSView, focus.isDescendant(of: self)
+        else { return super.performKeyEquivalent(with: event) }
+        switch event.chordCharacters?.lowercased() {
+        // Text selected in "Send To…" is what is being copied.
+        case "c" where (focus as? NSText)?.selectedRange.length ?? 0 == 0: copyCapture?()
+        case "s": saveCapture?()
+        case "e": editCapture?()
+        default: return super.performKeyEquivalent(with: event)
         }
+        return true
     }
     override func scrollWheel(with event: NSEvent) {}
     override func mouseDown(with event: NSEvent) { cancel?() }

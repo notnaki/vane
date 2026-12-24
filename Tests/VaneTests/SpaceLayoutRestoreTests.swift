@@ -37,6 +37,119 @@ import XCTest
                                   unlocked: Set(saved.layout.protectedFolders.map(\.id)))
     }
 
+    /// Auto Archive counts the time Vane was closed: the clock comes back with the tab.
+    func testIdleClockSurvivesARelaunchAndUnpinningStartsItAgain() throws {
+        let quit = store()
+        let now = Date.now, day: TimeInterval = 86_400
+        func entry(_ name: String, _ kind: TabKind, used: Date?) -> Session.Entry {
+            .init(id: UUID().uuidString, url: "https://example.test/\(name)", title: name, kind: kind,
+                  home: kind == .today ? nil : "https://example.test/\(name)", lastUsed: used)
+        }
+        let old = now.addingTimeInterval(-2 * day)
+        let saved = [entry("pin", .pinned, used: old), entry("old", .today, used: old),
+                     entry("recent", .today, used: now.addingTimeInterval(-60)), entry("unknown", .today, used: nil),
+                     entry("selected", .today, used: old)]
+        let back = TabStore(profileID: quit.profileID, space: quit.currentSpace, session: saved,
+                            selected: saved.last?.id.flatMap(UUID.init(uuidString:)))
+        defer { back.window = nil; TabStore.all.removeAll { $0 === back }; SharedTabs.release(back.everyTab) }
+        func names() -> [String] { back.tabs.map { $0.currentURL?.lastPathComponent ?? "" } }
+        XCTAssertEqual(names(), ["pin", "old", "recent", "unknown", "selected"])
+        // Written down again as it came back, not as "now".
+        let row = try XCTUnwrap(back.tabs.first { $0.currentURL?.lastPathComponent == "old" })
+        XCTAssertEqual(row.lastUsed.timeIntervalSince(old), 0, accuracy: 1)
+        XCTAssertEqual(row.snapshot.lastUsed?.timeIntervalSince(old) ?? .infinity, 0, accuracy: 1)
+
+        back.archiveIdleToday(now: now, after: day)
+        XCTAssertEqual(names(), ["pin", "recent", "unknown", "selected"])
+        let pin = try XCTUnwrap(back.tabs.first)
+        pin.kind = .today
+        back.archiveIdleToday(now: now, after: day)
+        XCTAssertTrue(back.tabs.contains { $0 === pin }, "an unpinned row is not archived for its time as a pin")
+
+        // A Space not opened since had no tabs for the sweep to find: they go as it opens.
+        var cold = ProfileManager.shared.createSpace(name: "Cold", in: quit.profileID)
+        cold.tabURLs = ["left", "read"].map { URL(string: "https://example.test/\($0)")! }
+        XCTAssertTrue(ProfileManager.shared.updateSpace(cold))
+        XCTAssertTrue(Suspension.SpaceState.save([
+            "https://example.test/left": Parked(title: "Left", lastUsed: now.addingTimeInterval(-60 * day)),
+            "https://example.test/read": Parked(title: "Read", lastUsed: now)
+        ], space: cold.id, profileID: quit.profileID, in: Store.directory))
+        Spaces.rememberTab("https://example.test/read", in: cold.id)
+        back.switchTo(space: cold)
+        XCTAssertEqual(names(), ["read"])
+    }
+
+    /// What is on screen is in use until it is left, however long ago it was selected.
+    func testIdleClockStartsWhenATabIsLeftNotWhenItWasSelected() throws {
+        let store = store()
+        let old = Date.now.addingTimeInterval(-86_400)
+        let tabs = (0..<4).map { index in
+            let tab = store.newBlankTab(focus: false)
+            tab.park(url: URL(string: "https://example.test/\(index)")!, Parked(title: "Page"))
+            return tab
+        }
+        store.splits = [try XCTUnwrap(Split(tabs: [tabs[0].id, tabs[1].id]))]
+        store.current = tabs[0].id
+        func age() -> [Bool] { tabs.map { $0.lastUsed.timeIntervalSince(old) > 80_000 } }
+
+        tabs.forEach { $0.lastActive = old }
+        XCTAssertTrue(store.saveCurrentSpace())
+        XCTAssertEqual(age(), [true, true, false, false], "written down as in use: both panes, nothing else")
+        XCTAssertTrue(tabs.allSatisfy { $0.lastActive == old }, "a save is not a visit: ⌃⇥ keeps its order")
+        tabs.forEach { $0.lastQuiet = .distantPast }
+        store.current = tabs[2].id
+        XCTAssertEqual(age(), [true, true, true, false], "both panes of the split just left")
+
+        // Sent to another Space: its clock starts there, not at its last visit here.
+        let other = ProfileManager.shared.createSpace(name: "Other", in: store.profileID)
+        Spaces.move(tabs[3].id, to: other.id, as: .today, from: store)
+        let sent = Suspension.SpaceState.load(space: other.id, profileID: store.profileID, in: Store.directory)
+        XCTAssertGreaterThan(sent["https://example.test/3"]?.lastUsed ?? old, old.addingTimeInterval(80_000))
+
+        // One address twice: the later clock, whichever row comes last.
+        var parked: [String: Parked] = [:]
+        parked.file(("page", Parked(title: "Upper", lastUsed: .now)))
+        parked.file(("page", Parked(title: "Lower", lastUsed: old)))
+        XCTAssertEqual(parked["page"]?.title, "Lower")
+        XCTAssertGreaterThan(parked["page"]?.lastUsed ?? old, old)
+    }
+
+    /// Heard until ten at night in a Space left at nine in the morning: the hours it played are
+    /// not idle ones after a relaunch either.
+    func testATabStillPlayingInASpaceLeftBehindKeepsItsClockOnDisk() throws {
+        let store = store()
+        let left = try XCTUnwrap(store.currentSpaceID)
+        let tab = store.newBlankTab(focus: false)
+        tab.park(url: URL(string: "https://example.test/radio")!, Parked(title: "Radio"))
+        let old = Date.now.addingTimeInterval(-21_600)     // six hours: twelve would archive it here
+        tab.lastActive = old
+        store.switchTo(space: ProfileManager.shared.createSpace(name: "Other", in: store.profileID))
+        func saved() -> Date? {
+            Suspension.SpaceState.load(space: left, profileID: store.profileID, in: Store.directory)["https://example.test/radio"]?.lastUsed
+        }
+        store.stashes[left]?.saved = old.addingTimeInterval(60)
+        store.saveStashesInUse()
+        XCTAssertEqual(try XCTUnwrap(saved()).timeIntervalSince(old), 0, accuracy: 1, "nothing has been used since")
+        tab.lastQuiet = .now            // the music stopped just now
+        store.saveStashesInUse()
+        XCTAssertGreaterThan(try XCTUnwrap(saved()), old.addingTimeInterval(20_000))
+        XCTAssertTrue(store.stashes[left]?.tabs.contains { $0 === tab } == true)
+    }
+
+    /// The video being watched is asked to pop out, as it is when only the tab changes: every
+    /// pane of a split, and nothing that was not on screen.
+    func testLeavingASpaceAsksTheVideoOnScreenToPopOut() throws {
+        let store = store()
+        let other = ProfileManager.shared.createSpace(name: "Other", in: store.profileID)
+        let tabs = (0..<3).map { _ in store.newBlankTab(focus: false) }
+        tabs.forEach { _ = $0.web }
+        store.splits = [try XCTUnwrap(Split(tabs: [tabs[0].id, tabs[1].id]))]
+        store.current = tabs[0].id
+        MediaState.shared.asking = []
+        store.switchTo(space: other)
+        XCTAssertEqual(MediaState.shared.asking, PictureInPicture.autoEnabled ? [tabs[0].id, tabs[1].id] : [])
+    }
+
     func testMovingTabsIntoAndOutOfColdTemplateSpaceKeepsDetailedLayout() throws {
         let source = store(), copy = try coldCopy(in: source)
         let incoming = source.newBlankTab(focus: false)

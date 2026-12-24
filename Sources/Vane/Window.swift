@@ -1221,6 +1221,8 @@ final class TrafficLightRest: NSView {
         // must leave the source window key just like a background tab does.
         if focus { window.makeKeyAndOrderFront(nil) } else { window.orderBack(nil) }
         store.extensions.sync()
+        // A restored session's splits are not on yet; `Session.restore` sweeps after them.
+        if session == nil { Archive.sweep([store]) }
         return store
     }
 
@@ -1338,7 +1340,9 @@ final class TrafficLightRest: NSView {
         // A Space deleted while this store was parked leaves it pointing at one that is not
         // on disk, and an ordinary window always shows a real Space.
         arriving.resolveStaleSpace()
+        let parkedOn = arriving.current
         arriving.switchTo(space: space)         // a no-op for a store built into it just now
+        Archive.sweep([arriving])
         if arriving.spaceArrival == nil { Habits.switched(arriving, to: arriving.currentSpaceID) }
         if arriving.tabArrival == nil { Habits.selected(arriving, tab: arriving.current) }
         arriving.applySpaceAppearance()
@@ -1355,6 +1359,12 @@ final class TrafficLightRest: NSView {
         // The parked profile is intentionally absent from SharedTabs' visible-window
         // election. Its outgoing panes still need their call departure considered.
         store.onScreenTabs.forEach(CallPopout.presentationChanged)
+        // A playing video pops out as it does on any other way out of a tab, and comes home to
+        // the page this window is back on. A page arrived at by selection has been told already.
+        for tab in store.onScreenTabs where tab.existingWeb != nil { PictureInPicture.enterIfPlaying(tab) }
+        if arriving.current == parkedOn {
+            for tab in arriving.onScreenTabs where tab.existingWeb != nil { PictureInPicture.exitIfAuto(tab) }
+        }
         // Also set synchronously: a cached host may already have observed this title while
         // its profile was parked and had no window to update.
         window.title = WindowTitle.current(in: arriving)
@@ -1476,6 +1486,12 @@ final class TrafficLightRest: NSView {
                 // The save above still held this window; the next autosave must drop it
                 // even when closing it published nothing (a background window's ×).
                 Session.dirty = true
+                if !store.isPrivate, !AppLifecycle.shared.quitInProgress {
+                    // Next turn: ⌥-click on × closes every window in this one, and then none of
+                    // them was put away beside another.
+                    let profile = store.profileID
+                    DispatchQueue.main.async { Session.closed(profile: profile) }
+                }
                 SharedTabs.refreshPresentation()
                 delegates.removeAll { $0 === self }
             }
@@ -1834,7 +1850,7 @@ private final class BrowserPaletteHost: NSHostingView<AnyView> {
 
 /// Native previews use the same theme as live chrome. The search overlay and its
 /// scrim composite above them, including during search's appearance/dismissal fade.
-private struct NativeSpacePreview: View {
+fileprivate struct NativeSpacePreview: View {
     let preview: SpacePreviewList
     let scope: SidebarNativeReadinessScope
     let theme: SpaceChromeTheme
@@ -1863,7 +1879,7 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
     private(set) var outgoing: NSView
     private var incoming: NSView
     private var direction: Int
-    private var targetID: UUID
+    private(set) var targetID: UUID
     private var originPreview: SpacePreviewList
     private var targetPreview: SpacePreviewList
     private var preparedOrigin: Space
@@ -1892,7 +1908,7 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
     private let requiresNativePopulation: Bool
     private let outgoingReadinessScope: SidebarNativeReadinessScope
     /// The deepest live scroll offset the outgoing capture has rows for.
-    let outgoingCoveredOffset: CGFloat
+    var outgoingCoveredOffset: CGFloat { originPreview.coveredOffset }
     private let incomingReadinessScope: SidebarNativeReadinessScope
     private var sidebarAcknowledgements: [ObjectIdentifier: (spaceID: UUID?, atRest: Bool)] = [:]
     var offset: CGFloat { (outgoing.layer?.presentation()?.frame.minX ?? outgoing.frame.minX) - contentInset }
@@ -1902,20 +1918,12 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
          drag: CGFloat, direction: Int, source: TabStore, includesFavorites: Bool, travelWidth: CGFloat,
          attachesTrees: Bool = true) {
         requiresNativePopulation = NativeCachedSidebarBatchesExperiment.enabled
-        outgoingCoveredOffset = outgoing.coveredOffset
         let outgoingScope = SidebarNativeReadinessScope(store: source, spaceID: outgoing.space.id, surfaceID: UUID())
         let incomingScope = SidebarNativeReadinessScope(store: source, spaceID: incoming.space.id, surfaceID: UUID())
         outgoingReadinessScope = outgoingScope
         incomingReadinessScope = incomingScope
-        let outgoingTheme = SpaceChromeTheme(space: outgoing.space, fallback: source.profile.colorHex)
-        let incomingFallback = ProfileManager.shared.profiles.first { $0.id == incoming.space.profileID }?.colorHex
-            ?? source.profile.colorHex
-        let incomingTheme = SpaceChromeTheme(space: incoming.space, fallback: incomingFallback)
-        let windowWidth = source.window?.contentView?.bounds.width ?? .infinity
-        let outgoingHost = SpacePreviewHost(rootView: NativeSpacePreview(
-            preview: outgoing, scope: outgoingScope, theme: outgoingTheme, windowWidth: windowWidth))
-        let incomingHost = SpacePreviewHost(rootView: NativeSpacePreview(
-            preview: incoming, scope: incomingScope, theme: incomingTheme, windowWidth: windowWidth))
+        let outgoingHost = SpacePreviewHost(rootView: Self.root(outgoing, scope: outgoingScope, in: source))
+        let incomingHost = SpacePreviewHost(rootView: Self.root(incoming, scope: incomingScope, in: source))
         // Both captures have an explicit native frame. Intrinsic/min/max fitting
         // probes otherwise lay out the frozen rows again during window layout.
         outgoingHost.sizingOptions = []
@@ -1949,6 +1957,10 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
             addSubview(self.outgoing)
             addSubview(self.incoming)
         }
+        observeMotion()
+    }
+
+    private func observeMotion() {
         motionObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: nil, queue: .main) { [weak self] _ in
@@ -1956,6 +1968,56 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
                     if Motion.spaceReduced { self?.finish() }
                 }
             }
+    }
+
+    private static func root(_ preview: SpacePreviewList, scope: SidebarNativeReadinessScope,
+                             in store: TabStore) -> NativeSpacePreview {
+        let profile = ProfileManager.shared.profiles.first { $0.id == preview.space.profileID } ?? store.profile
+        return NativeSpacePreview(preview: preview, scope: scope,
+                                  theme: SpaceChromeTheme(space: preview.space, fallback: profile.colorHex),
+                                  windowWidth: store.window?.contentView?.bounds.width ?? .infinity)
+    }
+
+    /// Takes a capture that a change retired (`revokePreparation`) back for the next
+    /// preparation. Its two hosting trees stay, and the prepare steps give them the new rows:
+    /// SwiftUI then draws the few that differ, where building the trees again drew every row
+    /// of both sidebars after each tab switch.
+    /// False for one that was used, or that is not for this place: build a new one then.
+    func renew(outgoing: SpacePreviewList, incoming: SpacePreviewList, frame: NSRect, direction: Int,
+               source: TabStore, includesFavorites: Bool, travelWidth: CGFloat) -> Bool {
+        guard finished, !retired, superview != nil, lastTracking == nil, !hasStartedLanding,
+              self.source === source, targetID == incoming.space.id, preparedFrame == frame, self.direction == direction,
+              self.includesFavorites == includesFavorites, self.travelWidth == travelWidth,
+              Self.takes(outgoing, self.outgoing), Self.takes(incoming, self.incoming) else { return false }
+        originPreview = outgoing
+        targetPreview = incoming
+        preparedOrigin = outgoing.space
+        preparedTarget = incoming.space
+        finished = false
+        stale = [self.outgoing, self.incoming]
+        observeMotion()
+        return true
+    }
+
+    private static func takes(_ preview: SpacePreviewList, _ view: NSView) -> Bool {
+        (view as? SpacePreviewHost<NativeSpacePreview>).map { preview.canReplace($0.rootView.preview) } ?? false
+    }
+
+    /// The sides `renew` took back that still draw the last capture. Only those are ever
+    /// refreshed: a landing prepares again, over rows that are already moving.
+    private var stale: [NSView] = []
+
+    /// The rows `renew` left for this step, at the offset a new capture would open at.
+    private func refresh(_ view: NSView, with preview: SpacePreviewList, scope: SidebarNativeReadinessScope) {
+        defer { view.layoutSubtreeIfNeeded() }
+        guard let index = stale.firstIndex(where: { $0 === view }) else { return }
+        stale.remove(at: index)
+        guard let source, let host = view as? SpacePreviewHost<NativeSpacePreview> else { return }
+        let shown = host.rootView, root = Self.root(preview, scope: scope, in: source)
+        guard shown.preview != preview || shown.theme != root.theme || shown.windowWidth != root.windowWidth else { return }
+        Motion.instant { host.rootView = root }
+        host.layoutSubtreeIfNeeded()
+        scroll(host, to: preview.scrollOffset)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -2130,22 +2192,26 @@ private final class SpacePreviewHost<Content: View>: NSHostingView<Content> {
     /// Each side is a whole hosting tree: idle preparation lays them out a turn apart.
     func prepareOutgoing() {
         if outgoing.superview !== self { addSubview(outgoing, positioned: .below, relativeTo: nil) }
-        outgoing.layoutSubtreeIfNeeded()
+        refresh(outgoing, with: originPreview, scope: outgoingReadinessScope)
     }
     func prepareIncoming() {
         if incoming.superview !== self { addSubview(incoming) }
-        incoming.layoutSubtreeIfNeeded()
+        refresh(incoming, with: targetPreview, scope: incomingReadinessScope)
+    }
+
+    @discardableResult private func scroll(_ view: NSView, to offset: CGFloat) -> Bool {
+        guard let scroll = SidebarSectionsViewport.scrollView(in: view) else { return false }
+        if abs(scroll.documentVisibleRect.minY - offset) > 0.5 {
+            scroll.contentView.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: offset))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        return true
     }
 
     /// Scrolling changes the viewport, not the captured row structure. Bring the
     /// existing outgoing clip view to the live offset when the gesture claims it.
     func updatePreparedScrollOffset(_ offset: CGFloat) -> Bool {
-        guard let scroll = SidebarSectionsViewport.scrollView(in: outgoing) else { return false }
-        if abs(scroll.documentVisibleRect.minY - offset) > 0.5 {
-            scroll.contentView.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: offset))
-            scroll.reflectScrolledClipView(scroll.contentView)
-        }
-        return preparedPopulationReady
+        scroll(outgoing, to: offset) && preparedPopulationReady
     }
 
     fileprivate var groundStart: ThemeWashPresentation?
@@ -2650,8 +2716,10 @@ extension TabStore {
         package var home: String?
         var customName: String?
         var needsRecovery: Bool?
+        /// `Parked.lastUsed`.
+        var lastUsed: Date?
 
-        private enum CodingKeys: String, CodingKey { case id, url, title, state, kind, home, customName, needsRecovery }
+        private enum CodingKeys: String, CodingKey { case id, url, title, state, kind, home, customName, needsRecovery, lastUsed }
 
         package init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -2663,10 +2731,12 @@ extension TabStore {
             customName = try? values.decode(String.self, forKey: .customName)
             home = try? values.decode(String.self, forKey: .home)
             needsRecovery = try? values.decode(Bool.self, forKey: .needsRecovery)
+            lastUsed = try? values.decode(Date.self, forKey: .lastUsed)
         }
 
         package init(id: String? = nil, url: String, title: String? = nil, state: String? = nil,
-             kind: TabKind? = nil, home: String? = nil, customName: String? = nil, needsRecovery: Bool? = nil) {
+             kind: TabKind? = nil, home: String? = nil, customName: String? = nil, needsRecovery: Bool? = nil,
+             lastUsed: Date? = nil) {
             self.id = id
             self.url = url
             self.title = title
@@ -2675,6 +2745,7 @@ extension TabStore {
             self.home = home
             self.customName = customName
             self.needsRecovery = needsRecovery
+            self.lastUsed = lastUsed
         }
     }
 
@@ -2916,6 +2987,23 @@ extension TabStore {
         return RecoverySnapshots.write(updated, to: file, valid: readable)
     }
 
+    /// Profiles whose last window was closed while another profile's stayed open. Their rows
+    /// stay on disk, for switching back to them, but a launch leaves them closed.
+    package static var closedProfiles: Set<UUID> {
+        get { Set((UserDefaults.vane.stringArray(forKey: "closedProfiles") ?? []).compactMap(UUID.init(uuidString:))) }
+        set {
+            guard newValue != closedProfiles else { return }
+            UserDefaults.vane.set(newValue.isEmpty ? nil : newValue.map(\.uuidString), forKey: "closedProfiles")
+        }
+    }
+
+    /// The window is already out of `TabStore.all`.
+    static func closed(profile id: UUID) {
+        let open = TabStore.all.filter { !$0.isPrivate && !$0.isLittle && !$0.isParked }
+        // The last window of all is where the next launch starts, not one put away.
+        if !open.isEmpty, !open.contains(where: { $0.profileID == id }) { closedProfiles.insert(id) }
+    }
+
     /// Every profile's open windows, each into its own file. A profile whose windows are all
     /// closed keeps the session it already had — only profiles with a live window are
     /// rewritten, so quitting from profile B does not erase profile A's session.
@@ -2959,6 +3047,7 @@ extension TabStore {
             // destinations intentionally reject writes and it is no longer a session owner.
             guard !SessionPersistence.shared.isRetired(file(store.profileID)) else { continue }
             if !store.saveCurrentSpace() { succeeded = false }
+            store.saveStashesInUse()
             // A store parked behind another profile in the same window has just had its Space
             // written, which is where its tabs actually live — but it is not a window of its
             // own, and writing it down as one would bring a second window up for that profile
@@ -2986,13 +3075,14 @@ extension TabStore {
                     : Parked(title: TabStore.homeTitle(known: tab.history.title(for: u), url: u))
                 return (Entry(id: tab.id.uuidString, url: u.absoluteString, title: snap.title,
                               kind: tab.kind, home: tab.homeURL?.absoluteString, customName: tab.workspaceName,
-                              needsRecovery: tab.needsRecovery ? true : nil), snap.state)
+                              needsRecovery: tab.needsRecovery ? true : nil, lastUsed: tab.lastUsed), snap.state)
             }
             byProfile[store.profileID, default: []]
                 .append((entries, store.savedSplits, store.currentSpaceID?.uuidString ?? "",
                          store.current?.uuidString,
                          store.window.flatMap { $0.styleMask.contains(.fullScreen) ? nil : $0.frameDescriptor }))
         }
+        closedProfiles.subtract(orderedStores.filter { !$0.isPrivate && !$0.isLittle && !$0.isParked }.map(\.profileID))
         for (profileID, windows) in byProfile {
             // Windows are dropped as whole rows, so a window's splits and its Space never
             // end up filed under the next window's tabs.
@@ -3026,8 +3116,9 @@ extension TabStore {
             // Open the active profile last, so its last-used window finishes in front.
             let profiles = manager.profiles.filter { $0.id != manager.active.id } + [manager.active]
             var restored = false
-            for profile in profiles { if restore(profile: profile) { restored = true } }
-            return restored
+            let closed = closedProfiles
+            for profile in profiles where !closed.contains(profile.id) { if restore(profile: profile) { restored = true } }
+            return restored || closed.contains(manager.active.id) && restore(profile: manager.active)
         }
         guard let loaded = load(file(profile.id)) else { return false }
         let snapshot = loaded.snapshot
@@ -3072,6 +3163,9 @@ extension TabStore {
             // tabs that carry them are made by `TabStore.init`.
             store.applySplits(saved.indices.contains(i) ? saved[i] : [])
         }
+        // What went past its day while this was closed goes now, not up to a minute into use.
+        restoring = wasRestoring
+        Archive.sweep()
         return !TabStore.all.isEmpty
     }
 }

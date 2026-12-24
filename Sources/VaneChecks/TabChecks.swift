@@ -78,6 +78,13 @@ extension Archive {
         out.append(("a click after the sound stopped still wins",
                     idle(now: stopped.addingTimeInterval(hour), lastActive: stopped.addingTimeInterval(hour),
                          lastQuiet: stopped) == 0))
+        // The clock a tab comes back from disk with.
+        out.append(("a clock written down carries on, time spent quit included",
+                    clock(saved: clicked, notBefore: .distantPast, now: stopped) == clicked))
+        out.append(("…but one from a restored backup starts at the restore",
+                    clock(saved: clicked, notBefore: stopped, now: stopped) == stopped))
+        out.append(("…and one from a clock since put back is not in the future",
+                    clock(saved: stopped, notBefore: .distantPast, now: clicked) == clicked))
         out.append(("every offered interval but Never is a real duration",
                     Prefs.archiveChoices.filter { $0.after > 0 }.count == 4
                         && Prefs.archiveChoices.last?.after == 0))

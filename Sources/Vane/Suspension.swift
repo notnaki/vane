@@ -69,12 +69,24 @@ package struct Parked: Equatable, Sendable {
     /// wandered, and every row written down before this field existed.
     package var page: URL?
     var needsRecovery: Bool
+    /// When the row was last in use (`Tab.lastUsed`), so Auto Archive's clock and the ⌃⇥
+    /// order carry on across a relaunch. nil for a row nobody recorded one for: its clock
+    /// starts when it comes back.
+    package var lastUsed: Date?
 
-    package init(title: String = "", state: Data? = nil, page: URL? = nil, needsRecovery: Bool = false) {
+    package init(title: String = "", state: Data? = nil, page: URL? = nil, needsRecovery: Bool = false,
+                 lastUsed: Date? = nil) {
         self.title = title
         self.state = state
         self.page = page
         self.needsRecovery = needsRecovery
+        self.lastUsed = lastUsed
+    }
+
+    /// The same page, whenever it was last used: a playing tab's clock moves by itself, and a
+    /// Space move compares two captures of it to see whether the page changed in between.
+    package static func == (a: Parked, b: Parked) -> Bool {
+        a.title == b.title && a.state == b.state && a.page == b.page && a.needsRecovery == b.needsRecovery
     }
 
     /// Opaque WebKit history and form state belong to the original profile.
@@ -86,7 +98,21 @@ package struct Parked: Equatable, Sendable {
 
     /// The same state, filed under a key that is not the page it came from. See
     /// `TabStore.saveCurrentSpace`, the one caller.
-    package func on(_ page: URL) -> Parked { Parked(title: title, state: state, page: page, needsRecovery: needsRecovery) }
+    package func on(_ page: URL) -> Parked {
+        var copy = self
+        copy.page = page
+        return copy
+    }
+}
+
+extension [String: Parked] {
+    /// Two rows on one address share an entry: the last one's page, and the later clock, or
+    /// the one read five minutes ago would be archived for the time of the one below it.
+    package mutating func file(_ entry: (key: String, parked: Parked)) {
+        var parked = entry.parked
+        parked.lastUsed = [parked.lastUsed, self[entry.key]?.lastUsed].compactMap { $0 }.max()
+        self[entry.key] = parked
+    }
 }
 
 extension Prefs {
@@ -478,6 +504,8 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
             /// home while the state it assigns wakes on the wander.
             var u: String?
             var needsRecovery: Bool?
+            /// `Parked.lastUsed`. Optional, like `u`.
+            var a: Date?
         }
 
         package nonisolated static func url(for profileID: UUID, in dir: URL) -> URL {
@@ -578,13 +606,14 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
         private nonisolated static func parked(_ table: Table) -> [String: [String: Parked]] {
             table.mapValues { rows in rows.mapValues {
                 Parked(title: $0.t ?? "", state: $0.s.flatMap { Data(base64Encoded: $0) },
-                       page: $0.u.flatMap(URL.init(string:)), needsRecovery: $0.needsRecovery == true)
+                       page: $0.u.flatMap(URL.init(string:)), needsRecovery: $0.needsRecovery == true,
+                       lastUsed: $0.a)
             } }
         }
         private nonisolated static func rows(_ parked: [String: Parked]) -> [String: Row] {
             parked.mapValues {
                 Row(t: $0.title, s: $0.state?.base64EncodedString(), u: $0.page?.absoluteString,
-                    needsRecovery: $0.needsRecovery ? true : nil)
+                    needsRecovery: $0.needsRecovery ? true : nil, a: $0.lastUsed)
             }
         }
         private nonisolated static func readable(_ data: Data) -> Bool {
