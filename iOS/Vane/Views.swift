@@ -137,6 +137,9 @@ struct RootView: View {
                     // VoiceOver can scrub the sheet away; Switch Control and Voice Control need something to press.
                     .accessibilityElement().accessibilityLabel("Cancel").accessibilityAddTraits(.isButton)
                     .accessibilityAction { browser.editing = nil }
+                    .accessibilityAction(.escape) { browser.editing = nil }
+                    // After the sheet, whose field comes first.
+                    .accessibilitySortPriority(-1)
                     .accessibilityHidden(!raised)
                 // The sheet runs to the foot behind the keyboard, so only its list's inset follows the
                 // keyboard; it rises when the keyboard does, on the keyboard's curve, so the two move as one.
@@ -178,8 +181,10 @@ struct RootView: View {
             menu = false
             // Another page, or the tabs, now fill the screen: VoiceOver starts there, not where the old one's focus was.
             // Under the search sheet (its Incognito switch changes the page too) it stays in the sheet.
-            if browser.editing == nil { UIAccessibility.post(notification: .screenChanged, argument: nil) }
+            if browser.editing == nil, !raised { UIAccessibility.post(notification: .screenChanged, argument: nil) }
         }
+        // The sheet is down, and what was hidden under it is back.
+        .onChange(of: raised) { if !raised { UIAccessibility.post(notification: .screenChanged, argument: nil) } }
         // Initial: a control or a shortcut that launches Vane asks for a search before this view is there.
         .onChange(of: browser.editing, initial: true) { old, _ in
             if browser.editing != nil {
@@ -1603,17 +1608,14 @@ struct SettingsView: View {
                 Section {
                     Toggle(isOn: $sync.enabled) { Self.row("Sync with iCloud", "icloud.fill", .blue) }.disabled(!sync.available)
                     Toggle(isOn: $library.syncHistory) { Self.row("Include History", "clock.fill", .indigo) }.disabled(!sync.enabled)
-                    Button { Task { await sync.run() } } label: {
+                    // Spoken when it's done, or stopped by a problem: the row only says so to whoever is looking at it.
+                    Button { Task { await sync.run(); UIAccessibility.post(notification: .announcement, argument: sync.status) } } label: {
                         LabeledContent {
                             // Problems always show; "Up to date" becomes when.
                             Text(sync.busy ? "Syncing…" : sync.status == "Up to date" ? sync.lastSuccess.map { "Synced \($0.formatted(date: .omitted, time: .shortened))" } ?? sync.status : sync.status)
                         } label: { Self.row("Sync Now", "arrow.triangle.2.circlepath", .teal).opacity(sync.enabled ? 1 : 0.45) }
                     }
                     .disabled(!sync.enabled || sync.busy)
-                    // Done, or stopped by a problem: the row only says so to whoever is looking at it.
-                    .onChange(of: sync.busy) { _, busy in
-                        if !busy { UIAccessibility.post(notification: .announcement, argument: sync.status) }
-                    }
                 } header: { Text("iCloud") } footer: {
                     Text("Spaces, favourites, pinned tabs and folders, bookmarks and open tabs sync with Vane on your Mac through your private iCloud database. Nothing is sent to Vane.")
                 }
