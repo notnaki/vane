@@ -249,7 +249,7 @@ struct RootView: View {
         let presenting = UIApplication.shared.connectedScenes.contains {
             ($0 as? UIWindowScene)?.keyWindow?.rootViewController?.presentedViewController != nil
         }
-        guard browser.editing == nil, !menu, !presenting,
+        guard browser.editing == nil, !menu, !presenting, browser.selected?.isFullscreen != true,
               Date.now.timeIntervalSince(browser.externalOpen ?? .distantPast) > 3 else { return }
         browser.editing = .newTab
     }
@@ -1093,6 +1093,8 @@ struct SearchSheet: View {
     /// A Japanese or Chinese keyboard is choosing characters: the arrows and Escape are its own.
     private var composing: Bool { field?.markedTextRange != nil }
     private func submit() {
+        // Return takes the field's focus, and with nothing to open that left typing and Escape dead.
+        guard !text.allSatisfy(\.isWhitespace) else { Task { focused = true }; return }
         // The list may have changed under the arrows' choice: only what still shows opens.
         if let picked, rows.contains(picked) { open(picked) } else { open(.typed) }
     }

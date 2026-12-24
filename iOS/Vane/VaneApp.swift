@@ -60,10 +60,10 @@ import AVFoundation
     }
 }
 
-/// Not while a sheet or a question is up: a shortcut would act on the page behind it.
+/// Not while a sheet, a question or a page filling the screen is up: a shortcut would act behind it.
 @MainActor private func uncovered(_ action: () -> Void) {
     let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-    if window?.rootViewController?.presentedViewController == nil { action() }
+    if window?.rootViewController?.presentedViewController == nil, AppModel.shared.browser.selected?.isFullscreen != true { action() }
 }
 
 /// Nor while the search sheet covers the page: Find would open under it, Back would change the page unseen.
@@ -126,6 +126,7 @@ import AVFoundation
         // Recent, so the new-search sheet doesn't open over the page as Vane comes forward; it also closes open sheets.
         browser.externalOpen = .now
         MacBackupImport.share?.presentingViewController?.dismiss(animated: true)
+        browser.selected?.leaveFullscreen()
         switch link {
         case .search:
             browser.editing = .newTab

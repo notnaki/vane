@@ -209,8 +209,7 @@ import WebKit
             // the top and keeps going doesn't. One finger only, so a pinch never pulls.
             if pan.state == .began { sampleEdges(); pullStart = atTop ? (0, scroll.contentOffset.x) : nil }
             // Not while the page fills the screen: a swipe down there is WebKit's, to leave it.
-            guard let start = pullStart, atTop || pullAnchor != nil, pan.numberOfTouches <= 1, !scroll.isZooming, reading == nil,
-                  view?.fullscreenState == .notInFullscreen else {
+            guard let start = pullStart, atTop || pullAnchor != nil, pan.numberOfTouches <= 1, !scroll.isZooming, reading == nil, !isFullscreen else {
                 retract(); return
             }
             // A finger moves the touch point; a trackpad or mouse wheel (the Simulator, iPad)
@@ -325,10 +324,9 @@ import WebKit
         textSizeChanges += 1
     }
 
-    /// A page that fills the screen (a video, a game) has a window of its own, over whatever tab is shown next.
-    func leaveFullscreen() {
-        if let view, view.fullscreenState != .notInFullscreen { view.closeAllMediaPresentations {} }
-    }
+    /// The page fills the screen (a video, a game): WebKit has it in a window of its own, over everything of Vane's.
+    var isFullscreen: Bool { view.map { $0.fullscreenState != .notInFullscreen } ?? false }
+    func leaveFullscreen() { if isFullscreen { view?.closeAllMediaPresentations {} } }
 
     /// Set when the web content process died while the tab was out of view.
     @ObservationIgnored var recoverWhenShown = false
@@ -1178,8 +1176,8 @@ struct WebContainer: UIViewRepresentable {
     func updateUIView(_ host: UIView, context: Context) {
         let web = tab.webView
         guard web.superview !== host else { return }
-        // It fills the screen (a video, a game): WebKit left a stand-in here and brings the page back itself. Taking it now would end that.
-        if web.fullscreenState != .notInFullscreen, !host.subviews.isEmpty { return }
+        // WebKit left a stand-in here and brings the page back itself. Taking it now would end the full screen.
+        if tab.isFullscreen, !host.subviews.isEmpty { return }
         host.subviews.forEach { $0.removeFromSuperview() }
         web.frame = host.bounds
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
