@@ -32,6 +32,7 @@ struct SearchWidget: Widget {
 
 struct SearchWidgetView: View {
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var mode
     // The default Space's colours.
     private static let gradient = LinearGradient(
         colors: [Color(red: 0x8F / 255, green: 0xA6 / 255, blue: 0xDD / 255),
@@ -49,8 +50,11 @@ struct SearchWidgetView: View {
                 .accessibilityLabel("New Search in Vane")
                 .containerBackground(.clear, for: .widget)
             } else {
+                // Tinted or clear, iOS paints everything one colour by its opacity and drops the
+                // background: a solid field would hide the words on it.
+                let plain = mode != .fullColor
                 VStack(alignment: .leading) {
-                    Text("Vane").font(.headline).foregroundStyle(.black.opacity(0.6))
+                    Text("Vane").font(.headline).foregroundStyle(plain ? .white : .black.opacity(0.6))
                     Spacer(minLength: 0)
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).opacity(0.5)
@@ -58,8 +62,8 @@ struct SearchWidgetView: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 12).frame(height: 44)
-                    .background(.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .foregroundStyle(.black)
+                    .background(.white.opacity(plain ? 0.2 : 0.85), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .foregroundStyle(plain ? .white : .black)
                 }
                 .containerBackground(Self.gradient, for: .widget)
             }
