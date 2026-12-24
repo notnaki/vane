@@ -163,6 +163,12 @@ import vane
       });
       method(F, 'createWritable', async function (options) {
         const s = slot(this, 'file'), keep = !!(options && options.keepExistingData);
+        // Only a copy so far: you say where it goes, and from then on the handle is that file's.
+        if (s.file && !keep) {
+          if (!gesture()) throw fail('SecurityError', 'Must be handling a user gesture to show a file picker.');
+          const [saved] = await call('pick', { type: 'save', options: { suggestedName: s.name } });
+          Object.assign(s, { root: saved.root, name: saved.name, file: null });
+        }
         await writing(s);
         return writable(await call('open', { h: ref(s), keep }));
       });
@@ -184,7 +190,7 @@ import vane
       });
       method(D, 'resolve', async function (other) {
         const s = slots.get(this), o = slots.get(other);
-        return s && o ? call('resolve', { a: ref(s), b: ref(o) }) : null;
+        return s && o && !s.file && !o.file ? call('resolve', { a: ref(s), b: ref(o) }) : null;
       }, null, either);
       async function* iterate(handle, shape) {
         const s = slot(handle, 'directory');
@@ -320,7 +326,7 @@ import vane
           const event = window.event, drop = event && event.dataTransfer;
           const index = drop ? Array.from(drop.items).filter(item => item.kind === 'file').indexOf(this) : -1;
           // A pasted item is not the last drop's file of that name.
-          const found = event && event.type !== 'drop' ? null : await call('dropped', { name: file.name, index }).catch(() => null);
+          const found = event && event.type === 'paste' ? null : await call('dropped', { name: file.name, index }).catch(() => null);
           if (found) return make(found.root, [], found.kind, found.name);
           if (folder) return null;
           // A picture from Photos or another page, or a protected place: what the page was given, to read only.

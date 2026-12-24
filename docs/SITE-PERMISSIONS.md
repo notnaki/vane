@@ -249,8 +249,8 @@ After Vane quits, an old handle reports `NotFoundError`; pick the folder again.
 
 A file or folder dropped on the page gives a handle too (`getAsFileSystemHandle`), to read;
 changing it asks. What has no file of its own behind it (a picture from Photos, Mail or another
-page), or lies in a blocked location, gives a handle the page can read but not save to. A drop
-on a frame inside the page gives nothing to the page around it.
+page), or lies in a blocked location, gives a handle the page can read; saving to it opens the save
+panel. A drop on a frame inside the page gives nothing to the page around it.
 
 Limits: `move()`, `remove()`
 and sync access handles are not supported on picked files; a handle survives a
