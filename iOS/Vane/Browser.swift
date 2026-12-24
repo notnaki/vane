@@ -333,9 +333,11 @@ import WebKit
     @ObservationIgnored private var lastRecovery = Date.distantPast
     /// Brings a page back after its web content process died. A page that kills its process
     /// again within 10 s stays as it is, so a page that always crashes can't reload forever.
+    /// One left waiting out of view always gets its turn: that is once each time it is shown.
     func recover() {
+        let waited = recoverWhenShown
         recoverWhenShown = false
-        guard view != nil, Date.now.timeIntervalSince(lastRecovery) > 10 else { return }
+        guard view != nil, waited || Date.now.timeIntervalSince(lastRecovery) > 10 else { return }
         lastRecovery = .now
         reload(keepingReader: true)
     }

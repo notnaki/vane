@@ -373,7 +373,8 @@ enum SitePrefs {
         guard [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest].contains(space.authenticationMethod),
               !space.isProxy(), let site, Self.sameSite(site, webView.url) else { return completionHandler(.performDefaultHandling, nil) }
         // A tab opened behind the page on screen asks once it is shown.
-        if webView.window == nil, webView.backForwardList.currentItem == nil {
+        // Not a page's pop-up: only WebKit has its address.
+        if webView.window == nil, webView.backForwardList.currentItem == nil, tab?.opener == nil {
             tab?.recoverWhenShown = true
             // Refusing alone would show the site's own refusal.
             webView.stopLoading()
