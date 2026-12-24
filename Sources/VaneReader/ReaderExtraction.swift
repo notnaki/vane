@@ -76,16 +76,22 @@ extension Reader {
                   document.adoptedStyleSheets = [sheet];
                   if (undirected) root.dir = 'auto';
                   scrollTo({ left: 0, top: 0, behavior: 'instant' });
-                  const swapped = new MutationObserver(() => { if (!article.isConnected) back(); });
-                  swapped.observe(root, { childList: true });
+                  // False once the site has put another page of its own there: that one stays,
+                  // with its styles, and Reader is over.
+                  const standing = () => document.documentElement === root && article.isConnected &&
+                    [...own].some(n => n.parentNode === article);
+                  const swapped = new MutationObserver(() => {
+                    if (standing()) return;
+                    back();
+                    webkit.messageHandlers.\(messageName).postMessage(0);
+                  });
+                  for (const n of [document, root, article]) swapped.observe(n, { childList: true });
                   const back = window.__vaneReaderBack = () => {
                     delete window.__vaneReaderBack;
                     removeEventListener('pagehide', back);
                     added.disconnect(); swapped.disconnect();
                     head?.removeEventListener('load', quiet, true);
-                    if (document.documentElement !== root) return false;
-                    // The site put another page there itself: that one stays, with its styles.
-                    const mine = article.isConnected;
+                    const mine = standing();
                     if (mine) {
                       const since = [...article.childNodes].filter(n => !own.has(n));  // the page's, meanwhile
                       article.replaceWith(...page);
@@ -97,7 +103,6 @@ extension Reader {
                     if (undirected) root.removeAttribute('dir');
                     for (const [e, left, top] of scrolled) { e.scrollLeft = left; e.scrollTop = top; }
                     if (mine) scrollTo({ left: x, top: y, behavior: 'instant' });
-                    return true;
                   };
                   // Going back to a page kept in memory finds the page, as its commit says.
                   addEventListener('pagehide', back);
@@ -114,17 +119,12 @@ extension Reader {
             retained[id] = e
             // The reader document dies with any real navigation — a link the user clicked
             // inside it, a redirect, back/forward — whose commit drops the flag. When the
-            // page's own script moves it, the article stays on screen, but is another address's,
-            // unless the script put its next page there.
-            watch[id] = tab.web.observe(\.url, options: [.new]) { [weak tab] web, _ in
+            // page's own script moves it, the article stays on screen, but is another address's.
+            watch[id] = tab.web.observe(\.url, options: [.new]) { [weak tab] _, _ in
                 MainActor.assumeIsolated {
                     guard tab?.leftPage(source) != false else { return }
+                    watch[id] = nil
                     retained[id] = nil
-                    web.evaluateJavaScript("!window.__vaneReaderBack", in: nil, in: world) { result in
-                        guard let tab, case .success(let gone) = result, gone as? Bool == true,
-                              generation == tab.readingDocumentGeneration else { return }
-                        forget(tab: tab)
-                    }
                 }
             }
         }

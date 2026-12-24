@@ -26,6 +26,8 @@ import SwiftUI
     /// Page scripts can replace JavaScript builtins and DOM prototypes in their own
     /// world. Keep extraction and its document identity in a separate wrapper world.
     package static let world = WKContentWorld.world(name: "vane-reader")
+    /// Posted when the site has put another page of its own in the article's place.
+    package static let messageName = "vaneReaderOver"
 
     // MARK: - State
 
@@ -47,7 +49,7 @@ import SwiftUI
         isOn(tab) ? retained[tab.id] : nil
     }
     static func navigationCommitted(_ tab: Tab) { forget(tab: tab) }
-    package static func forget(tab: Tab) {
+    static func forget(tab: Tab) {
         watch[tab.id] = nil; retained[tab.id] = nil; entering[tab.id] = nil
         ReaderState.shared.tabs.remove(tab.id)
     }
@@ -148,9 +150,9 @@ import SwiftUI
         watch[tab.id] = nil
         retained[tab.id] = nil
         let document = tab.readingDocumentGeneration
-        // Without one, the site has put another of its pages there itself.
-        tab.web.evaluateJavaScript("window.__vaneReaderBack ? window.__vaneReaderBack() : true", in: nil, in: world) { [weak tab] result in
-            if case .success(let back) = result, back as? Bool == true { return }
+        // Without one, the site has just put another of its pages there itself.
+        tab.web.evaluateJavaScript("window.__vaneReaderBack?.(); true", in: nil, in: world) { [weak tab] result in
+            if case .success = result { return }
             guard let tab, let web = tab.existingWeb, tab.readingDocumentGeneration == document,
                   !web.isLoading, !isOn(tab) else { return }
             web.reload()

@@ -259,6 +259,17 @@ import XCTest
         XCTAssertFalse(tab.web.isLoading)
         XCTAssertEqual(server.requests.filter { $0.hasPrefix("GET /story") }.count, 1)
 
+        // Going back within the page's own document leaves Reader first.
+        _ = try await tab.web.evaluateJavaScript("history.pushState(null, '', '/story?part=3')")
+        try await compatibilityWait { tab.web.url?.query() == "part=3" }
+        Reader.enter(tab)
+        try await compatibilityWait { Reader.isOn(tab) }
+        _ = tab.web.goBack()
+        XCTAssertFalse(Reader.isOn(tab))
+        try await compatibilityWait { tab.web.url?.query() == "part=2" }
+        let within = try await tab.web.evaluateJavaScript("[runs, note.value].join()") as? String
+        XCTAssertEqual(within, "1,typed")
+
         // Leaving from Reader and coming back finds the page too.
         Reader.enter(tab)
         try await compatibilityWait { Reader.isOn(tab) }
@@ -281,7 +292,6 @@ import XCTest
             const other = document.createElement('body');
             other.innerHTML = '<p id=note>Another page</p>';
             document.body.replaceWith(other);
-            history.pushState(null, '', '/other');
             !!window.routed
             """) as? Bool
         XCTAssertEqual(routed, false)

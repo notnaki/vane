@@ -1122,6 +1122,7 @@ package struct TitleReveal: Equatable, Sendable {
         web.configuration.userContentController.add(WeakHandler(self), name: MediaTray.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: StatusBar.world, name: StatusBar.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: LiveFavicon.world, name: LiveFavicon.messageName)
+        web.configuration.userContentController.add(WeakHandler(self), contentWorld: Reader.world, name: Reader.messageName)
         web.configuration.userContentController.add(WeakHandler(self),
                                                     contentWorld: PageFocus.world,
                                                     name: PageFocus.messageName)
@@ -3166,6 +3167,7 @@ package struct TitleReveal: Equatable, Sendable {
         if m.name == StatusBar.messageName || m.name == Previews.messageName,
            !m.frameInfo.isMainFrame { return }
         if m.name == StatusBar.messageName { hoveredLink = StatusBar.hover(from: m.body); Predictive.linkHovered(in: self); return }
+        if m.name == Reader.messageName { Reader.forget(tab: self); return }
         if m.name == PageFocus.messageName {
             editableFrames = PageFocus.frames(m.body, in: editableFrames)
             return

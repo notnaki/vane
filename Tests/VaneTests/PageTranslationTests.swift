@@ -37,7 +37,10 @@ import XCTest
         let id = UUID()
         let result = try await run(PageTranslation.collectJS, ["id": id.uuidString], in: web) as? [String: Any]
         XCTAssertEqual(result?["texts"] as? [String], ["uno"])
+        // Set aside meanwhile, as Reader does, a text has its translation when it is back.
+        _ = try await run("globalThis.aside = a; a.remove()", in: web)
         try await apply(["uno"], from: 0, id, in: web)
+        _ = try await run("document.body.prepend(aside)", in: web)
 
         // Everything the page did while that was being translated comes in one go.
         _ = try await run("feed.innerHTML = '<p>tres</p><code>vier</code>'; menu.style.display = 'block'", in: web)
