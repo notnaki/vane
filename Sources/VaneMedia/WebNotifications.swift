@@ -15,7 +15,8 @@ import vane
 /// the page cannot read; it hands the page its own origin's answer only. Changes reach
 /// open pages by push. Each web view's shim carries a random key in its closure, so page
 /// code cannot post to the bridge itself and skip the user-gesture check.
-/// Service-worker `showNotification` and Push are absent: they need Apple push delivery.
+/// Push, and `showNotification` from inside a service worker, are absent: they need Apple push
+/// delivery. A page's own `registration.showNotification` shows as `new Notification` does.
 @MainActor package final class WebNotificationService: NSObject, UNUserNotificationCenterDelegate {
     static let shared = WebNotificationService()
     nonisolated static let messageName = "vaneNotifications"
@@ -119,6 +120,22 @@ import vane
             }
           }
           define(globalThis, 'Notification', {value: Notification, writable: true, configurable: true});
+          // WebKit's own is there but always refuses, whatever `Notification.permission` says here.
+          // The page's call shows the same way; the worker hears no `notificationclick`.
+          const registration = globalThis.ServiceWorkerRegistration?.prototype;
+          if (registration?.showNotification) {
+            define(registration, 'showNotification', {configurable: true, enumerable: true, writable: true,
+              value: async function showNotification(title, options = undefined) {
+                if (!arguments.length) throw new TypeError("Failed to execute 'showNotification' on 'ServiceWorkerRegistration': 1 argument required.");
+                if (permission() !== 'granted') throw new TypeError("Failed to execute 'showNotification' on 'ServiceWorkerRegistration': No notification permission has been granted for this origin.");
+                new Notification(title, options);
+              }});
+            define(registration, 'getNotifications', {configurable: true, enumerable: true, writable: true,
+              value: async function getNotifications(options = undefined) {
+                const tag = String(options?.tag ?? '');
+                return [...live.values()].filter(shown => !tag || shown.tag === tag);
+              }});
+          }
           const permissions = navigator.permissions, query = permissions?.query;
           if (typeof query === 'function') define(permissions, 'query', {configurable: true, writable: true, value: function (descriptor) {
             if (descriptor?.name !== 'notifications') return query.apply(this, arguments);
@@ -271,7 +288,8 @@ import vane
                 let answer = { SitePermissions.effective(scope: scope, type: .notifications, tabID: tab.id) }
                 switch body["op"] as? String {
                 case "request":
-                    guard answer() == nil, body["gesture"] as? Bool == true else { replyHandler(state(answer()), nil); return }
+                    // Only the user's own click or key counts.
+                    guard answer() == nil, body["gesture"] as? Bool == true, tab.hasRecentUserInput else { replyHandler(state(answer()), nil); return }
                     SitePermissions.handle(origin: message.frameInfo.securityOrigin, frame: message.frameInfo,
                                            type: .notifications, tab: tab, web: web) { decision in
                         if decision == .grant { WebNotificationService.authorize() }
@@ -303,7 +321,7 @@ import vane
                         // One icon load per tab at a time: a page showing many at once gets the rest without.
                         if let icon = (body["icon"] as? String).flatMap(URL.init(string:)),
                            !HTTPSOnly.reachesLocal(icon, from: scope.host), loadingIcon.insert(tabID).inserted {
-                            file = await Self.iconFile(icon)
+                            file = await Self.iconFile(icon, session: Self.iconSessions.session(for: tab.profileID))
                             loadingIcon.remove(tabID)
                         }
                         defer { if let file { try? FileManager.default.removeItem(at: file) } }
@@ -338,7 +356,7 @@ import vane
             }
         }
 
-        private static let iconSession: URLSession = {
+        private static let iconSessions = ProfileSessions(delegate: FaviconRequestPolicy()) {
             let configuration = URLSessionConfiguration.ephemeral
             configuration.httpCookieAcceptPolicy = .never
             configuration.httpShouldSetCookies = false
@@ -347,15 +365,15 @@ import vane
             configuration.timeoutIntervalForRequest = 3
             configuration.timeoutIntervalForResource = 5
             configuration.httpAdditionalHeaders = ["User-Agent": InstantLinks.userAgent]
-            return URLSession(configuration: configuration, delegate: FaviconRequestPolicy(), delegateQueue: nil)
-        }()
+            return configuration
+        }
 
         /// Best effort: an http(s) or data image of up to 1 MB, fetched without cookies, into
         /// a temporary file the caller deletes. A bigger body is cut off as it streams.
-        nonisolated static func iconFile(_ url: URL) async -> URL? {
+        nonisolated static func iconFile(_ url: URL, session: URLSession) async -> URL? {
             guard ["http", "https", "data"].contains(url.scheme?.lowercased()) else { return nil }
             let limit = 1 << 20
-            guard let (bytes, response) = try? await iconSession.bytes(for: URLRequest(url: url)) else { return nil }
+            guard let (bytes, response) = try? await session.bytes(for: URLRequest(url: url)) else { return nil }
             defer { bytes.task.cancel() }
             guard response.expectedContentLength <= limit, (response as? HTTPURLResponse)?.statusCode ?? 200 == 200,
                   let type = response.mimeType, type.hasPrefix("image/") else { return nil }
@@ -479,6 +497,8 @@ import vane
         var poller = ""
         /// Resumed with `true` when a newer poll takes over.
         var waiter: CheckedContinuation<Bool, Never>?
+        /// The one timer behind `waiter`: a new poll replaces it.
+        var timeout: Task<Void, Never>?
         var wake: @MainActor () -> Void = {}
     }
     private static var owners: [String: Owner] = [:]
@@ -545,8 +565,11 @@ import vane
                 owners[owner]?.waiter?.resume(returning: true)
                 let superseded = await withCheckedContinuation { continuation in
                     owners[owner]?.waiter = continuation
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(25))
+                    // Left running, the timer of a poll an event answered would cut the next
+                    // poll short, and every one after it: one more poll each 25 s per event.
+                    owners[owner]?.timeout?.cancel()
+                    owners[owner]?.timeout = Task { @MainActor in
+                        guard (try? await Task.sleep(for: .seconds(25))) != nil else { return }
                         release(owner)
                     }
                 }

@@ -15,6 +15,21 @@ import WebKit
             XCTAssertTrue(DeveloperMode.isLocal(URL(string: "http://\(host)/")), host)
         }
     }
+    func testChromesIdentityLooksLikeChromeToThePage() throws {
+        func page(_ ua: String, secure: Bool) throws -> String? {
+            let context = try XCTUnwrap(JSContext())
+            context.evaluateScript("""
+                class Navigator { get userAgent() { return '\(ua)'; } get vendor() { return 'Apple'; } }
+                var window = globalThis, navigator = new Navigator(), isSecureContext = \(secure);
+                """)
+            context.evaluateScript(ActAsChrome.script)
+            XCTAssertNil(context.exception)
+            return context.evaluateScript("[navigator.vendor, typeof chrome, typeof navigator.userAgentData].join()")?.toString()
+        }
+        XCTAssertEqual(try page(ActAsChrome.chromeUA, secure: true), "Google Inc.,object,object")
+        XCTAssertEqual(try page(ActAsChrome.chromeUA, secure: false), "Google Inc.,object,undefined", "Chrome has userAgentData only in secure pages")
+        XCTAssertEqual(try page(safariUA, secure: true), "Apple,undefined,undefined")
+    }
     func testLocalAddressesInEveryFormTheResolverAccepts() {
         for host in ["127.0.0.1", "127.1", "0x7f.0.0.1", "0177.0.0.1", "2130706433", "0x7f000001", "10.1", "192.168.1", "[::ffff:127.1]", "::ffff:7f00:1", "0:0:0:0:0:0:0:1", "::1", "fe80::1", "fe80::1%en0", "fd12::1", "FC00::1", "localhost.", "nas", "cafe"] {
             XCTAssertTrue(HTTPSOnly.isLocal(host), host)

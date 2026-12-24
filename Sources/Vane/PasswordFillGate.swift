@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import LocalAuthentication
 
 /// Device-owner authentication in front of saved-password autofill. Reveal, copy and edit
@@ -6,7 +7,7 @@ import LocalAuthentication
 /// secret into a field that Web Inspector reads straight back.
 ///
 /// One prompt opens a short window shared by every tab, so a sign-in with several steps
-/// asks once. Locking the screen, sleeping or switching user ends it.
+/// asks once. Locking the screen, display or system sleep and switching user end it.
 @MainActor package final class PasswordFillGate {
     /// Raises the prompt and returns how to take it off screen again, if it can be.
     package typealias Authenticator = @MainActor (String, @escaping @MainActor (Bool) -> Void) -> (@MainActor () -> Void)?
@@ -36,16 +37,12 @@ import LocalAuthentication
     private var prompt: UUID?
     private var waiting: [UUID: CheckedContinuation<Bool, Never>] = [:]
     private var dismissPrompt: (@MainActor () -> Void)?
+    private var session: AnyCancellable?
 
     init(workspace: NotificationCenter = NSWorkspace.shared.notificationCenter,
          distributed: NotificationCenter = DistributedNotificationCenter.default()) {
-        for (center, name) in [(workspace, NSWorkspace.willSleepNotification),
-                               (workspace, NSWorkspace.sessionDidResignActiveNotification),
-                               (distributed, Notification.Name("com.apple.screenIsLocked"))] {
-            _ = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.revoke() }
-            }
-        }
+        session = SessionLock.publisher(workspace: workspace, distributed: distributed)
+            .sink { [weak self] _ in self?.revoke() }
     }
 
     /// Whether the next password fill raises the system prompt.

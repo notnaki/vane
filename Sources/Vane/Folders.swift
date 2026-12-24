@@ -166,6 +166,10 @@ package struct Pins: Codable, Equatable, Sendable {
         /// duplicate URLs keep their own arrival state through save and restoration.
         /// Optional keeps shapes saved before arrival previews decodable.
         var liveArrival: Bool? = nil
+        /// A row its live folder made, rather than one that was already there when the
+        /// folder found its page. Only these follow the source's renames. Cleared when the
+        /// row leaves the folder; optional for the same reason as `liveArrival`.
+        package var liveMade: Bool? = nil
         // Independent of tab IDs: shape persistence rewrites those as (possibly duplicate) URLs.
         var branch: UUID?
         var openedFrom: UUID?
@@ -174,7 +178,7 @@ package struct Pins: Codable, Equatable, Sendable {
         var hiddenTabCount = 0
 
         private enum CodingKeys: String, CodingKey {
-            case row, parent, liveArrival, branch, openedFrom, folded
+            case row, parent, liveArrival, liveMade, branch, openedFrom, folded
         }
 
         package init(row: Row, parent: UUID? = nil, liveArrival: Bool? = nil) {
@@ -255,6 +259,16 @@ package struct Pins: Codable, Equatable, Sendable {
         }
         if let at = (low...high).last(where: fits) { return at }
         return high < area.lowerBound ? area.lowerBound : (high...entries.count).first(where: fits) ?? area.upperBound
+    }
+
+    /// The rows sitting directly in a folder that keeps itself filled — ids at runtime, urls
+    /// on disk. A parked one may be wearing the text its source gave it, so a restore does
+    /// not freeze its saved title as the page's name (`Tab.restore`).
+    package var inLiveFolders: Set<String> {
+        let live = Set(entries.compactMap { $0.folder?.live == nil ? nil : $0.folder?.id })
+        return Set(entries.compactMap { entry in
+            entry.parent.map(live.contains) == true ? entry.tab : nil
+        })
     }
 
     /// Every tab id in the section, in drawing order — what the strip is re-sorted to and
@@ -449,7 +463,7 @@ package struct Pins: Codable, Equatable, Sendable {
 
         var moved = Array(entries[range])
         moved[0].openedFrom = nil
-        if moved[0].parent != parent { moved[0].liveArrival = nil }
+        if moved[0].parent != parent { moved[0].liveArrival = nil; moved[0].liveMade = nil }
         moved[0].parent = parent       // the rows under it still point at folders inside it
         entries.removeSubrange(range)
         var at = raw
@@ -1327,7 +1341,8 @@ package nonisolated static func pinOrder(shape: Pins?, urls: [URL]) -> [URL] {
             : TabStore.savedShape(space: currentSpaceID, profileID: profileID)
         let shape = urls.isEmpty && saved?.tabs.isEmpty == false ? nil : saved
         let order = TabStore.pinOrder(shape: shape, urls: urls)
-        let made = restore(order, as: .pinned, parked: parked, reusing: open)
+        let made = restore(order, as: .pinned, parked: parked,
+                           unnamed: shape?.inLiveFolders ?? [], reusing: open)
         adopt(\.pins, saved: shape, tabs: zip(order, made).map { (url: $0, tab: $1) })
         return made
     }

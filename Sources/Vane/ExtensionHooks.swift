@@ -22,6 +22,8 @@ import WebKit
     package static var minimumFontSize: (_ profileID: UUID) -> Int = { _ in 0 }
     package static var proxySignIn: @MainActor (URLAuthenticationChallenge, _ profileID: UUID, _ url: URL?) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?)? = { _, _, _ in nil }
+    /// The user answered a proxy's challenge that no extension did.
+    package static var proxySignedIn: (URLProtectionSpace, _ profileID: UUID, _ user: String, _ password: String) -> Void = { _, _, _, _ in }
     package static var forcedContentSetting: (SitePermissions.Scope, SitePermissions.Kind,
                                               (SitePermissions.Kind) -> Bool?) -> Bool?? = { _, _, _ in nil }
     // A Manifest V3 worker's bootstrap (ExtensionWorkerIdentity).
@@ -39,6 +41,9 @@ import WebKit
     // The controller's delegate (ExtensionControllerDelegate); `ExtensionHost` keeps the state.
     /// Makes a new host its controller's delegate.
     package static var adoptDelegate: (ExtensionHost) -> Void = { _ in }
+    /// The page of an extension's own that the extension, one of its rules or a website sends
+    /// a tab to; nil when a website asks for one the extension does not share with it.
+    package static var sharedPage: (WKNavigationAction, WKWebExtensionContext) -> URL? = { _, _ in nil }
     /// An extension's options page, from the Site Control Center's menu.
     package static var openOptions: @MainActor (ExtensionHost, WKWebExtensionContext) async throws -> Void = { _, _ in }
     // Installing, updating, restoring and removing (ExtensionInstallFlow); `ExtensionHost` keeps the state.

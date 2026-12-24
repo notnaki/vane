@@ -149,6 +149,30 @@ if args.first == "import" {
     }
 
     Inspector.configure()
+    if backupLaunchResult == .restored { ICloudController.shared.pauseAfterRestore() }
+    app.mainMenu = buildMenu()
+    // Rebound keys are resolved here, before AppKit dispatches menu key equivalents. Commands
+    // with no registered action fall through untouched. A Little Arc gets first refusal: three
+    // of its keys mean something else in a window with a sidebar, and the registry would
+    // otherwise answer for them. See LittleArc.handleKey. A Peek is ahead of both, for the same
+    // reason: Escape and ⌘O both mean something else in a window with a sidebar, and only
+    // Peek knows whether one is up. See Peek.handleKey.
+    NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
+        if FirstLaunch.isPresenting { return $0 }
+        return AppLifecycle.shared.quitOverSheet($0) || PasswordChooser.handleKey($0) || Peek.handleKey($0) || LittleArc.handleKey($0)
+            || ExtensionManagement.handleKey($0)
+            || Keybindings.handle($0) || ExtensionCommands.handle($0) ? nil : $0
+    }
+    app.activate(ignoringOtherApps: true)
+    let opened = Date.now
+    // The welcome covers the browser window, so it has to be in the first frame.
+    let welcoming = FirstLaunch.presentIfNeeded()
+
+    // The windows are ordered in but nothing is drawn until the run loop gets a turn, and none
+    // of what follows is in that first frame. Menus and keys are ready above; a quit or a link
+    // from another app still waits for the end of this function.
+    await Task.yield()
+
     do {
         BackupController.shared.reportLaunch(backupLaunchResult)
         BackupController.shared.begin()
@@ -166,29 +190,14 @@ if args.first == "import" {
     Updater.shared.begin() // a first look five seconds in, then a conditional one on a tick
     // Keychain saves an interruption left part way are finished, or removed, once per launch.
     Task.detached(priority: .utility) { _ = try? await Passwords.perform { Passwords.settleInterruptedSaves() } }
-    if backupLaunchResult == .restored { ICloudController.shared.pauseAfterRestore() }
     ICloudController.shared.start()
     Screenshots.watch()
-    app.mainMenu = buildMenu()
     // Agent control: always on for a VANE_DATA_DIR copy, else only behind Settings' switch.
     ControlServer.apply()
-    // Rebound keys are resolved here, before AppKit dispatches menu key equivalents. Commands
-    // with no registered action fall through untouched. A Little Arc gets first refusal: three
-    // of its keys mean something else in a window with a sidebar, and the registry would
-    // otherwise answer for them. See LittleArc.handleKey. A Peek is ahead of both, for the same
-    // reason: Escape and ⌘O both mean something else in a window with a sidebar, and only
-    // Peek knows whether one is up. See Peek.handleKey.
-    NSEvent.addLocalMonitorForEvents(matching: .keyDown) {
-        if FirstLaunch.isPresenting { return $0 }
-        return AppLifecycle.shared.quitOverSheet($0) || PasswordChooser.handleKey($0) || Peek.handleKey($0) || LittleArc.handleKey($0)
-            || ExtensionManagement.handleKey($0)
-            || Keybindings.handle($0) || ExtensionCommands.handle($0) ? nil : $0
-    }
-    app.activate(ignoringOtherApps: true)
     // Before the default-browser prompt, which waits on the user. A launch that recovered from
     // a crash or a backup may already have; it is not a timing.
-    if !Crash.didCrashLastLaunch, backupLaunchResult != .restored { PerformanceLog.recordLaunch() }
-    if !FirstLaunch.presentIfNeeded() { URLHandling.promptIfNotDefaultOnce() }
+    if !Crash.didCrashLastLaunch, backupLaunchResult != .restored { PerformanceLog.recordLaunch(now: opened) }
+    if !welcoming { URLHandling.promptIfNotDefaultOnce() }
 }
 // Install GetURL before starting AppKit: early launch events join the recovery gate.
 URLHandling.registerAppleEventHandler()

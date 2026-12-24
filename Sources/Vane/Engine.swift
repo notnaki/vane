@@ -33,6 +33,9 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     /// Public WebKit commands can publish `url` synchronously, before policy callbacks.
     /// Keep every caller (including history menus and site controls) behind the same guard.
     package weak var navigationOwner: Tab?
+    /// The scheme of the page that opened this pop-up, whose script may write its blank
+    /// document. Nil for a view no page opened.
+    package var creatorScheme: String?
 
     /// WebKit makes its view first responder whenever page script focuses an element, so
     /// a page could pull the keyboard out of Find or the command bar and wait there for a
@@ -422,6 +425,8 @@ package struct TitleReveal: Equatable, Sendable {
     package var previewSnapshot: NSImage?
     var presentationGeneration = 0
     package var permissionGeneration: UInt = 0
+    /// When `UserInput` last heard from this page. Tests set it.
+    package var userInputAt: ContinuousClock.Instant?
     let draftProtection = DraftProtection()
     package var dialogPolicy = PageDialogPolicy()
     package var readingDocumentGeneration = UUID()
@@ -516,8 +521,37 @@ package struct TitleReveal: Equatable, Sendable {
         preparedFirstPage = nil
     }
 
-    /// Only tabs.create for the owning extension sets this.
-    fileprivate(set) weak var extensionPageContext: WKWebExtensionContext?
+    /// The extension whose page this tab is for. WebKit loads one only in a web view made
+    /// from its context, so a website's say is never enough: the extension asks for the page,
+    /// or shares it with websites (`ExtensionHooks.sharedPage`).
+    package fileprivate(set) weak var extensionPageContext: WKWebExtensionContext?
+    /// The extension's page this tab showed when the extension stopped. Not `currentURL`,
+    /// which is also the address of a page a website was refused.
+    private var stoppedPage: URL?
+
+    /// Loads one of `context`'s own pages.
+    // ponytail: from a web view of its own, so Back starts over, as it does on leaving one.
+    package func navigate(to url: URL, ownedBy context: WKWebExtensionContext) {
+        if extensionPageContext !== context {
+            extensionPageContext = context
+            release()
+        }
+        navigate(to: url)
+    }
+
+    /// The extension is stopping, and this tab stays: blank until it starts again.
+    package func leaveStoppedPage() {
+        let page = currentURL
+        navigate(to: URL(string: "about:blank")!)
+        stoppedPage = page
+    }
+
+    /// An extension has started, maybe the one `leaveStoppedPage` waits for.
+    func returnToStoppedPage(of context: WKWebExtensionContext) {
+        guard let page = stoppedPage, ExtensionHost.ownsPage(page, context: context) else { return }
+        stoppedPage = nil
+        if currentURL?.absoluteString == "about:blank" { navigate(to: page, ownedBy: context) }
+    }
 
     @discardableResult
     func leaveExtensionPage(for url: URL) -> Bool {
@@ -1015,6 +1049,8 @@ package struct TitleReveal: Equatable, Sendable {
         PasskeyRequests.install(on: c)
         c.addUserScript(WKUserScript(source: SitePermissionDocument.script, injectionTime: .atDocumentStart,
                                     forMainFrameOnly: true, in: SitePermissionDocument.world))
+        c.addUserScript(WKUserScript(source: UserInput.script, injectionTime: .atDocumentStart,
+                                    forMainFrameOnly: false, in: UserInput.world))
         DevicesHooks.install(c)
         TabShareHooks.install(c)
         c.addUserScript(
@@ -1023,6 +1059,9 @@ package struct TitleReveal: Equatable, Sendable {
         c.addUserScript(
             WKUserScript(source: Autofill.shadowHint, injectionTime: .atDocumentStart,
                          forMainFrameOnly: false, in: .page))
+        c.addUserScript(
+            WKUserScript(source: Autofill.placementListener, injectionTime: .atDocumentStart,
+                         forMainFrameOnly: true, in: Autofill.world))
         c.addUserScript(
             WKUserScript(source: Previews.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true,
                          in: Previews.world))
@@ -1080,6 +1119,7 @@ package struct TitleReveal: Equatable, Sendable {
         web.configuration.userContentController.add(draftProtection, contentWorld: DraftProtection.world, name: DraftProtection.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: SiteBoostScripts.world, name: SiteBoostScripts.messageName)
         web.configuration.userContentController.add(WeakHandler(self), contentWorld: ChromeWebStorePage.world, name: ChromeWebStorePage.messageName)
+        web.configuration.userContentController.add(WeakHandler(self), contentWorld: UserInput.world, name: UserInput.messageName)
         DevicesHooks.attach(self, web)
         TabShareHooks.attach(self, web)
         NativePiPHostBridge.register(tab: self, web: web)
@@ -1816,7 +1856,8 @@ package struct TitleReveal: Equatable, Sendable {
     /// Restore a row whose current page may differ from the page its pinned row stands for.
     /// `park` deliberately treats its url as home, which is right for a row that never
     /// wandered; the session and the Space sidecar are the two sources that know both values.
-    package func restore(url: URL, home: URL?, parked: Parked) {
+    /// `freezesName` false for a row in a live folder: see `Pins.inLiveFolders`.
+    package func restore(url: URL, home: URL?, parked: Parked, freezesName: Bool = true) {
         var parked = parked
         if Crash.didCrashLastLaunch || parked.needsRecovery {
             // Restart/fallback recovery opens the saved URL when shown. Discard opaque
@@ -1838,7 +1879,7 @@ package struct TitleReveal: Equatable, Sendable {
         // been loaded is its host, and freezing that is the same forever-placeholder the pin
         // itself guards against. Such a row records its name on the first title it reports,
         // through `TidyTitles.note`.
-        if stays, !isPrivate, let home = homeURL, home == url,
+        if freezesName, stays, !isPrivate, let home = homeURL, home == url,
            TidyTitles.realTitle(parked.title, at: home),
            TidyTitles.pinnedName(for: home, in: profileID) == nil {
             TidyTitles.recordPinnedName(parked.title, for: home, in: profileID)
@@ -2025,8 +2066,9 @@ package struct TitleReveal: Equatable, Sendable {
         passwordReadFrame = nil
     }
 
-    /// Runs `then` with the main frame's placement of `frame`, if it comes within five
-    /// seconds (a busy Mac can take more than one) and the frame still wants its list.
+    /// Runs `then` with the main frame's placement of `frame`, if the frame still wants its
+    /// list by then: its dismiss or a navigation ends the wait, not a clock. Nothing asks
+    /// again, so a frame whose busy page answered too late would never get its list.
     /// The main frame's script reads no cross-frame message until armed with this nonce,
     /// and the frame posts it only once the main frame is armed.
     private func placePasswordFrame(_ frame: PasswordFrame, then: @escaping @MainActor ([String: Double]) -> Void) {
@@ -2034,10 +2076,6 @@ package struct TitleReveal: Equatable, Sendable {
         let nonce = Tab.passwordFrameNonce()
         if passwordFrameWaiters.count >= 4 { passwordFrameWaiters.removeAll() }
         passwordFrameWaiters[nonce] = (frame, then)
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
-            self?.passwordFrameWaiters[nonce] = nil
-        }
         page.evaluateJavaScript(Autofill.armPlacementJS(nonce: nonce), in: nil, in: Autofill.world) { [weak self, weak page] result in
             guard let self, let page, self.existingWeb === page, self.passwordFrameWaiters[nonce] != nil,
                   case .success(let armed) = result, armed as? Bool == true else { return }
@@ -2177,6 +2215,8 @@ package struct TitleReveal: Equatable, Sendable {
             return
         }
         closeChooser(.filled)
+        // A list still on its way has been answered: opening it now would cancel this fill.
+        if !automatic { passwordFrameWaiters.removeAll() }
         passwordReadTask?.cancel()
         let request = UUID(), document = readingDocumentGeneration
         let page = web, pageURL = page.url, profile = profileID, reader = passwordReader
@@ -2320,6 +2360,8 @@ package struct TitleReveal: Equatable, Sendable {
                 sinceFill: Date.now.timeIntervalSince(lastFilledAt), pointerInside: chooserHovered) {
             passwordReadTask?.cancel()
             passwordReadRequest = UUID()
+            // The page's own events can be the keyboard moving on into a frame's field.
+            if event == .resign || event == .tabSwitch { passwordFrameWaiters.removeAll() }
         }
 
         guard passwordChoice != nil || passwordGeneration != nil,
@@ -2450,6 +2492,7 @@ package struct TitleReveal: Equatable, Sendable {
     private func cancelPasswordRead() {
         passwordReadTask?.cancel()
         passwordReadRequest = UUID()
+        passwordFrameWaiters.removeAll()
     }
 
     package func webView(_ w: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -2665,6 +2708,17 @@ package struct TitleReveal: Equatable, Sendable {
     func legacyLocationPermission(_ w: WKWebView, origin: WKSecurityOrigin, frame: WKFrameInfo,
                                   decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
         SitePermissions.handle(origin: origin, frame: frame, type: .location, tab: self, web: w, completion: decisionHandler)
+    }
+
+    /// `navigator.permissions.query`. Unanswered, WebKit says "prompt" even to a site that is always
+    /// allowed, and a call page then stops to ask for a camera it already has. No public API yet.
+    @objc(_webView:queryPermission:forOrigin:completionHandler:)
+    func queryPermission(_ w: WKWebView, name: String, origin: WKSecurityOrigin,
+                         completionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        let scope = SitePermissions.Scope(scheme: origin.protocol, host: origin.host, port: origin.port,
+                                          profileID: profileID, privateTabID: isPrivate ? id : nil)
+        completionHandler(SitePermissions.queried(name, scope: scope, tabID: id,
+                                                  visible: w.window?.isVisible == true && !w.isOutOfSight))
     }
 
     #if compiler(>=6.4)
@@ -3024,6 +3078,24 @@ package struct TitleReveal: Equatable, Sendable {
         case .allow:
             if navigationAction.targetFrame?.isMainFrame == true {
                 let request = navigationAction.request
+                if !isPrivate, let owner = ExtensionHost.running(for: profileID)?.owner(of: request.url) {
+                    let page = ExtensionHooks.sharedPage(navigationAction, owner)
+                    if ExtensionHost.isMade(w, from: owner), page == nil || page == request.url {
+                        // WebKit loads any of the extension's pages here, for a website it frames too.
+                        // One not shared with whoever asks is Vane's own to load, which has no source.
+                        let source = navigationAction.sourceFrame as WKFrameInfo?
+                        if page == nil, owner !== extensionPageContext || source?.isMainFrame == false
+                            || source?.securityOrigin.host.isEmpty == false {
+                            decisionHandler(.cancel)
+                            return
+                        }
+                        extensionPageContext = owner    // a window the extension's own page opened, too
+                    } else if let page, owner !== extensionPageContext || page != request.url {
+                        decisionHandler(.cancel)
+                        navigate(to: page, ownedBy: owner)
+                        return
+                    }   // WebKit refuses the rest, and the tab says so.
+                }
                 if let context = extensionPageContext, !(request.url.map { ExtensionHost.ownsPage($0, context: context) } ?? false) {
                     decisionHandler(.cancel)
                     leaveExtensionPage(sending: request, from: (navigationAction.sourceFrame as WKFrameInfo?)?.securityOrigin.host)
@@ -3191,6 +3263,7 @@ package struct TitleReveal: Equatable, Sendable {
         guard !tornDown, let currentWeb = existingWeb, m.webView === currentWeb else { return }
         if m.name == ChromeWebStorePage.messageName { ExtensionHooks.storeInstallMessage(m, self); return }
         if m.name == SiteBoostScripts.messageName { ReaderHooks.boostMessage(m, self); return }
+        if m.name == UserInput.messageName { userInputAt = .now; return }
         if DevicesHooks.gesture(m, self) { return }
         if m.name == LinkContextWebView.messageName {
             guard let linkView = existingWeb as? LinkContextWebView else { return }
@@ -3242,6 +3315,7 @@ package struct TitleReveal: Equatable, Sendable {
                 pictureInPicture = active
                 if active {
                     pipFrame = m.frameInfo
+                    PictureInPicture.watchPanelClicks()
                     MediaState.shared.restored(id, source: (m.body as? [String: Any])?["source"] as? String)
                     PiPMinimizeControls.install(for: self)
                 }
@@ -3691,8 +3765,15 @@ package struct TitleReveal: Equatable, Sendable {
         Popup.quiet = !realGesture
         Popup.linkClick = action.navigationType == .linkActivated
         defer { Popup.quiet = false; Popup.linkClick = false }
-        return onPopup?(cfg, Popup.placement(features: windowFeatures, userInitiated: gesture,
-                                             background: action.modifierFlags.contains(.command)), windowFeatures)
+        let popup = onPopup?(cfg, Popup.placement(features: windowFeatures, userInitiated: gesture,
+                                                  background: action.modifierFlags.contains(.command)), windowFeatures)
+        // An opaque origin (a sandboxed frame, a blank tab) names no scheme: the page around it
+        // does, or for a blank page its own opener.
+        let scheme = action.sourceFrame.securityOrigin.protocol
+        let page = currentURL.flatMap { $0.absoluteString == "about:blank" ? nil : $0.scheme }
+        (popup as? LinkContextWebView)?.creatorScheme = scheme.isEmpty
+            ? page ?? (w as? LinkContextWebView)?.creatorScheme : scheme
+        return popup
     }
 
     /// The site's Pop-ups answer for a pop-up with no click behind it: true for Allow,
@@ -4331,7 +4412,7 @@ package struct Stash {
         if !enginePending { enginePending = true }
         let history = history
         // Each window's bar is its own "newest query"; see `SearchSuggestions.Latest`.
-        let owner = ObjectIdentifier(self)
+        let owner = ObjectIdentifier(self), profileID = profileID
         suggestTask = Task { [weak self] in
             await SearchSuggestions.stream(query, local: {
                 try? await Task.sleep(for: LocalSuggestionReader.debounce)
@@ -4340,7 +4421,7 @@ package struct Stash {
             }, remote: {
                 // Scoped queries stay local; private windows never enter this task.
                 guard engine == nil else { return [] }
-                return await SearchSuggestions.fetch(query, owner: owner)
+                return await SearchSuggestions.fetch(query, owner: owner, profileID: profileID)
             }, arrived: { [weak self] local, remote in
                 guard let self else { return }
                 if self.historyPending == local { self.historyPending = !local }
@@ -4452,11 +4533,13 @@ package struct Stash {
            let shared = SharedTabs.state(for: self, space: currentSpaceID) {
             tabs = SharedTabs.favourites(for: self) + shared.tabs
             if recoveringSession {
+                let unnamed = shared.pins.inLiveFolders
                 for tab in tabs {
                     if let url = tab.currentURL {
                         var snapshot = tab.snapshot
                         snapshot.needsRecovery = true
-                        tab.restore(url: url, home: tab.homeURL, parked: snapshot)
+                        tab.restore(url: url, home: tab.homeURL, parked: snapshot,
+                                    freezesName: !unnamed.contains(tab.id.uuidString))
                     }
                 }
             }
@@ -4602,10 +4685,11 @@ package struct Stash {
         // outside every Space" — that would clear the Space the next window comes up in.
         guard !isPrivate, !isLittle else { return }
         let key = TabStore.lastSpaceKey(profileID)
+        // Through `vaneState`: every new window and Space switch writes this, and no view reads it.
         if let id = currentSpaceID {
-            UserDefaults.vane.set(id.uuidString, forKey: key)
+            UserDefaults.vaneState.set(id.uuidString, forKey: key)
         } else {
-            UserDefaults.vane.removeObject(forKey: key)
+            UserDefaults.vaneState.removeObject(forKey: key)
         }
     }
 
@@ -4614,7 +4698,8 @@ package struct Stash {
     /// eight of them at launch are eight processes for pages nobody is looking at.
     /// `parked` may carry the state each one was last on.
     @discardableResult
-    package func restore(_ urls: [URL], as kind: TabKind, parked: [String: Parked], reusing open: [Tab] = []) -> [Tab] {
+    package func restore(_ urls: [URL], as kind: TabKind, parked: [String: Parked],
+                         unnamed: Set<String> = [], reusing open: [Tab] = []) -> [Tab] {
         guard !urls.isEmpty else { return [] }
         if sharingReady { SharedTabs.flush() }
         var seen = Set<Tab.ID>()
@@ -4628,7 +4713,8 @@ package struct Stash {
             if let i = live.firstIndex(where: { $0.pinnedURL == url }) { return live.remove(at: i) }
             let tab = makeBlankTab(as: kind)
             let saved = parked[url.absoluteString] ?? Parked()
-            tab.restore(url: saved.page ?? url, home: kind == .today ? nil : url, parked: saved)
+            tab.restore(url: saved.page ?? url, home: kind == .today ? nil : url, parked: saved,
+                        freezesName: !unnamed.contains(url.absoluteString))
             return tab
         }
         // A preceding window's restore may already have propagated these shared rows.
@@ -4710,8 +4796,8 @@ package struct Stash {
     /// a store taken down with its window would hold a windowless page that keeps loading.
     func goInstant(_ input: String, from tab: Tab) {
         let id = tab.id, page = tab.existingWeb?.url
-        Task { [isPrivate] in
-            let urls = await InstantLinks.targets(for: input, isPrivate: isPrivate)
+        Task { [isPrivate, profileID] in
+            let urls = await InstantLinks.targets(for: input, isPrivate: isPrivate, profileID: profileID)
             guard let first = urls.first, TabStore.all.contains(where: { $0 === self }) else { return }
             guard let tab = tabs.first(where: { $0.id == id && !$0.tornDown }), !isTabLocked(id),
                   tab.existingWeb?.url == page else {
@@ -4796,6 +4882,9 @@ package struct Stash {
         // Preserve the first live object for an identity, within this profile only.
         // Looking it up separately for each row repeatedly scanned the whole session.
         var sharedByID: [UUID: Tab] = [:]
+        let savedPins = isPrivate || isLittle ? nil
+            : TabStore.savedShape(space: currentSpaceID, profileID: profileID)
+        let unnamed = savedPins?.inLiveFolders ?? []
         if sharesTabs {
             for peer in TabStore.all where peer !== self && peer.sharesTabs && peer.profileID == profileID {
                 for tab in peer.everyTab where sharedByID[tab.id] == nil { sharedByID[tab.id] = tab }
@@ -4822,7 +4911,8 @@ package struct Stash {
             tab.workspaceName = entry.customName.flatMap {
                 TidyTitles.restoredName($0, at: kind == .today ? url : home ?? url, in: profileID, besides: tab)
             }
-            tab.restore(url: url, home: home, parked: parked)
+            tab.restore(url: url, home: home, parked: parked,
+                        freezesName: kind != .pinned || !unnamed.contains((home ?? url).absoluteString))
             if kind == .today { today.append((url, tab)) }
             if kind == .pinned { pinned.append((entry.home.flatMap(URL.init(string:)) ?? url, tab)) }
         }
@@ -4831,8 +4921,7 @@ package struct Stash {
         // rebuilding a growing kind array and shifting rows once per entry.
         tabs = TabKind.allCases.flatMap { kind in restored.filter { $0.kind == kind } }
         if !isPrivate && !isLittle {
-            adopt(\.pins, saved: TabStore.savedShape(space: currentSpaceID, profileID: profileID),
-                  tabs: pinned)
+            adopt(\.pins, saved: savedPins, tabs: pinned)
             applyOrder(.pinned)
             adoptTodayShape(tabs: today)
         } else {

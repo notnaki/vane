@@ -528,12 +528,12 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             }
         }
         folderPlaces = [:]
-        let ordered = admitted.sorted {
+        let ordered = Self.parentsFirst(admitted.sorted {
             if priority($0) != priority($1) { return priority($0) < priority($1) }
             let left = $0.fields["position"].flatMap { try? JSONDecoder().decode(Int.self, from: $0) } ?? 0
             let right = $1.fields["position"].flatMap { try? JSONDecoder().decode(Int.self, from: $0) } ?? 0
             return left == right ? $0.id < $1.id : left < right
-        }
+        })
         // Once, not per item: a scan of the whole baseline for every row of a profile this
         // Mac deleted made a large batch quadratic.
         let syncedProfiles = Self.profileIDs(in: ICloudApplyContext.baseline)
@@ -685,6 +685,30 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             store.reconcileICloudLibrary(space: space, favourites: favourites,
                 pins: enabled.contains(.pinnedTabs), folders: enabled.contains(.sidebarFolders), defaults: defaults)
         }
+    }
+
+    /// The same order, except that a folder comes after the one it goes into, wherever their
+    /// places say: a folder is only taken for missing when nothing here brings it.
+    private static func parentsFirst(_ items: [ICloudItem]) -> [ICloudItem] {
+        func parent(_ item: ICloudItem) -> String? {
+            let id = item.fields["parentFolderID"].flatMap { try? JSONDecoder().decode(UUID?.self, from: $0) }
+            return id.map { "\(item.profileID?.uuidString ?? "")|\($0.uuidString)" }
+        }
+        var folders: [String: Int] = [:]
+        for (index, item) in items.enumerated() where item.category == .sidebarFolders {
+            folders["\(item.profileID?.uuidString ?? "")|\(item.id)"] = index
+        }
+        var out: [ICloudItem] = [], taken = Set<Int>()
+        for index in items.indices {
+            var chain: [ICloudItem] = [], next: Int? = index
+            while let current = next, taken.insert(current).inserted {
+                let item = items[current]
+                chain.append(item)
+                next = item.category == .sidebarFolders ? parent(item).flatMap { folders[$0] } : nil
+            }
+            out += chain.reversed()
+        }
+        return out
     }
 
     private func priority(_ item: ICloudItem) -> Int {
@@ -855,6 +879,10 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             }
             movedSource = (currentKind, transfer.from)
         }
+        func lock(_ record: ICloudItem) throws -> Bool? {
+            try record.fields["requiresAuthentication"].flatMap { try JSONDecoder().decode(Bool?.self, from: $0) }
+        }
+        var heldParent: ICloudItem?
         var shape = try shape(kind, space: space), pinIndex = 0
         if item.category == .pinnedTabs, space.layout == nil {
             space.layout = SpaceLayout(tabs: [], pins: Pins(), today: Pins(), splits: [], selected: nil).reconciled(with: space)
@@ -872,12 +900,18 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                 let base = held ? [:] : ICloudApplyContext.baseline
                 var folder = try ICloudApplyContext.$baseline.withValue(base) { try merging(item, into: old ?? Folder(id: id, name: "Synced folder")) }
                 // Remote changes never grant a local unlock or remove existing protection.
-                if old?.requiresAuthentication == true { folder.requiresAuthentication = true }
+                // A stand-in's lock was only for want of the real folder: its own record decides.
+                if old?.requiresAuthentication == true {
+                    let standIn = try old?.name == "Synced folder" && profiles.isICloudPlaceholder(id, category: "folders", profileID: pid)
+                    folder.requiresAuthentication = true
+                    if standIn { folder.requiresAuthentication = try lock(source) }
+                }
                 // What a live folder put here and what was taken off it are this Mac's own: never
                 // sent, so never cleared by a record either (every sync applies every record).
                 folder.id = id; folder.owned = old?.owned; folder.dismissed = old?.dismissed
+                var placed = true // its old index still stands
                 var parent = try item.fields["parentFolderID"].flatMap { try JSONDecoder().decode(UUID?.self, from: $0) }
-                let shared = shared(shape, kind, in: space)
+                var shared = shared(shape, kind, in: space)
                 var position = try item.fields["position"].map { try JSONDecoder().decode(Int.self, from: $0) } ?? oldRank ?? shared.count
                 if let parent, let parentIndex = shape.index(of: parent) {
                     guard parent != id, !shape.ancestors(of: parentIndex).contains(id) else { throw CocoaError(.fileReadCorruptFile) }
@@ -886,10 +920,37 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                     if shape.depth(of: parentIndex) < Pins.maxDepth { position = max(position, Self.rank(parentIndex + 1, among: shared)) }
                     else { position = shared.count }
                 }
-                if let index = parent.flatMap(shape.index(of:)), shape.depth(of: index) >= Pins.maxDepth { parent = nil }
+                if let index = parent.flatMap(shape.index(of:)), shape.depth(of: index) >= Pins.maxDepth {
+                    // It stays as protected at the top as it would be in there.
+                    if let parent, !shape.lockedFolders(for: parent.uuidString, unlocked: []).isEmpty { folder.requiresAuthentication = true }
+                    parent = nil
+                } else if let missing = parent, shape.folder(missing) == nil {
+                    let other = try self.shape(kind == .pinned ? .today : .pinned, space: space)
+                    let record = remoteItems.first { $0.category == .sidebarFolders && $0.profileID == pid && $0.parentID == source.parentID && $0.id == missing.uuidString }
+                    if missing == id || subtree.contains(where: { $0.folder?.id == missing }) {
+                        parent = nil
+                    } else if other.folder(missing) != nil {
+                        if !other.lockedFolders(for: missing.uuidString, unlocked: []).isEmpty { folder.requiresAuthentication = true }
+                        parent = nil
+                    } else if kind == .pinned, let record {
+                        // Held as another Mac's folder in Today: not one a pinned folder can go into.
+                        if try lock(record) == true { folder.requiresAuthentication = true }
+                        parent = nil
+                    } else {
+                        // As for a pinned tab: whether that folder is locked is not known yet.
+                        try profiles.markICloudPlaceholder(missing, category: "folders", placeholder: true, profileID: pid)
+                        var placeholder = Folder(id: missing, name: "Synced folder"); placeholder.requiresAuthentication = true
+                        // Right above its folder, which so keeps the place its record gives it.
+                        shape.entries.insert(Pins.Entry(row: .folder(placeholder), parent: nil),
+                                             at: Self.index(position - 1, among: shared))
+                        shared = self.shared(shape, kind, in: space)
+                        placed = false
+                        heldParent = record
+                    }
+                }
                 let entry = Pins.Entry(row: .folder(folder), parent: parent.flatMap { shape.folder($0) == nil ? nil : $0 })
                 if subtree.isEmpty { subtree = [entry] } else { subtree[0] = entry }
-                shape.entries.insert(contentsOf: subtree, at: oldIndex.flatMap { oldRank == position ? $0 : nil } ?? Self.index(position, among: shared))
+                shape.entries.insert(contentsOf: subtree, at: oldIndex.flatMap { placed && oldRank == position ? $0 : nil } ?? Self.index(position, among: shared))
                 // The place is another Mac's: here it can be among a different folder's rows.
                 if !shape.isNested { shape.nest() }
                 if kind == .pinned { folderPlaces[sid, default: (pid, [:])].places[id] = position }
@@ -926,6 +987,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                 } else {
                     shape.entries.removeAll(where: isRow)
                     var entry = oldRow ?? Pins.Entry(row: row)
+                    if entry.parent != parent { entry.liveMade = nil }
                     entry.row = row; entry.parent = parent
                     shape.entries.insert(entry, at: shape.slot(rank: position, parent: parent))
                 }
@@ -972,7 +1034,9 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             let key = TabStore.shapeKey(section, space: sid, profileID: pid)
             let bytes = try data(savedShape)
             try ICloudApplyContext.check()
-            if defaults.data(forKey: key) != bytes { shapeChanged = true }
+            // By value: an encoder writes the same outline in a different order each time.
+            if let saved = defaults.data(forKey: key), let old = try? JSONDecoder().decode(Pins.self, from: saved), old == savedShape { continue }
+            shapeChanged = true
             defaults.set(bytes, forKey: key)
             guard defaults.data(forKey: key) == bytes else { throw CocoaError(.fileWriteUnknown) }
         }
@@ -982,6 +1046,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             profiles.shapesChanged()
             spacesCache[pid] = (profiles.spacesRevision, all)
         }
+        // Kept until it had a tab here, and now it has: its own record takes the stand-in's place.
+        if let heldParent { try applySpaceChild(heldParent, deleting: false) }
     }
 
     private struct RemoteDisk: Codable {
@@ -1145,6 +1211,7 @@ private extension TabStore {
         }
         if updatePins, let space, let layout = space.layout {
             let current = updated.filter { $0.kind == .pinned }
+            let unnamed = layout.pins.inLiveFolders
             let replacement = layout.tabs.filter { $0.kind == .pinned }.map { page in
                 if let old = current.first(where: { $0.id == page.id }) {
                     adopt(page, on: old)
@@ -1158,7 +1225,8 @@ private extension TabStore {
                     return old
                 }
                 let tab = makeBlankTab(as: .pinned, id: page.id)
-                tab.restore(url: page.url, home: page.savedURL, parked: Parked(title: page.title))
+                tab.restore(url: page.url, home: page.savedURL, parked: Parked(title: page.title),
+                            freezesName: !unnamed.contains(page.id.uuidString))
                 tab.workspaceName = page.customName.flatMap { TidyTitles.restoredName($0, at: page.savedURL, in: profileID, besides: tab) }
                 return tab
             }

@@ -4,7 +4,7 @@
 
 Vane keeps your browsing data on your Mac. This guide covers profiles, passwords,
 importing and exporting, backups, folder locks, and what Vane sends elsewhere. The
-[privacy policy](../PRIVACY.md) has the full list of outgoing requests and retention.
+[privacy policy](../PRIVACY.md) covers the main outgoing requests and retention.
 
 Passwords, Privacy and Security, Website Data and Clear Browsing Data open as a
 [settings tab](BROWSING.md#settings-pages-in-a-tab). Reach them from the rows in
@@ -44,8 +44,8 @@ Passwords…**.
 
 | Protection | Default |
 | --- | --- |
-| **Require Touch ID to view passwords**: the page stays locked until you touch the sensor or choose **Use Password…**. It locks again after five minutes idle, when you leave the page or switch profile, and when the screen locks, the Mac sleeps or you switch users. | On, app-wide |
-| **Require Touch ID to fill passwords**: Vane asks before filling a password, then not again for five minutes, or until the screen locks, the Mac sleeps or you switch users. Turning it off asks first. | On, app-wide |
+| **Require Touch ID to view passwords**: the page stays locked until you touch the sensor or choose **Use Password…**. It locks again after five minutes idle, when you leave the page or switch profile, and when the screen locks, the display or the Mac sleeps or you switch users. | On, app-wide |
+| **Require Touch ID to fill passwords**: Vane asks before filling a password, then not again for five minutes, or until the screen locks, the display or the Mac sleeps or you switch users. Turning it off asks first. | On, app-wide |
 | Revealing, copying or editing a password always asks. Revealed passwords hide after 60 seconds; a copied password leaves the clipboard after 60 seconds unless you've copied something else. | Always |
 | **Offer to save passwords** after you submit a form. Turn it off if you use an extension password manager. | On, per profile |
 
@@ -163,7 +163,8 @@ accepts only that exact folder, never a wider one, and remembers the
 choice, so later imports from that browser don't ask again. Safari's data also needs Full
 Disk Access. Vane then shows what it found before you confirm.
 If macOS blocks a location, Vane says so rather than importing nothing. Importing again
-adds no duplicate visits or bookmarks. Existing Vane passwords are always kept.
+adds no duplicate visits or bookmarks. Existing Vane passwords are kept, unless you choose
+**Update Existing** for Arc.
 
 When you copy cookies, macOS asks to read that browser's Safe Storage key, and Vane reads
 only that one browser's key. Decrypted values are never logged or written to a file.
@@ -178,6 +179,10 @@ and Essentials from every container land in one Favourites grid. A Space whose n
 you already have in Vane is skipped, so importing again adds nothing twice. Quit Zen first
 for the most recent layout. The welcome screen's import brings Zen's history and bookmarks;
 use **Vane → Import History & Bookmarks…** for its Spaces and Essentials.
+
+From Arc, **Import** leaves Spaces you already have by name as they are. **Update Existing**
+replaces them with Arc's, moving their tabs to the Archive, and takes Arc's password where it
+differs from yours.
 
 From Arc, Air Traffic Control rules are added after your existing Vane rules. Rules for
 Spaces you didn't import are skipped and listed. Arc's "open in a chosen Space" default has
@@ -221,6 +226,7 @@ filter list, the addresses of filter lists you subscribe to, and your settings, 
 Reader preferences and Boosts. It's encrypted by default with a password you choose
 (AES-256-GCM, key from PBKDF2-HMAC-SHA256 with 600,000 iterations). Vane can't recover a
 lost password. **Export Without Password** is also offered. Backups are limited to 512 MB.
+If you have locked folders, Vane asks you to unlock before exporting.
 
 A backup does **not** contain:
 
@@ -232,9 +238,13 @@ A backup does **not** contain:
 **Restore Backup…** shows the backup's date, profiles and item counts beside your current
 ones before changing anything. **Restore and Restart** saves a recovery point, then
 replaces your library; it doesn't merge. Only filter-list subscriptions are added to the
-ones you have. If a restore is interrupted, Vane rolls back at the next launch. After a
-restore, Boost scripts start turned off, and certificate exceptions, camera, microphone and
-location answers, app-opening grants, HTTP exceptions and extension approvals ask again.
+ones you have, and an extension stays off, or off on a site, if either side had it off. If a
+restore is interrupted, Vane rolls back at the next launch. After a restore, Boost scripts
+and custom CSS start turned off, and site permission answers, connected devices, certificate
+exceptions, app-opening grants, HTTP exceptions and extension approvals ask again. The Touch
+ID settings for passwords go back on, and agent control goes off. With iCloud sync, the
+restored library also reaches your other devices, except Spaces and profiles deleted in
+iCloud since the backup was made.
 
 **Recovery points.** Vane saves one after launch and checks hourly, saving again only
 when something changed. The last ten are kept by default (**Automatic local recovery**
@@ -277,6 +287,8 @@ have a setting or a name for the same thing, iCloud's is used.
 - **Always local:** private browsing, cookies and website sign-ins, website storage,
   passkeys, ChatGPT sign-ins, GitHub sign-in, downloaded files, file and permission grants, and unsaved
   forms.
+- **The iPhone app** syncs profiles, Spaces, favourites, pinned tabs, folders, bookmarks and
+  open tabs. History syncs only with its own **Include History** switch.
 - **Other Macs** lists open tabs and recently closed pages from your other Macs, plus
   completed-download details (source URL, filename, size, date). Opening one makes a
   regular local tab.
@@ -296,7 +308,7 @@ See [iCloud provisioning](ICLOUD-PROVISIONING.md) for build requirements.
 ## What leaves your Mac
 
 Vane has no account and no Vane server. Besides the sites you visit, the main
-connections are below; the [privacy policy](../PRIVACY.md) lists them all.
+requests are below; the [privacy policy](../PRIVACY.md) describes them in more detail.
 
 | Feature | Sent | Default |
 | --- | --- | --- |
@@ -305,10 +317,12 @@ connections are below; the [privacy policy](../PRIVACY.md) lists them all.
 | Instant Links (<kbd>⇧Return</kbd>) | Your query to DuckDuckGo | On; never in private windows |
 | [AI features](INTEGRATIONS.md#ai-connections-and-feature-routing) with a cloud connection | Tab titles, hostnames and download names; for summaries and Ask on Page, page text and your question. Never from private windows. | AI off; Apple on-device unless you pick a cloud connection |
 | [Filter subscriptions](INTEGRATIONS.md#content-blocking-and-filter-subscriptions) | A request for each list URL you add, without cookies | Built-in list only |
-| [Live Folders](INTEGRATIONS.md#live-folders) | GitHub folders: requests to GitHub with your token. Feed folders: a request for the feed's address, without cookies, at most every 15 minutes while a window shows the folder | Off until you create one |
+| [Live Folders](INTEGRATIONS.md#live-folders) | GitHub folders: pull request or issue searches, and check status unless you turn it off, to GitHub with your token. Feed folders: a request for the feed's address, without cookies, at most every 15 minutes while a window shows the folder, plus one retry about a minute after a failed connection | Off until you create one |
 | Chrome Web Store extensions | The extension ID to Google, without cookies, at install and in a daily update check | Only for store extensions you install |
-| Link and favourite previews | Hovering loads the linked page, or the GitHub, Gmail or Calendar page, with your cookies. A link preview sends only that site's own cookies (never SameSite=Strict ones), sends no forms or POSTs, and any other site it reaches loads signed out. Favourite previews also refresh in the background. | On |
-| Predictive loading | Resting on a link, selecting a history or bookmark row in the command bar, or typing an address it completes opens a connection to that site, without a page address or cookies. Never from private windows. | On |
+| Link and favourite previews | Resting on a link with Shift held loads the linked page with your cookies; search results and shared links on supported sites need no Shift. Hovering a GitHub, Gmail or Calendar favourite loads its page with your cookies. A link preview sends only that site's own cookies (never SameSite=Strict ones), sends no forms or POSTs, and any other site it reaches loads signed out. Favourite previews also refresh in the background. Turn link previews off in **Settings → Max → Link Previews**, favourite previews in **Settings → General → Previews**. | On |
+| Predictive loading | Resting on a link, selecting a history or bookmark row in the command bar, or typing an address it completes opens a connection to that site, without a page address or cookies. Never from private windows. | On (off in 0.3.0 and earlier) |
+| Wi-Fi sign-in check | When a secure page fails to connect in a way a sign-in network can cause: an unencrypted request to `captive.apple.com`, without cookies or the page's address. Also in private windows | On |
+| Fraudulent website warning | WebKit's check, done by Apple's system service, which may contact a safe browsing provider. Also in private windows | On |
 | iCloud sync | The categories you choose | Off |
 | [Translate Page](FEATURES.md#translate-page) | Nothing: translation runs on device | Offered for pages in other languages |
 

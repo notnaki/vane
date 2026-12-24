@@ -161,7 +161,8 @@ extension TabActions {
         guard let url = tab.currentURL else { return }
         // One page per Little Arc (`newTab`): a copy beside it would hide the original.
         if store.isLittle { LittleArc.open(url, isPrivate: store.isPrivate, profileID: store.profileID); return }
-        store.newTabBeside(tab.id, focus: true).goFromApp(url)
+        let copy = store.newTabBeside(tab.id, focus: true)
+        if let owner = tab.extensionPageContext { copy.navigate(to: url, ownedBy: owner) } else { copy.goFromApp(url) }
     }
 }
 

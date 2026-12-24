@@ -12,6 +12,11 @@ import XCTest
         XCTAssertTrue(BrowsingData.dataTypes(cookies: true, cache: false).contains(WKWebsiteDataTypeFileSystem))
     }
 
+    func testCookiesAndSiteDataIncludesDeviceIDSaltAndMediaKeys() {
+        let types = BrowsingData.dataTypes(cookies: true, cache: false)
+        XCTAssertTrue(types.isSuperset(of: [WKWebsiteDataTypeHashSalt, WKWebsiteDataTypeMediaKeys]))
+    }
+
     func testSearchAndCategorySelectionCannotDeleteAnotherEntry() {
         let backend = WebsiteDataFixture()
         backend.entries = [

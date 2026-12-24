@@ -53,7 +53,8 @@ import XCTest
     /// Runs as the body of an async function in the page. WebKit runs it as a user gesture,
     /// which is what a click on a Connect button is. A hung promise fails instead of stalling CI.
     private func js(_ tab: Tab, _ body: String) async throws -> String? {
-        try await tab.web.callAsyncJavaScript("""
+        tab.userInputAt = .now    // stands in for a click
+        return try await tab.web.callAsyncJavaScript("""
             return await Promise.race([(async () => { \(body) })(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('serial fixture timed out')), 20000))]);
             """, arguments: [:], in: nil, contentWorld: .page) as? String
@@ -91,6 +92,24 @@ import XCTest
         XCTAssertEqual(frame, "undefined,true", "Only the main frame gets the API")
     }
 
+    func testAnActivationWithoutInputCannotAsk() async throws {
+        let tab = try await load("/serial")
+        // Events the page makes are no input.
+        let asked = try await tab.web.callAsyncJavaScript("""
+            const box = Object.assign(document.createElement('input'), { type: 'checkbox' }), label = document.createElement('label');
+            label.append(box); document.documentElement.append(label);
+            box.click(); label.click();
+            for (const type of ['keydown', 'pointerdown', 'click']) box.dispatchEvent(new Event(type, { bubbles: true }));
+            return navigator.userActivation.isActive + ' ' + await navigator.serial.requestPort().then(() => 'granted', error => error.name);
+            """, arguments: [:], in: nil, contentWorld: .page) as? String
+        XCTAssertEqual(asked, "true SecurityError")
+        XCTAssertNil(tab.userInputAt)
+        let clicked = try await js(tab, "return navigator.serial.requestPort().then(() => 'granted', error => error.name);")
+        XCTAssertEqual(clicked, "granted")
+        _ = try await load("/other", in: tab)
+        XCTAssertNil(tab.userInputAt, "a new document starts with no input")
+    }
+
     func testNavigationClosesThePortAndTheGrantStaysWithItsOrigin() async throws {
         let tab = try await load("/serial")
         _ = try await js(tab, connect + "return 'open';")
@@ -126,5 +145,22 @@ import XCTest
         let elsewhere = try await js(tab, "return String((await navigator.serial.getPorts()).length);")
         XCTAssertEqual(elsewhere, "0", "Another origin must not see this origin's port")
     }
-
+    func testAByteReaderFillsThePagesOwnBuffer() async throws {
+        let tab = try await load("/serial")
+        let byteStreams = try await js(tab, "try { new ReadableStream({ type: 'bytes' }); return 'yes'; } catch { return 'no'; }")
+        try XCTSkipUnless(byteStreams == "yes", "WebKit has byte streams from macOS 27")
+        _ = try await js(tab, connect + "return 'open';")
+        try await pty.send(Array("hello".utf8))
+        let read = try await js(tab, """
+            const reader = port.readable.getReader({ mode: 'byob' });
+            let text = '';
+            while (text.length < 5) text += new TextDecoder().decode((await reader.read(new Uint8Array(3))).value);
+            const waiting = reader.read(new Uint8Array(3));
+            await reader.cancel();
+            reader.releaseLock();
+            await port.close();
+            return text + ' ' + (await waiting).done;
+            """)
+        XCTAssertEqual(read, "hello true")
+    }
 }

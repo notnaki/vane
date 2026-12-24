@@ -2,6 +2,22 @@ import AppKit
 import WebKit
 import VaneCore
 
+/// When the user last pressed a key or clicked in a tab's page. Every frame reports, since a
+/// click in an embedded frame activates the page around it; Escape activates nothing.
+@MainActor enum UserInput {
+    static let world = WKContentWorld.vane
+    static let messageName = "vaneUserInput"
+    static let script = """
+    (() => {
+      const report = () => webkit.messageHandlers.\(messageName)?.postMessage(1);
+      addEventListener('keydown', e => { if (e.isTrusted && !e.repeat && e.key !== 'Escape') report(); }, true);
+      for (const type of ['pointerdown', 'touchend']) addEventListener(type, e => { if (e.isTrusted) report(); }, true);
+      // VoiceOver and Voice Control press with a bare click.
+      addEventListener('click', e => { if (e.isTrusted) report(); }, true);
+    })();
+    """
+}
+
 /// WKFrameInfo identifies a frame, which can outlive many same-origin documents.
 /// An isolated-world token distinguishes those documents without trusting page code.
 @MainActor final class SitePermissionDocument {
@@ -78,6 +94,11 @@ import VaneCore
 }
 
 extension Tab {
+    /// Real input reached this page in the last five seconds, Chrome's transient activation.
+    package var hasRecentUserInput: Bool {
+        userInputAt.map { ContinuousClock.now - $0 < .seconds(5) } ?? false
+    }
+
     /// Stop both devices through supported WebKit APIs even if another owner retains
     /// the view during teardown. Location/display tracks end with WebKit's document.
     /// A navigation that has only started may turn into a download, a 204 or a Stop, with
@@ -89,6 +110,7 @@ extension Tab {
         permissionGeneration &+= 1
         SitePermissions.endDocument(tabID: id, navigationStarted: navigationStarted)
         guard !navigationStarted else { return }
+        userInputAt = nil
         existingWeb?.setCameraCaptureState(.none, completionHandler: nil)
         existingWeb?.stopMicrophone()
     }

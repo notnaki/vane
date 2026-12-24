@@ -93,8 +93,9 @@ extension ExtensionFilterBridge {
     }
 
     /// The saved policy's compiled lists, when the store still holds every one of them.
-    private func restoreSaved(digest current: String) async throws -> Bool {
+    private func restoreSaved(digest current: String, off: [String]) async throws -> Bool {
         guard let saved = UserDefaults.vane.dictionary(forKey: savedKey), saved["digest"] as? String == current,
+              saved["off"] as? [String] ?? [] == off,
               saved["compiler"] as? String == Self.compilerVersion,
               let identifiers = saved["lists"] as? [String], !identifiers.isEmpty,
               let message = saved["status"] as? String else { return false }
@@ -105,7 +106,7 @@ extension ExtensionFilterBridge {
                   let list = try? await ruleStore.contentRuleList(forIdentifier: identifier) else { return false }
             restored.append(list)
         }
-        guard canApply, !Task.isCancelled else { throw CancellationError() }
+        guard offSites == off, canApply, !Task.isCancelled else { throw CancellationError() }
         lists = restored; digest = current
         Self.refreshControllers(profileID: profileID)
         setStatus(message)
@@ -113,9 +114,11 @@ extension ExtensionFilterBridge {
     }
 
     func refreshFilters() async {
-        guard canApply else {
+        guard canApply, let off = offSites else {
             clear(); setStatus("Static filter compatibility is paused until all website access is allowed."); return
         }
+        // Made again, or taken from the store, without or with the site just changed.
+        if off != madeFor { madeFor = off; digest = ""; failedDigest = "" }
         var created: [WKContentRuleList] = []
         // Set only around compilation, whose failures repeat for the same input. Other
         // failures (a timeout, uBlock reloading after wake) are retried shortly.
@@ -129,13 +132,13 @@ extension ExtensionFilterBridge {
             guard canApply, !Task.isCancelled else { throw CancellationError() }
             if snapshot.unchanged {
                 if savedDigest == nil { return }
-                if try await restoreSaved(digest: snapshot.digest) { return }
+                if try await restoreSaved(digest: snapshot.digest, off: off) { return }
                 snapshot = try await readSnapshot(lastDigest: "")
                 guard canApply, !Task.isCancelled else { throw CancellationError() }
             }
             attempted = snapshot.digest
             let compilation = try await Task.detached(priority: .utility) {
-                try ExtensionFilterRules.compile(texts: snapshot.texts, trustedSites: snapshot.trustedSites)
+                try ExtensionFilterRules.compile(texts: snapshot.texts, trustedSites: snapshot.trustedSites, offHosts: off)
             }.value
             attempted = nil
             guard canApply, !Task.isCancelled else { throw CancellationError() }
@@ -160,13 +163,13 @@ extension ExtensionFilterBridge {
             // selection or user filters to change. Never publish that stale policy.
             let current = try await readSnapshot(lastDigest: snapshot.digest)
             guard current.unchanged else { throw ExtensionFilterRules.Failure("Filter settings changed during compilation; checking them again.") }
-            guard canApply, !Task.isCancelled else { throw CancellationError() }
+            guard offSites == off, canApply, !Task.isCancelled else { throw CancellationError() }
             lists = created; created = []; digest = snapshot.digest; failedDigest = ""
             Self.refreshControllers(profileID: profileID)
             let reasons = compilation.report.reasonCounts.keys.sorted().map { "\($0): \(compilation.report.reasonCounts[$0]!)" }.joined(separator: "; ")
             setStatus("Static filters active · " + compilation.report.summary + (reasons.isEmpty ? "" : ". " + reasons)
                 + ". Settings refresh after compilation; reload changed pages. Document blocking, cosmetics, dynamic request decisions, redirects and header changes remain with uBlock or unavailable.")
-            UserDefaults.vane.set(["digest": digest, "lists": lists.map(\.identifier), "status": status,
+            UserDefaults.vane.set(["digest": digest, "off": off, "lists": lists.map(\.identifier), "status": status,
                                    "compiler": Self.compilerVersion], forKey: savedKey)
             let currentIDs = Set(lists.map(\.identifier))
             for stale in await ruleStore.availableIdentifiers() ?? [] where stale.hasPrefix(cachePrefix) && !currentIDs.contains(stale) {
@@ -174,8 +177,10 @@ extension ExtensionFilterBridge {
                 try? await ruleStore.removeContentRuleList(forIdentifier: stale)
             }
         } catch {
-            if let ruleStore { for list in created { try? await ruleStore.removeContentRuleList(forIdentifier: list.identifier) } }
-            guard !invalidated else { return }
+            let used = Set(lists.map(\.identifier))
+            if let ruleStore { for list in created where !used.contains(list.identifier) { try? await ruleStore.removeContentRuleList(forIdentifier: list.identifier) } }
+            // Called off for a newer refresh, which replaces the lists still in use.
+            guard !invalidated, !(Task.isCancelled && canApply) else { return }
             // Never keep an old policy after the user's selection or trust changed.
             clear()
             // Cancellation follows access or page changes, which reschedule. A compile

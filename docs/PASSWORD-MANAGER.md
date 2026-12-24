@@ -59,13 +59,13 @@ nothing else stands in the way.
 
 Filling a password asks macOS for device-owner authentication first — Touch ID, an Apple
 Watch, or the login password. One successful prompt covers every tab for five minutes;
-locking the screen, sleep or fast user switching ends that window at once. Only one prompt
+locking the screen, display or system sleep and fast user switching end that window at once. Only one prompt
 is on screen at a time: fills that arrive while it is up wait for its answer, and a prompt
 whose last fill was cancelled is dismissed. A username-only
 step asks nobody and reads no secret from the Keychain. If the prompt is cancelled or
 fails, nothing fills and the chooser stays closed. A navigation while
 the prompt is up cancels the fill and dismisses the prompt. The page, address, document
-and origin are rechecked after any prompt, before the secret is read. **Settings → Passwords → Require Touch ID to fill passwords** is on by default
+and origin are rechecked after any prompt, before the secret is read. **Settings → Profiles → Passwords → Require Touch ID to fill passwords** is on by default
 and applies to the whole app; turning it off asks for the same authentication.
 
 Detection prefers `autocomplete=username`, `current-password`, and `new-password`, then
@@ -137,7 +137,7 @@ Generated values use the platform secure random source and are stored only after
 
 ## Review a submitted password
 
-In **Settings → Passwords**, **Offer to save passwords** controls browser save/update
+In **Settings → Profiles → Passwords**, **Offer to save passwords** controls browser save/update
 offers for the selected profile and defaults to on. Turn it off when using an extension
 password manager. Pending offers are dismissed and submission lookups cannot create new
 offers or save credentials while it is off. Existing saved-password autofill, manual
@@ -169,41 +169,44 @@ that send themselves on within ten seconds. A link you click ends it. The offer 
 always for the site the password was typed on, which the card names. When a sign-in pop-up
 closes itself, its offer moves to the page that opened it.
 Never suppresses future offers for the originating hostname in that profile. Reverse it
-with Allow saving under Never Saved in Settings → Passwords.
+with Allow saving under Never Saved in Settings → Profiles → Passwords.
 
 ## Manage and protect credentials
 
 **Require Touch ID to view passwords** (on by default, for every profile) locks Settings →
-Passwords. Like a locked folder, the locked pane holds the inline Touch ID control and starts
-listening as soon as Settings is in front, so a touch of the sensor opens the list with no
-system sheet. It starts on its own once per presentation: after a cancel or failure, tap the
-control to try again. **Use Password…** opens the macOS sheet with the login-password
-fallback. The Locked Folders unlock method in Settings → Privacy and Security applies here
+Profiles → Passwords. Like a locked folder, the locked pane holds the inline Touch ID control
+and starts listening as soon as the page is in front, so a touch of the sensor opens the list
+with no system sheet. It starts on its own once per presentation: after a cancel or failure,
+tap the control to try again. **Use Password…** opens the macOS sheet with the login-password
+fallback. The Locked Folders unlock method in Settings → Profiles → Privacy and Security applies here
 too: **System**, or a Mac without Touch ID, uses the macOS sheet instead of the inline
 control. Leaving the pane takes a waiting scan down. The list locks again after
-five minutes without a key press, click or scroll in Settings, and when Settings closes, the
-screen locks, the Mac sleeps, the session switches or another profile is selected. Switching
-to another Settings pane and back does not ask again. Turning the setting on while the list
-is open keeps it open. Locking also dismisses a Touch ID sheet still on screen. Reveal,
-copy and edit still authenticate on their own.
+five minutes without a key press, click or scroll in its window, and when you leave the page,
+the screen locks, the display or the Mac sleeps, the session switches or another profile is
+selected. Turning the setting on while the list is open keeps it open. Locking also dismisses
+a Touch ID sheet still on screen. Reveal,
+copy and edit still authenticate on their own. A screen lock, display
+or system sleep and a session switch also hide a revealed password at once and drop an open
+edit or a half-filled Add password form, even with the setting off; the page's save card
+hides its password too.
 
-Settings → Passwords searches website/account names and sorts by website, username or
+Settings → Profiles → Passwords searches website/account names and sorts by website, username or
 recent use. The ⓘ beside the heading explains iCloud sync and passkeys; Import passwords…
 is in the ⋯ menu beside Add password. Open a website for each account’s origin, username and
 password as label-left rows with copy, reveal, edit and delete. Repeated usernames for
 different origins are explained. Refresh passwords retries failed reads; locked, denied and
 missing Keychain items are distinguished. Renaming or changing a website cannot overwrite
 an existing account. Imported HTTP items remain manageable at their original origin but
-cannot be autofilled. The folder unlock method moved to Settings → Privacy and Security →
+cannot be autofilled. The folder unlock method moved to Settings → Profiles → Privacy and Security →
 Locked Folders.
 
 Delete removes the row at once and shows “Deleted <account> · <website>” with Undo for five
 seconds; ⌘Z undoes it too unless a text field is being edited, and VoiceOver announces the
 shortcut. The toast stays while it has VoiceOver or keyboard focus. The Keychain item is
-deleted when the toast expires, or straight away when the pane disappears, Settings closes,
-the pane locks, the profile changes, passwords are imported or Vane quits. Undo writes
-nothing. An item already missing from the Keychain counts as deleted, and saving the same
-login again later lists it again. A delete that fails puts the row back with an error; one
+deleted when the toast expires, or straight away when you leave the page, the pane locks,
+the profile changes, passwords are imported or Vane quits. Undo writes nothing. An
+item already missing from the Keychain counts as deleted, and saving the same login again
+later lists it again. A delete that fails puts the row back with an error; one
 failing at any point during quit stops the quit with the usual “Changes couldn’t be saved”
 alert.
 
@@ -214,7 +217,7 @@ Reveal, password copy, edit and the existing export flow use macOS device-owner
 authentication, including its login-password fallback when Touch ID is unavailable.
 Autofill uses the same authentication with a five-minute window (see above).
 Custom data directories no longer bypass authentication. Reveals hide after 60 seconds;
-closing Settings or leaving the manager clears temporary secrets and invalidates pending
+leaving the page clears temporary secrets and invalidates pending
 authentication. Draft/save-offer reveals also hide automatically. Copy password buttons mark clipboard items concealed for cooperating clipboard managers and expire after 60 seconds only if
 the clipboard has not changed, even if later copied text is identical. This cannot control
 clipboard utilities that ignore the concealed marker.
@@ -237,7 +240,7 @@ views in one window the request could block the passkey sheet (`PasskeyRequests.
 Vane cannot fill or save passwords held in Apple Passwords (iCloud Keychain). To use
 them, export a CSV from the Passwords app’s File menu, then choose
 **Vane → Passwords → Import Passwords…** (or **Import passwords…** in Settings →
-Passwords), then delete the CSV. The copy is local and
+Profiles → Passwords), then delete the CSV. The copy is local and
 does not follow later changes on your other devices.
 
 Apple’s **iCloud Passwords** extension does not work in Vane. It only relays messages to
@@ -293,8 +296,8 @@ profile/private bridge behavior and navigation-continuation integration still re
 existing foreground suites in required CI; focus-free fixtures do not prove those UI checks.
 
 These are controlled fixtures, not verified provider sign-ins. Unusual SPA login-completion
-signals, closed shadow roots, nested cross-origin frames (the list may sit slightly off
-the field) and nonstandard fetch buttons can require manual entry or adding a login in Settings. Visible rejection markers
+signals, closed shadow roots, sign-in frames inside another site's
+frame (no list and no fill; saving still works) and nonstandard fetch buttons can require manual entry or adding a login in Settings. Visible rejection markers
 are heuristics and cannot establish authentication success. The autofill requirement is a
 preference: someone who can already edit the app's preferences outside Vane can turn it
 off, and a Mac that cannot evaluate device-owner authentication cannot fill while it is on.

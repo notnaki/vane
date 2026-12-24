@@ -1167,7 +1167,7 @@ package enum GitHubOAuth {
         busy.insert(folder)
         last[folder] = .now
         Task {
-            let answer = await Feeds.fetch(url)
+            let answer = await Feeds.fetch(url, profileID: profileID)
             finished(folder, asked: .feed(feed))
             receive(answer, for: folder, feed: feed, automatic: !force)
         }

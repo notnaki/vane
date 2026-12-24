@@ -160,6 +160,12 @@ import VaneCore
         var names = defaults.dictionary(forKey: labelsKey) ?? [:]
         names.removeValue(forKey: old)
         defaults.set(names, forKey: labelsKey)
+        let deniedKey = ProfileManager.defaultsKey(deniedSitesKey, profile)
+        var denied = defaults.dictionary(forKey: deniedKey) ?? [:]
+        if let sites = denied.removeValue(forKey: old) {
+            if let path { denied[path] = sites }
+            defaults.set(denied, forKey: deniedKey)
+        }
         if path == nil {
             let key = ProfileManager.defaultsKey(schemeIDsKey, profile)
             let hosts = defaults.stringArray(forKey: key) ?? []
@@ -225,6 +231,19 @@ import VaneCore
         let base = context.baseURL
         return url.scheme == base.scheme && url.host == base.host && url.port == base.port
             && url.user == nil && url.password == nil
+    }
+
+    /// The running extension `url` is a page of.
+    package func owner(of url: URL?) -> WKWebExtensionContext? {
+        guard let url, !["http", "https"].contains(url.scheme) else { return nil }
+        return installed.first { Self.ownsPage(url, context: $0) }
+    }
+
+    /// Whether `web` was made from `context`: its pages load there, and in the windows they open.
+    package static func isMade(_ web: WKWebView, from context: WKWebExtensionContext) -> Bool {
+        let base = "_requiredWebExtensionBaseURL", configuration = web.configuration
+        guard configuration.responds(to: NSSelectorFromString(base)) else { return false }
+        return (configuration.value(forKey: base) as? URL)?.host == context.baseURL.host
     }
 
     /// An installed extension that is not running: turned off, or waiting on a fix.
@@ -349,6 +368,7 @@ import VaneCore
                 .sink { [weak self] note in
                     guard let self, let context = note.object as? WKWebExtensionContext,
                           self.installed.contains(where: { $0 === context }) else { return }
+                    self.saveDeniedSites(of: context)
                     self.filterBridges[ObjectIdentifier(context)]?.permissionsChanged()
                     // User scripts run only where the extension may: the granted sites changed.
                     self.userScripts.apply()
@@ -361,7 +381,7 @@ import VaneCore
         guard profileID != Profile.incognito.id else { return }
         do {
             records = try codeStore.records()
-            try? codeStore.sweepUnreferencedRevisions()
+            try? codeStore.sweepUnreferencedRevisions(keeping: Set(records.values.map { $0.revision.lowercased() }))
         }
         catch { metadataFailure = "Saved extension metadata could not be read. Choose Update from Store, Update from Folder or Update from App to review and repair each installation. Existing code files and settings are retained. " + error.localizedDescription }
         folders = UserDefaults.vane.dictionary(forKey: ProfileManager.defaultsKey(Self.namesKey, profileID)) as? [String: String] ?? [:]
@@ -449,7 +469,18 @@ import VaneCore
         restoring[path] = nil
     }
 
+    /// The runtime IDs unloaded since launch: open pages still hold their old `browser`
+    /// (`releasePages`).
+    package var retiredIDs: Set<String> = []
+
+    /// Extensions the user refused sites in `requestSites`, since launch.
+    package var refusedSites: Set<ObjectIdentifier> = []
+
+    /// What an extension is asking for right now, and the one dialog that asks it.
+    package var asking: [ObjectIdentifier: (what: [String], answer: Task<Bool, Never>)] = [:]
+
     package func unloadContext(_ context: WKWebExtensionContext) throws {
+        if context.isLoaded { retiredIDs.insert(context.uniqueIdentifier) }
         if let path = loaded.first(where: { $0.context === context })?.path { revokeICloudStorageLeases(path) }
         nativeMessagingDenial.cancel(contextID: ObjectIdentifier(context))
         ExtensionNotifications.forget(owner: notificationOwner(context))
@@ -479,6 +510,19 @@ import VaneCore
     package func saveManagement() {
         UserDefaults.vane.set(folders, forKey: ProfileManager.defaultsKey(Self.namesKey, profileID))
         UserDefaults.vane.set(disabled.sorted(), forKey: ProfileManager.defaultsKey(Self.disabledKey, profileID))
+    }
+
+    /// Match patterns, by installation. Setting an installation's to `[]` forgets it.
+    package var deniedSites: [String: [String]] {
+        get { UserDefaults.vane.dictionary(forKey: ProfileManager.defaultsKey(Self.deniedSitesKey, profileID)) as? [String: [String]] ?? [:] }
+        set { UserDefaults.vane.set(newValue.filter { !$0.value.isEmpty }, forKey: ProfileManager.defaultsKey(Self.deniedSitesKey, profileID)) }
+    }
+
+    private func saveDeniedSites(of context: WKWebExtensionContext) {
+        guard profileID != Profile.incognito.id, let path = loaded.first(where: { $0.context === context })?.path else { return }
+        // One with an end date is WebKit's own, for a request it won't repeat for a while.
+        let sites = context.deniedPermissionMatchPatterns.filter { $0.value == .distantFuture }.map(\.key.string).sorted()
+        if deniedSites[path, default: []] != sites { deniedSites[path] = sites }
     }
 
     package var invalidated = false
@@ -521,6 +565,7 @@ import VaneCore
     package func publish(_ context: WKWebExtensionContext, at path: String) {
         revokeICloudStorageLeases(path)
         loaded.append((path, context))
+        for store in TabStore.all where store.profileID == profileID { store.everyTab.forEach { $0.returnToStoppedPage(of: context) } }
         markUserScriptPages(context.baseURL.host ?? "", allowed: ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID))
         userScripts.apply()
         if ExtensionFilterBridge.recognizes(context.webExtension) {
@@ -621,6 +666,9 @@ import VaneCore
     static let identifiersKey = "extensionIdentifiers"
     package static let namesKey = "extensionNames"
     package nonisolated static let disabledKey = "extensionDisabled"
+    /// By installation, the sites the user turned an extension off on. WebKit keeps them only
+    /// as long as the context, and a new one starts out allowed everywhere the manifest asks.
+    package nonisolated static let deniedSitesKey = "extensionDeniedSites"
     static let bookmarksKey = "extensionBookmarks"
 
     /// Per profile, so an extension installed in one profile is not loaded into another.
@@ -1171,13 +1219,14 @@ import VaneCore
         "\(profileID)/\(context.uniqueIdentifier)"
     }
 
-    package let fetchSession: URLSession = {
+    package var fetchSession: URLSession { fetchSessions.session(for: profileID) }
+    private let fetchSessions = ProfileSessions {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
-        return URLSession(configuration: configuration)
-    }()
+        return configuration
+    }
 
     // MARK: Web sign-in
 
@@ -1392,10 +1441,11 @@ import VaneCore
                 if tab.kind == .today && store.tabs.contains(where: { $0 === tab }) {
                     store.close(tab.id, byScript: true)
                 } else {
-                    tab.navigate(to: URL(string: "about:blank")!)
+                    tab.leaveStoppedPage()
                 }
             }
         }
+        for popup in WebsitePopupWindow.live where popup.tab.extensionPageContext === context { popup.window?.close() }
         for key in Array(pageUI.keys) where pageUI[key]?.context === context {
             pageUI.removeValue(forKey: key)?.invalidate()
         }
@@ -1405,6 +1455,7 @@ import VaneCore
         sidePanelOptions = sidePanelOptions.filter { $0.key.context != ObjectIdentifier(context) }
         sidePanelsOnAction.remove(ObjectIdentifier(context))
         sidePanelGestures[ObjectIdentifier(context)] = nil
+        refusedSites.remove(ObjectIdentifier(context))
         offscreenDocuments.removeValue(forKey: ObjectIdentifier(context))?.web.stopLoading()
         debugger.forget(context)
         tabGroups.forget(context)
@@ -1603,6 +1654,12 @@ private extension Tab {
         return !store.isTabLocked(tab.id)
     }
 
+    /// In a Touch ID folder, even an unlocked one: see `ExtensionTabGroups.protected`.
+    private var inLockedFolder: Bool {
+        guard let tab, let store else { return false }
+        return [store.pins, store.todayShape].contains { ExtensionTabGroups.protected(tab.id, in: $0) }
+    }
+
     package func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
         guard accessible else { return nil }
         return store.map { ExtensionHost.host(for: $0.profileID).adapter(for: $0) }
@@ -1644,7 +1701,8 @@ private extension Tab {
             completionHandler(ExtensionHost.Failure("This tab is locked or closed."))
             return
         }
-        tab.navigate(to: url)
+        if !tab.isPrivate, ExtensionHost.ownsPage(url, context: context) { tab.navigate(to: url, ownedBy: context) }
+        else { tab.navigate(to: url) }
         completionHandler(nil)
     }
 
@@ -1688,6 +1746,7 @@ private extension Tab {
         guard accessible, let tab, let store else { throw ExtensionHost.Failure("This tab is locked or closed.") }
         guard !store.isLittle else { throw ExtensionHost.Failure("A Little Vane window has no pinned tabs.") }
         guard pinned != tab.stays else { return }
+        guard !inLockedFolder else { throw ExtensionHost.Failure("This tab is in a locked folder.") }
         // Pinned to an extension, but "unpin all" would empty the grid in every Space and on every Mac.
         guard tab.kind != .favourite else { throw ExtensionHost.Failure("Favourites stay where the user put them.") }
         store.move(tab.id, to: pinned ? .pinned : .today)
@@ -1744,6 +1803,10 @@ private extension Tab {
     package func close(for context: WKWebExtensionContext) async throws {
         guard accessible else { throw ExtensionHost.Failure("This tab is locked or closed.") }
         guard let tab, let store else { return }
+        // Taking the pin off would move the row, and a locked folder keeps its rows.
+        guard tab.kind != .pinned || (tab.suspended ? !tab.atHome : tab.hasEverLoaded) || !inLockedFolder else {
+            throw ExtensionHost.Failure("This tab is in a locked folder.")
+        }
         store.close(tab.id)
         ExtensionHost.host(for: store.profileID).sync()
     }
@@ -1751,10 +1814,11 @@ private extension Tab {
     package func duplicate(using configuration: WKWebExtension.TabConfiguration,
                    for context: WKWebExtensionContext) async throws -> (any WKWebExtensionTab)? {
         guard accessible else { throw ExtensionHost.Failure("This tab is locked or closed.") }
+        guard !inLockedFolder else { throw ExtensionHost.Failure("This tab is in a locked folder.") }
         guard let source = store, let url = tab?.currentURL else { return nil }
         let host = ExtensionHost.host(for: source.profileID)
         let store = host.strip(for: source)
-        let copy = store.newBlankTab(focus: configuration.shouldBeActive)
+        let copy = store.newBlankTab(focus: configuration.shouldBeActive, extensionContext: tab?.extensionPageContext)
         copy.navigate(to: url)
         if store === source { ExtensionHooks.placeTab(host, copy, configuration.index, store) }
         host.sync()

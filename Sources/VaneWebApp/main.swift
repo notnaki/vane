@@ -26,6 +26,22 @@ import WebKit
     var launchCookies: [HTTPCookie] = []
     /// Where each running download goes.
     var downloads: [ObjectIdentifier: URL] = [:]
+    /// Title-bar updates as each page's url changes, so a page outside the scope is named.
+    var watches: [NSKeyValueObservation] = []
+    /// The page on screen in each web view; WebKit's `url` can be ahead of it.
+    var shown: [ObjectIdentifier: URL] = [:]
+    /// The last click or key-down (event time) and its window; a download spends one, as
+    /// in the browser (see AutoDownloads).
+    var lastInput: TimeInterval = 0
+    weak var lastInputWindow: NSWindow?
+    var spentInput: TimeInterval = 0
+    /// Who a download question is about: a site in a page, and whether it is the page's own.
+    struct DownloadSite: Hashable { let page: ObjectIdentifier, host: String, own: Bool }
+    /// Allowed for as long as that page is on screen, and what waits for an open question.
+    var downloadsAllowed: Set<DownloadSite> = []
+    var downloadsWaiting: [DownloadSite: [Once]] = [:]
+    /// Whether each web view's page asked for its latest main-frame load itself (see `isOwn`).
+    var loadIsOwn: [ObjectIdentifier: Bool] = [:]
 
     override init() {
         let info = Bundle.main.infoDictionary ?? [:]
@@ -60,6 +76,103 @@ import WebKit
         window.center()
         window.setFrameAutosaveName("main")
         window.delegate = self
+        watch(web)
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { event in
+            MainActor.assumeIsolated {
+                // Not in a sheet or alert: an answer there is no click on the page.
+                // The page's own window, which in element full screen is WebKit's, not ours.
+                guard let window = event.window, window === self.web.window
+                        || self.popups.values.contains(where: { $0.window === window }) else { return }
+                self.lastInput = event.timestamp
+                self.lastInputWindow = window
+            }
+            return event
+        }
+    }
+
+    /// The main window's subtitle is the page title in scope and the host outside it; a
+    /// popup's title is always its host, since popups may go anywhere. Full screen would
+    /// hide that name, so only an in-scope page in the main window may take it.
+    func watch(_ w: WKWebView) {
+        watches.append(w.observe(\.url) { [weak self] w, _ in
+            MainActor.assumeIsolated {
+                // Within one origin (pushState, a fragment) nothing commits; any other
+                // address waits for `didCommit`.
+                guard let self, let url = w.url, let old = self.shown[ObjectIdentifier(w)],
+                      url.scheme == old.scheme, url.host == old.host, url.port == old.port else { return }
+                self.show(url, in: w)
+            }
+        })
+        watches.append(w.observe(\.fullscreenState) { [weak self] w, _ in
+            MainActor.assumeIsolated {
+                self?.limitFullscreen(w)
+                self?.noticeFullscreen(w)
+            }
+        })
+        showOrigin(w)
+    }
+
+    func show(_ url: URL?, in w: WKWebView) {
+        shown[ObjectIdentifier(w)] = url
+        showOrigin(w)
+        limitFullscreen(w)
+    }
+
+    /// This checks the main page only: a frame inside an in-scope page may still go full
+    /// screen, as in browsers, and `noticeFullscreen` says so.
+    func limitFullscreen(_ w: WKWebView) {
+        guard w.fullscreenState == .enteringFullscreen || w.fullscreenState == .inFullscreen,
+              w !== web || WebAppRules.originLabel(shown[ObjectIdentifier(w)], scope: scope) != nil else { return }
+        w.closeAllMediaPresentations {}
+    }
+
+    var notice: NSPanel?
+
+    /// Whose page is on screen and the way out, for a few seconds, as Vane's own tabs show
+    /// (FullscreenNotice).
+    func noticeFullscreen(_ w: WKWebView) {
+        notice?.orderOut(nil)
+        notice = nil
+        guard w.fullscreenState == .inFullscreen, let screen = w.window?.screen ?? NSScreen.main else { return }
+        let label = NSTextField(labelWithString: WebAppRules.fullscreenNotice(shown[ObjectIdentifier(w)]))
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        let size = label.fittingSize
+        let frame = NSRect(x: screen.frame.midX - (size.width + 32) / 2, y: screen.frame.maxY - size.height - 64,
+                           width: size.width + 32, height: size.height + 16)
+        let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .screenSaver
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = true
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.ignoresMouseEvents = true
+        let blur = NSVisualEffectView(frame: NSRect(origin: .zero, size: frame.size))
+        blur.material = .hudWindow
+        blur.state = .active
+        blur.wantsLayer = true
+        blur.layer?.cornerRadius = frame.height / 2
+        label.frame = NSRect(x: 16, y: 8, width: size.width, height: size.height)
+        blur.addSubview(label)
+        panel.contentView = blur
+        notice = panel
+        panel.orderFrontRegardless()
+        NSAccessibility.post(element: panel, notification: .announcementRequested,
+                             userInfo: [.announcement: label.stringValue, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        Task { [weak self, weak panel] in
+            try? await Task.sleep(for: .seconds(3.5))
+            guard let self, let panel, self.notice === panel else { return }
+            panel.orderOut(nil)
+            self.notice = nil
+        }
+    }
+
+    func showOrigin(_ w: WKWebView) {
+        if w === web {
+            window.subtitle = WebAppRules.originLabel(shown[ObjectIdentifier(w)], scope: scope) ?? (w.title ?? "")
+        } else if let popup = popups.first(where: { $0.value === w })?.key ?? w.window {
+            popup.title = WebAppRules.hostLabel(shown[ObjectIdentifier(w)])
+        }
     }
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -101,7 +214,7 @@ import WebKit
                 // Vane's login hand-off (Add to Dock, or adding the same site again). Read
                 // once; Vane deletes the file. Nothing else that is a file is opened.
                 let json = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-                let cookies = WebAppRules.decodeCookies(json)
+                let cookies = WebAppRules.decodeCookies(json, scope: scope)
                 if !launched { launchCookies += cookies }
                 else {
                     window.makeKeyAndOrderFront(nil)
@@ -119,7 +232,12 @@ import WebKit
     func windowWillClose(_ note: Notification) {
         guard let closing = note.object as? NSWindow else { return }
         if closing === window { closed = true; web.pauseAllMediaPlayback(completionHandler: nil) }
-        else if let child = popups.removeValue(forKey: closing) { lastCrashReload[ObjectIdentifier(child)] = nil }
+        else if let child = popups.removeValue(forKey: closing) {
+            shown[ObjectIdentifier(child)] = nil
+            downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(child) }
+            lastCrashReload[ObjectIdentifier(child)] = nil
+            loadIsOwn[ObjectIdentifier(child)] = nil
+        }
     }
 
     func windowDidBecomeKey(_ note: Notification) {
@@ -151,10 +269,16 @@ import WebKit
             // may ask, and the user decides; a frame or script never opens one (smb:, a
             // stream of facetime: links).
             decisionHandler(.cancel)
-            if action.navigationType == .linkActivated, action.sourceFrame.isMainFrame { askToOpen(url) }
+            if action.navigationType == .linkActivated, action.sourceFrame.isMainFrame { askToOpen(url, from: w) }
             return
         }
-        if action.shouldPerformDownload { decisionHandler(.download); return }
+        if action.shouldPerformDownload {
+            let origin = action.sourceFrame.securityOrigin
+            let host = origin.host.isEmpty ? WebAppRules.hostLabel(shown[ObjectIdentifier(w)]) : origin.host.lowercased()
+            gateDownload(w, own: isOwn(action.sourceFrame, in: w), host: host) { decisionHandler($0 ? .download : .cancel) }
+            return
+        }
+        if action.targetFrame?.isMainFrame == true { loadIsOwn[ObjectIdentifier(w)] = isOwn(action.sourceFrame, in: w) }
         // Popups are sign-in hops; they may go anywhere. The app's own window stays in scope.
         guard w === web, action.targetFrame?.isMainFrame == true,
               ["http", "https"].contains(scheme), !WebAppRules.inScope(url, scope: scope)
@@ -168,7 +292,77 @@ import WebKit
 
     func webView(_ w: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
-        decisionHandler(WebAppRules.downloads(response.response, canShow: response.canShowMIMEType) ? .download : .allow)
+        guard WebAppRules.downloads(response.response, canShow: response.canShowMIMEType) else { decisionHandler(.allow); return }
+        let host = WebAppRules.hostLabel(response.isForMainFrame ? w.url : response.response.url)
+        // From the page's own site in a hidden frame: the usual way for a page to save a file.
+        let own = response.isForMainFrame && loadIsOwn[ObjectIdentifier(w)] != false
+            || host == WebAppRules.hostLabel(shown[ObjectIdentifier(w)])
+        gateDownload(w, own: own, host: host) { decisionHandler($0 ? .download : .cancel) }
+    }
+
+    /// The page itself, or a frame of its own site in it. A frame without a site (empty host) isn't.
+    func isOwn(_ frame: WKFrameInfo, in w: WKWebView) -> Bool {
+        frame.isMainFrame || frame.securityOrigin.host.lowercased() == shown[ObjectIdentifier(w)]?.host?.lowercased()
+    }
+
+    /// One download per click or key in the page's window, as in the browser; another one,
+    /// or one from another site's frame inside the page, asks first, once for the page on
+    /// screen. Files that arrive while it asks wait for the answer. Some other sheet already
+    /// up (or no window to put one on) refuses it. `host` is who asked: the page, or the
+    /// frame inside it.
+    func gateDownload(_ w: WKWebView, own: Bool, host: String, done answer: @escaping @MainActor (Bool) -> Void) {
+        let site = DownloadSite(page: ObjectIdentifier(w), host: host, own: own), page = shown[site.page]
+        if downloadsAllowed.contains(site) { return answer(true) }
+        if own, lastInput != 0, lastInput != spentInput,
+           lastInputWindow != nil, lastInputWindow === w.window {
+            spentInput = lastInput
+            return answer(true)
+        }
+        if let waiting = downloadsWaiting[site] {
+            if waiting.count < 200 { downloadsWaiting[site] = waiting + [Once(answer)] } else { answer(false) }
+            return
+        }
+        downloadsWaiting[site] = []
+        ask("Allow \(host) to download files?", "This page wants to download a file.", in: w.window) { [self] yes in
+            if yes, shown[site.page]?.host == page?.host { downloadsAllowed.insert(site) }
+            answer(yes)
+            downloadsWaiting.removeValue(forKey: site)?.forEach { $0(yes) }
+        }
+    }
+
+    /// A sheet for something a page asked for, refused unless the user picks `allow`. False
+    /// without a sheet when the window can't show one now.
+    func ask(_ title: String, _ detail: String = "", refuse: String = "Don’t Allow", allow allowTitle: String = "Allow",
+             in window: NSWindow?, _ answer: @escaping @MainActor (Bool) -> Void) {
+        let done = Once(answer)
+        guard let window, window.isVisible, window.attachedSheet == nil else { return done(false) }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: refuse)
+        let allow = alert.addButton(withTitle: allowTitle)
+        // Not clickable at once, as in the browser (Downloads).
+        allow.isEnabled = false
+        Task { try? await Task.sleep(for: .milliseconds(500)); allow.isEnabled = true }
+        alert.beginSheetModal(for: window) { response in
+            MainActor.assumeIsolated { done(response == .alertSecondButtonReturn) }
+        }
+    }
+
+    /// WebKit's decision, answered exactly once: if AppKit drops the sheet (its popup closed)
+    /// without calling back, the request is refused rather than left unanswered.
+    final class Once: @unchecked Sendable {
+        var answer: (@MainActor (Bool) -> Void)?
+        init(_ answer: @escaping @MainActor (Bool) -> Void) { self.answer = answer }
+        @MainActor func callAsFunction(_ yes: Bool) { let a = answer; answer = nil; a?(yes) }
+        deinit { if let answer { MainActor.assumeIsolated { answer(false) } } }
+    }
+
+    /// A new page in a window gets no click made on the one before it.
+    func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) {
+        if lastInputWindow === w.window { spentInput = lastInput }
+        downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(w) }
+        show(w.url, in: w)
     }
 
     func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -190,6 +384,21 @@ import WebKit
         Task { @MainActor in popup.close() }
     }
 
+    /// As the browser does (Downloads.quarantine): Gatekeeper checks the file before it
+    /// first opens, and Finder shows where it came from.
+    static func quarantine(_ file: URL, source: URL?, page: URL?) {
+        var properties: [String: Any] = [
+            kLSQuarantineAgentNameKey as String: ProcessInfo.processInfo.processName,
+            kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String,
+        ]
+        if let id = Bundle.main.bundleIdentifier { properties[kLSQuarantineAgentBundleIdentifierKey as String] = id }
+        func web(_ url: URL?) -> URL? { ["http", "https"].contains(url?.scheme?.lowercased() ?? "") ? url : nil }
+        if let source = web(source) { properties[kLSQuarantineDataURLKey as String] = source }
+        if let page = web(page) { properties[kLSQuarantineOriginURLKey as String] = page }
+        do { try (file as NSURL).setResourceValue(properties, forKey: .quarantinePropertiesKey) }
+        catch { NSLog("[vane] could not quarantine download: error %ld", (error as NSError).code) }
+    }
+
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String) async -> URL? {
         let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
@@ -206,6 +415,7 @@ import WebKit
     /// The Dock's Downloads stack bounces.
     func downloadDidFinish(_ download: WKDownload) {
         guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        Self.quarantine(file, source: download.originalRequest?.url, page: download.webView?.url)
         DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: file.path)
     }
 
@@ -221,10 +431,7 @@ import WebKit
     }
 
     func webView(_ w: WKWebView, didFinish navigation: WKNavigation!) {
-        guard let title = w.title, !title.isEmpty else { return }
-        if w === web { window.subtitle = title }
-        // A pop-up's window is otherwise untitled in the Window menu, Mission Control and VoiceOver.
-        else if let popup = popups.first(where: { $0.value === w })?.key { popup.title = title }
+        if w === web { showOrigin(w) }
     }
 
     /// When each page (the app's own or a pop-up's) last crashed and was reloaded.
@@ -362,6 +569,12 @@ import WebKit
         popup.center()
         popup.makeKeyAndOrderFront(nil)
         popups[popup] = child
+        // The click that opened it goes with it, for a window opened only to fetch a file.
+        if isOwn(action.sourceFrame, in: w), let from = w.window, lastInputWindow === from { lastInputWindow = popup }
+        // Until it commits a page of its own, a popup shows what its opener writes in it.
+        let opener = action.sourceFrame.securityOrigin
+        shown[ObjectIdentifier(child)] = URL(string: "\(opener.protocol)://\(opener.host)" + (opener.port == 0 ? "" : ":\(opener.port)"))
+        watch(child)
         return child
     }
 
@@ -369,28 +582,51 @@ import WebKit
         if let popup = popups.first(where: { $0.value === w })?.key { popup.close() }
     }
 
+    /// Sites whose dialogs the user turned off until the app quits, and when each site's
+    /// last one closed (the same rule as Vane's PageDialogPolicy).
+    var dialogsRefused: Set<String> = []
+    var dialogClosed: [String: ContinuousClock.Instant] = [:]
+
+    /// alert(), confirm() and prompt(): titled with the frame's own site, the page's text below.
+    /// True for OK.
+    func pageDialog(_ message: String, _ w: WKWebView, _ frame: WKFrameInfo,
+                    cancellable: Bool, field: NSTextField? = nil) -> Bool {
+        let site = frame.securityOrigin.host
+        guard !dialogsRefused.contains(site) else { return false }
+        let alert = NSAlert()
+        alert.messageText = WebAppRules.dialogTitle(host: site, mainFrame: frame.isMainFrame, page: shown[ObjectIdentifier(w)])
+        alert.informativeText = WebAppRules.dialogText(message)
+        alert.addButton(withTitle: "OK")
+        if cancellable { alert.addButton(withTitle: "Cancel") }
+        if let field {
+            alert.accessoryView = field
+            alert.window.initialFirstResponder = field
+        }
+        if let last = dialogClosed[site], ContinuousClock.now - last < .seconds(10) {
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = "Don’t let this site show more dialogs until the app quits"
+        }
+        let accepted = alert.runModal() == .alertFirstButtonReturn
+        dialogClosed[site] = .now
+        if alert.suppressionButton?.state == .on { dialogsRefused.insert(site) }
+        return accepted
+    }
+
     func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo) async {
-        let alert = NSAlert(); alert.messageText = message
-        alert.runModal()
+        _ = pageDialog(message, w, frame, cancellable: false)
     }
 
     func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo) async -> Bool {
-        let alert = NSAlert(); alert.messageText = message
-        alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn
+        pageDialog(message, w, frame, cancellable: true)
     }
 
     func webView(_ w: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                  initiatedByFrame frame: WKFrameInfo) async -> String? {
-        let alert = NSAlert(); alert.messageText = prompt
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.stringValue = defaultText ?? ""
-        alert.accessoryView = field
-        alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = field
-        return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
+        return pageDialog(prompt, w, frame, cancellable: true, field: field) ? field.stringValue : nil
     }
 
     func webView(_ w: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
@@ -411,13 +647,9 @@ import WebKit
     func askLocation(_ origin: WKSecurityOrigin, _ decide: @escaping @MainActor (WKPermissionDecision) -> Void) {
         let site = "\(origin.protocol)://\(origin.host):\(origin.port)", key = "location." + site
         if UserDefaults.standard.bool(forKey: key) { return decide(.grant) }
-        guard !locationRefused.contains(site), window.isVisible else { return decide(.deny) }
-        let alert = NSAlert()
-        alert.messageText = "Allow \(origin.host) to use your location?"
-        alert.addButton(withTitle: "Allow")
-        alert.addButton(withTitle: "Don’t Allow")
-        alert.beginSheetModal(for: window) { [self] in
-            if $0 == .alertFirstButtonReturn { UserDefaults.standard.set(true, forKey: key); decide(.grant) }
+        guard !locationRefused.contains(site), window.isVisible, window.attachedSheet == nil else { return decide(.deny) }
+        ask("Allow \(origin.host) to use your location?", in: window) { [self] in
+            if $0 { UserDefaults.standard.set(true, forKey: key); decide(.grant) }
             else { locationRefused.insert(site); decide(.deny) }
         }
     }
@@ -438,15 +670,11 @@ import WebKit
     }
     #endif
 
-    func askToOpen(_ url: URL) {
+    func askToOpen(_ url: URL, from w: WKWebView) {
         guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return }
         let name = FileManager.default.displayName(atPath: app.path)
-        let alert = NSAlert()
-        alert.messageText = "Open “\((name as NSString).deletingPathExtension)”?"
-        alert.informativeText = "This page wants to open a link in another app."
-        alert.addButton(withTitle: "Open")
-        alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { NSWorkspace.shared.open(url) } }
+        ask("Open “\((name as NSString).deletingPathExtension)”?", "This page wants to open a link in another app.",
+            refuse: "Cancel", allow: "Open", in: w.window) { if $0 { NSWorkspace.shared.open(url) } }
     }
 
     // MARK: Menu

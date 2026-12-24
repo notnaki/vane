@@ -1118,7 +1118,7 @@ struct WebCard: View {
             }
         }
         .modifier(ExtensionSidePanelDock(host: store.extensions, store: store, current: store.current,
-                                         radius: radius, edgeToEdge: !showsBorder))
+                                         locked: store.folderUnlockPage != nil, radius: radius, edgeToEdge: !showsBorder))
         // Paint outwards into the existing inset, never over the document or its controls.
         .background {
             if showsBorder, borderOpacity > 0 {

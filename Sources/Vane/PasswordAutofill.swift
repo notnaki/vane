@@ -42,12 +42,25 @@ import WebKit
     })();
     """
 
+    /// Main frame, `world`, at document start: hands `message` events to the placement answer
+    /// (`__vanePlacementMessage`, set by `script`).
+    static let placementListener = """
+    (function () {
+      if (window !== window.top) return;
+      window.__vanePlacementListener = true;
+      window.addEventListener('message', function (e) {
+        var answer = window.__vanePlacementMessage;
+        if (typeof answer === 'function') answer(e);
+      }, true);
+    })();
+    """
+
     /// Injected in every frame; the source lives in VanePasswords (`AutofillScript`).
     package static var script: String { PasswordsHooks.autofillScript() }
 
     static func anchorJS(target: String) -> String { call("__vaneAnchor", [target]) }
 
-    /// Arms the main frame to answer one placement message carrying `nonce`, for a second.
+    /// Arms the main frame to answer one placement message carrying `nonce`.
     static func armPlacementJS(nonce: String) -> String { call("__vaneArmPlacement", [nonce]) }
 
     /// Has a cross-origin frame post `nonce` to the (armed) main frame.

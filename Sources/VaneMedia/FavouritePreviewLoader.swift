@@ -20,7 +20,8 @@ import vane
         let probe = FavouriteIdentityProbe()
         return await withCheckedContinuation { continuation in
             probe.continuation = continuation
-            probe.timeout = Task { @MainActor in
+            // A limit must not wait its turn behind the work it limits, so it keeps its own priority.
+            probe.timeout = Task(priority: .userInitiated) { @MainActor in
                 do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
                 probe.finish(nil)
             }
@@ -69,7 +70,7 @@ import vane
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 self.continuation = continuation
-                deadline = Task { @MainActor [weak self] in
+                deadline = Task(priority: .userInitiated) { @MainActor [weak self] in
                     do { try await Task.sleep(for: .seconds(8)) } catch { return }
                     guard let self, self.generation == ticket else { return }
                     self.finish(.unavailable)

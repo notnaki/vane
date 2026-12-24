@@ -82,6 +82,8 @@ struct Wash: View {
         }
         .ignoresSafeArea()
         .animation(.easeOut(duration: 0.35), value: space)
+        // The grain is an image, which VoiceOver would stop on.
+        .accessibilityHidden(true)
     }
     /// Whether the full wash comes out dark (a near-black theme in light mode, say), so what
     /// sits on it should switch to light text.
@@ -243,7 +245,8 @@ struct Row<Trailing: View>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                icon.frame(width: 22)
+                // Beside its name: read out, it's the site's first letter or a symbol's name.
+                icon.frame(width: 22).accessibilityHidden(true)
                 Text(title).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 trailing
             }

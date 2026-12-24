@@ -250,7 +250,8 @@ final class FakeUSBTransport: USBTransport, @unchecked Sendable {
 
     /// Runs as the body of an async function in the page, as a user gesture.
     private func js(_ tab: Tab, _ body: String) async throws -> String? {
-        try await tab.web.callAsyncJavaScript("""
+        tab.userInputAt = .now    // stands in for a click
+        return try await tab.web.callAsyncJavaScript("""
             const name = promise => promise.then(() => 'ok', error => error.name);
             return await Promise.race([(async () => { \(body) })(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('usb fixture timed out')), 20000))]);
@@ -290,6 +291,17 @@ final class FakeUSBTransport: USBTransport, @unchecked Sendable {
             """)
         XCTAssertEqual(raw, "SecurityError NotFoundError NotFoundError InvalidStateError TypeError TypeError")
         XCTAssertEqual(try XCTUnwrap(transports.first).calls, [.configure(1), .claim(0)], "Nothing refused may reach the device")
+    }
+
+    func testClosingTheDeviceAbortsAWaitingTransfer() async throws {
+        makeTransport = { FakeUSBTransport(delay: .milliseconds(200)) }
+        let tab = try await load("/usb")
+        let result = try await js(tab, connect + """
+            const read = name(device.transferIn(5, 2));
+            await device.close();
+            return await read;
+            """)
+        XCTAssertEqual(result, "AbortError")
     }
 
     func testAResetKeepsClaimsAndAlternates() async throws {

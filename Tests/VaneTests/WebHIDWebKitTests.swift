@@ -83,7 +83,8 @@ final class FakeHIDTransport: HIDTransport, @unchecked Sendable {
     /// Runs as the body of an async function in the page. WebKit runs it as a user gesture,
     /// which is what a click on a Connect button is. A hung promise fails instead of stalling CI.
     private func js(_ tab: Tab, _ body: String) async throws -> String? {
-        try await tab.web.callAsyncJavaScript("""
+        tab.userInputAt = .now    // stands in for a click
+        return try await tab.web.callAsyncJavaScript("""
             return await Promise.race([(async () => { \(body) })(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('hid fixture timed out')), 20000))]);
             """, arguments: [:], in: nil, contentWorld: .page) as? String
@@ -222,6 +223,17 @@ final class FakeHIDTransport: HIDTransport, @unchecked Sendable {
             """)
         XCTAssertEqual(refused, "NotAllowedError,NotAllowedError,sent")
         XCTAssertEqual(transport.sent, [.init(type: .output, id: 0x10, data: [1])], "Only the declared, unprotected report reaches the device")
+    }
+
+    /// A page that paints lights or sends an image in pieces does not wait for each report.
+    func testReportsThePageDidNotWaitForArriveInOrder() async throws {
+        let tab = try await load("/hid")
+        let sent = try await js(tab, connect + """
+            await Promise.all(Array.from({ length: 60 }, (_, i) => device.sendReport(0, new Uint8Array(32).fill(i))));
+            return 'sent';
+            """)
+        XCTAssertEqual(sent, "sent")
+        XCTAssertEqual(try XCTUnwrap(transports.first).sent.map { $0.data[0] }, Array(0..<60))
     }
 
     func testAPrivateTabsGrantWorksAndGoesWithTheTab() async throws {

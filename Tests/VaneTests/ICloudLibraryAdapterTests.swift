@@ -425,6 +425,69 @@ import VaneCore
         XCTAssertNil(try saved.fields["parentFolderID"].flatMap { try JSONDecoder().decode(UUID?.self, from: $0) })
     }
 
+    /// A folder that cannot go where its record says is still as protected as it was there.
+    func testAFolderThatLosesItsPlaceKeepsTheLockAroundIt() async throws {
+        let (_, defaults, manager, adapter) = try fixture()
+        let pid = manager.profiles[0].id
+        let space = manager.createSpace(name: "Deep", in: pid)
+        var chain = (0...Pins.maxDepth).map { Folder(name: "\($0)") }
+        chain[0].requiresAuthentication = true
+        let lone = Folder(name: "Lone"), plain = Folder(name: "Plain")
+        let shape = Pins(entries: chain.enumerated().map { index, folder in
+            .init(row: .folder(folder), parent: index == 0 ? nil : chain[index - 1].id)
+        } + [.init(row: .folder(lone), parent: nil), .init(row: .folder(plain), parent: nil)])
+        defaults.set(try JSONEncoder().encode(shape), forKey: TabStore.shapeKey(.pinned, space: space.id, profileID: pid))
+        var captured = try await adapter.capture([.sidebarFolders])
+        let index = try XCTUnwrap(captured.firstIndex { $0.id == lone.id.uuidString })
+        captured[index].fields["parentFolderID"] = try JSONEncoder().encode(chain[Pins.maxDepth].id)
+        try await adapter.apply(captured, deleted: [], enabled: [.sidebarFolders])
+        let saved = try outline(defaults, space.id, pid)
+        XCTAssertNil(saved.entries.first { $0.folder?.id == lone.id }?.parent)
+        XCTAssertEqual(saved.folder(lone.id)?.requiresAuthentication, true)
+        XCTAssertNotEqual(saved.folder(plain.id)?.requiresAuthentication, true)
+    }
+
+    private func outline(_ defaults: UserDefaults, _ space: UUID, _ profile: UUID) throws -> Pins {
+        try JSONDecoder().decode(Pins.self, from: XCTUnwrap(defaults.data(forKey: TabStore.shapeKey(.pinned, space: space, profileID: profile))))
+    }
+
+    func testAFolderWaitsLockedForAParentThatIsMissing() async throws {
+        let (_, defaults, manager, adapter) = try fixture()
+        let pid = manager.profiles[0].id
+        let space = manager.createSpace(name: "Folders", in: pid)
+        func record(_ folder: Folder, in parent: UUID?, at position: Int) throws -> ICloudItem {
+            var fields = try ICloudItem.encodedFields(folder)
+            fields["spaceID"] = try JSONEncoder().encode(space.id)
+            fields["section"] = try JSONEncoder().encode(TabKind.pinned.rawValue)
+            fields["position"] = try JSONEncoder().encode(position)
+            fields["parentFolderID"] = try JSONEncoder().encode(parent)
+            return ICloudItem(category: .sidebarFolders, id: folder.id.uuidString, profileID: pid, parentID: space.id.uuidString, fields: fields)
+        }
+        // Both at once, the child's place first: nothing was ever missing, so nothing is locked.
+        let home = Folder(name: "Home"), child = Folder(name: "Child")
+        try await adapter.apply([record(child, in: home.id, at: 0), record(home, in: nil, at: 1)], deleted: [], enabled: [.sidebarFolders])
+        var saved = try outline(defaults, space.id, pid)
+        XCTAssertEqual(saved.folder(holding: child.id.uuidString)?.name, "Home")
+        XCTAssertTrue(saved.lockedFolders(for: child.id.uuidString, unlocked: []).isEmpty)
+        // The child alone, then the parent in a later sync.
+        let late = Folder(name: "Late"), early = Folder(name: "Early")
+        try await adapter.apply([record(early, in: late.id, at: 2)], deleted: [], enabled: [.sidebarFolders])
+        saved = try outline(defaults, space.id, pid)
+        XCTAssertEqual(saved.lockedFolders(for: early.id.uuidString, unlocked: []).map(\.id), [late.id])
+        XCTAssertNotEqual(saved.folder(early.id)?.requiresAuthentication, true)
+        let captured = try await adapter.capture([.sidebarFolders])
+        XCTAssertFalse(captured.contains { $0.id == late.id.uuidString }, "a stand-in is never sent")
+        // Between two others it keeps the place it was given, or this Mac would send a new one.
+        let lost = Folder(name: "Lost"), between = Folder(name: "Between")
+        try await adapter.apply([record(between, in: lost.id, at: 1)], deleted: [], enabled: [.sidebarFolders])
+        let place = try await adapter.capture([.sidebarFolders]).first { $0.id == between.id.uuidString }?.fields["position"]
+        XCTAssertEqual(try place.map { try JSONDecoder().decode(Int.self, from: $0) }, 1)
+        try await adapter.apply([record(late, in: nil, at: 2), record(early, in: late.id, at: 3)], deleted: [], enabled: [.sidebarFolders])
+        saved = try outline(defaults, space.id, pid)
+        XCTAssertEqual(saved.folder(holding: early.id.uuidString)?.name, "Late")
+        XCTAssertTrue(saved.lockedFolders(for: early.id.uuidString, unlocked: []).isEmpty)
+    }
+
     func testPinnedTabsAndFoldersKeepTheirOrder() async throws {
         let enabled: Set<ICloudCategory> = [.profiles, .spaces, .pinnedTabs, .sidebarFolders]
         let first = Folder(name: "First"), second = Folder(name: "Second")

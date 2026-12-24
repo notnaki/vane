@@ -157,6 +157,20 @@ import XCTest
         context.grantedPermissionMatchPatterns = [all: .distantFuture]
         try await compatibilityWait { host.entries.first?.compatibility.contains { $0.contains("Static filters active") } == true }
 
+        // Off on this site, the lists leave it alone and are not paused for the others.
+        let here = try server.url("/page")
+        SiteControl.setAccess(false, of: context, to: here)
+        try await compatibilityWait {
+            try await self.fetch(page, "/blocked-resource") && host.filterStatus(of: context)?.contains("Static filters active") == true
+        }
+        SiteControl.setAccess(true, of: context, to: here)
+        var dropped = false
+        try await compatibilityWait {
+            if let status = host.filterStatus(of: context), status.contains("is unavailable") || status.contains("is preparing") { dropped = true }
+            return try await !self.fetch(page, "/blocked-resource")
+        }
+        XCTAssertFalse(dropped, "the lists in use stay until the new ones are ready")
+
         let config = try XCTUnwrap(context.webViewConfiguration)
         let options = WKWebView(frame: .zero, configuration: config)
         views.append(options)

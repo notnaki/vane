@@ -831,6 +831,16 @@ extension View {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityLabel() -> String? { "Spaces" }
+    /// In the strip's order: a dragged or added dot keeps its old place among the subviews.
+    /// A dot fading out is no longer a Space. By slot, as a frame may still be sliding there.
+    override func accessibilityChildren() -> [Any]? {
+        func place(_ view: NSView) -> CGFloat {
+            ((view as? NativeSpaceDotView)?.slot ?? (view as? NativeNewSpaceDotView)?.slot ?? view.frame).minX
+        }
+        return NSAccessibility.unignoredChildren(from: subviews
+            .filter { !$0.isHidden && ($0 as? NativeSpaceDotView)?.retired != true }
+            .sorted { place($0) < place($1) })
+    }
 }
 
 // MARK: - A dot
@@ -855,7 +865,7 @@ extension View {
     let shell: NativeSpaceDotShellHost
     private let token = UUID()
     private var tracking: NSTrackingArea?
-    private var retired = false
+    fileprivate private(set) var retired = false
 
     var here = false
     private(set) var hovered = false
@@ -1199,7 +1209,11 @@ extension View {
     override var acceptsFirstResponder: Bool {
         controlEnabled && !retired && NSApp.isFullKeyboardAccessEnabled && NSApp.currentEvent?.type != .leftMouseDown
     }
-    override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
+    /// Nor in a hidden sidebar, which is only slid away: Tab would stop on nothing visible.
+    override var canBecomeKeyView: Bool {
+        acceptsFirstResponder && !isHiddenOrHasHiddenAncestor
+            && !(environment.inSidebar && LibrarySidebarCover.hidesSidebar(in: window))
+    }
 
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }

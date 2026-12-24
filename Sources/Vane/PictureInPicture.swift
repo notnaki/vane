@@ -338,9 +338,39 @@ extension WKContentWorld {
     }
     /// `NSEvent.timestamp` of the last left mouse-up a browser window handled.
     static var browserMouseUp: TimeInterval = 0
+    /// `NSEvent.timestamp` of the last left mouse-up another app got, if it landed on a PiP
+    /// panel; any other app's mouse-up clears it.
+    private static var panelMouseUp: TimeInterval = 0
+    /// The native panel's frame as last seen while it was playing, so a return animation that
+    /// has already moved the panel by the time the mouse-up is handled still counts.
+    static var lastPanelFrame: NSRect?
+    private static var panelClickMonitor: Any?
+
     static func returnFollowsAClick() -> Bool {
-        followsAClick(secondsSinceMouseUp: CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseUp),
-                      secondsSinceBrowserMouseUp: ProcessInfo.processInfo.systemUptime - browserMouseUp)
+        let now = ProcessInfo.processInfo.systemUptime
+        return followsAClick(secondsSinceMouseUp: now - panelMouseUp, secondsSinceBrowserMouseUp: now - browserMouseUp)
+    }
+
+    /// ⤢ on the native panel is drawn and clicked in PIPAgent, so the click reaches Vane
+    /// only as another app's mouse-up. Where it landed is checked when it happens, against
+    /// the panel's frame, not later when the page reports leaving PiP. Clicks on the
+    /// panel's other controls, or a drag of the panel, land there too and are not told
+    /// apart; the user was handling Vane's own video then.
+    static func watchPanelClicks() {
+        guard panelClickMonitor == nil else { return }
+        panelClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { event in
+            let point = event.locationInWindow
+            let time = event.timestamp
+            MainActor.assumeIsolated {
+                let frames = NSApp.windows.filter { NSStringFromClass(type(of: $0)) == "PIPPanel" && $0.isVisible }
+                    .map(\.frame) + [lastPanelFrame].compactMap { $0 }
+                panelMouseUp = lands(point, onAnyOf: frames) ? time : 0
+            }
+        }
+    }
+
+    nonisolated static func lands(_ point: NSPoint, onAnyOf frames: [NSRect]) -> Bool {
+        frames.contains { $0.contains(point) }
     }
 
     /// The user hit the PiP window's ⤢: the video is already back in its tab, and the tab is

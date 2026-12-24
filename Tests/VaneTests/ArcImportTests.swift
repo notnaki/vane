@@ -297,6 +297,15 @@ import CryptoKit
         XCTAssertEqual(parsed.map(\.account), entries.map(\.account))
     }
 
+    func testCSVExportKeepsEveryCharacterForOtherPasswordManagers() throws {
+        let values = ["=1+1", "+905551112233", "-x", "@handle", "'@x", "plain"]
+        let entries = values.map { PasswordImport.Entry(origin: PasswordOrigin(host: "example.com"), account: $0, password: $0 + "!") }
+        let csv = Export.passwordsCSV(entries)
+        XCTAssertEqual(CSV.rows(csv).dropFirst().map { $0[2] }, values)
+        XCTAssertEqual(CSV.rows(csv).dropFirst().map { $0[3] }, values.map { $0 + "!" })
+        XCTAssertEqual(try PasswordImport.parse(csv).entries.map(\.password), values.map { $0 + "!" })
+    }
+
     func testKeychainSeparatesOriginsThroughSaveReadUpdateAndDelete() throws {
         TestEnvironment.prepare()
         guard ProcessInfo.processInfo.environment["VANE_TEST_KEYCHAIN"] == "1" else {

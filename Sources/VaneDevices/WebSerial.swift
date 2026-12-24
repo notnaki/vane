@@ -82,7 +82,9 @@ import vane
           if (s.readable) return s.readable;
           if (s.state !== 'opened' || s.readFatal) return null;
           // Nothing is asked of the device until the page reads: the native side buffers.
-          const stream = new ReadableStream({
+          let stream;
+          const source = {
+            type: 'bytes',
             start(controller) { s.readController = controller; },
             async pull(controller) {
               let text;
@@ -95,13 +97,18 @@ import vane
               if (text) return controller.enqueue(fromBase64.call(Uint8Array, text));
               // Cancelled, or closed underneath this read.
               if (s.readable === stream) s.readable = s.readController = null;
-              try { controller.close(); } catch (e) {}
+              // A byte reader's waiting read ends only once its buffer is handed back.
+              try { controller.close(); if (controller.byobRequest) controller.byobRequest.respond(0); } catch (e) {}
             },
             async cancel() {
               if (s.readable === stream) s.readable = s.readController = null;
               await quiet(call('cancelRead', { id: s.id }));
             },
-          }, { highWaterMark: 0 });
+          };
+          // A byte stream, as the spec has it, so `getReader({ mode: 'byob' })` works too. WebKit
+          // before macOS 27 has none and throws.
+          try { stream = new ReadableStream(source, { highWaterMark: 0 }); }
+          catch (e) { delete source.type; stream = new ReadableStream(source, { highWaterMark: 0 }); }
           return s.readable = stream;
         }
         get writable() {

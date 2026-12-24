@@ -274,7 +274,16 @@ extension SiteControlModel {
     /// which would slide every index along by one and flip the wrong extension.
     package static func toggleAccess(_ context: WKWebExtensionContext, on tab: Tab, shown: URL? = nil) {
         guard stillShows(tab, url: shown), let url = tab.currentURL else { return }
-        let allowed = !context.hasAccess(to: url)
+        setAccess(!context.hasAccess(to: url), of: context, to: url)
+    }
+    package static func setAccess(_ allowed: Bool, of context: WKWebExtensionContext, to url: URL) {
+        // Turned off on google.com, it is off on mail.google.com too, whatever is allowed there:
+        // allowing it on either ends that.
+        if allowed {
+            for pattern in context.deniedPermissionMatchPatterns.keys where pattern.matches(url) {
+                context.setPermissionStatus(.unknown, for: pattern)
+            }
+        }
         context.setPermissionStatus(allowed ? .grantedExplicitly : .deniedExplicitly, for: url)
     }
 

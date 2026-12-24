@@ -426,7 +426,7 @@ struct LittleArcView: View {
             }
             // Last, so ⌘L's bar composites over the bar as well as the page.
             if let mode = store.palette {
-                PaletteView(mode: mode) { store.palette = nil }
+                PaletteView(mode: mode) { store.palette = nil; store.focusPage() }
                     // It fades itself in (`PaletteAppear`); this is the close's fade.
                     .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }

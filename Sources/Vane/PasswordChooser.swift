@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Security
 import SwiftUI
 
@@ -55,6 +56,8 @@ package struct PasswordChooser: View {
                     .offset(x: min(at.x, max(0, geo.size.width - 320)), y: at.y)
                     .onHover { tab.chooserHovered = $0 }
                     .transition(reduced ? .identity : .opacity)
+                    // Like the list of logins: it appears with no focus change, so say so.
+                    .onAppear { axAnnounce("Password generator for \(generation.origin.host). Escape to dismiss.") }
             }
             if let choice = tab.passwordChoice {
                 if let at = PasswordChooser.place(
@@ -131,7 +134,14 @@ struct PasswordChooserCard: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: height - PasswordChooser.chromeHeight)
-                .onChange(of: choice.selected) { proxy.scrollTo(choice.selected) }
+                .onChange(of: choice.selected) {
+                    proxy.scrollTo(choice.selected)
+                    // The keyboard is still in the page's field, so nothing else says where ↑↓ went.
+                    guard choice.accounts.indices.contains(choice.selected) else { return }
+                    let account = choice.accounts[choice.selected]
+                    axAnnounce("\(account.isEmpty ? "No username" : account), "
+                               + "\(choice.selected + 1) of \(choice.accounts.count)")
+                }
                 .onAppear { proxy.scrollTo(choice.selected) }
             }
             .padding(.vertical, Look.passwordChooserInset)
@@ -405,11 +415,9 @@ struct PasswordOfferCard: View {
     @State private var armedAt = ContinuousClock.now
     @State private var draftAccount = ""
     @State private var draftPassword = ""
-    @State private var revealRequest = UUID()
-    @State private var revealProblem: String?
     /// Revealing what is about to be saved is a check on Vane, not a secret being handed
     /// out — it is the user's own password, which they just typed into the page.
-    @State private var revealed = false
+    @StateObject private var reveal = PasswordReveal()
 
     var body: some View {
         VStack(alignment: .leading, spacing: Look.cardInset) {
@@ -423,7 +431,7 @@ struct PasswordOfferCard: View {
                     PasswordDraftField(text: $draftPassword)
                 }
             } else { credential }
-            if let revealProblem { Text(revealProblem).font(Look.caption).foregroundStyle(Look.warning) }
+            if let revealProblem = reveal.problem { Text(revealProblem).font(Look.caption).foregroundStyle(Look.warning) }
             Text("Submitted password · Sign-in success is unverified")
                 .font(Look.caption).foregroundStyle(Look.inkSecondary)
             if let problem {
@@ -451,12 +459,7 @@ struct PasswordOfferCard: View {
             .accessibilitySortPriority(2)
             // It appears on its own, with no focus change and no sound — say so.
             .onAppear { axAnnounce(offer.title) }
-            .onDisappear { revealRequest = UUID(); revealed = false; draftPassword = "" }
-            .task(id: revealed) {
-                guard revealed else { return }
-                try? await Task.sleep(for: PasswordValue.revealFor)
-                if !Task.isCancelled { revealed = false }
-            }
+            .onDisappear { reveal.hide(); draftPassword = "" }
     }
 
     private var header: some View {
@@ -500,18 +503,11 @@ struct PasswordOfferCard: View {
             HStack(spacing: Look.inset) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Password").font(Look.caption).foregroundStyle(Look.inkSecondary)
-                    PasswordValue(value: revealed ? offer.password : nil)
+                    PasswordValue(value: reveal.revealed ? offer.password : nil)
                 }
                 Spacer(minLength: 0)
-                PasswordEyeButton(revealed: revealed) {
-                    if revealed { revealed = false; return }
-                    revealRequest = UUID()
-                    let request = revealRequest
-                    Passwords.authenticate("show the submitted password for \(offer.host)") { ok in
-                        guard revealRequest == request else { return }
-                        if ok { revealed = true; revealProblem = nil }
-                        else { revealProblem = "Authentication was not completed. Try again with your Mac login password." }
-                    }
+                PasswordEyeButton(revealed: reveal.revealed) {
+                    reveal.toggle("show the submitted password for \(offer.host)")
                 }
             }
             .padding(Look.rowInset)
@@ -545,6 +541,47 @@ struct PasswordOfferCard: View {
             .disabled(reviewing && draftPassword.isEmpty)
         }
         .controlSize(.large)
+    }
+}
+
+/// Whether an eye button's password is on screen. Showing asks the Mac who you are; it hides
+/// again after `PasswordValue.revealFor`, or at once when the session locks — which also
+/// discards the answer to a prompt still up.
+@MainActor final class PasswordReveal: ObservableObject {
+    @Published private(set) var revealed = false
+    @Published private(set) var problem: String?
+    private var request = UUID()
+    private var expiry: Task<Void, Never>?
+    private var session: AnyCancellable?
+
+    init(sessionLock: AnyPublisher<Notification, Never>? = nil) {
+        session = (sessionLock ?? SessionLock.publisher()).sink { [weak self] _ in self?.hide() }
+    }
+
+    func toggle(_ reason: String) {
+        if revealed { hide(); return }
+        let request = UUID()
+        self.request = request
+        Passwords.authenticate(reason) { [weak self] ok in
+            guard let self, self.request == request else { return }
+            guard ok else {
+                self.problem = "Authentication was not completed. Try again with your Mac login password."
+                return
+            }
+            self.revealed = true
+            self.problem = nil
+            self.expiry?.cancel()
+            self.expiry = Task { [weak self] in
+                do { try await Task.sleep(for: PasswordValue.revealFor) } catch { return }
+                self?.hide()
+            }
+        }
+    }
+
+    func hide() {
+        request = UUID()
+        expiry?.cancel(); expiry = nil
+        if revealed { revealed = false }
     }
 }
 
@@ -582,11 +619,9 @@ package struct PasswordDraftField: View {
     @Binding var text: String
     /// Off inside a labelled `SettingsRow`, which already says "Password".
     var labeled = true
-    @State private var revealed = false
+    @StateObject private var reveal = PasswordReveal()
     @State private var options = PasswordGenerator.Options()
     @State private var configuring = false
-    @State private var revealRequest = UUID()
-    @State private var revealProblem: String?
 
     package init(text: Binding<String>, labeled: Bool = true) {
         _text = text
@@ -598,23 +633,14 @@ package struct PasswordDraftField: View {
             if labeled { Text("Password").font(Look.caption).foregroundStyle(Look.inkSecondary) }
             HStack(spacing: Look.inset) {
                 Group {
-                    if revealed { TextField("Password", text: $text) }
+                    if reveal.revealed { TextField("Password", text: $text) }
                     else { SecureField("Password", text: $text) }
                 }
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 13, design: .monospaced))
-                PasswordEyeButton(revealed: revealed) {
-                    if revealed { revealed = false; return }
-                    revealRequest = UUID()
-                    let request = revealRequest
-                    Passwords.authenticate("show this password") { ok in
-                        guard revealRequest == request else { return }
-                        if ok { revealed = true; revealProblem = nil }
-                        else { revealProblem = "Authentication was not completed. Try again with your Mac login password." }
-                    }
-                }
+                PasswordEyeButton(revealed: reveal.revealed) { reveal.toggle("show this password") }
             }
-            if let revealProblem { Text(revealProblem).font(Look.caption).foregroundStyle(Look.warning) }
+            if let revealProblem = reveal.problem { Text(revealProblem).font(Look.caption).foregroundStyle(Look.warning) }
             Button { configuring.toggle() } label: {
                 Label("Generate password…", systemImage: "sparkles")
             }.buttonStyle(.plain).font(Look.caption).foregroundStyle(Color.accentColor)
@@ -628,12 +654,7 @@ package struct PasswordDraftField: View {
                     }.padding(Look.cardInset).frame(width: 280)
                 }
         }
-        .onDisappear { revealRequest = UUID(); revealed = false }
-        .task(id: revealed) {
-            guard revealed else { return }
-            try? await Task.sleep(for: PasswordValue.revealFor)
-            if !Task.isCancelled { revealed = false }
-        }
+        .onDisappear { reveal.hide() }
     }
 }
 

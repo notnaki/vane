@@ -160,6 +160,13 @@ extension ExtensionCodeStoreTests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: revision.path))
     }
 
+    func testSweepKeepsTheRevisionsItsCallerNames() throws {
+        var revisions: [URL] = []
+        for _ in 0..<2 { revisions.append(try store.stage(source).url) }
+        try store.sweepUnreferencedRevisions(keeping: [revisions[0].lastPathComponent])
+        XCTAssertEqual(revisions.map { FileManager.default.fileExists(atPath: $0.path) }, [true, false])
+    }
+
     func testSweepUnlinksNestedSymlinksWithoutDeletingTheirTargets() throws {
         let outside = source.appendingPathComponent("keep.js")
         try Data("keep".utf8).write(to: outside)

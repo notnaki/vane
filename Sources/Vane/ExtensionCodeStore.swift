@@ -132,7 +132,9 @@ package struct ExtensionCodeStore: Sendable {
     /// A current readable index and an unowned revision lease prove code unused.
     /// Recovery metadata may contain other references, so retain its code. Advisory
     /// locks coordinate publication and acceptance with other Vane processes.
-    func sweepUnreferencedRevisions() throws {
+    /// `keeping`: revisions the caller has just read as installed. Each of the others costs a
+    /// fresh read of the index, which at launch was one per extension before the first window.
+    func sweepUnreferencedRevisions(keeping: Set<String> = []) throws {
         try Self.activeStages.withLock { active in
             let base = open(root.deletingLastPathComponent().deletingLastPathComponent().path,
                             O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -151,7 +153,7 @@ package struct ExtensionCodeStore: Sendable {
             guard revisions >= 0 else { return }
             defer { close(revisions) }
             for name in try directoryNames(revisions) {
-                guard UUID(uuidString: name) != nil,
+                guard UUID(uuidString: name) != nil, !keeping.contains(name.lowercased()),
                       !(active[root.resolvingSymlinksInPath().standardizedFileURL.path] ?? []).contains(name.lowercased()) else { continue }
                 var info = stat()
                 guard fstatat(revisions, name, &info, AT_SYMLINK_NOFOLLOW) == 0,

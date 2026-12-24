@@ -764,6 +764,12 @@ import vane
         func still(_ before: Opened) -> Bool {
             current && session.open[entryID]?.transport === before.transport && session.open[entryID]?.configuration == before.configuration
         }
+        /// Why a transfer brought nothing back. The page's own `close()` aborts what is waiting, and
+        /// pages tell that `AbortError` from a cable that came out.
+        func cutOff(_ before: Opened) -> USBError {
+            session.open[entryID]?.transport !== before.transport && session.known.contains(entryID)
+                ? USBError(name: "AbortError", message: "The transfer was cancelled.") : .network("A transfer error has occurred.")
+        }
         /// One state change at a time per opening, as in Chromium: a claim racing a
         /// `selectConfiguration` could otherwise land on the old configuration's interface.
         func changing(_ opened: Opened) throws(USBError) -> ObjectIdentifier {
@@ -867,7 +873,7 @@ import vane
                 length = value
             }
             let result = await opened.transport.control(setup, data: data, length: length)
-            guard let status = result.status, still(opened) else { throw .network("A transfer error has occurred.") }
+            guard let status = result.status, still(opened) else { throw cutOff(opened) }
             return op == "controlIn" ? ["status": status.rawValue, "data": result.data.prefix(length).base64EncodedString()]
                 : ["status": status.rawValue, "bytesWritten": result.written]
         case "transfer":
@@ -889,7 +895,7 @@ import vane
                 data = decoded
             }
             let result = await opened.transport.transfer(endpoint: endpoint.address, data: data, length: length)
-            guard let status = result.status, still(opened) else { throw .network("A transfer error has occurred.") }
+            guard let status = result.status, still(opened) else { throw cutOff(opened) }
             return isIn ? ["status": status.rawValue, "data": result.data.prefix(length).base64EncodedString()]
                 : ["status": status.rawValue, "bytesWritten": result.written]
         case "clearHalt":

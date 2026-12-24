@@ -35,6 +35,20 @@ final class ExtensionFilterRulesTests: XCTestCase {
         XCTAssertFalse(matches("https://other.test/page2"))
     }
 
+    @MainActor func testOffSitesTakeAnyHostWebKitGives() async throws {
+        let result = try ExtensionFilterRules.compile(texts: ["/ads"], trustedSites: [], offHosts: ["my_site.example.com", "[::1]", "a-.test"])
+        let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.chunks[0].utf8)) as? [[String: Any]])
+        let patterns = try XCTUnwrap((rules.last?["trigger"] as? [String: Any])?["if-top-url"] as? [String])
+        func matches(_ url: String) -> Bool { patterns.contains { url.range(of: $0, options: .regularExpression) != nil } }
+        for url in ["https://my_site.example.com/", "https://m.my_site.example.com/x", "http://[::1]:8080/", "https://a-.test/"] { XCTAssertTrue(matches(url), url) }
+        XCTAssertFalse(matches("https://example.com/"))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = try XCTUnwrap(WKContentRuleListStore(url: directory))
+        _ = try await store.compileContentRuleList(forIdentifier: "vane-test-\(UUID())", encodedContentRuleList: result.chunks[0])
+    }
+
     @MainActor func testTrustedSitesKeepDomainRulesCompilingInEveryChunk() async throws {
         // `$domain=` rules already carry if-domain or unless-domain; a second condition
         // on the same trigger makes WebKit reject the whole list.

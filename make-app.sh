@@ -95,8 +95,8 @@ WEBAPP_HOST_BIN=".build/$CONF/VaneWebApp"
 build_helper "$WEBAPP_HOST_BIN" -swift-version 6 -O Sources/VaneCore/WebApps.swift Sources/VaneCore/FileName.swift \
   Sources/VaneWebApp/main.swift
 WEBAPP_INSTALLER_BIN=".build/$CONF/VaneWebAppInstaller"
-build_helper "$WEBAPP_INSTALLER_BIN" -O -package-name vane Sources/VaneCore/WebApps.swift Sources/Vane/AppIconPersistence.swift \
-  Sources/VaneMenu/WebAppInstalling.swift Sources/WebAppInstaller/main.swift
+build_helper "$WEBAPP_INSTALLER_BIN" -O -package-name vane Sources/VaneCore/WebApps.swift Sources/VaneCore/FileName.swift \
+  Sources/Vane/AppIconPersistence.swift Sources/VaneMenu/WebAppInstalling.swift Sources/WebAppInstaller/main.swift
 
 # The vane command-line client is SwiftPM's own `vane-cli` product, built above with the app.
 CLI_BIN=".build/$CONF/vane-cli"

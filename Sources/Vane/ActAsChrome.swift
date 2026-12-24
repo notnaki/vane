@@ -123,7 +123,10 @@ import WebKit
       const define = (name, value) => Object.defineProperty(Navigator.prototype, name,
         {get() { return value; }, configurable: true, enumerable: true});
       define('vendor', 'Google Inc.');
-      define('userAgentData', data);
+      if (isSecureContext) define('userAgentData', data);     // Chrome has it nowhere else
+      // Common "is this Chrome?" snippets want this object as well as the names above.
+      if (!('chrome' in window)) Object.defineProperty(window, 'chrome',
+        {value: {app: {isInstalled: false}}, writable: true, configurable: true, enumerable: true});
     })();
     """#
 }

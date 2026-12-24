@@ -600,6 +600,12 @@ struct NativeTopRow: NSViewRepresentable {
             self?.popMenu() ?? false
         }]
     }
+    /// The same menu, where VoiceOver and Full Keyboard Access look for a right-click's.
+    override func accessibilityPerformShowMenu() -> Bool { history != nil && popMenu() }
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        if selector == #selector(accessibilityPerformShowMenu) { return history != nil }
+        return super.isAccessibilitySelectorAllowed(selector)
+    }
 
     // MARK: Keyboard
 
@@ -607,7 +613,11 @@ struct NativeTopRow: NSViewRepresentable {
     override var acceptsFirstResponder: Bool {
         enabled && NSApp.isFullKeyboardAccessEnabled && NSApp.currentEvent?.type != .leftMouseDown
     }
-    override var canBecomeKeyView: Bool { acceptsFirstResponder && !isHiddenOrHasHiddenAncestor }
+    /// Nor in a hidden sidebar, which is only slid away: Tab would stop on nothing visible.
+    override var canBecomeKeyView: Bool {
+        acceptsFirstResponder && !isHiddenOrHasHiddenAncestor
+            && !(tooltipInSidebar && LibrarySidebarCover.hidesSidebar(in: window))
+    }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() {
         NSBezierPath(roundedRect: bounds, xRadius: Look.cardRadius, yRadius: Look.cardRadius).fill()

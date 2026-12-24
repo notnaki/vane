@@ -84,6 +84,24 @@ import SQLite3
         XCTAssertEqual(entries.first?.importedAt?.timeIntervalSince1970, 1700000000)
     }
 
+    func testHTMLFolderPathReturnsToParentAfterNestedFolderCloses() {
+        let entries = Export.parseNetscapeEntries("""
+            <DL><DT><H3>A</H3><DL><DT><H3>B</H3><DL>
+            <DT><A HREF="https://one.invalid/">1</A>
+            </DL><DT><A HREF="https://two.invalid/">2</A>
+            </DL><DT><A HREF="https://three.invalid/">3</A></DL>
+            """)
+        XCTAssertEqual(entries.map(\.folder), ["A / B", "A", nil])
+    }
+
+    func testHTMLFolderPathStopsGrowingPastTheDepthLimit() throws {
+        let depth = Export.maximumFolderDepth + 10
+        let html = String(repeating: "<DT><H3>f</H3><DL>", count: depth)
+            + "<DT><A HREF=\"https://deep.invalid/\">deep</A>" + String(repeating: "</DL>", count: depth)
+        let entries = try Export.checkedNetscapeEntries(html)
+        XCTAssertEqual(entries.first?.folder?.components(separatedBy: " / ").count, Export.maximumFolderDepth)
+    }
+
     func testHTMLQuotedGreaterThanAndEntityDecodingAreSinglePass() {
         let rows = Export.parseNetscape("<DT><A HREF=\"https://example.invalid/?q=>&amp;literal=&amp;lt;\" ADD_DATE=\"12\">a &amp;lt; b</A>")
         XCTAssertEqual(rows.first?.url, "https://example.invalid/?q=>&literal=&lt;")

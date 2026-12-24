@@ -175,7 +175,7 @@ extension Downloads {
                               options: [.regularExpression, .caseInsensitive]) != nil { return server }
         guard let anchor else { return server }
         let safe = unhidden(anchor)
-            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_")
+            .replacingOccurrences(of: "/", with: "_", options: .literal).replacingOccurrences(of: "\\", with: "_", options: .literal)
         return safe.isEmpty ? server : safe
     }
 

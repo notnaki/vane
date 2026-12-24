@@ -19,6 +19,7 @@ extension ExtensionHooks {
             ExtensionChromiumGaps.configure($0)
         }
         adoptDelegate = { $0.controller.delegate = $0 }
+        sharedPage = { ExtensionHost.sharedPage($0, of: $1) }
         openOptions = { try await $0.webExtensionController($0.controller, openOptionsPageFor: $1) }
         loaded = { host, context in
             // Settings it set apply again; an engine's voices are offered (ExtensionChromeSettings, ExtensionSpeech).
@@ -53,6 +54,7 @@ extension ExtensionHooks {
         webPageScript = { ExtensionChromiumGaps.frameScript + (ExtensionChromiumGaps.webPageScript($0) ?? "") }
         minimumFontSize = { ExtensionChromeSettings.minimumFontSize($0) }
         proxySignIn = { await ExtensionChromeSettings.proxySignIn($0, profileID: $1, url: $2) }
+        proxySignedIn = { ExtensionChromeSettings.proxySignedIn($0, profileID: $1, user: $2, password: $3) }
         forcedContentSetting = { ExtensionContentSettings.forced(scope: $0, type: $1, effective: $2) }
         workerIdentity = { ExtensionWorkerIdentity.identity(of: $0) }
         workerUserScripts = { ExtensionWorkerIdentity.userScripts(of: $0) }
@@ -108,7 +110,7 @@ extension ExtensionHost {
     var downloads: ExtensionDownloads { feature { ExtensionDownloads(profileID: profileID) } }
     /// Chrome's APIs over bookmarks, history and the rest; see ExtensionBrowsingAPIs.swift.
     var browsing: ExtensionBrowsing { feature { ExtensionBrowsing(profileID: profileID) } }
-    var webSockets: ExtensionWebSockets { feature { ExtensionWebSockets() } }
+    var webSockets: ExtensionWebSockets { feature { ExtensionWebSockets(profileID: profileID) } }
 
     /// What the stand-ins script still asks for in a Safari app extension.
     static func isWebKitRepair(_ request: ExtensionChromiumGaps.Request) -> Bool {
@@ -133,6 +135,8 @@ extension ExtensionHost {
             return true
         case "contexts":
             return extensionContexts(context)
+        case "permissions.request":
+            return try await requestSites(arguments["origins"] as? [String] ?? [], for: context)
         case "offscreenCreate", "offscreenHas", "offscreenClose":
             guard Set(context.webExtension.manifest["permissions"] as? [String] ?? []).contains("offscreen") else {
                 throw Failure("This extension has not requested the offscreen permission.")

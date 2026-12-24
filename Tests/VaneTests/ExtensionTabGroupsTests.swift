@@ -217,6 +217,32 @@ import XCTest
         XCTAssertThrowsError(try groups.groupable(a, in: store), "moving its tab out would leave the lock behind")
     }
 
+    func testAnUnlockedTouchIDFolderKeepsItsRowsFromExtensions() async throws {
+        let store = browser()
+        store.folderAuthentication = FolderAuthentication { _, reply in reply(true); return nil }
+        let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: folder))
+        let pinned = store.newBlankTab(focus: false, as: .pinned), today = store.newBlankTab(focus: false)
+        let free = store.newBlankTab(focus: false)
+        let pins = try XCTUnwrap(store.pins.newFolder(named: "Private"))
+        store.pins.move(pinned.id.uuidString, into: pins.id)
+        let session = try XCTUnwrap(store.todayShape.newFolder(named: "Private too", next: today.id.uuidString))
+        store.todayShape.move(today.id.uuidString, into: session.id)
+        for id in [pins.id, session.id] { store.lockFolder(id); store.unlockFolder(id) }
+        XCTAssertFalse(store.isTabLocked(pinned.id))
+        func refused(_ message: String, _ change: @MainActor () async throws -> Void) async {
+            do { try await change(); XCTFail(message) } catch {}
+        }
+        await refused("unpinning") { try await ExtTab(pinned, in: store).setPinned(false, for: context) }
+        await refused("pinning") { try await ExtTab(today, in: store).setPinned(true, for: context) }
+        await refused("closing a pin with no page left") { try await ExtTab(pinned, in: store).close(for: context) }
+        XCTAssertEqual(pinned.kind, .pinned)
+        XCTAssertEqual(today.kind, .today)
+        XCTAssertEqual(store.pins.folder(holding: pinned.id.uuidString)?.id, pins.id)
+        XCTAssertEqual(store.todayShape.folder(holding: today.id.uuidString)?.id, session.id)
+        try await ExtTab(free, in: store).setPinned(true, for: context)
+        XCTAssertEqual(free.kind, .pinned)
+    }
+
     func testAGroupDissolvesAfterTheTimePickedForItsExtension() throws {
         let store = browser()
         let a = store.newBlankTab()

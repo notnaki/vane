@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import WebKit
 import VisionKit
@@ -53,6 +54,11 @@ enum SitePrefs {
         all.insert(host)
         UserDefaults.standard.set(all.sorted(), forKey: "insecureSites")
     }
+    /// Every list here names sites you visited, so clearing history clears them: text sizes and
+    /// desktop or mobile choices go back to normal, and an http site asks again.
+    static func forget() {
+        for key in ["pageZoom", "desktopSites", "mobileSites", "insecureSites"] { UserDefaults.standard.removeObject(forKey: key) }
+    }
     /// Addresses on your own network (a router, a printer, a dev server) load over http
     /// without asking: they rarely have certificates, and there's no one in between to warn about.
     nonisolated static func isLocal(_ host: String) -> Bool {
@@ -78,13 +84,13 @@ enum SitePrefs {
 /// The tab's navigation delegate: files become downloads, a site's desktop mode and text size apply.
 @MainActor final class PageDelegate: NSObject, WKNavigationDelegate {
     weak var tab: Tab?
-    /// Schemes the page itself loads; any other link (mailto:, tel:, App Store…) goes to its app.
+    /// Schemes the page itself loads; any other link (mailto:, tel:, App Store…) goes to its app once you say so.
     static let webSchemes: Set<String> = ["http", "https", "about", "data", "blob", "javascript", "file"]
     /// WebKit's "allow without trying app links", as Firefox for iOS uses: a tapped YouTube or
     /// Reddit link stays in Vane, as it did before the tab had a navigation delegate.
     private static let allowHere = WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2)!
 
-    enum AppLink: Equatable { case open, ask, cancel }
+    enum AppLink: Equatable { case ask, cancel }
 
     /// The questions a page can raise (open another app, download). One at a time, and once
     /// you cancel one, the page asks nothing more until it commits a new page or you tap:
@@ -92,8 +98,9 @@ enum SitePrefs {
     struct Questions: Equatable {
         private(set) var showing = false
         private(set) var hushed = false
+        func wouldAsk(tapped: Bool) -> Bool { !showing && (tapped || !hushed) }
         mutating func mayAsk(tapped: Bool) -> Bool {
-            guard !showing, tapped || !hushed else { return false }
+            guard wouldAsk(tapped: tapped) else { return false }
             showing = true
             return true
         }
@@ -103,10 +110,16 @@ enum SitePrefs {
         mutating func committed() { hushed = false }
     }
     private var questions = Questions()
-    /// This tab loaded the captive-portal check and hasn't committed since: its redirects lead to the network's login page.
+    /// You opened the network's login page and this tab hasn't committed since: its redirects lead there.
     private var portalChain = false
+    /// The site whose https load failed before the login page: it never comes back over http unasked.
+    private var portalAvoid: String?
     /// Main-frame loads started, so a late answer acts only on the load it was about.
     private var loads = 0
+    /// The main-frame load on its way: a late end of the one before it doesn't end this one.
+    private var started: WKNavigation?
+    /// Where that load said it was going when it started.
+    private var address: URL?
     /// Sites whose dialogs you turned off, until the tab closes, and when the last one closed.
     private var silenced: Set<String> = []
     private var lastDialog = Date.distantPast
@@ -114,13 +127,13 @@ enum SitePrefs {
     private var declined: Set<String> = []
     /// The page load under way began with a tap (or in the address bar), so a download it turns into asks even after a Cancel.
     private(set) var tapped = false
-    /// A link activation in the page itself opens its app. A link inside an embedded frame
-    /// (an ad, say) or a page sending itself there asks first, as in Safari. A frame that
-    /// nobody activated never does. "Tapped" is a link or form navigation the user started
-    /// (`userInitiated`): a script's `a.click()` is a link navigation too, but asks.
+    /// Another app only opens once you say so, as in Safari's "Open in …?". A tap always gets
+    /// the question, even after a Cancel; a page sending itself there (a script, a redirect)
+    /// asks only until you cancel once. A frame that nobody activated never does. "Tapped" is a
+    /// link or form navigation the user started (`userInitiated`), wherever the server sends it
+    /// on to: a script's `a.click()` is a link navigation too, but counts as the page's own.
     nonisolated static func appLink(tapped: Bool, fromMainFrame: Bool, toMainFrame: Bool) -> AppLink {
-        if tapped { return fromMainFrame ? .open : .ask }
-        return toMainFrame ? .ask : .cancel
+        tapped || toMainFrame ? .ask : .cancel
     }
 
     /// Whether a user gesture is behind this navigation: WebKit's own flag, read through its SPI
@@ -190,8 +203,12 @@ enum SitePrefs {
             if webView.customUserAgent != agent { webView.customUserAgent = agent }
         }
         guard action.shouldPerformDownload else { return decisionHandler(Self.allowHere, preferences) }
-        confirmDownload(Downloads.name(url), from: action.sourceFrame.securityOrigin.host,
-                        tapped: action.navigationType == .linkActivated && Self.userInitiated(action)) { decisionHandler($0 ? .download : .cancel, preferences) }
+        // The name it saves under (the link's download attribute, the server's Content-Disposition)
+        // is only known once the download starts: the question waits for it (see `didBecome`).
+        decisionHandler(questions.wouldAsk(tapped: Self.tappedDownload(action)) ? .download : .cancel, preferences)
+    }
+    private static func tappedDownload(_ action: WKNavigationAction) -> Bool {
+        action.navigationType == .linkActivated && userInitiated(action)
     }
     /// A link only another app opens: that app, a question, or nothing.
     func appLink(_ url: URL, from action: WKNavigationAction) {
@@ -201,7 +218,6 @@ enum SitePrefs {
         switch Self.appLink(tapped: tapped,
                             fromMainFrame: action.sourceFrame.isMainFrame,
                             toMainFrame: action.targetFrame?.isMainFrame != false) {
-        case .open: openApp(url, sentOn: sentOn)
         case .cancel: break
         case .ask:
             guard questions.mayAsk(tapped: tapped) else { break }
@@ -278,13 +294,24 @@ enum SitePrefs {
         guard attachment || !response.canShowMIMEType else { return decisionHandler(.allow) }
         // Sites download through a hidden frame too; that one goes by where the file comes from.
         let main = response.isForMainFrame
-        confirmDownload(Downloads.safeName(response.response.suggestedFilename ?? ""),
+        confirmDownload(Downloads.suggested(response.response.suggestedFilename),
                         from: (main ? webView.url : response.response.url)?.host(), tapped: main && tapped) { decisionHandler($0 ? .download : .cancel) }
     }
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { began(download, in: webView) }
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { began(download, in: webView) }
-    private func began(_ download: WKDownload, in webView: WKWebView) {
-        Downloads.shared.start(download, store: webView.configuration.websiteDataStore)
+    /// A link's download asks once WebKit names the file, so the question shows the name it saves under.
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        let site = navigationAction.sourceFrame.securityOrigin.host, tapped = Self.tappedDownload(navigationAction)
+        // Held until answered: closing a tab opened onto the file waits for the answer.
+        Downloads.shared.start(download, store: webView.configuration.websiteDataStore, tapped: tapped) { name in
+            let yes = await withCheckedContinuation { done in
+                self.confirmDownload(name, from: site, tapped: tapped) { done.resume(returning: $0) }
+            }
+            if yes, webView.backForwardList.currentItem == nil, let tab = self.tab { tab.onDownloadOnly() }
+            return yes
+        }
+    }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        Downloads.shared.start(download, store: webView.configuration.websiteDataStore,
+                               approved: Downloads.suggested(navigationResponse.response.suggestedFilename))
         // A tab opened straight onto a file has nothing to show: it goes, as in Safari.
         if webView.backForwardList.currentItem == nil, let tab { tab.onDownloadOnly() }
     }
@@ -302,7 +329,7 @@ enum SitePrefs {
         guard webView.window != nil, !silenced.contains(page), questions.mayAsk(tapped: true) else { return answer(nil) }
         let ask = UIAlertController(title: Self.speaker(host: frame.securityOrigin.host, page: page, mainFrame: frame.isMainFrame),
                                     message: String(message.prefix(1024)), preferredStyle: .alert)
-        if let field { ask.addTextField { $0.text = field } }
+        if let field { ask.addTextField { $0.text = field; $0.accessibilityLabel = String(message.prefix(1024)) } }
         let done = Once { [weak self, weak ask] yes in
             self?.questions.closed()
             self?.lastDialog = .now
@@ -346,7 +373,13 @@ enum SitePrefs {
     }
     private func insecureAllowed(_ host: String) -> Bool {
         // The portal check and the login page it redirects to are http by nature: no question for those.
-        portalChain || host == CaptivePortal.probe.host() || SitePrefs.isLocal(host) || (tab?.insecureHosts.contains(host) ?? false) || (tab?.isPrivate != true && SitePrefs.insecureAllowed(host))
+        (portalChain && !Self.related(host, portalAvoid)) || host == CaptivePortal.probe.host() || SitePrefs.isLocal(host) || (tab?.insecureHosts.contains(host) ?? false) || (tab?.isPrivate != true && SitePrefs.insecureAllowed(host))
+    }
+    /// Hosts of one site, its www, parent and other subdomains included: they share cookies.
+    nonisolated static func related(_ host: String, _ other: String?) -> Bool {
+        guard let other else { return false }
+        func site(_ host: String) -> String { WebAppRules.registrableDomain(host.lowercased().trimmingCharacters(in: ["."])) }
+        return site(host) == site(other)
     }
     private func allowInsecure(_ host: String) {
         if tab?.isPrivate == true { tab?.insecureHosts.insert(host) } else { SitePrefs.allowInsecure(host) }
@@ -373,6 +406,7 @@ enum SitePrefs {
     /// site has no https at all), offer its plain http version, as Safari does. Only then: a
     /// link, a bookmark or a restored tab that fails stays failed.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        if navigation === started { started = nil; tab?.provisional = false }
         // Replaced by a newer load (typed, or a policy change): the markers are that load's now.
         let e = error as NSError
         if (e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
@@ -387,11 +421,24 @@ enum SitePrefs {
             guard let self, let webView, self.loads == load, !webView.isLoading else { return nil }
             return webView
         }
-        // Wi-Fi that wants a login first fails every https load: open its login page instead.
+        // Wi-Fi that wants a login first fails every https load: offer its login page, and ask
+        // before loading it.
+        let failed = ((error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.host()?.lowercased()
         CaptivePortal.check(after: error, open: { [weak self] portal in
-            guard let self, let webView = still() else { return false }
-            self.portalChain = true
-            webView.load(URLRequest(url: portal))
+            guard let self, still() != nil, self.questions.mayAsk(tapped: true) else { return false }
+            let done = Once { [weak self] yes in
+                self?.questions.answered(yes: yes)
+                guard yes, let self, let webView = still() else { return }
+                self.portalChain = true
+                self.portalAvoid = failed
+                webView.load(URLRequest(url: portal))
+            }
+            let ask = UIAlertController(title: "Sign in to this network?",
+                                        message: "This Wi-Fi network may need you to sign in before pages load. Open its login page?",
+                                        preferredStyle: .alert)
+            ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { done(false) } })
+            ask.addAction(UIAlertAction(title: "Open Login Page", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
+            Self.show(ask, done)
             return true
         }, otherwise: { [weak self] in
             guard let self, let webView = still() else { return }
@@ -418,7 +465,8 @@ enum SitePrefs {
         parts.scheme = "http"
         if parts.port == 443 { parts.port = nil }
         guard let http = parts.url else { return false }
-        if insecureAllowed(host) { webView.load(URLRequest(url: http)); return true }
+        // Asked first, never swapped without a word.
+        if SitePrefs.isLocal(host) { webView.load(URLRequest(url: http)); return true }
         askInsecure(host, title: "Open the not secure version?", tapped: true) { [weak webView] in webView?.load(URLRequest(url: http)) }
         return true
     }
@@ -426,19 +474,28 @@ enum SitePrefs {
     nonisolated static let httpFallbackCodes: Set<Int> = [
         NSURLErrorCannotConnectToHost, NSURLErrorTimedOut, NSURLErrorSecureConnectionFailed,
     ]
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { loads += 1 }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        loads += 1
+        started = navigation; tab?.provisional = true
+        address = webView.url
+    }
     /// The new page is on screen: now its address shows (see Tab's url observer).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        started = nil; tab?.provisional = false
         questions.committed()
         tab?.typed = nil; tab?.guessed = false
         portalChain = false
         // A new page starts with the bar out, whatever the last one's scroll left it at.
         tab?.collapsed = false
-        if let url = webView.url { tab?.commit(url, title: webView.title) }
+        // Its url already names a load asked for since this one started; the list has this page,
+        // also after a redirect.
+        let url = webView.url == address ? webView.url : webView.backForwardList.currentItem?.url ?? webView.url
+        if let url { tab?.commit(url, title: webView.title) }
     }
     /// The page's web content process went away (memory pressure, a crash): the tab on screen
     /// reloads now; one out of view reloads when it's next shown, rather than staying blank.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        started = nil; tab?.provisional = false
         if webView.window != nil { tab?.recover() } else { tab?.recoverWhenShown = true }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -467,19 +524,28 @@ enum SitePrefs {
     private struct Running {
         let item: UUID, request: URLRequest?, store: WKWebsiteDataStore, watch: NSKeyValueObservation
         var file: URL?
+        /// The name you agreed to: asked for again, the server may suggest another.
+        var approved: String?
         /// For a continued one, what it was continued from and how much of the file there was.
         var data: Data?, had = 0
     }
     @ObservationIgnored private var running: [ObjectIdentifier: Running] = [:]
+    /// Downloads still to be confirmed under the name WebKit picked; shown only once you agree.
+    @ObservationIgnored private var asks: [ObjectIdentifier: (question: @MainActor (String) async -> Bool, store: WKWebsiteDataStore, tapped: Bool)] = [:]
+    /// Those whose question is up, and whether the download failed meanwhile.
+    @ObservationIgnored private var asking: [ObjectIdentifier: Bool] = [:]
     @ObservationIgnored private lazy var delegate = DownloadDelegate(self)
     /// The time iOS gives to go on after you leave Vane or lock the phone.
     @ObservationIgnored private var background = UIBackgroundTaskIdentifier.invalid
 
     /// `file` is the one a continued download goes on with: WebKit doesn't ask for it again.
-    func start(_ download: WKDownload, store: WKWebsiteDataStore, request: URLRequest? = nil, resuming file: URL? = nil, from data: Data? = nil, had: Int = 0) {
+    func start(_ download: WKDownload, store: WKWebsiteDataStore, request: URLRequest? = nil, resuming file: URL? = nil, from data: Data? = nil, had: Int = 0,
+               approved: String? = nil, tapped: Bool = false, ask: (@MainActor (String) async -> Bool)? = nil) {
         download.delegate = delegate
+        if let ask { asks[ObjectIdentifier(download)] = (ask, store, tapped); return }
         let request = request ?? download.originalRequest
-        let name = file?.lastPathComponent ?? Self.name(request?.url)
+        let approved = approved.flatMap { $0.isEmpty ? nil : $0 }
+        let name = file?.lastPathComponent ?? approved ?? Self.name(request?.url)
         let item = Item(name: name.isEmpty ? "Download" : name, file: file)
         current = item
         if background == .invalid {
@@ -489,10 +555,12 @@ enum SitePrefs {
             let value = progress.fractionCompleted
             Task { @MainActor in if self?.current?.id == item.id { self?.current?.progress = value } }
         }
-        running[ObjectIdentifier(download)] = Running(item: item.id, request: request, store: store, watch: watch, file: file, data: data, had: had)
+        running[ObjectIdentifier(download)] = Running(item: item.id, request: request, store: store, watch: watch, file: file, approved: approved, data: data, had: had)
     }
 
     nonisolated static func safeName(_ name: String) -> String { FileName.safe(name) }
+    /// The server's name for a file, never a path.
+    nonisolated static func suggested(_ name: String?) -> String { safeName(((name ?? "") as NSString).lastPathComponent) }
     /// The name in a link, until the response gives the real one. A file the page made itself has none there.
     nonisolated static func name(_ url: URL?) -> String {
         guard let url, !["blob", "data"].contains(url.scheme?.lowercased() ?? "") else { return "" }
@@ -516,6 +584,13 @@ enum SitePrefs {
         end(download)
     }
     fileprivate func failed(_ download: WKDownload, resumeData: Data?) {
+        // Failed before there was a name to ask about: a link you tapped says so and offers
+        // Retry, a page's own goes without a word.
+        if let ask = asks.removeValue(forKey: ObjectIdentifier(download)), ask.tapped {
+            start(download, store: ask.store, approved: Self.name(download.originalRequest?.url))
+        }
+        // Told once you answer (see `destination`).
+        if asking[ObjectIdentifier(download)] != nil { asking[ObjectIdentifier(download)] = true; return }
         guard let was = running[ObjectIdentifier(download)] else { return }
         // Continued once, it keeps that data: what WebKit gives the next time counts the first
         // part twice and asks for bytes past the end. The first goes on from what is there.
@@ -541,24 +616,34 @@ enum SitePrefs {
         // Now: by the time it says it has started, a refusal may already have taken the file's place.
         let had = Self.size(file)
         let started: @MainActor (WKDownload) -> Void = { [weak self] download in
-            self?.start(download, store: was.store, request: was.request, resuming: file, from: file == nil ? nil : data, had: had)
+            self?.start(download, store: was.store, request: was.request, resuming: file, from: file == nil ? nil : data, had: had, approved: was.approved)
             withExtendedLifetime(web) {}
         }
         if let data, file != nil { web.resumeDownload(fromResumeData: data, completionHandler: started) }
         else if let request = was.request { web.startDownload(using: request, completionHandler: started) }
     }
 
-    fileprivate func destination(_ download: WKDownload, suggestedFilename: String) -> URL {
+    fileprivate func destination(_ download: WKDownload, suggestedFilename: String) async -> URL? {
         if let file = running[ObjectIdentifier(download)]?.file { return file }
+        let last = Self.suggested(suggestedFilename)
+        let name = running[ObjectIdentifier(download)]?.approved ?? (last.isEmpty ? "Download" : last)
+        if let ask = asks.removeValue(forKey: ObjectIdentifier(download)) {
+            asking[ObjectIdentifier(download)] = false
+            let yes = await ask.question(name), broke = asking.removeValue(forKey: ObjectIdentifier(download)) == true
+            guard yes else { return nil }
+            start(download, store: ask.store, approved: name)
+            // Broken off while the question was up: nothing more comes of this one, only its Retry.
+            if broke { failed(download, resumeData: nil); return nil }
+        }
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
-        let last = Self.safeName((suggestedFilename as NSString).lastPathComponent)
-        let (stem, ext) = FileName.parts(last.isEmpty ? "Download" : last)
+        let (stem, ext) = FileName.parts(name)
         var file = Self.folder.appending(path: stem + ext), n = 2
         // One still starting has no file on disk yet: two "report.pdf" at once must not share one.
         while FileManager.default.fileExists(atPath: file.path) || running.values.contains(where: { $0.file == file }) {
             file = Self.folder.appending(path: "\(stem) \(n)\(ext)"); n += 1
         }
         running[ObjectIdentifier(download)]?.file = file
+        running[ObjectIdentifier(download)]?.approved = name
         update(download) { $0.name = file.lastPathComponent; $0.file = file }
         return file
     }
@@ -579,7 +664,7 @@ private final class DownloadDelegate: NSObject, WKDownloadDelegate {
     weak var downloads: Downloads?
     init(_ downloads: Downloads) { self.downloads = downloads }
     @MainActor func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        downloads?.destination(download, suggestedFilename: suggestedFilename)
+        await downloads?.destination(download, suggestedFilename: suggestedFilename)
     }
     @MainActor func downloadDidFinish(_ download: WKDownload) {
         downloads?.finished(download)
@@ -600,15 +685,15 @@ struct DownloadPill: View {
     @ViewBuilder private var content: some View {
         if let item = downloads.current {
             let done = item.progress >= 1 && item.file != nil
+            // No percentage until there is one: a server need not say how long the file is.
+            let status: String = item.failed ? item.retry == nil ? "Download failed" : "Download failed · Retry" : done ? "Saved to Downloads · Open"
+                : item.progress > 0 ? "Downloading… \(Int(item.progress * 100))%" : "Downloading…"
             HStack(spacing: 10) {
                 Image(systemName: item.failed ? "exclamationmark.circle" : done ? "doc.fill" : "arrow.down.circle")
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name).font(.subheadline.weight(.medium)).lineLimit(1)
-                    // No percentage until there is one: a server need not say how long the file is.
-                    Text(item.failed ? item.retry == nil ? "Download failed" : "Download failed · Retry" : done ? "Saved to Downloads · Open"
-                         : item.progress > 0 ? "Downloading… \(Int(item.progress * 100))%" : "Downloading…")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Text(status).font(.caption).foregroundStyle(.secondary)
                 }
                 // The pill's tap is a gesture, not a button: give VoiceOver and Full Keyboard Access the same open/retry.
                 .accessibilityElement(children: .combine)
@@ -622,6 +707,10 @@ struct DownloadPill: View {
             .glassEffect(.regular, in: Capsule())
             .contentShape(Capsule())
             .onTapGesture { if done { preview = item.file } else { item.retry?() } }
+            // Starts, ends or fails while VoiceOver is on the page: said aloud, but not every percent.
+            .onChange(of: "\(item.id) \(done) \(item.failed)", initial: true) {
+                UIAccessibility.post(notification: .announcement, argument: "\(item.name), \(status)")
+            }
             .quickLookPreview($preview)
             .onChange(of: browser.externalOpen) { preview = nil }
             .padding(.horizontal, 16)
@@ -632,7 +721,10 @@ struct DownloadPill: View {
 
 /// Points the camera at a QR code; a link opens, anything else is searched.
 struct QRScanner: UIViewControllerRepresentable {
-    static var available: Bool { DataScannerViewController.isSupported && DataScannerViewController.isAvailable }
+    /// Not `isAvailable`, which is false until you have allowed the camera once: the button asks.
+    static var available: Bool {
+        DataScannerViewController.isSupported && ![.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video))
+    }
     let found: (String) -> Void
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner = DataScannerViewController(recognizedDataTypes: [.barcode(symbologies: [.qr])], isHighlightingEnabled: true)

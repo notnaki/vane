@@ -207,7 +207,9 @@ import UniformTypeIdentifiers
         // MetricKit hands each report over once, per app, not per data directory: a test copy
         // run with VANE_DATA_DIR would take the real app's reports into its throwaway folder.
         if getenv("VANE_DATA_DIR") == nil {
-            let inbox = MetricKitInbox(directory: shared.metricKitDirectory)
+            // Not through `shared`, which reads and decodes the saved samples: the first one is
+            // recorded once the windows are open.
+            let inbox = MetricKitInbox(directory: Store.directory.appendingPathComponent("MetricKit", isDirectory: true))
             Self.inbox = inbox
             MXMetricManager.shared.add(inbox)
         }

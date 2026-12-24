@@ -44,6 +44,22 @@ import XCTest
         XCTAssertEqual(image.size, NSSize(width: 16, height: 16))
     }
 
+    func testAppIconKeepsFaviconFormatsAndSourceSize() throws {
+        func bitmap(_ width: Int, _ height: Int, _ type: NSBitmapImageRep.FileType) throws -> Data {
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width,
+                pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            memset(try XCTUnwrap(bitmap.bitmapData), 0, bitmap.bytesPerRow * bitmap.pixelsHigh)
+            return try XCTUnwrap(bitmap.representation(using: type, properties: [:]))
+        }
+        XCTAssertEqual(FaviconWork.appIcon(from: try bitmap(512, 512, .png))?.size, NSSize(width: 512, height: 512))
+        XCTAssertEqual(FaviconWork.appIcon(from: try bitmap(2048, 2048, .png))?.size, NSSize(width: 1024, height: 1024))
+        XCTAssertNil(FaviconWork.appIcon(from: try bitmap(4097, 16, .png)))
+        XCTAssertNil(FaviconWork.appIcon(from: try bitmap(512, 512, .tiff)))
+        let svg = Data("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32'/></svg>".utf8)
+        XCTAssertEqual(FaviconWork.appIcon(from: svg)?.size, NSSize(width: 32, height: 32))
+    }
+
     func testSVGArtworkRasterizesIntoBoundedBitmapOnWorker() async throws {
         let data = Data("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32' fill='red'/></svg>".utf8)
         let decoded = await Task.detached { NativeSVGResult(image: Favicons.image(from: data)) }.value

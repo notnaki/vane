@@ -1,4 +1,5 @@
 import XCTest
+import WebKit
 @testable import Vane
 
 /// The two promises sync rests on: records go back to iCloud exactly as they came, and
@@ -107,6 +108,9 @@ import XCTest
         library.syncHistory = true
         defer { library.syncHistory = false }
         library.addVisit(URL(string: "https://example.com/mine")!, title: "Mine", profile: profile)
+        // A title cut in the middle of an emoji, as WebKit hands it over.
+        let half: [unichar] = [0x61, 0xD83D]
+        library.addVisit(URL(string: "https://example.com/half")!, title: NSString(characters: half, length: 2) as String, profile: profile)
         XCTAssertFalse(library.syncedHistory.contains { $0.url.path() == "/mine" }, "own visits are already in local history")
         browser.close(tab)
     }
@@ -154,6 +158,20 @@ import XCTest
         try await library.apply([try shelf(locked: true)], deleted: [], enabled: library.categories)
         XCTAssertNil(library.pin(url, space: space))
 
+        // A page opened from the locked folder stays out of the app switcher, in its Space only.
+        let browser = Browser(), before = browser.spaceID
+        browser.switchSpace(space)
+        XCTAssertFalse(PrivacyCover.hides(browser, library))
+        browser.open(url, home: url)
+        XCTAssertTrue(PrivacyCover.hides(browser, library))
+        browser.select(nil)
+        XCTAssertTrue(PrivacyCover.hides(browser, library), "its picture is on the Spaces home")
+        browser.closeTabs(in: space)
+        XCTAssertFalse(PrivacyCover.hides(browser, library))
+        browser.switchSpace(SpaceRow.incognito.id)
+        XCTAssertTrue(PrivacyCover.hides(browser, library))
+        browser.switchSpace(before)
+
         let old = try pin(blob, in: nil)
         try await library.apply([old], deleted: [], enabled: library.categories)
         let captured = try await library.capture(library.categories)
@@ -180,6 +198,19 @@ import XCTest
         let captured = try await library.capture(library.categories)
         XCTAssertEqual(captured, [space])
         XCTAssertFalse(Library(deviceID: "device").lost)
+    }
+
+    /// The copy kept of a library that couldn't be read holds visits and synced records too.
+    func testClearingDropsTheUnreadableLibraryCopy() throws {
+        let copy = Library.file.appendingPathExtension("unreadable-1")
+        try FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try Data("{".utf8).write(to: copy)
+        Library(deviceID: "device-\(UUID())").dropSynced(Set(ICloudCategory.allCases))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+        try Data("{".utf8).write(to: copy)
+        Browser().clearHistory()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
     }
 
     /// One entry this version can't read costs that entry, not the list, and the file as it was is kept.
@@ -302,6 +333,16 @@ import XCTest
         [first, second].forEach(browser.close)
     }
 
+    /// What you type finds each matching page once, newest first, however many there are.
+    func testTypingFindsEachMatchingPageOnce() {
+        let browser = Browser()
+        let page = { (n: Int) in URL(string: "https://harbour-\(n).example/")! }
+        browser.syncedHistory = { (0..<24).map { Visit(url: page($0 % 12), title: "Tides", at: Date(timeIntervalSince1970: Double(100 - $0))) } }
+        XCTAssertEqual(browser.suggestions(for: "harbour-").map(\.url), (0..<8).map(page))
+        XCTAssertEqual(browser.suggestions(for: "tides", limit: 200).map(\.url), (0..<12).map(page))
+        XCTAssertEqual(browser.suggestions(for: "harbour-11").count, 1)
+    }
+
     /// An address nothing answered at is not a page you visited.
     func testAnAddressThatNeverOpenedIsNotHistory() async throws {
         let browser = Browser()
@@ -412,5 +453,54 @@ import XCTest
         XCTAssertFalse(Library(deviceID: "relaunched").items.values.contains { $0.category == .history }, "on disk at once")
         XCTAssertTrue(library.items.values.allSatisfy { $0.profileID == Local.profile })
         XCTAssertFalse(library.spaces.isEmpty)
+    }
+
+    /// The Mac's first profile and this phone's own Spaces keep the store there has always been;
+    /// every other profile has its own, the same one each time.
+    func testEachProfileHasItsOwnWebsiteData() throws {
+        XCTAssertNil(ProfileStores.identifier(for: nil))
+        XCTAssertNil(ProfileStores.identifier(for: Local.profile))
+        XCTAssertNil(ProfileStores.identifier(for: MacBackup.defaultProfile))
+        let work = UUID(), school = UUID()
+        XCTAssertEqual(ProfileStores.identifier(for: work), work)
+        let zero = try XCTUnwrap(UUID(uuidString: "00000000-0000-0000-0000-000000000000"))
+        XCTAssertNotNil(ProfileStores.identifier(for: zero))
+        XCTAssertNotEqual(ProfileStores.identifier(for: zero), zero, "WebKit refuses the all-zero id")
+
+        XCTAssertFalse(ProfileStores.orphaned(work, profiles: [MacBackup.defaultProfile, work]))
+        XCTAssertTrue(ProfileStores.orphaned(school, profiles: [MacBackup.defaultProfile, work]))
+    }
+
+    /// A profile counts while it or a Space of it is left, and is gone with the last of them.
+    func testProfilesOfTheLibrary() async throws {
+        let library = Library(deviceID: "device-\(UUID())")
+        library.dropSynced(Set(ICloudCategory.allCases))
+        let empty = UUID(), work = UUID()
+        let named = ICloudItem(category: .profiles, id: empty.uuidString, profileID: empty, parentID: nil, fields: ["name": Data(#""Empty""#.utf8)])
+        let space = ICloudItem(category: .spaces, id: UUID().uuidString, profileID: work, parentID: nil, fields: ["name": Data(#""Work""#.utf8)])
+        try await library.apply([named, space], deleted: [], enabled: library.categories)
+        XCTAssertTrue(try XCTUnwrap(library.profileIDs).isSuperset(of: [empty, work]))
+        try await library.apply([], deleted: [named, space], enabled: library.categories)
+        XCTAssertTrue(try XCTUnwrap(library.profileIDs).isDisjoint(with: [empty, work]))
+    }
+
+    /// A tab whose Space ends up in another profile gets that profile's store; Incognito's stays its own.
+    func testATabFollowsItsProfile() {
+        let work = UUID(), space = UUID(), before = ProfileStores.profile
+        defer { ProfileStores.profile = before }
+        ProfileStores.profile = { $0 == space ? work : nil }
+        let tab = Tab(.init(id: UUID(), spaceID: space, url: URL(string: "about:blank")!, title: ""))
+        XCTAssertEqual(tab.webView.configuration.websiteDataStore.identifier, work)
+        tab.followProfile()
+        XCTAssertEqual(tab.profileChanges, 0, "same profile: the page stays")
+        tab.spaceID = Local.space
+        tab.followProfile()
+        XCTAssertEqual(tab.profileChanges, 1)
+        XCTAssertTrue(tab.webView.configuration.websiteDataStore === WKWebsiteDataStore.default())
+
+        let secret = Tab(.init(id: UUID(), spaceID: SpaceRow.incognito.id, url: URL(string: "about:blank")!, title: ""))
+        XCTAssertFalse(secret.webView.configuration.websiteDataStore.isPersistent)
+        secret.followProfile()
+        XCTAssertEqual(secret.profileChanges, 0)
     }
 }

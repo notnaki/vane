@@ -649,7 +649,7 @@ package struct Space: Identifiable, Codable, Equatable {
     package static let deletedProfileKeys = ["pinnedTabs", "offerToSavePasswords", "passwordsLastUsed", "passwordsNeverSaved", "blockerEnabled", "blockerSiteExceptions",
         ExtensionHost.baseKey, ExtensionHost.identifiersKey, ExtensionHost.schemeIDsKey, ExtensionHost.namesKey, ExtensionHost.disabledKey, ExtensionHost.bookmarksKey,
         ExtensionConsent.baseKey, HTTPSOnly.exceptionsKey, CertificateTrust.hstsKey, "actAsChromeHosts", "developerSites", "translateNever", "lastSpace", ExtensionPins.key,
-        "extensionBookmarkTree", "extensionSettings", "extensionContentSettings", "extensionStartup", "extensionMinimumFontSize", ExtensionUserScriptsAPI.storeKey, "extensionUserScriptsAllowed"]
+        "extensionBookmarkTree", "extensionSettings", "extensionContentSettings", "extensionStartup", "extensionMinimumFontSize", ExtensionUserScriptsAPI.storeKey, "extensionUserScriptsAllowed", ExtensionHost.deniedSitesKey]
 
     package static func removeArchivedPreferences(for id: UUID, defaults: UserDefaults = .vane) {
         defaults.removeObject(forKey: defaultsKey("archivedTabs", id))
@@ -940,13 +940,15 @@ package struct Space: Identifiable, Codable, Equatable {
     @discardableResult
     package func ensureSpaces(for profile: Profile, defaults: UserDefaults = .vane,
                       sessionTabs: [URL] = []) -> [Space] {
-        if let data = try? Data(contentsOf: Self.spacesURL(for: profile.id, in: directory)),
+        // The kept decode first: every window opened asks, and a profile with Spaces needs no
+        // second read of the file to tell that its list is not the empty one.
+        let existing = spaces(for: profile.id)
+        if existing.isEmpty, let data = try? Data(contentsOf: Self.spacesURL(for: profile.id, in: directory)),
            let saved = try? JSONDecoder().decode([Space].self, from: data), saved.isEmpty {
             return []
         }
         let key = TabStore.defaultsKey(.pinned, profile.id)
         let stranded = (defaults.stringArray(forKey: key) ?? []).compactMap(URL.init(string:))
-        let existing = spaces(for: profile.id)
 
         if !existing.isEmpty {
             guard !stranded.isEmpty else { return existing }

@@ -1027,8 +1027,9 @@ import vane
         topWindow.__vaneArmPlacement = function (nonce) {
           if (typeof nonce !== 'string' || !/^[0-9-]{1,64}$/.test(nonce)) return false;
           disarmExpired();
-          if (armed.size >= 4) return false;
-          armed.set(nonce, Date.now() + 5000);
+          // A new focus is always answered: an unanswered older one gives up its place.
+          if (armed.size >= 4) armed.delete(armed.keys().next().value);
+          armed.set(nonce, Date.now() + 60000);
           return true;
         };
         var frameElementIn = function (doc, win) {
@@ -1091,30 +1092,35 @@ import vane
             x += sx * (r.left + (frame.clientLeft + (parseFloat(cs.paddingLeft) || 0)) * fx);
             y += sy * (r.top + (frame.clientTop + (parseFloat(cs.paddingTop) || 0)) * fy);
             sx *= fx; sy *= fy;
-            // A cross-origin frame between here and the sender: its own offset is unknown,
-            // so the chooser lands near, not exactly under, the field.
+            // The frames inside a cross-origin frame can't be measured from here: treated like
+            // a hidden frame, with no list and no fill.
             if (i > 0) {
-              if (!accessibleWindow(chain[i])) break;
-              try { doc = chain[i].document; } catch (_) { break; }
+              if (!accessibleWindow(chain[i])) return { x: 0, y: 0, sx: 1, sy: 1, hidden: 1 };
+              try { doc = chain[i].document; } catch (_) { return { x: 0, y: 0, sx: 1, sy: 1, hidden: 1 }; }
             }
           }
           return { x: x, y: y, sx: sx, sy: sy };
         };
-        topWindow.addEventListener('message', function (e) {
+        var placementMessage = function (e) {
           // Unarmed, no message is looked at: its data is the page's, and reading it here
           // would deserialize it a second time in this world. Only another frame asks.
           if (!armed.size) return;
-          disarmExpired();
           // A page can dispatch its own MessageEvent; only one the browser delivered counts.
-          if (!e.isTrusted || !armed.size || !e.source || e.source === topWindow) return;
+          if (!e.isTrusted || !e.source || e.source === topWindow) return;
           var data = e.data, nonce = data && typeof data === 'object' ? data.vanePasswordFrame : null;
-          if (typeof nonce !== 'string' || !armed.has(nonce)) return;
+          // The time limit only ends the reading of the page's messages. A busy page can
+          // deliver the frame's own later than that, and it is still the one asked for.
+          if (typeof nonce !== 'string' || !armed.has(nonce)) { disarmExpired(); return; }
           armed.delete(nonce);
+          // Vane's own message: it ends here.
+          e.stopImmediatePropagation();
           var p = placement(e.source);
           if (!p) return;
           p.frameRect = nonce; placed = true;
           topWindow.webkit.messageHandlers.vanepw.postMessage(p);
-        }, true);
+        };
+        topWindow.__vanePlacementMessage = placementMessage;
+        if (!topWindow.__vanePlacementListener) topWindow.addEventListener('message', placementMessage, true);
         // The list hangs off a frame this window scrolls; the frame never hears about it.
         topWindow.addEventListener('scroll', function () {
           if (!placed) return;

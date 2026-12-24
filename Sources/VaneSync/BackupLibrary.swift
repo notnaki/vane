@@ -45,7 +45,7 @@ package struct BackupLibrary: @unchecked Sendable {
     static func isLocalPreference(_ key: String) -> Bool {
         key.hasPrefix("backup.") || key.hasPrefix("icloud.") || key.hasPrefix("extensionFilterBridge.")
             || ["blockerLastGoodList", "blockerLastGoodSnapshot", "firstLaunchWelcome", "lastLaunchedVersion",
-                PasswordSeal.stampedKey].contains(key)
+                PasswordSeal.stampedKey, WebApps.recordsKey].contains(key)
     }
     private static func isRememberedSecurityDecision(_ key: String) -> Bool {
         if ["certException.", "sitePermission.", "externalApp.", "serialPort.", "hidDevice.", "usbDevice.", "bluetoothDevice."].contains(where: { key.hasPrefix($0) }) { return true }
@@ -64,13 +64,13 @@ package struct BackupLibrary: @unchecked Sendable {
         return key == ProfileManager.defaultsKey(base, profileID)
     }
     /// What this Mac's extensions have set or been allowed: settings they hold, their
-    /// per-site content rules, menu items and alarms, user scripts and whether they may run, and which are turned
+    /// per-site content rules, menu items and alarms, user scripts and whether they may run, sites they are off on, and which are turned
     /// off. A restore keeps this Mac's values rather than taking the file's, even though
-    /// the backup carries the extension list itself. The turned-off list is the exception:
-    /// it becomes both lists together, so a restore never turns an extension back on and
-    /// keeps off every extension either side had off.
+    /// the backup carries the extension list itself. The turned-off lists, of extensions and of
+    /// sites one is off on, are the exception: each becomes both lists together, so a restore
+    /// never turns anything back on and keeps off everything either side had off.
     static let localExtensionStateKeys = ["extensionSettings", "extensionContentSettings", "extensionStartup", "extensionUserScriptsAllowed",
-                                          ExtensionUserScriptsAPI.storeKey, ExtensionHost.disabledKey]
+                                          ExtensionUserScriptsAPI.storeKey, ExtensionHost.disabledKey, ExtensionHost.deniedSitesKey]
     private static func isLocalExtensionState(_ key: String) -> Bool {
         localExtensionStateKeys.contains { isProfileKey(key, base: $0) }
     }
@@ -131,8 +131,9 @@ package struct BackupLibrary: @unchecked Sendable {
                 guard let data = value as? Data,
                       let records = try? JSONDecoder().decode([String: SiteBoost].self, from: data) else { continue }
                 incoming[key] = try JSONEncoder().encode(records.mapValues { value in
-                    var boost = value
+                    var boost = value.sanitized
                     boost.scriptEnabled = false
+                    if !boost.css.isEmpty { boost.cssEnabled = false }
                     return boost
                 })
             }
@@ -144,6 +145,11 @@ package struct BackupLibrary: @unchecked Sendable {
                 guard let fromFile = value as? [String] else { continue }
                 let local = incoming[key] as? [String] ?? []
                 incoming[key] = Set(local + fromFile).sorted()
+            }
+            for (key, value) in values where Self.isProfileKey(key, base: ExtensionHost.deniedSitesKey) {
+                guard let fromFile = value as? [String: [String]] else { continue }
+                let local = incoming[key] as? [String: [String]] ?? [:]
+                incoming[key] = local.merging(fromFile) { Set($0 + $1).sorted() }
             }
         }
         // Only the addresses of the lists: `FilterSubscriptions` adds and fetches them once Vane starts.

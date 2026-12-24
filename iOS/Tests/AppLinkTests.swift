@@ -3,8 +3,8 @@ import XCTest
 @testable import Vane
 
 final class AppLinkTests: XCTestCase {
-    func testOnlyATapInThePageItselfOpensAnotherApp() {
-        XCTAssertEqual(PageDelegate.appLink(tapped: true, fromMainFrame: true, toMainFrame: true), .open)
+    func testAnotherAppAlwaysAsksFirst() {
+        XCTAssertEqual(PageDelegate.appLink(tapped: true, fromMainFrame: true, toMainFrame: true), .ask, "even a tap in the page itself")
         XCTAssertEqual(PageDelegate.appLink(tapped: true, fromMainFrame: false, toMainFrame: true), .ask, "an ad frame turning a tap into an app link")
         XCTAssertEqual(PageDelegate.appLink(tapped: false, fromMainFrame: true, toMainFrame: true), .ask)
         XCTAssertEqual(PageDelegate.appLink(tapped: false, fromMainFrame: false, toMainFrame: false), .cancel)
@@ -33,6 +33,18 @@ final class AppLinkTests: XCTestCase {
         }
     }
 
+    /// After the network's login page, the site that failed asks before http under any of its names.
+    func testALoginPageLeadingBackToTheFailedSiteStillAsks() {
+        for host in ["shop.example", "www.shop.example", "a.b.shop.example", "WWW.Shop.example", "shop.example."] {
+            XCTAssertTrue(PageDelegate.related(host, "www.shop.example"), host)
+        }
+        for host in ["login.hotel.example", "notshop.example", "shop.example.net"] {
+            XCTAssertFalse(PageDelegate.related(host, "www.shop.example"), host)
+        }
+        XCTAssertFalse(PageDelegate.related("shop.example", nil))
+        XCTAssertFalse(PageDelegate.related("10.0.0.1", "11.0.0.1"))
+    }
+
     func testUserAgentEndsLikeSafari() {
         let os = OperatingSystemVersion(majorVersion: 27, minorVersion: 1, patchVersion: 2)
         XCTAssertEqual(Tab.userAgentSuffix(os), "Version/27.1 Mobile/15E148 Safari/604.1")
@@ -41,11 +53,12 @@ final class AppLinkTests: XCTestCase {
 
     func testAnAddressOnlyShowsOnceItsPageCommits() {
         let shown = URL(string: "https://evil.example/")!, next = URL(string: "https://evil.example/next")!
-        XCTAssertTrue(Tab.pending(URL(string: "https://bank.example:81/")!, loading: true, current: shown))
-        XCTAssertTrue(Tab.pending(next, loading: true, current: shown), "a page of the same site is not there yet either")
-        XCTAssertFalse(Tab.pending(next, loading: true, current: next), "the page moved there itself")
-        XCTAssertFalse(Tab.pending(URL(string: "https://bank.example/")!, loading: false, current: shown))
-        XCTAssertTrue(Tab.pending(shown, loading: true, current: nil), "a new tab's address, before its page")
+        XCTAssertTrue(Tab.pending(URL(string: "https://bank.example:81/")!, loading: true, provisional: true, current: shown))
+        XCTAssertTrue(Tab.pending(next, loading: true, provisional: false, current: shown), "a page of the same site is not there yet either")
+        XCTAssertFalse(Tab.pending(next, loading: true, provisional: false, current: next), "the page moved there itself")
+        XCTAssertTrue(Tab.pending(next, loading: true, provisional: true, current: next), "history.back(): the list is there before the page")
+        XCTAssertFalse(Tab.pending(URL(string: "https://bank.example/")!, loading: false, provisional: false, current: shown))
+        XCTAssertTrue(Tab.pending(shown, loading: true, provisional: false, current: nil), "a new tab's address, before its page")
     }
 
     func testDownloadNamesCannotHideTheirTypeOrBeHidden() {
@@ -109,6 +122,20 @@ final class AppLinkTests: XCTestCase {
         XCTAssertEqual(SitePrefs.desktop(url), true)
         SitePrefs.setDesktop(false, for: url)
         XCTAssertEqual(SitePrefs.desktop(url), false)
+    }
+
+    func testForgettingSitePrefsClearsEveryList() {
+        let url = URL(string: "http://\(UUID().uuidString.lowercased()).example/")!, host = url.host()!
+        let saved = ["pageZoom", "desktopSites", "mobileSites", "insecureSites"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        defer { for (key, value) in saved { UserDefaults.standard.set(value, forKey: key) } }
+        SitePrefs.setZoom(1.5, for: url)
+        SitePrefs.setDesktop(true, for: url)
+        SitePrefs.allowInsecure(host)
+        XCTAssertTrue(SitePrefs.insecureAllowed(host))
+        SitePrefs.forget()
+        XCTAssertEqual(SitePrefs.zoom(url), 1)
+        XCTAssertNil(SitePrefs.desktop(url))
+        XCTAssertFalse(SitePrefs.insecureAllowed(host))
     }
 
     @MainActor func testOnlyAddressesOpenAsAddresses() {

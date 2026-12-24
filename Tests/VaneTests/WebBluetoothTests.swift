@@ -189,7 +189,8 @@ import XCTest
     }
 
     private func js(_ tab: Tab, _ body: String) async throws -> String? {
-        try await tab.web.callAsyncJavaScript("""
+        tab.userInputAt = .now    // stands in for a click
+        return try await tab.web.callAsyncJavaScript("""
             const name = promise => promise.then(() => 'ok', error => error.name);
             return await Promise.race([(async () => { \(body) })(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('bluetooth fixture timed out')), 20000))]);
@@ -214,9 +215,9 @@ import XCTest
                     await name(info.getCharacteristic('serial_number_string')), (await info.getCharacteristics()).length,
                     await name(cccd.writeValue(new Uint8Array([1, 0]))), await name(control.readValue()),
                     await name(control.writeValueWithoutResponse(new Uint8Array([1]))), await name(control.writeValue(new Uint8Array(513))),
-                    await name(hr.getCharacteristic('battery_level')), await name(device.watchAdvertisements())].join(' ');
+                    await name(hr.getCharacteristic('battery_level')), "watchAdvertisements" in device].join(' ');
             """)
-        XCTAssertEqual(refused, "SecurityError SecurityError SecurityError 1 SecurityError NotSupportedError NotSupportedError InvalidModificationError NotFoundError NotSupportedError")
+        XCTAssertEqual(refused, "SecurityError SecurityError SecurityError 1 SecurityError NotSupportedError NotSupportedError InvalidModificationError NotFoundError false")
 
         let raw = try await js(tab, """
             const bridge = webkit.messageHandlers.\(WebBluetooth.messageName);

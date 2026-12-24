@@ -115,7 +115,7 @@ targets:
         CODE_SIGN_STYLE: Automatic
     dependencies:
       - target: VaneWidgets
-  # Home Screen and Lock Screen widgets and a Control Center control; they open vane:// links.
+  # Home Screen and Lock Screen widgets, which open vane:// links, and a Control Center control, which runs an intent.
   VaneWidgets:
     type: app-extension
     platform: iOS
@@ -131,6 +131,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.notnaki.vane.iphone.widgets
+        # Shared/NewSearchIntent.swift reaches the app's model, which only the app has.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) VANE_WIDGETS
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_STYLE: Automatic

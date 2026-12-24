@@ -786,6 +786,12 @@ private struct SplitDivider: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
 
+    /// How much of its two panes' room the first one has, which adjusting the divider changes.
+    private var share: String {
+        guard weights.indices.contains(index + 1), weights[index] + weights[index + 1] > 0 else { return "" }
+        return "\(Int((weights[index] / (weights[index] + weights[index + 1]) * 100).rounded())) percent"
+    }
+
     var body: some View {
         let lit = hovered || base != nil
         Capsule()
@@ -844,6 +850,7 @@ private struct SplitDivider: View {
             )
             .accessibilityElement()
             .accessibilityLabel("Split divider")
+            .accessibilityValue(share)
             .accessibilityAdjustableAction { direction in
                 store.resizeSplit(divider: index, from: weights, by: direction == .increment ? 0.05 : -0.05)
             }

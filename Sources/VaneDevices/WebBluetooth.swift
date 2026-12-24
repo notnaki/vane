@@ -268,8 +268,7 @@ import vane
         get id() { return slot(this).id; }
         get name() { return slot(this).name; }
         get gatt() { return slot(this).gatt; }
-        get watchingAdvertisements() { return false; }
-        async watchAdvertisements() { throw fail('NotSupportedError', 'watchAdvertisements() is not supported.'); }
+        // No `watchAdvertisements`: pages look for it and, as in Chrome without its flag, connect directly.
         async forget() {
           const s = slot(this);
           if (s.connected) this.gatt.disconnect();

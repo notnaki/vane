@@ -209,6 +209,13 @@ import vane
             if response.status == 304 {
                 guard !accepted.text.isEmpty else { throw BlockerFiles.Failure("The server returned Not Modified before a working list was saved. Retry the update.") }
             } else {
+                // Save the attempt before parsing, so an update that does not finish is retried
+                // after the usual hour (`isDue` reads `lastAttempt` only beside an error).
+                var started = accepted
+                started.lastAttempt = updated.lastAttempt
+                started.lastError = "The last update did not finish."
+                var attempt = items; attempt[index] = started
+                try await persist(attempt)
                 let conversion = try await Task.detached(priority: .utility) {
                     try Self.preparedResponse(response)
                 }.value

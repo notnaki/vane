@@ -41,7 +41,7 @@ a matching team. Unsigned, modified or mismatched packages are refused.
 - On the Extensions page, search and filter by **All**, **Enabled**, **Disabled** or
   **Needs Attention**. Select one for its details, **Extension options**, keyboard commands
   and compatibility notes.
-- **Disable** stops it and survives restart. **Remove…** deletes Vane's copy, its
+- Turning an extension off stops it and survives restart. **Remove** deletes Vane's copy, its
   approval and its stored data; your original folder stays. Reinstalling starts fresh.
 - Extension items appear in page right-click menus and in sidebar tab menus, where they
   act on the tab you clicked.
@@ -51,8 +51,8 @@ a matching team. Unsigned, modified or mismatched packages are refused.
 ### Updates
 
 Vane runs its own saved copy of each extension, so editing the source folder changes
-nothing until you choose **Update from Folder…**, **Update from App…** or
-**Update from Store…**. Every update is checked and reviewed before it runs, and new
+nothing until you choose **Update from folder…**, **Update from app…** or
+**Update from store…**. Every update is checked and reviewed before it runs, and new
 access is called out. A valid update keeps the extension's settings, storage, pin and
 approval. A failed or declined update keeps the version you had.
 
@@ -64,10 +64,10 @@ review. If an extension won't start, use **Retry**, then quit and reopen Vane.
 
 Required access is approved at install. Optional access needs a separate request, and
 temporary grants end when the extension reloads, is disabled or Vane quits.
-**Revoke Additional Access…** clears extra grants; to stop all access, disable or remove
+**Revoke additional access…** clears extra grants; to stop all access, disable or remove
 the extension. Revoking can't undo changes an extension has already made.
 
-**Copy Diagnostics** copies the extension's state and error codes without paths,
+**Copy diagnostics** copies the extension's state and error codes without paths,
 websites, page content, credentials or extension storage. The details view itself can
 show local paths, so check anything else before sharing it.
 
@@ -84,7 +84,7 @@ These extensions were checked with unmodified packages; see
 | uBlock Origin Lite | Works |
 | uBlock Origin (MV2) | Partly: static lists compile to WebKit rules ([details](MANIFEST-V2-COMPATIBILITY.md)) |
 | AdBlock, uBlock | Block requests after the first rule compile (about a minute or two) |
-| Claude in Chrome | Installs, opens its side panel, can drive the page on screen, and receives claude.ai's sign-in |
+| Claude in Chrome | Installs, opens its side panel, can drive the page on screen (and background tabs if you allow it), and receives claude.ai's sign-in |
 | GPTZero, Revision History | Partly: their Google Docs widgets appear |
 | Copyleaks | Installs and starts |
 
@@ -93,8 +93,8 @@ These extensions were checked with unmodified packages; see
 | API | What you get |
 | --- | --- |
 | `chrome.sidePanel` | The extension's panel docks to the right of the page, per tab, with a header and a ✕ that always closes it. It follows its tab across Spaces and windows. |
-| `chrome.debugger` | An extension that asks for it can read, click, type in and screenshot pages it has access to. A pill reads "*Extension* is controlling this tab" with **Stop**, and the tab's sidebar row shows a pointer. Only the tab on screen can be driven. |
-| `chrome.tabGroups` | A group is a folder in Today. Extensions can read your folders but change only folders an extension made. Pinned tabs and Favourites can't be grouped. |
+| `chrome.debugger` | An extension that asks for it can read, click, type in and screenshot pages it has access to. A pill reads "*Extension* is controlling this tab" with **Stop**, and the tab's sidebar row shows a pointer. Only the tab on screen can be driven, unless you allow **Control background tabs**. |
+| `chrome.tabGroups` | A group is a folder in Today. Extensions can read your folders but change only folders an extension made. Pinned tabs and Favourites can't be grouped. A group whose tabs the extension controlled goes 10 minutes after it last did, and its tabs stay; change this on its page in Extensions. |
 | `chrome.downloads` | Extensions that ask for it save files (web, `data:` and their own `blob:` links, with the profile's cookies) into your downloads folder, and they show in the Library. They can list, pause, resume, cancel, erase, show and open the profile's downloads and hear when they change. `removeFile` moves a finished file to the Trash. Opening a file needs `downloads.open` and, in the last 5 seconds, a click on the extension's button or a click or key press that went to one of its own pages; typing in a website doesn't count, even if an extension page takes focus right after. `overwrite` replaces the old file only once the new one has finished, and never a file another download, running or paused, is still writing, even under a name that differs only in case. Tidy Downloads leaves names an extension chose alone. Private-window downloads stay hidden. |
 | `chrome.bookmarks` | Extensions read and change your bookmarks. Your folders and unfiled pages appear under **Other bookmarks**; the **Bookmarks bar** stays empty. Changes fire Chrome's events. |
 | `chrome.history`, `chrome.topSites` | Extensions search, add and remove history and hear about visits and removals. `topSites` lists your 20 most-visited pages. Private windows keep no history, so extensions never see it. |
@@ -438,12 +438,13 @@ The extension's tabs sit next to Elements and Console.
   scheme. `<local>`, address ranges and entries with a port in the bypass list are accepted, but those hosts still
   go through the proxy. It never fires `onProxyError`, and can't go direct while macOS has a
   proxy on. The extension that set the proxy answers its sign-in through a blocking
-  `webRequest.onAuthRequired` listener (`webRequestAuthProvider`), as VPN extensions do. Private windows belong to no profile, so they keep macOS's proxy settings. A new `contentSettings` rule applies to the next request, not to a camera
+  `webRequest.onAuthRequired` listener (`webRequestAuthProvider`), as VPN extensions do. Site icons, link previews, search suggestions, feeds and other fetches Vane makes for the profile use the proxy too; where it needs a sign-in, only once a page has signed in. GitHub Live Folders, AI, updates, Chrome Web Store downloads, the Wi-Fi sign-in check and filter lists don't use it. Private windows belong to no profile, so they keep macOS's proxy settings. A new `contentSettings` rule applies to the next request, not to a camera
   already on. `system.storage.ejectDevice` always fails, and `accessibilityFeatures` is
   missing.
 - **Embedded frames** can't use the camera, microphone, location or notifications.
-- **Web notifications** come from open pages only: service-worker notifications and Push
-  (`registration.showNotification`, `PushManager`) aren't available, so a closed site
+- **Web notifications** come from open pages only. A page can use `new Notification` or
+  `registration.showNotification`, but notifications from inside a service worker,
+  `notificationclick` and Push (`PushManager`) aren't available, so a closed site
   can't notify you. A closed tab's notifications are removed. Icons are best effort;
   notification actions, images and badges aren't shown. Like other browsers, Vane doesn't
   limit how many notifications an allowed site shows. Private windows' notifications are

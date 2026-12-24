@@ -724,8 +724,9 @@ private struct PeekView: View {
         .accessibilityLabel("Peek")
         // The window behind is dimmed and one click from being uncovered: to a screen
         // reader that is a sheet, and reading the page under it as if it were still in play
-        // would be a lie about what a click does.
-        .accessibilityAddTraits(.isModal)
+        // would be a lie about what a click does. The command bar over it is one too, and is
+        // not inside this card: while it is up, it is the one in play.
+        .accessibilityAddTraits(store.palette == nil ? .isModal : [])
     }
 }
 

@@ -364,6 +364,18 @@ import XCTest
         return context
     }
 
+    func testAnIdleWatchLooksAgainOnlyWhenTheStateCanHaveChanged() {
+        func next(_ state: String, _ withoutInput: Double, asleep: Bool = false) -> Double {
+            ExtensionSystem.nextLook(state: state, withoutInput: withoutInput, threshold: 60, asleep: asleep)
+        }
+        XCTAssertEqual(next("active", 0), 5, "in use: only a lock can come first")
+        XCTAssertEqual(next("active", 57), 3, "as it turns idle")
+        XCTAssertEqual(next("active", 59.9), 1)
+        XCTAssertEqual(next("idle", 300), 1, "input ends it at any moment")
+        XCTAssertEqual(next("locked", 0), 1)
+        XCTAssertEqual(next("idle", 300, asleep: true), 5)
+    }
+
     func testTheScriptAddsOnlyDeclaredNamespacesWithChromesShape() throws {
         let all = try extensionContext(["contentSettings", "privacy", "proxy", "fontSettings", "system.cpu", "system.memory", "system.storage",
                                         "system.display", "power", "idle", "tts", "ttsEngine", "storage"])

@@ -6,8 +6,8 @@ import SwiftUI
 /// A website-owned dialog. It owns its page, never a sidebar, Space or saved session.
 /// Retain the controller until native or scripted close tears down only this web view.
 @MainActor package final class WebsitePopupWindow: NSWindowController, NSWindowDelegate {
-    private(set) static var live: [WebsitePopupWindow] = []
-    let tab: Tab
+    package private(set) static var live: [WebsitePopupWindow] = []
+    package let tab: Tab
     private weak var origin: TabStore?
     private let opener: Tab.ID?
     private var observation: AnyCancellable?
@@ -123,8 +123,15 @@ import SwiftUI
 
     package required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// The page's origin; for one the site made itself, `blob:` and who made it, or `data:`.
+    nonisolated static func shownAddress(_ url: URL?) -> String {
+        guard let url, let scheme = url.scheme?.lowercased(), scheme != "about" else { return "about:blank" }
+        if scheme == "blob" { return "blob:" + (URL(string: String(url.absoluteString.dropFirst(5))).flatMap(SiteBoosts.origin) ?? "") }
+        return SiteBoosts.origin(url) ?? scheme + ":"
+    }
+
     private func showLocation(_ url: URL?) {
-        let address = url.flatMap(SiteBoosts.origin) ?? "about:blank"
+        let address = Self.shownAddress(url)
         location.stringValue = address
         // Private: the title reaches the Window menu, Dock and Mission Control (see WindowTitle).
         window?.title = tab.isPrivate ? "Website Popup — Incognito" : address == "about:blank" ? "Website Popup" : address
