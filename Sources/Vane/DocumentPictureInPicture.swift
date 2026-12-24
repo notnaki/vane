@@ -156,6 +156,7 @@ import WebKit
     /// The window's page for WebKit to fill, or nil, which the page hears as `NotAllowedError`.
     static func answer(_ ask: Substring, _ configuration: WKWebViewConfiguration, from frame: WKFrameInfo,
                        gesture: Bool, opener: Tab) -> WKWebView? {
+        guard frame.isMainFrame else { return nil }
         if ask == "focus" {
             // Only a click in the window counts, or a page could pull its tab forward at will.
             if let made = window(of: opener), made.tab.hasRecentUserInput {
@@ -165,7 +166,7 @@ import WebKit
             return nil
         }
         let origin = frame.securityOrigin
-        guard let request = Request(ask), frame.isMainFrame, !opener.isPictureInPictureWindow,
+        guard let request = Request(ask), !opener.isPictureInPictureWindow,
               let scope = SitePermissions.Scope(scheme: origin.protocol, host: origin.host, port: origin.port, profileID: opener.profileID),
               scope.scheme == "https" || ["localhost", "127.0.0.1", "::1"].contains(scope.host),
               !MeetCall.supports(URL(string: scope.origin)),

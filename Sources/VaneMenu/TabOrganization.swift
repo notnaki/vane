@@ -211,6 +211,7 @@ import vane
         let active = TabStore.all.contains { $0.profileID == profileID && $0.current == record.id }
             || record.tab?.inMeetCall == true
             || record.tab.map(TabAudio.isPlaying) == true
+            || record.tab.map({ DocumentPictureInPicture.isOpen(from: $0) }) == true
         return Row(id: record.id, spaceID: state.space.id, spaceName: state.space.name, url: url,
                    title: record.tab.map { TidyTitles.title(for: $0) }
                     ?? record.customName.map { $0.isEmpty ? record.parked.title : $0 }

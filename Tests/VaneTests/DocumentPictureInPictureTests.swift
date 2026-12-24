@@ -17,7 +17,7 @@ import XCTest
         DocumentPictureInPicture.show = { _ in }
         server = try NavigationHTTPFixture()
         try await compatibilityWait { self.server.port != nil }
-        server.pages["/frame"] = "<script>function ask() { return open('\(DocumentPictureInPicture.address)0,0,0,0') }</script>"
+        server.pages["/frame"] = "<script>function ask(what = '0,0,0,0') { return open('\(DocumentPictureInPicture.address)' + what) }</script>"
         server.pages["/timer"] = "<!doctype html><title>Timer</title><p id=clock>25:00</p><iframe src='/frame'></iframe>"
         tab = Tab(profileID: profile)
         let url = try server.url("/timer")
@@ -74,7 +74,10 @@ import XCTest
         XCTAssertEqual(inside, "CSS1Compat,Clicked,true")
         TabAudio.setMuted(tab, true)
         XCTAssertTrue(TabAudio.isMuted(made.tab), "Muting the tab mutes its window")
-        TabAudio.setMuted(tab, false)
+        TabAudio.toggleMute(made.tab)
+        XCTAssertFalse(TabAudio.isMuted(tab) || TabAudio.isMuted(made.tab), "Mute Tab in the window is the page's")
+        tab.lastActive = .distantPast
+        XCTAssertEqual(tab.lastUsed, Tab.usedNow, "In use while its window is open")
 
         panel.performClose(nil)
         try await compatibilityWait {
@@ -91,6 +94,9 @@ import XCTest
         XCTAssertFalse(DocumentPictureInPicture.isOpen(from: tab))
 
         let first = try await open()
+        first.tab.userInputAt = .now
+        _ = try await js("frames[0].ask('focus'); return ''")
+        XCTAssertNotNil(first.tab.userInputAt, "A click in the window is the page's, not a frame's")
         let nested = try await js("""
             try { await documentPictureInPicture.requestWindow(); return 'opened' } catch (error) { return error.name }
             """, in: first.tab.web)

@@ -889,7 +889,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// What is written down for the next launch: the clock `Archive.idle` reads, which a tab
     /// still playing has not started.
     var lastUsed: Date {
-        max(lastActive, lastQuiet, inMeetCall || TabAudio.isPlaying(self) ? Self.usedNow : .distantPast)
+        max(lastActive, lastQuiet, inMeetCall || TabAudio.isPlaying(self) || DocumentPictureInPicture.isOpen(from: self) ? Self.usedNow : .distantPast)
     }
     /// Now, for a tab in use for as long as it stays there. By ten minutes, so that an autosave
     /// with nothing else to say finds the file as it is.

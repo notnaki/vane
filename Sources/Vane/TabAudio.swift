@@ -314,7 +314,11 @@ import WebKit
     package static func isMuted(_ tab: Tab) -> Bool { mutedIDs.contains(tab.id) }
     static func isMuted(_ id: UUID) -> Bool { mutedIDs.contains(id) }
 
-    package static func toggleMute(_ tab: Tab) { setMuted(tab, !isMuted(tab)) }
+    package static func toggleMute(_ tab: Tab) {
+        // From a page's own small window: the page, which its window follows.
+        let tab = WebsitePopupWindow.live.first { $0.tab === tab }?.page ?? tab
+        setMuted(tab, !isMuted(tab))
+    }
 
     static func setMuted(_ tab: Tab, _ on: Bool) {
         guard tab.easelID == nil else { return }

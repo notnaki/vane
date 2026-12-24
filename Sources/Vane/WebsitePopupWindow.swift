@@ -108,8 +108,9 @@ import SwiftUI
     init(pictureInPicture tab: Tab, of page: Tab, in panel: CallPopoutWindow) {
         self.tab = tab
         self.page = page
-        origin = TabStore.all.first { $0.everyTab.contains { $0 === page } }
-        opener = page.id
+        let popup = Self.live.first { $0.tab === page }   // the page may be in a website pop-up itself
+        origin = popup?.origin ?? TabStore.all.first { $0.everyTab.contains { $0 === page } }
+        opener = popup?.opener ?? page.id
         super.init(window: panel)
         panel.delegate = self
         let content = NSHostingView(rootView: WebsitePopupPage(tab: tab).font(Look.text))
