@@ -207,6 +207,14 @@ import WebKit
         }
     }
 
+    /// What `navigator.permissions.query` tells a page: what asking now would get it. A page that
+    /// can't be seen is refused even with an Allow (`decide`), so it isn't told "granted".
+    static func queried(_ name: String, scope: Scope?, tabID: UUID, visible: Bool) -> WKPermissionDecision {
+        let kinds: [String: Kind] = ["camera": .camera, "microphone": .microphone, "geolocation": .location]
+        guard let type = kinds[name], let scope, let answer = effective(scope: scope, type: type, tabID: tabID) else { return .prompt }
+        return !answer ? .deny : visible ? .grant : .prompt
+    }
+
     /// Preserve the untouched device's pair answer when the panel changes one device.
     package static func set(scope: Scope, type: Kind, answer: Bool?, tabID: UUID? = nil) {
         cancelPrompts(scope: scope, type: type)

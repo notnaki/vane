@@ -2684,6 +2684,17 @@ package struct TitleReveal: Equatable, Sendable {
         SitePermissions.handle(origin: origin, frame: frame, type: .location, tab: self, web: w, completion: decisionHandler)
     }
 
+    /// `navigator.permissions.query`. Unanswered, WebKit says "prompt" even to a site that is always
+    /// allowed, and a call page then stops to ask for a camera it already has. No public API yet.
+    @objc(_webView:queryPermission:forOrigin:completionHandler:)
+    func queryPermission(_ w: WKWebView, name: String, origin: WKSecurityOrigin,
+                         completionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        let scope = SitePermissions.Scope(scheme: origin.protocol, host: origin.host, port: origin.port,
+                                          profileID: profileID, privateTabID: isPrivate ? id : nil)
+        completionHandler(SitePermissions.queried(name, scope: scope, tabID: id,
+                                                  visible: w.window?.isVisible == true && !w.isOutOfSight))
+    }
+
     #if compiler(>=6.4)
     @available(macOS 27.0, *)
     package func webView(_ w: WKWebView, requestGeolocationPermissionFor origin: WKSecurityOrigin,

@@ -388,6 +388,9 @@ import XCTest
         try answer(.alertSecondButtonReturn)
         try await granted()
         try await load(html, path: "/next")
+        let state = try await tab.web.callAsyncJavaScript("return (await navigator.permissions.query({ name: 'camera' })).state;",
+                                                          arguments: [:], in: nil, contentWorld: .page) as? String
+        XCTAssertEqual(state, "granted", "a page hears that it need not ask")
         try await evaluate("request()")
         try await granted()
         XCTAssertNil(SitePermissions.activePrompt(in: window))

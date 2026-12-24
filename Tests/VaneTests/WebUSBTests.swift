@@ -293,6 +293,17 @@ final class FakeUSBTransport: USBTransport, @unchecked Sendable {
         XCTAssertEqual(try XCTUnwrap(transports.first).calls, [.configure(1), .claim(0)], "Nothing refused may reach the device")
     }
 
+    func testClosingTheDeviceAbortsAWaitingTransfer() async throws {
+        makeTransport = { FakeUSBTransport(delay: .milliseconds(200)) }
+        let tab = try await load("/usb")
+        let result = try await js(tab, connect + """
+            const read = name(device.transferIn(5, 2));
+            await device.close();
+            return await read;
+            """)
+        XCTAssertEqual(result, "AbortError")
+    }
+
     func testAResetKeepsClaimsAndAlternates() async throws {
         let tab = try await load("/usb")
         let result = try await js(tab, connect + """

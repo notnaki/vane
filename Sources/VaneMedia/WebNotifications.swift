@@ -15,7 +15,8 @@ import vane
 /// the page cannot read; it hands the page its own origin's answer only. Changes reach
 /// open pages by push. Each web view's shim carries a random key in its closure, so page
 /// code cannot post to the bridge itself and skip the user-gesture check.
-/// Service-worker `showNotification` and Push are absent: they need Apple push delivery.
+/// Push, and `showNotification` from inside a service worker, are absent: they need Apple push
+/// delivery. A page's own `registration.showNotification` shows as `new Notification` does.
 @MainActor package final class WebNotificationService: NSObject, UNUserNotificationCenterDelegate {
     static let shared = WebNotificationService()
     nonisolated static let messageName = "vaneNotifications"
@@ -119,6 +120,17 @@ import vane
             }
           }
           define(globalThis, 'Notification', {value: Notification, writable: true, configurable: true});
+          // WebKit's own is there but always refuses, whatever `Notification.permission` says here.
+          // The page's call shows the same way; the worker hears no `notificationclick`.
+          const registration = globalThis.ServiceWorkerRegistration?.prototype;
+          if (registration?.showNotification) define(registration, 'showNotification', {configurable: true, enumerable: true,
+            writable: true, value: async function showNotification(title, options = undefined) {
+              const refused = () => new TypeError("Failed to execute 'showNotification' on 'ServiceWorkerRegistration': No notification permission has been granted for this origin.");
+              if (!arguments.length) throw new TypeError("Failed to execute 'showNotification' on 'ServiceWorkerRegistration': 1 argument required.");
+              if (permission() !== 'granted') throw refused();
+              const shown = new Notification(title, options);
+              await new Promise((resolve, reject) => { shown.onshow = () => resolve(); shown.onerror = () => reject(refused()); });
+            }});
           const permissions = navigator.permissions, query = permissions?.query;
           if (typeof query === 'function') define(permissions, 'query', {configurable: true, writable: true, value: function (descriptor) {
             if (descriptor?.name !== 'notifications') return query.apply(this, arguments);

@@ -145,5 +145,22 @@ import XCTest
         let elsewhere = try await js(tab, "return String((await navigator.serial.getPorts()).length);")
         XCTAssertEqual(elsewhere, "0", "Another origin must not see this origin's port")
     }
-
+    func testAByteReaderFillsThePagesOwnBuffer() async throws {
+        let tab = try await load("/serial")
+        let byteStreams = try await js(tab, "try { new ReadableStream({ type: 'bytes' }); return 'yes'; } catch { return 'no'; }")
+        try XCTSkipUnless(byteStreams == "yes", "WebKit has byte streams from macOS 27")
+        _ = try await js(tab, connect + "return 'open';")
+        try await pty.send(Array("hello".utf8))
+        let read = try await js(tab, """
+            const reader = port.readable.getReader({ mode: 'byob' });
+            let text = '';
+            while (text.length < 5) text += new TextDecoder().decode((await reader.read(new Uint8Array(3))).value);
+            const waiting = reader.read(new Uint8Array(3));
+            await reader.cancel();
+            reader.releaseLock();
+            await port.close();
+            return text + ' ' + (await waiting).done;
+            """)
+        XCTAssertEqual(read, "hello true")
+    }
 }

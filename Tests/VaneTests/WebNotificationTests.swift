@@ -53,6 +53,26 @@ import XCTest
                        "Allow notify.example to show notifications?")
     }
 
+    func testPermissionQueriesSayWhatAskingWouldGet() {
+        let site = scope("https://meet.example"), tab = UUID()
+        func query(_ name: String, visible: Bool = true) -> WKPermissionDecision {
+            SitePermissions.queried(name, scope: site, tabID: tab, visible: visible)
+        }
+        XCTAssertEqual(query("camera"), .prompt, "Ask until answered")
+        SitePermissions.set(scope: site, type: .cameraAndMicrophone, answer: true)
+        XCTAssertEqual(query("camera"), .grant)
+        XCTAssertEqual(query("microphone"), .grant)
+        XCTAssertEqual(query("camera", visible: false), .prompt, "a page out of sight is refused the camera even so")
+        SitePermissions.set(scope: site, type: .microphone, answer: false)
+        XCTAssertEqual(query("microphone"), .deny)
+        XCTAssertEqual(query("camera"), .grant)
+        XCTAssertEqual(query("geolocation"), .prompt)
+        SitePermissions.set(scope: site, type: .location, answer: true)
+        XCTAssertEqual(query("geolocation"), .grant)
+        XCTAssertEqual(query("screen-wake-lock"), .prompt, "the rest stay WebKit's to answer")
+        XCTAssertEqual(SitePermissions.queried("camera", scope: nil, tabID: tab, visible: true), .prompt)
+    }
+
     func testStateScriptHandsThePageOnlyItsOwnAnswer() throws {
         let script = WebNotificationService.stateScript(["https://a.example": true, "https://b.example": false])
         for (origin, expected) in [("https://a.example", "granted"), ("https://b.example", "denied"), ("https://c.example", nil)] {
@@ -79,6 +99,7 @@ import XCTest
             var isSecureContext = true, location = {protocol: 'https:', origin: 'https://a.example', href: 'https://a.example/'};
             class Activation { get isActive() { return active; } }
             // Like WebKit's: its accessors refuse anything not made natively.
+            globalThis.ServiceWorkerRegistration = class { async showNotification() { throw new Error('native'); } };
             globalThis.PermissionStatus = class extends EventTarget { get onchange() { throw new TypeError('Illegal'); } set onchange(v) { throw new TypeError('Illegal'); } }
             var navigator = {userActivation: new Activation(), permissions: {query: () => Promise.resolve('native')}};
             var crypto = {randomUUID: () => 'doc-1'};
@@ -170,6 +191,18 @@ import XCTest
         XCTAssertEqual(value(context, "posted.at(-1).icon"), "", "an icon that is not a URL is ignored")
         XCTAssertFalse(value(context, "Notification.toString() + Notification.requestPermission.toString()")!.contains("secret-key"),
                        "page code cannot read the key back out of the shim")
+    }
+
+    func testAPagesServiceWorkerRegistrationShowsTheSameWay() throws {
+        let context = try page(saved: "granted")
+        context.evaluateScript("""
+            new ServiceWorkerRegistration().showNotification('Hi', {body: 'There', tag: 't'}).then(v => events.push('shown ' + v));
+            """)
+        XCTAssertEqual(value(context, "events.join()"), "shown undefined")
+        XCTAssertEqual(value(context, "[posted[0].op, posted[0].title, posted[0].body, posted[0].tag].join()"), "show,Hi,There,t")
+        let unanswered = try page()
+        unanswered.evaluateScript("new ServiceWorkerRegistration().showNotification('No').catch(e => events.push(e.name));")
+        XCTAssertEqual(value(unanswered, "events.join() + ' ' + posted.length"), "TypeError 0")
     }
 
     func testRequestPermissionTellsVaneWhetherTheUserActed() throws {

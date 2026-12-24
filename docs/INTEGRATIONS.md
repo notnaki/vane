@@ -442,8 +442,9 @@ The extension's tabs sit next to Elements and Console.
   already on. `system.storage.ejectDevice` always fails, and `accessibilityFeatures` is
   missing.
 - **Embedded frames** can't use the camera, microphone, location or notifications.
-- **Web notifications** come from open pages only: service-worker notifications and Push
-  (`registration.showNotification`, `PushManager`) aren't available, so a closed site
+- **Web notifications** come from open pages only. A page can use `new Notification` or
+  `registration.showNotification`, but notifications from inside a service worker,
+  `notificationclick` and Push (`PushManager`) aren't available, so a closed site
   can't notify you. A closed tab's notifications are removed. Icons are best effort;
   notification actions, images and badges aren't shown. Like other browsers, Vane doesn't
   limit how many notifications an allowed site shows. Private windows' notifications are
