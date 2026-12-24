@@ -207,7 +207,7 @@
       const status = button.parentElement.querySelector('[role="status"]');
       try {
         await navigator.clipboard.writeText(document.getElementById(button.dataset.copyCommand).textContent);
-        status.textContent = 'Command copied.';
+        status.textContent = 'Copied.';
       } catch (error) {
         status.textContent = 'Couldn’t copy. Select the command to copy it manually.';
       }
@@ -216,7 +216,7 @@
   // byearc toast: a gentle ask to vote for Vane, shown once until dismissed.
   let seen = false;
   try { seen = localStorage.byearcToast === 'done'; } catch (error) { /* private mode: show it */ }
-  if (!seen) {
+  if (!seen && document.body.dataset.page !== 'arc') { // arc.html: people arriving there haven't tried Vane yet
     const toast = document.createElement('aside');
     toast.className = 'toast';
     toast.setAttribute('aria-label', 'Vote for Vane');
