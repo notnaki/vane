@@ -4080,6 +4080,7 @@ package struct Stash {
     @Published package var splits: [Split] = [] { didSet { SharedTabs.schedule(from: self) } }
     package var folderAuthentication = FolderAuthentication.shared
     let folderAccessIndex = FolderAccessIndex()
+    let folderProtectionIndex = FolderAccessIndex()
     @Published package var lockedFolderBackdrop: NSImage?
     @Published package var folderUnlockRequest: FolderUnlockRequest?
     @Published package var current: Tab.ID? {

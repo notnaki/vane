@@ -188,6 +188,14 @@ package enum QuitAsk {
         afterBootstrap { [self] in openURLs(urls) }
     }
 
+    /// A page handed over from another device lands where a link from another app would.
+    package func application(_ app: NSApplication, continue activity: NSUserActivity,
+                             restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard let page = Handoff.received(activity) else { return false }
+        afterBootstrap { [self] in openURLs([page]) }
+        return true
+    }
+
     // MARK: - Quit Vane?
 
     /// The dialog has been answered and we are the ones asking to terminate: do not ask again.

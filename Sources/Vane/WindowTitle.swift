@@ -51,7 +51,8 @@ import SwiftUI
     }
 }
 
-/// One title path for ordinary and Little Vane windows. The child observes only the
+/// One title path for ordinary and Little Vane windows, and the page each offers to Handoff,
+/// which changes at the same moments. The child observes only the
 /// selected page, and its identity changes even when two selected pages have equal titles.
 /// SwiftUI releases that observation when selection changes or the page closes.
 struct WindowTitleSync: View {
@@ -67,7 +68,7 @@ struct WindowTitleSync: View {
                     .id(tab.id)
             } else {
                 WindowTitleValueSync(value: WindowTitle.text(in: store, tab: nil, profile: profile,
-                                                            includePage: includePage), tabID: nil)
+                                                            includePage: includePage), page: nil, tabID: nil)
             }
         }
     }
@@ -81,12 +82,14 @@ private struct SelectedWindowTitleSync: View {
 
     var body: some View {
         WindowTitleValueSync(value: WindowTitle.text(in: store, tab: tab, profile: profile,
-                                                    includePage: includePage), tabID: tab.id)
+                                                    includePage: includePage),
+                             page: Handoff.page(in: store, tab: tab), tabID: tab.id)
     }
 }
 
 private struct WindowTitleValueSync: View {
     let value: String
+    let page: URL?
     let tabID: Tab.ID?
     @EnvironmentObject private var store: TabStore
 
@@ -99,6 +102,18 @@ private struct WindowTitleValueSync: View {
                 guard store.active?.id == tabID else { return }
                 store.window?.title = value
             }
+            // `profileVisible`: a parked profile's cached host has already run for this page.
+            .task(id: HandoffOffer(page: page, visible: store.profileVisible)) {
+                // Waits out redirects, quick tab switches and Space swipes.
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, store.profileVisible, store.active?.id == tabID else { return }
+                Handoff.offer(page, from: store.window)
+            }
             .accessibilityHidden(true)
     }
+}
+
+private struct HandoffOffer: Equatable {
+    let page: URL?
+    let visible: Bool
 }
