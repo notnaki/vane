@@ -286,6 +286,7 @@ import XCTest
     func testMovedDisabledFolderKeepsItsStateIdentityAndConsent() async throws {
         let (host, context) = try await install()
         let identity = context.uniqueIdentifier
+        host.deniedSites[folder.path] = ["*://off.test/*"]
         try host.disable(folder.path)
         ExtensionHost.forget(profile)
         let moved = folder.deletingLastPathComponent().appendingPathComponent("moved-\(UUID())")
@@ -307,6 +308,7 @@ import XCTest
         XCTAssertEqual(restored.entries.first?.sourcePath, folder.path)
         try await restored.setEnabled(true, for: savedPath) { _ in XCTFail("Moved source must retain consent"); return false }
         XCTAssertEqual(restored.installed.first?.uniqueIdentifier, identity)
+        XCTAssertEqual(restored.deniedSites, [savedPath: ["*://off.test/*"]], "the site it was turned off on stays off")
     }
 
     func testEmptyActionPopupIsValidForMV2AndMV3() async throws {

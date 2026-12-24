@@ -81,6 +81,14 @@ import XCTest
         try await wait { self.window.attachedSheet == nil }
     }
 
+    func testAPromptsTextIsCutToWhatFitsAField() async throws {
+        let (sheet, result) = try await open("prompt('Name?', 'a' + '\\u0301'.repeat(50000))?.length")
+        try press("OK", in: sheet)
+        let length = try await result.value
+        XCTAssertEqual(length, "2000")
+        XCTAssertEqual(PageDialogs.clipped("a" + String(repeating: "\u{301}", count: 50_000)).unicodeScalars.count, 1025)
+    }
+
     func testHiddenTabGetsAnAnswerWithoutASheet() async throws {
         tab.web.isHidden = true
         let answer = try await tab.web.evaluateJavaScript("confirm('Hidden')")

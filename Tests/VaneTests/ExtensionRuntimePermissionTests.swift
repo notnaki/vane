@@ -157,6 +157,179 @@ import XCTest
         XCTAssertTrue(host.deniedSites.isEmpty, "gone with the extension")
     }
 
+    /// The extension's own request for more sites leaves the ones the user turned off as they are.
+    func testAllowingMoreSitesKeepsTheOnesTurnedOff() async throws {
+        let sites = "*://*.test/*"
+        try Data(#"{"manifest_version":3,"name":"Runtime Fixture","version":"1.0","optional_host_permissions":["\#(sites)"],"options_ui":{"page":"options.html"}}"#.utf8)
+            .write(to: folder.appendingPathComponent("manifest.json"))
+        let off = URL(string: "https://off.test/page")!, on = URL(string: "https://on.test/page")!
+        let (host, context) = try await load()
+        context.setPermissionStatus(.deniedExplicitly, for: off)
+        try await compatibilityWait { host.deniedSites.count == 1 }
+        let web = try await options(context)
+        try await answer(.alertSecondButtonReturn) {
+            let allowed = try await web.callAsyncJavaScript("return await browser.permissions.request({origins: ['\(sites)']})", contentWorld: .page)
+            XCTAssertEqual(allowed as? Bool, true)
+        }
+        try await compatibilityWait { context.hasAccess(to: on) }
+        XCTAssertFalse(context.hasAccess(to: off))
+        XCTAssertEqual(host.deniedSites.count, 1, "and it stays off next time")
+    }
+
+    /// What an extension set is there before the first page of a new session, and throughout an update.
+    func testAnExtensionsProxyHoldsWhileItStartsAndUpdates() async throws {
+        try Data(#"{"manifest_version":3,"name":"Runtime Fixture","version":"1.0","permissions":["proxy"]}"#.utf8)
+            .write(to: folder.appendingPathComponent("manifest.json"))
+        let name = "proxy.settings", setting = try XCTUnwrap(ExtensionChromeSettings.settings[name])
+        var modes: [String] = []
+        ExtensionChromeSettings.settings[name] = .init(permission: setting.permission, read: setting.read, write: {
+            modes.append(($1 as? [String: Any])?["mode"] as? String ?? "")
+            setting.write($0, $1)
+        }, validate: setting.validate)
+        defer { ExtensionChromeSettings.settings[name] = setting }
+        let (_, context) = try await load()
+        let proxy: [String: Any] = ["mode": "fixed_servers", "rules": ["singleProxy": ["scheme": "http", "host": "127.0.0.1", "port": 9]]]
+        _ = try await ExtensionChromeSettings.answer("set", ["name": name, "details": ["value": proxy]],
+            manifest: context.webExtension.manifest, owner: context.uniqueIdentifier, profileID: profile)
+        XCTAssertEqual(ProfileProxies.proxies(for: profile).count, 1)
+
+        ExtensionHost.forget(profile)
+        XCTAssertEqual(ProfileProxies.proxies(for: profile).count, 0)
+        let host = ExtensionHost.host(for: profile)
+        XCTAssertEqual(ProfileProxies.proxies(for: profile).count, 1, "before the extension has started")
+        try await compatibilityWait { host.installed.count == 1 }
+        let path = try XCTUnwrap(host.folders.keys.first)
+
+        modes = []
+        _ = try await host.refresh(path) { _ in true }
+        XCTAssertEqual(modes, [], "an update leaves it alone")
+        XCTAssertEqual(ProfileProxies.proxies(for: profile).count, 1)
+
+        // One that can't start any more gives the user's own back.
+        try await host.setEnabled(false, for: path)
+        XCTAssertEqual(ProfileProxies.proxies(for: profile).count, 0)
+        try await host.setEnabled(true, for: path) { _ in true }
+        XCTAssertEqual(ProfileProxies.proxies(for: profile).count, 1)
+        ExtensionHost.forget(profile)
+        let record = try XCTUnwrap(ExtensionCodeStore(profileID: profile).records()[path])
+        try FileManager.default.removeItem(at: ExtensionCodeStore(profileID: profile).code(for: record))
+        let broken = ExtensionHost.host(for: profile)
+        XCTAssertEqual(ProfileProxies.proxies(for: profile).count, 1)
+        try await compatibilityWait { broken.failures[path] != nil && !broken.isBusy }
+        XCTAssertEqual(ProfileProxies.proxies(for: profile).count, 0)
+    }
+
+    func testAnUpdateThatGivesUpThePermissionGivesUpTheProxy() async throws {
+        func publish(_ version: String, _ permissions: String) throws {
+            try Data(#"{"manifest_version":3,"name":"Runtime Fixture","version":"\#(version)","permissions":[\#(permissions)]}"#.utf8)
+                .write(to: folder.appendingPathComponent("manifest.json"))
+        }
+        try publish("1.0", #""proxy""#)
+        let (host, context) = try await load()
+        let proxy: [String: Any] = ["mode": "fixed_servers", "rules": ["singleProxy": ["scheme": "http", "host": "127.0.0.1", "port": 9]]]
+        _ = try await ExtensionChromeSettings.answer("set", ["name": "proxy.settings", "details": ["value": proxy]],
+            manifest: context.webExtension.manifest, owner: context.uniqueIdentifier, profileID: profile)
+        XCTAssertEqual(ProfileProxies.proxies(for: profile).count, 1)
+        try publish("1.1", "")
+        _ = try await host.refresh(try XCTUnwrap(host.folders.keys.first)) { _ in true }
+        XCTAssertEqual(ProfileProxies.proxies(for: profile).count, 0)
+    }
+
+    /// A sign-in the proxy asks for reaches the listener that runs now, when the one before it has
+    /// stopped or was updated with its call still open.
+    func testAProxySignInGoesToTheListenerThatRunsNow() async throws {
+        final class Sender: NSObject, URLAuthenticationChallengeSender {
+            func use(_ credential: URLCredential, for challenge: URLAuthenticationChallenge) {}
+            func continueWithoutCredential(for challenge: URLAuthenticationChallenge) {}
+            func cancel(_ challenge: URLAuthenticationChallenge) {}
+        }
+        let owner = UUID().uuidString, sender = Sender(), id = try XCTUnwrap(profile)
+        let manifest = ["permissions": ["proxy", "webRequestAuthProvider"]]
+        let proxy: [String: Any] = ["mode": "fixed_servers", "rules": ["singleProxy": ["scheme": "http", "host": "127.0.0.1", "port": 9]]]
+        ExtensionChromeSettings.loaded(owner: owner, profileID: id, manifest: manifest)
+        defer { ExtensionChromeSettings.removed(owner: owner, profileID: id) }
+        _ = try await ExtensionChromeSettings.answer("set", ["name": "proxy.settings", "details": ["value": proxy]],
+            manifest: manifest, owner: owner, profileID: id)
+        func next(_ listener: String) -> Task<[String], Never> {
+            Task {
+                let reply = await ExtensionChromeSettings.proxyAuth("next", ["listener": listener], owner: owner, profileID: id) as? [String: Any]
+                return (reply?["challenges"] as? [[String: Any]] ?? []).compactMap { $0["requestId"] as? String }
+            }
+        }
+        func signIn() -> Task<String?, Never> {
+            let space = URLProtectionSpace(proxyHost: "127.0.0.1", port: 9, type: NSURLProtectionSpaceHTTPProxy, realm: "vane",
+                                           authenticationMethod: NSURLAuthenticationMethodHTTPBasic)
+            let challenge = URLAuthenticationChallenge(protectionSpace: space, proposedCredential: nil, previousFailureCount: 0,
+                                                       failureResponse: nil, error: nil, sender: sender)
+            return Task { await ExtensionChromeSettings.proxySignIn(challenge, profileID: id, url: nil)?.1?.user }
+        }
+        func answer(_ challenge: String, as user: String) async {
+            _ = await ExtensionChromeSettings.proxyAuth("answer", ["id": challenge, "response": ["authCredentials": ["username": user, "password": "p"]]],
+                                                        owner: owner, profileID: id)
+        }
+
+        // The worker that held the first call has stopped: nobody hears its answer.
+        let stopped = next("first"), waiting = signIn()
+        let heard = await stopped.value
+        XCTAssertEqual(heard.count, 1)
+        let again = await next("second").value
+        XCTAssertEqual(again, heard)
+        await answer(try XCTUnwrap(again.first), as: "second")
+        let user = await waiting.value
+        XCTAssertEqual(user, "second")
+
+        // An update ends the calls of the version before, and the sign-in waits for the new one.
+        let old = next("second")
+        try await Task.sleep(for: .milliseconds(50))
+        ExtensionChromeSettings.unloaded(owner: owner, profileID: id, returning: true)
+        let during = signIn()
+        let none = await old.value
+        XCTAssertEqual(none, [])
+        ExtensionChromeSettings.loaded(owner: owner, profileID: id, manifest: manifest)
+        let updated = await next("third").value
+        XCTAssertEqual(updated.count, 1)
+        await answer(try XCTUnwrap(updated.first), as: "third")
+        let after = await during.value
+        XCTAssertEqual(after, "third")
+
+        // One that no longer answers them leaves the sign-in to the user.
+        ExtensionChromeSettings.unloaded(owner: owner, profileID: id, returning: true)
+        ExtensionChromeSettings.loaded(owner: owner, profileID: id, manifest: ["permissions": ["proxy"]])
+        let own = await signIn().value
+        XCTAssertNil(own)
+        XCTAssertEqual(ProfileProxies.proxies(for: id).count, 1)
+        ExtensionChromeSettings.loaded(owner: owner, profileID: id, manifest: [:])
+        XCTAssertEqual(ProfileProxies.proxies(for: id).count, 1, "the update may still fail")
+        ExtensionChromeSettings.giveUp(owner: owner, profileID: id, manifest: [:])
+        XCTAssertEqual(ProfileProxies.proxies(for: id).count, 0, "the proxy goes with its permission")
+    }
+
+    /// Its sign-in listener hears which page it is for only on a site it has access to.
+    func testAProxySignInNamesThePageOnlyWhereTheExtensionHasAccess() async throws {
+        let (_, context) = try await load()
+        let page = URL(string: "https://one.test:8443/account?id=7")!
+        func shown() -> String { ExtensionChromeSettings.address(page, for: context.uniqueIdentifier, profile) }
+        XCTAssertEqual(shown(), "https://one.test:8443/")
+        context.setPermissionStatus(.grantedExplicitly, for: page)
+        XCTAssertEqual(shown(), page.absoluteString)
+        XCTAssertEqual(ExtensionChromeSettings.address(nil, for: context.uniqueIdentifier, profile), "")
+    }
+
+    /// Pages wait until the PAC script has been read.
+    func testPagesWaitForTheProxyScript() async throws {
+        let setting = try XCTUnwrap(ExtensionChromeSettings.settings["proxy.settings"])
+        defer { setting.write(profile, ["mode": "system"]) }
+        let slow = """
+            const end = Date.now() + 2000; while (Date.now() < end) {}
+            function FindProxyForURL(url, host) { return host === "only.example" ? "PROXY 127.0.0.1:9" : "DIRECT"; }
+            """
+        setting.write(profile, ["mode": "pac_script", "pacScript": ["data": slow]])
+        for proxies in [ProfileProxies.proxies(for: profile), ProfileManager.dataStore(for: profile).proxyConfigurations] {
+            XCTAssertEqual(proxies.map(\.matchDomains), [[]], "every page waits for it meanwhile")
+        }
+        try await compatibilityWait { ProfileProxies.proxies(for: self.profile).map(\.matchDomains) == [["only.example"]] }
+    }
+
     private func options(_ context: WKWebExtensionContext) async throws -> WKWebView {
         let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: try XCTUnwrap(context.webViewConfiguration))
         view = web

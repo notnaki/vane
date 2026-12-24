@@ -270,7 +270,7 @@ import WebKit
             execute(web, edit, "Unselect", "", nil)
         }
         web.evaluateJavaScript(
-            "if (window.getSelection) { window.getSelection().removeAllRanges(); }")
+            "if (window.getSelection) { window.getSelection().removeAllRanges(); }", in: nil, in: .vane)
     }
 
     /// ⌘G and ⇧⌘G, from the menu or the key. With the bar closed but a query remembered
@@ -312,7 +312,7 @@ import WebKit
             return take((editor.string as NSString).substring(with: editor.selectedRange()))
         }
         guard let web = store.active?.existingWeb else { return NSSound.beep() }
-        web.evaluateJavaScript(selectionScript) { result, _ in take(result as? String) }
+        web.evaluateJavaScript(selectionScript, in: nil, in: .vane) { take((try? $0.get()) as? String) }
     }
 
     /// `getSelection()` leaves out what is selected inside a form field. Never a password.

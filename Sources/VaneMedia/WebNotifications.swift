@@ -225,9 +225,17 @@ import vane
     }
 
     private static func dispatch(_ web: WKWebView, _ kind: String, _ value: Any, origin: String = "", document: String = "") {
-        web.callAsyncJavaScript("globalThis[Symbol.for('vane.notifications')]?.(kind, value, origin, document)",
-                                arguments: ["kind": kind, "value": value, "origin": origin, "document": document],
-                                in: nil, in: .page, completionHandler: nil)
+        let call = "globalThis[Symbol.for('vane.notifications')]?.(kind, value, origin, document)"
+        let arguments = ["kind": kind, "value": value, "origin": origin, "document": document]
+        // Only a click on the notification counts as the user's.
+        let quiet = NSSelectorFromString("_callAsyncJavaScript:arguments:inFrame:inContentWorld:withUserGesture:completionHandler:")
+        if kind != "click", web.responds(to: quiet), let method = web.method(for: quiet) {
+            typealias Call = @convention(c) (WKWebView, Selector, NSString, NSDictionary, WKFrameInfo?, WKContentWorld, Bool,
+                                             (@convention(block) (Any?, NSError?) -> Void)?) -> Void
+            unsafeBitCast(method, to: Call.self)(web, quiet, call as NSString, arguments as NSDictionary, nil, .page, false, nil)
+        } else {
+            web.callAsyncJavaScript(call, arguments: arguments, in: nil, in: .page, completionHandler: nil)
+        }
     }
 
     /// A closed tab's notifications go with it, and its clicks would have nowhere to land.
@@ -474,6 +482,7 @@ import vane
         // Only into the same site: another site's page could hook `Symbol.for` and listen.
         // The shim ignores it unless `document` is the one still loaded.
         if let web = tab.existingWeb, SitePermissions.scope(for: tab)?.origin == origin {
+            if !dismissed { tab.userInputAt = .now }    // a click on what the page showed, as in Chrome
             dispatch(web, dismissed ? "close" : "click", page, document: document)
         }
     }

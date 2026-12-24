@@ -187,6 +187,57 @@ import WebKit
         XCTAssertTrue(PrivacyCover.hides(browser, library))
         browser.select(nil)
         XCTAssertTrue(PrivacyCover.hides(browser, library), "its picture is on the Spaces home")
+
+        // Nor does it go to other devices, and it's behind its folder again once Vane left the screen.
+        let foldered = try XCTUnwrap(browser.spaceTabs.last)
+        XCTAssertTrue(browser.goesToOtherDevices(foldered))
+        browser.lockedHomes = { library.lockedHomes }
+        XCTAssertFalse(browser.goesToOtherDevices(foldered))
+        browser.select(foldered)
+        browser.lockFolders()
+        XCTAssertNil(browser.selected)
+        XCTAssertFalse(browser.spaceTabs.contains { $0.id == foldered.id })
+        browser.open(url, home: url)
+        XCTAssertTrue(browser.selected === foldered, "the folder opens the page it had")
+        XCTAssertTrue(browser.spaceTabs.contains { $0.id == foldered.id })
+
+        // A window its page opens goes where the page goes.
+        let web = foldered.webView
+        web.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        _ = try await web.evaluateJavaScript("window.open('about:blank'); 0")
+        let window = try XCTUnwrap(browser.selected)
+        XCTAssertEqual(window.opener, foldered.id)
+        window.url = URL(string: "https://window.example/")!
+        XCTAssertFalse(browser.goesToOtherDevices(window))
+        browser.lockFolders()
+        XCTAssertNil(browser.selected)
+        XCTAssertFalse(browser.spaceTabs.contains { $0.id == window.id })
+        XCTAssertEqual(Tab(window.saved).folder, url, "after a relaunch too")
+        browser.open(url, home: url)
+        XCTAssertTrue(browser.spaceTabs.contains { $0.id == window.id })
+
+        // Incognito's switch goes back to a page only while its folder is open.
+        browser.editing = .newTab
+        browser.switchSpace(SpaceRow.incognito.id)
+        browser.lockFolders()
+        browser.switchSpace(space)
+        XCTAssertNotEqual(browser.selectedID, foldered.id)
+        browser.editing = nil
+        browser.open(url, home: url)
+        browser.release(url)
+        XCTAssertEqual(foldered.home, url, "the pin in the folder has it still")
+        browser.close(foldered)
+        browser.lockFolders()
+        window.active = .distantPast
+        browser.archiveIdle(playing: [])
+        XCTAssertTrue(browser.tabs.contains { $0.id == window.id }, "nor to the Archive")
+        browser.open(url, home: url)
+        XCTAssertTrue(browser.spaceTabs.contains { $0.id == window.id }, "with a new page for the pin too")
+        browser.select(window)
+        XCTAssertTrue(PrivacyCover.hides(browser, library), "its window is on screen")
+        browser.close(window)
+        browser.lockFolders()
+        XCTAssertFalse(browser.closed.contains { [foldered.id, window.id].contains($0.saved.id) })
         browser.closeTabs(in: space)
         XCTAssertFalse(PrivacyCover.hides(browser, library))
         browser.switchSpace(SpaceRow.incognito.id)
@@ -405,6 +456,66 @@ import WebKit
         XCTAssertEqual(blank.url.absoluteString, "about:blank")
         browser.close(blank)
         browser.close(opener)
+    }
+
+    func testAnAddressTooLongForALinkStaysOnItsPage() throws {
+        let browser = Browser(), long = URL(string: "https://example.com/?" + String(repeating: "a", count: 100_000))!
+        browser.open(URL(string: "https://example.com/short")!)
+        let tab = try XCTUnwrap(browser.selected)
+        defer { browser.close(tab) }
+        for url in [long, URL(string: "https://example.com/next")!] { tab.url = url; tab.onChange() }
+        XCTAssertFalse(browser.history.contains { $0.url == long })
+        XCTAssertEqual(browser.history.first?.url.path(), "/next")
+        tab.url = long
+        XCTAssertFalse(browser.goesToOtherDevices(tab))
+    }
+
+    func testASiteIconIsReadAndDrawnSmall() async throws {
+        func png(_ side: Int) -> Data {
+            let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+            return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).pngData { $0.fill(CGRect(x: 0, y: 0, width: side, height: side)) }
+        }
+        XCTAssertEqual(SiteIcons.image(from: png(512))?.size.width, 180)
+        XCTAssertNotNil(SiteIcons.image(from: png(32)))
+        XCTAssertNil(SiteIcons.image(from: png(4097)))
+        XCTAssertNil(SiteIcons.image(from: Data("<html>".utf8)))
+
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        for (count, read) in [(1_000, 1_000), (1_001, 0)] {
+            try Data(count: count).write(to: file)
+            let found = try await SiteIcons.read(URLSession.shared.bytes(from: file).0, limit: 1_000)
+            XCTAssertEqual(found.count, read)
+        }
+    }
+
+    /// The page's own script is no part of setting its text size.
+    func testTextSizeIsSetOutsideThePagesScript() async throws {
+        let browser = Browser()
+        browser.open(URL(string: "about:blank")!)
+        let tab = try XCTUnwrap(browser.selected), web = tab.webView
+        defer { browser.close(tab) }
+        web.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        web.loadHTMLString("""
+            <title>Text</title><script>const root = document.documentElement; let asked = false, changes = 0;
+            Object.defineProperty(document, 'documentElement', {get() { asked = true; return root; }});
+            new MutationObserver(() => changes++).observe(document, {attributes: true, childList: true, subtree: true});</script><span>Word</span>
+            """, baseURL: URL(string: "https://text.example/")!)
+        try await wait("the page") { tab.title == "Text" && !web.isLoading }
+        let size = "[getComputedStyle(root).webkitTextSizeAdjust, asked, changes].join()"
+        // How much of the page's width a word takes: an iPad's desktop page grows as a whole.
+        let share = "document.querySelector('span').getBoundingClientRect().width / root.getBoundingClientRect().width"
+        let small = try await web.evaluateJavaScript(share) as? Double
+        _ = try await web.evaluateJavaScript("changes = 0")    // the page's own loading
+        SitePrefs.applyZoom(1.5, to: web)
+        let set = try await web.evaluateJavaScript(size)
+        let desktop = try await web.evaluateJavaScript("navigator.platform === 'MacIntel'") as? Bool
+        XCTAssertEqual(set as? String, desktop == true ? "none,false,0" : "150%,false,0")
+        let large = try await web.evaluateJavaScript(share) as? Double
+        XCTAssertEqual(try XCTUnwrap(large) / XCTUnwrap(small), 1.5, accuracy: 0.1)
+        SitePrefs.applyZoom(1, to: web)
+        let back = try await web.evaluateJavaScript(size)
+        XCTAssertEqual(back as? String, "auto,false,0")
     }
 
     /// A pin removed on the Mac keeps its tab no longer; one still there does.

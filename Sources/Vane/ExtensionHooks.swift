@@ -12,6 +12,8 @@ import WebKit
     package static var configure: (WKWebViewConfiguration) -> Void = { _ in }
     package static var loaded: (ExtensionHost, WKWebExtensionContext) -> Void = { _, _ in }
     package static var unloaded: (ExtensionHost, WKWebExtensionContext) -> Void = { _, _ in }
+    /// Something the host was starting, updating or restarting is done, one way or the other.
+    package static var settled: (ExtensionHost) -> Void = { _ in }
     package static var removed: (_ runtimeID: String, _ profileID: UUID) -> Void = { _, _ in }
     package static var safariPageFlag: (_ hosts: Set<String>) -> String = { _ in "" }
     package static var isWebKitRepair: (_ url: URL, _ base: URL) -> Bool = { _, _ in false }

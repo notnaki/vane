@@ -364,7 +364,14 @@ extension ExtensionHost {
         }
     }
 
+    /// The runtime IDs of the extensions being started, updated or restarted, not turned off.
+    var startingIDs: Set<String> {
+        guard !invalidated else { return [] }
+        return Set(Set(operations.keys).union(restoring.keys).filter { !disabled.contains($0) }.compactMap { runtimeID(of: $0) })
+    }
+
     func begin(_ path: String) {
+        if let owner = runtimeID(of: path) { ExtensionChromeSettings.starting(owner: owner, profileID: profileID) }
         restoring[path] = Task {
             defer { restoring[path] = nil; prunePins(); rebuild() }
             do {
