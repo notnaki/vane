@@ -16,18 +16,28 @@ enum SitePrefs {
     }
     /// Text only, as the aA menu promises: pages with a mobile viewport ignore `pageZoom`.
     @MainActor static func applyZoom(_ zoom: CGFloat, to web: WKWebView) {
-        web.evaluateJavaScript("document.documentElement && (document.documentElement.style.webkitTextSizeAdjust = '\(Int((zoom * 100).rounded()))%')")
+        // Unset at 100%, which is the page's own size: a page brought back by Back still has the last one.
+        let size = zoom == 1 ? "" : "\(Int((zoom * 100).rounded()))%"
+        web.evaluateJavaScript("document.documentElement && (document.documentElement.style.webkitTextSizeAdjust = '\(size)')")
     }
     /// The site you asked for: desktop, mobile, or nil for whichever this device gets by itself.
     static func desktop(_ url: URL) -> Bool? {
-        func has(_ key: String) -> Bool { UserDefaults.standard.stringArray(forKey: key)?.contains(url.host() ?? "") == true }
+        let site = Self.site(url.host() ?? "")
+        func has(_ key: String) -> Bool { UserDefaults.standard.stringArray(forKey: key)?.contains { Self.site($0) == site } == true }
         return has("desktopSites") ? true : has("mobileSites") ? false : nil
+    }
+    /// `m.facebook.com` sends a desktop browser to `www.facebook.com`, which sends a phone back:
+    /// one choice for both, or the two go round for good.
+    nonisolated static func site(_ host: String) -> String {
+        let labels = host.lowercased().split(separator: ".")
+        return (labels.dropLast(2).filter { !["www", "m", "mobile"].contains($0) } + labels.suffix(2)).joined(separator: ".")
     }
     static func setDesktop(_ on: Bool, for url: URL) {
         guard let host = url.host() else { return }
+        let site = Self.site(host)
         for (key, member) in [("desktopSites", on), ("mobileSites", !on)] {
-            var all = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
-            if member { all.insert(host) } else { all.remove(host) }
+            var all = Set(UserDefaults.standard.stringArray(forKey: key) ?? []).filter { Self.site($0) != site }
+            if member { all.insert(site) }
             UserDefaults.standard.set(all.sorted(), forKey: key)
         }
     }
@@ -69,7 +79,7 @@ enum SitePrefs {
 @MainActor final class PageDelegate: NSObject, WKNavigationDelegate {
     weak var tab: Tab?
     /// Schemes the page itself loads; any other link (mailto:, tel:, App Store…) goes to its app.
-    private static let webSchemes: Set<String> = ["http", "https", "about", "data", "blob", "javascript", "file"]
+    static let webSchemes: Set<String> = ["http", "https", "about", "data", "blob", "javascript", "file"]
     /// WebKit's "allow without trying app links", as Firefox for iOS uses: a tapped YouTube or
     /// Reddit link stays in Vane, as it did before the tab had a navigation delegate.
     private static let allowHere = WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2)!
@@ -130,7 +140,8 @@ enum SitePrefs {
     nonisolated static func sameSite(_ a: URL, _ b: URL?) -> Bool {
         guard let b, let scheme = a.scheme?.lowercased(), scheme == b.scheme?.lowercased() else { return false }
         let port = { (u: URL) in u.port ?? (scheme == "https" ? 443 : 80) }
-        return a.host()?.lowercased() == b.host()?.lowercased() && port(a) == port(b)
+        // Not percent-encoded: an international name as typed and as WebKit writes it are then the same.
+        return a.host(percentEncoded: false)?.lowercased() == b.host(percentEncoded: false)?.lowercased() && port(a) == port(b)
     }
     static func tapped(_ action: WKNavigationAction) -> Bool {
         [.linkActivated, .formSubmitted].contains(action.navigationType) && userInitiated(action)
@@ -140,26 +151,7 @@ enum SitePrefs {
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.allow, preferences) }
         if !Self.webSchemes.contains(url.scheme?.lowercased() ?? "") {
-            let tapped = Self.tapped(action)
-            switch Self.appLink(tapped: tapped,
-                                fromMainFrame: action.sourceFrame.isMainFrame,
-                                toMainFrame: action.targetFrame?.isMainFrame != false) {
-            case .open: UIApplication.shared.open(url)
-            case .cancel: break
-            case .ask:
-                guard questions.mayAsk(tapped: tapped) else { break }
-                let site = action.sourceFrame.securityOrigin.host
-                let ask = UIAlertController(title: "Open in another app?",
-                                            message: "\(site.isEmpty ? "This page" : site) wants to open \(url.scheme ?? "a link") in another app.",
-                                            preferredStyle: .alert)
-                let done = Once { [weak self] yes in
-                    self?.questions.answered(yes: yes)
-                    if yes { UIApplication.shared.open(url) }
-                }
-                ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { done(false) } })
-                ask.addAction(UIAlertAction(title: "Open", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
-                Self.show(ask, done)
-            }
+            appLink(url, from: action)
             return decisionHandler(.cancel, preferences)
         }
         // Anything else this tab loads (a link, the page's own script) ends what you typed, so its
@@ -200,6 +192,39 @@ enum SitePrefs {
         guard action.shouldPerformDownload else { return decisionHandler(Self.allowHere, preferences) }
         confirmDownload(Downloads.name(url), from: action.sourceFrame.securityOrigin.host,
                         tapped: action.navigationType == .linkActivated && Self.userInitiated(action)) { decisionHandler($0 ? .download : .cancel, preferences) }
+    }
+    /// A link only another app opens: that app, a question, or nothing.
+    func appLink(_ url: URL, from action: WKNavigationAction) {
+        let tapped = Self.tapped(action)
+        switch Self.appLink(tapped: tapped,
+                            fromMainFrame: action.sourceFrame.isMainFrame,
+                            toMainFrame: action.targetFrame?.isMainFrame != false) {
+        case .open: openApp(url)
+        case .cancel: break
+        case .ask:
+            guard questions.mayAsk(tapped: tapped) else { break }
+            let site = action.sourceFrame.securityOrigin.host
+            let ask = UIAlertController(title: "Open in another app?",
+                                        message: "\(site.isEmpty ? "This page" : site) wants to open \(url.scheme ?? "a link") in another app.",
+                                        preferredStyle: .alert)
+            let done = Once { [weak self] yes in
+                self?.questions.answered(yes: yes)
+                if yes { self?.openApp(url) } else { self?.closeIfEmpty() }
+            }
+            ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { done(false) } })
+            ask.addAction(UIAlertAction(title: "Open", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
+            Self.show(ask, done)
+        }
+    }
+    private func openApp(_ url: URL) {
+        Task {
+            if !(await UIApplication.shared.open(url)) {
+                let sorry = UIAlertController(title: "Can’t Open Link", message: "No app here opens “\(url.scheme ?? "")” links.", preferredStyle: .alert)
+                sorry.addAction(UIAlertAction(title: "OK", style: .cancel))
+                MacBackupImport.present(sorry)
+            }
+            closeIfEmpty()
+        }
     }
     /// Every download asks first, as in Safari, so a page can't fill the Files app on its
     /// own. One question at a time (`questions`): what a page starts while it's up is dropped.
@@ -415,8 +440,7 @@ enum SitePrefs {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         CaptivePortal.recheck()
         guard let url = webView.url else { return }
-        let zoom = tab?.zoom ?? SitePrefs.zoom(url)
-        if zoom != 1 { SitePrefs.applyZoom(zoom, to: webView) }
+        SitePrefs.applyZoom(tab?.zoom ?? SitePrefs.zoom(url), to: webView)
     }
 }
 
@@ -563,6 +587,7 @@ private final class DownloadDelegate: NSObject, WKDownloadDelegate {
 
 /// The latest download above the bar: progress while it runs, then tap to open it.
 struct DownloadPill: View {
+    @Environment(Browser.self) private var browser
     @State private var downloads = Downloads.shared
     @State private var preview: URL?
     var body: some View {
@@ -594,6 +619,7 @@ struct DownloadPill: View {
             .contentShape(Capsule())
             .onTapGesture { if done { preview = item.file } else { item.retry?() } }
             .quickLookPreview($preview)
+            .onChange(of: browser.externalOpen) { preview = nil }
             .padding(.horizontal, 16)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }

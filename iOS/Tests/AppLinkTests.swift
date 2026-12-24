@@ -149,4 +149,18 @@ private final class FakeAction: WKNavigationAction {
     override var shouldPerformDownload: Bool { false }
     @objc(_isUserInitiated) func isUserInitiated() -> Bool { user }
     @objc(_isRedirect) func isRedirect() -> Bool { redirected }
+
+    /// A site's phone and desktop addresses share one choice: each sends the other's browser away.
+    func testDesktopChoiceIsForTheSite() {
+        for (host, site) in [("m.facebook.com", "facebook.com"), ("www.facebook.com", "facebook.com"), ("en.m.wikipedia.org", "en.wikipedia.org"),
+                             ("mobile.de", "mobile.de"), ("m.bbc.co.uk", "bbc.co.uk"), ("localhost", "localhost")] {
+            XCTAssertEqual(SitePrefs.site(host), site)
+        }
+    }
+
+    func testAnInternationalAddressIsTheSameSiteHoweverWritten() throws {
+        let typed = try XCTUnwrap(URL(page: "https://пример.рф"))
+        XCTAssertTrue(PageDelegate.sameSite(typed, URL(string: "https://xn--e1afmkfd.xn--p1ai/")))
+        XCTAssertFalse(PageDelegate.sameSite(typed, URL(string: "https://example.com/")))
+    }
 }

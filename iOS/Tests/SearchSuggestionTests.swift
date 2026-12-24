@@ -13,11 +13,11 @@ final class SearchSuggestionTests: XCTestCase {
     /// A completion's row searches for it, even when typing the same text would open an address.
     @MainActor func testACompletionThatLooksLikeAnAddressIsSearched() throws {
         let browser = Browser()
-        XCTAssertEqual(browser.destination(for: "node.js")?.absoluteString, "https://node.js")
+        XCTAssertEqual(browser.destination(for: "booking.com")?.absoluteString, "https://booking.com")
         browser.editing = .newTab
-        browser.go(browser.engine.url(for: "node.js"))
+        browser.go(browser.engine.url(for: "booking.com"))
         let tab = try XCTUnwrap(browser.selected)
-        XCTAssertTrue(tab.url.absoluteString.contains("?q=node.js"))
+        XCTAssertTrue(tab.url.absoluteString.contains("?q=booking.com"))
         browser.close(tab)
     }
 
