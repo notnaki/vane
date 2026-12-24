@@ -178,7 +178,8 @@ import UniformTypeIdentifiers
         guard let data = try? JSONEncoder().encode(samples) else { return }
         let file = file
         await withCheckedContinuation { done in
-            Self.disk.async {
+            // A quit waits for this, and a continuation does not lend it the waiter's priority.
+            Self.disk.async(qos: .userInitiated, flags: .enforceQoS) {
                 try? data.write(to: file, options: .atomic)
                 done.resume()
             }

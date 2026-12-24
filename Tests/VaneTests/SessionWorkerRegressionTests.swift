@@ -57,6 +57,30 @@ import XCTest
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(preserved.first)), Data("damaged primary".utf8))
     }
 
+    /// A continuation, unlike a task's value, lends the waiter's priority to nobody: on a busy
+    /// CPU a launch or a quit waited many times longer for work left at `.utility`.
+    func testAwaitedWorkRunsAtItsWaitersPriorityAndPlainSavesStayInTheBackground() async {
+        let lane = SessionPersistence()
+        let awaited = expectation(description: "awaited"), background = expectation(description: "background")
+        Task(priority: .userInitiated) {
+            let qos = await lane.perform { qos_class_self() }
+            XCTAssertEqual(qos, QOS_CLASS_USER_INITIATED)
+            awaited.fulfill()
+        }
+        Task(priority: .utility) {
+            let qos = await lane.perform { qos_class_self() }
+            XCTAssertEqual(qos, QOS_CLASS_UTILITY)
+            background.fulfill()
+        }
+        let saved = expectation(description: "saved")
+        lane.enqueue(file: URL(fileURLWithPath: "/unwritten")) {
+            XCTAssertEqual(qos_class_self(), QOS_CLASS_UTILITY)
+            saved.fulfill()
+            return true
+        }
+        await fulfillment(of: [awaited, background, saved], timeout: 15)
+    }
+
     func testOrderedLaneFailureIsReportedUntilDestinationSucceeds() async throws {
         let lane = SessionPersistence(), directory = try directory()
         let file = directory.appendingPathComponent("missing/session.json")
