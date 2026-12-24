@@ -54,6 +54,20 @@ public struct BlockRule: Codable, Equatable {
     public var isException: Bool { action.type == "ignore-previous-rules" }
 }
 
+/// `example.com#@#.banner`: `.banner` stays on that site. No hosts: it stays everywhere.
+private struct HidingException {
+    let line: String, number: Int, source: Int, hosts: [String]?, selector: String
+
+    init?(_ line: String, hosts: ([Substring]) -> (yes: [String]?, no: [String]?)?, number: Int, source: Int) {
+        guard let hash = line.range(of: "#@#"),
+              let domains = hosts(line[..<hash.lowerBound].split(separator: ",", omittingEmptySubsequences: false)),
+              domains.no == nil else { return nil }
+        selector = line[hash.upperBound...].trimmingCharacters(in: .whitespaces)
+        guard !selector.isEmpty, !selector.hasPrefix("+js("), !selector.hasSuffix("$badfilter") else { return nil }
+        self.line = line; self.number = number; self.source = source; self.hosts = domains.yes
+    }
+}
+
 /// The EasyList converter, shared with the iOS app. Each app's `Blocker` adopts this, so
 /// calls read `Blocker.convert(…)` on both; the methods are statically dispatched.
 public protocol BlockerRuleConverting {}
@@ -78,7 +92,9 @@ extension BlockerRuleConverting {
     /// Also supports a conservative ASCII regex subset and exact network `$badfilter`.
     /// `##+js(…)` scriptlets go to `Scriptlets` (a page script, not a WebKit rule) and count
     /// as rules when the library has them.
-    /// Skipped and counted: other regex constructs, `#@#` / `#?#` / `#$#` cosmetic variants,
+    /// `domains#@#selector` takes its sites out of the `##selector` rules, in every source.
+    /// Skipped and counted: other regex constructs, `#?#` / `#$#` cosmetic variants, a `#@#`
+    /// for one subdomain of a site another rule names,
     /// unknown scriptlets, procedural selectors, negative-only or aggregated resource exclusions, `$important`,
     /// `$redirect`, `$csp`, `$removeparam`, non-ASCII patterns, and anything with an
     /// option this does not know — an unknown option can invert a rule's meaning, so an
@@ -136,6 +152,14 @@ extension BlockerRuleConverting {
         var rules: [BlockRule] = []
         var report = BlockerReport()
         var scriptlets = Scriptlets.Table()
+        var kept: [HidingException] = []
+        func skip(_ line: String, _ number: Int, _ source: Int, _ reason: String) {
+            report.skipped += 1
+            report.reasonCounts[reason, default: 0] += 1
+            if report.diagnostics.count < 20 {
+                report.diagnostics.append(.init(line: number, reason: reason, sample: String(line.prefix(240)), source: source))
+            }
+        }
         for (source, text) in texts.enumerated() {
             var conditionalDepth = 0
             for (index, raw) in text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines).enumerated() {
@@ -152,24 +176,56 @@ extension BlockerRuleConverting {
                 }
                 if conditionalDepth == 0, scriptlet == nil, let rule = rule(for: line) {
                     rules.append(rule)
+                } else if conditionalDepth == 0, scriptlet == nil,
+                          let exception = HidingException(line, hosts: { domainLists($0) }, number: index + 1, source: source + 1) {
+                    kept.append(exception)
                 } else {
                     var reason = conditionalDepth > 0 ? "Conditional rule" : unsupportedReason(line)
                     if case .unsupported(let why) = scriptlet { reason = why }
-                    report.skipped += 1
-                    report.reasonCounts[reason, default: 0] += 1
-                    if report.diagnostics.count < 20 {
-                        report.diagnostics.append(.init(line: index + 1, reason: reason, sample: String(line.prefix(240)), source: source + 1))
-                    }
+                    skip(line, index + 1, source + 1, reason)
                 }
             }
+        }
+        let refused = apply(kept, to: &rules)
+        for exception in refused {
+            skip(exception.line, exception.number, exception.source, unsupportedReason(exception.line))
         }
         // Exceptions must follow blocks across all sources.
         let ordered = rules.filter { !$0.isException } + rules.filter { $0.isException } + siteExceptionRules(excludingHosts)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
         let data = (try? encoder.encode(ordered)) ?? Data("[]".utf8)
-        report.rules = ordered.count + scriptlets.count
+        report.rules = ordered.count + scriptlets.count + kept.count - refused.count
         return BlockerConversion(json: String(decoding: data, as: UTF8.self), report: report, scriptlets: scriptlets.text)
+    }
+
+    /// Takes each exception's sites out of the rules that hide its selector. WebKit has no
+    /// exception for element hiding alone: `ignore-previous-rules` would drop every rule there.
+    /// Returns those WebKit cannot express: a rule for `a.com` cannot leave out `b.a.com`.
+    private nonisolated static func apply(_ kept: [HidingException], to rules: inout [BlockRule]) -> [HidingException] {
+        guard !kept.isEmpty else { return [] }
+        let selectors = Set(kept.map(\.selector))
+        let hiding = Dictionary(grouping: rules.indices.filter { rules[$0].action.selector.map(selectors.contains) == true },
+                                by: { rules[$0].action.selector! })
+        var dropped = Set<Int>(), refused: [HidingException] = []
+        func covers(_ site: String, _ host: String) -> Bool { host == site || host.hasSuffix("." + site.dropFirst()) }
+        for exception in kept {
+            var partial = false
+            for index in hiding[exception.selector] ?? [] {
+                guard let hosts = exception.hosts else { dropped.insert(index); continue }
+                if let named = rules[index].trigger.ifDomain {
+                    let left = named.filter { name in !hosts.contains { covers($0, name) } }
+                    if left.isEmpty { dropped.insert(index) } else { rules[index].trigger.ifDomain = left }
+                    if left.contains(where: { name in hosts.contains { covers(name, $0) } }) { partial = true }
+                } else {
+                    let others = rules[index].trigger.unlessDomain ?? []
+                    rules[index].trigger.unlessDomain = others + hosts.filter { !others.contains($0) }
+                }
+            }
+            if partial { refused.append(exception) }
+        }
+        if !dropped.isEmpty { rules = rules.indices.filter { !dropped.contains($0) }.map { rules[$0] } }
+        return refused
     }
 
     /// Per-profile "allow on this site" hosts become one trailing `ignore-previous-rules`
@@ -232,7 +288,7 @@ extension BlockerRuleConverting {
         // Cosmetic first: `##` lines start with `#`, which is also a comment marker.
         if let hash = line.range(of: "##") { return cosmetic(line, at: hash) }
         // Everything else with a `#` is either a hosts-file comment or one of the cosmetic
-        // variants this cannot express (`#@#` exceptions, `#?#`/`#$#` procedural rules).
+        // variants (`#@#` is a `HidingException`; `#?#`/`#$#` procedural rules have no answer).
         // A network pattern never legitimately contains one — fragments are not sent.
         if line.contains("#") { return nil }
 

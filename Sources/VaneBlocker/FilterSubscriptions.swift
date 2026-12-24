@@ -154,16 +154,35 @@ import vane
         }
     }
 
+    /// EasyList's cookie notices, the list behind Settings' "Hide cookie banners". One id on
+    /// every Mac, so iCloud merges the switch instead of adding the list twice.
+    package nonisolated static let cookieBanners = FilterSubscription(
+        id: UUID(uuidString: "7C0F3B52-6E1D-4D0B-9A3E-2B6C0A9D51E4")!,
+        url: URL(string: "https://ublockorigin.github.io/uAssets/thirdparties/easylist-cookies.txt")!)
+    package var cookieBannerList: FilterSubscription? { items.first { $0.url == Self.cookieBanners.url } }
+
+    package func hideCookieBanners(_ on: Bool) async throws {
+        await gate.acquire()
+        defer { gate.release() }
+        await finishLoading()
+        if !on { await removeLocked { $0.url == Self.cookieBanners.url } }
+        else if cookieBannerList == nil { try await addLocked(Self.cookieBanners.url, id: Self.cookieBanners.id) }
+    }
+
     package func add(_ url: URL) async throws {
         await gate.acquire()
         defer { gate.release() }
         await finishLoading()
+        try await addLocked(url, id: UUID())
+    }
+
+    private func addLocked(_ url: URL, id: UUID) async throws {
         guard !loadFailed else { throw BlockerFiles.Failure(storageError ?? "Restore the subscription store first.") }
         guard Self.usable(url) else {
             throw BlockerFiles.Failure("Use an HTTPS filter-list URL without a username, password, or fragment.")
         }
         guard !items.contains(where: { $0.url == url }) else { throw BlockerFiles.Failure("That URL is already subscribed.") }
-        let item = FilterSubscription(id: UUID(), url: url)
+        let item = FilterSubscription(id: id, url: url)
         let candidate = items + [item]
         try await persist(candidate)
         items = candidate; storageError = nil
@@ -174,9 +193,13 @@ import vane
         await gate.acquire()
         defer { gate.release() }
         await finishLoading()
+        await removeLocked { $0.id == id }
+    }
+
+    private func removeLocked(_ unwanted: (FilterSubscription) -> Bool) async {
         guard !loadFailed else { return }
         do {
-            let candidate = items.filter { $0.id != id }
+            let candidate = items.filter { !unwanted($0) }
             try await commit(candidate)
             items = candidate; storageError = nil
             changed()
