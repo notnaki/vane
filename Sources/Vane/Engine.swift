@@ -43,8 +43,8 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     /// page. When nobody holds it, a page that focuses its own field still may take it.
     private var keyboardWatch: NSKeyValueObservation?
 
-    /// What was last dropped here, for `getAsFileSystemHandle`: the paths WebKit makes the
-    /// page's files from. None for a drag that began in a page, whose script chose what it carries.
+    /// The files last dropped here, for `getAsFileSystemHandle`, in the order WebKit gives them
+    /// to the page. None for promised files, which are copies, or for a drag that began in a page.
     package var droppedFiles: [String] = []
 
     package override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {

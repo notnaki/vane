@@ -248,9 +248,11 @@ import XCTest
         try await drop(files, on: tab, from: tab.web)
         let own = try await js(tab, """
             const raw = await webkit.messageHandlers.\(FileSystemAccess.messageName).postMessage({ op: 'dropped', name: 'readme.txt', index: 0 });
-            return JSON.stringify([await drops[1], raw.value]);
+            const [copy, dir] = await drops[1];
+            return [raw.value, dir, await (await copy.getFile()).text(), await copy.requestPermission({ mode: 'readwrite' }),
+                    await copy.isSameEntry(file), await copy.createWritable().then(() => 'saved', error => error.name)].join(' ');
             """)
-        XCTAssertEqual(own, "[[null,null,null],null]", "a drag that began in a page names no files")
+        XCTAssertEqual(own, "  changed denied false NotFoundError", "a drag that began in a page names no files, but its copies can be read")
     }
 
     private func drop(_ files: [String], on tab: Tab, from source: Any? = nil) async throws {

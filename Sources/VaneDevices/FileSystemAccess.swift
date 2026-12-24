@@ -118,13 +118,16 @@ import vane
       method(H, 'isSameEntry', async function (other) {
         const a = slots.get(this), b = slots.get(other);
         if (!a || !b || a.kind !== b.kind) return false;
+        if (a.file || b.file) return a === b;
         return call('same', { a: ref(a), b: ref(b) });
       }, null, either);
       method(H, 'queryPermission', async function (d) {
-        return call('query', { h: ref(slot(this)), mode: modeOf(d) });
+        const s = slot(this), mode = modeOf(d);
+        return s.file ? (mode === 'read' ? 'granted' : 'denied') : call('query', { h: ref(s), mode });
       }, opfs);
       method(H, 'requestPermission', async function (d) {
         const s = slot(this), mode = modeOf(d);
+        if (s.file) return this.queryPermission(d);
         // The click is claimed before the first await, as the pickers do. WebKit before 81d9a71bf3
         // (macOS 26) wipes a page's activation whenever any other script-forced gesture ends, so
         // after the query's round trip it may be gone. If the query says granted or denied, the
@@ -146,6 +149,7 @@ import vane
 
       method(F, 'getFile', async function () {
         const s = slot(this, 'file'), parts = [];
+        if (s.file) return s.file;
         let info = null, at = 0;
         for (;;) {
           const r = await call('read', { h: ref(s), at, ...(info ? { size: info.size, modified: info.modified } : {}) });
@@ -311,16 +315,23 @@ import vane
         async getAsFileSystemHandle() {
           const file = this.kind === 'file' ? this.getAsFile() : null;
           if (!file) return null;
+          const entry = this.webkitGetAsEntry && this.webkitGetAsEntry(), folder = !!entry && entry.isDirectory;
           // Files from two folders may share a name: the place in the list tells them apart.
-          const drop = window.event && window.event.dataTransfer;
+          const event = window.event, drop = event && event.dataTransfer;
           const index = drop ? Array.from(drop.items).filter(item => item.kind === 'file').indexOf(this) : -1;
-          const found = await call('dropped', { name: file.name, index });
-          return found ? make(found.root, [], found.kind, found.name) : null;
+          // A pasted item is not the last drop's file of that name.
+          const found = event && event.type !== 'drop' ? null : await call('dropped', { name: file.name, index }).catch(() => null);
+          if (found) return make(found.root, [], found.kind, found.name);
+          if (folder) return null;
+          // A picture from Photos or another page, or a protected place: what the page was given, to read only.
+          const handle = make('', [], 'file', file.name);
+          slots.get(handle).file = file;
+          return handle;
         } }.getAsFileSystemHandle });
 
       // A handle read back from IndexedDB is a plain object carrying MARK; make it a handle
       // again: a stored value itself, one in a record (or in a list there), and each of these for getAll.
-      // ponytail: no deeper, and a record's first 64 keys: every database read passes here.
+      // No deeper: every database read passes here.
       const revived = new WeakMap();
       const revive = value => {
         const m = value && typeof value === 'object' ? value[MARK] : null;
@@ -333,12 +344,10 @@ import vane
       };
       const reviveRecord = record => {
         if (record === null || typeof record !== 'object' || Object.getPrototypeOf(record) !== Object.prototype) return;
-        let keys = 64;
         for (const key in record) {
           const value = record[key];
           if (Array.isArray(value)) reviveList(value);
           else if (value && typeof value === 'object') record[key] = revive(value);
-          if (!--keys) break;
         }
       };
       const reviveResult = value => {
