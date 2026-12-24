@@ -227,6 +227,19 @@ import VaneCore
             && url.user == nil && url.password == nil
     }
 
+    /// The running extension `url` is a page of.
+    package func owner(of url: URL?) -> WKWebExtensionContext? {
+        guard let url, !["http", "https"].contains(url.scheme) else { return nil }
+        return installed.first { Self.ownsPage(url, context: $0) }
+    }
+
+    /// Whether `web` was made from `context`: its pages load there, and in the windows they open.
+    package static func isMade(_ web: WKWebView, from context: WKWebExtensionContext) -> Bool {
+        let base = "_requiredWebExtensionBaseURL", configuration = web.configuration
+        guard configuration.responds(to: NSSelectorFromString(base)) else { return false }
+        return (configuration.value(forKey: base) as? URL)?.host == context.baseURL.host
+    }
+
     /// An installed extension that is not running: turned off, or waiting on a fix.
     package struct Inactive: Identifiable {
         package let path: String
@@ -449,7 +462,18 @@ import VaneCore
         restoring[path] = nil
     }
 
+    /// The runtime IDs unloaded since launch: open pages still hold their old `browser`
+    /// (`releasePages`).
+    package var retiredIDs: Set<String> = []
+
+    /// Extensions the user refused sites in `requestSites`, since launch.
+    package var refusedSites: Set<ObjectIdentifier> = []
+
+    /// What an extension is asking for right now, and the one dialog that asks it.
+    package var asking: [ObjectIdentifier: (what: [String], answer: Task<Bool, Never>)] = [:]
+
     package func unloadContext(_ context: WKWebExtensionContext) throws {
+        if context.isLoaded { retiredIDs.insert(context.uniqueIdentifier) }
         if let path = loaded.first(where: { $0.context === context })?.path { revokeICloudStorageLeases(path) }
         nativeMessagingDenial.cancel(contextID: ObjectIdentifier(context))
         ExtensionNotifications.forget(owner: notificationOwner(context))
@@ -521,6 +545,7 @@ import VaneCore
     package func publish(_ context: WKWebExtensionContext, at path: String) {
         revokeICloudStorageLeases(path)
         loaded.append((path, context))
+        for store in TabStore.all where store.profileID == profileID { store.everyTab.forEach { $0.returnToStoppedPage(of: context) } }
         markUserScriptPages(context.baseURL.host ?? "", allowed: ExtensionUserScriptsAPI.isAllowed(path: path, profileID: profileID))
         userScripts.apply()
         if ExtensionFilterBridge.recognizes(context.webExtension) {
@@ -1392,10 +1417,11 @@ import VaneCore
                 if tab.kind == .today && store.tabs.contains(where: { $0 === tab }) {
                     store.close(tab.id, byScript: true)
                 } else {
-                    tab.navigate(to: URL(string: "about:blank")!)
+                    tab.leaveStoppedPage()
                 }
             }
         }
+        for popup in WebsitePopupWindow.live where popup.tab.extensionPageContext === context { popup.window?.close() }
         for key in Array(pageUI.keys) where pageUI[key]?.context === context {
             pageUI.removeValue(forKey: key)?.invalidate()
         }
@@ -1405,6 +1431,7 @@ import VaneCore
         sidePanelOptions = sidePanelOptions.filter { $0.key.context != ObjectIdentifier(context) }
         sidePanelsOnAction.remove(ObjectIdentifier(context))
         sidePanelGestures[ObjectIdentifier(context)] = nil
+        refusedSites.remove(ObjectIdentifier(context))
         offscreenDocuments.removeValue(forKey: ObjectIdentifier(context))?.web.stopLoading()
         debugger.forget(context)
         tabGroups.forget(context)
@@ -1644,7 +1671,8 @@ private extension Tab {
             completionHandler(ExtensionHost.Failure("This tab is locked or closed."))
             return
         }
-        tab.navigate(to: url)
+        if !tab.isPrivate, ExtensionHost.ownsPage(url, context: context) { tab.navigate(to: url, ownedBy: context) }
+        else { tab.navigate(to: url) }
         completionHandler(nil)
     }
 
@@ -1754,7 +1782,7 @@ private extension Tab {
         guard let source = store, let url = tab?.currentURL else { return nil }
         let host = ExtensionHost.host(for: source.profileID)
         let store = host.strip(for: source)
-        let copy = store.newBlankTab(focus: configuration.shouldBeActive)
+        let copy = store.newBlankTab(focus: configuration.shouldBeActive, extensionContext: tab?.extensionPageContext)
         copy.navigate(to: url)
         if store === source { ExtensionHooks.placeTab(host, copy, configuration.index, store) }
         host.sync()

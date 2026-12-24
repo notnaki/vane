@@ -516,8 +516,37 @@ package struct TitleReveal: Equatable, Sendable {
         preparedFirstPage = nil
     }
 
-    /// Only tabs.create for the owning extension sets this.
-    fileprivate(set) weak var extensionPageContext: WKWebExtensionContext?
+    /// The extension whose page this tab is for. WebKit loads one only in a web view made
+    /// from its context, so a website's say is never enough: the extension asks for the page,
+    /// or shares it with websites (`ExtensionHooks.sharedPage`).
+    package fileprivate(set) weak var extensionPageContext: WKWebExtensionContext?
+    /// The extension's page this tab showed when the extension stopped. Not `currentURL`,
+    /// which is also the address of a page a website was refused.
+    private var stoppedPage: URL?
+
+    /// Loads one of `context`'s own pages.
+    // ponytail: from a web view of its own, so Back starts over, as it does on leaving one.
+    package func navigate(to url: URL, ownedBy context: WKWebExtensionContext) {
+        if extensionPageContext !== context {
+            extensionPageContext = context
+            release()
+        }
+        navigate(to: url)
+    }
+
+    /// The extension is stopping, and this tab stays: blank until it starts again.
+    package func leaveStoppedPage() {
+        let page = currentURL
+        navigate(to: URL(string: "about:blank")!)
+        stoppedPage = page
+    }
+
+    /// An extension has started, maybe the one `leaveStoppedPage` waits for.
+    func returnToStoppedPage(of context: WKWebExtensionContext) {
+        guard let page = stoppedPage, ExtensionHost.ownsPage(page, context: context) else { return }
+        stoppedPage = nil
+        if currentURL?.absoluteString == "about:blank" { navigate(to: page, ownedBy: context) }
+    }
 
     @discardableResult
     func leaveExtensionPage(for url: URL) -> Bool {
@@ -2986,6 +3015,24 @@ package struct TitleReveal: Equatable, Sendable {
         case .allow:
             if navigationAction.targetFrame?.isMainFrame == true {
                 let request = navigationAction.request
+                if !isPrivate, let owner = ExtensionHost.running(for: profileID)?.owner(of: request.url) {
+                    let page = ExtensionHooks.sharedPage(navigationAction, owner)
+                    if ExtensionHost.isMade(w, from: owner), page == nil || page == request.url {
+                        // WebKit loads any of the extension's pages here, for a website it frames too.
+                        // One not shared with whoever asks is Vane's own to load, which has no source.
+                        let source = navigationAction.sourceFrame as WKFrameInfo?
+                        if page == nil, owner !== extensionPageContext || source?.isMainFrame == false
+                            || source?.securityOrigin.host.isEmpty == false {
+                            decisionHandler(.cancel)
+                            return
+                        }
+                        extensionPageContext = owner    // a window the extension's own page opened, too
+                    } else if let page, owner !== extensionPageContext || page != request.url {
+                        decisionHandler(.cancel)
+                        navigate(to: page, ownedBy: owner)
+                        return
+                    }   // WebKit refuses the rest, and the tab says so.
+                }
                 if let context = extensionPageContext, !(request.url.map { ExtensionHost.ownsPage($0, context: context) } ?? false) {
                     decisionHandler(.cancel)
                     leaveExtensionPage(sending: request, from: (navigationAction.sourceFrame as WKFrameInfo?)?.securityOrigin.host)

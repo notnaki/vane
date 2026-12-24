@@ -164,6 +164,11 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
                                  urls: configuration.tabURLs,
                                  profile: ProfileManager.shared.profiles.first { $0.id == profileID },
                                  space: moved?.space, focus: configuration.shouldBeFocused)
+        for tab in store.everyTab {
+            guard !tab.isPrivate, tab.extensionPageContext !== context, let url = tab.currentURL,
+                  configuration.tabURLs.contains(url), Self.ownsPage(url, context: context) else { continue }
+            tab.navigate(to: url, ownedBy: context)
+        }
         if let moved {
             store.palette = nil
             store.current = moved.tab.id
@@ -309,7 +314,7 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
                                 in tab: (any WKWebExtensionTab)?,
                                 for context: WKWebExtensionContext) async -> (Set<WKWebExtension.Permission>, Date?) {
         let supported = permissions.filter { !ExtensionDiagnostics.unsupportedPermissions.contains($0.rawValue) }
-        return ask(context, supported.map(\.rawValue)) ? (supported, nil) : ([], nil)
+        return await askTogether(context, supported.map(\.rawValue)) ? (supported, nil) : ([], nil)
     }
 
     package func webExtensionController(_ controller: WKWebExtensionController,
@@ -344,7 +349,7 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
                                 promptForPermissionMatchPatterns patterns: Set<WKWebExtension.MatchPattern>,
                                 in tab: (any WKWebExtensionTab)?,
                                 for context: WKWebExtensionContext) async -> (Set<WKWebExtension.MatchPattern>, Date?) {
-        ask(context, patterns.map(\.string)) ? (patterns, nil) : ([], nil)
+        await askTogether(context, patterns.map(\.string)) ? (patterns, nil) : ([], nil)
     }
 }
 
@@ -356,7 +361,75 @@ extension ExtensionHost {
         (action.associatedTab as? ExtTab)?.tab
     }
 
-    /// One modal for all three permission prompts. Returns what the user allowed.
+    /// `permissions.request` for permissions and sites comes as two questions in one turn, of
+    /// which WebKit takes both answers or neither: one dialog names them all.
+    func askTogether(_ context: WKWebExtensionContext, _ what: [String]) async -> Bool {
+        guard !what.isEmpty else { return false }
+        let key = ObjectIdentifier(context)
+        if let open = asking[key] {
+            asking[key]?.what += what
+            return await open.answer.value
+        }
+        let answer = Task { @MainActor in ask(context, asking.removeValue(forKey: key)?.what ?? []) }
+        asking[key] = (what, answer)
+        let allowed = await answer.value
+        if allowed { refusedSites.remove(key) }
+        return allowed
+    }
+
+    /// `permissions.request` for sites that include one the extension already has: WebKit says
+    /// yes to those without asking, or allowing them (`ExtensionChromiumGaps.script`).
+    func requestSites(_ origins: [String], for context: WKWebExtensionContext) async throws -> Bool {
+        let sites = try origins.map { try WKWebExtension.MatchPattern(string: $0) }
+        let offered = context.webExtension.optionalPermissionMatchPatterns
+            .union(context.webExtension.requestedPermissionMatchPatterns)
+        guard sites.allSatisfy({ site in offered.contains { $0.matches(site) } }) else {
+            throw Failure("Only permissions specified in the manifest may be requested.")
+        }
+        // WebKit heard a click before it said yes. A script that comes here by itself gets one
+        // refusal, not a dialog that keeps coming back.
+        let key = ObjectIdentifier(context)
+        guard !refusedSites.contains(key) || hasOwnPageGesture(context) else { return false }
+        guard await askTogether(context, sites.map(\.string)) else { refusedSites.insert(key); return false }
+        for site in sites { context.setPermissionStatus(.grantedExplicitly, for: site) }
+        return true
+    }
+
+    /// `ExtensionHooks.sharedPage`: Chrome's `web_accessible_resources`.
+    static func sharedPage(_ action: WKNavigationAction, of context: WKWebExtensionContext) -> URL? {
+        guard var url = action.request.url else { return nil }
+        // WebKit escapes the `?` of a rule's `extensionPath`.
+        if url.query == nil, let range = url.absoluteString.range(of: "%3F"),
+           let whole = URL(string: url.absoluteString.replacingCharacters(in: range, with: "?")) { url = whole }
+        let frame = action.sourceFrame as WKFrameInfo?, origin = frame?.securityOrigin
+        let source = origin.flatMap { $0.host.isEmpty ? nil : URL(string: "\($0.protocol)://\($0.host)/") }
+        // The extension itself. In a website's tab, though, a main frame at its address is only
+        // Vane saying that the page was refused.
+        if let frame, let source, ownsPage(source, context: context),
+           !frame.isMainFrame || frame.webView.map({ isMade($0, from: context) }) == true { return url }
+        func told(_ key: String) -> Any? { action.responds(to: NSSelectorFromString(key)) ? action.value(forKey: key) : nil }
+        // A rule of the extension's own turned a request for a website into this one. WebKit
+        // does not say so of a link's, which began at a website without a server sending it on.
+        let ruled = action.isContentRuleListRedirect
+            || ["http", "https"].contains((told("_originalURL") as? URL)?.scheme) && told("_isRedirect") as? Bool == false
+        return isShared(url.path, manifest: context.webExtension.manifest, with: source, byRule: ruled) ? url : nil
+    }
+
+    /// `site`: the website asking, which does not matter to a rule of the extension's own.
+    static func isShared(_ path: String, manifest: [String: Any], with site: URL?, byRule: Bool) -> Bool {
+        func names(_ resources: [String]) -> Bool {
+            resources.contains { fnmatch($0.hasPrefix("/") ? $0 : "/" + $0, path, 0) == 0 }
+        }
+        if let all = manifest["web_accessible_resources"] as? [String] { return names(all) }
+        return (manifest["web_accessible_resources"] as? [[String: Any]] ?? []).contains { group in
+            guard names(group["resources"] as? [String] ?? []) else { return false }
+            return byRule || (group["matches"] as? [String] ?? []).contains {
+                (try? WKWebExtension.MatchPattern(string: $0))?.matches(site) ?? false
+            }
+        }
+    }
+
+    /// One modal for every permission prompt. Returns what the user allowed.
     func ask(_ context: WKWebExtensionContext, _ what: [String]) -> Bool {
         guard !what.isEmpty, !invalidated, installed.contains(where: { $0 === context }) else { return false }
         let allowed = ExtensionHooks.askAccess(context.webExtension.displayName, what)
@@ -397,7 +470,7 @@ extension ExtensionHost {
             return window
         }
         Trace.span("options order front") { window.makeKeyAndOrderFront(nil) }
-        pages.removeAll { !$0.window.isVisible }
+        pages.removeAll { !$0.window.isVisible && !$0.window.isMiniaturized }
         pages.append((context, window))
         Trace.span("options load") { _ = web.load(URLRequest(url: url)) }
     }
@@ -570,9 +643,66 @@ extension ExtensionHost {
         }, check: checkLifetime)
         // The callback validates before resuming us; removal can run in that gap.
         try checkLifetime()
+        if retiredIDs.remove(context.uniqueIdentifier) != nil {
+            await releasePages(from: context.uniqueIdentifier)
+            try checkLifetime()
+        }
         try controller.load(context)
         // Settings it set apply again; an engine's voices are offered (ExtensionChromeSettings, ExtensionSpeech).
         ExtensionHooks.loaded(self, context)
+    }
+
+    /// WebKit gives a page's script world its `browser` once and keeps that one after the
+    /// extension is unloaded, so after an update, or off and on, the extension's scripts were
+    /// dead in every open page until it was reloaded. With the old one gone, the load that
+    /// follows puts in the new.
+    // ponytail: a page in the back-forward cache keeps the old one; `_frames:` lists only
+    // what a tab shows. Reloading it helps, as before.
+    private func releasePages(from id: String) async {
+        let selector = NSSelectorFromString("_frames:")
+        let webs = TabStore.all.filter { $0.profileID == profileID }.flatMap(\.everyTab).compactMap(\.existingWeb)
+            .filter { $0.configuration.webExtensionController === controller && $0.responds(to: selector) }
+        guard !webs.isEmpty else { return }
+        let world = WKContentWorld.world(name: "WebExtension-" + id)
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            var waiting = webs.count, done = false
+            func finish() {
+                guard !done else { return }
+                done = true
+                continuation.resume()
+            }
+            for web in webs {
+                let reply: @convention(block) (NSObject?) -> Void = { [weak web] root in
+                    MainActor.assumeIsolated {
+                        // Too late: this would take the new one away.
+                        guard !done else { return }
+                        for frame in Self.frames(in: root) {
+                            web?.evaluateJavaScript("delete globalThis.browser; delete globalThis.chrome;", in: frame, in: world) { _ in }
+                        }
+                        waiting -= 1
+                        if waiting == 0 { finish() }
+                    }
+                }
+                web.perform(selector, with: unsafeBitCast(reply, to: AnyObject.self))
+            }
+            // A page that hangs does not hold up the update.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                finish()
+            }
+        }
+    }
+
+    private static func frames(in root: NSObject?) -> [WKFrameInfo] {
+        func read(_ node: NSObject, _ key: String) -> Any? {
+            node.responds(to: NSSelectorFromString(key)) ? node.value(forKey: key) : nil
+        }
+        var found: [WKFrameInfo] = [], waiting = root.map { [$0] } ?? []
+        while let node = waiting.popLast() {
+            if let info = (node as? WKFrameInfo) ?? read(node, "info") as? WKFrameInfo { found.append(info) }
+            waiting += read(node, "childFrames") as? [NSObject] ?? []
+        }
+        return found
     }
 }
 
@@ -601,8 +731,9 @@ extension ExtensionHost {
         for adapter in requestedWindows.values where adapter.presentation.context === context {
             add("TAB", adapter.presentation.web.url, adapter.presentation)
         }
-        for tab in myStores.flatMap(\.tabs) {
-            if let url = tab.existingWeb?.url, url.scheme == context.baseURL.scheme, url.host == context.baseURL.host { add("TAB", url, tab) }
+        // Not by the address alone, which a page a website was refused has too.
+        for tab in myStores.flatMap(\.tabs) where tab.extensionPageContext === context {
+            if let url = tab.existingWeb?.url, Self.ownsPage(url, context: context) { add("TAB", url, tab) }
         }
         return list
     }

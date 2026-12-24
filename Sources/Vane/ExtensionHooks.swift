@@ -39,6 +39,9 @@ import WebKit
     // The controller's delegate (ExtensionControllerDelegate); `ExtensionHost` keeps the state.
     /// Makes a new host its controller's delegate.
     package static var adoptDelegate: (ExtensionHost) -> Void = { _ in }
+    /// The page of an extension's own that the extension, one of its rules or a website sends
+    /// a tab to; nil when a website asks for one the extension does not share with it.
+    package static var sharedPage: (WKNavigationAction, WKWebExtensionContext) -> URL? = { _, _ in nil }
     /// An extension's options page, from the Site Control Center's menu.
     package static var openOptions: @MainActor (ExtensionHost, WKWebExtensionContext) async throws -> Void = { _, _ in }
     // Installing, updating, restoring and removing (ExtensionInstallFlow); `ExtensionHost` keeps the state.

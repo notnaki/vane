@@ -226,7 +226,7 @@ extension ExtensionHost {
             // ponytail: an update installs at once and restarts the extension, so its answer
             // reaches no one; one that needs the user's review waits on the Extensions page.
             let version = context.webExtension.version
-            guard try await installStore(source, automatic: true, review: { _ in false }) else { return ["status": "no_update"] }
+            guard try await updateFromStore(source) else { return ["status": "no_update"] }
             return ["status": "update_available", "version": entries.first { $0.path == path }?.version ?? version ?? ""]
         default:
             throw Failure("Vane does not answer \(operation).")

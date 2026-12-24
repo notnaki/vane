@@ -6,8 +6,8 @@ import SwiftUI
 /// A website-owned dialog. It owns its page, never a sidebar, Space or saved session.
 /// Retain the controller until native or scripted close tears down only this web view.
 @MainActor package final class WebsitePopupWindow: NSWindowController, NSWindowDelegate {
-    private(set) static var live: [WebsitePopupWindow] = []
-    let tab: Tab
+    package private(set) static var live: [WebsitePopupWindow] = []
+    package let tab: Tab
     private weak var origin: TabStore?
     private let opener: Tab.ID?
     private var observation: AnyCancellable?
