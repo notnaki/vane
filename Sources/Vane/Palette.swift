@@ -529,6 +529,8 @@ package struct CommandField: NSViewRepresentable {
     /// The field is its own previous and next key view. Only for a field whose `onKey`
     /// swallows Tab and Shift-Tab, so keyboard navigation never asks it for a neighbour.
     var closedKeyLoop = false
+    /// Paste and Go in the field's own menu, once the clipboard is in `text`. Nil: no such item.
+    var onPasteAndGo: (() -> Void)? = nil
     /// Return true to swallow the key; false lets the field editor have it.
     let onKey: (Key) -> Bool
 
@@ -537,7 +539,7 @@ package struct CommandField: NSViewRepresentable {
                  font: NSFont = Look.Typography.input.native, textColor: NSColor? = nil,
                  focusRequest: Int = 0, canFocus: @escaping () -> Bool = { true },
                  completion: String? = nil, closedKeyLoop: Bool = false,
-                 onKey: @escaping (Key) -> Bool) {
+                 onPasteAndGo: (() -> Void)? = nil, onKey: @escaping (Key) -> Bool) {
         _text = text
         self.prompt = prompt
         self.selectAll = selectAll
@@ -549,6 +551,7 @@ package struct CommandField: NSViewRepresentable {
         self.canFocus = canFocus
         self.completion = completion
         self.closedKeyLoop = closedKeyLoop
+        self.onPasteAndGo = onPasteAndGo
         self.onKey = onKey
     }
 
@@ -558,6 +561,7 @@ package struct CommandField: NSViewRepresentable {
     /// gets to see it — and the field has to be a subclass to override it.
     final class BarField: NSTextField {
         var onForget: () -> Bool = { false }
+        var onPasteAndGo: (() -> Void)?
         var onMount: (() -> Void)?
         var closedKeyLoop = false
         /// AppKit's password AutoFill check asks a newly focused text field for its
@@ -591,6 +595,27 @@ package struct CommandField: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if window != nil { onMount?() }
+        }
+        /// The field editor asks its delegate, which is this field, for its menu.
+        @objc(textView:menu:forEvent:atIndex:)
+        func editorMenu(_ editor: NSTextView, menu: NSMenu, event: NSEvent, index: Int) -> NSMenu? {
+            if onPasteAndGo != nil, let paste = menu.items.firstIndex(where: { $0.action == #selector(NSText.paste(_:)) }) {
+                let item = NSMenuItem(title: "Paste and Go", action: #selector(pasteAndGo(_:)), keyEquivalent: "")
+                item.target = self
+                menu.insertItem(item, at: paste + 1)
+            }
+            return menu
+        }
+        /// The editor's own paste, so macOS sees one and has nothing to ask about the clipboard.
+        @objc func pasteAndGo(_ sender: Any?) {
+            guard let editor = currentEditor() else { return }
+            editor.selectAll(nil)
+            editor.paste(nil)
+            if !editor.string.isEmpty { onPasteAndGo?() }
+        }
+        override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+            item.action == #selector(pasteAndGo(_:)) ? NSPasteboard.general.availableType(from: [.string]) != nil
+                : super.validateUserInterfaceItem(item)
         }
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
@@ -629,6 +654,7 @@ package struct CommandField: NSViewRepresentable {
         context.coordinator.parent = self
         context.coordinator.show(in: f)
         (f as? BarField)?.closedKeyLoop = closedKeyLoop
+        (f as? BarField)?.onPasteAndGo = onPasteAndGo
         if f.font != font { f.font = font }
         if let textColor, f.textColor != textColor { f.textColor = textColor }
         // The prompt is not fixed for the life of the field: ⇥ turns the bar into an
@@ -1515,7 +1541,9 @@ private struct PaletteSuggestionWatch: View, Equatable {
                                      : Look.Typography.input.native,
                                  focusRequest: fieldFocusRequest,
                                  canFocus: { acceptingInput }, completion: completion?.text,
-                                 closedKeyLoop: true, onKey: key)
+                                 closedKeyLoop: true,
+                                 onPasteAndGo: opensTyped ? { pasteAndGo() } : nil,
+                                 onKey: key)
                 }
                 if let candidate = bangCandidate {
                     Button { enterBang(candidate) } label: {
@@ -1909,6 +1937,20 @@ private struct PaletteSuggestionWatch: View, Equatable {
             // after that selection, while leaving newly focused fields and overlays alone.
             store.focusPage(from: previousPage)
         }
+    }
+
+    /// Whether the bar takes an address or a search, rather than an action, a tab or an extension's input.
+    private var opensTyped: Bool { !actionsOnly && keyword == nil && mode != .tabs }
+
+    /// What was pasted, as pasted: not what it completes to, nor a better match below it.
+    private func pasteAndGo() {
+        seededAddress = nil
+        completionAllowed = false
+        refresh(reset: false)
+        // Nothing but spaces is nothing to go to.
+        guard let typed = rows.firstIndex(where: { $0.id == "typed" }) else { return }
+        index = typed
+        activate()
     }
 
     /// The suggestion list belongs to the window, not to this view, so it has to be handed

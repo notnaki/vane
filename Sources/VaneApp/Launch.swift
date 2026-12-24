@@ -193,6 +193,7 @@ if args.first == "import" {
     ICloudController.shared.start()
     Screenshots.watch()
     Task { await AddToDock.mentionUpdates() }
+    LittleVaneHotKey.start()
     // Agent control: always on for a VANE_DATA_DIR copy, else only behind Settings' switch.
     ControlServer.apply()
     // Before the default-browser prompt, which waits on the user. A launch that recovered from
