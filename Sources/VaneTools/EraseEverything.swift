@@ -91,6 +91,11 @@ import VanePasswords
         FavouritePreviews.shared.preferencesChanged()
         let types = WKWebsiteDataStore.allWebsiteDataTypes().union(["_WKWebsiteDataTypeCredentials"])
         for id in ProfileManager.shared.profiles.map(\.id) {
+            // Extensions' `storage.local`/`.sync` live in the extension controller's own
+            // store, not the profile's website data, and a reinstalled extension gets the
+            // same context identifier, so whatever stays here comes back with it.
+            await ExtensionHost.removePersistentData(for: id)
+            removeExtensionState(for: id)
             FavouritePreviews.shared.beginClearing(profileID: id)
             defer { FavouritePreviews.shared.endClearing(profileID: id) }
             await ProfileManager.dataStore(for: id).removeData(ofTypes: types, modifiedSince: .distantPast)
@@ -118,6 +123,21 @@ import VanePasswords
             UserDefaults.standard.removePersistentDomain(forName: id)
         }
         UserDefaults.vane.synchronize()
+    }
+
+    /// What the controller keeps per extension beyond its storage (granted permissions,
+    /// rule state) sits in WebKit's folder for this controller. Only this instance's
+    /// controller folders go; `Default` only in this app's own WebKit folder.
+    private static func removeExtensionState(for profileID: UUID) {
+        guard profileID != Profile.incognito.id else { return }
+        let identifier = ExtensionHost.controllerIdentifier(for: profileID, dataDirectory: Store.overrideDirectory)
+        let library = URL.libraryDirectory.appendingPathComponent("WebKit")
+        var roots = Bundle.main.bundleIdentifier.map { [library.appendingPathComponent($0)] } ?? []
+        if identifier != nil { roots.append(library) }
+        for root in roots {
+            try? FileManager.default.removeItem(at: root.appendingPathComponent("WebExtensions")
+                .appendingPathComponent(identifier?.uuidString ?? "Default"))
+        }
     }
 
     /// The same detached shell `Updater.restart` uses: waits for this pid to go, then opens

@@ -286,6 +286,7 @@ extension ExtensionHost {
         legacyMetadata[path] = nil
         disabled.remove(path)
         ExtensionUserScriptsAPI.forget(path: path, profileID: profileID)
+        deniedSites[path] = nil
         saveManagement()
         setPins(pins.filter { $0 != path })
         if let runtimeID {
@@ -481,7 +482,7 @@ extension ExtensionHost {
             if enable {
                 try deactivate(path)
                 replaced = true
-                let context = try makeContext(ext, identity: identity, runtimeID: storeSource?.id,
+                let context = try makeContext(ext, path: path, identity: identity, runtimeID: storeSource?.id,
                     safariScheme: record.usesSafariWebExtensionScheme == true, pageHost: record.pageHost,
                     nativeMessagingErrorCompatibilityVersion: record.nativeMessagingErrorCompatibilityVersion)
                 candidates[path] = context
@@ -743,7 +744,7 @@ extension ExtensionHost {
                 for: record.required, optional: record.optional, safari: true)
             if enable {
                 try deactivate(path); replaced = true
-                let context = try makeContext(ext, identity: identity, runtimeID: candidate.source.runtimeID,
+                let context = try makeContext(ext, path: path, identity: identity, runtimeID: candidate.source.runtimeID,
                     nativeMessagingErrorCompatibilityVersion: record.nativeMessagingErrorCompatibilityVersion, safari: true)
                 candidates[path] = context
                 try await waitForDataPurge(candidate.source.runtimeID, checkLifetime: checkLifetime)
@@ -911,7 +912,7 @@ extension ExtensionHost {
         return URL(string: "\(scheme)://\(identity.lowercased())/")
     }
 
-    func makeContext(_ ext: WKWebExtension, identity: String, runtimeID: String? = nil, safariScheme: Bool = false, pageHost: String? = nil,
+    func makeContext(_ ext: WKWebExtension, path: String, identity: String, runtimeID: String? = nil, safariScheme: Bool = false, pageHost: String? = nil,
                              nativeMessagingErrorCompatibilityVersion: Int? = nil, safari: Bool = false) throws -> WKWebExtensionContext {
         if safari { markSafariPages(host: identity.lowercased()) }
         let context = WKWebExtensionContext(for: ext)
@@ -942,6 +943,9 @@ extension ExtensionHost {
             context.setPermissionStatus(.grantedExplicitly, for: permission)
         }
         for pattern in ext.requestedPermissionMatchPatterns.union(ext.allRequestedMatchPatterns) { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
+        for site in deniedSites[path] ?? [] {
+            if let pattern = try? WKWebExtension.MatchPattern(string: site) { context.setPermissionStatus(.deniedExplicitly, for: pattern) }
+        }
         return context
     }
 
@@ -970,7 +974,7 @@ extension ExtensionHost {
         // Record access is checked against the actual code before anything can execute.
         guard ExtensionAccess(ext) == record.required else { throw Failure("The accepted extension files changed. Choose " + (record.safari == nil ? "Update from Folder" : "Update from App") + " to validate and review a fresh copy.") }
         try checkLifetime()
-        let context = try makeContext(ext, identity: record.identity, runtimeID: record.safari?.runtimeID ?? record.store?.id,
+        let context = try makeContext(ext, path: path, identity: record.identity, runtimeID: record.safari?.runtimeID ?? record.store?.id,
             safariScheme: record.usesSafariWebExtensionScheme == true, pageHost: record.pageHost,
             nativeMessagingErrorCompatibilityVersion: record.nativeMessagingErrorCompatibilityVersion, safari: record.safari != nil)
         access?.apply(to: context)

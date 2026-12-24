@@ -15,6 +15,8 @@ import WebKit
         package let id: String
         package let url: URL
         package let name: String
+        /// The profile it was added from, as recorded at install.
+        package let profile: String?
     }
 
     private static var cache: [Installed]?
@@ -32,17 +34,74 @@ import WebKit
         return URL(fileURLWithPath: home).appendingPathComponent("Applications", isDirectory: true)
     }
 
+    /// The apps Vane installed, by bundle id: the scope, profile and name it asked for and the
+    /// code signature the installer gave the app. Only these claim links, and only while the
+    /// bundle still has that signature. Kept in Vane's own defaults and never backed up, since
+    /// they describe the apps on this Mac.
+    nonisolated package static let recordsKey = "WebAppsInstalled"
+    private static var records: [String: [String: String]] {
+        UserDefaults.vaneState.dictionary(forKey: recordsKey) as? [String: [String: String]] ?? [:]
+    }
+
+    /// Records the app just installed at `app`, with the signature the installer replied it
+    /// gave the app. False if that is not an ad-hoc cdhash requirement, or if the bundle at
+    /// `app` does not carry it under `id`. Records of apps no longer in ~/Applications (the
+    /// copies this install replaced, or ones the user trashed) are dropped.
+    package static func record(id: String, app: URL, signature: String, scope: URL, profile: UUID, name: String) -> Bool {
+        let hash = signature.dropFirst("cdhash H\"".count).dropLast()
+        guard id.hasPrefix(WebAppRules.bundlePrefix), !id.contains("\""),
+              signature.hasPrefix("cdhash H\""), signature.hasSuffix("\""), !hash.isEmpty, hash.allSatisfy(\.isHexDigit)
+        else { return false }
+        let requirement = "identifier \"\(id)\" and \(signature)"
+        guard verified(app, requirement: requirement) else { return false }
+        var all = records
+        all[id] = ["scope": scope.absoluteString, "profile": profile.uuidString, "name": name, "requirement": requirement]
+        if let apps = try? FileManager.default.contentsOfDirectory(at: applicationsFolder, includingPropertiesForKeys: nil) {
+            let present = Set(apps.compactMap { bundleID(of: $0) })
+            all = all.filter { present.contains($0.key) }
+        }
+        UserDefaults.vaneState.set(all, forKey: recordsKey)
+        reindex()
+        return true
+    }
+
+    /// The ids recorded for this site and profile: the copies a new install of it replaces.
+    package static func recordedIDs(scope: URL, profile: UUID) -> [String] {
+        records.filter { $0.value["scope"] == scope.absoluteString && $0.value["profile"] == profile.uuidString }
+            .map(\.key).sorted()
+    }
+
+    /// The bundle at `app` is the one recorded under `id`, signature and all.
+    package static func isRecorded(_ id: String, at app: URL) -> Bool {
+        guard let requirement = records[id]?["requirement"] else { return false }
+        return verified(app, requirement: requirement)
+    }
+
+    private static func bundleID(of app: URL) -> String? {
+        guard app.pathExtension == "app" else { return nil }
+        return NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))?["CFBundleIdentifier"] as? String
+    }
+
+    /// Bundles found under a recorded bundle id, with the recorded scope and name (never the
+    /// bundle's own plist). Found by id rather than by path so a rename in Finder still
+    /// routes; `open` checks the signature before it uses one.
     static func scan() -> [Installed] {
+        let known = records
+        guard !known.isEmpty else { return [] }
         let apps = (try? FileManager.default.contentsOfDirectory(at: applicationsFolder, includingPropertiesForKeys: nil)) ?? []
         return apps.compactMap { app in
-            guard app.pathExtension == "app",
-                  let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
-                  let id = info["CFBundleIdentifier"] as? String, id.hasPrefix(WebAppRules.bundlePrefix),
-                  let scope = (info[WebAppRules.scopeKey] as? String).flatMap(URL.init(string:))
+            guard let id = bundleID(of: app), let record = known[id],
+                  let scope = record["scope"].flatMap(URL.init(string:))
             else { return nil }
             return Installed(scope: scope, id: id, url: app,
-                             name: info["CFBundleDisplayName"] as? String ?? app.deletingPathExtension().lastPathComponent)
+                             name: record["name"] ?? app.deletingPathExtension().lastPathComponent,
+                             profile: record["profile"])
         }
+    }
+
+    /// The bundle still carries the signature recorded at install.
+    static func verified(_ app: URL, requirement: String) -> Bool {
+        AppIconPersistence.verified(app, requirement: requirement)
     }
 
     package static func reindex() { cache = nil }
@@ -51,7 +110,7 @@ import WebKit
     package static func app(for url: URL, profile: UUID? = nil) -> Installed? {
         let all = installed
         guard !all.isEmpty else { return nil }
-        guard let id = WebAppRules.route(url, apps: all.map { ($0.scope, $0.id) }, profile: profile?.uuidString)
+        guard let id = WebAppRules.route(url, apps: all.map { ($0.scope, $0.id, $0.profile) }, profile: profile?.uuidString)
         else { return nil }
         return all.first { $0.id == id }
     }
@@ -65,7 +124,18 @@ import WebKit
         if let sender, installed.contains(where: { $0.id == sender && WebAppRules.inScope(url, scope: $0.scope) }) {
             return false
         }
-        guard let app = app(for: url, profile: profile) else { return false }
+        // Checked here, right before the hand-over, rather than at scan: one bundle's hash
+        // per routed link.
+        func find() -> Installed? {
+            guard let id = app(for: url, profile: profile)?.id else { return nil }
+            return installed.first { $0.id == id && isRecorded(id, at: $0.url) }
+        }
+        var target = find()
+        if target == nil, app(for: url, profile: profile) != nil {
+            reindex()   // renamed in Finder since the last scan
+            target = find()
+        }
+        guard let app = target else { return false }
         NSWorkspace.shared.open([url], withApplicationAt: app.url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
             guard error != nil else { return }
             Task { @MainActor in

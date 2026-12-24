@@ -89,6 +89,16 @@ final class ScriptletTests: XCTestCase {
                        .rule(.init(include: ["example.com"], exclude: [], call: ["set-constant", "a", "bogus"], exception: true)))
     }
 
+    func testSetConstantAcceptsOnlySmallIntegers() {
+        for value in ["0", "32767", "-32767"] {
+            guard case .rule = Scriptlets.parse("example.com##+js(set-constant, a, \(value))") else { XCTFail(value); continue }
+        }
+        for value in ["32768", "-32768", "\(Int.max)", "\(Int.min)", "-9223372036854775809"] {
+            XCTAssertEqual(Scriptlets.parse("example.com##+js(set-constant, a, \(value))"),
+                           .unsupported("Unsupported scriptlet arguments"), value)
+        }
+    }
+
     func testTableStopsGrowingAtItsLimit() {
         let pad = String(repeating: "x", count: 1000)
         let filters = (0..<2000).map { "site\($0).test##+js(set, v\($0)\(pad), true)" }.joined(separator: "\n")

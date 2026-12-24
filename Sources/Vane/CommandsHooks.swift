@@ -6,6 +6,6 @@ import Foundation
 @MainActor package enum CommandsHooks {
     /// Instant Links' Shift+Return fetch: the top organic result for one query, or nil.
     /// nil (also the default) means `InstantLinks.targets` opens its results-page fallback.
-    package static var topResult: @MainActor @Sendable (_ query: String, _ isPrivate: Bool,
-                                                        _ session: URLSession?) async -> URL? = { _, _, _ in nil }
+    package static var topResult: @MainActor @Sendable (_ query: String, _ isPrivate: Bool, _ profileID: UUID,
+                                                        _ session: URLSession?) async -> URL? = { _, _, _, _ in nil }
 }

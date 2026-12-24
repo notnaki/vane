@@ -14,9 +14,14 @@ import vane
     var secretContext = UUID()
     var forgetting: [String: Task<Void, Never>] = [:]
     private var closing: Any?
-    private var workspaceObservers: [Any] = []
+    private var session: AnyCancellable?
+    private let sessionLock: AnyPublisher<Notification, Never>
     private var editExpires: ContinuousClock.Instant?
     private var editExpiry: Task<Void, Never>?
+
+    init(sessionLock: AnyPublisher<Notification, Never>? = nil) {
+        self.sessionLock = sessionLock ?? SessionLock.publisher()
+    }
 
     func beginEditing(_ id: String, account: String, password: String, lifetime: Duration = .seconds(300)) {
         forget()
@@ -50,22 +55,17 @@ import vane
 
     func watchSettingsClose() {
         if closing == nil { closing = SettingsWindow.onClose { [weak self] in self?.forget() } }
-        guard workspaceObservers.isEmpty else { return }
+        guard session == nil else { return }
         // Not on app switch or key-window loss: copying something from elsewhere mid-edit
         // is normal. Locking the screen or sleeping ends the authorization.
-        for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification] {
-            workspaceObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.forget() }
-            })
-        }
+        session = sessionLock.sink { [weak self] _ in self?.forget() }
     }
 
     func stopWatching() {
         forget()
         if let closing { NotificationCenter.default.removeObserver(closing) }
         closing = nil
-        workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
-        workspaceObservers.removeAll()
+        session = nil
     }
 }
 
@@ -113,9 +113,7 @@ import vane
     private var context: LAContext?
     private var lastInteraction = ContinuousClock.now
     private var expiry: Task<Void, Never>?
-    /// ponytail: never removed — the app has one lock for its lifetime, and the blocks hold
-    /// it weakly, so a test's short-lived lock leaves only inert observers behind.
-    private var observers: [Any] = []
+    private var session: AnyCancellable?
     private var closing: Any?
     private var interaction: Any?
 
@@ -132,14 +130,8 @@ import vane
         else if let authenticate { self.inline = { _, reason, done in authenticate(reason, done) } }
         else { self.inline = { Passwords.authenticateInline($0, $1, $2) } }
         guard observing else { return }
-        for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification] {
-            observers.append(workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.lock() }
-            })
-        }
-        observers.append(distributed.addObserver(
-            forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.lock() } })
+        session = SessionLock.publisher(workspace: workspace, distributed: distributed)
+            .sink { [weak self] _ in self?.lock() }
     }
 
     func isUnlocked(_ profile: UUID) -> Bool { !Self.required || unlockedProfile == profile }

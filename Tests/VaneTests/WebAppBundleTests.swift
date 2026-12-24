@@ -1,0 +1,129 @@
+import Foundation
+import XCTest
+@testable import VaneCore
+@testable import VaneMenu
+@testable import vane
+
+/// The installer's choice of which existing apps an install may replace, and its check of the
+/// template it copies. Nothing built here is ever launched.
+final class WebAppBundleTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: folder) }
+
+    @discardableResult
+    private func fakeApp(_ name: String, id: String, scope: String?) throws -> URL {
+        let app = folder.appendingPathComponent(name + ".app")
+        let contents = app.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        var plist: [String: Any] = ["CFBundleIdentifier": id]
+        if let scope { plist[WebAppRules.scopeKey] = scope }
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        return app
+    }
+
+    func testWebAppIDsHaveThePrefixAndExactlyTheHexDigits() {
+        let prefix = WebAppRules.bundlePrefix
+        XCTAssertTrue(WebAppBundle.isWebAppID(prefix + String(repeating: "a", count: 32), hexDigits: 32))
+        XCTAssertTrue(WebAppBundle.isWebAppID(prefix + "0123456789ab", hexDigits: 12))
+        XCTAssertFalse(WebAppBundle.isWebAppID(prefix + "0123456789ab", hexDigits: 32))
+        XCTAssertFalse(WebAppBundle.isWebAppID(prefix + "0123456789AB", hexDigits: 12))
+        XCTAssertFalse(WebAppBundle.isWebAppID(prefix + "0123456789a\"", hexDigits: 12))
+        XCTAssertFalse(WebAppBundle.isWebAppID("com.example." + "0123456789ab", hexDigits: 12))
+        XCTAssertTrue(WebAppBundle.isWebAppID(WebAppRules.newBundleID(), hexDigits: 32))
+    }
+
+    func testOnlyTheSameIDAndScopeIsReplaceable() throws {
+        let id = WebAppRules.newBundleID(), other = WebAppRules.newBundleID()
+        let scope = URL(string: "https://example.com/")!
+        let same = try fakeApp("Same", id: id, scope: scope.absoluteString)
+        let otherScope = try fakeApp("Other Scope", id: id, scope: "https://other.example/")
+        let noScope = try fakeApp("No Scope", id: id, scope: nil)
+        let otherID = try fakeApp("Other ID", id: other, scope: scope.absoluteString)
+        XCTAssertTrue(WebAppBundle.replaceable(same, ids: [id], scope: scope))
+        XCTAssertFalse(WebAppBundle.replaceable(otherScope, ids: [id], scope: scope))
+        XCTAssertFalse(WebAppBundle.replaceable(noScope, ids: [id], scope: scope))
+        XCTAssertFalse(WebAppBundle.replaceable(otherID, ids: [id], scope: scope))
+        XCTAssertTrue(WebAppBundle.replaceable(otherID, ids: [id, other], scope: scope))
+    }
+
+    func testAnotherSitesAppUnderTheSameIDFailsTheInstall() throws {
+        let id = WebAppRules.newBundleID()
+        let theirs = try fakeApp("Theirs", id: id, scope: "https://other.example/")
+        let request = ["name": "Mine", "bundleID": id, "startURL": "https://example.com/", "scope": "https://example.com/"]
+        let icon = Data(count: 1024 * 1024 * 4)
+        XCTAssertThrowsError(try WebAppBundle.build(template: folder.appendingPathComponent("missing.app"),
+                                                    templateRequirement: "", request: request,
+                                                    icon: icon, entitlements: folder, into: folder))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: theirs.path))
+    }
+
+    func testMalformedReplacedIDsFailTheInstall() throws {
+        let request = ["name": "Mine", "bundleID": WebAppRules.newBundleID(), "startURL": "https://example.com/",
+                       "scope": "https://example.com/", "replaces": "com.apple.Safari"]
+        XCTAssertThrowsError(try WebAppBundle.build(template: folder, templateRequirement: "", request: request,
+                                                    icon: Data(count: 1024 * 1024 * 4), entitlements: folder, into: folder))
+    }
+
+    func testOnlyAppsFromBeforePerInstallIDsAreOutdated() throws {
+        let old = WebAppRules.legacyBundleID(scope: URL(string: "https://example.com/")!, profile: "p")
+        try fakeApp("Old", id: old, scope: "https://example.com/")
+        try fakeApp("New", id: WebAppRules.newBundleID(), scope: "https://example.com/")
+        try fakeApp("No Scope", id: old, scope: nil)
+        try fakeApp("Other", id: "com.example.app", scope: "https://example.com/")
+        let found = WebAppBundle.outdated(in: folder)
+        XCTAssertEqual(found.map(\.name), ["Old"])
+        XCTAssertEqual(found.map(\.id), [old])
+    }
+
+    func testTheTemplateMustHaveTheServicesSignerOrItsOwnHash() {
+        let signer = " and anchor apple generic and certificate leaf[subject.OU] = ABCDE12345"
+        XCTAssertEqual(WebAppBundle.templateRequirement(service: "identifier \"\(WebAppBundle.serviceName)\"" + signer,
+                                                        template: "cdhash H\"00\""),
+                       "identifier \"io.github.notnaki.vane.webapp.template\"" + signer)
+        XCTAssertEqual(WebAppBundle.templateRequirement(service: "cdhash H\"11\"", template: "cdhash H\"00\""), "cdhash H\"00\"")
+        XCTAssertNil(WebAppBundle.templateRequirement(service: "cdhash H\"11\"", template: nil))
+    }
+
+    func testOnlyAnUnchangedTemplateIsInstalled() throws {
+        let fm = FileManager.default
+        let template = folder.appendingPathComponent("Template.app")
+        let macOS = template.appendingPathComponent("Contents/MacOS")
+        try fm.createDirectory(at: macOS, withIntermediateDirectories: true)
+        let host = macOS.appendingPathComponent("Host")
+        try Data(contentsOf: URL(fileURLWithPath: "/usr/bin/true")).write(to: host)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: host.path)
+        let plist: [String: Any] = ["CFBundleIdentifier": WebAppRules.bundlePrefix + "template",
+                                    "CFBundleExecutable": "Host", "CFBundlePackageType": "APPL"]
+        let plistURL = template.appendingPathComponent("Contents/Info.plist")
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: plistURL)
+        let sign = try Process.run(URL(fileURLWithPath: "/usr/bin/codesign"), arguments: ["--force", "--sign", "-", template.path])
+        sign.waitUntilExit()
+        XCTAssertEqual(sign.terminationStatus, 0)
+        let requirement = try XCTUnwrap(AppIconPersistence.signingRequirement(for: template))
+
+        let entitlements = folder.appendingPathComponent("Test.entitlements")
+        try PropertyListSerialization.data(fromPropertyList: [String: Any](), format: .xml, options: 0).write(to: entitlements)
+        let id = WebAppRules.newBundleID()
+        let request = ["name": "Mine", "bundleID": id, "startURL": "https://example.com/", "scope": "https://example.com/"]
+        let icon = Data(count: 1024 * 1024 * 4)
+        let apps = folder.appendingPathComponent("Applications")
+        let built = try WebAppBundle.build(template: template, templateRequirement: requirement, request: request,
+                                           icon: icon, entitlements: entitlements, into: apps)
+        XCTAssertTrue(AppIconPersistence.verified(built.app, requirement: "identifier \"\(id)\" and (\(built.signature))"))
+
+        var changed = plist
+        changed["CFBundleExecutable"] = "Other"
+        try PropertyListSerialization.data(fromPropertyList: changed, format: .xml, options: 0).write(to: plistURL)
+        let second = folder.appendingPathComponent("Second")
+        XCTAssertThrowsError(try WebAppBundle.build(template: template, templateRequirement: requirement, request: request,
+                                                    icon: icon, entitlements: entitlements, into: second))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: second.path), [])
+    }
+}

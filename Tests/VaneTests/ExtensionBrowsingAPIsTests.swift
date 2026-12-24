@@ -179,5 +179,7 @@ import XCTest
         XCTAssertTrue(mhtml.contains("Content-Location: https://example.com/frameX-Injected: 1\r\n"), "No header comes from the page")
         XCTAssertTrue(mhtml.hasSuffix("--B--\r\n"))
         XCTAssertThrowsError(try ExtensionPageCaptureAPI.mhtml(Data("not a plist".utf8), title: "", date: .now))
+        XCTAssertEqual(ExtensionPageCaptureAPI.mainResourceURL(data), URL(string: "https://example.com/"))
+        XCTAssertNil(ExtensionPageCaptureAPI.mainResourceURL(Data("not a plist".utf8)))
     }
 }

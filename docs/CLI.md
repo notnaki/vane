@@ -13,7 +13,8 @@ page as real, trusted events without moving your mouse or bringing Vane to the f
   While it's off there is no socket at all. Only this switch turns it on: the setting is kept
   with a mark in Vane's own keychain, so `defaults write` alone can't (an unsigned build can't turn it on).
 - **A test copy:** a Vane started with `VANE_DATA_DIR=<empty folder>` always listens. It
-  holds none of your data. Point `vane` at it with the same `VANE_DATA_DIR` or `--data-dir`.
+  holds none of your data (pointed at a real Vane's data folder, or one inside or around it,
+  it needs the switch too). Point `vane` at it with the same `VANE_DATA_DIR` or `--data-dir`.
 
 Put it on your `PATH` and give your agent the skill:
 

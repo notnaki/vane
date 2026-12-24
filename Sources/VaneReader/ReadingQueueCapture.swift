@@ -21,7 +21,7 @@ import vane
         do {
             let repository = try ReadingQueueStore.shared(profileID: store.profileID, directory: Store.directory)
             var alreadySaved = false
-            let article = try await Self.capture(tab: tab, in: store, repository: repository, images: ReadingQueueImages(), onAlreadySaved: { alreadySaved = true })
+            let article = try await Self.capture(tab: tab, in: store, repository: repository, images: ReadingQueueImages(profileID: store.profileID), onAlreadySaved: { alreadySaved = true })
             let text = alreadySaved ? "Already saved." : (article.missingImages > 0 ? "Article saved. Some images were unavailable." : "Article saved for offline reading.")
             Motion.list { messages[tab.id] = text }
             let title = alreadySaved ? "Already saved" : (article.missingImages > 0 ? "Saved without some images" : "Saved to Reading Queue")

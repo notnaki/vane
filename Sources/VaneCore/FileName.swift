@@ -10,8 +10,14 @@ public enum FileName {
     }
 
     /// The above, and never a hidden file: a page naming its download `.zshrc` saves `zshrc`.
+    /// Scalar by scalar, as the disk reads it.
     public static func safe(_ name: String) -> String {
-        String(withoutBidiControls(name).drop { $0 == "." })
+        String(withoutBidiControls(name).unicodeScalars.drop(while: hides))
+    }
+
+    /// A dot, or something unseen that stands before one.
+    static func hides(_ scalar: Unicode.Scalar) -> Bool {
+        scalar == "." || scalar.properties.isGraphemeExtend || scalar.properties.isDefaultIgnorableCodePoint
     }
 
     /// `name` in two, so that a number can go between them: "logs" and ".tar.gz". The first is

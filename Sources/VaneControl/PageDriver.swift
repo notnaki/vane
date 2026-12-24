@@ -92,9 +92,8 @@ import VaneTools
             let text = try await js(web, "return (document.querySelector('main, [role=main], article') || document.body)?.innerText || ''",
                                     timeout: 5) as? String ?? ""
             // Plain page text, escaped like Reader's: it must not read as headings or links.
-            let body = ControlMarkdown.escapeLines(text.trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: "[", with: "\\["))
-            return (title.isEmpty ? "" : "# " + title + "\n\n") + body
+            let body = ControlMarkdown.escapeLines(ControlMarkdown.plainText(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+            return (title.isEmpty ? "" : ControlMarkdown.heading(title) + "\n\n") + body
         },
         Method(name: "browse.get", summary: "what (attr|value|html|box), selector, [name]", .reads) { r in
             let (web, tab) = try page(r)
@@ -148,21 +147,21 @@ import VaneTools
                 return "focused the <select> instead of opening its menu; pick with `vane browse select SEL VALUE…` (options: "
                     + options.map(quoted).joined(separator: ", ") + ")"
             }
-            let point = try await center(selector, web)
+            let (point, doc) = try await center(selector, web)
             // The page still gets its contextmenu event; Vane's native menu doesn't open.
             let menus = right ? web as? LinkContextWebView : nil
-            menus?.suppressMenusUntil = ProcessInfo.processInfo.systemUptime + 2
             // Once the click is in, the user's own next right click opens its menu again.
             defer { menus?.suppressMenusUntil = 0 }
-            try await delivered(right ? "contextmenu" : "click", web) {
+            try await delivered(right ? "contextmenu" : "click", web, in: doc) {
+                menus?.suppressMenusUntil = ProcessInfo.processInfo.systemUptime + 2
                 try click(web, at: point, count: r.bool("double") ? 2 : 1, right: right)
             }
             return nil
         },
         Method(name: "browse.hover", summary: "selector", .acts) { r in
             let (web, tab) = try page(r)
-            let point = try await center(of: r.require("selector"), web, tab)
-            try await delivered("mousemove", web) { try mouse(.mouseMoved, web, at: point, count: 0) }
+            let (point, doc) = try await center(of: r.require("selector"), web, tab)
+            try await delivered("mousemove", web, in: doc) { try mouse(.mouseMoved, web, at: point, count: 0) }
             return nil
         },
         Method(name: "browse.fill", summary: "selector, text (replaces the value) | fields [[selector, text]…]", .acts) { r in
@@ -176,13 +175,14 @@ import VaneTools
         },
         Method(name: "browse.type", summary: "selector, text (types at the end)", .acts) { r in
             let (web, tab) = try page(r)
-            _ = try await js(web, """
+            let doc = try await js(web, """
                 const el = V.find(sel); el.focus();
                 if (el.setSelectionRange && typeof el.value === 'string') { try { el.setSelectionRange(el.value.length, el.value.length); } catch {} }
-                """, ["sel": try resolve(r.require("selector"), tab)])
+                return V.doc;
+                """, ["sel": try resolve(r.require("selector"), tab)]) as? String
             await mounted(web)
             let text = try r.require("text")
-            try await delivered("input", web) { try insert(text, web) }
+            try await delivered("input", web, in: doc) { try insert(text, web) }
             return nil
         },
         Method(name: "browse.press", summary: "key, e.g. Enter, Control+a, Meta+Shift+K", .acts) { r in
@@ -242,7 +242,8 @@ import VaneTools
 
     /// Replaces a field's value with `text`, typed as a person would.
     static func fill(_ selector: [String: Any], _ text: String, _ web: WKWebView) async throws {
-        let picked = try await js(web, """
+        // The document typed text goes to; nil once the field has its value.
+        let doc = try await js(web, """
             const el = V.find(sel); el.focus();
             // These take a value from a picker, not typed text.
             const example = {date: '2026-12-31', time: '09:30', 'datetime-local': '2026-12-31T09:30', month: '2026-12',
@@ -258,36 +259,38 @@ import VaneTools
               if (el.value !== old) {
                 el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true}));
               }
-              return true;
+              return null;
             }
             if (el.select) el.select();
             else { const range = document.createRange(); range.selectNodeContents(el);
                    const s = getSelection(); s.removeAllRanges(); s.addRange(range); }
             if (!text) { document.execCommand('delete'); if ('value' in el && el.value) { el.value = '';
               el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); } }
-            """, ["sel": selector, "text": text]) as? Bool ?? false
-        if picked { return }
+            return V.doc;
+            """, ["sel": selector, "text": text]) as? String
+        guard let doc else { return }
         await mounted(web)
-        if !text.isEmpty { try await delivered("input", web) { try insert(text, web) } }
+        if !text.isEmpty { try await delivered("input", web, in: doc) { try insert(text, web) } }
     }
 
     /// Clicks a checkbox that isn't `want` yet, then reads it again.
     static func check(_ selector: [String: Any], _ want: Bool, _ web: WKWebView) async throws {
-        let reachable = try await js(web, """
+        // The document to click in, "" when the script has clicked already, nil when nothing needs doing.
+        let doc = try await js(web, """
             const el = V.find(sel);
             if (V.ticked(el) === want) return null;
             let at;
             try { at = V.center(sel); } catch {}
             const hit = at && el.getRootNode().elementFromPoint(at.x, at.y), link = hit?.closest('a[href]');
             // A styled box is often clipped away under something else: a click there would hit that.
-            if (hit && (!link || link.contains(el)) && (el.contains(hit) || hit.closest('label')?.control === el)) return true;
+            if (hit && (!link || link.contains(el)) && (el.contains(hit) || hit.closest('label')?.control === el)) return V.doc;
             (el.control || el).click();
-            return false;
-            """, ["sel": selector, "want": want]) as? Bool
-        guard let reachable else { return }
-        if reachable {
-            let point = try await center(selector, web)
-            try await delivered("click", web) { try click(web, at: point, count: 1, right: false) }
+            return '';
+            """, ["sel": selector, "want": want]) as? String
+        guard let doc else { return }
+        if !doc.isEmpty {
+            let (point, _) = try await center(selector, web)
+            try await delivered("click", web, in: doc) { try click(web, at: point, count: 1, right: false) }
         }
         for _ in 0..<20 {
             // No answer: the click opened a dialog, left the page or took the box away.
@@ -323,15 +326,19 @@ import VaneTools
 
     /// http, https, about:blank or nothing yet. Checked again before every script, snapshot
     /// and native event, since the page can change during a request (`call`, `window(of:)`).
-    nonisolated static func onWeb(_ url: URL?) -> Bool {
-        guard let url else { return true }
-        return ["http", "https"].contains(url.scheme?.lowercased() ?? "") || url.absoluteString == "about:blank"
+    /// A blank pop-up holds what its opener wrote, so it counts only when `creator`, the
+    /// opener's scheme, is on the web too.
+    nonisolated static func onWeb(_ url: URL?, creator: String? = nil) -> Bool {
+        let web = ["http", "https"]
+        guard let url, url.absoluteString != "about:blank" else { return creator.map { web.contains($0.lowercased()) } ?? true }
+        return web.contains(url.scheme?.lowercased() ?? "")
     }
 
     /// `url` names a load's destination while the page before it is still on screen, so the
     /// page showing (`Tab.currentURL`) has to be on the web too.
     private static func isOnWeb(_ web: WKWebView) -> Bool {
-        onWeb(web.url) && onWeb((web as? LinkContextWebView)?.navigationOwner?.currentURL)
+        let view = web as? LinkContextWebView
+        return onWeb(web.url, creator: view?.creatorScheme) && onWeb(view?.navigationOwner?.currentURL, creator: view?.creatorScheme)
     }
 
     static func onWeb(_ web: WKWebView) throws { guard isOnWeb(web) else { throw offWeb } }
@@ -490,7 +497,7 @@ import VaneTools
             if (!b.width && !b.height) fail('that element has no size on screen');
             // A link wrapped over lines has a box per line; the middle of them all can miss it.
             const line = [...el.getClientRects()].find(r => r.width && r.height) || b;
-            return {x: line.left + line.width / 2, y: line.top + line.height / 2, box: [b.left, b.top, b.width, b.height]};
+            return {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: [b.left, b.top, b.width, b.height]};
           };
           // How many of each event the page has seen, so native input can be waited for.
           const counts = {};
@@ -565,11 +572,13 @@ import VaneTools
         try Task.checkCancellation()
         try onWeb(web)
         // Checked again in the document the script runs in, which may have replaced the one
-        // checked above; about:blank counts only when it isn't an extension's. A thrown string,
+        // checked above; about:blank counts only when it isn't an extension's and its opener
+        // is on the web (a file's origin reads as null, like an opaque one). A thrown string,
         // not an Error: the source below shares this function and could declare its own `Error`.
+        let blank = onWeb(nil, creator: (web as? LinkContextWebView)?.creatorScheme)
         let wrapped = """
             if (!/^https?:$/.test(location.protocol)
-                && !(location.href === 'about:blank' && /^(null|https?:.*)$/.test(self.origin))) throw 'off_web';
+                && !(\(blank) && location.href === 'about:blank' && /^(null|https?:.*)$/.test(self.origin))) throw 'off_web';
             // Half an emoji, from cutting text at a length, is JSON that Foundation refuses to read.
             const __text = (k, x) => typeof x === 'string' ? x.toWellFormed() : x;
             const __out = v => { try { return JSON.stringify(v === undefined ? null : v, __text); } catch (e) { return JSON.stringify(String(v), __text); } };
@@ -601,14 +610,25 @@ import VaneTools
     /// The agent's script as an expression if it parses as one, else as statements. Decided
     /// by parsing alone (JavaScriptCore's syntax check runs nothing), so the script runs
     /// once: a SyntaxError it throws at run time is its own, not a reason to run it again.
-    nonisolated static func evalBody(_ source: String) -> String {
-        let expression = "(async () => (\n\(source)\n))()"
-        let context = JSGlobalContextCreate(nil)
-        defer { JSGlobalContextRelease(context) }
-        // Checked inside a function, the way callAsyncJavaScript compiles it.
-        let script = JSStringCreateWithUTF8CString("(function () { return " + expression + "; })")
-        defer { JSStringRelease(script) }
-        return JSCheckScriptSyntax(context, script, nil, 0, nil) ? expression : "(async () => {\n\(source)\n})()"
+    ///
+    /// The text is parsed on its own first, an expression between brackets as well as
+    /// parentheses.
+    nonisolated static func evalBody(_ source: String) throws -> String {
+        let context = JSContext()
+        context?.setObject(source as NSString, forKeyedSubscript: "source" as NSString)
+        let verdict = context?.evaluateScript(#"""
+            (() => {
+              const AsyncFunction = (async () => {}).constructor;
+              const error = body => { try { new AsyncFunction(body); return ''; } catch (e) { return String(e); } };
+              if (!error('return (\n' + source + '\n);') && !error('return [\n' + source + '\n];')) return 'expression';
+              return error(source);
+            })()
+            """#)?.toString() ?? "SyntaxError"
+        switch verdict {
+        case "expression": return "(async () => (\n\(source)\n))()"
+        case "": return "(async () => {\n\(source)\n})()"
+        default: throw ControlError("page_error", verdict)
+        }
     }
 
     // MARK: Selectors and refs
@@ -1031,38 +1051,55 @@ import VaneTools
 
     // MARK: Native input
 
-    /// Where `selector`'s middle is, in the web view's window, scrolled into view first.
-    private static func center(of selector: String, _ web: WKWebView, _ tab: Tab) async throws -> NSPoint {
+    /// Where `selector`'s middle is, in the web view's window, scrolled into view first, and
+    /// the document it was found in.
+    private static func center(of selector: String, _ web: WKWebView, _ tab: Tab) async throws -> (NSPoint, String) {
         try await center(try resolve(selector, tab), web)
     }
 
-    private static func center(_ selector: [String: Any], _ web: WKWebView) async throws -> NSPoint {
+    private static func center(_ selector: [String: Any], _ web: WKWebView) async throws -> (NSPoint, String) {
         await mounted(web)
         guard let point = try await js(web, "return V.center(sel)", ["sel": selector]) as? [String: Any],
-              let x = point["x"] as? Double, let y = point["y"] as? Double else {
+              let x = point["x"] as? Double, let y = point["y"] as? Double,
+              let doc = point["doc"] as? String else {
             throw ControlError("page_error", "no position for that element")
         }
         let zoom = web.pageZoom
-        return web.convert(NSPoint(x: x * zoom, y: web.isFlipped ? y * zoom : web.bounds.height - y * zoom), to: nil)
+        return (web.convert(NSPoint(x: x * zoom, y: web.isFlipped ? y * zoom : web.bounds.height - y * zoom), to: nil), doc)
     }
 
     /// Native events reach the page's process a moment after they are sent, so the next
     /// command could otherwise read the page from before them. Waits (up to a second) for the
     /// page to see a `type` event, or for the document to go, as a click on a link makes it.
-    private static func delivered(_ type: String, _ web: WKWebView, _ send: () throws -> Void) async throws {
-        func seen() async -> (String, Int)? {
-            guard let r = try? await js(web, "return [V.doc, V.count(type)]", ["type": type], timeout: 0.5) as? [Any],
-                  r.count == 2, let doc = r[0] as? String, let n = r[1] as? Int else { return nil }
+    ///
+    /// `located` is the document the target was found in. Nothing is sent until the page says
+    /// that document is still showing, or, without one, that it answers at all; a slow page
+    /// gets a second, longer try. Returns the document the event went to.
+    @discardableResult
+    private static func delivered(_ type: String, _ web: WKWebView, in located: String? = nil,
+                                  _ send: () throws -> Void) async throws -> String {
+        func seen(_ timeout: Double) async throws -> (String, Int) {
+            guard let r = try await js(web, "return [V.doc, V.count(type)]", ["type": type], timeout: timeout) as? [Any],
+                  r.count == 2, let doc = r[0] as? String, let n = r[1] as? Int else { throw busy }
             return (doc, n)
         }
-        let before = await seen()
+        let before: (String, Int)
+        if let quick = try? await seen(0.5) { before = quick } else { before = try await seen(3) }
         try Task.checkCancellation()
+        try sameDocument(located, before.0)
         try send()
         for _ in 0..<40 {
-            guard let before, let now = await seen() else { return }
-            if now.0 != before.0 || now.1 > before.1 { return }
+            guard let now = try? await seen(0.5) else { break }
+            if now.0 != before.0 || now.1 > before.1 { break }
             try await Task.sleep(for: .milliseconds(25))
         }
+        return before.0
+    }
+
+    /// Refuses input for a document that is no longer the one showing.
+    nonisolated static func sameDocument(_ located: String?, _ showing: String) throws {
+        guard let located, located != showing else { return }
+        throw ControlError("stale_ref", "the page changed before the input was sent, so nothing was sent; run `vane browse snapshot` again")
     }
 
     /// A tab just opened or activated reaches its window a moment later.
@@ -1177,10 +1214,10 @@ import VaneTools
     }
 
     static func press(_ key: KeyPress, _ web: WKWebView) async throws {
-        if key.command != nil { _ = try? await js(web, "V.watchKey()", timeout: 0.5) }
-        try await delivered("keyup", web) { try send(key, web) }
+        let watched = key.command == nil ? nil : (try? await js(web, "V.watchKey(); return V.doc", timeout: 0.5)) as? String
+        let doc = try await delivered("keyup", web, in: watched) { try send(key, web) }
         // AppKit turns these into commands in its menus, which a synthesized key never reaches.
-        guard let command = key.command, (try? await js(web, "return V.keyTaken()", timeout: 0.5)) as? Bool == false else { return }
+        guard let command = key.command, (try? await js(web, "return V.doc === doc ? V.keyTaken() : null", ["doc": doc], timeout: 0.5)) as? Bool == false else { return }
         let selector = NSSelectorFromString(command)
         if web.responds(to: selector) { web.perform(selector, with: nil) }
         else if command == "undo:" { web.undoManager?.undo() }

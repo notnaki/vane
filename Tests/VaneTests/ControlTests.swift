@@ -268,6 +268,18 @@ final class ControlTests: XCTestCase {
             """)
     }
 
+    func testEscapesWorkByScalar() {
+        XCTAssertTrue(ControlMarkdown.fence("```\u{301}\nx", inline: false).hasPrefix("````\n"))
+        XCTAssertEqual(ControlMarkdown.escapeLines("a\r\n# b\n>\u{301} c"), "a\n\\# b\n\\>\u{301} c")
+        XCTAssertEqual(ControlMarkdown.render(title: "Story\r\n\n# Two [x](https://a.test)", nodes: [], page: nil),
+                       "# Story # Two \\[x](https://a.test)", "a title is one line, and holds no link")
+        XCTAssertEqual(ControlMarkdown.plainText("\\[x](https://a.test)"), "\\\\\\[x](https://a.test)")
+        let quoted = Reader.Node(e: "blockquote", c: [Reader.Node(e: "pre", c: [Reader.Node(x: "a\r\n# b")])])
+        XCTAssertTrue(ControlMarkdown.render(title: "", nodes: [quoted], page: nil).split(whereSeparator: \.isNewline).allSatisfy { $0.hasPrefix("> ") })
+        let link = Reader.Node(e: "a", a: ["href": "https://other.org/x"], c: [Reader.Node(x: "a]\u{301}(b")])
+        XCTAssertTrue(ControlMarkdown.render(title: "", nodes: [Reader.Node(e: "p", c: [link])], page: nil).utf8.starts(with: "[a\\]".utf8))
+    }
+
     func testActionsPrintWhatChanged() throws {
         let changed: [String: Any] = ["text": "changes:\n+ - button \"Save\" [ref=e9]", "changes": [["change": "added"]]]
         XCTAssertEqual(try CLI.render(changed, as: .changes), "changes:\n+ - button \"Save\" [ref=e9]")
@@ -310,12 +322,27 @@ final class ControlTests: XCTestCase {
         XCTAssertNil(try request(1).integer("missing", in: 0...1))
     }
 
-    func testEvalRunsAnExpressionOrABodyByParsingOnly() {
-        XCTAssertTrue(PageDriver.evalBody("document.title").contains("=> (\ndocument.title\n)"), "an expression")
-        XCTAssertTrue(PageDriver.evalBody("const a = 1; return a").contains("=> {\nconst a = 1; return a\n}"), "statements")
+    func testEvalRunsAnExpressionOrABodyByParsingOnly() throws {
+        XCTAssertTrue(try PageDriver.evalBody("document.title").contains("=> (\ndocument.title\n)"), "an expression")
+        XCTAssertTrue(try PageDriver.evalBody("const a = 1; return a").contains("=> {\nconst a = 1; return a\n}"), "statements")
         // Valid syntax that throws a SyntaxError when it runs is still one expression, run once.
-        XCTAssertTrue(PageDriver.evalBody("JSON.parse('{')").contains("=> (\nJSON.parse('{')\n)"))
-        XCTAssertTrue(PageDriver.evalBody("await fetch('/')").contains("=> (\nawait fetch('/')\n)"))
+        XCTAssertTrue(try PageDriver.evalBody("JSON.parse('{')").contains("=> (\nJSON.parse('{')\n)"))
+        XCTAssertTrue(try PageDriver.evalBody("await fetch('/')").contains("=> (\nawait fetch('/')\n)"))
+    }
+
+    func testEvalTextStaysInsideItsWrapper() throws {
+        for text in ["1), f(), (2", "1\n))(); f(); (async () => (2", "1); f(); (2", "1]; f(); [2",
+                     "})(); f(); (async () => {", "return 1 }, async () => { f()", "} f(); {", "1 /*", "`", "a\u{0}) b"] {
+            XCTAssertThrowsError(try PageDriver.evalBody(text), text) {
+                XCTAssertEqual(($0 as? ControlError)?.code, "page_error", text)
+            }
+        }
+        for text in ["1 // note", "({a: ')'})", "/[)}]/.test('x')", "a, b"] {
+            XCTAssertTrue(try PageDriver.evalBody(text).contains("=> (\n\(text)\n)"), text)
+        }
+        for text in ["", "for (const a of b) { await a }", "return 1 // note"] {
+            XCTAssertTrue(try PageDriver.evalBody(text).contains("=> {\n\(text)\n}"), text)
+        }
     }
 
     func testSnapshotTextCannotForgeARef() throws {
@@ -361,6 +388,51 @@ final class ControlTests: XCTestCase {
         }
     }
 
+    func testInputGoesOnlyToTheDocumentItWasAimedAt() throws {
+        XCTAssertNoThrow(try PageDriver.sameDocument("a", "a"))
+        XCTAssertNoThrow(try PageDriver.sameDocument(nil, "a"), "a key press aims at whatever is showing")
+        XCTAssertThrowsError(try PageDriver.sameDocument("a", "b")) { error in
+            XCTAssertEqual((error as? ControlError)?.code, "stale_ref")
+        }
+    }
+
+    func testEventsKeepShortTitlesAndAddresses() {
+        XCTAssertEqual(ControlEvents.clipped("https://a.com/"), "https://a.com/")
+        XCTAssertEqual(ControlEvents.clipped("abc", to: 3), "abc")
+        XCTAssertEqual(ControlEvents.clipped("abcd", to: 3), "abc…")
+        let marks = ControlEvents.clipped("a" + String(repeating: "\u{301}", count: 50_000))
+        XCTAssertEqual(marks.unicodeScalars.count, 2001, "one character can be any length")
+    }
+
+    func testABlankPopupIsJudgedByItsOpener() {
+        for blank in [nil, URL(string: "about:blank")] as [URL?] {
+            for ok in ["https", "HTTP"] { XCTAssertTrue(PageDriver.onWeb(blank, creator: ok), ok) }
+            for refused in ["file", "chrome-extension", "data", ""] {
+                XCTAssertFalse(PageDriver.onWeb(blank, creator: refused), refused)
+            }
+        }
+        XCTAssertTrue(PageDriver.onWeb(URL(string: "https://a.com"), creator: "file"), "it has gone on to a web page")
+        XCTAssertFalse(PageDriver.onWeb(URL(string: "file:///etc/hosts"), creator: "https"))
+    }
+
+    func testADataDirectoryIsComparedByWhatItIs() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("vane-overlap-\(UUID().uuidString)")
+        defer { try? files.removeItem(at: root) }
+        for folder in ["Support/Vane/Sub", "Support/Vane2", "Other"] {
+            try files.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        try files.createSymbolicLink(at: root.appendingPathComponent("Link"), withDestinationURL: root.appendingPathComponent("Support/Vane"))
+        let real = root.path + "/Support/Vane"
+        for same in ["/Support/Vane", "/Support/Vane/", "/Support/vANE", "/Link", "/Link/Sub", "/Other/../Support/Vane",
+                     "/Support/Vane/Sub", "/Support", "", "/Support/Vane/not-made-yet"] {
+            XCTAssertTrue(ControlServer.overlaps(root.path + same, real), same)
+        }
+        for apart in ["/Other", "/Support/Vane2", "/not-made-yet"] {
+            XCTAssertFalse(ControlServer.overlaps(root.path + apart, real), apart)
+        }
+    }
+
     @MainActor func testDefaultsAloneNeverTurnAgentControlOn() {
         TestEnvironment.prepare()
         let key = "vane.tests.agentControl.\(UUID().uuidString)"
@@ -372,6 +444,13 @@ final class ControlTests: XCTestCase {
         UserDefaults.vane.set(false, forKey: key)
         XCTAssertFalse(SecurityOptIn.isOn(key), "the preference off is off")
         UserDefaults.vane.set(true, forKey: key)
+        XCTAssertFalse(SecurityOptIn.isOn(key), "and takes the marker with it")
+        SecurityOptIn.set(key, on: true)
+        UserDefaults.vane.removeObject(forKey: key)
+        XCTAssertFalse(SecurityOptIn.isOn(key), "a cleared preference is off")
+        UserDefaults.vane.set(true, forKey: key)
+        XCTAssertFalse(SecurityOptIn.isOn(key), "and takes the marker with it")
+        SecurityOptIn.set(key, on: true)
         SecurityOptIn.set(key, on: false)
         UserDefaults.vane.set(true, forKey: key)
         XCTAssertFalse(SecurityOptIn.isOn(key), "turning it off takes the marker too")

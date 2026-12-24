@@ -139,28 +139,30 @@ import VaneCore
     }
 
     let profileID: UUID
-    package let session: URLSession
+    private let sessions: ProfileSessions
+    /// Made again when the profile's proxies change, so ask for it right before a fetch.
+    package var session: URLSession { sessions.session(for: profileID) }
 
     private let fetchImageData: @Sendable (URL) async -> Data?
 
     package init(profileID: UUID = ProfileManager.defaultID,
          fetch: (@Sendable (URL) async -> Data?)? = nil) {
         self.profileID = profileID
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.httpCookieAcceptPolicy = .never
-        configuration.urlCache = nil
-        configuration.urlCredentialStorage = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        // Safari's, not CFNetwork's default (app name, build and exact Darwin version).
-        configuration.httpAdditionalHeaders = ["User-Agent": InstantLinks.userAgent]
-        let session = URLSession(configuration: configuration)
-        self.session = session
-        self.fetchImageData = fetch ?? { await Favicons.fetch($0, session: session) }
+        let sessions = ProfileSessions {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.httpCookieStorage = nil
+            configuration.httpShouldSetCookies = false
+            configuration.httpCookieAcceptPolicy = .never
+            configuration.urlCache = nil
+            configuration.urlCredentialStorage = nil
+            configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+            // Safari's, not CFNetwork's default (app name, build and exact Darwin version).
+            configuration.httpAdditionalHeaders = ["User-Agent": InstantLinks.userAgent]
+            return configuration
+        }
+        self.sessions = sessions
+        self.fetchImageData = fetch ?? { await Favicons.fetch($0, session: sessions.session(for: profileID)) }
     }
-
-    deinit { session.invalidateAndCancel() }
 
     private var retired = false
     private var retirement: Task<Void, Never>?
@@ -182,12 +184,12 @@ import VaneCore
         tails.removeAll()
         tabs.removeAllObjects()
         hostObservers.removeAllObjects()
-        let session = session
+        let sessions = sessions
         let task = Task {
             for task in work { await task.value }
             // A cancelled fetch may still be entering URLSession. Invalidating only
             // after it drains avoids Foundation's exception for new tasks on a dead session.
-            session.invalidateAndCancel()
+            sessions.invalidate()
         }
         retirement = task
         return task

@@ -17,6 +17,7 @@ import vane
     /// deleting its cookie and left holding its localStorage token has not been logged out
     /// of. Site-managed CacheStorage can also hold identifiers; HTTP resource caches
     /// remain separate because clearing them costs a slow reload.
+    /// Device-ID salts and media licenses are per-site state too, so they go with it.
     package static func dataTypes(cookies: Bool, cache: Bool) -> Set<String> {
         var types: Set<String> = []
         if cookies {
@@ -30,6 +31,8 @@ import vane
                 WKWebsiteDataTypeWebSQLDatabases,
                 WKWebsiteDataTypeServiceWorkerRegistrations,
                 WKWebsiteDataTypeFetchCache,
+                WKWebsiteDataTypeHashSalt,
+                WKWebsiteDataTypeMediaKeys,
             ])
         }
         if cache {

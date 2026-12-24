@@ -56,6 +56,33 @@ import VaneCore
         XCTAssertEqual(try FilterSubscriptions.read(directory: directory).first?.text, "||working.example^")
     }
 
+    /// An update that never reports back must already be on disk as a failed attempt.
+    func testAttemptIsSavedBeforeTheListIsParsed() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var text = "||working.example^"
+        var saved: [FilterSubscription] = []
+        let manager = FilterSubscriptions(directory: directory, fetch: { _ in .init(status: 200, text: text) }, validate: { _ in }, persist: { items in
+            try FilterSubscriptions.write(items, directory: directory)
+            saved += try FilterSubscriptions.read(directory: directory)
+        })
+        try await manager.add(URL(string: "https://lists.example/filter.txt")!)
+        let accepted = manager.items[0]
+        XCTAssertNil(accepted.lastError)
+        XCTAssertEqual(saved.last, accepted)
+        saved = []
+        text = "<!doctype html><html>error</html>" // Fails in the parse step, before any commit.
+        await manager.update(accepted.id)
+        XCTAssertEqual(saved.count, 2)
+        let started = try XCTUnwrap(saved.first)
+        let attempt = try XCTUnwrap(started.lastAttempt)
+        XCTAssertEqual(started.text, accepted.text)
+        XCTAssertNotNil(started.lastError)
+        XCTAssertNotEqual(started.lastError, saved.last?.lastError)
+        XCTAssertFalse(started.isDue(at: attempt.addingTimeInterval(3599)))
+        XCTAssertTrue(started.isDue(at: attempt.addingTimeInterval(3601)))
+    }
+
     /// A backup carries the addresses of the lists, not the lists.
     func testARestoredBackupBringsItsListsBack() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

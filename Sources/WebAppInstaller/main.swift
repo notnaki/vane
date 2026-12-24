@@ -7,12 +7,19 @@ import CoreServices
 final class WebAppInstaller: NSObject, NSXPCListenerDelegate, VaneWebAppInstalling {
     private let host: URL
     private let requirement: String
+    /// What the web-app template must be signed as; read once, when the service starts.
+    private let templateRequirement: String
 
     init?(service: URL) {
         guard let host = WebAppBundle.hostBundle(for: service),
-              let requirement = AppIconPersistence.signingRequirement(for: host) else { return nil }
+              let requirement = AppIconPersistence.signingRequirement(for: host),
+              let own = AppIconPersistence.signingRequirement(for: service),
+              let template = WebAppBundle.templateRequirement(
+                service: own, template: AppIconPersistence.signingRequirement(for: WebAppBundle.template(in: host)))
+        else { return nil }
         self.host = host
         self.requirement = requirement
+        templateRequirement = template
     }
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
@@ -25,20 +32,21 @@ final class WebAppInstaller: NSObject, NSXPCListenerDelegate, VaneWebAppInstalli
     }
 
     func install(_ request: [String: String], icon: Data,
-                 withReply reply: @escaping @Sendable (String?, String?) -> Void) {
+                 withReply reply: @escaping @Sendable (String?, String?, String?) -> Void) {
         // The real home, not a container: this service is unsandboxed, but be explicit.
         guard let home = getpwuid(getuid()).flatMap({ String(validatingCString: $0.pointee.pw_dir) }) else {
-            reply(nil, "no home folder"); return
+            reply(nil, nil, "no home folder"); return
         }
         let folder = URL(fileURLWithPath: home).appendingPathComponent("Applications", isDirectory: true)
         let entitlements = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/WebApp.entitlements")
         do {
-            let app = try WebAppBundle.build(template: WebAppBundle.template(in: host), request: request,
-                                             icon: icon, entitlements: entitlements, into: folder)
-            LSRegisterURL(app as CFURL, true)
-            reply(app.path, nil)
+            let built = try WebAppBundle.build(template: WebAppBundle.template(in: host),
+                                               templateRequirement: templateRequirement, request: request,
+                                               icon: icon, entitlements: entitlements, into: folder)
+            LSRegisterURL(built.app as CFURL, true)
+            reply(built.app.path, built.signature, nil)
         } catch {
-            reply(nil, "\(error)")
+            reply(nil, nil, "\(error)")
         }
     }
 }

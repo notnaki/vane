@@ -162,6 +162,9 @@ struct ExtensionSidePanelDock: ViewModifier {
     let store: TabStore
     /// Read by the caller so a tab switch re-evaluates which panel this window shows.
     let current: Tab.ID?
+    /// While the page shows a locked folder's lock page, no panel shows beside it. The
+    /// panel stays open and comes back on unlock.
+    var locked = false
     var radius: CGFloat = Look.pageRadius
     var edgeToEdge = false
     @ObservedObject private var batterySaver = BatterySaver.shared
@@ -169,7 +172,7 @@ struct ExtensionSidePanelDock: ViewModifier {
 
     func body(content: Content) -> some View {
         GeometryReader { geometry in
-            let panel = host.sidePanel(in: store)
+            let panel = locked ? nil : host.sidePanel(in: store)
             // Flush pages have no card gap to part them, so a split-view hairline does.
             let gap = edgeToEdge ? Look.splitDivider : Look.cardGap
             let width = panel == nil ? nil : ExtensionSidePanelAPI.width(sharing: geometry.size.width - gap)

@@ -74,7 +74,7 @@ extension InstantLinks {
     // MARK: - Fetch
 
     /// Ephemeral, so a resolution carries no cookie and leaves none behind.
-    private static let session: URLSession = {
+    private static let sessions = ProfileSessions {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = timeout
         c.timeoutIntervalForResource = timeout
@@ -82,8 +82,8 @@ extension InstantLinks {
         c.urlCache = nil
         c.httpShouldSetCookies = false
         c.httpAdditionalHeaders = ["User-Agent": userAgent]
-        return URLSession(configuration: c)
-    }()
+        return c
+    }
 
     /// The top organic result for `query`, or nil for a suppressed query, a request that
     /// failed or timed out, a body that does not parse, or a link that does not validate.
@@ -92,11 +92,11 @@ extension InstantLinks {
     /// The `statusCode == 200` line is load-bearing, not ceremony: the endpoint answers a
     /// too-fast caller with `202` and a CAPTCHA page that parses to nothing anyway, and
     /// checking the code turns that into an obvious no rather than a mysterious one.
-    static func topResult(for query: String, isPrivate: Bool = false,
+    static func topResult(for query: String, isPrivate: Bool = false, profileID: UUID = ProfileManager.defaultID,
                           using requestSession: URLSession? = nil) async -> URL? {
         guard shouldResolve(query, isPrivate: isPrivate),
               let url = URL(string: endpoint + encode(query)) else { return nil }
-        guard let (data, response) = try? await (requestSession ?? session).data(from: url),
+        guard let (data, response) = try? await (requestSession ?? sessions.session(for: profileID)).data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let html = String(data: data, encoding: .utf8) else { return nil }
         return extract(html)

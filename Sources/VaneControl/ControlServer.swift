@@ -16,8 +16,51 @@ import vane
     /// Only a copy with its own data directory: Stop there holds until the next launch.
     private static var stopped = false
 
-    /// A copy pointed at its own data directory always listens.
-    package static var isolated: Bool { Store.overrideDirectory != nil }
+    /// Ends the listener when the switch's preference is cleared by something other than the switch.
+    private static let preferenceWatch = PreferenceWatch()
+
+    /// A copy pointed at its own data directory always listens. One pointed at a Vane's real
+    /// data, a folder in it or a folder around it is not such a copy: it needs the switch.
+    package static var isolated: Bool {
+        guard Store.overrideDirectory != nil else { return false }
+        let directory = Store.directory.path
+        return !realDirectories.contains { overlaps(directory, $0) }
+    }
+
+    /// Where a Vane keeps its data without `VANE_DATA_DIR`: this build's own, the sandboxed
+    /// app's and an unsandboxed build's (as `CLI.socketDirectories`).
+    private static let realDirectories: [String] = {
+        let home = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
+        return [FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].path + "/Vane",
+                home + "/Library/Containers/io.github.notnaki.vane/Data/Library/Application Support/Vane",
+                home + "/Library/Application Support/Vane"]
+    }()
+
+    /// Whether two folders are the same one, or one holds the other, however each is spelled.
+    nonisolated static func overlaps(_ a: String, _ b: String) -> Bool {
+        let a = lineage(a), b = lineage(b)
+        return a.contains { !$0.isDisjoint(with: b[0]) } || b.contains { !$0.isDisjoint(with: a[0]) }
+    }
+
+    /// The folder and each one above it, links resolved: its path without case (all there is
+    /// for one that doesn't exist) and its file identity.
+    private nonisolated static func lineage(_ path: String) -> [Set<String>] {
+        var at = (path as NSString).standardizingPath
+        if let real = realpath(path, nil) {
+            at = String(cString: real)
+            free(real)
+        }
+        var folders: [Set<String>] = []
+        while true {
+            var names: Set<String> = [at.lowercased()]
+            var info = stat()
+            if stat(at, &info) == 0 { names.insert("\(info.st_dev):\(info.st_ino)") }
+            folders.append(names)
+            let parent = (at as NSString).deletingLastPathComponent
+            if parent.isEmpty || parent == at { return folders }
+            at = parent
+        }
+    }
     package static var allowed: Bool { ControlHooks.agentControlOn }
     package static var isListening: Bool { listener != nil }
     package static var socketURL: URL { Store.directory.appendingPathComponent(socketName) }
@@ -28,7 +71,10 @@ import vane
         ControlHooks.tabClosed = { ControlUploads.forget(tab: $0); PageDriver.forget(tab: $0); ControlRecorder.cancel(tab: $0); PageDriver.forgetNetwork(tab: $0) }
         ControlUploads.removeLeftovers()
         ControlRecorder.removeLeftovers()
+        _ = preferenceWatch
     }
+
+    fileprivate static func preferenceChanged() { if listener != nil { apply() } }
 
     /// The Settings switch.
     package static func setAllowed(_ on: Bool) {
@@ -129,6 +175,19 @@ import vane
             store.window.map { !store.isParked && $0.isVisible && !$0.isMiniaturized && $0.isOnActiveSpace } == true ? store : nil
         }
         AgentControlActivity.shared.touch(acting: touch == .acts, in: seen ?? ControlMethods.front())
+    }
+}
+
+/// `UserDefaults` reports another program's change to a key only through KVO, on any thread.
+private final class PreferenceWatch: NSObject {
+    override init() {
+        super.init()
+        UserDefaults.vane.addObserver(self, forKeyPath: ControlHooks.allowKey, options: [], context: nil)
+    }
+
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?,
+                               change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        Task { @MainActor in ControlServer.preferenceChanged() }
     }
 }
 

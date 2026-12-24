@@ -349,7 +349,7 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
                                 promptForPermissionMatchPatterns patterns: Set<WKWebExtension.MatchPattern>,
                                 in tab: (any WKWebExtensionTab)?,
                                 for context: WKWebExtensionContext) async -> (Set<WKWebExtension.MatchPattern>, Date?) {
-        await askTogether(context, patterns.map(\.string)) ? (patterns, nil) : ([], nil)
+        await askForSites(patterns, for: context) ? (patterns, nil) : ([], nil)
     }
 }
 
@@ -390,9 +390,28 @@ extension ExtensionHost {
         // refusal, not a dialog that keeps coming back.
         let key = ObjectIdentifier(context)
         guard !refusedSites.contains(key) || hasOwnPageGesture(context) else { return false }
-        guard await askTogether(context, sites.map(\.string)) else { refusedSites.insert(key); return false }
+        guard await askForSites(Set(sites), for: context) else { refusedSites.insert(key); return false }
+        // Allowing a site also ends what is turned off under it, which the dialog did not name.
+        let off = context.deniedPermissionMatchPatterns
         for site in sites { context.setPermissionStatus(.grantedExplicitly, for: site) }
+        for (site, until) in off where context.deniedPermissionMatchPatterns[site] == nil {
+            context.setPermissionStatus(.deniedExplicitly, for: site, expirationDate: until)
+        }
         return true
+    }
+
+    /// Asks for `sites`, and names with them each site turned off that a yes turns back on.
+    private func askForSites(_ sites: Set<WKWebExtension.MatchPattern>, for context: WKWebExtensionContext) async -> Bool {
+        let off = Self.turnedOff(over: sites, in: context)
+        guard await askTogether(context, Set(sites.map(\.string) + off.map(\.string)).sorted()) else { return false }
+        for site in off { context.setPermissionStatus(.unknown, for: site) }
+        return true
+    }
+
+    /// The sites turned off that hold one of `sites`: until they end, allowing it does nothing.
+    /// Allowing every site leaves them alone.
+    static func turnedOff(over sites: Set<WKWebExtension.MatchPattern>, in context: WKWebExtensionContext) -> [WKWebExtension.MatchPattern] {
+        context.deniedPermissionMatchPatterns.keys.filter { off in sites.contains { off.matches($0) } }
     }
 
     /// `ExtensionHooks.sharedPage`: Chrome's `web_accessible_resources`.
@@ -806,7 +825,8 @@ extension ExtensionHost {
         context.grantedPermissions = context.grantedPermissions.filter { retained.contains($0.key) }
         context.grantedPermissionMatchPatterns = context.grantedPermissionMatchPatterns.filter { patterns.contains($0.key) }
         context.deniedPermissions = [:]
-        context.deniedPermissionMatchPatterns = [:]
+        // Not the sites the user turned it off on, which have no end: that would give access back.
+        context.deniedPermissionMatchPatterns = context.deniedPermissionMatchPatterns.filter { $0.value == .distantFuture }
         for tab in tabShims.values { context.clearUserGesture(in: tab) }
         objectWillChange.send()
     }

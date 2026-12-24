@@ -14,6 +14,7 @@ protocol ReadingQueueImageLoading: Sendable {
 }
 
 struct ReadingQueueImages: ReadingQueueImageLoading {
+    let profileID: UUID
     struct Raster { var resource: ReadingArticle.Resource; var data: Data }
     /// Vane fetches these itself, outside WebKit, so it keeps to what the page could show:
     /// no step down from https, and no hop from a public host onto this Mac or its network.
@@ -68,7 +69,7 @@ struct ReadingQueueImages: ReadingQueueImageLoading {
             }
             do {
                 let time = min(15.0, Double(ContinuousClock.now.duration(to: deadline).components.seconds))
-                let data = try await Self.download(url, timeout: max(0.1, time))
+                let data = try await Self.download(url, timeout: max(0.1, time), profileID: profileID)
                 if let raster = Self.raster(data), raster.data.count <= remaining {
                     remaining -= raster.data.count
                     result.resources.append(raster.resource)
@@ -79,7 +80,7 @@ struct ReadingQueueImages: ReadingQueueImageLoading {
         }
         return result
     }
-    static func download(_ url: URL, timeout: Double = 15) async throws -> Data {
+    static func download(_ url: URL, timeout: Double = 15, profileID: UUID = ProfileManager.defaultID) async throws -> Data {
         guard ReadingArticleCodec.webURL(url.absoluteString) != nil else { throw ReadingQueueFailure.unsupported }
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false; config.httpCookieStorage = nil
@@ -87,6 +88,7 @@ struct ReadingQueueImages: ReadingQueueImageLoading {
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = timeout; config.timeoutIntervalForResource = timeout
         config.httpAdditionalHeaders = ["User-Agent": InstantLinks.userAgent]
+        config.useProxies(of: profileID)
         let delegate = ReadingImageRedirects()
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }

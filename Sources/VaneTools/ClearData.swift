@@ -95,7 +95,9 @@ extension BrowsingData {
                     completion(false)
                     return
                 }
+                // Favicon files don't say when they were fetched, so only clearing everything drops them.
                 if options.range == .everything { HistoryWindow.forgetTraces(profileID) }
+                else { ClosedTabs.forget(profileID: profileID, since: since) }
             }
             // Shared app-opening permissions are not profile website storage.
             let types = dataTypes(cookies: options.cookies, cache: options.cache)

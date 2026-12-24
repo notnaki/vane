@@ -59,7 +59,7 @@ nothing else stands in the way.
 
 Filling a password asks macOS for device-owner authentication first — Touch ID, an Apple
 Watch, or the login password. One successful prompt covers every tab for five minutes;
-locking the screen, sleep or fast user switching ends that window at once. Only one prompt
+locking the screen, display or system sleep and fast user switching end that window at once. Only one prompt
 is on screen at a time: fills that arrive while it is up wait for its answer, and a prompt
 whose last fill was cancelled is dismissed. A username-only
 step asks nobody and reads no secret from the Keychain. If the prompt is cancelled or
@@ -182,10 +182,13 @@ fallback. The Locked Folders unlock method in Settings → Privacy and Security 
 too: **System**, or a Mac without Touch ID, uses the macOS sheet instead of the inline
 control. Leaving the pane takes a waiting scan down. The list locks again after
 five minutes without a key press, click or scroll in Settings, and when Settings closes, the
-screen locks, the Mac sleeps, the session switches or another profile is selected. Switching
+screen locks, the display or the Mac sleeps, the session switches or another profile is selected. Switching
 to another Settings pane and back does not ask again. Turning the setting on while the list
 is open keeps it open. Locking also dismisses a Touch ID sheet still on screen. Reveal,
-copy and edit still authenticate on their own.
+copy and edit still authenticate on their own. A screen lock, display
+or system sleep and a session switch also hide a revealed password at once and drop an open
+edit or a half-filled Add password form, even with the setting off; the page's save card
+hides its password too.
 
 Settings → Passwords searches website/account names and sorts by website, username or
 recent use. The ⓘ beside the heading explains iCloud sync and passkeys; Import passwords…
@@ -293,8 +296,8 @@ profile/private bridge behavior and navigation-continuation integration still re
 existing foreground suites in required CI; focus-free fixtures do not prove those UI checks.
 
 These are controlled fixtures, not verified provider sign-ins. Unusual SPA login-completion
-signals, closed shadow roots, nested cross-origin frames (the list may sit slightly off
-the field) and nonstandard fetch buttons can require manual entry or adding a login in Settings. Visible rejection markers
+signals, closed shadow roots, sign-in frames inside another site's
+frame (no list and no fill; saving still works) and nonstandard fetch buttons can require manual entry or adding a login in Settings. Visible rejection markers
 are heuristics and cannot establish authentication success. The autofill requirement is a
 preference: someone who can already edit the app's preferences outside Vane can turn it
 off, and a Mac that cannot evaluate device-owner authentication cannot fill while it is on.

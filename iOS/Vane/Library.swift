@@ -134,11 +134,14 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     var onEdit: () -> Void = {}
     /// After synced changes that can remove Spaces, so tabs in one that's gone can move to one that's left.
     var onSpacesChanged: () -> Void = {}
-    private let file = Store.directory.appending(path: "library.json")
+    nonisolated static let file = Store.directory.appending(path: "library.json")
+    private let file = Library.file
     /// The saved library couldn't be read, so this one began empty. Kept across launches until
     /// `restore`: captured before that, everything missing would read as deleted here and
     /// iCloud would delete it on every device.
     private(set) var lost = UserDefaults.standard.bool(forKey: "libraryLost")
+    /// The saved library is there but couldn't be read in this run (the phone not unlocked yet).
+    @ObservationIgnored private var unread = false
     /// Saves asked for, and the last of them on disk: apart while one waits, or failed (a full disk).
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var written = 0
@@ -150,7 +153,7 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         if let data = Store.read(file) {
             do { items = try JSONDecoder().decode([String: ICloudItem].self, from: data) }
             catch { Store.keepUnreadable(file); setLost(true) }
-        }
+        } else { unread = FileManager.default.fileExists(atPath: file.path) }
         keepASpace()
     }
     /// There is always a Space to be in, as when the app first opens.
@@ -186,6 +189,10 @@ struct RemoteTab: Codable, Equatable, Identifiable {
                             grain: value(item, "grain", Double.self), appearance: value(item, "appearance", String.self))
         }.enumerated().sorted { (order[$0.element.profileID] ?? .max, $0.offset) < (order[$1.element.profileID] ?? .max, $1.offset) }.map(\.element)
         return global.isEmpty ? rows : rows.enumerated().sorted { (rank[$0.element.id] ?? .max, $0.offset) < (rank[$1.element.id] ?? .max, $1.offset) }.map(\.element)
+    }
+    /// Every profile there is; nil when the saved library couldn't be read, so none can be said to be gone.
+    var profileIDs: Set<UUID>? {
+        lost || unread ? nil : Set((all(.profiles) + all(.spaces)).compactMap { $0.profileID })
     }
     func profileName(_ id: UUID) -> String? {
         all(.profiles).first { $0.profileID == id }.flatMap { value($0, "name", String.self) }
@@ -233,6 +240,10 @@ struct RemoteTab: Codable, Equatable, Identifiable {
                 .reduce(into: [:]) { pins, row in if pins[row.url] == nil { pins[row.url] = row } }
         }
         return pins[url]
+    }
+    /// The addresses of the pins in locked folders, in every Space.
+    var lockedHomes: Set<URL> {
+        once("lockedHomes") { _ in Set(all(.pinnedTabs).filter { inLockedFolder($0) }.compactMap { value($0, "url", URL.self) }) }
     }
     private func inLockedFolder(_ item: ICloudItem, depth: Int = 0) -> Bool {
         guard depth < 10, let parent = value(item, "parentFolderID", UUID?.self) ?? nil,
@@ -352,6 +363,8 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     /// Bookmark and history fields are written the way the Mac's Store writes them
     /// (JSONSerialization), so the Mac's read-back is byte-identical and sends no echo.
     private func page(_ url: URL, _ title: String) -> [String: Data] {
+        // A page can cut its title in the middle of an emoji, and JSONSerialization won't write half of one.
+        let title = String(decoding: title.utf8, as: UTF8.self)
         let object: [String: Any] = ["url": url.absoluteString, "title": title, "at": Date.now.timeIntervalSince1970, "kind": "page", "folderID": NSNull()]
         return object.mapValues { try! JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed, .sortedKeys]) }
     }
@@ -496,6 +509,7 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     /// After an Apple Account change or a removal on another device: synced copies go, local ones stay.
     func dropSynced(_ categories: Set<ICloudCategory>) {
         items = items.filter { !categories.contains($0.value.category) || $0.value.profileID == Local.profile }
+        Store.forgetUnreadable(file)
         keepASpace()
         save()
         onSpacesChanged()

@@ -86,7 +86,7 @@ struct FeedFolderSheet: View {
         checking = true
         problem = nil
         lookup = Task {
-            let found = await Feeds.resolve(typed)
+            let found = await Feeds.resolve(typed, profileID: store.profileID)
             guard !Task.isCancelled else { return }     // cancelled: no folder after all
             switch found {
             case .success(let (source, _)): finish(source)

@@ -44,7 +44,8 @@ enum WebsiteDataCategory {
 
     @MainActor static func effects(_ types: Set<String>) -> String {
         var effects: [String] = []
-        if !types.isDisjoint(with: BrowsingData.dataTypes(cookies: true, cache: false)) {
+        let site = BrowsingData.dataTypes(cookies: true, cache: false).subtracting([WKWebsiteDataTypeMediaKeys, WKWebsiteDataTypeHashSalt])
+        if !types.isDisjoint(with: site) {
             effects.append("You may be signed out, and site preferences, offline work or saved website files may be lost.")
         }
         if !types.isDisjoint(with: BrowsingData.dataTypes(cookies: false, cache: true)) {

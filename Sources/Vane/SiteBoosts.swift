@@ -10,6 +10,7 @@ package struct SiteBoost: Codable, Equatable, Sendable {
     package var linkColor = ""
     package var hidden: [String] = []
     package var css = ""
+    package var cssEnabled = true
     package var script = ""
     package var scriptEnabled = false
     package var contrast = 1.0
@@ -19,11 +20,11 @@ package struct SiteBoost: Codable, Equatable, Sendable {
 
     package init(enabled: Bool = true, font: String = "", textScale: Double = 1.0, background: String = "",
                  textColor: String = "", linkColor: String = "", hidden: [String] = [], css: String = "",
-                 script: String = "", scriptEnabled: Bool = false, contrast: Double = 1.0, brightness: Double = 1.0,
+                 cssEnabled: Bool = true, script: String = "", scriptEnabled: Bool = false, contrast: Double = 1.0, brightness: Double = 1.0,
                  saturation: Double = 1.0, textCase: String = "") {
         self.enabled = enabled; self.font = font; self.textScale = textScale; self.background = background
         self.textColor = textColor; self.linkColor = linkColor; self.hidden = hidden; self.css = css
-        self.script = script; self.scriptEnabled = scriptEnabled; self.contrast = contrast
+        self.cssEnabled = cssEnabled; self.script = script; self.scriptEnabled = scriptEnabled; self.contrast = contrast
         self.brightness = brightness; self.saturation = saturation; self.textCase = textCase
     }
 
@@ -50,8 +51,28 @@ package struct SiteBoost: Codable, Equatable, Sendable {
             }
         }
         var seen = Set<String>()
-        copy.hidden = hidden.filter { !$0.isEmpty && $0.utf8.count <= 4096 && seen.insert($0).inserted }
+        copy.hidden = hidden.filter { !$0.isEmpty && $0.utf8.count <= 4096 && Self.isSelector($0) && seen.insert($0).inserted }
         return copy
+    }
+
+    /// Hidden entries each become `<selector> { display: none }`. Keep one entry to a single
+    /// selector: no unescaped rule, string or comment syntax, and balanced brackets.
+    /// The element picker's `CSS.escape` output always passes.
+    static func isSelector(_ text: String) -> Bool {
+        // By code point, as CSS reads it.
+        var closers: [Unicode.Scalar] = [], escaped = false
+        for character in text.unicodeScalars {
+            if escaped { escaped = false; continue }
+            switch character {
+            case "\\": escaped = true
+            case "{", "}", ";", "\"", "'", "/", "@": return false
+            case "(": closers.append(")")
+            case "[": closers.append("]")
+            case ")", "]": guard closers.popLast() == character else { return false }
+            default: break
+            }
+        }
+        return !escaped && closers.isEmpty
     }
 
     var style: String {
@@ -75,7 +96,7 @@ package struct SiteBoost: Codable, Equatable, Sendable {
         }
         // Each selector is its own rule: one stale selector must not discard the others.
         rules += value.hidden.map { "\($0) { display: none !important; }" }
-        rules.append(value.css)
+        if value.cssEnabled { rules.append(value.css) }
         return rules.joined(separator: "\n")
     }
 }
@@ -90,7 +111,7 @@ extension SiteBoost {
         }
         try read(.enabled, \.enabled); try read(.font, \.font); try read(.textScale, \.textScale)
         try read(.background, \.background); try read(.textColor, \.textColor); try read(.linkColor, \.linkColor)
-        try read(.hidden, \.hidden); try read(.css, \.css); try read(.script, \.script)
+        try read(.hidden, \.hidden); try read(.css, \.css); try read(.cssEnabled, \.cssEnabled); try read(.script, \.script)
         try read(.scriptEnabled, \.scriptEnabled); try read(.contrast, \.contrast); try read(.brightness, \.brightness)
         try read(.saturation, \.saturation); try read(.textCase, \.textCase)
     }

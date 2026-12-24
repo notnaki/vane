@@ -8,35 +8,49 @@ import VaneCore
 /// Page text is escaped where it would otherwise read as Markdown structure: a line that
 /// starts like a heading, list item, quote, emphasis or rule, a `|` in a table cell, a `]`
 /// in link text, parentheses in a link's url, and backticks in code, so a page can't forge structure an agent trusts. Pure, so tests reach it.
+/// All of it scalar by scalar (`.literal`), as Markdown reads it.
 struct ControlMarkdown {
     let page: URL?
     let fullURLs: Bool
 
     static func render(title: String, nodes: [Reader.Node], page: URL?, fullURLs: Bool = false) -> String {
-        let blocks = (title.isEmpty ? [] : ["# " + title]) + ControlMarkdown(page: page, fullURLs: fullURLs).blocks(nodes)
-        return blocks.joined(separator: "\n\n").replacingOccurrences(of: emphasis, with: "*")
+        let blocks = (title.isEmpty ? [] : [heading(title)]) + ControlMarkdown(page: page, fullURLs: fullURLs).blocks(nodes)
+        return blocks.joined(separator: "\n\n").replacingOccurrences(of: emphasis, with: "*", options: .literal)
     }
 
     /// Stands for the `*` of emphasis this writes, until the end, so `escapeLines` escapes
     /// only the page's own `*`. Page text never carries it.
     static let emphasis = "\u{E000}"
 
+    /// Page text in a line, with `[` and `\` escaped so it stays text.
+    static func plainText(_ text: String) -> String {
+        text.replacingOccurrences(of: emphasis, with: "", options: .literal)
+            .replacingOccurrences(of: "\\", with: "\\\\", options: .literal)
+            .replacingOccurrences(of: "[", with: "\\[", options: .literal)
+    }
+
+    /// The page's title, on one line whatever it holds.
+    static func heading(_ title: String) -> String {
+        "# " + plainText(title.replacing(/\s+/, with: " ")).trimmingCharacters(in: .whitespaces)
+    }
+
     /// Code between fences one backtick longer than any run of backticks inside it.
     static func fence(_ code: String, inline: Bool) -> String {
         var longest = 0, run = 0
-        for c in code { run = c == "`" ? run + 1 : 0; longest = max(longest, run) }
+        for c in code.unicodeScalars { run = c == "`" ? run + 1 : 0; longest = max(longest, run) }
         let ticks = String(repeating: "`", count: inline ? longest + 1 : max(3, longest + 1))
         if !inline { return ticks + "\n" + code + "\n" + ticks }
-        let pad = code.hasPrefix("`") || code.hasSuffix("`") ? " " : ""
+        let pad = code.unicodeScalars.first == "`" || code.unicodeScalars.last == "`" ? " " : ""
         return ticks + pad + code + pad + ticks
     }
 
     /// A backslash before what would start a heading, list item, quote, numbered item, fence,
     /// emphasis or thematic break (`---`, `***`, `___`), or underline the line above (`===`).
     static func escapeLines(_ text: String) -> String {
-        text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
-            let indent = line.prefix { $0 == " " }, body = line.dropFirst(indent.count)
-            if let first = body.first, "#->+*_=".contains(first) || body.hasPrefix("```") || body.hasPrefix("~~~") {
+        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { line in
+            let indent = line.prefix { $0 == " " }, body = line.dropFirst(indent.count), scalars = body.unicodeScalars
+            if let first = scalars.first, "#->+*_=".unicodeScalars.contains(first)
+                || scalars.starts(with: "```".unicodeScalars) || scalars.starts(with: "~~~".unicodeScalars) {
                 return indent + "\\" + body
             }
             let digits = body.prefix { $0.isASCII && $0.isNumber }
@@ -79,7 +93,7 @@ struct ControlMarkdown {
                 flush()
                 let quoted = blocks(kids).joined(separator: "\n\n")
                 if !quoted.isEmpty {
-                    out.append(quoted.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n"))
+                    out.append(quoted.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { "> " + $0 }.joined(separator: "\n"))
                 }
             case "pre": flush(); out.append(Self.fence(plain(kids).trimmingCharacters(in: .newlines), inline: false))
             case "hr": flush(); out.append("---")
@@ -95,12 +109,7 @@ struct ControlMarkdown {
     private func inline(_ nodes: [Reader.Node]) -> String {
         var out = ""
         for node in nodes {
-            // A `[` in page text could start a link that only looks like the page's own.
-            if let text = node.x {
-                out += text.replacing(/\s+/, with: " ").replacingOccurrences(of: Self.emphasis, with: "")
-                    .replacingOccurrences(of: "[", with: "\\[")
-                continue
-            }
+            if let text = node.x { out += Self.plainText(text.replacing(/\s+/, with: " ")); continue }
             let kids = node.c ?? []
             let tag = Self.tag(node)
             let text = (tag == "code" ? plain(kids).replacing(/\s+/, with: " ") : inline(kids))
@@ -108,10 +117,10 @@ struct ControlMarkdown {
             switch tag {
             case "a":
                 if let href = link(node.a?["href"]), !text.isEmpty {
-                    let label = text.replacingOccurrences(of: "]", with: "\\]")
+                    let label = text.replacingOccurrences(of: "]", with: "\\]", options: .literal)
                     // Parentheses would end or nest the destination early.
                     let destination = (fullURLs ? href : ControlSnapshot.shortURL(href, page: page))
-                        .replacingOccurrences(of: "(", with: "%28").replacingOccurrences(of: ")", with: "%29")
+                        .replacingOccurrences(of: "(", with: "%28", options: .literal).replacingOccurrences(of: ")", with: "%29", options: .literal)
                     out += "[\(label)](\(destination))"
                 } else { out += text }
             case "em", "i": out += text.isEmpty ? "" : Self.emphasis + text + Self.emphasis
@@ -128,7 +137,7 @@ struct ControlMarkdown {
 
     /// Code keeps its own spacing.
     private func plain(_ nodes: [Reader.Node]) -> String {
-        nodes.map { $0.x?.replacingOccurrences(of: Self.emphasis, with: "") ?? (Self.tag($0) == "br" ? "\n" : plain($0.c ?? [])) }.joined()
+        nodes.map { $0.x?.replacingOccurrences(of: Self.emphasis, with: "", options: .literal) ?? (Self.tag($0) == "br" ? "\n" : plain($0.c ?? [])) }.joined()
     }
 
     private func list(_ node: Reader.Node, depth: Int) -> [String] {
@@ -153,7 +162,7 @@ struct ControlMarkdown {
         let lines = rows(nodes).map { row in
             "| " + (row.c ?? []).filter { ["td", "th"].contains(Self.tag($0)) }
                 .map { inline($0.c ?? []).replacing(/\s+/, with: " ").trimmingCharacters(in: .whitespaces)
-                    .replacingOccurrences(of: "|", with: "\\|") }
+                    .replacingOccurrences(of: "|", with: "\\|", options: .literal) }
                 .joined(separator: " | ") + " |"
         }
         guard let first = lines.first else { return "" }

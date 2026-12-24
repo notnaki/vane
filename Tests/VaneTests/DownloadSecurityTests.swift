@@ -75,6 +75,11 @@ import XCTest
         XCTAssertEqual(Downloads.unhidden("..."), "")
         XCTAssertEqual(Downloads.unhidden("\u{200E}.zshrc"), "zshrc")
         XCTAssertEqual(Downloads.unhidden("report.v2.pdf"), "report.v2.pdf")
+        // By scalar, as the disk reads it.
+        XCTAssertEqual(Downloads.unhidden(".\u{301}.\u{FE0F}zshrc"), "zshrc")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        XCTAssertEqual(Downloads.uniqueDestination(in: dir, suggested: "Library/\u{301}x.plist").deletingLastPathComponent().path, dir.path)
+        XCTAssertFalse(Downloads.saveAsFilename(anchor: "Library/\u{301}x", server: "", disposition: nil).unicodeScalars.contains("/"))
     }
 
     func testRestoredBidiNameIsSafeToDisplayWithoutChangingFileIdentity() throws {

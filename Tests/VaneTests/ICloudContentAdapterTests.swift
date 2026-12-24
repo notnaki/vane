@@ -138,6 +138,25 @@ import VaneCore
         let saved = target.boosts.get(origin: "https://example.com", profile: ProfileManager.defaultID)
         XCTAssertEqual(saved.script, boost.script); XCTAssertEqual(saved.css, boost.css); XCTAssertFalse(saved.scriptEnabled)
     }
+    func testIncomingBoostCSSAppliesAndUnchangedCSSKeepsLocalSwitch() async throws {
+        let source = try fixture(), target = try fixture()
+        let origin = "https://example.com", profile = ProfileManager.defaultID
+        var boost = SiteBoost(css: "body { color:red }")
+        source.boosts.set(boost, origin: origin, profile: profile)
+        try await target.adapter.apply(try await source.adapter.capture([.boosts]), deleted: [], enabled: [.boosts])
+        XCTAssertTrue(target.boosts.get(origin: origin, profile: profile).cssEnabled, "New CSS applies.")
+
+        var off = boost; off.cssEnabled = false
+        target.boosts.set(off, origin: origin, profile: profile)
+        boost.font = "Georgia"; source.boosts.set(boost, origin: origin, profile: profile)
+        try await target.adapter.apply(try await source.adapter.capture([.boosts]), deleted: [], enabled: [.boosts])
+        XCTAssertFalse(target.boosts.get(origin: origin, profile: profile).cssEnabled, "Unchanged CSS keeps this Mac's switch.")
+
+        boost.css = "body { color:blue }"; source.boosts.set(boost, origin: origin, profile: profile)
+        try await target.adapter.apply(try await source.adapter.capture([.boosts]), deleted: [], enabled: [.boosts])
+        let saved = target.boosts.get(origin: origin, profile: profile)
+        XCTAssertEqual(saved.css, boost.css); XCTAssertTrue(saved.cssEnabled, "Changed CSS applies.")
+    }
     func testBoostLookSyncsWhileStayingReadableByOlderReleases() async throws {
         let source = try fixture(), target = try fixture()
         var boost = SiteBoost(); boost.font = "Futura"; boost.contrast = 1.2; boost.textCase = "uppercase"

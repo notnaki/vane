@@ -142,6 +142,11 @@ private typealias Tab = vane.Tab   // not SwiftUI.Tab
         XCTAssertEqual(ClosedTabs.pop(profileID: work)?.url.lastPathComponent, "work",
                        "a page closed in Work does not come back in Personal")
         XCTAssertNil(ClosedTabs.pop(profileID: work))
+        let before = Date.now
+        ClosedTabs.forget(profileID: personal, since: before.addingTimeInterval(1))
+        close("later", in: personal)
+        ClosedTabs.forget(profileID: personal, since: before)
+        XCTAssertEqual(ClosedTabs.stack.map(\.url.lastPathComponent), ["personal"], "clearing the last hour forgets what closed in it")
         ClosedTabs.forget(profileID: personal)
         XCTAssertNil(ClosedTabs.pop(), "clearing all history forgets the profile's closed pages")
     }

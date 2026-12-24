@@ -250,7 +250,8 @@ final class FakeUSBTransport: USBTransport, @unchecked Sendable {
 
     /// Runs as the body of an async function in the page, as a user gesture.
     private func js(_ tab: Tab, _ body: String) async throws -> String? {
-        try await tab.web.callAsyncJavaScript("""
+        tab.userInputAt = .now    // stands in for a click
+        return try await tab.web.callAsyncJavaScript("""
             const name = promise => promise.then(() => 'ok', error => error.name);
             return await Promise.race([(async () => { \(body) })(),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('usb fixture timed out')), 20000))]);

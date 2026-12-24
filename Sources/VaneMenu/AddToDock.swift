@@ -1,5 +1,6 @@
 import AppKit
 import VaneCore
+import VaneMedia
 import vane
 import WebKit
 
@@ -25,29 +26,63 @@ import WebKit
         let window = web.window ?? NSApp.keyWindow
         Task { @MainActor in
             defer { adding.remove(tab.id) }
-            let page = await PageInfo.read(web, pageURL: pageURL, fallbackTitle: tab.title)
+            let page = await PageInfo.read(web, pageURL: pageURL, fallbackTitle: tab.title, profileID: tab.profileID)
             let image = await page.icon() ?? tab.favicon
             let tile = Tile.render(image, letter: page.name)
             let profile = tab.profileID
-            let bundleID = WebAppRules.bundleID(scope: page.scope, profile: profile.uuidString)
+            // A new id each time; the copies this replaces are the ones recorded for the same
+            // site and profile, plus the id such a copy had before ids were per install.
+            let bundleID = WebAppRules.newBundleID()
+            let replaces = WebApps.recordedIDs(scope: page.scope, profile: profile)
+                + [WebAppRules.legacyBundleID(scope: page.scope, profile: profile.uuidString)]
             var name = page.name
-            if WebApps.installed.contains(where: { $0.name == name && $0.id != bundleID }),
+            if WebApps.installed.contains(where: { $0.name == name && !replaces.contains($0.id) }),
                let profileName = ProfileManager.shared.profiles.first(where: { $0.id == profile })?.name {
                 name += " (\(profileName))"
             }
-            guard let chosen = await ask(name: name, host: page.scope.host ?? "", tile: tile, in: window) else { return }
+            let outdated = WebAppBundle.outdated(in: WebApps.applicationsFolder)
+            guard let chosen = await ask(name: name, host: page.scope.host ?? "", tile: tile,
+                                         outdated: outdated.map(\.name), in: window) else { return }
             guard let pixels = AppIconPersistence.pixels(from: tile) else { return fail("The icon could not be drawn.", in: window) }
             let request = ["name": chosen, "bundleID": bundleID,
+                           "replaces": replaces.joined(separator: " "),
                            "startURL": page.start.absoluteString, "scope": page.scope.absoluteString]
             let result = await install(request, icon: pixels)
-            guard let path = result.path else { return fail(result.error ?? "The installer did not answer.", in: window) }
-            WebApps.reindex()
+            guard let path = result.path, let signature = result.signature else {
+                return fail(result.error ?? "The installer did not answer.", in: window)
+            }
+            // Recorded under the signature the installer replied with, which links and the
+            // sign-in hand-off go by.
+            let app = URL(fileURLWithPath: path)
+            guard WebApps.record(id: bundleID, app: app, signature: signature, scope: page.scope,
+                                 profile: profile, name: chosen) else {
+                return fail("The new app could not be verified.", in: window)
+            }
 
             let domains = WebAppRules.cookieDomains(scopeHost: page.scope.host ?? "")
             let cookies = await ProfileManager.dataStore(for: profile).httpCookieStore.allCookies()
                 .filter { WebAppRules.cookieMatches($0.domain, domains: domains) }
-            open(URL(fileURLWithPath: path), handingOver: cookies)
+            // Checked again after the wait above.
+            guard WebApps.isRecorded(bundleID, at: app) else {
+                return fail("The new app changed before it could be opened.", in: window)
+            }
+            open(app, handingOver: cookies)
+            if let old = outdated.first(where: { replaces.contains($0.id) }) { explainLeftovers(of: old.id, in: window) }
         }
+    }
+
+    /// The installer replaced a copy from before per-install ids. macOS keeps Vane out of that
+    /// copy's container, so only the user can delete it.
+    private static func explainLeftovers(of id: String, in window: NSWindow?) {
+        let alert = NSAlert()
+        alert.messageText = "The old app was replaced"
+        alert.informativeText = """
+            Its saved data, including its login, is still on this Mac. To remove it, quit the old app if it is open, \
+            choose Go ▸ Go to Folder in Finder, enter the path below, and move that folder to the Trash.
+
+            ~/Library/Containers/\(id)
+            """
+        if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
     /// Launches the app with the login. The cookies go in a 0600 file in Vane's own
@@ -66,20 +101,29 @@ import WebKit
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         let file = folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(WebAppRules.cookiesExtension)
+        // The copy this one replaced may still be open, at the same path: without this, macOS
+        // would bring that one forward and give it the login.
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
         guard let json = WebAppRules.encodeCookies(cookies),
               FileManager.default.createFile(atPath: file.path, contents: Data(json.utf8),
                                              attributes: [.posixPermissions: 0o600]) else {
-            NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()); return
+            NSWorkspace.shared.openApplication(at: app, configuration: configuration); return
         }
-        NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, _ in
+        NSWorkspace.shared.open([file], withApplicationAt: app, configuration: configuration) { _, _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 30) { try? FileManager.default.removeItem(at: file) }
         }
     }
 
-    private static func ask(name: String, host: String, tile: NSImage, in window: NSWindow?) async -> String? {
+    private static func ask(name: String, host: String, tile: NSImage, outdated: [String],
+                            in window: NSWindow?) async -> String? {
         let alert = NSAlert()
         alert.messageText = "Add to Dock"
         alert.informativeText = "Adds an app for \(host) to your Applications folder. It opens in its own window, signed in as you are here."
+        if !outdated.isEmpty {
+            alert.informativeText += "\n\nAdded by an earlier version of Vane, and no longer opening links: "
+                + "\(outdated.formatted(.list(type: .and))). To replace an app, add its site again."
+        }
         alert.icon = tile
         let field = NSTextField(string: name)
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
@@ -105,11 +149,12 @@ import WebKit
         if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
-    private static func install(_ request: [String: String], icon: Data) async -> (path: String?, error: String?) {
-        await Task.detached(priority: .userInitiated) { () -> (String?, String?) in
+    private static func install(_ request: [String: String], icon: Data) async
+        -> (path: String?, signature: String?, error: String?) {
+        await Task.detached(priority: .userInitiated) { () -> (String?, String?, String?) in
             let service = Bundle.main.bundleURL.appendingPathComponent("Contents/XPCServices/\(WebAppBundle.serviceName).xpc")
             guard let requirement = AppIconPersistence.signingRequirement(for: service) else {
-                return (nil, "The installer is missing from this copy of Vane.")
+                return (nil, nil, "The installer is missing from this copy of Vane.")
             }
             let connection = NSXPCConnection(serviceName: WebAppBundle.serviceName)
             connection.remoteObjectInterface = NSXPCInterface(with: VaneWebAppInstalling.self)
@@ -118,19 +163,19 @@ import WebKit
             defer { connection.invalidate() }
             return await withCheckedContinuation { done in
                 let once = Once(done)
-                let proxy = connection.remoteObjectProxyWithErrorHandler { once.finish((nil, $0.localizedDescription)) }
-                guard let installer = proxy as? VaneWebAppInstalling else { once.finish((nil, "No installer.")); return }
-                installer.install(request, icon: icon) { path, error in once.finish((path, error)) }
+                let proxy = connection.remoteObjectProxyWithErrorHandler { once.finish((nil, nil, $0.localizedDescription)) }
+                guard let installer = proxy as? VaneWebAppInstalling else { once.finish((nil, nil, "No installer.")); return }
+                installer.install(request, icon: icon) { path, signature, error in once.finish((path, signature, error)) }
             }
         }.value
     }
 
     /// XPC may call the error handler and the reply both; resume once.
     private final class Once: @unchecked Sendable {
-        private var continuation: CheckedContinuation<(String?, String?), Never>?
+        private var continuation: CheckedContinuation<(String?, String?, String?), Never>?
         private let lock = NSLock()
-        init(_ c: CheckedContinuation<(String?, String?), Never>) { continuation = c }
-        func finish(_ value: (String?, String?)) {
+        init(_ c: CheckedContinuation<(String?, String?, String?), Never>) { continuation = c }
+        func finish(_ value: (String?, String?, String?)) {
             lock.lock(); let c = continuation; continuation = nil; lock.unlock()
             c?.resume(returning: value)
         }
@@ -145,8 +190,9 @@ import WebKit
     var start: URL
     var scope: URL
     var iconCandidates: [URL]
+    var profileID: UUID
 
-    static func read(_ web: WKWebView, pageURL: URL, fallbackTitle: String) async -> PageInfo {
+    static func read(_ web: WKWebView, pageURL: URL, fallbackTitle: String, profileID: UUID) async -> PageInfo {
         let script = """
         (() => {
           const href = s => { const e = document.querySelector(s); return e ? e.href : null; };
@@ -161,9 +207,11 @@ import WebKit
         let found = (try? await web.evaluateJavaScript(script, contentWorld: .defaultClient)) as? [String: Any] ?? [:]
         var info = PageInfo(name: (found["app"] as? String) ?? (found["title"] as? String) ?? fallbackTitle,
                             start: pageURL, scope: WebAppRules.scope(start: pageURL, manifestScope: nil),
-                            iconCandidates: (found["icons"] as? [String] ?? []).compactMap(URL.init(string:)))
+                            iconCandidates: (found["icons"] as? [String] ?? []).compactMap(URL.init(string:)),
+                            profileID: profileID)
         if let manifestString = found["manifest"] as? String, let manifestURL = URL(string: manifestString),
-           let manifest = await fetchJSON(manifestURL) {
+           !HTTPSOnly.reachesLocal(manifestURL, from: pageURL.host()),
+           let manifest = await fetchJSON(manifestURL, profileID: profileID) {
             if let n = (manifest["short_name"] as? String) ?? (manifest["name"] as? String), !n.isEmpty { info.name = n }
             if let s = manifest["start_url"] as? String, let start = URL(string: s, relativeTo: manifestURL)?.absoluteURL,
                start.host == pageURL.host, ["http", "https"].contains(start.scheme ?? "") { info.start = start }
@@ -174,6 +222,7 @@ import WebKit
                 .compactMap { ($0["src"] as? String).flatMap { URL(string: $0, relativeTo: manifestURL)?.absoluteURL } }
             info.iconCandidates = icons + info.iconCandidates
         }
+        info.iconCandidates.removeAll { HTTPSOnly.reachesLocal($0, from: pageURL.host()) }
         // A start url outside its own scope would open the browser on launch.
         if !WebAppRules.inScope(info.start, scope: info.scope) { info.scope = WebAppRules.scope(start: info.start, manifestScope: nil) }
         let trimmed = info.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -186,20 +235,29 @@ import WebKit
             .compactMap { Int($0.split(separator: "x").first ?? "") }.max() ?? 0
     }
 
+    private static let sessions = ProfileSessions(delegate: FaviconRequestPolicy()) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
+        return configuration
+    }
+
     /// The sheet waits for these: a server that does not answer costs seconds, not a minute.
     private static func request(_ url: URL) -> URLRequest { URLRequest(url: url, timeoutInterval: 5) }
 
-    private static func fetchJSON(_ url: URL) async -> [String: Any]? {
+    private static func fetchJSON(_ url: URL, profileID: UUID) async -> [String: Any]? {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              let (data, _) = try? await URLSession.shared.data(for: Self.request(url)), data.count < 1_000_000 else { return nil }
+              let (data, _) = try? await sessions.session(for: profileID).data(for: Self.request(url)), data.count < 1_000_000 else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
     /// The first candidate that loads as an image, biggest first.
     func icon() async -> NSImage? {
         for url in iconCandidates.prefix(6) where ["http", "https", "data"].contains(url.scheme?.lowercased() ?? "") {
-            if let (data, _) = try? await URLSession.shared.data(for: Self.request(url)), data.count < 5_000_000,
-               let image = NSImage(data: data), image.size.width >= 16 { return image }
+            if let (data, _) = try? await Self.sessions.session(for: profileID).data(for: Self.request(url)), data.count < 5_000_000,
+               let image = FaviconWork.appIcon(from: data), image.size.width >= 16 { return image }
         }
         return nil
     }
@@ -221,8 +279,7 @@ import WebKit
             NSColor.white.setFill(); shape.fill()
             NSGraphicsContext.current?.restoreGraphicsState()
             shape.addClip()
-            if let icon, let rep = icon.bestRepresentation(for: plate, context: nil, hints: nil),
-               max(rep.pixelsWide, Int(icon.size.width)) >= 144 {
+            if let icon, icon.size.width >= 144 {
                 icon.draw(in: plate)
             } else if let icon {
                 let s = plate.width * 0.55

@@ -3221,5 +3221,8 @@ extension TabStore {
         return stack.lastIndex { $0.profileID == profileID }.map { stack.remove(at: $0) }
     }
     package static func take(_ id: Int) -> Entry? { stack.firstIndex { $0.id == id }.map { stack.remove(at: $0) } }
-    package static func forget(profileID: UUID) { stack.removeAll { $0.profileID == profileID } }
+    /// Those closed since `since`, or all of them.
+    package static func forget(profileID: UUID, since: Date = .distantPast) {
+        stack.removeAll { $0.profileID == profileID && $0.closed >= since }
+    }
 }

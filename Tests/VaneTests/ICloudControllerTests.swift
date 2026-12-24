@@ -84,6 +84,7 @@ import VaneCore
     }
     func testSyncSwitchesAndIdentityStayOutOfPortableBackups() {
         XCTAssertTrue(BackupLibrary.isLocalPreference("icloud.enabled"))
+        XCTAssertTrue(BackupLibrary.isLocalPreference(WebApps.recordsKey), "the web apps on this Mac")
         XCTAssertTrue(BackupLibrary.isLocalPreference("icloud.deviceID"))
         XCTAssertTrue(BackupLibrary.isLocalPreference("icloud.category.passwords"))
     }

@@ -54,6 +54,7 @@ extension ExtensionHooks {
         webPageScript = { ExtensionChromiumGaps.frameScript + (ExtensionChromiumGaps.webPageScript($0) ?? "") }
         minimumFontSize = { ExtensionChromeSettings.minimumFontSize($0) }
         proxySignIn = { await ExtensionChromeSettings.proxySignIn($0, profileID: $1, url: $2) }
+        proxySignedIn = { ExtensionChromeSettings.proxySignedIn($0, profileID: $1, user: $2, password: $3) }
         forcedContentSetting = { ExtensionContentSettings.forced(scope: $0, type: $1, effective: $2) }
         workerIdentity = { ExtensionWorkerIdentity.identity(of: $0) }
         workerUserScripts = { ExtensionWorkerIdentity.userScripts(of: $0) }
@@ -109,7 +110,7 @@ extension ExtensionHost {
     var downloads: ExtensionDownloads { feature { ExtensionDownloads(profileID: profileID) } }
     /// Chrome's APIs over bookmarks, history and the rest; see ExtensionBrowsingAPIs.swift.
     var browsing: ExtensionBrowsing { feature { ExtensionBrowsing(profileID: profileID) } }
-    var webSockets: ExtensionWebSockets { feature { ExtensionWebSockets() } }
+    var webSockets: ExtensionWebSockets { feature { ExtensionWebSockets(profileID: profileID) } }
 
     /// What the stand-ins script still asks for in a Safari app extension.
     static func isWebKitRepair(_ request: ExtensionChromiumGaps.Request) -> Bool {

@@ -153,7 +153,7 @@ import VaneLiveFolders
                 if let problem = await LiveFolders.gitHubProblem(store.profileID) { throw ControlError.refused(problem) }
                 source = gitHub
             } else {
-                switch await Feeds.resolve(try request.require("feed")) {
+                switch await Feeds.resolve(try request.require("feed"), profileID: store.profileID) {
                 case .success(let (feed, _)): source = .feed(feed)
                 case .failure(let trouble): throw ControlError.refused(Feeds.problem(creating: trouble))
                 }

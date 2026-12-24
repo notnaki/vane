@@ -1629,7 +1629,8 @@ import vane
 /// The sockets extension workers open through the gaps' `WebSocket`, one table per host.
 @MainActor final class ExtensionWebSockets {
     private struct Socket { let owner: ObjectIdentifier; let task: URLSessionWebSocketTask }
-    private let session = URLSession(configuration: .ephemeral)
+    private let profileID: UUID
+    private let sessions = ProfileSessions { .ephemeral }
     private var sockets: [Int: Socket] = [:]
     private var nextID = 0
     /// Each extension's running worker, by the id it made up when it started. A worker WebKit
@@ -1639,6 +1640,8 @@ import vane
     // extension unloads; close sockets nobody polls if one that never reconnects matters.
     private var workers: [ObjectIdentifier: String] = [:]
     private static let perExtension = 32
+
+    init(profileID: UUID) { self.profileID = profileID }
 
     /// `ws.open` → `{id, protocol}` once connected; `ws.next` → `{data}` (text), `{binary}`
     /// (base64) or, once, the close `{code, reason, clean}`; `ws.send` (`data` or `binary`)
@@ -1662,7 +1665,7 @@ import vane
             if let protocols = arguments["protocols"] as? [String], !protocols.isEmpty {
                 request.setValue(protocols.joined(separator: ", "), forHTTPHeaderField: "Sec-WebSocket-Protocol")
             }
-            let task = session.webSocketTask(with: request)
+            let task = sessions.session(for: profileID).webSocketTask(with: request)
             task.maximumMessageSize = 64 << 20
             nextID += 1
             let id = nextID
