@@ -79,9 +79,13 @@ extension SiteBoostEditor {
         setZap(false)
         reloading = tab.existingWeb?.reload() != nil
     }
-    func pageLeaving() { if !reloading { close() } }
+    func pageLeaving() {
+        if !reloading || tab.existingWeb?.url.flatMap(SiteBoosts.origin) != origin { close() }
+    }
     func pageArrived(_ origin: String) {
         reloading = false
+        // Turned on while the page was on its way, for the one before it.
+        setZap(false)
         // Sent to another site, such as a sign-in page.
         if origin != self.origin { close() }
     }

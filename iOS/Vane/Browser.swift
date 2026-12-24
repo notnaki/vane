@@ -764,7 +764,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     /// Another app's address, as a QR code may hold.
     static func otherApp(_ text: String) -> URL? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.contains(" "), let url = URL(string: text),
+        // "sms: what is it" is a question; "tel:+90 555 123" is a number.
+        guard !text.contains(": "), let url = URL(string: text),
               ["mailto", "tel", "sms", "facetime", "facetime-audio"].contains(url.scheme?.lowercased() ?? "") else { return nil }
         return url
     }

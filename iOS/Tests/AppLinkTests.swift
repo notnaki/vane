@@ -117,6 +117,7 @@ final class AppLinkTests: XCTestCase {
             XCTAssertEqual(browser.destination(for: text), browser.engine.url(for: text), text)
         }
         XCTAssertEqual(Browser.otherApp(" mailto:ada@example.com ")?.scheme, "mailto")
+        XCTAssertEqual(Browser.otherApp("tel:+90 555 123")?.absoluteString, "tel:+90%20555%20123")
         for text in ["sms: what is it", "tel aviv", "https://example.com", "localhost:3000"] { XCTAssertNil(Browser.otherApp(text), text) }
         for text in ["example.com", "example.com:8080/a?b=c", "localhost:3000", "192.168.1.1", "[::1]:80"] {
             XCTAssertEqual(browser.destination(for: text)?.absoluteString, "https://" + text)
