@@ -177,13 +177,24 @@ import vane
             held(["value": news], nil)
         }
 
-        func showNotice() { if let tab, let web { FullscreenNotice.show(pageURL: tab.currentURL, over: web) } }
+        /// Never over another app: a page can lock again at any time.
+        func showNotice() { if let tab, let web, web.window?.isKeyWindow == true { FullscreenNotice.show(pageURL: tab.currentURL, over: web) } }
         func end() { held?(NSNull(), nil); held = nil }
     }
     private static var locks: [UUID: Lock] = [:]
 
     /// Replaced by the tests, which never go full screen.
     static var isFullScreen: (WKWebView) -> Bool = { $0.fullscreenState == .inFullscreen }
+
+    /// WebKit's own way out. A page that no longer answers leaves its window up, and WebKit gives up
+    /// on it a second later; closing what it presents before that does not need the page.
+    static var leave: (WKWebView) -> Void = { web in
+        web.window?.cancelOperation(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak web] in
+            if let web, isFullScreen(web) { web.closeAllMediaPresentations {} }
+        }
+    }
+    static var holdTime = 1.5    // Chrome's
 
     static func holdsEscape(_ web: WKWebView) -> Bool { locks.values.contains { $0.web === web && $0.has("Escape") } }
 
@@ -209,7 +220,8 @@ import vane
     /// Quit, Hide and full screen stay the user's, as in Chrome.
     private static func isReserved(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.contains(.command) else { return false }
-        let typed = [event.characters, event.charactersIgnoringModifiers].map { $0?.lowercased() }
+        // `chordCharacters` too: a layout without Latin letters types neither.
+        let typed = [event.characters, event.charactersIgnoringModifiers, event.chordCharacters].map { $0?.lowercased() }
         return typed.contains("q") || typed.contains("h") || event.modifierFlags.contains(.control) && typed.contains("f")
     }
 
@@ -222,8 +234,7 @@ import vane
         guard !event.modifierFlags.contains(.command) else { return }
         let timer = DispatchWorkItem { [weak web = lock.web] in
             escape?.left = true
-            // WebKit's own way out, which also gets past a page that no longer answers.
-            if let web, isFullScreen(web) { web.window?.cancelOperation(nil) }
+            if let web, isFullScreen(web) { leave(web) }
         }
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { up in
             guard codes[up.keyCode] == "Escape" else { return up }
@@ -232,7 +243,7 @@ import vane
             return nil
         }
         escape = (timer, monitor, false)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: timer)    // Chrome's time
+        DispatchQueue.main.asyncAfter(deadline: .now() + holdTime, execute: timer)
     }
 
     static func endHold() {

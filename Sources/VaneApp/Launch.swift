@@ -13,6 +13,7 @@ import VaneMenu
 import VaneLinks
 import VaneControl
 import SwiftUI
+import WebKit
 
 // ponytail: no AppDelegate, no @main App struct — plain bootstrap, same shape as Vesta.
 // main.swift calls this; `app.run()` never returns, so nothing here is released.
@@ -161,9 +162,13 @@ if args.first == "import" {
         if FirstLaunch.isPresenting { return $0 }
         // A page in full screen that locked this key has it ahead of all of them.
         if let locked = DevicesHooks.lockedKey($0) { return locked }
-        return AppLifecycle.shared.quitOverSheet($0) || PasswordChooser.handleKey($0) || Peek.handleKey($0) || LittleArc.handleKey($0)
+        if AppLifecycle.shared.quitOverSheet($0) || PasswordChooser.handleKey($0) || Peek.handleKey($0) || LittleArc.handleKey($0)
             || ExtensionManagement.handleKey($0)
-            || Keybindings.handle($0) || ExtensionCommands.handle($0) ? nil : $0
+            || Keybindings.handle($0) || ExtensionCommands.handle($0) { return nil }
+        // Quit and Hide work whatever the page does with keys: AppKit would offer it them before the menu.
+        guard $0.window?.firstResponder is WKWebView, $0.modifierFlags.intersection([.command, .shift, .control, .option]) == .command,
+              ["q", "h"].contains($0.chordCharacters?.lowercased()) else { return $0 }
+        return NSApp.mainMenu?.performKeyEquivalent(with: $0) == true ? nil : $0
     }
     app.activate(ignoringOtherApps: true)
     let opened = Date.now

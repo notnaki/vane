@@ -151,6 +151,7 @@ import SwiftUI
     }
 
     package func windowWillClose(_ notification: Notification) {
+        SitePermissionPrompt.uncoveredAt = .now
         observation = nil
         tab.onPopup = nil
         tab.onClose = nil

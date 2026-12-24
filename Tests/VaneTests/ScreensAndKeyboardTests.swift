@@ -156,6 +156,17 @@ import XCTest
                        "Never past the edges of the display")
     }
 
+    func testAPageWithoutTheAPICannotTakeVanesName() async throws {
+        tab.web.loadHTMLString("<title>Plain</title>", baseURL: URL(string: "http://plain.test/"))
+        try await compatibilityWait { self.tab.web.title == "Plain" && !self.tab.web.isLoading }
+        let taken = try await js("""
+            const name = Symbol.for('vane.screens');
+            try { Object.defineProperty(window, name, { value: 'page' }); } catch {}
+            return [isSecureContext, typeof window.getScreenDetails, typeof window[name]];
+            """)
+        XCTAssertEqual(taken, "false,undefined,function")
+    }
+
     func testLayoutMapReadsTheKeyboardLayout() async throws {
         func layout(_ name: String) throws -> [String: String] {
             let filter = [kTISPropertyInputSourceID as String: "com.apple.keylayout." + name] as CFDictionary
@@ -200,13 +211,23 @@ import XCTest
 
         let all = try await js("return await navigator.keyboard.lock();")
         XCTAssertEqual(all, "undefined")
-        XCTAssertEqual([try key(17, "t", .command), try key(12, "q", .command), try key(4, "h", .command), try key(3, "f", [.command, .control])],
-                       ["page", "vane", "vane", "vane"], "Quit, Hide and full screen stay the user's")
+        XCTAssertEqual([try key(17, "t", .command), try key(12, "q", .command), try key(4, "h", .command), try key(3, "f", [.command, .control]),
+                        try key(3, "а", [.command, .control])],
+                       ["page", "vane", "vane", "vane", "vane"], "Quit, Hide and full screen stay the user's, on a Russian layout too")
         _ = try await js("return navigator.keyboard.unlock();")
         XCTAssertEqual(try key(53, "\u{1b}"), "vane")
 
         _ = try await js("return await navigator.keyboard.lock();")
+        let leave = WebKeyboard.leave
+        var left = 0
+        WebKeyboard.leave = { _ in left += 1 }
+        WebKeyboard.holdTime = 0.05
+        defer { WebKeyboard.leave = leave; WebKeyboard.holdTime = 1.5 }
         XCTAssertEqual(try key(53, "\u{1b}"), "taken")
+        WebKeyboard.endHold()
+        XCTAssertEqual(try key(53, "\u{1b}"), "taken")
+        try await compatibilityWait { left > 0 }
+        XCTAssertEqual(left, 1, "Held, not tapped, it ends full screen")
         try await load("/page", host: "localhost")
         XCTAssertEqual(try key(53, "\u{1b}"), "vane", "A lock ends with its page")
     }

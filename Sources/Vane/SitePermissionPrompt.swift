@@ -16,6 +16,8 @@ import SwiftUI
     /// Cancelled before the bubble was up (during the wait for an auto-hidden bar).
     private var aborted = false
     private var shownAt: ContinuousClock.Instant?
+    /// When a page's own window last closed: a question starts its wait again then.
+    static var uncoveredAt: ContinuousClock.Instant?
     /// Put away while its tab is not the one on screen (`setAway`), still unanswered.
     package private(set) var isAway = false
     private weak var shownIn: NSWindow?
@@ -60,7 +62,7 @@ import SwiftUI
         shownIn = window
         shownFor = tabID
         let respond: (NSApplication.ModalResponse) -> Void = { [weak self] in
-            guard let self, Self.accepts($0, shownAt: shownAt) else { return }
+            guard let self, Self.accepts($0, shownAt: shownAt.map { max($0, Self.uncoveredAt ?? $0) }) else { return }
             finish($0)
         }
         let view = (self.content?(respond) ?? PermissionsHooks.promptContent(

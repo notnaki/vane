@@ -18,7 +18,11 @@ import vane
     static func script(extended: Bool) -> String { """
     (() => {
       const handler = window.webkit && webkit.messageHandlers && webkit.messageHandlers.\(messageName);
-      if (!isSecureContext || !handler || 'getScreenDetails' in window) return;
+      if (!isSecureContext || !handler || 'getScreenDetails' in window) {
+        // Vane calls this name in every page; it is never the page's to fill.
+        Object.defineProperty(window, Symbol.for('vane.screens'), { value() {} });
+        return;
+      }
       \(DeviceAccess.pagePrelude(unavailable: "'NotAllowedError', 'Permission denied.'"))
       let extended = \(extended), building = false, details = null, seen = '', watching = false, generation = 0;
       const waiting = new Set(), slots = new WeakMap();

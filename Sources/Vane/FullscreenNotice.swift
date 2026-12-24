@@ -7,15 +7,19 @@ import WebKit
 @MainActor package enum FullscreenNotice {
     private static var panel: NSPanel?
     private static weak var owner: WKWebView?
+    private static var text = ""
     private static var dismissal: DispatchWorkItem?
     private static var observations: [NSObjectProtocol] = []
 
     package static func show(pageURL: URL?, over web: WKWebView) {
         guard let window = web.window, let screen = window.screen else { return }
-        hide(immediately: true)
         let context = origin(pageURL).map { " · Browsing \($0)" } ?? ""
         let exit = DevicesHooks.holdsEscape(web) ? "Press and hold Esc to exit" : "Press Esc to exit"
-        let label = NSTextField(wrappingLabelWithString: "Full screen\(context) · \(exit)")
+        let notice = "Full screen\(context) · \(exit)"
+        if owner === web, text == notice { return }    // it is up
+        hide(immediately: true)
+        text = notice
+        let label = NSTextField(wrappingLabelWithString: notice)
         label.font = .systemFont(ofSize: 13, weight: .medium)
         label.textColor = .labelColor
         label.alignment = .center
