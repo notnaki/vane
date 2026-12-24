@@ -21,7 +21,7 @@ import Foundation
     static func resumeIfRunning() { activeInstance?.start() }
     static func requestSyncIfRunning() {
         guard let controller = activeInstance, controller.masterEnabled, !controller.stopped else { return }
-        Task { @MainActor in await controller.syncNow() }
+        Task { @MainActor in await controller.syncSoon() }
     }
     @Published private(set) var masterEnabled: Bool
     @Published private(set) var enabledCategories: Set<ICloudCategory>
@@ -484,6 +484,10 @@ import Foundation
         return items
     }
 
+    /// The Sync Now button: applies everything again, for what an apply had to leave out (a
+    /// Safari extension whose app has been installed since).
+    func syncEverything() async { settled = nil; await syncNow() }
+
     /// A sync now, or once the one running is over.
     private func syncSoon() async {
         guard masterEnabled, canEnable, !stopped, !removalInProgress else { return }
@@ -586,6 +590,7 @@ import Foundation
             let revision = await journal.revision
             let idle = settled.map { $0.revision == revision && $0.enabled == enabled && abs($0.at.timeIntervalSinceNow) < 3600 } == true
                 && result.received.isEmpty && result.acknowledged.isEmpty && result.complete && joining.isEmpty && pending.isEmpty
+            var whole = true
             if !idle {
                 // Include edits made while the network was awaiting its response before
                 // applying remote fields over the live local owners.
@@ -622,6 +627,8 @@ import Foundation
                     if !categories.isEmpty { applied += try await captureAdapter(adapter, categories, journal: journal, merged: true) }
                     guard admitted(token) else { return }
                 }
+                // Deleted elsewhere and still here: added again while this ran, or not let go yet.
+                whole = Set(applied.map(\.key)).isDisjoint(with: deleted.map(\.key))
                 try await journal.markApplied(applied, enabled: enabled.filter { !$0.isSecret }, joined: result.complete)
             }
             try await journal.acknowledge(result.acknowledged)
@@ -649,7 +656,7 @@ import Foundation
             let pendingExtensions = enabled.contains(.extensionSyncData)
                 ? adapters.compactMap { $0 as? ICloudExtensionStorageAdapter }.reduce(0) { $0 + $1.pendingExtensionCount } : 0
             let kept = await journal.kept, local = library?.profiles.profiles.filter { kept.contains($0.id) }.map(\.name) ?? []
-            if pendingExtensions > 0 { settled = nil } else if !idle { settled = (await journal.revision, enabled, .now) }
+            if pendingExtensions > 0 || !whole { settled = nil } else if !idle { settled = (await journal.revision, enabled, .now) }
             status = pendingExtensions > 0
                 ? "Library synced; data for \(pendingExtensions) extension(s) awaits local activation"
                 : local.isEmpty ? "Your selected data is up to date"

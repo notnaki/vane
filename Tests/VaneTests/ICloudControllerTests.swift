@@ -270,6 +270,33 @@ import VaneCore
         await controller.syncNow()
         XCTAssertEqual(adapter.applications, before + 1)
         XCTAssertNil(controller.lastError)
+        transport.received = []
+        await controller.syncNow()
+        let quiet = adapter.applications
+        await controller.syncNow()
+        XCTAssertEqual(adapter.applications, quiet)
+        await controller.syncEverything()
+        XCTAssertEqual(adapter.applications, quiet + 1, "the Sync Now button does it all")
+    }
+
+    func testAnItemDeletedElsewhereAndStillHereIsNotTakenAsDone() async throws {
+        let (directory, defaults) = try fixture()
+        let transport = ControllerCloud(), adapter = ControllerAdapter()    // it keeps its one item, whatever is deleted
+        let controller = ICloudController(directory: directory, defaults: defaults, transport: transport, adapters: [adapter], recovery: {})
+        await controller.setMasterEnabled(true)
+        let other = try ICloudJournal(directory: directory.appendingPathComponent("other"))
+        _ = try await other.merge(transport.sent)
+        try await other.markApplied(await other.items(enabled: [.bookmarks]), enabled: [.bookmarks])
+        try await other.capture([], enabled: [.bookmarks])
+        transport.received = await other.pending(enabled: [.bookmarks])
+        XCTAssertEqual(transport.received.compactMap(\.deletion).count, 1)
+        await controller.syncNow()
+        transport.received = []
+        let before = adapter.applications
+        await controller.syncNow()
+        await controller.syncNow()
+        XCTAssertEqual(adapter.applications, before + 2, "tried again each round")
+        XCTAssertNil(controller.lastError)
     }
     func testRevocationCancelsInFlightAdapterWork() async throws {
         let (directory, defaults) = try fixture()
