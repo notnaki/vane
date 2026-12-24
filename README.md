@@ -138,8 +138,8 @@ Vane renders pages with the system WebKit, so site support follows your macOS ve
   and fills in many Chrome-only APIs, but not every extension will work.
 - **Folder uploads are off on macOS 27.0.x** because of a WebKit crash.
   Single files upload normally.
-- **Password autofill is heuristic.** It can't reach closed shadow roots or
-  cross-origin frames. iCloud Passwords aren't available to third-party browsers.
+- **Password autofill is heuristic.** It can't reach closed shadow roots.
+  iCloud Passwords aren't available to third-party browsers.
 - **Unsaved form text can be lost** in a crash. See
   [draft protection](docs/DRAFT-PROTECTION.md) and [crash recovery](docs/CRASH-RECOVERY.md).
 - **Some features use private WebKit APIs**, which a macOS update can break.

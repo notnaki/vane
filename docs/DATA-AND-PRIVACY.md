@@ -163,7 +163,8 @@ accepts only that exact folder, never a wider one, and remembers the
 choice, so later imports from that browser don't ask again. Safari's data also needs Full
 Disk Access. Vane then shows what it found before you confirm.
 If macOS blocks a location, Vane says so rather than importing nothing. Importing again
-adds no duplicate visits or bookmarks. Existing Vane passwords are always kept.
+adds no duplicate visits or bookmarks. Existing Vane passwords are kept, unless you choose
+**Update Existing** for Arc.
 
 When you copy cookies, macOS asks to read that browser's Safe Storage key, and Vane reads
 only that one browser's key. Decrypted values are never logged or written to a file.
@@ -178,6 +179,10 @@ and Essentials from every container land in one Favourites grid. A Space whose n
 you already have in Vane is skipped, so importing again adds nothing twice. Quit Zen first
 for the most recent layout. The welcome screen's import brings Zen's history and bookmarks;
 use **Vane → Import History & Bookmarks…** for its Spaces and Essentials.
+
+From Arc, **Import** leaves Spaces you already have by name as they are. **Update Existing**
+replaces them with Arc's, moving their tabs to the Archive, and takes Arc's password where it
+differs from yours.
 
 From Arc, Air Traffic Control rules are added after your existing Vane rules. Rules for
 Spaces you didn't import are skipped and listed. Arc's "open in a chosen Space" default has
@@ -221,6 +226,7 @@ filter list, the addresses of filter lists you subscribe to, and your settings, 
 Reader preferences and Boosts. It's encrypted by default with a password you choose
 (AES-256-GCM, key from PBKDF2-HMAC-SHA256 with 600,000 iterations). Vane can't recover a
 lost password. **Export Without Password** is also offered. Backups are limited to 512 MB.
+If you have locked folders, Vane asks you to unlock before exporting.
 
 A backup does **not** contain:
 
@@ -232,9 +238,13 @@ A backup does **not** contain:
 **Restore Backup…** shows the backup's date, profiles and item counts beside your current
 ones before changing anything. **Restore and Restart** saves a recovery point, then
 replaces your library; it doesn't merge. Only filter-list subscriptions are added to the
-ones you have, and an extension stays off, or off on a site, if either side had it off. If a restore is interrupted, Vane rolls back at the next launch. After a
-restore, Boost scripts and custom CSS start turned off, and certificate exceptions, camera, microphone and
-location answers, app-opening grants, HTTP exceptions and extension approvals ask again.
+ones you have, and an extension stays off, or off on a site, if either side had it off. If a
+restore is interrupted, Vane rolls back at the next launch. After a restore, Boost scripts
+and custom CSS start turned off, and site permission answers, connected devices, certificate
+exceptions, app-opening grants, HTTP exceptions and extension approvals ask again. The Touch
+ID settings for passwords go back on, and agent control goes off. With iCloud sync, the
+restored library also reaches your other devices, except Spaces and profiles deleted in
+iCloud since the backup was made.
 
 **Recovery points.** Vane saves one after launch and checks hourly, saving again only
 when something changed. The last ten are kept by default (**Automatic local recovery**
@@ -277,6 +287,8 @@ have a setting or a name for the same thing, iCloud's is used.
 - **Always local:** private browsing, cookies and website sign-ins, website storage,
   passkeys, ChatGPT sign-ins, GitHub sign-in, downloaded files, file and permission grants, and unsaved
   forms.
+- **The iPhone app** syncs profiles, Spaces, favourites, pinned tabs, folders, bookmarks and
+  open tabs. History syncs only with its own **Include History** switch.
 - **Other Macs** lists open tabs and recently closed pages from your other Macs, plus
   completed-download details (source URL, filename, size, date). Opening one makes a
   regular local tab.

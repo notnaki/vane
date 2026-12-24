@@ -95,8 +95,8 @@ Vane is Chrome.
   keep Vane's normal identity. In private windows it lasts until Vane quits.
 - **Consistent.** For that host, the user-agent header, `navigator.userAgent` and
   `navigator.userAgentData` all say Chrome, so they agree with each other.
-- **Develop wins.** If you picked a user agent in **Develop → User Agent**, that choice
-  applies everywhere and the switch is unavailable.
+- **Develop wins.** If you picked a user agent in **View → Developer → User Agent**, that
+  choice applies everywhere and the switch is unavailable.
 - **No reload loops.** If the site fails to load, its error page shows and stays.
 - **Identity only.** It adds no Chrome features. A site that needs Widevine, Google
   Cast or another item above still won't get it.
