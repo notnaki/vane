@@ -78,7 +78,7 @@ struct ThemeEditor: View {
             Wash(space: draft, full: true).clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    SpaceMark(space: draft, size: 18)
+                    SpaceMark(space: draft, size: 18).accessibilityHidden(true)
                     TextField("Name", text: $draft.name).font(.title3.weight(.semibold))
                 }
                 HStack(spacing: 6) {
@@ -97,7 +97,7 @@ struct ThemeEditor: View {
     private var colours: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Colours").font(.headline)
+                Text("Colours").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 // One to three colours, like the Mac's gradient themes.
                 ForEach(0..<3, id: \.self) { index in
@@ -113,13 +113,10 @@ struct ThemeEditor: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(index < colors.count ? "Colour \(index + 1)" : "Add colour")
-                    .contextMenu {
-                        if index < colors.count, colors.count > 1 {
-                            Button("Remove Colour", systemImage: "minus.circle", role: .destructive) {
-                                draft.colors = colors.enumerated().filter { $0.offset != index }.map(\.element); slot = 0
-                            }
-                        }
-                    }
+                    .accessibilityValue(index < colors.count ? Self.spoken(colors[index]) : "")
+                    .accessibilityAddTraits(index == slot ? .isSelected : [])
+                    .contextMenu { remove(index) }
+                    .accessibilityActions { remove(index) }
                 }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 9), spacing: 8) {
@@ -131,7 +128,8 @@ struct ThemeEditor: View {
                             .aspectRatio(1, contentMode: .fit)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Colour \(hex)")
+                    .accessibilityLabel(Self.spoken(hex))
+                    .accessibilityAddTraits(draft.palette.indices.contains(slot) && draft.palette[slot] == hex ? .isSelected : [])
                 }
             }
             ColorPicker("Any colour", selection: Binding(
@@ -142,15 +140,29 @@ struct ThemeEditor: View {
         }
     }
 
+    @ViewBuilder private func remove(_ index: Int) -> some View {
+        let colors = draft.palette
+        if index < colors.count, colors.count > 1 {
+            Button("Remove Colour", systemImage: "minus.circle", role: .destructive) {
+                draft.colors = colors.enumerated().filter { $0.offset != index }.map(\.element); slot = 0
+            }
+        }
+    }
+
+    /// The system's words for a colour ("light blue"), where its hex would be spelled out.
+    private static func spoken(_ hex: String) -> String { UIColor(Color(hex: hex) ?? .gray).accessibilityName }
+
     private var sliders: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Intensity").font(.headline)
                 Slider(value: Binding(get: { draft.tint ?? Look.defaultTint }, set: { draft.tint = $0 }), in: 0...1)
+                    .accessibilityLabel("Intensity")
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Grain").font(.headline)
                 Slider(value: Binding(get: { draft.grain ?? 0 }, set: { draft.grain = $0 > 0.01 ? $0 : nil }), in: 0...1)
+                    .accessibilityLabel("Grain")
             }
         }
     }
@@ -166,19 +178,21 @@ struct ThemeEditor: View {
 
     private var icons: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Icon").font(.headline)
+            Text("Icon").font(.headline).accessibilityAddTraits(.isHeader)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 8), spacing: 6) {
                 Button { draft.icon = nil } label: { iconTile(selected: draft.icon == nil) { Circle().fill(Color(hex: draft.palette.first) ?? Look.vane).frame(width: 10, height: 10) } }
-                    .accessibilityLabel("Colour dot")
+                    .accessibilityLabel("Colour dot").accessibilityAddTraits(draft.icon == nil ? .isSelected : [])
                 ForEach(Look.spaceIcons, id: \.self) { name in
                     Button { draft.icon = name } label: { iconTile(selected: draft.icon == name) { Image(systemName: name) } }
-                        .accessibilityLabel(name)
+                        // "cup.and.saucer.fill" as words.
+                        .accessibilityLabel(name.replacing(".fill", with: "").replacing(".", with: " "))
+                        .accessibilityAddTraits(draft.icon == name ? .isSelected : [])
                 }
             }
             .buttonStyle(.plain)
             HStack {
                 Text("Or an emoji")
-                TextField("🙂", text: $emoji).multilineTextAlignment(.trailing)
+                TextField("🙂", text: $emoji).multilineTextAlignment(.trailing).accessibilityLabel("Or an emoji")
                     .onChange(of: emoji) { _, value in
                         if let first = value.last, first.unicodeScalars.first?.properties.isEmojiPresentation == true || first.unicodeScalars.count > 1 {
                             draft.icon = String(first)

@@ -12,6 +12,7 @@ struct Onboarding: View {
     @State private var step = Step.welcome
     @State private var color: String?
     @State private var appeared = false
+    @AccessibilityFocusState private var heard: Step?
 
     enum Step: Int, CaseIterable { case welcome, theme, search, mac, ready }
     /// The Mac's welcome colours, in its order.
@@ -44,6 +45,8 @@ struct Onboarding: View {
         .background(paper.ignoresSafeArea())
         .tint(ink)
         .onAppear { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.55)) { appeared = true } }
+        // Continue stays under VoiceOver's finger while the step above it changes: read the new one.
+        .onChange(of: step) { heard = step }
     }
 
     private var header: some View {
@@ -189,6 +192,7 @@ struct Onboarding: View {
     private func copy(_ title: String, _ detail: String) -> some View {
         VStack(spacing: 10) {
             Text(title).font(.system(size: 28, weight: .medium)).tracking(-0.7).accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($heard, equals: step)
             Text(detail).font(.subheadline).foregroundStyle(muted).lineSpacing(3)
         }
         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
@@ -229,6 +233,7 @@ private struct Ink: ButtonStyle {
                 if selected {
                     Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(ink)
                         .padding(.trailing, 18).transition(.scale(scale: 0.5).combined(with: .opacity))
+                        .accessibilityHidden(true)
                 }
             }
             .animation(.snappy(duration: 0.2), value: selected)

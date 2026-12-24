@@ -46,7 +46,6 @@ struct SearchWidgetView: View {
                     AccessoryWidgetBackground()
                     Image(systemName: "magnifyingglass").font(.title2.weight(.semibold))
                 }
-                .accessibilityLabel("New Search in Vane")
                 .containerBackground(.clear, for: .widget)
             } else {
                 VStack(alignment: .leading) {
@@ -64,6 +63,8 @@ struct SearchWidgetView: View {
                 .containerBackground(Self.gradient, for: .widget)
             }
         }
+        // One thing to press, not a name, a glyph and a field.
+        .accessibilityElement(children: .ignore).accessibilityLabel("New Search in Vane").accessibilityAddTraits(.isButton)
         .widgetURL(VaneLink.search.url)
     }
 }
