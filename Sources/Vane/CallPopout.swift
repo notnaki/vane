@@ -126,15 +126,22 @@ import WebKit
     private let closeCallView: () -> Void
     override func sendEvent(_ event: NSEvent) {
         AutoDownloads.note(event)
+        PasswordChooser.handlePointer(event)
+        if event.type == .keyDown, event.keyCode == 53, PasswordChooser.dismiss(in: self) { return }
         super.sendEvent(event)
     }
 
-    init(frame: NSRect, back: @escaping () -> Void, dismiss: @escaping () -> Void) {
+    /// A page's own window (`DocumentPictureInPicture`) has a smaller header and names its `site`.
+    static let siteHeaderHeight: CGFloat = 36
+
+    /// `site`: the page's own window rather than a Meet call. `canReturn`: what the page says about Back to Tab.
+    init(frame: NSRect, site: String? = nil, canReturn: Bool = true,
+         back: @escaping () -> Void, dismiss: @escaping () -> Void) {
         closeCallView = dismiss
         super.init(contentRect: frame, styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
                    backing: .buffered, defer: false)
-        identifier = NSUserInterfaceItemIdentifier("vane.call.window")
-        title = "meet.google.com"
+        identifier = NSUserInterfaceItemIdentifier(site == nil ? "vane.call.window" : "vane.pip.document")
+        title = site == nil ? "meet.google.com" : "Picture in Picture"   // no site: Mission Control shows it
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         isMovableByWindowBackground = true
@@ -143,7 +150,9 @@ import WebKit
         hidesOnDeactivate = false
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        contentMinSize = NSSize(width: 420, height: 320)
+        let least = DocumentPictureInPicture.minimum
+        contentMinSize = site == nil ? NSSize(width: 420, height: 320)
+            : NSSize(width: least.width, height: least.height + Self.siteHeaderHeight)
         for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { standardWindowButton(type)?.isHidden = true }
         let root = NSView()
         root.wantsLayer = true
@@ -158,11 +167,22 @@ import WebKit
         closeButton.identifier = .init("vane.call.close")
         closeButton.toolTip = "Hide call window — stay in the call"
         closeButton.setAccessibilityLabel("Hide call window, stay in the call")
-        let site = NSTextField(labelWithString: "meet.google.com")
-        site.font = .systemFont(ofSize: 12, weight: .semibold)
+        let name = NSTextField(labelWithString: site ?? "meet.google.com")
+        name.font = .systemFont(ofSize: 12, weight: .semibold)
+        if site != nil {
+            // The page picks the size, so the header fits the narrowest: symbols, and the end of the name.
+            for (button, words) in [(backButton, "Back to Tab"), (closeButton, "Close")] {
+                button.imagePosition = .imageOnly
+                button.toolTip = words
+                button.setAccessibilityLabel(words)
+            }
+            backButton.isHidden = !canReturn
+            name.lineBreakMode = .byTruncatingHead
+            name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
         // Arranged subviews all go to the leading edge of a gravity-areas stack, the default.
         header.addView(backButton, in: .leading)
-        header.addView(site, in: .center)
+        header.addView(name, in: .center)
         header.addView(closeButton, in: .trailing)
         root.addSubview(header); root.addSubview(page)
         header.translatesAutoresizingMaskIntoConstraints = false
@@ -170,7 +190,7 @@ import WebKit
         NSLayoutConstraint.activate([
             header.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             header.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
-            header.topAnchor.constraint(equalTo: root.topAnchor), header.heightAnchor.constraint(equalToConstant: 48),
+            header.topAnchor.constraint(equalTo: root.topAnchor), header.heightAnchor.constraint(equalToConstant: site == nil ? 48 : Self.siteHeaderHeight),
             page.topAnchor.constraint(equalTo: header.bottomAnchor), page.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             page.trailingAnchor.constraint(equalTo: root.trailingAnchor), page.bottomAnchor.constraint(equalTo: root.bottomAnchor)
         ])
@@ -187,12 +207,12 @@ import WebKit
     @objc private func restoreTab() { backAction?() }
     @objc private func hideCall() { closeCallView() }
 
-    func mount(_ web: WKWebView) {
+    func mount(_ view: NSView) {
         contentView?.layoutSubtreeIfNeeded()
-        WebHost.reveal(web)
-        web.frame = page.bounds
-        web.autoresizingMask = [.width, .height]
-        page.addSubview(web)
+        if let web = view as? WKWebView { WebHost.reveal(web) }
+        view.frame = page.bounds
+        view.autoresizingMask = [.width, .height]
+        page.addSubview(view)
     }
 
     func show() {

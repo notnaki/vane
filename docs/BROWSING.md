@@ -271,6 +271,11 @@ resumes anything and leaves calls alone. Assign it a key in **Settings → Short
 controls. **Close** hides the window without leaving the call. The sidebar shows a camera
 and a red dot while you're in a call.
 
+Other sites, such as music players and timers, can open a small window of their own that
+stays above your other apps on every Space. It opens when you click the site's button for
+it, one for each tab, with the site's name at the top. **Back to Tab** closes it and shows
+the tab, and the window also closes when the tab closes or goes to another page.
+
 Protected streaming (Netflix, Spotify, Disney+) depends on the service; see
 [streaming compatibility](STREAMING-COMPATIBILITY.md).
 

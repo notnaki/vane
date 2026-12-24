@@ -110,6 +110,7 @@ extension Tab {
         permissionGeneration &+= 1
         SitePermissions.endDocument(tabID: id, navigationStarted: navigationStarted)
         guard !navigationStarted else { return }
+        DocumentPictureInPicture.window(of: self)?.window?.close()
         userInputAt = nil
         existingWeb?.setCameraCaptureState(.none, completionHandler: nil)
         existingWeb?.stopMicrophone()

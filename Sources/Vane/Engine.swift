@@ -938,6 +938,8 @@ package struct TitleReveal: Equatable, Sendable {
     private var popupNoticeAt: ContinuousClock.Instant?
     /// The input the last gesture pop-up used; one click opens one pop-up.
     var popupInput: TimeInterval?
+    /// The size this page last asked `DocumentPictureInPicture` for, and where the user left that window.
+    var pictureInPicturePlacement: (asked: NSSize?, frame: NSRect)?
     /// `window.close()`. Only ever called for a page a script opened, which is why every tab
     /// can carry it: WebKit refuses the call on a page the user navigated to themselves.
     package var onClose: (() -> Void)?
@@ -1063,6 +1065,7 @@ package struct TitleReveal: Equatable, Sendable {
                                     forMainFrameOnly: false, in: UserInput.world))
         DevicesHooks.install(c)
         TabShareHooks.install(c)
+        DocumentPictureInPicture.install(on: c)
         c.addUserScript(
             WKUserScript(source: Autofill.script, injectionTime: .atDocumentEnd,
                          forMainFrameOnly: false, in: Autofill.world))
@@ -2820,8 +2823,10 @@ package struct TitleReveal: Equatable, Sendable {
             Trace.note("reader probe answered")
         }
         TabAudio.reapply(self)         // no-op unless this tab is muted
-        navigationState.lastHistoryURL = displayingNavigationError ? nil : url
-        if !displayingNavigationError, !isPrivate {
+        // A page's own window takes its opener's address: not another visit to it.
+        let isVisit = !displayingNavigationError && !isPictureInPictureWindow
+        navigationState.lastHistoryURL = isVisit ? url : nil
+        if isVisit, !isPrivate {
             Trace.note("history")
             history.recordNavigation(url, title: w.title ?? "")
         }
@@ -3041,6 +3046,14 @@ package struct TitleReveal: Equatable, Sendable {
                     Downloads.manager(for: self.profileID).attach(download, from: w)
                 }
             }
+            return
+        }
+        // `DocumentPictureInPicture`: the window holds what its page put there, and going anywhere else ends it.
+        if isPictureInPictureWindow, navigationAction.targetFrame?.isMainFrame == true,
+           committedURL != nil || DocumentPictureInPicture.ask(navigationAction.request.url) == nil,   // not the blank page it opens with
+           !Self.sameDocument(navigationAction, from: committedURL) {
+            decisionHandler(.cancel)
+            onClose?()
             return
         }
         // The login page's own forms, links and script redirects stay on http until the network lets Apple answer.
@@ -3702,6 +3715,9 @@ package struct TitleReveal: Equatable, Sendable {
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard w === existingWeb, !tornDown, !suspended,
               !AppLifecycle.shared.persistenceExitInProgress else { return nil }
+        if let ask = DocumentPictureInPicture.ask(action.request.url) {
+            return DocumentPictureInPicture.answer(ask, cfg, from: action.sourceFrame, gesture: Popup.userInitiated(action), opener: self)
+        }
         if let url = action.request.url,
            !LinkInteraction.allows(url, from: action.sourceFrame.request.url) { return nil }
         // `window.open('zoommtg:…')`. Belt and braces around the same test in

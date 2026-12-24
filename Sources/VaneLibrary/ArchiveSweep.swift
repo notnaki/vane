@@ -36,7 +36,7 @@ extension TabStore {
                     // Only an address an archive entry can hold: a file:// or custom-scheme
                     // tab would go with no entry and no undo (`finishArchivingToday`).
                     after: after, active: tab.id == current || shown.isActive(tab), loaded: TabAddress.restorable(tab.currentURL),
-                    playing: tab.inMeetCall || TabAudio.isPlaying(tab)) else { return nil }
+                    playing: tab.inMeetCall || DocumentPictureInPicture.isOpen(from: tab) || TabAudio.isPlaying(tab)) else { return nil }
             return (tab, stashedSpaces[tab.id])
         }
         _ = finishArchivingToday(doomed)
