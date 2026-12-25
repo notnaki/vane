@@ -420,7 +420,22 @@ import VaneTools
           };
           // A password field's value is never read out.
           const secret = el => el.localName === 'input' && (el.type || '').toLowerCase() === 'password';
-          const shown = el => !el.checkVisibility || el.checkVisibility({visibilityProperty: true});
+          // `checkVisibility` calls a `display: contents` wrapper hidden, having no box of its own,
+          // though what is in it shows: it shows when whatever it sits in does.
+          const contents = el => getComputedStyle(el).display === 'contents';
+          const shown = el => {
+            for (let at = el, slotted = false; at;) {
+              if (!at.checkVisibility || at.checkVisibility({visibilityProperty: true})) return true;
+              if (!contents(at) || getComputedStyle(at).visibility !== 'visible') return false;
+              // What a slot holds itself shows only when nothing was put in it, and a
+              // component's children only when it has a slot for them.
+              if (!slotted && at.localName === 'slot' && at.assignedNodes().length) return false;
+              if (!at.assignedSlot && at.parentElement?.shadowRoot) return false;
+              slotted = !!at.assignedSlot;
+              at = at.assignedSlot || at.parentElement || at.getRootNode().host;
+            }
+            return false;
+          };
           // Checkboxes and switches drawn from other elements say so with ARIA.
           // A label stands for its checkbox. Null when nothing says.
           const state = el => {
@@ -462,34 +477,42 @@ import VaneTools
             return {doc, nodes};
           };
           const fail = message => { throw new Error(message); };
+          // The page and every open web component in it, as a snapshot lists them.
+          const roots = (root = document) => [root, ...[...root.querySelectorAll('*')].flatMap(el => el.shadowRoot ? roots(el.shadowRoot) : [])];
+          const deep = css => roots().flatMap(root => [...root.querySelectorAll(css)]);
           const all = sel => {
             switch (sel.kind) {
-              case 'css': return [...document.querySelectorAll(sel.value)];
+              case 'css': {
+                const found = [...document.querySelectorAll(sel.value)];
+                return found.length ? found : deep(sel.value);
+              }
               case 'xpath': {
                 const found = document.evaluate(sel.value, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
                 return Array.from({length: found.snapshotLength}, (_, i) => found.snapshotItem(i)).filter(n => n instanceof Element);
               }
               case 'text': {
                 const want = sel.value.toLowerCase(), out = [];
-                const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
-                while (walker.nextNode()) {
-                  const parent = walker.currentNode.parentElement;
-                  if (parent && walker.currentNode.data.toLowerCase().includes(want) && shown(parent)) {
-                    const el = parent.closest('a,button,label,summary,[role],input,select,textarea') || parent;
-                    if (!out.includes(el)) out.push(el);
+                for (const root of roots()) {
+                  const walker = document.createTreeWalker(root === document ? document.body || document.documentElement : root, NodeFilter.SHOW_TEXT);
+                  while (walker.nextNode()) {
+                    const parent = walker.currentNode.parentElement;
+                    if (parent && walker.currentNode.data.toLowerCase().includes(want) && shown(parent)) {
+                      const el = parent.closest('a,button,label,summary,[role],input,select,textarea') || parent;
+                      if (!out.includes(el)) out.push(el);
+                    }
                   }
                 }
                 return out;
               }
               case 'role': {
                 const want = (sel.name || '').toLowerCase();
-                const found = [...document.querySelectorAll('*')].filter(el => role(el) === sel.value && shown(el)
+                const found = deep('*').filter(el => role(el) === sel.value && shown(el)
                   && (!want || name(el).toLowerCase().includes(want)));
                 return want ? found.sort((a, b) => (name(b).toLowerCase() === want) - (name(a).toLowerCase() === want)) : found;
               }
               case 'label': {
                 const want = sel.value.toLowerCase();
-                return [...document.querySelectorAll('input,select,textarea,[contenteditable],[aria-label],[aria-labelledby]')]
+                return deep('input,select,textarea,[contenteditable],[aria-label],[aria-labelledby]')
                   .filter(el => shown(el) && name(el).toLowerCase().includes(want));
               }
               case 'ref': {
@@ -503,11 +526,14 @@ import VaneTools
           };
           const find = sel => all(sel)[0] || fail('no element matches ' + sel.kind + '=' + sel.value);
           const list = els => ({doc, nodes: els.slice(0, 50).map(el => describe(el, 0))});
+          const sized = el => { const b = el.getBoundingClientRect(); return b.width || b.height; };
           const center = sel => {
-            const el = find(sel);
+            let el = find(sel);
+            // A wrapper with no box of its own is clicked on the first thing in it that has one.
+            if (contents(el)) el = [...el.querySelectorAll('*')].find(sized) || el;
             el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
             const b = el.getBoundingClientRect();
-            if (!b.width && !b.height) fail('that element has no size on screen');
+            if (!sized(el)) fail('that element has no size on screen');
             // A link wrapped over lines has a box per line; the middle of them all can miss it.
             const line = [...el.getClientRects()].find(r => r.width && r.height) || b;
             return {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: [b.left, b.top, b.width, b.height],

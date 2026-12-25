@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 @testable import vane
 @testable import VaneCLI
@@ -119,11 +120,41 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(trimmed.below, 30)
     }
 
+    /// Reddit's Reply button sits in a `display: contents` wrapper, and its Comment button in a web component.
+    @MainActor func testPagesListAndFindWhatIsInBoxlessWrappersAndWebComponents() async throws {
+        TestEnvironment.prepare()
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: WKWebViewConfiguration())
+        _ = web.loadHTMLString("""
+            <div id=wrap style="display:contents"><button>Reply</button></div>
+            <div style="display:none"><div style="display:contents"><button>Hidden</button></div></div>
+            <x-box><b style="display:contents"><button>Unplaced</button></b></x-box>
+            <x-slot><button>Placed</button></x-slot>
+            <script>
+              document.querySelector('x-box').attachShadow({mode: 'open'}).innerHTML = '<button id=in>Comment</button>';
+              document.querySelector('x-slot').attachShadow({mode: 'open'}).innerHTML = '<slot><button>Fallback</button></slot>';
+              document.title = 'ready';
+            </script>
+            """, baseURL: URL(string: "https://example.test/"))
+        for _ in 0..<200 where web.title != "ready" { try await Task.sleep(for: .milliseconds(50)) }
+        let listed = try await PageDriver.js(web, "return V.snapshot(document.documentElement, true, 0).nodes.map(n => n.name);") as? [String]
+        XCTAssertEqual(listed?.sorted(), ["Comment", "Placed", "Reply"])
+        for selector in [["kind": "css", "value": "#in"], ["kind": "text", "value": "Comment"],
+                         ["kind": "role", "value": "button", "name": "Comment"]] {
+            let found = try await PageDriver.js(web, "return V.findAll(sel).map(el => el.id);", ["sel": selector]) as? [String]
+            XCTAssertEqual(found, ["in"], "\(selector)")
+        }
+        let name = try await PageDriver.js(web, "return V.center(sel).name;", ["sel": ["kind": "css", "value": "#wrap"]]) as? String
+        XCTAssertEqual(name, "Reply", "a click on the wrapper goes to what is in it")
+    }
+
     func testFillTakesRefAndTextPairs() throws {
         XCTAssertEqual(try CLI.fillPairs(["@e1", "ada", "@e2", "secret", "@e3", "x"]), [["@e1", "ada"], ["@e2", "secret"], ["@e3", "x"]])
         XCTAssertNil(try CLI.fillPairs(["@e1", "ada"]), "one field stays the old form")
         XCTAssertNil(try CLI.fillPairs(["#q", "two", "more", "words"]), "words after a CSS selector are one text")
-        XCTAssertNil(try CLI.fillPairs(["@e1", "a", "b", "c"]), "only refs start pairs")
+        XCTAssertNil(try CLI.fillPairs(["@e1", "a", "b", "c"]), "only selectors start pairs")
+        XCTAssertEqual(try CLI.fillPairs(["form input", "vane", "textarea[name=about]", "A browser", "@e3", "x"]),
+                       [["form input", "vane"], ["textarea[name=about]", "A browser"], ["@e3", "x"]], "CSS pairs, never typed into the first field")
+        XCTAssertNil(try CLI.fillPairs(["#q", "see", "example.com", "today"]), "a site's name in the text is not a selector")
         XCTAssertNil(try CLI.fillPairs(["@e1", "two", "words"]), "a ref and a text of two words")
         XCTAssertThrowsError(try CLI.fillPairs(["@e1", "user", "@e2"]), "a ref with no text is refused, not typed as \"user @e2\"")
         XCTAssertThrowsError(try CLI.fillPairs(["@e1", "a", "@e2", "b", "@e3"]))
@@ -493,6 +524,9 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(try call("browse", "eval", "-").params["js"] as? String, "from stdin")
         XCTAssertEqual(try call("browse", "uncheck", "#a").params["off"] as? Bool, true)
         XCTAssertEqual(try call("call", "browse.text", "-p", "selector=h1").params["selector"] as? String, "h1")
+        XCTAssertEqual(try call("browse", "get", "url", "--tab", "t2").method, "browse.url")
+        XCTAssertEqual(try call("browse", "get", "title").method, "browse.title")
+        XCTAssertEqual(try call("browse", "get", "text", "h1").params["selector"] as? String, "h1")
         XCTAssertThrowsError(try call("browse", "pdf"), "pdf needs -o")
         XCTAssertThrowsError(try call("quit"), "there is no quit")
 

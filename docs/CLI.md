@@ -238,8 +238,15 @@ picker you open yourself works as always:
   A page in any other tab goes without being asked, and so does one you close with
   `vane close` or move with `vane move`.
 
-`fill @e1 ada @e2 secret …` fills each ref with its text in order and prints one
-`changes:` block. With one selector, every word after it is the text, as before.
+`fill @e1 ada '#email' secret …` fills each ref or selector with its text in order and
+prints one `changes:` block. The words are pairs only when each later one in a selector's place
+is plainly one (`@e3`, `#id`, `.class`, `input[name=q]`, `[name=q]`, `text=…`, `role=…`, `xpath=…`).
+Otherwise every word after the first is the text, so put text with spaces in quotes.
+
+Selectors also find elements inside open web components (shadow DOM), as snapshots do; plain CSS
+looks there only when the page itself has no match. `get text SEL`, `get url` and `get title` are
+other spellings of `text SEL`, `url` and `title`.
+
 Date, time, colour and range inputs take their value whole, as the page stores it
 (`2026-12-31`, `09:30`, `#ff8800`); one that doesn't fit is an error and changes nothing.
 `fill` and `type` refuse a disabled or read-only field, and an element that takes no text (a label).
