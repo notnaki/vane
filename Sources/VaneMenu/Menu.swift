@@ -194,6 +194,11 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     ]
 }
 
+@MainActor private func ticked(_ entry: NSMenuItem, _ on: Bool) -> NSMenuItem {
+    entry.state = on ? .on : .off
+    return entry
+}
+
 @MainActor private func toolbarItem() -> NSMenuItem {
     let entry = item(.toggleToolbar) { MainToolbar.toggle() }
     entry.state = MainToolbar.shown ? .on : .off
@@ -832,6 +837,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             Windows.current.map { !$0.isLittle } ?? false
         },
         toolbarItem(),
+        ticked(item(.toggleTabStrip) { TabStrip.toggle() }, TabStrip.enabled),
+        ticked(item(.toggleTabStripFocus) { TabStrip.toggleFocus() }, TabStrip.focused),
         item(.nextFocusArea) {
             guard let store = Windows.current, store.window === NSApp.keyWindow else { return }
             store.focusNextArea()

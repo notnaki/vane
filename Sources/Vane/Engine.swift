@@ -4679,6 +4679,10 @@ package struct Stash {
         self.currentSpaceID = space?.id
         SharedTabs.flush()
         TabStore.all.append(self)
+        // Tabs across the top: new windows open on the bar, not the sidebar it stands in
+        // for. A profile hop then copies the window's own choice over this. The chrome
+        // directly: a window still being made has no slide to play.
+        if !isLittle && TabStrip.enabled { windowChrome.sidebarShown = false }
         // Tabs, selection, Space, pins, splits: see `Session.dirty`.
         sessionDirtyMark = objectWillChange.sink { _ in Session.dirty = true }
         defer {
