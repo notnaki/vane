@@ -57,6 +57,13 @@ import XCTest
         for _ in 0..<3 { window.layoutIfNeeded(); RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02)) }
     }
 
+    func testACommandBringsItsWindowOutOfTheDock() {
+        XCTAssertTrue(Windows.raises(hasKey: false, targetIsKey: false, keyIsAttached: false, targetInDock: true))
+        XCTAssertFalse(Windows.raises(hasKey: false, targetIsKey: false, keyIsAttached: false))
+        XCTAssertTrue(Windows.raises(hasKey: true, targetIsKey: false, keyIsAttached: false))
+        XCTAssertFalse(Windows.raises(hasKey: true, targetIsKey: false, keyIsAttached: true))
+    }
+
     func testIgnoringHostsAreNotLaidOutBySwitching() {
         // The control: SwiftUI still answers activation with a layout of the whole root. If
         // this fails, macOS stopped doing that and `WindowActivation` can go.

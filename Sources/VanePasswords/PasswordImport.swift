@@ -68,7 +68,7 @@ extension PasswordImport {
     }
 
     private static let urlNames      = ["url", "website url", "login_uri", "web site", "hostname"]
-    private static let accountNames  = ["username", "user name", "login_username", "login", "email"]
+    private static let accountNames  = ["username", "user name", "login_username", "login name", "login", "email"]
     private static let passwordNames = ["password", "login_password"]
 
     /// Returns the usable entries plus the count of rows dropped (no password, or no host).
@@ -111,7 +111,8 @@ extension PasswordImport {
         var seen = Set<PasswordOrigin>()
         // A comma inside one URI's query splits off a piece like "email": keep a split-off
         // piece only if it looks like a site of its own (a scheme or a dot).
-        let pieces = joined ? cell.split(separator: ",").map(String.init) : [cell]
+        // Other managers join them with a comma and a space, which no single URL can hold.
+        let pieces = joined ? cell.split(separator: ",").map(String.init) : cell.components(separatedBy: ", ")
         return pieces.enumerated()
             .filter { $0.offset == 0 || $0.element.contains("://") || $0.element.contains(".") }
             .compactMap { origin(from: $0.element) }

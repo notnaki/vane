@@ -49,6 +49,8 @@ import WebKit
     package static var toggleLinkHandler: (_ scheme: String, Tab) -> Void = { _, _ in }
     /// The page is entering, in or leaving full screen. On entering, WebKit's window is not on screen yet.
     package static var fullscreenChanged: (Tab, WKWebView) -> Void = { _, _ in }
+    /// The page's view went into a window, perhaps another one than before.
+    package static var windowChanged: (WKWebView) -> Void = { _ in }
     /// What becomes of a key a page in full screen locked: `nil` when it did not, else the
     /// event to go on with, past every shortcut, or none when it is dealt with.
     package static var lockedKey: (NSEvent) -> NSEvent?? = { _ in nil }

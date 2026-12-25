@@ -112,7 +112,9 @@ the file the client opens and passes, as `upload` passes files the other way, so
 recording never travels as text. Up to 15 fps (10 by default), about 15 MB a minute.
 `network` reads the page's resource timing, so it lists requests once they finish, without
 their status (WebKit doesn't report it there), and only the current page's: a navigation
-starts the list again; `wait --idle` can't see a request still running.
+starts the list again; `wait --idle` can't see a request still running. `wait` gives up after
+10 s, or `--timeout` (at most 600), and at once when it can never succeed: the tab closed, the
+ref is stale, or the selector or script can't be read.
 
 ### Events and hooks
 
@@ -174,7 +176,7 @@ changes:
 
 `+` is added, `~` changed and `-` removed, against a snapshot Vane takes just before the
 action. Nothing changed prints `ok (no changes)`. Settling means: when a navigation
-started, wait for its load (up to 10 s); otherwise wait until the page has gone 150 ms
+started, wait for its load (up to 10 s; if the new page still hasn't come, it says so); otherwise wait until the page has gone 150 ms
 without DOM changes (at most 1.5 s). When the action navigated, it prints
 `navigated to <title> — <url>` and the new page's `snapshot -i`. When the url changed
 without a new document (a single-page app's route), or more than 40 elements changed, it
@@ -240,6 +242,7 @@ picker you open yourself works as always:
 `changes:` block. With one selector, every word after it is the text, as before.
 Date, time, colour and range inputs take their value whole, as the page stores it
 (`2026-12-31`, `09:30`, `#ff8800`); one that doesn't fit is an error and changes nothing.
+`fill` and `type` refuse a disabled or read-only field, and an element that takes no text (a label).
 
 `press` takes a DOM key name (`Enter`, `ArrowDown`, `Slash`) or the character a US keyboard
 types (`/`, `?`, `+`), after any modifiers (`Control++`). `Meta+a`, `Meta+z` and
@@ -274,7 +277,9 @@ across snapshots of one document. A new document's refs carry on counting, so a 
 an old page is always stale, never another element.
 
 Tabs can be organised without the sidebar. `vane move t3 --pin`, `--unpin`, `--space Work`
-or `--folder Research` moves a tab. A folder is found by name (case ignored) among the pinned
+or `--folder Research` moves a tab. `vane close` on a pinned or favourite tab does what its × does: the page goes, the row
+stays, and it says so. A pinned tab whose page
+is already unloaded, at its own address, is unpinned. A folder is found by name (case ignored) among the pinned
 folders of the tab's window and current Space. `vane folder new Research t1 t2` makes a pinned
 folder in the front window's Space (or the tabs' window and Space) and moves the tabs into it.
 `vane folder new Blog --feed https://example.com` makes a [live folder](INTEGRATIONS.md#live-folders),
@@ -298,10 +303,11 @@ or `tab` in `--json`). When none matches, the error lists a few tabs. `close` an
 take only tab ids; `activate` takes a tab id, then a Space's name, then a site. Selectors are `@eN` (a ref from the last
 snapshot or action output), CSS, `text=…`, `role=button[name="…"]` or `xpath=…`. A ref
 stays the same across snapshots of an unchanged page and goes stale when the page
-navigates; a stale ref is an error, never a click on something else. A command waits up to 5 s for a CSS, text or role selector's element to appear, so a chain of commands doesn't race the page. An unknown option, or an option or word a command doesn't take, is an error; text that
+navigates; a stale ref is an error, never a click on something else. What is inside an iframe is in none of these: snapshots, `find` and selectors see the page itself. A command waits up to 5 s for a CSS, text or role selector's element to appear, so a chain of commands doesn't race the page. An unknown option, or an option or word a command doesn't take, is an error; text that
 starts with `-` goes after `--` (`vane browse fill '#q' -- -5`).
 
-Output is plain text by default and the whole reply as JSON with `--json`. Page text is
+Output is plain text by default and the whole reply as JSON with `--json`. `get`, `storage … get KEY`
+and `eval` print `null` when there is nothing there. Page text is
 stripped of control characters, so a page can't write terminal escapes. Plain text and
 error messages are cut at 12 000 characters (`--max N`); JSON is never cut. Exit codes: 0 done, 1 refused or bad request, 2 Vane unreachable
 or agent control off.
@@ -314,7 +320,7 @@ including a password you or a password manager typed into a field, and cookies a
 see. Turn it on only for agents you trust with your logged-in sites.
 
 - Only processes running as you can connect: the socket is `0600` in a `0700` folder and
-  Vane checks each peer's user id. At most 8 connections, 4 requests running at once on
+  Vane checks each peer's user id. At most 8 connections (one more is told `busy`), 4 requests running at once on
   each, 1 MB per request line (the client refuses a bigger one before sending it; `upload`
   files travel as open file descriptors beside the line, at most 16 a request, so they
   have no size cap; a connection that sends more, before or with a line, is closed with all of them), and a connection idle for 60 seconds is closed. A reply that can't be written within 5 seconds closes

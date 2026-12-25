@@ -81,8 +81,10 @@ extension TabStore {
         }
         if let selected, ids.contains(selected), next == nil,
            let index = previous.firstIndex(where: { $0.id == selected }) {
-            let neighbour = previous.dropFirst(index + 1).first { !ids.contains($0.id) } ?? remaining.last
-            next = unlocked(neighbour?.kind == .today ? neighbour?.id : nil) ?? openPinHandover
+            // Past any tab in a locked folder, which cannot be shown.
+            let reachable = Set(accessibleTabs.map(\.id)).subtracting(ids)
+            let open = previous.indices.filter { previous[$0].kind == .today && reachable.contains(previous[$0].id) }
+            next = (open.first { $0 > index } ?? open.last).map { previous[$0].id } ?? openPinHandover
         }
         var shape = todayShape
         let rowIDs = Set(ids.map(\.uuidString))

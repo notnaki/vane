@@ -223,10 +223,18 @@ import Foundation
         let words = line.split(whereSeparator: \.isWhitespace).map(String.init)
         var s = words.joined(separator: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: " \"'`.,:;-–—()[]{}"))
-        if s.count > nameLimit {
-            s = String(s.prefix(nameLimit)).trimmingCharacters(in: .whitespaces)
-        }
+        s = capped(s, at: nameLimit)
         return s.isEmpty ? nil : s
+    }
+
+    /// Cut to `limit` between words, or inside the first one when it alone is longer.
+    package nonisolated static func capped(_ s: String, at limit: Int) -> String {
+        guard s.count > limit else { return s }
+        let head = s.prefix(limit)
+        guard s.dropFirst(limit).first != " ", let space = head.lastIndex(of: " ") else {
+            return head.trimmingCharacters(in: .whitespaces)
+        }
+        return head[..<space].trimmingCharacters(in: .whitespaces)
     }
 
     // MARK: - Applying, and taking it back
@@ -448,9 +456,13 @@ import Foundation
         }
     }
 
+    /// The newest tidy of the Space on show; one made in another Space since waits its turn.
+    private static func newest(in store: TabStore) -> Int? {
+        saved[ObjectIdentifier(store)]?.lastIndex { $0.space == store.currentSpaceID }
+    }
+
     package static func canUndo(_ store: TabStore) -> Bool {
-        guard let done = saved[ObjectIdentifier(store)]?.last,
-              done.space == store.currentSpaceID else { return false }
+        guard let at = newest(in: store), let done = saved[ObjectIdentifier(store)]?[at] else { return false }
         return done.folders.allSatisfy {
             store.todayShape.lockedFolders(for: $0.uuidString, unlocked: []).isEmpty
         }
@@ -474,7 +486,7 @@ import Foundation
     /// the tidy, or before it, is not the tidy's to delete.
     package static func undo(_ store: TabStore) {
         let key = ObjectIdentifier(store)
-        guard canUndo(store), let done = saved[key]?.popLast() else { return }
+        guard canUndo(store), let at = newest(in: store), let done = saved[key]?.remove(at: at) else { return }
         store.feedback.cancelTidy()
         if saved[key]?.isEmpty == true { saved[key] = nil }
         var shape = store.todayShape

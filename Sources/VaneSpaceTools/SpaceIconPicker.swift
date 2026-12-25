@@ -3,6 +3,13 @@ import SwiftUI
 import VaneCore
 import vane
 
+extension String {
+    /// A symbol's name as a person says it: "cup.and.saucer.fill" is a cup and saucer.
+    var symbolWords: String {
+        components(separatedBy: ".").filter { $0 != "fill" && $0 != "filled" }.joined(separator: " ")
+    }
+}
+
 /// Compact symbol and emoji palettes shared by the sidebar and theme editor.
 struct SpaceIconPicker: View {
     private enum Mode: String, CaseIterable { case emoji = "Emoji", icon = "Icon" }
@@ -45,7 +52,7 @@ struct SpaceIconPicker: View {
                     LazyVGrid(columns: columns, spacing: 4) {
                         ForEach(Spaces.pickerIcons, id: \.self) { symbol in
                             SpaceIconTile(selected: current == symbol || (current != "cloud" && current + ".fill" == symbol),
-                                          title: symbol, action: { pick(symbol) }) {
+                                          title: symbol.symbolWords, action: { pick(symbol) }) {
                                 Image(systemName: symbol).font(Look.icon)
                             }
                         }

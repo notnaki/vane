@@ -144,6 +144,23 @@ import XCTest
         }
     }
 
+    func testAnUpdateDropsTheUserScriptsTheOldVersionRegistered() async throws {
+        let host = ExtensionHost.host(for: profile), owner = profile
+        _ = try await host.load(folder, installing: true) { _ in true }
+        let path = try XCTUnwrap(host.loaded.first?.path)
+        defer { ExtensionUserScriptsAPI.forget(path: path, profileID: owner) }
+        let script: [String: Any] = ["id": "a", "matches": ["https://example.com/*"], "js": [["code": "1"]]]
+        try host.userScripts.save(path, scripts: [script], worlds: [["messaging": false]])
+        try host.disable(path)
+        await host.enable(path: path)
+        XCTAssertEqual(host.userScripts.saved(path).scripts.count, 1, "turned off and on, it keeps them")
+        try manifest(version: "1.1")
+        _ = try await host.load(folder, installing: false, replacing: true) { _ in true }
+        XCTAssertEqual(host.installed.first?.webExtension.version, "1.1")
+        XCTAssertTrue(host.userScripts.saved(path).scripts.isEmpty, "so that it can register them again under the same IDs")
+        XCTAssertEqual(host.userScripts.saved(path).worlds.count, 1)
+    }
+
     func testNavigationsAndMessagesAsInChrome() async throws {
         let server = try NavigationHTTPFixture()
         defer { server.stop() }
@@ -213,6 +230,20 @@ import XCTest
         XCTAssertEqual(alarm.due, 1_240_000, "late, it keeps to its own times")
         alarm.period = nil
         XCTAssertNil(alarm.due, "a single alarm is over once it has fired")
+    }
+
+    func testAClickedMenuItemKeepsItsCheckmark() {
+        var menus: [ExtensionStartup.Menu] = []
+        let items: [[String: Any]] = [
+            ["id": "box", "type": "checkbox"],
+            ["id": "a", "type": "radio", "checked": true], ["id": "under", "type": "radio", "checked": true, "parentId": "box"],
+            ["id": "b", "type": "radio"], ["id": "line", "type": "separator"], ["id": "c", "type": "radio", "checked": true]
+        ]
+        for item in items { ExtensionStartup.apply(["create": item], to: &menus) }
+        ExtensionStartup.apply(["update": "box", "item": ["checked": true]], to: &menus)
+        ExtensionStartup.apply(["update": "b", "item": ["checked": true]], to: &menus)
+        let checked = menus.filter { $0.item.contains(#""checked":true"#) }.map(\.id)
+        XCTAssertEqual(checked, ["box", "under", "b", "c"], "only the radio item beside it lost its own")
     }
 
     func testRemovingAMenuTakesTheOnesUnderIt() {

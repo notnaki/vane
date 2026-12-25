@@ -264,6 +264,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         }
     }
 
+    private var afterReplay: [() -> Void] = []
     private var gated: Bool { Self.admissionPaused || workerWrites > 0 || replaying || !pending.isEmpty }
 
     private func publish() {
@@ -340,6 +341,8 @@ package struct BookmarkImportResult: Equatable, Sendable {
         projectedFolders.removeAll(); deletedFolderIDs.removeAll()
         lastHistoryError = rejected.first
         navigationSaveNoticeShown = false
+        let after = afterReplay; afterReplay.removeAll()
+        for work in after { work() }
         if !rejected.isEmpty {
             NotificationCenter.default.post(name: Self.historyChanged, object: self)
             if let owner = historyFeedbackOwner {
@@ -428,11 +431,13 @@ package struct BookmarkImportResult: Equatable, Sendable {
     }
     @discardableResult func recordNavigation(_ url: URL, title: String) -> Bool {
         guard url.scheme == "http" || url.scheme == "https", !url.isTooLongToKeep else { return true }
-        let at = Date.now
+        // WebKit keeps `name:password@` in a page's address. Suggestions, exports and iCloud read this.
+        let at = Date.now, url = url.withoutSignIn ?? url
         return saveNavigation { $0.record([(url, title, at)]) != nil }
     }
     @discardableResult func retitleNavigation(_ url: URL, title: String) -> Bool {
-        saveNavigation { $0.retitle(url, title: title) }
+        let url = url.withoutSignIn ?? url
+        return saveNavigation { $0.retitle(url, title: title) }
     }
     /// Navigation callbacks have no user to repeat a failed command. Retain the
     /// original operation in order; normal history commands still report failure
@@ -468,8 +473,23 @@ package struct BookmarkImportResult: Equatable, Sendable {
         // Which sites sent HSTS is a list of sites visited; it goes with all of the history.
         // ponytail: a partial clear keeps it, since entries carry no visit time to cut by.
         if since == nil, let profileID { CertificateTrust.forgetHSTS(profileID: profileID) }
-        let urls = since.map { connection.urlsLeaving("v.at >= ?1", [$0.timeIntervalSince1970]) }
-        return removing(urls, mutate(true, rejected: false, operation: { $0.clearHistory(since: since) }, immediate: { $0.clearHistory(since: since) }))
+        let urls = since.map { connection.urlsLeaving("v.at >= ?1", [$0.timeIntervalSince1970]) }, queued = gated
+        let done = removing(urls, mutate(true, rejected: false, operation: { $0.clearHistory(since: since) }, immediate: { $0.clearHistory(since: since) }))
+        if done, let profileID {
+            let forget = { [self] in HistoryWindow.forgetTraces(profileID, since: since, sites: sitesGone(from: urls ?? [])) }
+            // Queued, the visits are still there: which sites have none left shows once it is written.
+            if queued { afterReplay.append(forget) } else { forget() }
+        }
+        return done
+    }
+    /// Of the sites of `urls`, by `Favicons.key`, those no page of which has a visit left.
+    func sitesGone(from urls: [String]) -> Set<String> {
+        var hosts: [String: String] = [:]
+        for url in urls.compactMap({ URL(string: $0) }) {
+            guard let key = Favicons.key(for: url), let host = url.host?.lowercased() else { continue }
+            hosts[key] = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        }
+        return Set(hosts.filter { !connection.hasVisit(toHost: $0.value) }.keys)
     }
     /// `chrome.history.deleteRange`: visits from `start` up to, not including, `end`.
     @discardableResult package func deleteVisits(from start: Date, to end: Date) -> Bool {
@@ -1167,6 +1187,19 @@ package final class StoreConnection {
             )
             """, binds) { out.append(self.text($0, 0)) }
         return out
+    }
+
+    /// Whether a page of this host, with or without "www.", still has a visit.
+    func hasVisit(toHost host: String) -> Bool {
+        ["https://", "http://", "https://www.", "http://www."].contains { scheme in
+            var found = false
+            // By the url index: "0" and ";" are the characters after "/" and ":", which end a host.
+            run("""
+                SELECT 1 FROM visits WHERE url = ?1 OR (url >= ?1 || '/' AND url < ?1 || '0')
+                    OR (url >= ?1 || ':' AND url < ?1 || ';') LIMIT 1
+                """, [scheme + host]) { _ in found = true }
+            return found
+        }
     }
 
     /// One row per page, last visited first; every word in its address or title.

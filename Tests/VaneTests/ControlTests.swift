@@ -127,6 +127,8 @@ final class ControlTests: XCTestCase {
         XCTAssertNil(try CLI.fillPairs(["@e1", "two", "words"]), "a ref and a text of two words")
         XCTAssertThrowsError(try CLI.fillPairs(["@e1", "user", "@e2"]), "a ref with no text is refused, not typed as \"user @e2\"")
         XCTAssertThrowsError(try CLI.fillPairs(["@e1", "a", "@e2", "b", "@e3"]))
+        XCTAssertThrowsError(try CLI.fillPairs(["@e1", "Ada", "Lovelace", "@e2", "secret"]), "the second field's text never lands in the first")
+        XCTAssertThrowsError(try CLI.fillPairs(["@e1", "Ada", "Lovelace", "x", "@e2", "secret"]))
         XCTAssertThrowsError(try CLI.call(for: CLI.parse(["browse", "fill", "@e1", "user", "@e2"]), stdin: { "" }))
         let call = try CLI.call(for: CLI.parse(["browse", "fill", "@e1", "ada", "@e2", "x y"]), stdin: { "" })
         XCTAssertEqual(call.params["fields"] as? [[String]], [["@e1", "ada"], ["@e2", "x y"]])
@@ -181,6 +183,12 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(try CLI.render(1, as: .plain), "1")
         XCTAssertEqual(try CLI.render(true, as: .plain), "true")
         XCTAssertEqual(try CLI.render(Double.nan, as: .plain), "nan")
+        // Nothing there is not "ok", which a batch would keep as the value.
+        for words in [["browse", "get", "attr", "#a", "href"], ["browse", "storage", "local", "get", "k"], ["browse", "eval", "null"]] {
+            let output = try CLI.call(for: CLI.parse(words), stdin: { "" }).output
+            XCTAssertEqual(try CLI.render(NSNull(), as: output), "null", words.joined(separator: " "))
+            XCTAssertEqual(try CLI.render("/next", as: output), "/next")
+        }
         XCTAssertThrowsError(try CLI.send(CLI.Call(method: "x", params: ["n": Double.nan]), directories: ["/nonexistent"])) {
             guard case CLI.Failure.refused(let m) = $0 else { return XCTFail("refused before looking for Vane") }
             XCTAssertTrue(m.contains("plain JSON"))
@@ -497,7 +505,8 @@ final class ControlTests: XCTestCase {
                       ["browse", "click", "#a", "--text", "x"], ["tabs", "--max", "abc"], ["browse", "back", "--help"], ["settings", "sounds"]] {
             XCTAssertThrowsError(try CLI.call(for: CLI.parse(words), stdin: { "" }), "refused, not half done: \(words)")
         }
-        XCTAssertEqual(try call("browse", "wait", "--load", "networkidle").method, "browse.wait")
+        XCTAssertEqual(try call("browse", "wait", "--load", "networkidle").params["idle"] as? Bool, true)
+        XCTAssertNil(try call("browse", "wait", "--load").params["idle"])
         XCTAssertThrowsError(try call("browse", "fill", "#q", "-foo"))
         XCTAssertEqual(try call("browse", "fill", "#q", "--", "-foo", "bar").params["text"] as? String, "-foo bar",
                        "text that starts with - goes after --")
@@ -883,5 +892,43 @@ final class ControlTests: XCTestCase {
         var text = [UInt8](repeating: 0, count: 16)
         XCTAssertEqual(read(received[0], &text, text.count), 6)
         XCTAssertEqual(String(decoding: text.prefix(6), as: UTF8.self), "passed")
+    }
+
+    func testANinthClientIsToldVaneIsBusy() throws {
+        let directory = NSTemporaryDirectory() + "vc-\(UUID().uuidString.prefix(8))"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let path = directory + "/" + CLI.socketName
+        try XCTSkipIf(path.utf8.count >= 104, "the temporary folder's path is too long for a socket")
+        let listener = try ControlListener(path: path) { _, _ in ControlReply.line(id: 1, result: "hello") }
+        defer { listener.cancel() }
+        var held: [Int32] = []
+        defer { held.forEach { close($0) } }
+        for _ in 0..<ControlListener.maxConnections {
+            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            held.append(fd)
+            var address = sockaddr_un()
+            address.sun_family = sa_family_t(AF_UNIX)
+            withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8) + [0]) }
+            let connected = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            XCTAssertEqual(connected, 0)
+        }
+        let error = try CLI.send(CLI.Call(method: "x"), directories: [directory])["error"] as? [String: Any]
+        XCTAssertEqual(error?["code"] as? String, "busy")
+    }
+
+    func testASocketLeftByAVaneThatQuitIsPassedOver() throws {
+        let root = NSTemporaryDirectory() + "vs-\(UUID().uuidString.prefix(8))"
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        for name in ["a", "b"] { try FileManager.default.createDirectory(atPath: root + "/" + name, withIntermediateDirectories: true) }
+        let left = socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertEqual(ControlListener.bind(left, to: root + "/a/" + CLI.socketName), 0)
+        close(left)
+        let listener = try ControlListener(path: root + "/b/" + CLI.socketName) { _, _ in ControlReply.line(id: 1, result: "hello") }
+        defer { listener.cancel() }
+        let reply = try CLI.send(CLI.Call(method: "x"), directories: [root + "/a", root + "/b"])
+        XCTAssertEqual(reply["result"] as? String, "hello")
     }
 }

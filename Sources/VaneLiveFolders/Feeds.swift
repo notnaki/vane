@@ -56,7 +56,8 @@ package enum Feeds {
     package static func parse(_ data: Data, base: URL? = nil) -> Parsed? {
         let reader = Reader()
         reader.bases = [base]
-        let parser = XMLParser(data: data)
+        // A blank line before `<?xml`, which many WordPress sites send, is an error to the parser.
+        let parser = XMLParser(data: Data(data.drop { isSpace($0) }))
         parser.shouldResolveExternalEntities = false
         parser.shouldProcessNamespaces = false
         parser.delegate = reader
@@ -169,7 +170,12 @@ package enum Feeds {
     private final class Redirects: NSObject, URLSessionTaskDelegate, Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection
                         response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
-            request.url.flatMap { web($0.absoluteString) } != nil ? request : nil
+            // To http as https, as `get` asks. Back where it came from is a loop: the reply
+            // stays the redirect.
+            guard let url = request.url, web(url.absoluteString) != nil, secure(url) != response.url else { return nil }
+            var request = request
+            request.url = secure(url)
+            return request
         }
     }
 
@@ -248,6 +254,8 @@ package enum Feeds {
 
     /// How much of a title is read. Far past any real one, markup included.
     package static let titleCap = 10_000
+    /// How much of a post's text stands in for a title it does not have.
+    static let summaryCap = 200
 
     /// A title as text. Feeds escape titles once, twice, or put HTML in a CDATA block; a
     /// sidebar row shows none of that.
@@ -306,8 +314,8 @@ package enum Feeds {
 
     private final class Reader: NSObject, XMLParserDelegate {
         struct Raw {
-            var title = "", link = "", alternate: String?, guid = "", guidIsLink = true
-            var enclosure: String?, date: String?
+            var title = "", summary = "", link = "", alternate: String?, guid = "", guidIsLink = true
+            var enclosure: String?, picture = false, date: String?
         }
         var isFeed = false
         var title: String?
@@ -348,7 +356,10 @@ package enum Feeds {
                 if current != nil { if current?.alternate == nil { current?.alternate = href } }
                 else if site == nil { site = href }
             case "guid": current?.guidIsLink = attributes["isPermaLink"] != "false"
-            case "enclosure": if let url = attributes["url"] { current?.enclosure = resolve(url) }
+            case "enclosure":
+                guard let url = attributes["url"] else { break }
+                current?.enclosure = resolve(url)
+                current?.picture = attributes["type"]?.lowercased().hasPrefix("image/") == true
             default: break
             }
         }
@@ -374,6 +385,7 @@ package enum Feeds {
                 switch name {
                 case "item", "entry": raws.append(current!); current = nil
                 case "title": current?.title = value
+                case "description": current?.summary = value
                 case "link" where !value.isEmpty: current?.link = resolve(value)
                 case "guid": current?.guid = value
                 case "pubDate", "published", "updated", "dc:date":
@@ -391,18 +403,26 @@ package enum Feeds {
 
         func result() -> Parsed {
             // An entry's page, then a permalink guid. Podcasts point every item at the show's
-            // page: an entry whose page is the site's, or another entry's, is its file instead.
+            // page: an entry whose page is the site's, or another entry's, is its file instead,
+            // unless that is only the picture of an article listed twice.
             let pages = raws.map { $0.alternate ?? ($0.link.isEmpty ? nil : $0.link)
                 ?? ($0.guidIsLink && !$0.guid.isEmpty ? $0.guid : nil) }
-            var counts: [String: Int] = [:]
-            for page in pages.compactMap({ $0 }) { counts[page, default: 0] += 1 }
+            var counts: [String: Int] = [:], files: [String: Set<String>] = [:]
+            for (raw, page) in zip(raws, pages) {
+                guard let page else { continue }
+                counts[page, default: 0] += 1
+                if let file = raw.enclosure { files[page, default: []].insert(file) }
+            }
             let entries: [Entry] = zip(raws, pages).compactMap { raw, page in
                 var url = page
-                if let enclosure = raw.enclosure, page == nil || page == site || counts[page!, default: 0] > 1 {
+                if let enclosure = raw.enclosure,
+                   page == nil || (page == site || counts[page!, default: 0] > 1) && (!raw.picture || files[page!, default: []].count > 1) {
                     url = enclosure
                 }
                 guard let url, let web = Feeds.web(url) else { return nil }
-                let title = Feeds.plain(raw.title)
+                var title = Feeds.plain(raw.title)
+                // Mastodon and Bluesky posts have no title, only their text.
+                if title.isEmpty { title = String(Feeds.plain(raw.summary).prefix(Feeds.summaryCap)) }
                 return Entry(url: web, title: title.isEmpty ? web : title,
                              date: raw.date.flatMap(Feeds.date))
             }

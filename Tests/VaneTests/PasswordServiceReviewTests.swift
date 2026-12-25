@@ -68,6 +68,28 @@ private final class ReviewedCredentialFixture: @unchecked Sendable {
         XCTAssertEqual(updated.revision, fixture.revision)
         XCTAssertEqual(fixture.password, "newer settings edit")
     }
+    func testAPasswordSentWithoutANameBelongsToTheLoginItNames() async throws {
+        var reader = Passwords.Reader()
+        reader.matches = { origin, _ in ["ada", "bob"].map { .init(origin: origin, account: $0) } }
+        reader.password = { _, account, _ in account.isEmpty || account == "carol" ? nil : account + "-old" }
+        reader.revision = { _, _, _ in nil }
+        let origin = PasswordOrigin(host: "nameless.invalid"), profile = UUID()
+        func account(_ typed: String, _ password: String, current: String? = nil, step: String = "") async throws -> String {
+            try await reader.submitted(origin: origin, account: typed, step: step, password: password,
+                                       current: current, profileID: profile).0
+        }
+        let changed = try await account("", "new", current: "bob-old")
+        XCTAssertEqual(changed, "bob", "A change is an update of the login it was made for")
+        let confirmed = try await account("", "ada-old", step: "carol")
+        XCTAssertEqual(confirmed, "ada", "Confirming a saved password is nothing new")
+        let stepped = try await account("", "new", step: "carol")
+        XCTAssertEqual(stepped, "carol")
+        let unknown = try await account("", "new", current: "other")
+        XCTAssertEqual(unknown, "")
+        let named = try await account("carol", "new", current: "bob-old")
+        XCTAssertEqual(named, "carol")
+    }
+
     func testFlushWaitsForSaveIntentRegisteredBeforeItsTaskStarts() async throws {
         TestEnvironment.prepare()
         let entered = expectation(description: "accepted Save reached worker")

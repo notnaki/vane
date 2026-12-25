@@ -476,6 +476,7 @@ import VaneSettingsKit
         let account = secrets.draftAccount
         guard !logins.contains(where: { $0.origin == origin && $0.account == account }) else {
             addProblem = "This login already exists. Open it and choose Edit to change it."
+            axAnnounce(addProblem ?? "")
             return
         }
         guard !mutationInFlight, let operation = Passwords.beginUIOperation() else { return }
@@ -487,6 +488,7 @@ import VaneSettingsKit
             catch {
                 guard profileID == scope, secrets.secretContext == context else { return }
                 addProblem = error.localizedDescription
+                axAnnounce(addProblem ?? "")
                 return
             }
             guard profileID == scope, secrets.secretContext == context else { return }
@@ -523,6 +525,8 @@ import VaneSettingsKit
 
     private func say(_ text: String) { feedback = text; feedbackID = UUID() }
 
+    private func fail(_ why: String) { problem = why; axAnnounce(why) }
+
     private func forgetSecrets() { mutationTask?.cancel(); secrets.forget() }
 
     /// Hiding needs no permission; showing does — and what comes back is held for a minute
@@ -535,7 +539,7 @@ import VaneSettingsKit
         let scope = profileID, context = secrets.secretContext
         Passwords.authenticate("show the password for \(login.host)") { ok in
             guard profileID == scope, secrets.secretContext == context else { return }
-            guard ok else { problem = "Authentication was not completed. Try again and use your Mac login password if Touch ID is unavailable."; return }
+            guard ok else { fail("Authentication was not completed. Try again and use your Mac login password if Touch ID is unavailable."); return }
             guard let plain = readPassword(login, profileID: scope) else { return }
             secrets.revealed[login.id] = plain
             axAnnounce("Password for \(login.host) shown.")
@@ -576,7 +580,7 @@ import VaneSettingsKit
         let scope = profileID, context = secrets.secretContext
         Passwords.authenticate("copy the password for \(login.host)") { ok in
             guard profileID == scope, secrets.secretContext == context else { return }
-            guard ok else { problem = "Authentication was not completed. Try again and use your Mac login password if Touch ID is unavailable."; return }
+            guard ok else { fail("Authentication was not completed. Try again and use your Mac login password if Touch ID is unavailable."); return }
             guard let plain = readPassword(login, profileID: scope) else { return }
             copy(plain, secret: true)
             axAnnounce("Password copied.")
@@ -591,7 +595,7 @@ import VaneSettingsKit
         let scope = profileID, context = secrets.secretContext
         Passwords.authenticate("edit the saved login for \(login.host)") { ok in
             guard profileID == scope, secrets.secretContext == context else { return }
-            guard ok else { problem = "Authentication was not completed. Try again and use your Mac login password if Touch ID is unavailable."; return }
+            guard ok else { fail("Authentication was not completed. Try again and use your Mac login password if Touch ID is unavailable."); return }
             guard let plain = readPassword(login, profileID: scope) else { return }
             selected = login.id
             draftSite = login.origin.url.absoluteString
@@ -602,9 +606,9 @@ import VaneSettingsKit
     private func readPassword(_ login: Passwords.Login, profileID: UUID) -> String? {
         do {
             guard let password = try Passwords.passwordChecked(origin: login.origin, account: login.account, profileID: profileID)
-            else { problem = "This login is no longer in Keychain. Refresh passwords to update the list."; return nil }
+            else { fail("This login is no longer in Keychain. Refresh passwords to update the list."); return nil }
             return password
-        } catch { problem = error.localizedDescription; axAnnounce(problem ?? ""); return nil }
+        } catch { fail(error.localizedDescription); return nil }
     }
 
     private func cancelEditing() {
@@ -615,7 +619,7 @@ import VaneSettingsKit
     /// the new one is safely stored, and only after its last-used stamp has moved across.
     private func commit(_ login: Passwords.Login) {
         guard secrets.authorizesEdit(login.id) else {
-            problem = "Password editing expired. Choose Edit and authenticate again."
+            fail("Password editing expired. Choose Edit and authenticate again.")
             return
         }
         let account = secrets.draftAccount
@@ -625,7 +629,7 @@ import VaneSettingsKit
         guard !secrets.draftPassword.isEmpty else { return }
         let unchangedLegacy = URL(string: draftSite).flatMap(PasswordOrigin.init(url:)) == login.origin ? login.origin : nil
         guard let origin = Self.siteOrigin(draftSite) ?? unchangedLegacy else {
-            problem = "Enter a valid HTTPS website without a username or password in its URL."
+            fail("Enter a valid HTTPS website without a username or password in its URL.")
             return
         }
         guard !mutationInFlight, let operation = Passwords.beginUIOperation() else { return }
@@ -636,8 +640,7 @@ import VaneSettingsKit
             do { try await Passwords.editAsync(login, origin: origin, account: account, password: password, profileID: scope) }
             catch {
                 guard profileID == scope, secrets.secretContext == context else { return }
-                problem = error.localizedDescription
-                axAnnounce(problem ?? "")
+                fail(error.localizedDescription)
                 return
             }
             guard profileID == scope, secrets.secretContext == context else { return }

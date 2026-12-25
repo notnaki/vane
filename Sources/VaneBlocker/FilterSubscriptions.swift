@@ -186,7 +186,7 @@ import vane
         let candidate = items + [item]
         try await persist(candidate)
         items = candidate; storageError = nil
-        await updateLocked(item.id)
+        await updateLocked([item.id])
     }
 
     package func remove(_ id: UUID) async {
@@ -210,21 +210,63 @@ import vane
         await gate.acquire()
         defer { gate.release() }
         await finishLoading()
-        await updateLocked(id)
+        await updateLocked([id])
     }
 
     package func updateDue(now: Date = Date(), force: Bool = false) async {
         await gate.acquire()
         defer { gate.release() }
         await finishLoading()
-        for id in items.filter({ force || $0.isDue(at: now) }).map(\.id) { await updateLocked(id) }
+        await updateLocked(items.filter { force || $0.isDue(at: now) }.map(\.id))
     }
 
-    private func updateLocked(_ id: UUID) async {
-        guard !loadFailed, let index = items.firstIndex(where: { $0.id == id }) else { return }
-        updating.insert(id)
-        defer { updating.remove(id) }
-        let accepted = items[index]
+    private func updateLocked(_ ids: [UUID]) async {
+        guard !loadFailed else { return }
+        updating.formUnion(ids)
+        defer { updating.subtract(ids) }
+        // Each acceptance compiles every rule of every list, which takes WebKit seconds, so the
+        // lists that changed share one. If they fail together, each is tried on its own.
+        var changedLists: [FilterSubscription] = [], started: [FilterSubscription] = []
+        for id in ids {
+            if let updated = await fetchLocked(id, started: &started) { changedLists.append(updated) }
+        }
+        if changedLists.count > 1, (try? await accept(changedLists)) != nil { return }
+        for updated in changedLists {
+            do {
+                // The one accepted before this took the attempts still running off the disk.
+                if changedLists.count > 1 { try await persist(replacing(started)) }
+                try await accept([updated])
+                started.removeAll { $0.id == updated.id }
+            } catch { await fail(updated.id, at: updated.lastAttempt, error, started: &started) }
+        }
+    }
+
+    private func replacing(_ changes: [FilterSubscription]) -> [FilterSubscription] {
+        items.map { item in changes.first { $0.id == item.id } ?? item }
+    }
+
+    private func accept(_ changes: [FilterSubscription]) async throws {
+        let candidate = replacing(changes)
+        // Never change in-memory accepted text or validators before the write succeeds.
+        try await commit(candidate)
+        items = candidate; storageError = nil
+        changed()
+    }
+
+    private func fail(_ id: UUID, at attempt: Date?, _ error: any Error, started: inout [FilterSubscription]) async {
+        guard var failed = items.first(where: { $0.id == id }) else { return }
+        failed.lastAttempt = attempt
+        failed.lastError = error.localizedDescription
+        started.removeAll { $0.id == id }
+        do { try await persist(replacing(started + [failed])); items = replacing([failed]); storageError = nil }
+        catch { storageError = error.localizedDescription }
+    }
+
+    /// The list with its new text, still to be accepted, or nil when there is none: it failed,
+    /// or is the text already in use, which needs no compile.
+    /// `started`: the attempts on disk that have not ended, which every write here keeps there.
+    private func fetchLocked(_ id: UUID, started: inout [FilterSubscription]) async -> FilterSubscription? {
+        guard let accepted = items.first(where: { $0.id == id }) else { return nil }
         var updated = accepted
         updated.lastAttempt = Date()
         do {
@@ -234,11 +276,11 @@ import vane
             } else {
                 // Save the attempt before parsing, so an update that does not finish is retried
                 // after the usual hour (`isDue` reads `lastAttempt` only beside an error).
-                var started = accepted
-                started.lastAttempt = updated.lastAttempt
-                started.lastError = "The last update did not finish."
-                var attempt = items; attempt[index] = started
-                try await persist(attempt)
+                var attempt = accepted
+                attempt.lastAttempt = updated.lastAttempt
+                attempt.lastError = "The last update did not finish."
+                started.append(attempt)
+                try await persist(replacing(started))
                 let conversion = try await Task.detached(priority: .utility) {
                     try Self.preparedResponse(response)
                 }.value
@@ -248,20 +290,14 @@ import vane
                 updated.lastModified = response.lastModified
             }
             updated.lastSuccess = Date(); updated.lastError = nil
-            var candidate = items; candidate[index] = updated
-            // Never change in-memory accepted text or validators before the write succeeds.
-            if response.status == 304 { try await persist(candidate) }
-            else { try await commit(candidate) }
-            items = candidate; storageError = nil
-            changed()
+            if updated.text != accepted.text { return updated }
+            started.removeAll { $0.id == id }
+            try await persist(replacing(started + [updated]))
+            items = replacing([updated]); storageError = nil
         } catch {
-            var failed = accepted
-            failed.lastAttempt = updated.lastAttempt
-            failed.lastError = error.localizedDescription
-            var candidate = items; candidate[index] = failed
-            do { try await persist(candidate); items = candidate; storageError = nil }
-            catch { storageError = error.localizedDescription }
+            await fail(id, at: updated.lastAttempt, error, started: &started)
         }
+        return nil
     }
 
     private func commit(_ candidate: [FilterSubscription]) async throws {

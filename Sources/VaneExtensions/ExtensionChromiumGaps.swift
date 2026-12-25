@@ -1303,6 +1303,15 @@ import vane
                     return trackUpdate(update(...args));
                   }});
                 }
+                // Ad blockers drop a rule this refuses, so ask about the pattern the updates would store.
+                // ponytail: alternation still reads as unsupported. Splitting it depends on the rule's
+                // action, which this call does not say, and one refused rule rejects a whole update.
+                if (typeof rules?.isRegexSupported === 'function') {
+                  const supported = rules.isRegexSupported.bind(rules);
+                  Object.defineProperty(rules, 'isRegexSupported', {configurable: true, value: (options, ...rest) =>
+                    supported(typeof options?.regex !== 'string' ? options
+                      : {...options, regex: webKitRule({condition: {regexFilter: options.regex}}).condition.regexFilter}, ...rest)});
+                }
               }
               define(rules, 'RuleActionType', Object.freeze({BLOCK: 'block', REDIRECT: 'redirect', ALLOW: 'allow', UPGRADE_SCHEME: 'upgradeScheme', MODIFY_HEADERS: 'modifyHeaders', ALLOW_ALL_REQUESTS: 'allowAllRequests'}));
               // WebKit sets no static rule limit, only 50 enabled rulesets. Answer Chrome's

@@ -27,6 +27,28 @@ import VaneCore
         XCTAssertTrue(AddressText.looksLikeHost("ada:secret@example.com/a b"))
     }
 
+    func testAnAddressWithoutASchemeCanWrapOverTwoLines() {
+        XCTAssertEqual(Search.url(for: "example.com/long-\r\npath")?.absoluteString, "https://example.com/long-path")
+        XCTAssertEqual(Search.address("example.com/long-\npath")?.absoluteString, "https://example.com/long-path")
+    }
+
+    func testASchemeNameBeforeASpaceIsAWord() {
+        for text in ["about: me", "file: not found", "data: what is it", "tel: how it works"] {
+            XCTAssertFalse(Search.isExplicitNavigation(text), text)
+        }
+        XCTAssertEqual(Search.url(for: "tel:+90 555")?.scheme, "tel")
+        for text in ["mailto: ada@example.com", "tel: +90 555 123 4567", "sms: 5551234"] {
+            XCTAssertTrue(Search.isExplicitNavigation(text), text)
+        }
+        XCTAssertEqual(Search.url(for: "about:blank")?.absoluteString, "about:blank")
+    }
+
+    func testAnEncodedInternationalNameIsAnAddress() {
+        XCTAssertTrue(AddressText.looksLikeHost("xn--e1afmkfd.xn--p1ai"))
+        XCTAssertFalse(AddressText.looksLikeHost("release 6.x2"))
+        XCTAssertFalse(AddressText.looksLikeHost("release-6.x2"))
+    }
+
     func testAFileNameIsASearch() {
         for text in ["node.js", "three.js", "notes.TXT", "main.swift", "asp.net core.pdf"] {
             XCTAssertFalse(AddressText.looksLikeHost(text), text)

@@ -22,6 +22,7 @@ enum ChatGPTFailure: Error, LocalizedError, Equatable {
             case "subscription_sharing_usage_limit_exceeded": detail = "This app's ChatGPT usage limit was reached. Review ChatGPT Settings → Usage."
             case "subscription_sharing_user_not_eligible": detail = "ChatGPT plan usage is unavailable for this account or workspace."
             case "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable": detail = "ChatGPT usage is temporarily unavailable. Try later."
+            case "rate_limit_exceeded": detail = "ChatGPT is getting too many requests from this account. Try again in a minute."
             case "subscription_sharing_unsupported_capability": detail = "This ChatGPT model does not support the requested operation."
             default: detail = "ChatGPT could not complete the request (HTTP \(status)). Try later or reconnect."
             }
@@ -33,7 +34,7 @@ enum ChatGPTFailure: Error, LocalizedError, Equatable {
         return ["invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused"].contains(code ?? "")
     }
     var rateLimited: Bool {
-        if case .api(let status, let code, _) = self { return status == 429 || code == "subscription_sharing_usage_limit_exceeded" }
+        if case .api(let status, let code, _) = self { return status == 429 || code == "subscription_sharing_usage_limit_exceeded" || code == "rate_limit_exceeded" }
         return false
     }
 }

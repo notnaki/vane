@@ -183,6 +183,22 @@ final class ExtensionFilterRulesTests: XCTestCase {
         XCTAssertFalse(result.chunks[0].contains("css-display-none"))
     }
 
+    func testNegatedTypesStayOutOfTheBridgeAndAllIsNotNarrowed() throws {
+        let result = try ExtensionFilterRules.compile(texts: ["/ads$~image\n/trap$all"], trustedSites: [])
+        XCTAssertEqual(result.report.rules, 1)
+        XCTAssertEqual(result.report.skipped, 1)
+        let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.chunks[0].utf8)) as? [[String: Any]])
+        XCTAssertEqual((rules[0]["trigger"] as? [String: Any])?["resource-type"] as? [String], ["style-sheet", "script", "font", "media", "raw"])
+    }
+
+    /// These are for pages and hidden elements; on requests they would let every ad through there.
+    func testPageExceptionsDoNotLetRequestsThrough() throws {
+        let result = try ExtensionFilterRules.compile(texts: ["/ads\n@@||shop.example^$generichide\n@@||b.example^$elemhide\n@@||c.example^$doc"], trustedSites: [])
+        XCTAssertEqual(result.report.rules, 1)
+        XCTAssertEqual(result.report.skipped, 3)
+        XCTAssertFalse(result.chunks[0].contains("ignore-previous-rules"))
+    }
+
     func testUntypedRulesDoNotCancelDocumentNavigation() throws {
         let result = try ExtensionFilterRules.compile(texts: ["/ads\n@@/allowed\n/important$important"], trustedSites: [])
         let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.chunks[0].utf8)) as? [[String: Any]])

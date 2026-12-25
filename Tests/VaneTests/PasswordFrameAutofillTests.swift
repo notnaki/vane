@@ -406,6 +406,31 @@ import XCTest
         XCTAssertEqual(capture.last { $0["password"] != nil }?.body["password"] as? String, "typed")
     }
 
+    /// A form's own button: its page encrypts the password before the form is sent, or signs
+    /// in from the click and never sends the form.
+    func testFormButtonOffersWhatWasTypedWhenItWasPressed() async throws {
+        for handler in ["password.value='0123456789abcdef'", "event.preventDefault(); login.remove()"] {
+            let (listener, port) = try await serve("""
+                <!doctype html><body style='margin:0'><form id=login onsubmit='event.preventDefault()'>
+                <input id=user autocomplete=username><input id=password type=password>
+                <button id=signin style='display:block;width:120px;height:30px'>Sign In</button></form>
+                <script>signin.onclick = event => { \(handler) }</script></body>
+                """)
+            defer { listener.cancel() }
+            let (web, capture) = try await fixture(port: port)
+            let frame = try frame(capture)
+            _ = try await js(web, "user.value = 'ada'; password.value = 'typed'; true", frame: frame)
+            let center = try await js(web, """
+                (() => { const r = signin.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()
+                """, frame: frame)
+            let point = try XCTUnwrap(center as? [Double])
+            try click(web, at: CGPoint(x: 100 + point[0], y: 200 + point[1]))
+            try await wait { capture.messages.contains { $0.body["password"] != nil } }
+            XCTAssertEqual(capture.messages.compactMap { $0.body["password"] as? String }, ["typed"], handler)
+            XCTAssertEqual(capture.last { $0["password"] != nil }?.body["account"] as? String, "ada", handler)
+        }
+    }
+
     // MARK: - A real Tab
 
     private final class KeyFixtureWindow: NSWindow {

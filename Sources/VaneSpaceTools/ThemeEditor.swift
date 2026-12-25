@@ -227,7 +227,7 @@ package struct ThemeEditor: View {
                 .onEnded { _ in held = nil; commitLive() })
             .position(centre)
             .accessibilityLabel(i == 0 ? "Primary theme colour" : "Theme colour \(i + 1)")
-            .accessibilityValue(hex)
+            .accessibilityValue(ThemeColor(hex: hex).map { "\($0.spokenName), \(hex)" } ?? hex)
             .accessibilityAdjustableAction { direction in
                 let p = place(i, hex), w = Spaces.wheel(x: p.x, y: p.y)
                 let next = Spaces.wheelPoint(r: w.r, a: w.a + (direction == .increment ? 0.05 : -0.05) * 2 * .pi)
@@ -327,7 +327,7 @@ package struct ThemeEditor: View {
         }
         .buttonStyle(.plain)
         .help(preset.name)
-        .accessibilityLabel(preset.name)
+        .accessibilityLabel(preset.spokenName)
         .accessibilityAddTraits(preset.matches(palette) ? [.isButton, .isSelected] : .isButton)
     }
 

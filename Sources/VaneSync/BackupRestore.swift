@@ -16,7 +16,7 @@ final class BackupDirectoryLock: @unchecked Sendable {
         guard fd >= 0 else { throw BackupIO.posixError() }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             close(fd)
-            throw BackupError.storage("Another Vane instance is using this data folder. Quit that instance before restoring.")
+            throw BackupRestore.InstanceInUse()
         }
         descriptor = fd
     }
@@ -28,6 +28,12 @@ package final class BackupRestore {
         case none, restored, rolledBack
         /// Given up before anything was replaced (a full disk), and why: the library is as it was.
         case notApplied(String)
+    }
+    /// Another running Vane has this data folder open.
+    package struct InstanceInUse: LocalizedError {
+        package var errorDescription: String? {
+            "Another Vane instance is using this data folder. Quit that instance before restoring."
+        }
     }
     private enum Phase: String, Codable { case prepared, applying, committed }
     private struct Journal: Codable {

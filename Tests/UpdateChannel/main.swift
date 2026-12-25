@@ -49,6 +49,23 @@ let compact = try UpdateChannel.nightly.release(from: data([
     payload("v1.2.4-nightly.20261031.41351878095", prerelease: true),
     payload("v1.2.4-nightly.20261101.1", prerelease: true)]))
 expect(compact?.tag == "v1.2.4-nightly.20261101.1", "Compact next-day nightly must upgrade legacy run-ID versions")
+// v1.2.4 is the first nightly made stable, after the second was already out.
+func made(_ tag: String, _ created: String) -> [String: Any] {
+    payload(tag, prerelease: tag.contains("-")).merging(["created_at": created]) { $1 }
+}
+let proven = [made("v1.2.4-nightly.20261031.1", "2026-10-31T07:32:15Z"), made("v1.2.4-nightly.20261101.1", "2026-11-01T09:01:46Z"),
+              made("v1.2.4", "2026-10-31T05:48:09Z")]
+func offered(_ releases: [[String: Any]], _ running: String) throws -> String? {
+    try UpdateChannel.nightly.release(from: data(releases), running: running)?.tag
+}
+let ahead = try offered(proven, "1.2.4-nightly.20261101.1")
+expect(ahead == "v1.2.4-nightly.20261101.1", "A later nightly must not go back to a stable made from an earlier one")
+let behind = try offered(proven, "1.2.3")
+expect(behind == "v1.2.4", "Everyone else is offered that stable")
+let fresh = try offered(proven + [made("v1.2.5", "2026-10-30T00:00:00Z")], "1.2.4-nightly.20261101.1")
+expect(fresh == "v1.2.5", "A higher version is always offered")
+let built = try offered([proven[1], made("v1.2.4", "2026-11-02T09:00:00Z")], "1.2.4-nightly.20261101.1")
+expect(built == "v1.2.4", "A stable made after the nightly is offered")
 let empty = try UpdateChannel.nightly.release(from: data([]))
 expect(empty == nil, "No nightlies is an empty successful check")
 for malformed in [Data("invalid".utf8), try data(["message": "API error"])] {

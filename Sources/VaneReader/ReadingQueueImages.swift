@@ -41,7 +41,7 @@ struct ReadingQueueImages: ReadingQueueImageLoading {
         guard bytes.count <= ReadingArticleCodec.imageLimit,
               let source = CGImageSourceCreateWithData(bytes as CFData, nil),
               let type = CGImageSourceGetType(source) as String?,
-              ["public.png", "public.jpeg", "com.compuserve.gif", "org.webmproject.webp", "public.webp", "public.heic"].contains(type),
+              ["public.png", "public.jpeg", "com.compuserve.gif", "org.webmproject.webp", "public.webp", "public.heic", "public.avif"].contains(type),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = properties[kCGImagePropertyPixelWidth] as? Int,
               let h = properties[kCGImagePropertyPixelHeight] as? Int,
@@ -50,12 +50,16 @@ struct ReadingQueueImages: ReadingQueueImageLoading {
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                   kCGImageSourceThumbnailMaxPixelSize: max(w, h), kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        // A photo stays a JPEG: as a PNG it is several times its size, and soon over the limits.
+        let photo = type != "public.png" && type != "com.compuserve.gif"
+            && [CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let format = photo ? UTType.jpeg : UTType.png
         let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, image, nil)
+        guard let destination = CGImageDestinationCreateWithData(data, format.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
         guard CGImageDestinationFinalize(destination), data.length <= ReadingArticleCodec.imageLimit else { return nil }
         let output = data as Data
-        return Raster(resource: .init(name: UUID().uuidString.lowercased() + ".png", byteCount: output.count,
+        return Raster(resource: .init(name: UUID().uuidString.lowercased() + (photo ? ".jpg" : ".png"), byteCount: output.count,
             digest: ReadingArticleCodec.digest(output), pixelWidth: image.width, pixelHeight: image.height), data: output)
     }
     func collect(urls: [URL]) async -> ReadingQueueImageResult {

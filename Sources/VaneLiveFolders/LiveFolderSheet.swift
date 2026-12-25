@@ -120,8 +120,7 @@ struct LiveFolderSheet: View {
     /// pasting a token is what Vane asks of everybody.
     private var tokenFootnote: String {
         "A classic token with the “repo” scope, or a fine-grained token that can read pull "
-            + "requests. It is stored in your keychain, for this profile only, and shows up "
-            + "in Settings ▸ Passwords."
+            + "requests and issues. It is stored in your keychain, for this profile only."
             + (OAuthSecret.gitHub == nil ? " Signed releases connect with one click." : "")
     }
 
@@ -229,6 +228,7 @@ struct LiveFolderSheet: View {
             case .failure(let trouble):
                 problem = trouble.says
             }
+            if let problem { axAnnounce(problem) }
             checking = false
         }
     }

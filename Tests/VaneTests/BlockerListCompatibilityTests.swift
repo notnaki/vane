@@ -17,6 +17,17 @@ import VaneCore
         XCTAssertThrowsError(try Blocker.ruleChunks(many, ruleLimit: 2), "Exception replication must stay bounded")
     }
 
+    /// WebKit ends the app over a list with 65,535 `site##selector` rules, well under its rule limit.
+    func testHidingRulesHaveALimitOfTheirOwnPerCompiledList() throws {
+        let json = Blocker.convert((0..<5).map { "site\($0).example##.ad" }.joined(separator: "\n") + "\n/ad.js\n@@/allowed.js").json
+        XCTAssertEqual(try Blocker.ruleChunks(json, hidingLimit: 5), [json])
+        let chunks = try Blocker.ruleChunks(json, hidingLimit: 2).map { try JSONDecoder().decode([BlockRule].self, from: Data($0.utf8)) }
+        XCTAssertEqual(chunks.map { $0.filter { $0.action.selector != nil }.count }, [2, 2, 1])
+        XCTAssertEqual(chunks.map { $0.filter(\.isException).count }, [1, 1, 1])
+        XCTAssertEqual(chunks.flatMap { $0 }.filter { $0.action.type == "block" }.count, 1)
+        XCTAssertTrue(chunks.allSatisfy { $0.last?.isException == true })
+    }
+
     func testCachedPoliciesRestoreAllChunksAndAcceptLegacyIdentifiers() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

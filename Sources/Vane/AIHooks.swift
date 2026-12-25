@@ -13,7 +13,7 @@ import SwiftUI
     package static var filename: @MainActor @Sendable (_ suggested: String, _ pageTitle: String?, _ sourceURL: URL, _ isPrivate: Bool, _ content: String?) async -> String? = { _, _, _, _, _ in nil }
     package static var group: @MainActor @Sendable (_ tabs: [(id: String, title: String, host: String)], _ isPrivate: Bool) async -> [(name: String, ids: [String])]? = { _, _ in nil }
     package static var summarizeStream: (_ text: String, _ sentences: Int, _ isPrivate: Bool) -> AsyncStream<String> = { _, _, _ in AsyncStream { $0.finish() } }
-    package static var askStream: (_ page: String, _ question: String, _ history: [(question: String, answer: String)], _ isPrivate: Bool) -> AsyncStream<String> = { _, _, _, _ in AsyncStream { $0.finish() } }
+    package static var askStream: (_ page: String, _ question: String, _ history: [(question: String, answer: String)], _ isPrivate: Bool, _ failed: @escaping @MainActor (String) -> Void) -> AsyncStream<String> = { _, _, _, _, _ in AsyncStream { $0.finish() } }
     package static var truncate: (_ text: String, _ limit: Int) -> String = { text, limit in String(text.prefix(limit)) }
     package static var isOpaque: (String) -> Bool = { _ in false }
     package static var sanitize: (String) -> String = { $0 }

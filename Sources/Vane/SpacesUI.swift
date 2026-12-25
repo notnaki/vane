@@ -1376,7 +1376,7 @@ extension TabStore {
             let legacy = ProfileManager.shared.spaces(for: space.profileID).map(\.pinnedURLs)
             // Match first-mount migration without writing preferences during a gesture.
             return legacy.contains(where: { !$0.isEmpty })
-                ? Spaces.mergedFavourites(existing: existing, perSpace: legacy, cap: .max)
+                ? Spaces.mergedFavourites(existing: existing, perSpace: legacy)
                 : existing
         }()
         let preview = SpacePreviewList(space: space, liveTabs: state?.tabs, state: state,

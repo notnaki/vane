@@ -102,6 +102,8 @@ import Foundation
     static func looksLikeURL(_ s: String) -> Bool {
         if s.contains("://") || s.contains("@") { return true }
         if s.hasPrefix("/") || s.hasPrefix("~/") { return true }
+        // `name:something`, as Chrome does: the start of an address, not a phrase yet.
+        if s.prefix(while: { !$0.isWhitespace }).dropLast().contains(":") { return true }
         return Search.url(for: s) != Search.search(s)
     }
 
@@ -287,7 +289,7 @@ import Foundation
     }
 
     /// "https://www.Example.com/" and "example.com" are the same row to a user.
-    static func key(_ s: String) -> String {
+    nonisolated static func key(_ s: String) -> String {
         var t = s.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         for p in ["https://", "http://"] where t.hasPrefix(p) { t.removeFirst(p.count) }
         if t.hasPrefix("www.") { t.removeFirst(4) }

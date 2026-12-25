@@ -14,6 +14,8 @@ import Security
     static var gate: Gate?
     static var requests = 0
     static var cancelledCredentials = 0
+    static var failure: ChatGPTFailure?
+    static var reasons: [String] = []
 }
 enum Store {
     static let overrideDirectory: String? = FileManager.default.temporaryDirectory.appendingPathComponent("vane-ai-routing-" + UUID().uuidString).path
@@ -47,7 +49,7 @@ extension UserDefaults {
 @MainActor enum ChatGPTResponses {
     struct Model { let slug: String }
     static func catalog(token: String) async throws -> [Model] { [] }
-    static func complete(_ config: CloudAI.Configuration, token: String, prompt: String, isPrivate: Bool) async throws -> String { Boundary.requests += 1; return #"{"stem":"returned-file","text":"Returned title","groups":[{"name":"Group","tabs":[1,2]}]}"# }
+    static func complete(_ config: CloudAI.Configuration, token: String, prompt: String, isPrivate: Bool) async throws -> String { Boundary.requests += 1; if let failure = Boundary.failure { throw failure }; return #"{"stem":"returned-file","text":"Returned title","groups":[{"name":"Group","tabs":[1,2]}]}"# }
 }
 @MainActor enum AppleAI {
     static var ready: Bool { true }
@@ -204,9 +206,17 @@ extension UserDefaults {
         checks.append(("ask on page never sends a private page to a cloud connection", privateAsk.isEmpty && Boundary.requests == 0))
         let cloudAsk = await asked(isPrivate: false)
         checks.append(("ask on page uses its own cloud route and yields one answer", cloudAsk == ["Returned title"] && Boundary.requests == 1))
+        Boundary.failure = .signInRequired
+        for await _ in BrowserAI.askStream(page: "Page text", question: "What?", history: [], failed: { Boundary.reasons.append($0) }) {}
+        Boundary.failure = nil
+        checks.append(("a failed question says what the provider said", Boundary.reasons == ["Sign in to this ChatGPT account again."]))
         _ = setup(.summaries, cloud: true)
         let localAsk = await asked(isPrivate: true)
         checks.append(("ask on page stays on device unless routed, even when summaries are cloud", localAsk == ["Local", "Local answer"] && Boundary.requests == 0))
+        UserDefaults.vane.set(false, forKey: "askOnPage")
+        let switchedOffAsk = await asked(isPrivate: false)
+        UserDefaults.vane.removeObject(forKey: "askOnPage")
+        checks.append(("ask on page stays off with its own switch off", switchedOffAsk.isEmpty && Boundary.requests == 0))
         UserDefaults.vane.set(false, forKey: "appleAI")
         let offAsk = await asked(isPrivate: false)
         checks.append(("ask on page stays off with the master switch off", offAsk.isEmpty && Boundary.requests == 0))

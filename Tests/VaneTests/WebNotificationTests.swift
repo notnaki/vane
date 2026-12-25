@@ -179,7 +179,7 @@ import XCTest
             n.addEventListener('close', () => events.push('close'));
             """)
         XCTAssertEqual(value(context, "JSON.stringify(posted[0])"),
-                       #"{"id":1,"document":"doc-1","title":"Hi","body":"There","tag":"t","icon":"","silent":true,"op":"show","key":"secret-key"}"#)
+                       #"{"id":1,"document":"doc-1","title":"Hi","body":"There","tag":"t","icon":"","silent":true,"renotify":false,"data":"","op":"show","key":"secret-key"}"#)
         // A click on what an earlier document in the tab showed is not this page's.
         context.evaluateScript("globalThis[Symbol.for('vane.notifications')]('click', 1, '', 'doc-0')")
         context.evaluateScript("globalThis[Symbol.for('vane.notifications')]('click', 1, '', 'doc-1')")
@@ -206,9 +206,75 @@ import XCTest
               .then(lists => events.push(lists.map(l => l.length).join('/') + lists[1][0].title));
             """)
         XCTAssertEqual(value(context, "events.at(-1)"), "1/1/0Hi")
+        // After a reload the page finds what its earlier document showed, and closing it reaches Vane.
+        context.evaluateScript("""
+            replies.list = [{id: 7, document: 'doc-0', title: 'Old', body: 'B', tag: 'u', data: '{"room":5}'},
+                            {id: 1, document: 'doc-1', title: 'Hi', body: 'There', tag: 't', data: ''}];
+            all.getNotifications().then(list => {
+              events.push(list.map(n => n.title).join('/') + list[0].data.room);
+              list[0].close();
+            });
+            """)
+        XCTAssertEqual(value(context, "events.at(-1)"), "Old/Hi5")
+        XCTAssertEqual(value(context, "[posted.at(-1).op, posted.at(-1).id, posted.at(-1).document].join()"), "close,7,doc-0")
+        XCTAssertEqual(value(context, "posted.filter(m => m.op === 'show').length"), "1", "an earlier one is not shown again")
         let unanswered = try page()
         unanswered.evaluateScript("new ServiceWorkerRegistration().showNotification('No').catch(e => events.push(e.name));")
         XCTAssertEqual(value(unanswered, "events.join() + ' ' + posted.length"), "TypeError 0")
+    }
+
+    func testClosingATagsNewestNotificationTakesItDown() {
+        let saved = (WebNotificationService.shown, WebNotificationService.remove)
+        defer { (WebNotificationService.shown, WebNotificationService.remove) = saved }
+        var removed: [[String]] = []
+        WebNotificationService.remove = { removed.append($0) }
+        WebNotificationService.shown = [:]
+        let a = UUID(), b = UUID()
+        WebNotificationService.track("web.chat", key: "d1", tabID: a)
+        WebNotificationService.track("web.chat", key: "d2", tabID: a)
+        WebNotificationService.track("web.chat", key: "d3", tabID: b)
+        WebNotificationService.withdraw("d2", tabID: a)
+        XCTAssertEqual(removed, [], "tab B's replaced it")
+        WebNotificationService.withdraw("d3", tabID: b)
+        XCTAssertEqual(removed, [["web.chat"]])
+    }
+
+    func testATagsUpdateIsQuietUntilItIsClearedOrRenotifies() async {
+        let saved = ExtensionNotificationService.delivered
+        defer { ExtensionNotificationService.delivered = saved }
+        ExtensionNotificationService.delivered = { ["web.t"] }
+        let update = await WebNotificationService.updatesQuietly("web.t", tag: "t", renotify: false)
+        XCTAssertTrue(update)
+        let again = await WebNotificationService.updatesQuietly("web.t", tag: "t", renotify: true)
+        XCTAssertFalse(again)
+        let untagged = await WebNotificationService.updatesQuietly("web.t", tag: "", renotify: false)
+        XCTAssertFalse(untagged)
+        ExtensionNotificationService.delivered = { [] }
+        let cleared = await WebNotificationService.updatesQuietly("web.t", tag: "t", renotify: false)
+        XCTAssertFalse(cleared, "the user cleared it, so the next message is news")
+    }
+
+    func testNoFrameIsToldPushWorks() throws {
+        for (top, expected) in [("globalThis", "false true"), ("{}", "false false")] {
+            let context = try XCTUnwrap(JSContext())
+            context.evaluateScript("this.window = globalThis; this.top = \(top); this.pushManager = {}; this.Notification = class {};")
+            context.evaluateScript(WebNotificationService.frameScript)
+            XCTAssertNil(context.exception)
+            XCTAssertEqual(value(context, "('pushManager' in window) + ' ' + ('Notification' in window)"), expected)
+        }
+    }
+
+    func testAnIconMacOSCannotAttachBecomesAPNG() async throws {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8,
+                                                    samplesPerPixel: 3, hasAlpha: false, isPlanar: false,
+                                                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let bmp = try XCTUnwrap(bitmap.representation(using: .bmp, properties: [:]))
+        let url = try XCTUnwrap(URL(string: "data:image/bmp;base64,\(bmp.base64EncodedString())"))
+        let made = await WebNotificationService.Bridge.iconFile(url, session: .shared)
+        let file = try XCTUnwrap(made)
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertEqual(file.pathExtension, "png")
+        XCTAssertEqual(try Data(contentsOf: file).prefix(4), Data([0x89, 0x50, 0x4E, 0x47]))
     }
 
     func testRequestPermissionTellsVaneWhetherTheUserActed() throws {

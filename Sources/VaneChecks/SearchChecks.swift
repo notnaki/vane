@@ -350,6 +350,8 @@ extension SearchSuggestions {
             ("a phrase containing an @ handle is never sent", !shouldSend("mail ada@example.com now")),
             ("an absolute file path is never sent", !shouldSend("/Users/ada/taxes/2025.pdf")),
             ("a ~ file path is never sent", !shouldSend("~/Documents/passwords.txt")),
+            ("a word with a colon inside is never sent", !shouldSend("ada:some") && !shouldSend("nas:80")),
+            ("a phrase with a colon after a word is still sent", shouldSend("swift: actors")),
             ("a phrase with a dot in it is still sent", shouldSend("swift 6.2 concurrency")),
         ]
 

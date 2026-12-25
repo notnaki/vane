@@ -1091,7 +1091,8 @@ import VaneCore
         }
     }
 
-    package func sync() {
+    /// `noting`: also with no extension running, to have the windows and tabs right before one loads.
+    package func sync(noting: Bool = false) {
         syncScheduled = false
         for presentation in Array(actionWindows.values) {
             if let tab = presentation.parentTab {
@@ -1106,7 +1107,7 @@ import VaneCore
         syncSidePanels()
         debugger.sync()
         tabGroups.sync(contexts: installed)
-        guard !loaded.isEmpty else { return }
+        guard noting || !loaded.isEmpty else { return }
         let stores = myStores
         let holders = Self.holders(in: stores)
         let liveWindows = Set(stores.map(ObjectIdentifier.init))
@@ -1199,11 +1200,12 @@ import VaneCore
         if focused != focusedWindow {
             focusedWindow = focused
             controller.didFocusWindow(current.map { adapter(for: $0) })
-        }
-        // A requested extension popup is a window only for its owner. Restore its
-        // truthful focused-window identity after the browser-wide focus diff.
-        for adapter in requestedWindows.values where adapter.presentation.window.isKeyWindow {
-            adapter.presentation.context.didFocusWindow(adapter)
+            // A requested extension popup is a window only for its owner. Restore its
+            // truthful focused-window identity after the browser-wide focus diff, and only
+            // then: each call is a `windows.onFocusChanged`, and the popup reports its own.
+            for adapter in requestedWindows.values where adapter.presentation.window.isKeyWindow {
+                adapter.presentation.context.didFocusWindow(adapter)
+            }
         }
     }
 

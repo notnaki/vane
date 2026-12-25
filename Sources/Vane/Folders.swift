@@ -803,10 +803,12 @@ extension TabStore {
     /// Whether a dragged folder may land in a section at all: its own always, the other one
     /// only when nothing else is filling it, or filling anything nested in it. Asked by the
     /// drop targets before they light up, so a live folder offers no target rather than
-    /// landing and then explaining itself.
+    /// landing and then explaining itself. Nor does an empty one over Today, which keeps no
+    /// empty folders: the drop would delete it. See `Pins.removeEmptyFolders`.
     func canDrag(folder id: UUID, into shape: ReferenceWritableKeyPath<TabStore, Pins>) -> Bool {
         guard !isFolderLocked(id), let from = holder(of: id) else { return false }
         return from == shape || !self[keyPath: from].holdsLive(id)
+            && (kind(of: shape) != .today || !self[keyPath: from].tabs(in: id).isEmpty)
     }
 
     /// A folder taken out of one section and put into the other: the folder, the tabs in it
@@ -854,7 +856,7 @@ extension TabStore {
     package func move(folder id: UUID, from source: ReferenceWritableKeyPath<TabStore, Pins>,
               to dest: ReferenceWritableKeyPath<TabStore, Pins>, at spot: Pins.Spot,
               saying: Bool = true) -> Bool {
-        guard !isFolderLocked(id), spot.parent.map({ !isFolderLocked($0) }) ?? true else { return false }
+        guard canDrag(folder: id, into: dest), spot.parent.map({ !isFolderLocked($0) }) ?? true else { return false }
         let back = self[keyPath: source].spot(of: id.uuidString)
         let name = self[keyPath: source].folder(id)?.name ?? "folder"
         let moving = Set(self[keyPath: source].tabs(in: id))
@@ -876,6 +878,7 @@ extension TabStore {
             applyOrder(kind(of: source))
             applyOrder(want)
         }
+        extensions.setNeedsSync()   // `pinned` changed
         savePins()
         guard saying else { return true }
         Toasts.show(want == .pinned ? "Folder pinned" : "Folder unpinned",
@@ -1048,7 +1051,10 @@ extension TabStore {
             return
         }
         postponeFolderPreparation()
-        Motion.list { self[keyPath: shape].toggle(folder: id) }
+        Motion.list {
+            self[keyPath: shape].toggle(folder: id)
+            dropFoldedSelection()
+        }
         savePins()
         // Unfolding a live folder refreshes it: what you are about to look at is the one
         // thing worth being up to date. Folding it does not — nobody is looking.
@@ -1147,7 +1153,7 @@ extension TabStore {
         }
         savePins()
         archiveToday(live)
-        axAnnounce("Archived \(live.count) tab\(live.count == 1 ? "" : "s").")
+        announceArchived(live.count)
     }
 
     // MARK: Persistence

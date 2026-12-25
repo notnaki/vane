@@ -24,6 +24,13 @@ import WebKit
         return waiting == 0
     }
 
+    /// `clear`, for a caller that waits.
+    static func cleared(_ pages: [Tab]) async -> Bool {
+        await withCheckedContinuation { waiting in
+            if clear(pages, { waiting.resume(returning: $0) }) { waiting.resume(returning: true) }
+        }
+    }
+
     private static func ask(_ pages: [Tab], _ answer: @escaping @MainActor (Bool) -> Void) {
         // Bringing up a page of another profile closes a Peek, so one that objects is the page shown.
         let peeked = Peek.live?.store.tabs ?? []
@@ -78,6 +85,14 @@ import WebKit
         return unique(going.flatMap(\.everyTab)).filter { !kept.contains(ObjectIdentifier($0)) }
     }
 
+    /// The pages of `space`, on screen or kept alive behind another.
+    static func pages(of space: Space) -> [Tab] {
+        unique(TabStore.all.filter { $0.sharesTabs && $0.profileID == space.profileID }.flatMap { store -> [Tab] in
+            if store.currentSpaceID == space.id { return store.tabs.filter { $0.kind != .favourite } }
+            return store.stashes[space.id]?.tabs ?? []
+        })
+    }
+
     /// Every page a quit takes down.
     static var everyPage: [Tab] { unique(TabStore.all.flatMap(\.everyTab) + WebsitePopupWindow.live.map(\.tab)) }
 
@@ -109,15 +124,18 @@ extension TabStore {
 
     /// `leaving`, for a caller that waits.
     func leaves(_ ids: [Tab.ID]) async -> Bool {
-        let pages = everyTab.filter { ids.contains($0.id) }
-        return await withCheckedContinuation { waiting in
-            if LeavePrompt.clear(pages, { waiting.resume(returning: $0) }) { waiting.resume(returning: true) }
-        }
+        await LeavePrompt.cleared(everyTab.filter { ids.contains($0.id) })
     }
 
     /// Those of `ids` whose page loads again when moved to `space`: they are asked as a close is.
     func reloading(_ ids: [Tab.ID], movedTo space: UUID, as kind: TabKind) -> [Tab.ID] {
-        tabs.filter { ids.contains($0.id) && !SharedTabs.keepsPage($0, from: self, to: space, as: kind) }.map(\.id)
+        // A Space takes one page per address, so the second of two at the same one goes.
+        var taken = Set<URL>()
+        return ids.filter { id in
+            guard let tab = tabs.first(where: { $0.id == id }) else { return false }
+            guard let url = tab.pinnedURL, taken.insert(url).inserted else { return true }
+            return !SharedTabs.keepsPage(tab, from: self, to: space, as: kind)
+        }
     }
 
     /// Whether closing `tab` here takes its page down: a pinned pane, or a favourite another

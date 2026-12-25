@@ -219,13 +219,15 @@ extension SiteControlModel {
         offersTranslation = tab.isPrivate ? nil
             : !PageTranslation.neverListed(h, in: PageTranslation.neverTranslated(profileID: tab.profileID))
         let host = tab.extensions
-        extensions = host.visible(in: tab).map { context in
+        let contexts = host.visible(in: tab)
+        let pins: [String] = contexts.isEmpty ? [] : host.livePins
+        extensions = contexts.map { context in
             let action = host.action(context, for: tab)
             return Ext(name: context.webExtension.displayName ?? "Extension",
                        allowed: context.hasAccess(to: url),
                        badge: action.flatMap { ExtensionPins.badge($0.badgeText) },
                        enabled: action?.isEnabled ?? true,
-                       pinned: host.isPinned(context),
+                       pinned: host.path(of: context).map { pins.contains($0) } ?? false,
                        requested: host.extras.requestsAccess(context, tab: tab))
         }
         // The name is looked up per scheme rather than stored: the answer is a (site,
@@ -262,7 +264,13 @@ extension SiteControlModel {
         // assigned while this init runs.
         NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in Task { @MainActor in self?.coalescedBump() } }
+        ) { [weak self] note in
+            // Not for `vaneState`, which a tab opening, a folder folding or a Space switch
+            // writes: it holds no site's settings.
+            let state = UserDefaults.vaneState
+            guard state === UserDefaults.vane || (note.object as AnyObject?) !== state else { return }
+            Task { @MainActor in self?.coalescedBump() }
+        }
     }
 
     /// Every defaults write in the app posts the notification, dozens of them in a Space

@@ -19,6 +19,7 @@ extension HistoryWindow {
             }
             w.title = profileID == Profile.incognito.id ? "History — Incognito" : "History"
             w.appearance = profileID == Profile.incognito.id ? NSAppearance(named: .darkAqua) : nil
+            if w.isMiniaturized { w.deminiaturize(nil) }
             w.makeKeyAndOrderFront(nil)
             NSApp.activate()
             return
@@ -241,6 +242,8 @@ private struct HistoryView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.large)
+            // Nothing is saved to clear, and clearing would still delete every recovery point.
+            .disabled(selectedProfileID == Profile.incognito.id)
         }
     }
 
@@ -416,6 +419,7 @@ enum HistoryPeriod: String, CaseIterable, Sendable {
         guard let start = calendar.date(byAdding: .day, value: offset, to: today),
               let end = calendar.date(byAdding: .day, value: self == .yesterday ? 0 : 1, to: today)
         else { return nil }
-        return DateInterval(start: start, end: end)
+        // Where summer time starts at midnight, that day starts at 1:00; the others do not.
+        return DateInterval(start: calendar.startOfDay(for: start), end: calendar.startOfDay(for: end))
     }
 }

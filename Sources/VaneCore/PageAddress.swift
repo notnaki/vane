@@ -5,6 +5,15 @@ extension URL {
     public var isTooLongToKeep: Bool { absoluteString.utf8.count > Self.longestKept }
     public static let longestKept = 65_536
 
+    /// Without the user name and password in it, for a page handed to another device.
+    public var withoutSignIn: URL? {
+        guard user != nil || password != nil else { return self }
+        var parts = URLComponents(url: self, resolvingAgainstBaseURL: true)
+        parts?.user = nil
+        parts?.password = nil
+        return parts?.url
+    }
+
     /// An address as WebKit reads it. `URL(string:)` escapes an address with an odd character
     /// in it whole, so "%20" beside a "[" became "%2520"; this escapes the odd ones only. For
     /// every address a page, a browser's file or a person wrote.

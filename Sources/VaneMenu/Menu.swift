@@ -108,6 +108,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     }
 }
 
+/// The window ⌃⌘F is about: a Peek is borderless and has no full screen, the window under it has.
+@MainActor private func fullScreenVictim() -> NSWindow? { NSApp.keyWindow?.parent ?? NSApp.keyWindow }
+
 /// ⌘M, from wherever it was pressed — the keystroke through the monitor, and the Window
 /// menu's own item, which runs this rather than `performMiniaturize:` so the two can never
 /// disagree about which window is meant.
@@ -120,6 +123,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 @MainActor private func closeTab() {
     let key = NSApp.keyWindow
     let store = Windows.current
+    // Every window in the Dock: the tab this would archive is one nobody can see.
+    if key == nil, store?.window?.isMiniaturized == true { return }
     switch Windows.closeTarget(hasKey: key != nil,
                                keyHoldsTabs: key.map { k in
                                    TabStore.all.contains { $0.window === k }
@@ -147,7 +152,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     validated(developer) { [weak developer] in
         let tab = Windows.current?.active
         developer?.state = tab?.developer == true ? .on : .off
-        return tab != nil
+        return tab?.existingWeb != nil
     }
     // The SPI is the only way in from a menu item; without it, say so rather than
     // offering a item that quietly does nothing.
@@ -179,9 +184,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         inspector,
         console,
         developer,
-        item(.viewSource) {
+        validated(item(.viewSource) {
             if let s = Windows.current { s.active?.viewSource(into: s) }
-        },
+        }) { Windows.current?.active?.existingWeb != nil },
         .separator(),
         agentHolder,
         .separator(),
@@ -520,9 +525,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     panel.allowsMultipleSelection = false
     panel.message = "Open a file in a new tab"
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    let store = Windows.current ?? Windows.open()
-    store.palette = nil // an empty window opens with its bar up
-    store.newBlankTab(loading: url)
+    (Windows.current ?? Windows.open()).shown.newTab(url)
 }
 
 /// ⇧⌘S. ponytail: one format — a web archive, the same single file Safari's Save As
@@ -580,7 +583,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     guard !doomed.isEmpty else { return }
     s.leaving(doomed) {
         let count = s.archiveToday(doomed.map(\.id))
-        axAnnounce("Archived \(count) tab\(count == 1 ? "" : "s").")
+        s.announceArchived(count)
     }
 }
 
@@ -839,8 +842,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         validated(item(.zoomIn) { navigationTab().map(Zoom.zoomIn) }) { navigationTab() != nil },
         validated(item(.zoomOut) { navigationTab().map(Zoom.zoomOut) }) { navigationTab() != nil },
         .separator(),
-        retitled(item(.fullScreen) { NSApp.keyWindow?.toggleFullScreen(nil) }) {
-            NSApp.keyWindow?.styleMask.contains(.fullScreen) == true ? "Exit Full Screen" : nil
+        retitled(item(.fullScreen) { fullScreenVictim()?.toggleFullScreen(nil) }) {
+            fullScreenVictim()?.styleMask.contains(.fullScreen) == true ? "Exit Full Screen" : nil
         },
         .separator(),
         retitled(item(.showReader) { Windows.current?.active.map(Reader.toggle) }, enabled: { Windows.current?.active != nil }) {
@@ -891,8 +894,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
             } else if let closed = ClosedTabs.pop() { closed.reopen(in: Windows.open()) }
         }) {
             // Greyed by the same rule `pop` picks by: nothing closed in this profile, nothing to reopen.
-            guard let shown = Windows.main?.shown, !shown.isPrivate else { return !ClosedTabs.stack.isEmpty }
-            return ClosedTabs.stack.contains { $0.profileID == shown.profileID }
+            // Not `.shown`: only asking must not bring the browser window over Settings or History.
+            guard let store = Windows.main, !store.isPrivate else { return !ClosedTabs.stack.isEmpty }
+            return ClosedTabs.stack.contains { $0.profileID == store.profileID }
         },
         // Deliberately without a key equivalent: the shortcuts that would fit — ⌘Z, ⇧⌘T —
         // already mean something the user would rather keep, and a page's own undo is not
@@ -923,7 +927,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
                 // A private window has no history of its own to clear.
                 let window = Windows.current.flatMap { $0.isPrivate ? nil : $0 }
                 let history = Store.store(for: window?.profileID ?? ProfileManager.activeProfileID)
-                Task { _ = await HistoryWindow.clearAll(history) }
+                Task { if await HistoryWindow.clearAll(history) { axAnnounce("History cleared.") } }
             }
         },
         .separator(),

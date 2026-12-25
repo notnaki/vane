@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor final class CaptureResultState: ObservableObject {
     @Published var busy = false
     @Published var saved = false
-    @Published var error: String?
+    @Published var error: String? { didSet { if let error { axAnnounce(error) } } }
     @Published var query = ""
     @Published var menuWidth: CGFloat = 248
     @Published var availableHeight: CGFloat = 460

@@ -42,6 +42,23 @@ import XCTest
         XCTAssertNil(ExtensionUserScriptsAPI.source(escape, allowed: [".*"]))
     }
 
+    func testAUserScriptRunsWhereItsMatchesOrItsGlobsSay() throws {
+        let script: [String: Any] = ["id": "a", "matches": ["https://example.com/*"], "includeGlobs": ["*://*.test/shop*"],
+                                     "excludeGlobs": ["*private*"], "js": [["code": "globalThis.ran = true"]]]
+        func runs(on url: String) throws -> Bool {
+            let js = try XCTUnwrap(JSContext())
+            js.evaluateScript("var location = {href: '\(url)'};")
+            js.evaluateScript(try XCTUnwrap(ExtensionUserScriptsAPI.source(script, allowed: ["^https://"])))
+            XCTAssertNil(js.exception)
+            return js.evaluateScript("globalThis.ran === true").toBool()
+        }
+        XCTAssertTrue(try runs(on: "https://example.com/page"), "matches alone is enough")
+        XCTAssertTrue(try runs(on: "https://a.test/shop/1"), "so is a glob")
+        XCTAssertFalse(try runs(on: "https://a.test/other"))
+        XCTAssertFalse(try runs(on: "https://example.com/private"))
+        XCTAssertFalse(try runs(on: "http://a.test/shop"), "a glob gives no site the extension was not granted")
+    }
+
     func testAMainWorldDocumentEndScriptDecidesBeforeThePageCanTamperWithBuiltIns() throws {
         let script: [String: Any] = ["id": "a", "world": "MAIN", "matches": ["https://example.com/*"],
                                      "js": [["code": "globalThis.ran = true"]]]

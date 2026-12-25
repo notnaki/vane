@@ -55,9 +55,11 @@ import WebKit
     alert.messageText = title
     let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
     field.stringValue = initial
+    field.setAccessibilityLabel(title)
     alert.accessoryView = field
     alert.addButton(withTitle: "OK")
     alert.addButton(withTitle: "Cancel")
+    alert.window.initialFirstResponder = field
     guard alert.runModal() == .alertFirstButtonReturn else { return nil }
     let name = field.stringValue.trimmingCharacters(in: .whitespaces)
     return name.isEmpty ? nil : name

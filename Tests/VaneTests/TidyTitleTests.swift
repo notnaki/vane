@@ -95,6 +95,17 @@ import XCTest
         }
     }
 
+    func testRegenerationReadsTheTitleThePageHasNow() async {
+        await withPin { tab, url in
+            tab.restore(url: url, home: url, parked: Parked(title: "Budget Plan - Example"))
+            await TidyTitles.regenerate(tab) { title, _ in
+                XCTAssertEqual(title, "Budget Plan - Example")
+                return "Budget"
+            }
+            XCTAssertEqual(TidyTitles.title(for: tab), "Budget")
+        }
+    }
+
     func testRegenerationDiscardsAnswerAfterRenameOrSettingsChange() async {
         await withPin { tab, _ in
             await TidyTitles.regenerate(tab) { _, _ in

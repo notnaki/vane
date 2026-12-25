@@ -241,6 +241,12 @@ extension GitHub {
         }
     }
 
+    /// GitHub ran out of time on the search and sent only what it had found by then.
+    static func incomplete(_ data: Data) -> Bool {
+        struct Reply: Decodable { let incomplete_results: Bool? }
+        return (try? JSONDecoder().decode(Reply.self, from: data))?.incomplete_results == true
+    }
+
     /// A missing search result can still be open (filter changes, age limits, or paging).
     /// Only the PR endpoint's merge evidence earns the Merged label.
     package static func detail(_ data: Data) -> Row? {
@@ -293,6 +299,9 @@ extension GitHub {
         (try? JSONDecoder().decode(User.self, from: data))?.login
     }
 
+    /// How many hidden posts a feed folder remembers.
+    static let hiddenPosts = 200
+
     /// Which pull requests this folder has been told to stop showing. A row the folder put
     /// here and that is not here any more — unpinned, dragged out, archived, its tab closed —
     /// was taken out by the user, and putting it straight back because GitHub still lists the
@@ -305,6 +314,9 @@ extension GitHub {
     /// what keeps the list from growing forever — it can never be longer than one page of
     /// search results.
     ///
+    /// Not for a feed (`exact`): a post falls off a front page and climbs back on within the
+    /// hour, and it is the same post. Those are kept past the feed's end, `hiddenPosts` of them.
+    ///
     /// A row the folder does not own is no part of this: a page dragged into the folder is
     /// not in `owned`, and dragging it out again dismisses nothing.
     ///
@@ -314,7 +326,13 @@ extension GitHub {
     /// is missing, which is what makes "missing but still open" mean the user's hand.
     package static func dismissed(previous: [String], owned: [String], have: [String],
                           want: [String], exact: Bool = false) -> [String] {
-        var out = previous.filter { want.contains($0) }
+        var spare = exact ? max(0, hiddenPosts - want.count) : 0
+        // Newest last, so the oldest are the ones let go.
+        var out = Array(previous.reversed().filter {
+            if want.contains($0) { return true }
+            spare -= 1
+            return spare >= 0
+        }.reversed())
         var seen = Set(out)
         for pr in want where !seen.contains(pr) {
             guard owned.contains(where: { row($0, isFor: pr, exact: exact) }),
@@ -1298,7 +1316,7 @@ package enum GitHubOAuth {
     private func apply(_ prs: [GitHub.PR], to folder: UUID, details: [String: GitHub.Row], feed: Bool = false) {
         let found = prs.map(\.url)
         var mine = Set<String>()
-        var hidden = Set<String>()
+        var hidden: [String] = []
         var goodbyes = Set<String>()
         var showing = false
         for store in stores() where store.pins.folder(folder) != nil {
@@ -1313,7 +1331,7 @@ package enum GitHubOAuth {
             // refresh never creates a second identity for an existing row.
             let gone = GitHub.dismissed(previous: record?.dismissed ?? [], owned: owned,
                                         have: have, want: found, exact: feed)
-            hidden.formUnion(gone)
+            for url in gone where !hidden.contains(url) { hidden.append(url) }
             let want = found.filter { !gone.contains($0) }
             mine.formUnion(want)
             let closing = departures[folder] ?? []
@@ -1336,9 +1354,9 @@ package enum GitHubOAuth {
         guard showing else { return }
         // One list for the folder, whatever order the windows came in: hidden anywhere is
         // hidden for the folder. The metadata is one map for the whole folder and the record
-        // is written into every window, so both take the union — sorted, so a refresh that
-        // found nothing new writes nothing at all.
-        let taken = hidden.sorted()
+        // is written into every window, so both take the union — in one order (a feed's is the
+        // order they were hidden in), so a refresh that found nothing new writes nothing at all.
+        let taken = feed ? hidden : hidden.sorted()
         state.rows[folder] = GitHub.presentation(prs.filter { !hidden.contains($0.url) },
                                           goodbyes: goodbyes, previous: state.rows[folder] ?? [:],
                                           details: details, feed: feed)

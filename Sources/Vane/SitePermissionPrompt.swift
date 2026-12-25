@@ -79,14 +79,18 @@ import SwiftUI
             self.continuation = continuation
             shownAt = .now
             popover.show(relativeTo: rect, of: positioningView, preferredEdge: .minY)
-            // Keyboard users must be able to answer. Return and Escape both mean Not Now, so
-            // keystrokes meant for the page can only deny, never grant.
-            if window.isKeyWindow, let bubble = controller.view.window {
-                bubble.makeKey()
-                bubble.makeFirstResponder(controller.view)
-            }
+            takeKeyboard(from: window)
             if !popover.isShown { finish(.abort) }
         }
+    }
+
+    /// Keyboard users must be able to answer. Return and Escape both mean Not Now, so
+    /// keystrokes meant for the page can only deny, never grant.
+    private func takeKeyboard(from window: NSWindow) {
+        guard window.isKeyWindow, let view = popover.contentViewController?.view, let bubble = view.window else { return }
+        bubble.makeKey()
+        bubble.makeFirstResponder(view)
+        if !messageText.isEmpty { axAnnounce(messageText) }
     }
 
     /// A collapsed sidebar or a script-created window may have no address control.
@@ -119,6 +123,7 @@ import SwiftUI
         popover.animates = !Motion.reduced
         shownAt = .now
         popover.show(relativeTo: rect, of: view, preferredEdge: .minY)
+        takeKeyboard(from: window)
         if !popover.isShown { finish(.abort) }
     }
 

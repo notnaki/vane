@@ -78,7 +78,7 @@ struct AIProviderSettings: View {
                     }
                 }
                 DisclosureGroup("Privacy and provider details") {
-                    Text("Each feature uses only its selected connection. Cloud naming sends titles, hostnames and download naming details; choosing cloud page summaries also sends extracted page text when a link preview summarizes a page. Cloud AI is never used in private windows. API keys use local Keychain originals, with optional API-key sync in Settings → iCloud. ChatGPT tokens stay on this Mac. Provider pricing and quotas apply.")
+                    Text("Each feature uses only its selected connection. Cloud naming sends titles, hostnames and download naming details; choosing cloud page summaries also sends extracted page text when a link preview summarizes a page, and cloud Ask on Page sends the page's text with your question. Cloud AI is never used in private windows. API keys use local Keychain originals, with optional API-key sync in Settings → iCloud. ChatGPT tokens stay on this Mac. Provider pricing and quotas apply.")
                         .font(.system(size: 12)).foregroundStyle(Look.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 6)
@@ -120,6 +120,7 @@ struct AIProviderSettings: View {
     private func remove(_ connection: AIConnection, message: String?) -> Bool {
         guard BrowserAI.remove(connection) else { return false }
         feedback = message ?? "Connection removed. Its features now use Apple on-device AI."
+        axAnnounce(feedback)
         reload(); return true
     }
 }
@@ -144,6 +145,11 @@ private struct AIConnectionEditor: View {
     private func refreshCredentials() {
         saved = BrowserAI.hasKey(connection)
         unavailable = BrowserAI.unavailableReason(connection) != nil
+    }
+    private func saveKey() {
+        guard !busy, !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if BrowserAI.saveKey(key, for: connection) { key = ""; status = "Saved in this Mac's Keychain."; refreshCredentials() }
+        else { status = "Could not save this key. Check the key and Keychain access." }
     }
 
     var body: some View {
@@ -197,11 +203,9 @@ private struct AIConnectionEditor: View {
                     VStack(alignment: .trailing, spacing: 8) {
                         SecureField(saved ? "Saved in Keychain" : "Paste your API key", text: $key)
                             .textFieldStyle(.roundedBorder).accessibilityLabel("Your API key").disabled(busy)
+                            .onSubmit { saveKey() }
                         if !key.isEmpty {
-                            Button("Save Key") {
-                                if BrowserAI.saveKey(key, for: connection) { key = ""; status = "Saved in this Mac's Keychain."; refreshCredentials() }
-                                else { status = "Could not save this key. Check the key and Keychain access." }
-                            }.disabled(busy || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            Button("Save Key") { saveKey() }.disabled(busy || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                     }
                 }
@@ -258,6 +262,7 @@ private struct AIConnectionEditor: View {
         }
         .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: busy)
         .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: key.isEmpty)
+        .onChange(of: status) { if !status.isEmpty { axAnnounce(status) } }
         // Changing the selected account cancels its in-flight operation.
         .onAppear { refreshCredentials(); if connection.provider == .chatGPT, saved { refreshModels() } }
         .onChange(of: credentialInputs) { refreshCredentials() }

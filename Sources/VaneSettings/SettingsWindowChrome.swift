@@ -30,6 +30,7 @@ import VaneSettingsKit
 
     private static func show() {
         if let w = window {
+            if w.isMiniaturized { w.deminiaturize(nil) }
             w.makeKeyAndOrderFront(nil)
             NSApp.activate()
             NotificationCenter.default.post(name: SettingsWindow.presentationRequest, object: selection.id)

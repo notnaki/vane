@@ -48,6 +48,7 @@ import vane
         if cancellable { alert.addButton(withTitle: "Cancel") }
         if let field {
             field.frame = CGRect(origin: .zero, size: promptFieldSize)
+            field.setAccessibilityLabel(alert.informativeText)
             alert.accessoryView = field
             alert.window.initialFirstResponder = field
         }

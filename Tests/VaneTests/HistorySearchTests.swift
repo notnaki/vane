@@ -32,6 +32,21 @@ import XCTest
         XCTAssertNil(HistoryPeriod.all.interval(now: now, calendar: calendar))
     }
 
+    func testDaysStartAtMidnightWhenTodayStartsAtOne() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Beirut")!
+        // Summer time starts at midnight on 29 March 2026: that day has no 0:00.
+        let now = calendar.date(from: DateComponents(year: 2026, month: 3, day: 29, hour: 12))!
+        let yesterday = try XCTUnwrap(HistoryPeriod.yesterday.interval(now: now, calendar: calendar))
+        XCTAssertEqual(calendar.component(.hour, from: yesterday.start), 0, "yesterday's first hour is listed too")
+        XCTAssertEqual(yesterday.duration, 24 * 3600)
+        let today = try XCTUnwrap(HistoryPeriod.today.interval(now: now, calendar: calendar))
+        XCTAssertEqual(today.duration, 23 * 3600)
+        let nextDay = now.addingTimeInterval(86_400)
+        XCTAssertEqual(Library.bucket(now, now: nextDay, calendar: calendar), "Yesterday")
+        XCTAssertEqual(Library.bucket(now, now: nextDay.addingTimeInterval(86_400), calendar: calendar), "2 days ago")
+    }
+
     func testIndependentTitleRankingAndStableTies() {
         let pages = [("Swift", "https://long.example/swift"), ("Swift resources", "https://a.example"),
                      ("Swift", "https://other.example")]

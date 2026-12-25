@@ -94,6 +94,7 @@ import UniformTypeIdentifiers
     func message(_ text: String, error: Bool = false) {
         status = text
         isError = error
+        axAnnounce(text)
     }
 
     @discardableResult func copy(to pasteboard: NSPasteboard = .general) -> Bool {

@@ -155,7 +155,19 @@ import vane
             menus.append(Menu(id: id, item: text))
         } else if let id = change["update"].map({ "\($0)" }), let index = menus.firstIndex(where: { $0.id == id }) {
             let new = (change["item"] as? [String: Any] ?? [:]).filter { $0.key != "id" }
-            if let text = json(fields(menus[index]).merging(new) { $1 }) { menus[index].item = text }
+            let item = fields(menus[index]).merging(new) { $1 }
+            guard let text = json(item) else { return }
+            menus[index].item = text
+            // Checking a radio item unchecks the ones it stands with.
+            guard new["checked"] as? Bool == true, item["type"] as? String == "radio" else { return }
+            func parent(_ item: [String: Any]) -> String? { item["parentId"].map { "\($0)" } }
+            let all = menus.map { fields($0) }, home = parent(item)
+            let level = all.indices.filter { parent(all[$0]) == home }
+            let after = level.drop(while: { $0 <= index }).prefix(while: { all[$0]["type"] as? String == "radio" })
+            let before = level.prefix(while: { $0 < index }).reversed().prefix(while: { all[$0]["type"] as? String == "radio" })
+            for other in Array(after) + Array(before) {
+                if let text = json(all[other].merging(["checked": false]) { $1 }) { menus[other].item = text }
+            }
         } else if let id = change["remove"].map({ "\($0)" }) {
             // An item takes the ones under it along.
             var gone: Set<String> = [id]
@@ -275,6 +287,8 @@ import vane
           if (inWorker) relisten(menu.onClicked, listener => (info, tab) => {
             const text = {};
             for (const key of ['menuItemId', 'parentMenuItemId']) if (typeof info?.[key] === 'number') text[key] = String(info[key]);
+            // The click changed its checkmark, which Chrome keeps as well.
+            if (typeof info?.checked === 'boolean') note({update: info.menuItemId, item: {checked: info.checked}});
             return listener({...info, ...text}, tab);
           });
         }

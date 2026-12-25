@@ -72,8 +72,11 @@ enum BundleReplacement {
         return target.deletingLastPathComponent().appendingPathComponent(journal.stageName)
     }
 
-    private static func orphanStages(_ target: URL) -> [URL] {
-        let prefix = ".\(target.lastPathComponent).vane-stage-"
+    private static func orphanStages(_ target: URL) -> [URL] { generated("stage", target) }
+
+    /// The copies of Vane kept beside the app under a name made here.
+    private static func generated(_ kind: String, _ target: URL) -> [URL] {
+        let prefix = ".\(target.lastPathComponent).vane-\(kind)-"
         let parent = target.deletingLastPathComponent()
         return ((try? FileManager.default.contentsOfDirectory(at: parent,
                     includingPropertiesForKeys: nil)) ?? []).filter { url in
@@ -83,11 +86,13 @@ enum BundleReplacement {
         }
     }
 
-    private static func removeOrphanStages(_ target: URL) throws {
+    private static func removeOrphanStages(_ target: URL) {
         // A live transaction owns its stage. Only unjournaled, generated names are ours
         // to discard; the lock also excludes another process while it is copying.
         guard !entryExists(journalURL(target)) else { return }
-        for stage in orphanStages(target) { try FileManager.default.removeItem(at: stage) }
+        // Best effort, as a stage is only disk space: one another administrator of this Mac
+        // prepared is theirs to delete, and stops neither a launch nor an update here.
+        for stage in orphanStages(target) { try? FileManager.default.removeItem(at: stage) }
     }
 
     private static func backupURL(_ stage: URL) -> URL {
@@ -343,7 +348,7 @@ enum BundleReplacement {
                 try fm.removeItem(at: journalURL(target))
             }
             guard !entryExists(journalURL(target)) else { throw Fault.busy }
-            try removeOrphanStages(target)
+            removeOrphanStages(target)
             guard target.standardizedFileURL == target.resolvingSymlinksInPath(),
                   mayReplaceTarget(target) else { throw Fault.staleTarget }
             let originalID = fileID(target)
@@ -413,12 +418,21 @@ enum BundleReplacement {
             owner?.valid != false && expectedExecutable.map { executing($0, pid: owner?.pid ?? getpid()) } != false
         }
         guard ownsLaunch() else { return .needsAttention }
+        // A standard account opening the copy an administrator keeps up to date can neither
+        // finish that update nor undo it. The record waits for an account that can, and the
+        // copy, checked before it was put here, opens meanwhile.
+        guard access(target.deletingLastPathComponent().path, W_OK) == 0 else { return .unchanged }
         guard entryExists(journalURL(target)) else {
             if !orphanStages(target).isEmpty {
                 do { try withLock(target) {
                     guard ownsLaunch() else { throw Fault.staleTarget }
-                    try removeOrphanStages(target)
-                } } catch { return .needsAttention }
+                    removeOrphanStages(target)
+                } } catch Fault.staleTarget {
+                    return .needsAttention
+                } catch {
+                    // Another copy holds the lock, preparing an update: its stage is its own.
+                    NSLog("[vane] update leftovers at %@ kept: %@", target.path, String(describing: error))
+                }
             }
             return .unchanged
         }
@@ -738,9 +752,16 @@ enum BundleReplacement {
             } else if fileID(backup) != oldID {
                 return
             }
+            // One earlier copy is kept, not one for every version opened from its disk image.
+            for older in generated("backup", target) where older.lastPathComponent != backup.lastPathComponent {
+                try? fm.removeItem(at: older)
+            }
         }
         if !journal.keepPrevious, let oldID = journal.oldID, fileID(stage) == oldID {
-            do { try fm.removeItem(at: stage) } catch { return }
+            // A copy another administrator installed can be swapped here but not deleted. The
+            // record goes all the same: while it stands, every later update is refused as
+            // busy. The stage is then an orphan, which a launch by its owner removes.
+            try? fm.removeItem(at: stage)
         }
         guard (try? sync(parent, directory: true)) != nil else { return }
         if fault?(.afterCleanup) == true { return }

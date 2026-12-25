@@ -31,6 +31,7 @@ import VanePasswords
             + "Type \(word) to unlock the button."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
         field.placeholderString = word
+        field.setAccessibilityLabel("Type \(word) to unlock the button")
         alert.accessoryView = field
         let erase = alert.addButton(withTitle: "Erase Everything")
         erase.hasDestructiveAction = true

@@ -40,6 +40,8 @@ import XCTest
             ("localhost:3000", "http://localhost:3000"),
             ("127.0.0.1:8080/path", "http://127.0.0.1:8080/path"),
             ("example.com:000080/a", "https://example.com:000080/a"),
+            ("example.com:80/a", "http://example.com:80/a"),
+            ("example.com:8080/a", "https://example.com:8080/a"),
         ] {
             XCTAssertEqual(Search.url(for: input)?.absoluteString, expected, input)
         }

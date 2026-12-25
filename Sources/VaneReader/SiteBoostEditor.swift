@@ -23,7 +23,7 @@ extension SiteBoostEditor {
     let panel: NSPanel
     @Published var value: SiteBoost
     @Published var zapping = false
-    @Published var status = ""
+    @Published var status = "" { didSet { if !status.isEmpty, status != oldValue { axAnnounce(status) } } }
     @Published var coding = false { didSet { if coding != oldValue { place(keepingRightEdge: true) } } }
     static let width: CGFloat = 228, codeWidth: CGFloat = 340, height: CGFloat = 600
     private var undo: [String] = []
@@ -133,7 +133,6 @@ extension SiteBoostEditor {
             parent?.makeKeyAndOrderFront(nil)
             parent?.makeFirstResponder(tab.existingWeb)
             status = "Click distractions to hide them. Escape finishes."
-            axAnnounce(status)
         } else if status.hasPrefix("Click") { status = "" }
     }
     /// The count under the panel, after a zap or an undo.
@@ -242,6 +241,7 @@ private struct BoostEditorView: View {
                 HStack(spacing: 8) {
                     pill(sizeLabel, fill: sizeFill) { session.cycleSize() }.accessibilityLabel("Text size \(Int((boost.textScale * 100).rounded()))%")
                     pill(caseLabel, fill: boost.textCase.isEmpty ? nil : .orange) { session.cycleCase() }.accessibilityLabel("Letter case")
+                        .accessibilityValue(boost.textCase.isEmpty ? "Unchanged" : boost.textCase)
                 }
                 row("Zap", trailing: AnyView(zapTrailing), inverted: session.zapping) { SiteBoostEditor.toggleZap(tab: session.tab) }
                     .contextMenu {
@@ -249,6 +249,7 @@ private struct BoostEditorView: View {
                         Button("Restore All Zapped Elements") { session.restoreAll() }.disabled(boost.hidden.isEmpty)
                     }
                     .accessibilityLabel(session.zapping ? "Finish zapping" : "Zap elements")
+                    .accessibilityValue(boost.hidden.isEmpty ? "" : "\(boost.hidden.count) hidden")
                 row("Code", trailing: AnyView(Text("{ }").font(.system(size: 13, weight: .semibold, design: .monospaced)))) {
                     session.setZap(false); session.coding = true
                 }

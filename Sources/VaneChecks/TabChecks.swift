@@ -353,6 +353,13 @@ extension AirTraffic {
         }
         let gh = URL(string: "https://github.com/vane/pulls?q=is%3Aopen")!
         let ex = URL(string: "https://example.com/A")!
+        func equals(_ pattern: String, _ link: String) -> Bool {
+            route(url: URL(string: link)!, rules: [rule(.isEqualTo, pattern, .littleArc)], spaces: spaces) == .littleArc
+        }
+        let schemeless = equals("github.com/", "https://github.com/notnaki")
+            && equals("localhost:3000", "http://localhost:3000/")
+            && equals("github.com/notnaki", "https://github.com/notnaki")
+            && !equals("localhost:3000", "http://localhost:3000/a")
 
         var out: [(String, Bool)] = [
             ("a \u{201C}contains\u{201D} rule matches anywhere in the url",
@@ -382,6 +389,8 @@ extension AirTraffic {
                 .allSatisfy { route(url: URL(string: "https://münchen.de/Übung")!, rules: [rule($0.1, $0.0, .littleArc)], spaces: spaces) == .littleArc }),
             ("a site's address matches with or without its last slash",
              route(url: URL(string: "https://github.com/")!, rules: [rule(.isEqualTo, "https://github.com", .littleArc)], spaces: spaces) == .littleArc),
+            ("…and an address typed without its scheme is the same page, port and path included",
+             schemeless),
             ("a path is compared case-sensitively, unlike a host",
              route(url: ex, rules: [rule(.isEqualTo, "https://example.com/a", .littleArc)],
                    spaces: spaces) == nil),

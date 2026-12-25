@@ -35,8 +35,8 @@ struct EaselCrop: View {
                     let pixels = CGRect(x: rect.minX / width * Double(source.width), y: rect.minY / height * Double(source.height),
                                         width: rect.width / width * Double(source.width), height: rect.height / height * Double(source.height))
                     guard let cropped = source.cropping(to: pixels.integral),
-                          let png = NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:]) else { return }
-                    apply(png); start = nil; end = nil
+                          let bytes = EaselWindow.encoded(cropped) else { return }
+                    apply(bytes); start = nil; end = nil
                 }.disabled(start == nil || end == nil)
             }
         }

@@ -33,6 +33,66 @@ import SwiftUI
         XCTAssertNil(other.board(id)); XCTAssertFalse(EaselSession(other).prepareAnnotation(image.id))
         XCTAssertFalse(session.prepareAnnotation(UUID()))
     }
+    func testAPhotoTooLargeForPNGIsKept() throws {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2400, pixelsHigh: 1500,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 7200, bitsPerPixel: 24))
+        arc4random_buf(try XCTUnwrap(bitmap.bitmapData), 7200 * 1500)
+        let image = NSImage(size: bitmap.size); image.addRepresentation(bitmap)
+        let bytes = try XCTUnwrap(EaselWindow.imageItem(image).image)
+        XCTAssertLessThanOrEqual(bytes.count, EaselStore.imageLimit)
+        XCTAssertEqual(NSBitmapImageRep(data: bytes)?.pixelsWide, 2400)
+    }
+    func testPastingAFileTakesThePictureNotItsIcon() throws {
+        let repository = repository(); let session = EaselSession(repository); session.create()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
+        try XCTUnwrap(imageItem().image).write(to: file)
+        let icon = try XCTUnwrap(RasterImage.make(size: NSSize(width: 8, height: 8)) { bounds in
+            NSColor.blue.setFill()
+            bounds.fill()
+        })
+        let copied = NSPasteboardItem()
+        copied.setString(file.absoluteString, forType: .fileURL)
+        copied.setData(try XCTUnwrap(icon.tiffRepresentation), forType: .tiff)
+        let clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally(); try? FileManager.default.removeItem(at: file) }
+        clipboard.clearContents()
+        XCTAssertTrue(clipboard.writeObjects([copied]))
+        session.paste(from: clipboard)
+        let pasted = try XCTUnwrap(session.board?.items.first)
+        XCTAssertEqual(pasted.text, file.lastPathComponent)
+        XCTAssertEqual(NSBitmapImageRep(data: try XCTUnwrap(pasted.image))?.pixelsWide,
+                       NSBitmapImageRep(data: try XCTUnwrap(imageItem().image))?.pixelsWide)
+    }
+    func testUndoWhileTypingIsTheTextsBeforeItIsTheBoards() throws {
+        TestEnvironment.prepare()
+        let repository = repository(); let session = EaselSession(repository); session.create()
+        XCTAssertTrue(session.add(EaselItem(kind: .rectangle)))
+        let browser = TabStore(isPrivate: true, session: [])
+        defer { TabStore.all.removeAll { $0 === browser }; SharedTabs.release(browser.tabs) }
+        let host = EaselHostingView(rootView: EaselWorkspace(session: session, browser: browser))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 40)); text.allowsUndo = true
+        host.addSubview(text)
+        XCTAssertTrue(window.makeFirstResponder(text))
+        text.insertText("typed", replacementRange: NSRange(location: 0, length: 0))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))  // AppKit closes the undo group between events
+        host.undo(nil)
+        XCTAssertEqual(text.string, "")
+        XCTAssertEqual(session.board?.items.count, 1, "⌘Z in a text box must not take back a board edit")
+        host.undo(nil)
+        XCTAssertEqual(session.board?.items.count, 0)
+        XCTAssertFalse(window.firstResponder is NSTextView)
+    }
+    func testAnEditMadeAfterAClosedTabIsWhatUndoTakesBack() {
+        let repository = repository(); let session = EaselSession(repository); session.create()
+        let before = Date.now.addingTimeInterval(-1)
+        XCTAssertFalse(session.canUndo(since: before), "A new board has nothing to undo")
+        XCTAssertTrue(session.add(EaselItem(kind: .rectangle)))
+        XCTAssertTrue(session.canUndo(since: before))
+        XCTAssertFalse(session.canUndo(since: Date.now.addingTimeInterval(1)))
+    }
     func testZeroOpacityHidesTheEntireNoteInPNGExport() throws {
         var note = EaselItem(kind: .note, text: "Hidden", x: 100, y: 100)
         note.style = EaselObjectStyle(opacity: 0)

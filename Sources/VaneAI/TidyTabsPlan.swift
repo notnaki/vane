@@ -29,11 +29,26 @@ extension TidyTabs {
             // second gate: shape, not hygiene — see `sanitize`.
             let byString = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id.uuidString, $0.id) })
             let mapped = raw.map { Group(name: $0.name, tabIDs: $0.ids.compactMap { byString[$0] }) }
-            if let ok = sanitize(mapped, candidates: tabs) { return ok }
+            if let ok = sanitize(mapped, candidates: tabs) { return completed(ok, from: tabs) }
         }
         // A cancelled tidy delivers nothing, not a consolation grouping.
         guard !Task.isCancelled else { return nil }
         return plan(candidates: tabs)
+    }
+
+    /// The model is shown only so many tabs (`AppleAI.listedTabLimit`) and forgets some of
+    /// those. Whatever no group claimed is grouped the plain way, under the same cap.
+    static func completed(_ groups: [Group], from tabs: [Candidate]) -> [Group] {
+        let claimed = Set(groups.flatMap(\.tabIDs))
+        var out = groups
+        for more in plan(candidates: tabs.filter { !claimed.contains($0.id) }) {
+            if let same = out.firstIndex(where: { $0.name.lowercased() == more.name.lowercased() }) {
+                out[same].tabIDs += more.tabIDs
+            } else if out.count < maxGroups {
+                out.append(more)
+            }
+        }
+        return out
     }
 
     // MARK: - The deterministic fallback

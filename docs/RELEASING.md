@@ -167,7 +167,9 @@ eligible Stable or Nightly version. Neither channel accepts draft, beta, or RC
 releases. The updater compares public version numbers numerically, including
 Nightly date/counter components; a newer publication timestamp or build number
 alone does not win. An update must be newer than both the running app and any
-existing installation at the destination.
+existing installation at the destination. One exception on Nightly: a stable release
+whose tag or commit is older than the running nightly of the same version (an earlier
+nightly promoted to stable) is not offered, because it would be a step back.
 
 ZIP downloads use the release asset API with `Accept: application/octet-stream`.
 The browser download URL is retained as an alternate route: an HTTP or network

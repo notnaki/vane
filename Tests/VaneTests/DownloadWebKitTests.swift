@@ -86,6 +86,26 @@ import XCTest
         XCTAssertNil(row.transfer)
     }
 
+    func testAnErrorPageIsNeverSavedAsTheFile() async throws {
+        let row = try await start("/denied")
+        XCTAssertEqual(row.status, .failed)
+        XCTAssertTrue(row.subtitle.contains("403"), row.subtitle)
+        XCTAssertNil(row.url)
+        XCTAssertTrue(manager.canRetry(row))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("denied").path))
+    }
+
+    func testADownloadThatNeverConnectsStillGetsARow() async throws {
+        web.startDownload(using: URLRequest(url: URL(string: "http://127.0.0.1:2/report.zip")!)) { [manager, web] in
+            manager!.attach($0, from: web)
+        }
+        try await compatibilityWait { !self.manager.items.isEmpty }
+        let row = try XCTUnwrap(manager.items.first)
+        XCTAssertEqual(row.status, .failed)
+        XCTAssertEqual(row.name, "report.zip")
+        XCTAssertTrue(manager.canRetry(row))
+    }
+
     func testConcurrentDuplicateNamesAndRedirectHaveExactBytes() async throws {
         server.held = true
         let first = try await start()
@@ -209,6 +229,19 @@ import XCTest
         XCTAssertNotEqual(row.status, .done)
         print("DOWNLOAD rejected-range status=\(row.status) size=\(row.received) requests=\(server.requests.map { $0.components(separatedBy: "\r\n").prefix(5).joined(separator: " | ") })")
         XCTAssertTrue(server.requests.contains { $0.lowercased().contains("range:") })
+    }
+
+    func testAnErrorPageInPlaceOfTheRestIsNotTheFile() async throws {
+        server.held = true
+        let row = try await start()
+        try await compatibilityWait { row.received > 6 }
+        manager.pause(row)
+        try await compatibilityWait { row.download == nil }
+        server.denyRanges = true
+        server.held = false
+        XCTAssertTrue(manager.resume(row))
+        try await compatibilityWait { row.download == nil && row.status != .running }
+        XCTAssertNotEqual(row.status, .done)
     }
 
     func testChangedResourceNeverCompletesMixedBytes() async throws {
