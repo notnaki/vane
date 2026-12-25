@@ -1,7 +1,7 @@
 import Foundation
 
 /// Shift+Return opens DuckDuckGo's first organic result, regardless of the selected engine.
-/// A cookie-free HTML resolver falls back to DuckDuckGo's results page on failure.
+/// When that lookup fails, the search opens in the selected engine, as Return would.
 /// Resolution never runs while typing or privately.
 /// Comma-separated input resolves several queries, one tab each.
 @MainActor package enum InstantLinks {
@@ -20,9 +20,6 @@ import Foundation
 
     /// Bound background resolution before falling back to the ordinary results page.
     package static let timeout: TimeInterval = 6
-
-    /// Instant Links has a fixed provider; ordinary Return still uses Search.current.
-    static let provider = Search.builtIn.first { $0.id == "duckduckgo" }!
 
     package static let endpoint = "https://html.duckduckgo.com/html/?q="
 
@@ -75,25 +72,22 @@ import Foundation
         return Search.url(for: q) == Search.search(q)
     }
 
-    /// One url per query, in the order typed. Eligible searches fall back to DuckDuckGo's
-    /// results page. Addresses and bangs keep their ordinary destinations, as do all
-    /// inputs when Instant Links is disabled or the window is private.
+    /// One url per query, in the order typed: the first result, or whatever plain Return would
+    /// open when there is none. Addresses, bangs, private windows and Instant Links turned off
+    /// go straight to the latter.
     ///
     /// Sequential, and that is not laziness for its own sake: resolving three queries in a
     /// TaskGroup was measured against the live endpoint and DuckDuckGo answered the burst
     /// with `202` and a CAPTCHA page, so two of the three fell back. One at a time, the same
     /// three all resolved. ponytail: ceiling is that a five-query input takes five round
-    /// trips and may still trip the limiter — at which point the extra tabs open on their
-    /// DuckDuckGo results pages.
+    /// trips and may still trip the limiter — at which point the extra tabs open on the
+    /// selected engine's results pages.
     static func targets(for input: String, isPrivate: Bool = false, profileID: UUID = ProfileManager.defaultID,
                         using requestSession: URLSession? = nil) async -> [URL] {
         // Worked out up front: every query already has an answer before a single request
         // goes out, which is what makes "fall back" a one-liner instead of a code path.
         let planned = split(input).compactMap { q -> (String, URL, Bool)? in
-            guard let ordinary = Search.url(for: q) else { return nil }
-            let resolve = shouldResolve(q, isPrivate: isPrivate)
-            let fallback = resolve ? (Search.search(q, using: provider) ?? ordinary) : ordinary
-            return (q, fallback, resolve)
+            Search.url(for: q).map { (q, $0, shouldResolve(q, isPrivate: isPrivate)) }
         }
         var out: [URL] = []
         for (query, fallback, resolve) in planned {
