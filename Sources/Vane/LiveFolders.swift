@@ -689,7 +689,7 @@ extension TabStore {
         // takes asking the page, so it stays this time and is parked if it holds nothing.
         for id in plan.remove.compactMap({ byURL[$0] }) + extras where !staying.contains(id) {
             guard let tab = tabs.first(where: { $0.id == id }) else { continue }
-            if MediaState.shared.keepsRunning(tab) {
+            if MediaState.shared.keepsRunning(tab) || DocumentPictureInPicture.isOpen(from: tab) {
                 staying.insert(id)
             } else if tab.existingWeb != nil, tab.touched {
                 staying.insert(id)
