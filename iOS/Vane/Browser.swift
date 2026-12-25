@@ -3,11 +3,13 @@ import WebKit
 
 /// One open page. The web view is made on first show, so restored tabs cost nothing until opened.
 @MainActor @Observable final class Tab: Identifiable {
-    struct Saved: Codable { var id: UUID; var spaceID: UUID; var url: URL; var title: String; var home: URL?; var active: Date? }
+    struct Saved: Codable { var id: UUID; var spaceID: UUID; var url: URL; var title: String; var home: URL?; var active: Date?; var folder: URL? }
     let id: UUID
     var spaceID: UUID
     /// The favourite or pinned link this tab was opened from, so tapping it again returns here.
     var home: URL?
+    /// For a window a page opened: the pin that page was opened from.
+    var folder: URL?
     var url: URL
     var title: String
     /// Last time it was on screen: picks the previous tab, and archives it once it's been idle long enough.
@@ -80,8 +82,8 @@ import WebKit
     /// website data live in memory until the last one closes.
     var isPrivate: Bool { spaceID == SpaceRow.incognito.id }
 
-    init(_ saved: Saved) { id = saved.id; spaceID = saved.spaceID; url = saved.url; committed = saved.url; title = saved.title; home = saved.home; active = saved.active ?? .now }
-    var saved: Saved { Saved(id: id, spaceID: spaceID, url: url, title: title, home: home, active: active) }
+    init(_ saved: Saved) { id = saved.id; spaceID = saved.spaceID; url = saved.url; committed = saved.url; title = saved.title; home = saved.home; folder = saved.folder; active = saved.active ?? .now }
+    var saved: Saved { Saved(id: id, spaceID: spaceID, url: url, title: title, home: home, active: active, folder: folder) }
 
     var webView: WKWebView {
         if let view { return view }
@@ -586,7 +588,7 @@ final class PopupOpener: NSObject, WKUIDelegate {
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) {
         guard let page = webView.navigationDelegate as? PageDelegate else { return completionHandler(nil) }
-        page.dialog(prompt, from: frame, in: webView, field: defaultText ?? "", then: completionHandler)
+        page.dialog(prompt, from: frame, in: webView, field: WebAppRules.fieldText(defaultText), then: completionHandler)
     }
 }
 
@@ -655,12 +657,32 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         PopupOpener.shared.openWindow = { [weak self] configuration, opener in self?.openWindow(configuration, from: opener) }
         selectedID = UserDefaults.standard.string(forKey: "tab").flatMap(UUID.init(uuidString:))
         if selected?.spaceID != spaceID { selectedID = nil }
-        archiveIdle()
         Blocker.start()
     }
 
     var selected: Tab? { tabs.first { $0.id == selectedID } }
-    var spaceTabs: [Tab] { tabs.filter { $0.spaceID == spaceID } }
+    /// Without the ones behind a locked folder: that folder is the way back to them.
+    var spaceTabs: [Tab] { tabs.filter { $0.spaceID == spaceID && !isBehindFolder($0) } }
+    /// The addresses of the pins in locked folders.
+    var lockedHomes: () -> Set<URL> = { [] }
+    /// By sync or Handoff. A locked folder's page stays here, open or not, as on the Mac.
+    func goesToOtherDevices(_ tab: Tab) -> Bool {
+        !tab.isPrivate && ["http", "https"].contains(tab.url.scheme ?? "") && !tab.url.isTooLongToKeep
+            && !isFromLockedFolder(tab)
+    }
+    private func isFromLockedFolder(_ tab: Tab) -> Bool { (tab.home ?? tab.folder).map(lockedHomes().contains) == true }
+    /// Tabs opened from their pin since Vane last left the screen.
+    private var opened: Set<UUID> = []
+    private func isBehindFolder(_ tab: Tab) -> Bool { !opened.contains(tab.id) && isFromLockedFolder(tab) }
+    /// Vane comes back on screen: a locked folder's tabs are behind it again, live as they are, as its row locks.
+    func lockFolders() {
+        opened = []
+        closed.removeAll { ($0.saved.home ?? $0.saved.folder).map(lockedHomes().contains) == true }
+        if let selected, isBehindFolder(selected) {
+            if editing == .current { editing = nil }
+            select(nil, snapshot: false)
+        }
+    }
     /// The tab you were on, or opened, before this one, in this Space: a flick up on the bar's tab stack swaps to it.
     var previous: Tab? { spaceTabs.filter { $0.id != selectedID }.max { $0.active < $1.active } }
 
@@ -696,9 +718,11 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         // Whatever opens a page (a link from another app, a favourite) closes the search sheet over it.
         let searching = editing != nil
         editing = nil
-        if let home, let existing = spaceTabs.first(where: { $0.home == home })
+        if let home { opened.formUnion(tabs.filter { $0.folder == home }.map(\.id)) }
+        if let home, let existing = tabs.first(where: { $0.home == home && $0.spaceID == spaceID })
             ?? tabs.first(where: { $0.home == home && shared.contains($0.spaceID) }) {
             existing.spaceID = spaceID
+            opened.insert(existing.id)
             return select(existing, snapshot: !searching)
         }
         if !newTab, let tab = selected {
@@ -708,6 +732,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         }
         let tab = Tab(.init(id: UUID(), spaceID: spaceID, url: url, title: url.host(percentEncoded: false) ?? url.absoluteString, home: home))
         watch(tab)
+        opened.insert(tab.id)
         tabs.append(tab)
         if show { select(tab, snapshot: !searching) } else {
             // The size it will be shown at: a page may measure itself as it loads.
@@ -723,6 +748,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         let tab = Tab(.init(id: UUID(), spaceID: opener.spaceID, url: URL(string: "about:blank")!, title: "New Tab", home: nil))
         tab.popup = configuration
         tab.opener = opener.id
+        tab.folder = opener.home ?? opener.folder
+        opened.insert(tab.id)
         watch(tab)
         tabs.append(tab)
         let web = tab.webView
@@ -815,7 +842,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         guard id != spaceID else { return }
         let home = selectedID == nil
         // Leaving Incognito with the search sheet open is its switch: back to the page under the sheet.
-        let back = editing != nil && spaceID == SpaceRow.incognito.id ? tabs.first { $0.id == tabBeforeIncognito && $0.spaceID == id } : nil
+        let back = editing != nil && spaceID == SpaceRow.incognito.id ? tabs.first { $0.id == tabBeforeIncognito && $0.spaceID == id && !isBehindFolder($0) } : nil
         if id == SpaceRow.incognito.id { beforeIncognito = spaceID; tabBeforeIncognito = selectedID }
         spaceID = id
         select(back ?? (home ? nil : spaceTabs.last))
@@ -883,6 +910,8 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     /// A removed favourite or pin keeps its tabs no longer: they archive like any other.
     /// ponytail: clears the url's other keep too (a pin on the same url); tapping that pin then opens a fresh tab.
     func release(_ home: URL) {
+        // A pin in a locked folder has the same address: they are its tabs.
+        guard !lockedHomes().contains(home) else { return }
         for tab in tabs where tab.home == home { tab.home = nil }
         save()
     }
@@ -890,14 +919,14 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     /// The addresses of every favourite and pin, or nil when the library can't say.
     var homes: () -> Set<URL>? = { nil }
     /// Archives tabs left unopened longer than `archiveAfter`. Tabs opened from a pinned tab or
-    /// favourite stay, as on the Mac, and so does the one on screen.
+    /// favourite stay, as on the Mac, and so do the one on screen and a locked folder's.
     /// A tab still playing (a radio stream left on all night) stays too; `playing` lists those already asked.
     func archiveIdle(playing: Set<UUID>? = nil) {
         // One removed on another device keeps its tabs no longer, as in `release`.
         if let homes = homes() { for tab in tabs { if let home = tab.home, !homes.contains(home) { tab.home = nil } } }
         guard archiveAfter > 0 else { return }
         let cutoff = Date.now.addingTimeInterval(-archiveAfter)
-        let idle = tabs.filter { !$0.isPrivate && $0.home == nil && $0.id != selectedID && $0.active < cutoff && !(playing?.contains($0.id) ?? false) }
+        let idle = tabs.filter { !$0.isPrivate && $0.home == nil && !isFromLockedFolder($0) && $0.id != selectedID && $0.active < cutoff && !(playing?.contains($0.id) ?? false) }
         guard !idle.isEmpty else { return }
         // Only a loaded page can play: ask those first, then come back with the answer.
         if playing == nil, idle.contains(where: \.isLoaded) {
@@ -966,7 +995,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
                     self.history[index].title = tab.title
                     self.saveHistory()
                 }
-            } else if ["http", "https"].contains(tab.url.scheme ?? "") {
+            } else if ["http", "https"].contains(tab.url.scheme ?? ""), !tab.url.isTooLongToKeep {
                 if self.history.first?.url == tab.url { self.history.removeFirst() }
                 let visit = Visit(url: tab.url, title: tab.title, at: .now)
                 tab.recorded = visit

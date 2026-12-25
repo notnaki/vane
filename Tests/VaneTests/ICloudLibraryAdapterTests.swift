@@ -105,7 +105,8 @@ import VaneCore
         let (dir, _, manager, adapter) = try fixture()
         let favourite = Session.Entry(id: UUID().uuidString, url: "https://favourite.example", title: "Favourite", kind: .favourite)
         let bytes = try XCTUnwrap(Session.encode([[favourite, .init(id: UUID().uuidString, url: "https://one.example")],
-                                                  [favourite, .init(id: UUID().uuidString, url: "https://two.example")]]))
+                                                  [favourite, .init(id: UUID().uuidString, url: "https://two.example"),
+                                                   .init(id: UUID().uuidString, url: "https://long.example/?" + String(repeating: "a", count: 100_000))]]))
         try bytes.write(to: ProfileManager.sessionURL(for: manager.profiles[0].id, in: dir))
         let tabs = try await adapter.capture([.openTabs]).filter { $0.category == .openTabs }
         XCTAssertEqual(tabs.count, 3)

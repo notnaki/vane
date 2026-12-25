@@ -427,7 +427,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
                       immediate: { $0.record(url, title: title) })
     }
     @discardableResult func recordNavigation(_ url: URL, title: String) -> Bool {
-        guard url.scheme == "http" || url.scheme == "https" else { return true }
+        guard url.scheme == "http" || url.scheme == "https", !url.isTooLongToKeep else { return true }
         let at = Date.now
         return saveNavigation { $0.record([(url, title, at)]) != nil }
     }

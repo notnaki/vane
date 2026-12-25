@@ -52,6 +52,9 @@ import vane
 
     /// Extensions running now, by profile: only their settings count.
     private static var active: [UUID: Set<String>] = [:]
+    /// Those of `active` still on their way: starting with Vane, updating or restarting. What
+    /// they set holds meanwhile, as in Chrome.
+    private static var returning: [UUID: Set<String>] = [:]
     static let changed = ExtensionSignal()
 
     nonisolated static func boolean(_ value: Any) throws -> Any {
@@ -110,21 +113,70 @@ import vane
         challenged.fire()
     }
 
-    static func loaded(owner: String, profileID: UUID) {
+    static func loaded(owner: String, profileID: UUID, manifest: [String: Any]? = nil) {
+        returning[profileID]?.remove(owner)
+        if let manifest {
+            // It may ask for the proxy's sign-in requests, a moment after it starts.
+            if ExtensionDownloadsAPI.declared(manifest, "webRequestAuthProvider") { proxyStarts["\(profileID)/\(owner)"] = .now }
+            else {
+                proxyStarts["\(profileID)/\(owner)"] = nil
+                askTheUser(owner, profileID)
+            }
+        }
         active[profileID, default: []].insert(owner)
         for name in load(profileID).entries.keys { recompute(name, profileID) }
         contentChanged(owner, profileID)
     }
 
-    static func unloaded(owner: String, profileID: UUID) {
-        // A proxy sign-in waiting on this extension's listener goes to the user now, not after 30 s.
+    /// Vane is about to start it, and pages of the profile may come first.
+    static func starting(owner: String, profileID: UUID) {
+        guard active[profileID, default: []].insert(owner).inserted else { return }
+        returning[profileID, default: []].insert(owner)
+        for name in load(profileID).entries.keys { recompute(name, profileID) }
+    }
+
+    /// Whatever no longer is on its way, and did not come back, gives the user's values back.
+    static func settle(profileID: UUID, starting: Set<String>) {
+        for owner in returning[profileID, default: []].subtracting(starting) { unloaded(owner: owner, profileID: profileID) }
+        for context in ExtensionHost.running(for: profileID)?.loaded.map(\.context) ?? [] where !starting.contains(context.uniqueIdentifier) {
+            giveUp(owner: context.uniqueIdentifier, profileID: profileID, manifest: context.webExtension.manifest)
+        }
+    }
+
+    /// An update that gave up a permission gave up what it set with it. Not before it is
+    /// accepted: the version it replaces may come back.
+    static func giveUp(owner: String, profileID: UUID, manifest: [String: Any]) {
+        var (entries, user) = load(profileID)
+        for (name, setting) in settings where !ExtensionDownloadsAPI.declared(manifest, setting.permission)
+            && entries[name]?.contains(where: { $0.first as? String == owner }) == true {
+            entries[name]?.removeAll { $0.first as? String == owner }
+            save(profileID, entries, user)
+            recompute(name, profileID)
+            (entries, user) = load(profileID)
+        }
+    }
+
+    static func unloaded(owner: String, profileID: UUID, returning comesBack: Bool = false) {
+        // Calls of the one that ended take no more sign-ins; those it had go to the next one.
+        proxyRuns["\(profileID)/\(owner)", default: 0] += 1
+        proxyListeners["\(profileID)/\(owner)"] = nil
+        if comesBack, isActive(owner, profileID) {
+            returning[profileID, default: []].insert(owner)
+            return challenged.fire()
+        }
+        returning[profileID]?.remove(owner)
+        askTheUser(owner, profileID)
+        guard active[profileID]?.remove(owner) != nil else { return }
+        for name in load(profileID).entries.keys { recompute(name, profileID) }
+        contentChanged(owner, profileID)
+    }
+
+    /// A proxy sign-in waiting on an extension that won't answer goes to the user now, not after 30 s.
+    private static func askTheUser(_ owner: String, _ profileID: UUID) {
         for (id, pending) in proxyChallenges where pending.owner == owner && pending.profileID == profileID {
             proxyChallenges[id] = nil
             pending.reply.resume(returning: .none)
         }
-        guard active[profileID]?.remove(owner) != nil else { return }
-        for name in load(profileID).entries.keys { recompute(name, profileID) }
-        contentChanged(owner, profileID)
     }
 
     /// Pages and Site Controls hear of it only when the extension has content rules.
@@ -354,11 +406,11 @@ import vane
     /// context (no network, no DNS) and is asked about each domain it names and an unknown one.
     // ponytail: rules beyond named domains (address ranges, plain host names) can't be expressed;
     // those hosts get the unknown site's answer.
-    nonisolated static func pacRoute(_ data: String) throws -> ProxyRoute {
+    nonisolated static func pacRoute(_ data: String, within limit: DispatchTimeInterval = .seconds(1)) throws -> ProxyRoute {
         // Once per script, taken or refused: applying it, or a sign-in, never runs it again (nor fails open).
         if let known = pacRoutes.withLock({ $0[data] }) { return try known.get() }
         let route: Result<ProxyRoute, ExtensionHost.Failure>
-        do { route = .success(try readPAC(data)) }
+        do { route = .success(try readPAC(data, within: limit)) }
         // A busy Mac says nothing about the script: the next try may be in time.
         catch is PACTimeout { throw ExtensionHost.Failure("Vane ran out of time reading the PAC script. Try again.") }
         catch { route = .failure(error as? ExtensionHost.Failure ?? pacRefused) }
@@ -370,7 +422,7 @@ import vane
     private nonisolated static let pacRefused = ExtensionHost.Failure("Vane can only use a PAC script that sends each site direct or through one proxy server.")
     private nonisolated static let pacRoutes = OSAllocatedUnfairLock<[String: Result<ProxyRoute, ExtensionHost.Failure>]>(initialState: [:])
 
-    nonisolated private static func readPAC(_ data: String) throws -> ProxyRoute {
+    nonisolated private static func readPAC(_ data: String, within limit: DispatchTimeInterval) throws -> ProxyRoute {
         let refused = pacRefused
         let literals = Set(data.matches(of: /["']([^"'\\\n]{1,253})["']/).map { String($0.1) })
         var domains: [(name: String, probe: String)] = []
@@ -380,7 +432,7 @@ import vane
             domains.append((name, name == lower ? name : "vane-pac-probe." + name))
         }
         let unknown = "vane-pac-probe.invalid"
-        guard let answers = try runPAC(data, hosts: [unknown] + domains.map(\.probe)) else { throw refused }
+        guard let answers = try runPAC(data, hosts: [unknown] + domains.map(\.probe), within: limit) else { throw refused }
         func route(_ answer: String) throws -> (scheme: String, host: String, port: Int)? {
             let parts = answer.split(separator: " ", omittingEmptySubsequences: true)
             if parts.count == 1, parts[0].uppercased() == "DIRECT" { return nil }
@@ -404,7 +456,7 @@ import vane
 
     /// `FindProxyForURL` for each host, or nil when the script fails.
     // ponytail: a script that never returns keeps its thread until Vane quits.
-    nonisolated private static func runPAC(_ data: String, hosts: [String]) throws -> [String]? {
+    nonisolated private static func runPAC(_ data: String, hosts: [String], within limit: DispatchTimeInterval) throws -> [String]? {
         final class Box: @unchecked Sendable { var answers: [String]? }
         let box = Box(), done = DispatchSemaphore(value: 0)
         Thread {
@@ -420,7 +472,7 @@ import vane
             }
             box.answers = answers
         }.start()
-        guard done.wait(timeout: .now() + 1) == .success else { throw PACTimeout() }
+        guard done.wait(timeout: .now() + limit) == .success else { throw PACTimeout() }
         return box.answers
     }
 
@@ -450,7 +502,7 @@ import vane
             guard let rules = value["rules"] as? [String: Any], let server = try? server(rules) else { return nil }
             return (server, (try? bypass(rules)) ?? [], [])
         case "pac_script":
-            return ((value["pacScript"] as? [String: Any])?["data"] as? String).flatMap { try? pacRoute($0) }
+            return pacData(value).flatMap { try? pacRoute($0) }
         default:
             return nil
         }
@@ -481,10 +533,26 @@ import vane
     private static func applyProxy(_ profileID: UUID, _ value: Any) {
         let value = value as? [String: Any] ?? ["mode": "system"]
         proxies[profileID] = value["mode"] as? String == "system" ? nil : value
-        let applied = configurations(value)
+        var applied = configurations(value)
+        if applied.isEmpty, let script = pacData(value) {
+            applied = [unreachable]
+            readLate(script, profileID)
+        }
         ProfileManager.dataStore(for: profileID).proxyConfigurations = applied
         ProfileProxies.apply(applied, to: profileID)
         proxyLogins[profileID] = nil
+    }
+    /// Stands in for a proxy until its PAC script has been read.
+    private static let unreachable = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: 9))
+    /// Reads the script with no time limit, then applies the proxy.
+    private static func readLate(_ script: String, _ profileID: UUID) {
+        Thread {
+            guard (try? pacRoute(script, within: .never)) != nil else { return }
+            Task { @MainActor in
+                guard let now = proxies[profileID], pacData(now) == script else { return }
+                applyProxy(profileID, now)
+            }
+        }.start()
     }
     /// The sign-in last given for the extension's proxy, by it or by the user, for Vane's own
     /// fetches: they can't ask.
@@ -516,7 +584,9 @@ import vane
 
     private struct ProxyChallenge {
         let owner: String, profileID: UUID, details: [String: Any]
-        var sent = false
+        /// The listeners that were given it. A stopped worker's last call may be among them, so
+        /// the one that runs next is given it too; the first answer counts.
+        var sent: Set<String> = []
         let reply: CheckedContinuation<ProxyAnswer, Never>
     }
     /// A listener's `BlockingResponse`: credentials, a cancel, or nothing (the user is asked).
@@ -533,7 +603,29 @@ import vane
     private static var proxyChallenges: [String: ProxyChallenge] = [:]
     /// When each extension last asked for challenges (`profileID/owner`): only a listening one is asked.
     private static var proxyListeners: [String: ContinuousClock.Instant] = [:]
+    /// How often each has ended, so a call left from before takes none.
+    private static var proxyRuns: [String: Int] = [:]
+    /// When each extension that may answer them last started.
+    private static var proxyStarts: [String: ContinuousClock.Instant] = [:]
+    /// It is starting, or has just started and its script has not run yet.
+    private static func mayYetListen(_ owner: String, _ profileID: UUID) -> Bool {
+        returning[profileID]?.contains(owner) == true
+            || proxyStarts["\(profileID)/\(owner)"].map { ContinuousClock.now - $0 < .seconds(10) } ?? false
+    }
     private static let challenged = ExtensionSignal()
+
+    private static func running(_ owner: String, _ profileID: UUID) -> WKWebExtensionContext? {
+        ExtensionHost.running(for: profileID)?.loaded.first { $0.context.uniqueIdentifier == owner }?.context
+    }
+
+    /// The page's address as the extension may see it: whole only on a site it has access to.
+    static func address(_ url: URL?, for owner: String, _ profileID: UUID) -> String {
+        guard let url else { return "" }
+        if running(owner, profileID)?.hasAccess(to: url) == true { return url.absoluteString }
+        var site = URLComponents()
+        (site.scheme, site.host, site.port, site.path) = (url.scheme, url.host, url.port, "/")
+        return site.string ?? ""
+    }
 
     /// A challenge from the proxy an extension set, answered by its blocking
     /// `webRequest.onAuthRequired` listener as in Chrome. Nil when no listener has an answer,
@@ -541,14 +633,28 @@ import vane
     static func proxySignIn(_ challenge: URLAuthenticationChallenge, profileID: UUID, url: URL?) async
         -> (URLSession.AuthChallengeDisposition, URLCredential?)? {
         let space = challenge.protectionSpace
-        guard isExtensionProxy(space, profileID), let owner = winner("proxy.settings", profileID)?.first as? String,
-              let heard = proxyListeners["\(profileID)/\(owner)"], ContinuousClock.now - heard < .seconds(40) else { return nil }
+        func holder() -> String? { isExtensionProxy(space, profileID) ? winner("proxy.settings", profileID)?.first as? String : nil }
+        func listens(_ owner: String) -> Bool {
+            proxyListeners["\(profileID)/\(owner)"].map { ContinuousClock.now - $0 < .seconds(40) } ?? false
+        }
+        // WebKit stops an idle worker, whatever call Vane holds open for it. One that listened starts
+        // again now, and has the time of a new one to listen again.
+        if let owner = holder(), proxyListeners["\(profileID)/\(owner)"] != nil {
+            running(owner, profileID)?.loadBackgroundContent { _ in }
+            if !listens(owner) { proxyStarts["\(profileID)/\(owner)"] = .now }
+        }
+        let deadline = ContinuousClock.now + .seconds(30)
+        while let owner = holder(), !listens(owner), mayYetListen(owner, profileID), ContinuousClock.now < deadline {
+            await challenged.next(within: .milliseconds(250))
+        }
+        guard let owner = holder() else { return nil }
+        guard listens(owner) else { proxyListeners["\(profileID)/\(owner)"] = nil; return nil }
         // A new request id each time, so an extension can't tell a retry and would offer a
         // rejected credential for ever. The second rejection fails the request.
         guard challenge.previousFailureCount < 2 else { return (.cancelAuthenticationChallenge, nil) }
         let id = UUID().uuidString, asked = proxies[profileID] ?? [:]
         let details: [String: Any] = [
-            "requestId": id, "url": url?.absoluteString ?? "", "method": "GET", "frameId": 0, "parentFrameId": -1, "tabId": -1,
+            "requestId": id, "url": address(url, for: owner, profileID), "method": "GET", "frameId": 0, "parentFrameId": -1, "tabId": -1,
             "type": "main_frame", "timeStamp": Date().timeIntervalSince1970 * 1000, "isProxy": true, "statusCode": 407,
             "statusLine": "HTTP/1.1 407 Proxy Authentication Required", "realm": space.realm ?? "",
             "scheme": space.authenticationMethod == NSURLAuthenticationMethodHTTPDigest ? "digest" : "basic",
@@ -557,7 +663,12 @@ import vane
             proxyChallenges[id] = ProxyChallenge(owner: owner, profileID: profileID, details: details, reply: reply)
             challenged.fire()
             Task {
-                try? await Task.sleep(for: .seconds(30))
+                // Its worker may stop with the sign-in in hand, and then starts again for it.
+                for _ in 0..<10 {
+                    try? await Task.sleep(for: .seconds(3))
+                    guard proxyChallenges[id] != nil else { return }
+                    running(owner, profileID)?.loadBackgroundContent { _ in }
+                }
                 proxyChallenges.removeValue(forKey: id)?.reply.resume(returning: .cancel)
             }
         }
@@ -584,16 +695,18 @@ import vane
             return NSNull()
         }
         let key = "\(profileID)/\(owner)", deadline = ContinuousClock.now + .seconds(25)
-        while true {
+        let run = proxyRuns[key], listener = arguments["listener"] as? String ?? ""
+        while run == proxyRuns[key] {
             let holds = winner("proxy.settings", profileID)?.first as? String == owner
             proxyListeners[key] = holds ? .now : nil
-            let ids = !holds ? [] : proxyChallenges.filter { !$0.value.sent && $0.value.owner == owner && $0.value.profileID == profileID }.map(\.key)
+            let ids = !holds ? [] : proxyChallenges.filter { !$0.value.sent.contains(listener) && $0.value.owner == owner && $0.value.profileID == profileID }.map(\.key)
             if !ids.isEmpty || ContinuousClock.now >= deadline {
-                for id in ids { proxyChallenges[id]?.sent = true }
+                for id in ids { proxyChallenges[id]?.sent.insert(listener) }
                 return ["challenges": ids.compactMap { proxyChallenges[$0]?.details }]
             }
             await challenged.next(within: deadline - .now)
         }
+        return ["challenges": [Any]()]
     }
 
     // MARK: fontSettings' minimum size, a WebKit preference
@@ -630,6 +743,7 @@ import vane
           if (declared.has('proxy') && declared.has('webRequestAuthProvider') && typeof auth?.addListener === 'function') {
             owners.push(auth);
             const blocking = new Map(), add = auth.addListener.bind(auth), remove = auth.removeListener.bind(auth), has = auth.hasListener.bind(auth);
+            const id = Math.random().toString(36).slice(2);
             let polling = false;
             const respond = details => {
               let left = blocking.size, done = false;
@@ -649,7 +763,7 @@ import vane
               try {
                 while (blocking.size) {
                   try {
-                    const {challenges = []} = await ask('proxyAuth.next');
+                    const {challenges = []} = await ask('proxyAuth.next', {listener: id});
                     for (const details of challenges) respond(details);
                   } catch (error) {
                     console.error(error);

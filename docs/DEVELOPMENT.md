@@ -145,8 +145,9 @@ Use the wrapper for full native validation on a logged-in macOS desktop:
 python3 scripts/run-native-tests.py --jobs 1
 ```
 
-CI runs the suite on one macOS runner as two processes, one after the other, because a
-local file load has timed out when the whole suite shared one process. `swift test list --skip-build`
+CI runs the suite on one macOS runner as five processes, one after the other, because WebKit
+runs out of folders it may use when too many tests share one (see [CI performance](CI-PERFORMANCE.md)).
+`swift test list --skip-build`
 supplies the inventory, and `scripts/check-native-tests.py` verifies that every listed test
 completed and that the worker navigator identity probe is present.
 The preflight's outer 90-second process limit includes SwiftPM planning before

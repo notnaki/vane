@@ -98,9 +98,10 @@ import SwiftUI
         tab.onPopup = { [weak self] configuration, placement, features in
             guard let self else { return nil }
             if case .tab = placement, let origin = self.origin {
-                return origin.popup(configuration, placement: placement, opener: self.opener, features: features)
+                return origin.popup(configuration, placement: placement, opener: self.opener, parent: self.tab, features: features)
             }
             let child = Tab(popup: configuration, isPrivate: self.tab.isPrivate, profileID: self.tab.profileID)
+            child.extensionParent = self.tab
             let controller = Self.open(child, origin: self.origin, opener: self.opener,
                                        features: features, focus: Popup.takesFocus(placement) && !Popup.quiet)
             if Popup.quiet, Popup.takesFocus(placement) { controller.window?.orderFront(nil) }

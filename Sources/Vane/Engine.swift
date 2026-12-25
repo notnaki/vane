@@ -437,6 +437,8 @@ package struct TitleReveal: Equatable, Sendable {
     package var permissionGeneration: UInt = 0
     /// When `UserInput` last heard from this page. Tests set it.
     package var userInputAt: ContinuousClock.Instant?
+    /// The app's last click or key when this document opened: what opened it isn't input to it.
+    var inputBeforeDocument: TimeInterval?
     let draftProtection = DraftProtection()
     package var dialogPolicy = PageDialogPolicy()
     package var readingDocumentGeneration = UUID()
@@ -2988,10 +2990,9 @@ package struct TitleReveal: Equatable, Sendable {
         // Credit the initiating frame's security origin, never the top-level URL.
         if let url = navigationAction.request.url, ExternalApps.isExternal(url.scheme) {
             decisionHandler(.cancel)
+            let activated = Popup.readsGesture ? hadInput(in: w) && Popup.userInitiated(navigationAction) : nil
             ExternalApps.offer(url, from: navigationAction.sourceFrame, tab: self,
-                               userInitiated: navigationAction.navigationType == .linkActivated
-                                   || (Popup.readsGesture && Popup.userInitiated(navigationAction)),
-                               activated: Popup.readsGesture ? Popup.userInitiated(navigationAction) : nil)
+                               userInitiated: navigationAction.navigationType == .linkActivated || activated == true, activated: activated)
             return
         }
         // A plain click from another site into an installed site web app (Add to Dock)
@@ -3055,13 +3056,17 @@ package struct TitleReveal: Equatable, Sendable {
         if navigationAction.shouldPerformDownload, navigationAction.targetFrame != nil {
             guard let url = navigationAction.request.url, !url.isFileURL else { decisionHandler(.cancel); return }
             guard HTTPSOnly.blocksDownload(url, profileID: profileID) else {
-                AutoDownloads.gate(self, web: w) { decisionHandler($0 ? .download : .cancel) }
+                AutoDownloads.gate(self, web: w) { [weak self, weak w] allowed in
+                    decisionHandler(allowed ? .download : .cancel)
+                    if !allowed, let self, let w { dismissDownloadTabIfBlank(w) }
+                }
                 return
             }
             decisionHandler(.cancel)
             let secure = HTTPSOnly.downloadRequest(url, profileID: profileID)
             AutoDownloads.gate(self, web: w) { [weak self, weak w] allowed in
-                guard allowed, let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended else { return }
+                guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended else { return }
+                guard allowed else { return dismissDownloadTabIfBlank(w) }
                 w.startDownload(using: secure) { [weak self, weak w] download in
                     guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended else {
                         download.cancel { _ in }; return
@@ -3194,7 +3199,11 @@ package struct TitleReveal: Equatable, Sendable {
             navigationState.receiveDocumentResponse(navigationResponse.response, navigation: responseNavigation)
         }
         guard save else { decisionHandler(.allow); return }
-        AutoDownloads.gate(self, web: w) { decisionHandler($0 ? .download : .cancel) }
+        AutoDownloads.gate(self, web: w) { [weak self, weak w] allowed in
+            decisionHandler(allowed ? .download : .cancel)
+            // A pop-up opened only for the file has nothing to show without it, either.
+            if !allowed, let self, let w, navigationResponse.isForMainFrame { dismissDownloadTabIfBlank(w) }
+        }
     }
 
     package func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -3241,7 +3250,7 @@ package struct TitleReveal: Equatable, Sendable {
             guard let self, let w else { return }
             // window.open('about:blank') can commit an empty history item first.
             // Preserve a document written there by its opener, even without a URL.
-            let empty = try? await w.evaluateJavaScript("!document.body || !document.body.hasChildNodes()") as? Bool
+            let empty = try? await w.evaluateJavaScript("!document.body || !document.body.hasChildNodes()", contentWorld: .vane) as? Bool
             guard empty == true, w === self.existingWeb, !self.tornDown, !self.suspended,
                   !self.stays, self.navigationState.policyGeneration == generation,
                   w.backForwardList.currentItem === item else { return }
@@ -3749,18 +3758,18 @@ package struct TitleReveal: Equatable, Sendable {
         // `decidePolicyFor` — a popup opened with no url and navigated afterwards arrives
         // here first — and a new tab for a scheme no tab can load is worse than no tab.
         if let url = action.request.url, ExternalApps.isExternal(url.scheme) {
+            let activated = Popup.readsGesture ? hadInput(in: w) && Popup.userInitiated(action) : nil
             ExternalApps.offer(url, from: action.sourceFrame, tab: self,
-                               userInitiated: action.navigationType == .linkActivated
-                                   || (Popup.readsGesture && Popup.userInitiated(action)),
-                               activated: Popup.readsGesture ? Popup.userInitiated(action) : nil)
+                               userInitiated: action.navigationType == .linkActivated || activated == true, activated: activated)
             return nil
         }
         // The popup blocker. A click (or a key) behind it always opens; otherwise the site's
         // Pop-ups answer decides, and Ask blocks it with a toast that can open it after all.
         // The toast's tab has no `window.opener`: WebKit's request ends with this return.
         let spot = popupSpot(windowFeatures, from: action.sourceFrame)
-        // A page places its window after waiting for the displays, when WebKit has forgotten the click.
-        var gesture = Popup.firstForInput(Popup.userInitiated(action) || spot != nil && hasRecentUserInput,
+        // Counts only after input to this page. One that places its window waits for the displays
+        // first, when WebKit has forgotten the click.
+        var gesture = Popup.firstForInput(hadInput(in: w) && Popup.userInitiated(action) || spot != nil && hasRecentUserInput,
                                           input: AutoDownloads.lastInput, last: &popupInput)
         let realGesture = gesture
         if !gesture {

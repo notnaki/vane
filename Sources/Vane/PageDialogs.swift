@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import VaneCore
 
 /// What a tab remembers about page dialogs. Sheets block their window, so a page that
 /// keeps calling alert() could otherwise lock the user out of it.
@@ -30,16 +31,7 @@ package struct PageDialogPolicy {
 /// The sheets themselves are VaneTools' `PageDialogSheets`, reached through `ToolsHooks`
 /// once per page dialog (and on navigation or teardown), never per frame.
 @MainActor package enum PageDialogs {
-    private static let maxMessageCharacters = 1024
-    private static let maxMessageLines = 24
-
-    /// Long enough to read, but short enough that a page can't push the buttons off screen.
-    package static func clipped(_ message: String) -> String {
-        let lines = message.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        let kept = lines.prefix(maxMessageLines).joined(separator: "\n")
-        let clipped = String(kept.prefix(maxMessageCharacters))
-        return clipped.count < message.count ? clipped + "…" : message
-    }
+    package static func clipped(_ message: String) -> String { WebAppRules.dialogText(message) }
 
     package static func sourceLabel(host: String, mainFrame: Bool, topLevelURL: URL?, profileID: UUID) -> String {
         guard mainFrame else {
@@ -87,7 +79,7 @@ extension Tab {
     package func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
                  defaultText: String?, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping @MainActor (String?) -> Void) {
-        let field = NSTextField(string: defaultText ?? "")
+        let field = NSTextField(string: WebAppRules.fieldText(defaultText))
         PageDialogs.present(message: prompt, frame: frame, tab: self, web: webView,
                             cancellable: true, field: field) { accepted in
             completionHandler(accepted ? field.stringValue : nil)
