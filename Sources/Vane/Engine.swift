@@ -4765,10 +4765,10 @@ package struct Stash {
 
     /// Shift-Return in the address bar: skip the results page. The first target replaces
     /// the current tab and the rest open beside it, with focus staying where the user was.
-    /// The lookup is a network round trip, so the tab is found again by id afterwards: it
-    /// may have closed, moved to another window, locked or gone to another page in the meantime. Then everything
+    /// The lookup is a network round trip. The tab keeps its answer in whichever Space or window
+    /// it is by then, unless it closed, locked or went to another page. Then everything
     /// opens in new tabs instead, and the selection is whatever it was when the answer came
-    /// (the first target, if nothing was selected). If the window itself closed, nothing opens:
+    /// (the first target, if nothing was selected). If the window itself closed, no new tab opens:
     /// a store taken down with its window would hold a windowless page that keeps loading.
     /// The tab shows the lookup as a load: blank for that second or more, it read as a search
     /// that went nowhere. Stop ends it.
@@ -4785,7 +4785,6 @@ package struct Stash {
             var answered = false
             @MainActor func finish() {
                 answered = true
-                tab?.instantLookup = nil
                 // A page that started loading meanwhile keeps its own bar.
                 if looksUp, let tab, tab.existingWeb?.isLoading != true { tab.loading = false }
             }
@@ -4793,13 +4792,17 @@ package struct Stash {
                 guard !Task.isCancelled else { return }
                 let isFirst = !answered
                 if isFirst { finish() }
-                guard TabStore.all.contains(where: { $0 === self }) else { return }
-                guard isFirst else { openBeside(url); return }
                 // A tab still showing nothing takes the answer whatever touched it meanwhile:
                 // opened beside it, the page would leave this one empty for good.
-                guard let tab = tabs.first(where: { $0.id == id && !$0.tornDown }), !isTabLocked(id),
-                      [nil, "about:blank"].contains(tab.currentURL?.absoluteString) || tab.existingWeb?.url == page else {
-                    if current == nil, !isLittle { newTab(url) } else { openBeside(url) }
+                @MainActor func takesAnswer(_ tab: Tab) -> Bool {
+                    let owners = TabStore.all.filter { $0.everyTab.contains { $0 === tab } }
+                    guard !tab.tornDown, !owners.isEmpty, !owners.contains(where: { $0.isTabLocked(id) }) else { return false }
+                    return tab.existingWeb?.url == page || [tab.currentURL, tab.existingWeb?.url]
+                        .allSatisfy { $0 == nil || $0?.absoluteString == "about:blank" }
+                }
+                guard isFirst, let tab, takesAnswer(tab) else {
+                    guard TabStore.all.contains(where: { $0 === self }) else { return }
+                    if isFirst, current == nil, !isLittle { newTab(url) } else { openBeside(url) }
                     return
                 }
                 tab.editing = false
@@ -4807,7 +4810,10 @@ package struct Stash {
                 if looksUp, page == nil, tab.title == input { tab.title = TabStore.homeTitle(known: nil, url: url) }
                 tab.go(url)
             }
-            if !answered, !Task.isCancelled { finish() }
+            // Kept until the whole list is done, so that Stop ends what is left of it.
+            guard !Task.isCancelled else { return }
+            tab?.instantLookup = nil
+            if !answered { finish() }
         }
         tab.instantLookup = lookup
     }

@@ -83,6 +83,56 @@ import XCTest
         XCTAssertEqual(store.current, tab.id)
     }
 
+    /// Looking at another Space when the answer comes: the tab left behind still gets its page.
+    func testTheAnswerFollowsItsTabThroughASpaceSwitch() async throws {
+        TestEnvironment.prepare()
+        let saved = CommandsHooks.topResult
+        defer { CommandsHooks.topResult = saved }
+        CommandsHooks.topResult = { _, _, _, _ in
+            try? await Task.sleep(for: .milliseconds(300))
+            return URL(string: "http://127.0.0.1:2/answer")
+        }
+        let profile = ProfileManager.shared.create(name: "Instant \(UUID())")
+        let home = Space(name: "Home", profileID: profile.id)
+        XCTAssertTrue(ProfileManager.shared.saveSpaces([home], for: profile.id))
+        let store = TabStore(profileID: profile.id, space: home, session: [])
+        defer {
+            for tab in store.everyTab { tab.tearDown() }
+            store.dropStashes()
+            TabStore.all.removeAll { $0 === store }
+            _ = ProfileManager.shared.delete(profile.id)
+        }
+        let tab = store.newBlankTab()
+        store.goInstant("swift docs", from: tab)
+        store.switchTo(space: ProfileManager.shared.createSpace(name: "Other", in: profile.id))
+        XCTAssertFalse(store.tabs.contains { $0 === tab })
+        for _ in 0..<150 where tab.currentURL == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(tab.currentURL?.path, "/answer")
+        XCTAssertFalse(store.tabs.contains { $0.currentURL?.path == "/answer" })
+    }
+
+    func testStopAfterTheFirstPageEndsTheRestOfTheList() async throws {
+        TestEnvironment.prepare()
+        let saved = CommandsHooks.topResult
+        defer { CommandsHooks.topResult = saved }
+        CommandsHooks.topResult = { query, _, _, _ in
+            if query == "second" { try? await Task.sleep(for: .milliseconds(400)) }
+            return URL(string: "http://127.0.0.1:2/\(query)")
+        }
+        let store = TabStore(profileID: UUID(), session: [])
+        defer {
+            for tab in store.everyTab { tab.tearDown() }
+            TabStore.all.removeAll { $0 === store }
+        }
+        let tab = store.newBlankTab()
+        store.goInstant("first, second", from: tab)
+        for _ in 0..<150 where tab.currentURL == nil { try await Task.sleep(for: .milliseconds(5)) }
+        tab.stop()
+        XCTAssertFalse(tab.loading)
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(store.tabs.count, 1)
+    }
+
     func testStopEndsTheLookup() async throws {
         TestEnvironment.prepare()
         let saved = CommandsHooks.topResult
