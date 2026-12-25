@@ -436,6 +436,18 @@ import VaneTools
             }
             return false;
           };
+          // What stands for an element on screen: itself, or for a wrapper with no box of its own
+          // the first thing showing in it that has one. Null when it holds only text.
+          const boxed = el => {
+            if (!contents(el)) return el;
+            const inside = [...(el.localName === 'slot' ? el.assignedElements() : []), ...(el.shadowRoot?.children || []), ...el.children];
+            for (const child of inside) {
+              const found = shown(child) && boxed(child), b = found && found.getBoundingClientRect();
+              if (b && b.width && b.height) return found;
+            }
+            return null;
+          };
+          const words = el => { const range = document.createRange(); range.selectNodeContents(el); return range; };
           // Checkboxes and switches drawn from other elements say so with ARIA.
           // A label stands for its checkbox. Null when nothing says.
           const state = el => {
@@ -447,7 +459,7 @@ import VaneTools
             const r = role(el), out = {depth, role: r || 'text', name: name(el)};
             if (r && interactive.has(r)) {
               out.key = key(el);
-              const b = el.getBoundingClientRect();
+              const b = (boxed(el) || words(el)).getBoundingClientRect();
               out.at = b.bottom < 0 ? -1 : b.top > innerHeight ? 1 : 0;
             }
             if (r === 'heading') out.level = Number(tag(el)[1]) || Number(el.getAttribute('aria-level')) || 0;
@@ -526,18 +538,17 @@ import VaneTools
           };
           const find = sel => all(sel)[0] || fail('no element matches ' + sel.kind + '=' + sel.value);
           const list = els => ({doc, nodes: els.slice(0, 50).map(el => describe(el, 0))});
-          const sized = el => { const b = el.getBoundingClientRect(); return b.width || b.height; };
           const center = sel => {
-            let el = find(sel);
-            // A wrapper with no box of its own is clicked on the first thing in it that has one.
-            if (contents(el)) el = [...el.querySelectorAll('*')].find(sized) || el;
-            el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
-            const b = el.getBoundingClientRect();
-            if (!sized(el)) fail('that element has no size on screen');
+            const el = find(sel), target = boxed(el);
+            let near = target || el;
+            while (contents(near) && near.parentElement) near = near.parentElement;
+            near.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+            const drawn = target || words(el), b = drawn.getBoundingClientRect();
+            if (!b.width && !b.height) fail('that element has no size on screen');
             // A link wrapped over lines has a box per line; the middle of them all can miss it.
-            const line = [...el.getClientRects()].find(r => r.width && r.height) || b;
+            const line = [...drawn.getClientRects()].find(r => r.width && r.height) || b;
             return {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: [b.left, b.top, b.width, b.height],
-                    line: [line.left, line.top, line.width, line.height], name: called(el)};
+                    line: [line.left, line.top, line.width, line.height], name: called(el) || called(target || el)};
           };
           // The element's name for the person watching. Not an editor's: that is what they wrote in it.
           // Nor that of a wrapper round one, whose text includes it.

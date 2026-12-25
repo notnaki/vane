@@ -430,19 +430,18 @@ enum CLI {
     }
 
     /// `fill @e1 ada '#q' secret`: selector and text pairs, filled in order. Nil for the one-field
-    /// form, `fill SEL TEXT…`, whose words make one text. A later ref that doesn't fit the pairs
-    /// (`fill @e1 ada @e2`, `fill @e1 Ada Lovelace @e2 x`) is refused, never typed as text.
+    /// form, `fill SEL TEXT…`, whose words make one text. A later selector that doesn't fit the pairs
+    /// (`fill @e1 ada @e2`, `fill '#user' ada '#pass' my secret`) is refused, never typed as text.
     static func fillPairs(_ words: [String]) throws -> [[String]]? {
         func ref(_ word: String) -> Bool { word.hasPrefix("@e") && (Int(word.dropFirst(2)) ?? 0) > 0 }
         // Plainly a selector: a bare word (`input`) could as well be the text's next one.
         func selector(_ word: String) -> Bool {
-            ref(word) || word.contains(/^([#.][A-Za-z_]|[a-z][a-z-]*[#\[][A-Za-z_]|\[[a-z]|(text|role|xpath)=)/)
+            ref(word) || word.contains(/^(text|role|xpath)=|(^|[\s>+~])([#.][A-Za-z_]|(input|textarea|select)[.:]|[a-z][a-z-]*[#\[][A-Za-z_]|\[[a-z])/)
         }
-        let leads = stride(from: 0, to: words.count, by: 2).map { words[$0] }
-        guard words.count >= 3 else { return nil }
-        if !words.count.isMultiple(of: 2) || !leads.dropFirst().allSatisfy(selector) {
-            guard ref(words[0]), words.dropFirst().contains(where: ref) else { return nil }
-            throw Failure.refused("vane browse fill takes one text after each ref; quote text with spaces: fill @e1 \"two words\" @e2 more")
+        guard words.count >= 3, selector(words[2]) || (ref(words[0]) && words.dropFirst().contains(where: ref)) else { return nil }
+        let later = stride(from: 2, to: words.count, by: 2).map { words[$0] }
+        guard words.count.isMultiple(of: 2), later.allSatisfy(selector) else {
+            throw Failure.refused("vane browse fill takes one text after each selector; quote text with spaces: fill @e1 \"two words\" '#email' more")
         }
         return stride(from: 0, to: words.count, by: 2).map { [words[$0], words[$0 + 1]] }
     }

@@ -145,6 +145,19 @@ final class ControlTests: XCTestCase {
         }
         let name = try await PageDriver.js(web, "return V.center(sel).name;", ["sel": ["kind": "css", "value": "#wrap"]]) as? String
         XCTAssertEqual(name, "Reply", "a click on the wrapper goes to what is in it")
+        let spots = try await PageDriver.js(web, """
+            document.body.insertAdjacentHTML('beforeend', `<p style="height:3000px"></p>
+              <a id=words href="/" style="display:contents">Read more</a>
+              <div id=flat style="display:contents"><div style="height:0;position:relative"><button style="position:absolute;top:50px">Deep</button></div></div>
+              <x-host id=host role=button style="display:contents"></x-host>`);
+            document.querySelector('x-host').attachShadow({mode: 'open'}).innerHTML = '<button>Inner</button>';
+            const far = V.list([document.querySelector('#words')]).nodes[0].at;
+            return [far, ...['#wrap', '#words', '#flat', '#host'].map(value => {
+              const c = V.center({kind: 'css', value}), hit = document.elementFromPoint(c.x, c.y);
+              return hit.id || hit.textContent;
+            })];
+            """) as? [AnyHashable]
+        XCTAssertEqual(spots, [1, "Reply", "words", "Deep", "host"], "a click lands on what each wrapper shows")
     }
 
     func testFillTakesRefAndTextPairs() throws {
@@ -154,6 +167,9 @@ final class ControlTests: XCTestCase {
         XCTAssertNil(try CLI.fillPairs(["@e1", "a", "b", "c"]), "only selectors start pairs")
         XCTAssertEqual(try CLI.fillPairs(["form input", "vane", "textarea[name=about]", "A browser", "@e3", "x"]),
                        [["form input", "vane"], ["textarea[name=about]", "A browser"], ["@e3", "x"]], "CSS pairs, never typed into the first field")
+        XCTAssertEqual(try CLI.fillPairs(["input.user", "ada", "form input[name=p]", "x"]), [["input.user", "ada"], ["form input[name=p]", "x"]])
+        XCTAssertThrowsError(try CLI.fillPairs(["#user", "ada", "#pass", "my", "secret"]), "a password never lands in the field before it")
+        XCTAssertThrowsError(try CLI.fillPairs(["input.user", "ada", "input.pass", "my", "long", "secret"]))
         XCTAssertNil(try CLI.fillPairs(["#q", "see", "example.com", "today"]), "a site's name in the text is not a selector")
         XCTAssertNil(try CLI.fillPairs(["@e1", "two", "words"]), "a ref and a text of two words")
         XCTAssertThrowsError(try CLI.fillPairs(["@e1", "user", "@e2"]), "a ref with no text is refused, not typed as \"user @e2\"")
