@@ -64,6 +64,15 @@ private typealias Tab = vane.Tab   // not SwiftUI.Tab
         XCTAssertEqual(store.todayBelow(tabs[3].id).map(\.id), [tabs[1].id, tabs[2].id])
     }
 
+    func testAPaneTakenOutOfASplitCountsAsJustSeen() {
+        let (store, tabs) = fixture(count: 2)
+        store.current = tabs[0].id
+        store.addPane(tabs[1].id, beside: tabs[0].id)
+        tabs[0].lastActive = .distantPast   // on screen beside the pane in use for hours
+        store.dropPane(tabs[0].id)
+        XCTAssertGreaterThan(tabs[0].lastActive, .distantPast)
+    }
+
     func testATabFromAnotherWindowIsNotAPane() {
         let (store, tabs) = fixture(count: 2)
         store.current = tabs[0].id
@@ -97,6 +106,18 @@ private typealias Tab = vane.Tab   // not SwiftUI.Tab
         XCTAssertEqual(store.pins.folder(chain[Pins.maxDepth].id)?.collapsed, true)
         store.move(folder: lone.id, into: chain[0].id)
         XCTAssertEqual(store.pins.folder(holding: lone.id.uuidString)?.id, chain[0].id)
+    }
+
+    func testAnEmptyPinnedFolderIsNotLostToToday() throws {
+        let (store, tabs) = fixture(count: 2)
+        let folder = try XCTUnwrap(store.newFolder())
+        XCTAssertFalse(store.canDrag(folder: folder.id, into: \.todayShape))
+        store.move(folder: folder.id, to: \.todayShape)
+        XCTAssertNotNil(store.pins.folder(folder.id), "Today keeps no empty folder, so it stays where it is")
+        store.move(tabs[0].id, into: folder.id)
+        store.move(folder: folder.id, to: \.todayShape)
+        XCTAssertEqual(store.todayShape.tabs(in: folder.id), [tabs[0].id.uuidString])
+        XCTAssertNil(store.pins.folder(folder.id))
     }
 
     func testAWindowClosedUnderAnOpenSearchBarFreesItsStore() async throws {
@@ -254,6 +275,20 @@ private typealias Tab = vane.Tab   // not SwiftUI.Tab
         XCTAssertEqual(store.selectedPages.map(\.id), [tabs[1].id, tabs[2].id])
     }
 
+    func testRowsInAFoldedTodayFolderAreNeverSelected() throws {
+        let (store, tabs) = fixture(count: 4)
+        let folder = try XCTUnwrap(store.newFolder(from: tabs[1].id, in: \.todayShape))
+        store.move(tabs[2].id, into: folder.id, in: \.todayShape)
+        store.current = tabs[0].id
+        store.selectAllTabs()
+        XCTAssertEqual(store.selectedTabs.map(\.id), tabs.map(\.id))
+        store.toggleFolder(folder.id, in: \.todayShape)
+        XCTAssertEqual(store.selection.ids, [tabs[0].id, tabs[3].id], "folding takes its rows out")
+        store.selection.clear()
+        store.extendSelection(to: tabs[3].id)
+        XCTAssertEqual(store.selectedPages.map(\.id), [tabs[0].id, tabs[3].id], "a range over it skips what it hides")
+    }
+
     func testAutoArchiveBatchesSharedPagesBeforeChoosingPeerSplitSurvivor() {
         let (store, tabs) = fixture(count: 4, spaceID: UUID())
         let now = Date.now
@@ -309,6 +344,26 @@ private typealias Tab = vane.Tab   // not SwiftUI.Tab
         XCTAssertEqual(archive.entries.map(\.title), ["first.test", "last.test"])
         XCTAssertTrue(archive.entries.allSatisfy { $0.space == nil && !$0.isLittleArc },
                       "Deleted Spaces must not leave a restore destination")
+    }
+
+    func testATabClosedInOneWindowDoesNotEmptyAnotherBesideALockedFolder() {
+        let (store, tabs) = fixture(count: 3, spaceID: UUID())
+        let space = Space(id: store.currentSpaceID!, name: "Peer", profileID: store.profileID)
+        let peer = TabStore(profileID: store.profileID, space: space, session: [])
+        peer.sharingReady = false
+        peer.tabs = tabs
+        addTeardownBlock { @MainActor in
+            peer.dropStashes()
+            TabStore.all.removeAll { $0 === peer }
+        }
+        let locked = Folder(name: "Private", requiresAuthentication: true)
+        let shape = Pins(entries: [.init(row: .tab(tabs[0].id.uuidString)), .init(row: .folder(locked)),
+            .init(row: .tab(tabs[1].id.uuidString), parent: locked.id), .init(row: .tab(tabs[2].id.uuidString))])
+        store.todayShape = shape
+        peer.todayShape = shape
+        peer.current = tabs[0].id
+        store.close(tabs[0].id)
+        XCTAssertEqual(peer.current, tabs[2].id)
     }
 
     func testClearRemovesSharedReferencesWithoutWakingDoomedNeighbours() {

@@ -104,7 +104,9 @@ import vane
     @Published private(set) var spaces: [Space] = []
     @Published private(set) var canUndo = false
     @Published var selection = Set<UUID>()
-    @Published var message = ""
+    /// Read out as it is shown, unless a toast is about to say it.
+    @Published var message = "" { didSet { if !toasting { axAnnounce(message) } } }
+    private var toasting = false
     private var observations: [AnyCancellable] = []
     private var tabObservations: [AnyCancellable] = []
     private var observedTabs = Set<ObjectIdentifier>()
@@ -432,13 +434,13 @@ import vane
     /// `toast` is the pill's shorter wording, when it differs from the panel's.
     private func finished(_ text: String, toast: String? = nil, icon: String = "rectangle.stack") {
         selection = []
+        toasting = store != nil
         message = text + "." + (sessionSaveFailed ? " The session could not be saved." : "")
+        toasting = false
         refresh()
         rebuild()
         if let store {
             Toasts.show(toast ?? text, icon: .symbol(icon), spoken: String(message.dropLast()), action: ("Undo", { [self] in Task { _ = await undoAsync() } }), in: store)
-        } else {
-            axAnnounce(message)
         }
     }
 

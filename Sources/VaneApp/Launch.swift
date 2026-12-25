@@ -81,8 +81,12 @@ if args.first == "import" {
         }
     } catch {
         let alert = NSAlert()
-        alert.messageText = "Vane needs data recovery"
-        alert.informativeText = error.localizedDescription
+        // A second copy, not damaged data: a new version opened from its disk image or
+        // Downloads while the installed one runs.
+        let alreadyOpen = error is BackupRestore.InstanceInUse
+        alert.messageText = alreadyOpen ? "Vane is already open" : "Vane needs data recovery"
+        alert.informativeText = alreadyOpen
+            ? "Quit the Vane that is open, then open this copy again." : error.localizedDescription
         alert.addButton(withTitle: "Quit")
         alert.runModal()
         exit(1)

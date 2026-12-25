@@ -12,6 +12,8 @@ import UniformTypeIdentifiers
     /// Set while the canvas has keyboard focus and an item selected: the key monitor calls it
     /// for ⌘D (`Keybindings.easelDuplicate`), so the bound menu command never sees the key.
     package var duplicate: (() -> Void)?
+    /// The Easel's name is being typed.
+    package var naming = false
     package var insertionPoint = CGPoint(x: 120, y: 140)
     package init(_ repository: EaselStore) { self.repository = repository; selected = repository.boards.first?.id }
     package var board: EaselBoard? { selected.flatMap(repository.board) }
@@ -39,12 +41,15 @@ import UniformTypeIdentifiers
         return true
     }
     package func waitForEdits() async { if let pending { await pending.value } }
-    @discardableResult package func edit(merging: String? = nil, _ change: @escaping @MainActor (inout EaselBoard) -> Void) -> Bool {
+    @discardableResult package func edit(merging: String? = nil, failed: (@MainActor () -> Void)? = nil,
+                                         _ change: @escaping @MainActor (inout EaselBoard) -> Void) -> Bool {
         if repository.background {
             guard selected != nil else { return false }
             return performAsync { [self] in
-                guard let selected else { throw EaselStore.Failure.missing }
-                try await repository.mutateAsync(selected, merging: merging, change)
+                do {
+                    guard let selected else { throw EaselStore.Failure.missing }
+                    try await repository.mutateAsync(selected, merging: merging, change)
+                } catch { failed?(); throw error }
                 pruneLiveItems()
             }
         }
@@ -53,6 +58,12 @@ import UniformTypeIdentifiers
         let saved = perform { try repository.save(board) }
         if saved { pruneLiveItems() }
         return saved
+    }
+    /// An open text box saves first, as on quit, so what comes next acts on what was typed.
+    package func saveDrafts() { NotificationCenter.default.post(name: AppLifecycle.savesDrafts, object: nil) }
+    /// Whether ⌘Z has an edit made here after `closed` to take back.
+    package func canUndo(since closed: Date) -> Bool {
+        board.map { $0.modified > closed && repository.canUndo($0.id) } ?? false
     }
     package func pruneLiveItems() {
         liveItems.formIntersection(Set((board?.items ?? []).filter { $0.kind == .image && EaselItem.webURL($0.source) != nil }.map(\.id)))

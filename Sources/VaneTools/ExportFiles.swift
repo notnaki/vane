@@ -256,6 +256,7 @@ extension Export {
             + "Type EXPORT below if that is what you want."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
         field.placeholderString = "EXPORT"
+        field.setAccessibilityLabel("Type EXPORT to unlock the button")
         alert.accessoryView = field
         // Cancel first, so it is the default button and Return does nothing dangerous.
         alert.addButton(withTitle: "Cancel")

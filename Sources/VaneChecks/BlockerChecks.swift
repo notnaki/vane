@@ -66,7 +66,8 @@ extension Blocker {
         // can fail the whole compile, and approximations can block the wrong thing.
         assert("an unknown option is skipped", rule(for: "||ads.example.com^$redirect=noop.js") == nil)
         assert("$important is skipped", rule(for: "||ads.example.com^$important") == nil)
-        assert("a negated resource type is skipped", rule(for: "||ads.example.com^$~script") == nil)
+        assert("a negated resource type leaves the others", rule(for: "||ads.example.com^$~script")?.trigger.resourceType
+               == BlockRule.allButThePage.filter { $0 != "script" })
         assert("a cosmetic exception is skipped", rule(for: "example.com#@#.banner") == nil)
         assert("a scriptlet is not a WebKit rule", rule(for: "example.com##+js(aopr, ads)") == nil)
         assert("a procedural selector is skipped",

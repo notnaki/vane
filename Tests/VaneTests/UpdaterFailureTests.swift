@@ -51,6 +51,20 @@ final class UpdaterFailureTests: XCTestCase {
         }
     }
 
+    func testOnlyOldUpdateFilesAreCleanedUp() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("vane-leftovers-\(UUID().uuidString)")
+        try fm.createDirectory(at: root.appendingPathComponent("Vane-new-1/Vane.app"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        for name in ["Vane-update-1.zip", "other.zip"] {
+            try Data("x".utf8).write(to: root.appendingPathComponent(name))
+        }
+        Updater.removeLeftovers(in: root)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path).count, 3, "A running update keeps its files")
+        Updater.removeLeftovers(in: root, now: Date(timeIntervalSinceNow: 2 * Release.assetDownloadTimeout))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path), ["other.zip"])
+    }
+
     func testTheDestinationIsAlwaysAnInstallableVane() {
         XCTAssertEqual(Release.destination(forBundleAt: "/Users/ada/Downloads/Vane 2.app", home: "/Users/ada").path, "/Applications/Vane.app")
         XCTAssertTrue(Release.replaceable("/Users/ada/Applications/Browsers/Vane.app"))

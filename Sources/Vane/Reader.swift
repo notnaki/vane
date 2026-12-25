@@ -100,8 +100,12 @@ import SwiftUI
     /// Only trusted values reach the live document. Native controls share these setters.
     static func applyPreferences(in tab: Tab?) {
         ReaderState.shared.preferenceRevision += 1
-        guard let tab, isOn(tab) else { return }
-        tab.web.evaluateJavaScript(preferenceScript, in: nil, in: world) { _ in }
+        // They are every article's: one open in another tab or window follows too.
+        let open: [Tab] = TabStore.all.flatMap { $0.everyTab } + [tab].compactMap { $0 }
+        for id in ReaderState.shared.tabs {
+            let web = open.first(where: { $0.id == id })?.existingWeb
+            web?.evaluateJavaScript(preferenceScript, in: nil, in: world) { _ in }
+        }
     }
 
     /// Shared by live and saved readers. Updating trusted CSS variables keeps the
@@ -109,13 +113,22 @@ import SwiftUI
     package static var preferenceScript: String {
         """
         (() => {
-            const x = window.scrollX, y = window.scrollY;
+            // What is at the top of the window stays there while the text around it grows or shrinks.
+            const anchor = window.scrollY > 0 ? [...document.querySelectorAll('article :is(p,li,pre,h1,h2,h3,h4,h5,h6,img,tr,dt,dd)')]
+                .find(e => e.getBoundingClientRect().bottom > 0) : null;
+            const was = anchor?.getBoundingClientRect(), part = was?.top < 0 ? -was.top / was.height : 0;
             document.body.style.transition = '\(Motion.reduced ? "none" : "font-size 120ms ease-out, line-height 120ms ease-out, max-width 120ms ease-out")';
             document.documentElement.style.setProperty('--r-size','\(fontSize)px');
             document.documentElement.style.setProperty('--r-font',\(jsString(serif ? serifStack : sansStack)));
             document.documentElement.style.setProperty('--r-spacing','\(lineSpacing)');
             document.documentElement.style.setProperty('--r-width','\(readingWidth)ch');
-            window.scrollTo(x, y);
+            if (!anchor) return;
+            const until = performance.now() + 200;  // past the transition
+            (function hold() {
+                const now = anchor.getBoundingClientRect();
+                window.scrollBy({ top: now.top + part * now.height - Math.max(was.top, 0), behavior: 'instant' });
+                if (performance.now() < until) requestAnimationFrame(hold);
+            })();
         })();
         """
     }
@@ -149,6 +162,7 @@ import SwiftUI
         guard ReaderState.shared.tabs.remove(tab.id) != nil else { return }
         watch[tab.id] = nil
         retained[tab.id] = nil
+        Find.pageChanged(in: tab)
         let document = tab.readingDocumentGeneration
         // Without one, the site has just put another of its pages there itself.
         tab.web.evaluateJavaScript("window.__vaneReaderBack?.(); true", in: nil, in: world) { [weak tab] result in

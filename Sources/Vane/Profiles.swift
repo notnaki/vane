@@ -533,6 +533,7 @@ package struct Space: Identifiable, Codable, Equatable {
             if saveFailures[index] != failure { saveFailures[index] = failure }
         } else {
             saveFailures.append(failure)
+            axAnnounce("\(failure.title). \(message)")
         }
     }
 

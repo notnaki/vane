@@ -556,11 +556,10 @@ import VaneCore
             return svg ? 3 : 1
         }
 
+        private static let dimensions = try! NSRegularExpression(pattern: "[0-9]+x[0-9]+")
         var pixels: Int {
             let source = sizes.isEmpty ? url.lastPathComponent.lowercased() : sizes.lowercased()
-            let pattern = "[0-9]+x[0-9]+"
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { return 0 }
-            return regex.matches(in: source, range: NSRange(source.startIndex..., in: source)).compactMap { match in
+            return Self.dimensions.matches(in: source, range: NSRange(source.startIndex..., in: source)).compactMap { match in
                 guard let range = Range(match.range, in: source) else { return nil }
                 let dimensions = source[range].split(separator: "x").compactMap { Int($0) }
                 return dimensions.count == 2 ? dimensions.min() : nil
@@ -586,12 +585,17 @@ import VaneCore
     }
 
     static func ordered(_ declarations: [Declaration]) -> [URL] {
+        guard declarations.count > 1 else { return declarations.map(\.url) }
         var seen = Set<URL>()
-        return declarations.enumerated().sorted {
-            if $0.element.priority != $1.element.priority { return $0.element.priority > $1.element.priority }
-            if $0.element.pixels != $1.element.pixels { return $0.element.pixels > $1.element.pixels }
+        // Each read once, not at every comparison: this runs on the main actor for every page.
+        let ranked = declarations.enumerated().map {
+            (offset: $0.offset, url: $0.element.url, priority: $0.element.priority, pixels: $0.element.pixels)
+        }
+        return ranked.sorted {
+            if $0.priority != $1.priority { return $0.priority > $1.priority }
+            if $0.pixels != $1.pixels { return $0.pixels > $1.pixels }
             return $0.offset < $1.offset
-        }.map(\.element.url).filter { seen.insert($0).inserted }
+        }.map(\.url).filter { seen.insert($0).inserted }
     }
 
     /// Where a page's icon came from, for an extension's `tab.favIconUrl`.
@@ -631,7 +635,7 @@ import VaneCore
     static func pageKey(for url: URL) -> String? {
         guard let host = key(for: url) else { return nil }
         let digest = SHA256.hash(data: Data((url.path.isEmpty ? "/" : url.path).utf8)).prefix(8)
-        return host + "@" + digest.map { String(format: "%02x", $0) }.joined()
+        return host + "@" + digest.map { String($0 >> 4, radix: 16) + String($0 & 15, radix: 16) }.joined()
     }
 
     // MARK: Disk

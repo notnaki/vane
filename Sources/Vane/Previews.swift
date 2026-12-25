@@ -459,8 +459,9 @@ import VaneCore
         guard !Previews.stale(request: id, latest: latest) else { return }
         current = p
         // Only a preview with a picture is worth remembering; caching the empty shell would
-        // make the *next* hover instantly show nothing.
-        if p.image != nil { cache.store(p, key: Previews.key(for: p.url)) }
+        // make the *next* hover instantly show nothing. And only once its summary is done: a
+        // pointer that left halfway would find that half again, and never the rest.
+        if p.image != nil, !p.summarizing { cache.store(p, key: Previews.key(for: p.url)) }
     }
 
     private func edit(_ id: Int, _ change: (inout Preview) -> Void) {

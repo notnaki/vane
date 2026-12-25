@@ -323,11 +323,12 @@ import WebKit
     static func setMuted(_ tab: Tab, _ on: Bool) {
         guard tab.easelID == nil else { return }
         setMuted(tab.id, on)
+        tab.objectWillChange.send()   // a silent tab's speaker glyph follows the map alone
         apply(tab)
         if let made = DocumentPictureInPicture.window(of: tab) { setMuted(made.tab, on) }   // the page's own window
         tab.extensions.setNeedsSync()
         // Muting does not stop the player, which is exactly why the tray stays up for it.
-        tell(tab.id, isAudible(tab), playing: playingAudio(tab.web) ?? audibleIDs.contains(tab.id))
+        tell(tab.id, isAudible(tab), playing: playingAudio(tab.existingWeb) ?? audibleIDs.contains(tab.id))
     }
 
     /// The map write on its own — no page, no web view.
@@ -357,9 +358,11 @@ import WebKit
     }
 
     private static func apply(_ tab: Tab) {
-        let on = isMuted(tab)
-        if setPageMuted(tab.web, on || suppressedIDs.contains(tab.id)) { return }
-        tab.web.evaluateJavaScript(muteCommand(for: tab.id), in: nil, in: world)
+        // A sleeping tab has no page to tell, and asking for one would make it. Its row is told
+        // here, with no sink to do it, and its page as it wakes (`reapply`).
+        guard let web = tab.existingWeb else { tab.objectWillChange.send(); return }
+        if setPageMuted(web, isMuted(tab) || suppressedIDs.contains(tab.id)) { return }
+        web.evaluateJavaScript(muteCommand(for: tab.id), in: nil, in: world)
     }
 
     /// What the fallback sends the page.

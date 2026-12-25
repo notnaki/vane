@@ -109,7 +109,7 @@ extension URLHandling {
         alert.messageText = "Make Vane your default browser?"
         alert.informativeText = "Links from other apps will open in Vane. You’ll only be asked once."
         alert.addButton(withTitle: "Make Default")
-        alert.addButton(withTitle: "Not Now")
+        alert.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
         if alert.runModal() == .alertFirstButtonReturn { makeDefaultBrowser() }
     }
 }

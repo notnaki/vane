@@ -111,12 +111,17 @@ import AVFoundation
             MainActor.assumeIsolated { browser.lockFolders() }
         }
         browser.onVisit = { visit, space in
-            if sync.enabled, let profile = library.publishingProfile(for: space) { library.addVisit(visit.url, title: visit.title, profile: profile) }
+            if sync.enabled, let profile = library.publishingProfile(for: space) { library.addVisit(visit.url, title: visit.title, profile: profile, at: visit.at) }
         }
+        library.onVisitsDeleted = { browser.forget(published: $0) }
         browser.syncedHistory = { library.syncHistory ? library.syncedHistory : [] }
         browser.onTabsChanged = { sync.soon() }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { browser.unloadHidden() }
+        }
+        // Flicked away in the app switcher, Vane may end without ever being in the background.
+        NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated { browser.flush(wait: true); library.flush() }
         }
         library.ownTabs = {
             browser.tabs.enumerated().compactMap { index, tab in

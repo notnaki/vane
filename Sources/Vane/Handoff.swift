@@ -9,11 +9,7 @@ import VaneCore
     static func page(in store: TabStore, tab: Tab?) -> URL? {
         guard !store.isPrivate, let tab, let url = webPage(tab.currentURL),
               !store.isTabProtected(tab.id) else { return nil }
-        guard url.user != nil || url.password != nil else { return url }
-        var parts = URLComponents(url: url, resolvingAgainstBaseURL: true)
-        parts?.user = nil
-        parts?.password = nil
-        return parts?.url
+        return url.withoutSignIn
     }
 
     /// `NSUserActivity.webpageURL` throws an Objective-C exception for any other scheme.

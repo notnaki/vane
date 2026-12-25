@@ -22,7 +22,7 @@ struct FolderIconsPopover: View {
                 ForEach([Folder.defaultIcon] + Spaces.icons, id: \.self) { name in
                     Button { pick(name) } label: { tile(name) }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(name)
+                        .accessibilityLabel(name == Folder.defaultIcon ? "Default folder" : name.symbolWords)
                         .accessibilityAddTraits(folder.icon == name ? [.isButton, .isSelected]
                                                                     : .isButton)
                 }

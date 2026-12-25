@@ -11,7 +11,8 @@ import UIKit
         didSet {
             UserDefaults.standard.set(enabled, forKey: "icloud.enabled")
             status = enabled ? "Waiting to sync" : "iCloud sync is off"
-            if enabled { Task { await run() } }
+            // As on the Mac: an exchange on its way stops here, and what it had not sent stays.
+            if enabled { Task { await run() } } else { transport.revoke() }
         }
     }
     private let library: Library
@@ -119,7 +120,11 @@ import UIKit
         guard enabled, available else { return }
         guard !busy else { again = true; return }
         busy = true
-        defer { busy = false; if again { again = false; Task { await run() } } }
+        defer {
+            busy = false
+            if !self.enabled { status = "iCloud sync is off" }
+            if again { again = false; Task { await run() } }
+        }
         let enabled = library.categories
         do {
             status = "Checking iCloud…"
@@ -148,6 +153,7 @@ import UIKit
                 state: await journal.engineState, epochs: await journal.epochs,
                 persistState: { data in try await journal.setEngineState(data, expectedAccount: account, refetches: refetches) })
             guard try await transport.account() == account else { throw ICloudFailure.accountChanged }
+            guard self.enabled else { throw CancellationError() }
             if !result.reset.isEmpty {
                 // Removed from iCloud on a Mac: drop the copies here rather than upload them again.
                 try await journal.reset(result.reset)

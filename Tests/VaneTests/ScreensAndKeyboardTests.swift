@@ -132,6 +132,21 @@ import XCTest
         XCTAssertEqual(other, "NotAllowedError: Transient activation is required to request permission.")
     }
 
+    func testAPageBackFromHistoryIsToldTheDisplaysThereAreNow() async throws {
+        // Vane's own call goes past what the page put in its way.
+        _ = try await js("window.hooked = false; Symbol.for = () => { hooked = true; return ''; }; globalThis = {};")
+        WindowManagement.displays = { [laptop, projector] in [laptop, projector] }
+        WindowManagement.changed()
+        let both = try await js("return screen.isExtended;")
+        XCTAssertEqual(both, "true")
+        // The projector goes while another page is up; this one kept its answer.
+        WindowManagement.displays = { [laptop] in [laptop] }
+        WindowManagement.endDocument(tabID: tab.id)
+        try await compatibilityWait { try await self.js("return screen.isExtended;") == "false" }
+        let hooked = try await js("return hooked;")
+        XCTAssertEqual(hooked, "false")
+    }
+
     func testPopupGoesWhereItWasPutOnlyForASiteThatMayManageWindows() async throws {
         try XCTSkipIf(NSScreen.screens.isEmpty, "Needs a display to measure from")
         var opened: [(Popup.Placement, NSPoint?)] = []
@@ -163,7 +178,7 @@ import XCTest
         tab.web.loadHTMLString("<title>Plain</title>", baseURL: URL(string: "http://plain.test/"))
         try await compatibilityWait { self.tab.web.title == "Plain" && !self.tab.web.isLoading }
         let taken = try await js("""
-            const name = Symbol.for('vane.screens');
+            const name = '\(WindowManagement.messageName)';
             try { Object.defineProperty(window, name, { value: 'page' }); } catch {}
             return [isSecureContext, typeof window.getScreenDetails, typeof window[name]];
             """)

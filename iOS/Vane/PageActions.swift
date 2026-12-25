@@ -592,9 +592,12 @@ enum SitePrefs {
         if background == .invalid {
             background = UIApplication.shared.beginBackgroundTask { MainActor.assumeIsolated { Downloads.shared.endBackground() } }
         }
+        let key = ObjectIdentifier(download)
         let watch = download.progress.observe(\.fractionCompleted) { [weak self] progress, _ in
-            let value = progress.fractionCompleted
-            Task { @MainActor in if self?.current?.id == item.id { self?.current?.progress = value } }
+            // All of it is `finished`'s to say.
+            let value = min(progress.fractionCompleted, 0.99)
+            // Heard a turn later, when it may have ended: that stays.
+            Task { @MainActor in if self?.current?.id == item.id, self?.running[key] != nil { self?.current?.progress = value } }
         }
         running[ObjectIdentifier(download)] = Running(item: item.id, request: request, store: store, watch: watch, file: file, approved: approved, data: data, had: had)
     }

@@ -78,7 +78,7 @@ import vane
     private let transport: SavedReaderSchemeHandler
     weak var origin: TabStore?
     var onClose: (() -> Void)?
-    @Published var message: String?
+    @Published var message: String? { didSet { if let message { axAnnounce(message) } } }
     private var observation: AnyCancellable?
     private var appliedPreferences: String?
     init(article: ReadingArticle, content: SavedReaderContent, repository: ReadingQueueStore, origin: TabStore) {

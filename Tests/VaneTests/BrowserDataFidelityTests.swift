@@ -177,6 +177,14 @@ import SQLite3
         XCTAssertEqual(try PasswordImport.parse(csv).entries.map(\.account), ["ada", "bob@mail.invalid", ""])
     }
 
+    func testPasswordRowsWithSeveralSitesAndALoginNameColumn() throws {
+        let csv = Export.csv([["Account", "Login Name", "Password", "Web Site"],
+                              ["Shop", "ada", "1", "https://a.invalid/in?x=1,2, https://b.invalid"]])
+        let entries = try PasswordImport.parse(csv).entries
+        XCTAssertEqual(entries.map(\.host), ["a.invalid", "b.invalid"])
+        XCTAssertEqual(entries.map(\.account), ["ada", "ada"])
+    }
+
     func testPasswordDuplicateRowsKeepFirstSuccessfulCredential() throws {
         let file = try directory().appendingPathComponent("passwords.csv")
         try Export.write(Export.csv([["url", "username", "password"],

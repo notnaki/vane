@@ -165,6 +165,8 @@ struct SiteIcon: View {
         }
         .frame(width: size, height: size)
         .task(id: host) {
+            // The last site's (another tab's, another page's) doesn't stand in while this one's is on its way.
+            image = nil
             let found = await SiteIcons.icon(for: host)
             // Moved on to another site meanwhile: this icon isn't that one's.
             if !Task.isCancelled { image = found }

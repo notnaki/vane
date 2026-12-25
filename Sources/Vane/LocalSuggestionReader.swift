@@ -189,13 +189,15 @@ package actor LocalSuggestionReader {
         let like = "%" + q.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "%", with: "\\%")
             .replacingOccurrences(of: "_", with: "\\_") + "%"
+        // iCloud can bring a bookmark whose folder another Mac deleted: it counts as unfiled.
+        let folder = "SELECT f.id FROM bookmark_folders f WHERE f.id = bookmarks.folder_id"
         var clauses: [String] = []
         if !q.isEmpty { clauses.append(candidates) }
         if folderID != nil { clauses.append("folder_id = ?3") }
-        else if unfiledOnly { clauses.append("folder_id IS NULL") }
+        else if unfiledOnly { clauses.append("NOT EXISTS (\(folder))") }
         let whereSQL = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
         var out: [Bookmark] = []
-        rows(db, sql: "SELECT id, url, title, at, folder_id FROM bookmarks\(whereSQL) ORDER BY at DESC LIMIT ?2",
+        rows(db, sql: "SELECT id, url, title, at, (\(folder)) FROM bookmarks\(whereSQL) ORDER BY at DESC LIMIT ?2",
              pattern: like, limit: q.isEmpty ? limit : -1, folderID: folderID,
              until: { limit >= 0 && out.count >= limit }) {
             let url = text($0, 1), title = text($0, 2)

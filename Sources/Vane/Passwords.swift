@@ -594,11 +594,23 @@ package enum Passwords {
         func secret(_ login: Login, profileID: UUID) async throws -> String? {
             try await perform { try password(login.origin, login.account, profileID) }
         }
-        func saved(origin: PasswordOrigin, account: String, profileID: UUID) async throws -> (String?, Revision?) {
+        /// The login a submitted password is for, with what is saved for it now. A form with a
+        /// password and no name (a change, "confirm it's you") is about the login saved with
+        /// that password, or with the old one sent beside it; failing both, `step`.
+        func submitted(origin: PasswordOrigin, account: String, step: String, password typed: String,
+                       current: String?, profileID: UUID) async throws -> (String, String?, Revision?) {
             try await perform {
+                var account = account
+                if account.isEmpty {
+                    var known: [(account: String, secret: String)] = []
+                    for login in try matches(origin, profileID) where !login.account.isEmpty {
+                        if let secret = try? password(origin, login.account, profileID) { known.append((login.account, secret)) }
+                    }
+                    account = (known.first(where: { $0.secret == typed }) ?? known.first(where: { $0.secret == current }))?.account ?? step
+                }
                 let saved = try password(origin, account, profileID)
                 try checkServiceCancellation()
-                return (saved, try revision(origin, account, profileID))
+                return (account, saved, try revision(origin, account, profileID))
             }
         }
     }

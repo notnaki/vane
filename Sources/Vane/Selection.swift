@@ -122,7 +122,7 @@ extension TabStore {
     /// Only rows that are actually on screen: a run the user cannot see is not a run they
     /// can draw, and a bulk action over one archives pages they were never shown.
     func section(_ kind: TabKind) -> Selection.Section {
-        if kind == .today, todayShape.entries.contains(where: { $0.folded == true }) {
+        if kind == .today, todayShape.entries.contains(where: { $0.folded == true || $0.folder?.collapsed == true }) {
             let rows = SidebarRows(tabs: accessibleTabs, splits: splits, shape: todayShape,
                                    unlocked: unlockedFolders, tabTrees: TabBranches.enabled)
             return .init(kind: kind, ids: rows.rows.compactMap { $0.tab?.id })
@@ -220,6 +220,15 @@ extension TabStore {
         axAnnounce(selection.announcement)
     }
 
+    /// Rows just folded away leave the selection: a bulk action acts on the drawn rows only,
+    /// and ⌘W over nothing but hidden ones would do nothing.
+    func dropFoldedSelection() {
+        guard let kind = selection.section else { return }
+        var kept = selection
+        kept.keep(section(kind).ids)
+        if kept != selection { selection = kept }
+    }
+
     func clearSelection() {
         guard !selection.isEmpty else { return }
         selection.clear()
@@ -267,12 +276,21 @@ extension TabStore {
                 else { ids.forEach { archiveNow($0, asPane: panes.contains($0)) } }
             }
         }
-        axAnnounce("Archived \(ids.count) tab\(ids.count == 1 ? "" : "s").")
+        announceArchived(ids.count)
+    }
+
+    /// A private window keeps no archive: a tab closed there is gone.
+    package func announceArchived(_ count: Int) {
+        axAnnounce("\(isPrivate ? "Closed" : "Archived") \(count) tab\(count == 1 ? "" : "s").")
     }
 
     /// Tabs moved as one change: the sidebar redraws once and the rows are written down once,
     /// after the last of them. On its own every `move` writes the profile's Spaces to disk.
-    package func movingTogether(_ animation: Animation = Look.list, _ moves: () -> Void) {
+    /// `leaving` names the tabs that go away with it: see `staying(from:)`.
+    package func movingTogether(_ animation: Animation = Look.list, leaving: [Tab.ID] = [], _ moves: () -> Void) {
+        let outer = TabStore.leavingTogether
+        TabStore.leavingTogether.formUnion(leaving)
+        defer { TabStore.leavingTogether = outer }
         pinSaves.held += 1
         TidyTitles.writingOnce {
             Motion.animate(animation) { sidebarObservation.withCompletedChanges(moves) }
@@ -282,6 +300,17 @@ extension TabStore {
             pinSaves.wanted = false
             savePins()
         }
+    }
+
+    /// The Today row to show once the one that was at `i` has gone: the next, else the last
+    /// before it. Never one leaving in the same run: showing it would load a sleeping page
+    /// only to send it away.
+    func staying(from i: Int) -> Tab.ID? {
+        let leaving = TabStore.leavingTogether
+        let shown = { (tab: Tab) -> Bool in !leaving.contains(tab.id) && self.unlocked(tab.id) != nil }
+        if shown(tabs[i]) { return tabs[i].id }
+        let stays = { (tab: Tab) -> Bool in tab.kind == .today && shown(tab) }
+        return (tabs[i...].first(where: stays) ?? tabs[..<i].last(where: stays))?.id
     }
 
     /// "Pin N Tabs" / "Unpin N Tabs", and "Add N to Favourites": one `move` each, so the

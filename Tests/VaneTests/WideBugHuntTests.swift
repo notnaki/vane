@@ -5,6 +5,7 @@ import XCTest
 @testable import VaneSync
 @testable import VaneControl
 @testable import VaneExtensions
+import VaneCommands
 import VaneCore
 
 /// Regression checks for the December 2026 bug hunt. Windowless.
@@ -384,6 +385,45 @@ import VaneCore
         XCTAssertEqual(pressed("q", "й", [.command, .option]).key, "й")
         XCTAssertEqual(pressed("w", "ц", [.command, .option]).key, "w", "nothing was recorded there")
         XCTAssertEqual(pressed("c", "с", .command).key, "c", "Copy stays Copy")
+    }
+
+    func testASpaceSetToDarkIsDarkInEveryWindowShowingIt() throws {
+        let one = store()
+        var space = try XCTUnwrap(one.currentSpace)
+        let two = open(one.profileID, space, session: [])
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        two.window = window
+        defer { two.window = nil }
+        space.appearance = "dark"
+        one.update(space: space)
+        XCTAssertEqual(window.appearance?.name, .darkAqua)
+        space.appearance = nil
+        one.update(space: space)
+        XCTAssertNil(window.appearance)
+    }
+
+    func testAShortcutChosenAfterResetAllSurvivesARelaunch() throws {
+        let saved = Keybindings.defaults, cached = Keybindings.cached
+        defer { Keybindings.defaults = saved; Keybindings.cached = cached }
+        Keybindings.defaults = try XCTUnwrap(UserDefaults(suiteName: "vane.test.\(UUID())"))
+        Keybindings.cached = nil
+        Keybindings.resetAll()
+        Keybindings.set(Keybinding("d", .command), for: .favouriteTab)
+        Keybindings.cached = nil        // the next launch reads the saved table
+        XCTAssertEqual(Keybindings.binding(for: .favouriteTab), Keybinding("d", .command))
+    }
+
+    func testAChosenShortcutWinsOverAnotherCommandsDefault() throws {
+        let saved = Keybindings.defaults, cached = Keybindings.cached
+        defer { Keybindings.defaults = saved; Keybindings.cached = cached }
+        Keybindings.defaults = try XCTUnwrap(UserDefaults(suiteName: "vane.test.\(UUID())"))
+        let keys = Command.newTab.defaultBinding
+        Keybindings.cached = Keybindings.Saved()
+        XCTAssertEqual(Keybindings.command(for: keys), .newTab)
+        Keybindings.cached = .init(bindings: [Command.muteTab.rawValue: keys])
+        XCTAssertEqual(Keybindings.command(for: keys), .muteTab)
     }
 
     func testUseSelectionForFindReadsThePageAndItsFieldsButNoPassword() async throws {

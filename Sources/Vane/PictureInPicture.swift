@@ -31,7 +31,8 @@ extension WKContentWorld {
       var autoed = false, minimized = false, presented = null, presentationRequest = 0, presentationEvent = null;
       // Weakly held: a player the page removed would otherwise keep its media and its whole
       // detached tree for the life of the page.
-      function current() { var v = presented && presented.deref(); return v && v.isConnected ? v : null; }
+      function current() { var v = presented && presented.deref(); return v && (v.isConnected || inPiP(v)) ? v : null; }
+      function inPiP(v) { return v.webkitPresentationMode === 'picture-in-picture'; }
       // Whether the inline that is about to happen is one *we* asked for. The PiP window's
       // ⤢ leaves picture-in-picture still playing, which is the user asking for the tab
       // back; this is how that is told apart from our own auto-exit.
@@ -39,22 +40,41 @@ extension WKContentWorld {
       // The mode before this one. Leaving *fullscreen* lands in the same listener as
       // leaving picture-in-picture, still playing, and only the latter is a ⤢.
       var last = 'inline';
-      function biggest() {
+      function biggest(which) {
         var vs = Array.prototype.slice.call(document.querySelectorAll('video'));
+        if (which) { vs = vs.filter(which); }
         if (!vs.length) { return null; }
         vs.sort(function (a, b) {
           return b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight;
         });
         return vs[0];
       }
+      // Muted is the tell of a decorative loop — autoplay only works muted, so Apple's
+      // product animations and hero reels all are. What the user is watching makes sound,
+      // except a call: WebRTC shows the camera muted and plays the voice through <audio>.
+      function silent(v) {
+        var live = window.MediaStream && v.srcObject instanceof MediaStream;
+        return !live && (v.muted || !v.volume);
+      }
+      function watched(v) { return !v.paused && !v.ended && !!v.videoWidth && !silent(v); }
       // Fires on the video element; captured at the document so one listener covers videos
       // added later by the player.
-      document.addEventListener('webkitpresentationmodechanged', function (e) {
+      document.addEventListener('webkitpresentationmodechanged', changed, true);
+      // The page can take the video away while its window is up: the video's events no longer
+      // come up to the document then.
+      function detached(e) { if (!e.target.isConnected) { changed(e); } }
+      function changed(e) {
         var mode = e.target && e.target.webkitPresentationMode;
         if (!mode) { return; }
+        // Another video of the page going to full screen and back is no word on this one.
+        var floating = current();
+        if (floating && floating !== e.target && inPiP(floating) && !inPiP(e.target)) { return; }
         presentationRequest++;
         presentationEvent = { request: presentationRequest, mode: mode, video: new WeakRef(e.target) };
-        if (mode === 'picture-in-picture') { presented = presentationEvent.video; }
+        if (mode === 'picture-in-picture') {
+          presented = presentationEvent.video;
+          e.target.addEventListener('webkitpresentationmodechanged', detached);
+        }
         var mine = ours;
         ours = false;
         var from = last;
@@ -72,12 +92,18 @@ extension WKContentWorld {
         if (mode === 'inline' && from === 'picture-in-picture' && !mine && !e.target.paused) {
           webkit.messageHandlers.vanepip.postMessage('return');
         }
-      }, true);
+      }
+      // An embed the page takes away closes its video's window with no event left to say so.
+      window.addEventListener('pagehide', function () {
+        var v = current();
+        if (v && inPiP(v)) { webkit.messageHandlers.vanepip.postMessage({mode: 'inline'}); }
+      });
       // Auto picture-in-picture: called on the way out of a tab and on the way back in.
       // Everything it refuses to do is a named reason, so a page that will not detach can
       // be asked why from the inspector rather than guessed at.
       function auto(enter, minW, minH) {
-        var v = biggest();
+        // A page can have a bigger video than the one being watched, paused or a silent loop.
+        var v = enter ? biggest(watched) || biggest() : current() || biggest();
         if (!v || !v.webkitSetPresentationMode) { return 'unsupported'; }
         if (enter) {
           if (minimized) { return 'minimized'; }
@@ -85,14 +111,12 @@ extension WKContentWorld {
           // An <audio> is never a candidate, and neither is a <video> carrying an
           // audio-only stream: videoWidth is 0 until there are actual frames.
           if (!v.videoWidth || !v.videoHeight) { return 'audio'; }
-          // Muted is the tell of a decorative loop — autoplay only works muted, so Apple's
-          // product animations and hero reels all are. What the user is watching makes sound,
-          // except a call: WebRTC shows the camera muted and plays the voice through <audio>.
-          var live = window.MediaStream && v.srcObject instanceof MediaStream;
-          if (!live && (v.muted || !v.volume)) { return 'muted'; }
+          if (silent(v)) { return 'muted'; }
           // A thumbnail, a hero loop or a tracking pixel is not what the user is watching.
           if (v.clientWidth < minW || v.clientHeight < minH) { return 'small'; }
-          if (v.webkitPresentationMode !== 'inline') { return 'already'; }
+          var out = current();
+          if (v.webkitPresentationMode !== 'inline' || (out && inPiP(out))) { return 'already'; }
+          presented = new WeakRef(v);
           v.webkitSetPresentationMode('picture-in-picture');
           autoed = true;
           return 'pip';
@@ -110,8 +134,10 @@ extension WKContentWorld {
       // tab must not undo a picture-in-picture they asked for by hand.
       async function toggle() {
         var request = ++presentationRequest;
+        // The one that is out, or put away in the tray; else what is playing now, before the
+        // one that was out last.
+        var was = current(), v = was && (minimized || inPiP(was)) ? was : biggest(watched) || was || biggest();
         minimized = false;
-        var v = current() || biggest();
         if (!v || !v.webkitSetPresentationMode) { return 'unsupported'; }
         var next = v.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture';
         ours = (next === 'inline');
@@ -199,9 +225,8 @@ extension WKContentWorld {
       }
       // evaluateJavaScript(in: nil) only ever reaches the main frame, and the video worth
       // detaching is usually in an iframe, so a frame that holds one says so and Swift
-      // remembers which frame to aim the toggle at. ponytail: last announcer wins — a tiny
-      // ad iframe that loads after the player takes the aim with it. Ceiling: rank the
-      // announcements by video size, which needs them to keep arriving as the page changes.
+      // remembers which frame to aim the toggle at. The last to say so wins, a tiny ad that
+      // loads after the player too, until one plays: see `aim`.
       document.addEventListener('loadedmetadata', function () {
         webkit.messageHandlers.vanepip.postMessage('has-video');
       }, true);
@@ -291,6 +316,7 @@ extension WKContentWorld {
             return
         }
         PiPMinimizeControls.prepare(for: tab)
+        aim(tab)
         let web = tab.web
         let frame = tab.pipFrame
         web.callAsyncJavaScript("return await (window.__vanePiP && window.__vanePiP());",
@@ -377,7 +403,9 @@ extension WKContentWorld {
     /// what they asked for. The window too — a PiP video is very often watched over a
     /// minimised window, which is how it got detached in the first place.
     static func returnToTab(_ tab: Tab) {
-        guard let store = TabStore.all.first(where: { $0.everyTab.contains { $0 === tab } })
+        // A tab in two windows (SharedTabs) comes forward in the one that was showing its page.
+        let holders = TabStore.all.filter { $0.everyTab.contains { $0 === tab } }
+        guard let store = holders.first(where: { $0.windowID == tab.presentationOwner }) ?? holders.first
         else { return }
         guard Windows.reveal(tab, in: store), let window = store.window else { return }
         if window.isMiniaturized { window.deminiaturize(nil) }
@@ -421,7 +449,16 @@ extension WKContentWorld {
         PiPMinimizeControls.prepare(for: tab)
         let id = tab.id                 // the closure carries a UUID, never the Tab
         MediaState.shared.asking.insert(id)
+        aim(tab)
         run(autoCommand(enter: true), in: tab) { _ = MediaState.shared.asking.remove(id) }
+    }
+
+    /// Of a page's frames with a video, the one whose video is being watched. One already out,
+    /// or put away in the tray, keeps its own.
+    private static func aim(_ tab: Tab) {
+        guard !tab.pictureInPicture, !MediaState.shared.minimized.contains(tab.id), !PiPMinimizeControls.isReturningToTab(tab),
+              let frame = MediaState.shared.videoFrame(for: tab.id) else { return }
+        tab.pipFrame = frame
     }
 
     /// The tab the user just came back to. Deliberately *not* gated on `autoEnabled`: a

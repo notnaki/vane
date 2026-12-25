@@ -179,7 +179,14 @@ extension LiveFolders {
         guard let q = source.query, var url = GitHub.search(q, issues: issues) else { return .failure(.offline) }
         var prs: [GitHub.PR] = [], seen = Set<String>()
         for page in 1...GitHub.maximumPages {
-            let reply = await send(url, token: token, shape: { GitHub.decode($0, issues: issues) })
+            var reply = await send(url, token: token, shape: {
+                GitHub.incomplete($0) ? nil : GitHub.decode($0, issues: issues)
+            })
+            // Cut short, or no search reply at all: ask once more. Rows missing from half an
+            // answer would read as gone.
+            if case .failure(.refused(200)) = reply.answer {
+                reply = await send(url, token: token, shape: { GitHub.decode($0, issues: issues) })
+            }
             // Any page failing fails the answer, rate limit included: half a folder would
             // read as the other half merged.
             guard case .success(let found) = reply.answer else { return reply.answer }

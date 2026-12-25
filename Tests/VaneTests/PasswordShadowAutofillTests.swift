@@ -260,6 +260,27 @@ import XCTest
         try await wait { capture.messages.count > count }
     }
 
+    /// Wrong and then right: the first try's error is still up while the second is answered.
+    func testAnErrorLeftFromTheLastTryDoesNotRefuseTheNextOne() async throws {
+        let (web, capture) = try await fixture("<form id=login><input autocomplete=username value=ada><input id=password type=password value=wrong><p id=note role=alert></p></form>")
+        let send = "(f=>{f.addEventListener('submit',e=>e.preventDefault());f.requestSubmit()})(login)"
+        func attempts() -> [String] { capture.messages.compactMap { $0["attempt"] as? String } }
+        func rejected() -> [String] { capture.messages.compactMap { $0["rejectedAttempt"] as? String } }
+        _ = try await js(web, send)
+        try await wait { attempts().count == 1 }
+        _ = try await js(web, "note.textContent='Wrong password'")
+        try await wait { rejected() == attempts() }
+        _ = try await js(web, "password.value='right'; password.dispatchEvent(new Event('input',{bubbles:true})); " + send)
+        try await wait { attempts().count == 2 }
+        _ = try await js(web, "login.append(document.createElement('input'))")   // a pass over the form
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(rejected().count, 1, "The old error is not an answer to the new attempt")
+        _ = try await js(web, "note.textContent='Too many tries'")
+        try await wait { rejected() == attempts() }
+        _ = try await js(web, send)
+        try await wait { attempts().count == 3 }
+    }
+
     /// A sign-in page that fades in on load changes only a style, which nothing observes.
     func testFocusedUsernameRevealedByLoadIsAnnounced() async throws {
         let form = "<form><input id=username autocomplete=username></form><script>username.focus()</script>"
@@ -440,6 +461,7 @@ import XCTest
             if let saved { try await wait { capture.messages.contains { $0["password"] as? String == saved } } }
             else { try await Task.sleep(for: .milliseconds(150)) }
             XCTAssertEqual(capture.messages.compactMap { $0["password"] as? String }, saved.map { [$0] } ?? [])
+            XCTAssertEqual(capture.messages.compactMap { $0["current"] as? String }, saved == nil ? [] : ["was"])
         }
     }
 

@@ -7,6 +7,14 @@ import WebKit
 @testable import VaneReader
 
 @MainActor final class WebSecurityBoundaryTests: XCTestCase {
+    func testDeveloperModeIsForSitesNotForVanesOwnPages() {
+        var said: [String: Bool] = [:]
+        let easel = URL(string: "vane://easel/\(UUID())")!
+        DeveloperMode.set(true, for: easel, in: &said)
+        XCTAssertTrue(said.isEmpty)
+        XCTAssertFalse(DeveloperMode.wants(easel, said: ["easel": true]), "Turned on by an earlier version")
+        XCTAssertTrue(DeveloperMode.wants(URL(string: "http://localhost:3000")!, said: said))
+    }
     func testDeveloperModeRequiresAParsedLoopbackAddress() {
         for host in ["127.attacker.example", "127.0.0.1.attacker.example", "127.999.1.1", "128.0.0.1"] {
             XCTAssertFalse(DeveloperMode.isLocal(URL(string: "https://\(host)/")), host)

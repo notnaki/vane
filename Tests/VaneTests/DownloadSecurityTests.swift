@@ -51,6 +51,20 @@ import XCTest
         XCTAssertEqual(row.url, file)
     }
 
+    func testTidyNeverNamesAFileAfterTheFolderItLandedIn() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let home = root.appendingPathComponent("alice")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = home.appendingPathComponent("download.png")
+        try Data("keep".utf8).write(to: file)
+        let downloads = Downloads(directory: root, sandboxed: true)
+        let row = downloads.add(.init(name: "download.png", destination: file, state: "done"))
+        let renamed = await TidyDownloads.rename(row, in: downloads)
+        XCTAssertFalse(renamed)
+        XCTAssertEqual(row.url, file)
+    }
+
     func testBidiControlsAreStrippedFromSuggestedNames() {
         let controls = "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"
         let raw = "Invoice\(controls)txt.exe"

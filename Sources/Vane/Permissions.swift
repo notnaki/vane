@@ -36,7 +36,7 @@ import WebKit
     package nonisolated static let supportsLocation = true
     @MainActor package final class CaptureOwner {
         weak var tab: Tab?
-        weak var web: WKWebView?
+        package weak var web: WKWebView?
         var permissions: [Scope: Set<Kind>] = [:]
         init(tab: Tab, web: WKWebView) { self.tab = tab; self.web = web }
     }
@@ -195,9 +195,6 @@ import WebKit
         if let forced = ExtensionHooks.forcedContentSetting(scope, type, { effective(scope: scope, type: $0, tabID: tabID) }) {
             return forced ?? (tabID.flatMap { onceAnswers[$0]?[scope] }?.contains(type) == true ? true : nil)
         }
-        let pair = remembered(scope: scope, type: .cameraAndMicrophone)
-        let camera = remembered(scope: scope, type: .camera)
-        let microphone = remembered(scope: scope, type: .microphone)
         let once = tabID.flatMap { onceAnswers[$0]?[scope] } ?? []
         // Notification Center keeps delivered ones outside Vane; private tabs say no, as Chrome's do.
         if type == .notifications, scope.privateTabID != nil { return false }
@@ -212,6 +209,9 @@ import WebKit
             if type == .midiSysex { return midi == false ? false : sysex }
             return midi ?? (once.contains(.midi) || sysex == true ? true : nil)
         }
+        let pair = remembered(scope: scope, type: .cameraAndMicrophone)
+        let camera = remembered(scope: scope, type: .camera)
+        let microphone = remembered(scope: scope, type: .microphone)
         let oncePair: Bool? = once.contains(.cameraAndMicrophone) ? true : nil
         let cameraAnswer = camera ?? pair ?? (once.contains(.camera) ? true : nil) ?? oncePair
         let microphoneAnswer = microphone ?? pair ?? (once.contains(.microphone) ? true : nil) ?? oncePair
@@ -425,7 +425,9 @@ import WebKit
     }
 
     static func isAllowedOnce(scope: Scope, type: Kind, tabID: UUID) -> Bool {
-        effective(scope: scope, type: type) == nil && effective(scope: scope, type: type, tabID: tabID) == true
+        // The pill asks for eight kinds on every change to its page; hardly any page has a grant.
+        guard onceAnswers[tabID]?[scope]?.isEmpty == false else { return false }
+        return effective(scope: scope, type: type) == nil && effective(scope: scope, type: type, tabID: tabID) == true
     }
 
     /// Forget one saved answer and leave the site's others alone.

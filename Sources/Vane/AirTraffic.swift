@@ -128,10 +128,17 @@ import UniformTypeIdentifiers
         case .contains:
             return texts.contains { $0.range(of: pattern, options: .caseInsensitive) != nil }
         case .isEqualTo:
+            func schemed(_ text: String) -> Bool { text.prefix { $0 != "/" }.hasSuffix(":") }
+            func bare(_ text: String) -> String { schemed(text) ? String(text.drop { $0 != "/" }.dropFirst(2)) : text }
             // `https://github.com` and `https://github.com/` are one page.
-            func site(_ text: String) -> String { text.hasSuffix("/") && text.split(separator: "/").count == 2 ? String(text.dropLast()) : text }
-            return hosts.contains { $0.compare(pattern, options: .caseInsensitive) == .orderedSame }
-                || texts.contains { site($0) == site(pattern) }
+            func site(_ text: String) -> String {
+                let page = bare(text)
+                return page.hasSuffix("/") && !page.dropLast().contains("/") ? String(text.dropLast()) : text
+            }
+            let wanted = site(pattern)
+            return hosts.contains { $0.compare(wanted, options: .caseInsensitive) == .orderedSame }
+                // Typed without a scheme (`localhost:3000`, `github.com/notnaki`), it means either.
+                || texts.contains { site($0) == wanted || !schemed(pattern) && bare(site($0)) == wanted }
         }
     }
 

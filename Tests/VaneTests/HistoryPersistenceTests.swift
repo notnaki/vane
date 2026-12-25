@@ -38,6 +38,15 @@ import VaneCore
         return notifications
     }
 
+    func testAVisitIsKeptWithoutTheSignInInItsAddress() throws {
+        let (store, _) = try fixture()
+        let url = URL(string: "https://ada:secret@example.com/inbox")!
+        XCTAssertTrue(store.recordNavigation(url, title: ""))
+        XCTAssertTrue(store.retitleNavigation(url, title: "Inbox"))
+        let visit = try XCTUnwrap(store.recent().first)
+        XCTAssertEqual([visit.url, visit.title], ["https://example.com/inbox", "Inbox"])
+    }
+
     func testIdenticalRetitlesDoNotWriteOrRefreshHistory() throws {
         let (store, db) = try fixture()
         let url = URL(string: "https://example.com/title")!

@@ -378,6 +378,57 @@ import XCTest
         XCTAssertEqual(matches, #"["/file\\.js(?:[?#].*)?$",true,true,true,true,true,true,true,9,"/replacement.js","^https://[a-z][a-z][a-z]?\\.test/[0-9][0-9]$",true,true]"#)
     }
 
+    func testATabEventSaysTheAddressOnTheWayBackToASiteWithoutAccess() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            globalThis.queueMicrotask ??= callback => { Promise.resolve().then(callback); };
+            globalThis.URLSearchParams ??= class { toString() { return ''; } };
+            const listeners = [], heard = [];
+            let facts = {};
+            globalThis.chrome = {
+              runtime: {getManifest: () => ({manifest_version: 3, permissions: ['tabs']}), getURL: path => path},
+              tabs: {
+                get: async () => ({}), query: async () => [{id: 1, windowId: 1, index: 0}],
+                create: async () => ({title: JSON.stringify({result: {window: 1, groups: [], tabs: [{group: -1, ...facts}]}})}),
+                onUpdated: {addListener: listener => { listeners.push(listener); }, removeListener() {}, hasListener: () => false}
+              }
+            };
+            """)
+        js.evaluateScript(ExtensionTabGroupsAPI.script)
+        js.evaluateScript("""
+            chrome.tabs.onUpdated.addListener((id, change) => { heard.push(change.url); });
+            const go = async (url, access) => {
+              const own = access ? {url} : {};
+              facts = {url};
+              for (const listener of listeners) listener(1, {status: 'loading', ...own}, {id: 1, windowId: 1, index: 0, status: 'loading', ...own});
+              for (let turn = 0; turn < 200; turn++) await null;
+            };
+            go('https://a.test/', false).then(() => go('https://b.test/', true)).then(() => go('https://a.test/', false));
+            """)
+        XCTAssertEqual(js.evaluateScript("JSON.stringify(heard)")?.toString(), #"["https://a.test/","https://b.test/","https://a.test/"]"#)
+    }
+
+    func testDNRRegexCheckAsksAboutThePatternThatWouldBeStored() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }
+        js.evaluateScript("""
+            const asked = [];
+            globalThis.chrome = {
+              runtime: {getManifest: () => ({manifest_version: 3})},
+              declarativeNetRequest: {isRegexSupported: (options, callback) => { asked.push(options); callback({isSupported: true}); }}
+            };
+            """)
+        js.evaluateScript(ExtensionChromiumGaps.script)
+        let result = js.evaluateScript(#"""
+            let answers = 0;
+            for (const regex of [String.raw`^a\d{2}$`, 'a|b', 'plain'])
+              chrome.declarativeNetRequest.isRegexSupported({regex, isCaseSensitive: false}, ({isSupported}) => { answers += isSupported; });
+            JSON.stringify([answers, ...asked.map(options => options.regex), asked.every(options => options.isCaseSensitive === false)]);
+            """#)?.toString()
+        XCTAssertEqual(result, #"[3,"^a[0-9][0-9]$","a|b","plain",true]"#)
+    }
+
     func testDNRAlternationSplitsIntoRulesTheExtensionNeverSees() throws {
         let js = try XCTUnwrap(JSContext())
         js.exceptionHandler = { _, error in XCTFail("\(error?.toString() ?? "")") }

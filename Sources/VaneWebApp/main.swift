@@ -54,6 +54,8 @@ import WebKit
         NSApp.mainMenu = menu()
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = true
+        // On a Mac WebKit lets any page or frame open windows with no click, unless told not to.
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
         // Without this the user agent names no browser, and sites call it unsupported.
         let safari = Bundle(path: "/Applications/Safari.app")?
             .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -66,6 +68,8 @@ import WebKit
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
         web.allowsMagnification = true
+        let zoom = UserDefaults.standard.double(forKey: "pageZoom")
+        if zoom > 0 { web.pageZoom = CGFloat(zoom) }
 
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -88,6 +92,8 @@ import WebKit
                         || self.popups.values.contains(where: { $0.window === window }) else { return }
                 self.lastInput = event.timestamp
                 self.lastInputWindow = window
+                // A menu's shortcut, ⌘Q say, is no work on the page.
+                if window === self.web.window, !event.modifierFlags.contains(.command) { self.touched = true }
             }
             return event
         }
@@ -220,21 +226,27 @@ import WebKit
                 let cookies = WebAppRules.decodeCookies(json, scope: scope)
                 if !launched { launchCookies += cookies }
                 else {
-                    window.makeKeyAndOrderFront(nil)
+                    showWindow()
                     Task { await importCookies(cookies); web.load(URLRequest(url: start)) }
                 }
             } else if WebAppRules.inScope(url, scope: scope) {
                 if !launched { launchURL = url }
-                else { web.load(URLRequest(url: url)); window.makeKeyAndOrderFront(nil) }
+                else { web.load(URLRequest(url: url)); showWindow() }
             } else if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
                 NSWorkspace.shared.open(url)
             }
         }
     }
 
+    /// The main window, also when it was closed or is in the Dock.
+    func showWindow() {
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+    }
+
     func windowWillClose(_ note: Notification) {
         guard let closing = note.object as? NSWindow else { return }
-        if closing === window { closed = true; web.pauseAllMediaPlayback(completionHandler: nil) }
+        if closing === window { closed = true; touched = false; web.pauseAllMediaPlayback(completionHandler: nil) }
         else if let child = popups.removeValue(forKey: closing) {
             shown[ObjectIdentifier(child)] = nil
             downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(child) }
@@ -247,18 +259,110 @@ import WebKit
         if note.object as? NSWindow === window { closed = false }
     }
 
-    /// A file cut short by quitting looks like a whole one, so ask, and leave none behind.
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
-        guard !downloads.isEmpty else { return .terminateNow }
+        guard touched else { return mayStopDownloads() ? .terminateNow : .terminateCancel }
+        Task { @MainActor in
+            let leave = await self.mayLeave()
+            NSApp.reply(toApplicationShouldTerminate: leave ? self.mayStopDownloads() : false)
+        }
+        return .terminateLater
+    }
+
+    /// Closing the main window gives up its page: the Dock opens the start page again.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === window, touched else { return true }
+        Task { @MainActor in
+            if await self.mayLeave() { self.window.close() }
+        }
+        return false
+    }
+
+    // MARK: Unsaved work
+
+    /// The user clicked or typed in the main window's page: only then can it have unsaved work.
+    var touched = false
+    var askingToLeave = false
+    /// Who waits to hear whether the page objects, and which question that was.
+    var leaveWaiting: CheckedContinuation<Bool, Never>?
+    var leaveQuestion = 0
+
+    /// Whether the main window's page may go: it has no unsaved work, or the user says so.
+    func mayLeave() async -> Bool {
+        guard !askingToLeave else { return false }
+        askingToLeave = true
+        defer { askingToLeave = false }
+        guard await pageObjects() else { return true }
+        showWindow()
+        return askToLeave()
+    }
+
+    func askToLeave() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Leave this page?"
+        alert.informativeText = "Changes you made may not be saved."
+        alert.addButton(withTitle: "Leave")
+        alert.addButton(withTitle: "Stay").keyEquivalent = "\u{1b}"
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Whether the page has a `beforeunload` handler that objects. As in Vane's tabs (LeavePrompt):
+    /// `_tryClose` runs the handlers and the page stays. It has objected (`beforeUnload`) by the time
+    /// it answers the question behind that, or it won't. A page that hangs gets a second.
+    func pageObjects() async -> Bool {
+        let selector = NSSelectorFromString("_tryClose")
+        guard let page = web, page.responds(to: selector), let method = page.method(for: selector) else { return false }
+        typealias TryClose = @convention(c) (WKWebView, Selector) -> Bool
+        leaveQuestion += 1
+        let question = leaveQuestion
+        return await withCheckedContinuation { (waiting: CheckedContinuation<Bool, Never>) in
+            leaveWaiting = waiting
+            if unsafeBitCast(method, to: TryClose.self)(page, selector) {   // no handler
+                heard(false, question)
+                return
+            }
+            page.evaluateJavaScript("1", in: nil, in: .defaultClient) { [weak self] _ in self?.heard(false, question) }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                self?.heard(false, question)
+            }
+        }
+    }
+
+    func heard(_ objects: Bool, _ question: Int) {
+        guard question == leaveQuestion, let waiting = leaveWaiting else { return }
+        leaveWaiting = nil
+        waiting.resume(returning: objects)
+    }
+
+    /// WebKit's own question: the answer to `pageObjects`, or a link, Reload or Home on its way.
+    @objc(_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:)
+    func beforeUnload(_ w: WKWebView, message: String, frame: WKFrameInfo,
+                      completionHandler: @escaping @MainActor (Bool) -> Void) {
+        if w === web, leaveWaiting != nil {
+            completionHandler(false)
+            heard(true, leaveQuestion)
+            return
+        }
+        guard w === web, touched else { completionHandler(true); return }
+        // Going on by itself while the user is still being asked: it stays.
+        let leave = !askingToLeave && askToLeave()
+        completionHandler(leave)
+        // WebKit leaves the refused load half shown.
+        if !leave { w.stopLoading() }
+    }
+
+    /// A file cut short by quitting looks like a whole one, so ask, and leave none behind.
+    func mayStopDownloads() -> Bool {
+        guard !downloads.isEmpty else { return true }
         let alert = NSAlert()
         alert.messageText = "Quit and stop downloading?"
         alert.informativeText = "Files that haven’t finished downloading are deleted."
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        guard alert.runModal() == .alertFirstButtonReturn else { return false }
         // Only what is still running now: the question may have been up for a while.
         for file in downloads.values { try? FileManager.default.removeItem(at: file) }
-        return .terminateNow
+        return true
     }
 
     // MARK: Navigation
@@ -281,7 +385,8 @@ import WebKit
         else { decisionHandler(.allow); return }
         // Out of scope but a redirect or script step of an in-scope load (e.g. a sign-in
         // bounce): let it through; only a user's link click leaves the app.
-        if action.navigationType == .linkActivated, !WebAppRules.signsIn(url, scope: scope) {
+        if action.navigationType == .linkActivated,
+           !WebAppRules.staysInApp(url, scope: scope, page: shown[ObjectIdentifier(w)]) {
             decisionHandler(.cancel); NSWorkspace.shared.open(url)
         } else { decisionHandler(.allow) }
     }
@@ -377,6 +482,7 @@ import WebKit
     /// A new page in a window gets no click made on the one before it.
     func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) {
         if lastInputWindow === w.window { spentInput = lastInput }
+        if w === web { touched = false }
         downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(w) }
         if w === web, w.url.map({ WebAppRules.inScope($0, scope: scope) }) != true { NSApp.dockTile.badgeLabel = nil }
         show(w.url, in: w)
@@ -390,6 +496,13 @@ import WebKit
     func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = self
         closeIfBlankPopup(w)
+    }
+
+    /// Download Image and the like in the page's own menu: nothing navigates, so WebKit hands
+    /// the file over here, and drops it if nobody takes it. As in Vane's tabs (Engine.swift).
+    @objc(_webView:contextMenuDidCreateDownload:)
+    func contextMenuDidCreateDownload(_ w: WKWebView, download: WKDownload) {
+        download.delegate = self
     }
 
     /// A pop-up opened only to fetch a file would otherwise stay open, empty, as in Chrome
@@ -542,8 +655,10 @@ import WebKit
             .compactMap { $0 }.joined(separator: "\n")
         let user = NSTextField(frame: NSRect(x: 0, y: 32, width: 260, height: 24))
         user.placeholderString = "Username"
+        user.setAccessibilityLabel("Username")
         let password = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         password.placeholderString = "Password"
+        password.setAccessibilityLabel("Password")
         let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 56))
         box.addSubview(user)
         box.addSubview(password)
@@ -569,7 +684,11 @@ import WebKit
         // A page's own blob: or data: opens as a window: nothing else can open one.
         if action.navigationType == .linkActivated, let url = action.request.url,
            ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-            if WebAppRules.inScope(url, scope: scope) || WebAppRules.signsIn(url, scope: scope) { web.load(action.request) }
+            // A pop-up's own site is no reason to replace the page in the main window.
+            if WebAppRules.staysInApp(url, scope: scope, page: w === web ? shown[ObjectIdentifier(w)] : nil) {
+                web.load(action.request)
+                showWindow()   // clicked in a pop-up, it may be behind that, or closed
+            }
             else { NSWorkspace.shared.open(url) }
             return nil
         }
@@ -641,6 +760,7 @@ import WebKit
                  initiatedByFrame frame: WKFrameInfo) async -> String? {
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         field.stringValue = WebAppRules.fieldText(defaultText)
+        field.setAccessibilityLabel(prompt)
         return pageDialog(prompt, w, frame, cancellable: true, field: field) ? field.stringValue : nil
     }
 
@@ -734,12 +854,17 @@ import WebKit
         operation.view?.frame = page.bounds
         operation.runModal(for: key, delegate: nil, didRun: nil, contextInfo: nil)
     }
-    @objc func goHome(_ sender: Any?) { web.load(URLRequest(url: start)) }
+    @objc func goHome(_ sender: Any?) { web.load(URLRequest(url: start)); showWindow() }
     /// The page these commands mean: a pop-up's when its window is in front.
     private var front: WKWebView { NSApp.keyWindow.flatMap { popups[$0] } ?? web }
-    @objc func zoomIn(_ sender: Any?) { front.pageZoom = min(front.pageZoom + 0.1, 3) }
-    @objc func zoomOut(_ sender: Any?) { front.pageZoom = max(front.pageZoom - 0.1, 0.5) }
-    @objc func actualSize(_ sender: Any?) { front.pageZoom = 1 }
+    @objc func zoomIn(_ sender: Any?) { zoom(to: min(front.pageZoom + 0.1, 3)) }
+    @objc func zoomOut(_ sender: Any?) { zoom(to: max(front.pageZoom - 0.1, 0.5)) }
+    @objc func actualSize(_ sender: Any?) { zoom(to: 1) }
+    /// The main window opens at the size it was left at, as a site does in Vane.
+    private func zoom(to level: CGFloat) {
+        front.pageZoom = level
+        if front === web { UserDefaults.standard.set(Double(level), forKey: "pageZoom") }
+    }
 
     func menu() -> NSMenu {
         let name = ProcessInfo.processInfo.processName
@@ -756,6 +881,10 @@ import WebKit
             item.target = target
             return item
         }
+        // ⌘= is ⌘+ without Shift, as in Vane (Keybindings.aliases).
+        let unshifted = it("Zoom In", #selector(zoomIn(_:)), "=", target: self)
+        unshifted.isHidden = true
+        unshifted.allowsKeyEquivalentWhenHidden = true
         let root = NSMenu()
         root.addItem(sub(name, [
             it("About \(name)", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
@@ -786,6 +915,7 @@ import WebKit
             .separator(),
             it("Actual Size", #selector(actualSize(_:)), "0", target: self),
             it("Zoom In", #selector(zoomIn(_:)), "+", target: self),
+            unshifted,
             it("Zoom Out", #selector(zoomOut(_:)), "-", target: self),
             .separator(),
             it("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),

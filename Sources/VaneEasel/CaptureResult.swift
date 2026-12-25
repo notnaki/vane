@@ -191,9 +191,9 @@ import UniformTypeIdentifiers
         }
     }
 
-    /// The picture is of a page that is gone. One being drawn on is the user's by now.
+    /// The picture is of a page that is gone. One being drawn on or saved is the user's by now.
     private func pageChanged() {
-        if editorPanel == nil { close() }
+        if editorPanel == nil, savePanel == nil { close() }
     }
 
     func close() {

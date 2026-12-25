@@ -73,6 +73,20 @@ import XCTest
         XCTAssertEqual(cleared, "")
     }
 
+    func testTextForAnElementThatTakesNoneDoesNotGoToTheFieldInUse() async throws {
+        let web = try await page("<label id=label>Email</label><input id=a><input id=off disabled><input id=read readonly value=kept><div id=ed contenteditable>x</div>",
+                                 inWindow: true)
+        try await PageDriver.fill(css("#a"), "ada", web)
+        for id in ["label", "off", "read"] {
+            _ = try await PageDriver.js(web, "document.querySelector('#a').focus()")
+            do { try await PageDriver.fill(css("#" + id), "secret", web); XCTFail("\(id) took text") }
+            catch let error as ControlError { XCTAssertEqual(error.code, "page_error") }
+        }
+        try await PageDriver.fill(css("#ed"), "note", web)
+        let now = try await string(web, "return ['a', 'read'].map(id => document.getElementById(id).value).join() + ',' + document.getElementById('ed').textContent")
+        XCTAssertEqual(now, "ada,kept,note")
+    }
+
     func testCheckTicksAStyledBoxAndSaysWhenItCannot() async throws {
         let hidden = "position:absolute;width:1px;height:1px;clip:rect(0 0 0 0);overflow:hidden"
         let web = try await page("""
@@ -183,6 +197,74 @@ import XCTest
         catch let error as ControlError { XCTAssertEqual(error.code, "timeout") }
         XCTAssertLessThan(Date.now.timeIntervalSince(start), 8, "it took 20 s, one script call's own limit")
         store.close(tab.id)
+    }
+
+    func testWaitEndsAtOnceWhenItCanNeverComeTrue() async throws {
+        TestEnvironment.prepare()
+        let store = TabStore(isPrivate: false, profileID: UUID(), session: [])
+        let tab = store.newBlankTab(focus: false, loading: try XCTUnwrap(URL(string: "about:blank")))
+        for _ in 0..<500 where tab.web.isLoading { try await Task.sleep(for: .milliseconds(20)) }
+        let label = ControlMethods.label(tab: tab), wait = try XCTUnwrap(ControlMethods.find("browse.wait"))
+        func code(_ params: [String: Any]) async throws -> String? {
+            let params = params.merging(["tab": label, "timeout": 20]) { _, new in new }
+            do { _ = try await wait.run(ControlRequest(id: 1, method: "browse.wait", params: params)); return nil }
+            catch let error as ControlError { return error.code }
+        }
+        let script = try await code(["fn": "1 +"]), selector = try await code(["selector": "a[["])
+        XCTAssertEqual(script, "page_error")
+        XCTAssertEqual(selector, "bad_request")
+        let closing = Task { try await Task.sleep(for: .milliseconds(300)); store.close(tab.id) }
+        let closed = try await code(["fn": "false"])
+        try await closing.value
+        XCTAssertEqual(closed, "no_tab")
+    }
+
+    func testClosingAPinnedTabSaysItsRowStays() async throws {
+        TestEnvironment.prepare()
+        let store = TabStore(isPrivate: false, profileID: UUID(), session: [])
+        let tab = store.newBlankTab(focus: false, loading: try XCTUnwrap(URL(string: "about:blank")))
+        store.move(tab.id, to: .favourite)
+        let close = try XCTUnwrap(ControlMethods.find("tabs.close"))
+        let request = ControlRequest(id: 1, method: "tabs.close", params: ["tab": ControlMethods.label(tab: tab)])
+        let kept = try await close.run(request) as? String
+        XCTAssertEqual(kept?.contains("stays in the sidebar"), true)
+        store.move(tab.id, to: .today)
+        let gone = try await close.run(request)
+        XCTAssertNil(gone)
+        XCTAssertFalse(store.tabs.contains { $0 === tab })
+    }
+
+    func testAProfileBehindAnotherIsNotAWindowOfItsOwn() async throws {
+        TestEnvironment.prepare()
+        let front = TabStore(isPrivate: false, profileID: UUID(), session: [])
+        let behind = TabStore(isPrivate: false, profileID: UUID(), session: [])
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 200, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        front.window = window
+        behind.parkedIn = window
+        defer { front.window = nil; behind.parkedIn = nil }
+        XCTAssertEqual(ControlMethods.label(window: behind), ControlMethods.label(window: front))
+        let list = try XCTUnwrap(ControlMethods.find("windows.list"))
+        let rows = try await list.run(ControlRequest(id: 1, method: "windows.list", params: [:])) as? [[String: Any]] ?? []
+        XCTAssertEqual(rows.filter { $0["id"] as? String == ControlMethods.label(window: front) }.count, 1)
+    }
+
+    func testTypingStartsAfterWhatIsThere() async throws {
+        let web = try await page("<input id=t value=ab><input id=n type=number value=12><input id=e type=email value=ada><div id=d contenteditable>one</div>", inWindow: true)
+        let now = try await string(web, """
+            return ['t', 'n', 'e', 'd'].map(id => {
+              const el = document.getElementById(id);
+              el.focus(); V.toEnd(el); document.execCommand('insertText', false, '3');
+              return el.value ?? el.textContent;
+            }).join();
+            """)
+        XCTAssertEqual(now, "ab3,123,ada3,one3")
+    }
+
+    func testAPageErrorKeepsItsKind() async throws {
+        let web = try await page("<p>hello")
+        do { _ = try await PageDriver.evaluate("null.x", in: web, world: .page); XCTFail("null has no x") }
+        catch let error as ControlError { XCTAssertTrue(error.message.hasPrefix("TypeError: "), error.message) }
     }
 
     /// Holds the page's alert() open, as a sheet nobody has answered does.

@@ -24,8 +24,11 @@ struct SearchMatch: Sendable {
         // Most stored addresses and titles are ASCII. Avoid Foundation's Unicode
         // folding allocation on this hot path over large histories.
         if value.utf8.allSatisfy({ $0 < 128 }) { return value.lowercased() }
-        return value.folding(options: [.caseInsensitive, .diacriticInsensitive],
-                             locale: Locale(identifier: "en_US_POSIX")).lowercased()
+        let folded = value.folding(options: [.caseInsensitive, .diacriticInsensitive],
+                                   locale: Locale(identifier: "en_US_POSIX")).lowercased()
+        // Turkish ı is a letter of its own, not an accented one, and its capital is a plain I.
+        guard folded.unicodeScalars.contains("ı") else { return folded }
+        return folded.replacingOccurrences(of: "ı", with: "i")
     }
 
     func score(_ target: String, fuzzy: Bool = true) -> Int? {

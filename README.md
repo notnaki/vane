@@ -19,6 +19,8 @@
   &nbsp;·&nbsp;
   <a href="docs/README.md">Documentation</a>
   &nbsp;·&nbsp;
+  <a href="https://www.reddit.com/r/vaneapp/">Reddit</a>
+  &nbsp;·&nbsp;
   <a href="#contributing">Contribute</a>
 </p>
 
@@ -71,13 +73,13 @@ to **Stable** waits for the next stable release rather than downgrading.
 
 | | |
 | --- | --- |
-| **Browsing** | Sidebar tabs, Favourites, pinned tabs, nested folders, Split View, Peek, Little Vane, private windows, and Translate. |
+| **Browsing** | Sidebar tabs, Favourites, pinned tabs, nested folders, Split View, Peek, Little Vane, private windows, Handoff, and Translate. |
 | **Organizing** | Spaces and Space templates, Tidy Tabs, Library, bookmarks, and searchable history. |
 | **Reading** | Reader, an offline reading queue, find on page, and page capture. |
 | **Media** | Picture in Picture, a sidebar mini-player, and Pause All Media. |
 | **Making it yours** | Easels, per-site Boosts, themes, app icons, the Streamlined style, custom search engines, and rebindable shortcuts. |
 | **Your data** | Profiles, Keychain passwords with Touch ID, passkeys, imports from Arc, Zen, Chrome, Firefox, Safari, Arc replacements like Search and Zigzag, and [others](docs/DATA-AND-PRIVACY.md#import-from-another-browser) (tabs and Spaces included), backups, and optional iCloud sync. |
-| **Extensions** | Chrome Web Store and Safari extensions, content blocking with filter lists, Live Folders for GitHub and RSS feeds, and AI features with your own keys or ChatGPT plan. |
+| **Extensions** | Chrome Web Store and Safari extensions, content blocking with filter lists and a switch for cookie banners, Live Folders for GitHub and RSS feeds, and AI features with your own keys or ChatGPT plan. |
 
 ## Getting around
 
@@ -147,7 +149,8 @@ Vane renders pages with the system WebKit, so site support follows your macOS ve
 ## Contributing
 
 Bug reports, documentation fixes, and focused code changes are welcome. Start
-with the [contributor guide](CONTRIBUTING.md).
+with the [contributor guide](CONTRIBUTING.md). Questions and ideas are
+welcome on [r/vaneapp](https://www.reddit.com/r/vaneapp/).
 
 To report a problem from inside Vane, choose **Help → Report a Problem…**. You
 can attach recent diagnostic events (event names and error codes only, never URLs

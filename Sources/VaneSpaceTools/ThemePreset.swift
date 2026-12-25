@@ -1,10 +1,18 @@
-import Foundation
+import AppKit
 import vane
+
+extension ThemeColor {
+    /// The colour in words, for VoiceOver: a hex code read out letter by letter says nothing.
+    var spokenName: String { nsColor.accessibilityName }
+}
 
 struct ThemePreset: Identifiable, Sendable {
     let id: String
     let name: String
     let colors: [ThemeColor]
+    var spokenName: String {
+        (colors.count > 1 ? "Multicolour theme, " : "Theme colour, ") + (colors.first?.spokenName ?? id)
+    }
 
     func matches(_ palette: [ThemeColor]) -> Bool {
         colors.count == palette.count && zip(colors, palette).allSatisfy { a, b in

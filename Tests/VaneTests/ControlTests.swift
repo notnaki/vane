@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 @testable import vane
 @testable import VaneCLI
@@ -119,14 +120,72 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(trimmed.below, 30)
     }
 
+    /// Reddit's Reply button sits in a `display: contents` wrapper, and its Comment button in a web component.
+    @MainActor func testPagesListAndFindWhatIsInBoxlessWrappersAndWebComponents() async throws {
+        TestEnvironment.prepare()
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: WKWebViewConfiguration())
+        defer { withExtendedLifetime(web) {} }   // freed during the last call, it would fail that call
+        _ = web.loadHTMLString("""
+            <div id=wrap style="display:contents"><button>Reply</button></div>
+            <div style="display:none"><div style="display:contents"><button>Hidden</button></div></div>
+            <x-box><b style="display:contents"><button>Unplaced</button></b></x-box>
+            <x-slot><button>Placed</button></x-slot>
+            <details><summary>More</summary><b style="display:contents"><button>Folded</button></b></details>
+            <script>
+              document.querySelector('x-box').attachShadow({mode: 'open'}).innerHTML = '<button id=in>Comment</button>';
+              document.querySelector('x-slot').attachShadow({mode: 'open'}).innerHTML = '<slot><button>Fallback</button></slot>';
+              document.title = 'ready';
+            </script>
+            """, baseURL: URL(string: "https://example.test/"))
+        for _ in 0..<200 where web.title != "ready" { try await Task.sleep(for: .milliseconds(50)) }
+        let listed = try await PageDriver.js(web, "return V.snapshot(document.documentElement, true, 0).nodes.map(n => n.name);") as? [String]
+        XCTAssertEqual(listed?.sorted(), ["Comment", "More", "Placed", "Reply"])
+        for selector in [["kind": "css", "value": "#in"], ["kind": "text", "value": "Comment"],
+                         ["kind": "role", "value": "button", "name": "Comment"]] {
+            let found = try await PageDriver.js(web, "return V.findAll(sel).map(el => el.id);", ["sel": selector]) as? [String]
+            XCTAssertEqual(found, ["in"], "\(selector)")
+        }
+        let name = try await PageDriver.js(web, "return V.center(sel).name;", ["sel": ["kind": "css", "value": "#wrap"]]) as? String
+        XCTAssertEqual(name, "Reply", "a click on the wrapper goes to what is in it")
+        let spots = try await PageDriver.js(web, """
+            document.body.insertAdjacentHTML('beforeend', `<p style="height:3000px"></p>
+              <article style="height:2000px"><p style="height:1500px"></p><a id=words href="/" style="display:contents">Read more</a></article>
+              <div id=flat style="display:contents"><div style="height:0;position:relative"><i style="visibility:hidden">No</i><button style="position:absolute;top:50px">Deep</button></div></div>
+              <x-host id=host role=button style="display:contents"></x-host><x-text id=save role=button style="display:contents"></x-text>
+              <x-label id=buy style="display:contents"><button>Buy</button></x-label>
+              <p style="height:900px"></p>`);
+            document.querySelector('x-host').attachShadow({mode: 'open'}).innerHTML = '<button>Inner</button>';
+            document.querySelector('x-text').attachShadow({mode: 'open'}).innerHTML = 'Save';
+            document.querySelector('x-label').attachShadow({mode: 'open'}).innerHTML = '<slot></slot>';
+            const far = V.list([document.querySelector('#words'), document.querySelector('#save')]).nodes.map(n => n.at);
+            return [...far, ...['#wrap', '#words', '#flat', '#host', '#save', '#buy'].map(value => {
+              const c = V.center({kind: 'css', value}), hit = document.elementFromPoint(c.x, c.y);
+              return hit ? hit.id || hit.textContent : 'nothing';
+            })].map(String);
+            """) as? [String]
+        XCTAssertEqual(spots, ["1", "1", "Reply", "words", "Deep", "host", "save", "Buy"], "a click lands on what each wrapper shows")
+    }
+
     func testFillTakesRefAndTextPairs() throws {
         XCTAssertEqual(try CLI.fillPairs(["@e1", "ada", "@e2", "secret", "@e3", "x"]), [["@e1", "ada"], ["@e2", "secret"], ["@e3", "x"]])
         XCTAssertNil(try CLI.fillPairs(["@e1", "ada"]), "one field stays the old form")
         XCTAssertNil(try CLI.fillPairs(["#q", "two", "more", "words"]), "words after a CSS selector are one text")
-        XCTAssertNil(try CLI.fillPairs(["@e1", "a", "b", "c"]), "only refs start pairs")
+        XCTAssertNil(try CLI.fillPairs(["@e1", "a", "b", "c"]), "only selectors start pairs")
+        XCTAssertEqual(try CLI.fillPairs(["form input", "vane", "textarea[name=about]", "A browser", "@e3", "x"]),
+                       [["form input", "vane"], ["textarea[name=about]", "A browser"], ["@e3", "x"]], "CSS pairs, never typed into the first field")
+        XCTAssertEqual(try CLI.fillPairs(["input.user", "ada", "form input[name=p]", "x"]), [["input.user", "ada"], ["form input[name=p]", "x"]])
+        XCTAssertThrowsError(try CLI.fillPairs(["#user", "ada", "#pass", "my", "secret"]), "a password never lands in the field before it")
+        XCTAssertThrowsError(try CLI.fillPairs(["#user", "Ada", "Lovelace", "#pass", "secret"]))
+        for pass in ["div:nth-child(2) input", #"#\:r2\:"#, "form>input", "*[name=p]"] {
+            XCTAssertEqual(try CLI.fillPairs([#"#\:r1\:"#, "ada", pass, "x"])?.count, 2, pass)
+        }
+        XCTAssertThrowsError(try CLI.fillPairs(["input.user", "ada", "input.pass", "my", "long", "secret"]))
+        XCTAssertNil(try CLI.fillPairs(["#q", "see", "example.com", "today"]), "a site's name in the text is not a selector")
         XCTAssertNil(try CLI.fillPairs(["@e1", "two", "words"]), "a ref and a text of two words")
         XCTAssertThrowsError(try CLI.fillPairs(["@e1", "user", "@e2"]), "a ref with no text is refused, not typed as \"user @e2\"")
         XCTAssertThrowsError(try CLI.fillPairs(["@e1", "a", "@e2", "b", "@e3"]))
+        XCTAssertThrowsError(try CLI.fillPairs(["@e1", "Ada", "Lovelace", "@e2", "secret"]), "the second field's text never lands in the first")
+        XCTAssertThrowsError(try CLI.fillPairs(["@e1", "Ada", "Lovelace", "x", "@e2", "secret"]))
         XCTAssertThrowsError(try CLI.call(for: CLI.parse(["browse", "fill", "@e1", "user", "@e2"]), stdin: { "" }))
         let call = try CLI.call(for: CLI.parse(["browse", "fill", "@e1", "ada", "@e2", "x y"]), stdin: { "" })
         XCTAssertEqual(call.params["fields"] as? [[String]], [["@e1", "ada"], ["@e2", "x y"]])
@@ -181,6 +240,12 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(try CLI.render(1, as: .plain), "1")
         XCTAssertEqual(try CLI.render(true, as: .plain), "true")
         XCTAssertEqual(try CLI.render(Double.nan, as: .plain), "nan")
+        // Nothing there is not "ok", which a batch would keep as the value.
+        for words in [["browse", "get", "attr", "#a", "href"], ["browse", "storage", "local", "get", "k"], ["browse", "eval", "null"]] {
+            let output = try CLI.call(for: CLI.parse(words), stdin: { "" }).output
+            XCTAssertEqual(try CLI.render(NSNull(), as: output), "null", words.joined(separator: " "))
+            XCTAssertEqual(try CLI.render("/next", as: output), "/next")
+        }
         XCTAssertThrowsError(try CLI.send(CLI.Call(method: "x", params: ["n": Double.nan]), directories: ["/nonexistent"])) {
             guard case CLI.Failure.refused(let m) = $0 else { return XCTFail("refused before looking for Vane") }
             XCTAssertTrue(m.contains("plain JSON"))
@@ -485,6 +550,9 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(try call("browse", "eval", "-").params["js"] as? String, "from stdin")
         XCTAssertEqual(try call("browse", "uncheck", "#a").params["off"] as? Bool, true)
         XCTAssertEqual(try call("call", "browse.text", "-p", "selector=h1").params["selector"] as? String, "h1")
+        XCTAssertEqual(try call("browse", "get", "url", "--tab", "t2").method, "browse.url")
+        XCTAssertEqual(try call("browse", "get", "title").method, "browse.title")
+        XCTAssertEqual(try call("browse", "get", "text", "h1").params["selector"] as? String, "h1")
         XCTAssertThrowsError(try call("browse", "pdf"), "pdf needs -o")
         XCTAssertThrowsError(try call("quit"), "there is no quit")
 
@@ -497,7 +565,8 @@ final class ControlTests: XCTestCase {
                       ["browse", "click", "#a", "--text", "x"], ["tabs", "--max", "abc"], ["browse", "back", "--help"], ["settings", "sounds"]] {
             XCTAssertThrowsError(try CLI.call(for: CLI.parse(words), stdin: { "" }), "refused, not half done: \(words)")
         }
-        XCTAssertEqual(try call("browse", "wait", "--load", "networkidle").method, "browse.wait")
+        XCTAssertEqual(try call("browse", "wait", "--load", "networkidle").params["idle"] as? Bool, true)
+        XCTAssertNil(try call("browse", "wait", "--load").params["idle"])
         XCTAssertThrowsError(try call("browse", "fill", "#q", "-foo"))
         XCTAssertEqual(try call("browse", "fill", "#q", "--", "-foo", "bar").params["text"] as? String, "-foo bar",
                        "text that starts with - goes after --")
@@ -883,5 +952,43 @@ final class ControlTests: XCTestCase {
         var text = [UInt8](repeating: 0, count: 16)
         XCTAssertEqual(read(received[0], &text, text.count), 6)
         XCTAssertEqual(String(decoding: text.prefix(6), as: UTF8.self), "passed")
+    }
+
+    func testANinthClientIsToldVaneIsBusy() throws {
+        let directory = NSTemporaryDirectory() + "vc-\(UUID().uuidString.prefix(8))"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: directory) }
+        let path = directory + "/" + CLI.socketName
+        try XCTSkipIf(path.utf8.count >= 104, "the temporary folder's path is too long for a socket")
+        let listener = try ControlListener(path: path) { _, _ in ControlReply.line(id: 1, result: "hello") }
+        defer { listener.cancel() }
+        var held: [Int32] = []
+        defer { held.forEach { close($0) } }
+        for _ in 0..<ControlListener.maxConnections {
+            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            held.append(fd)
+            var address = sockaddr_un()
+            address.sun_family = sa_family_t(AF_UNIX)
+            withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8) + [0]) }
+            let connected = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            XCTAssertEqual(connected, 0)
+        }
+        let error = try CLI.send(CLI.Call(method: "x"), directories: [directory])["error"] as? [String: Any]
+        XCTAssertEqual(error?["code"] as? String, "busy")
+    }
+
+    func testASocketLeftByAVaneThatQuitIsPassedOver() throws {
+        let root = NSTemporaryDirectory() + "vs-\(UUID().uuidString.prefix(8))"
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        for name in ["a", "b"] { try FileManager.default.createDirectory(atPath: root + "/" + name, withIntermediateDirectories: true) }
+        let left = socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertEqual(ControlListener.bind(left, to: root + "/a/" + CLI.socketName), 0)
+        close(left)
+        let listener = try ControlListener(path: root + "/b/" + CLI.socketName) { _, _ in ControlReply.line(id: 1, result: "hello") }
+        defer { listener.cancel() }
+        let reply = try CLI.send(CLI.Call(method: "x"), directories: [root + "/a", root + "/b"])
+        XCTAssertEqual(reply["result"] as? String, "hello")
     }
 }

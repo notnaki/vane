@@ -426,6 +426,7 @@ extension ExtensionHost {
         var replaced = false
         var approvalChanged = false
         var bookmarkAdded = false
+        var dropped: (scripts: [[String: Any]], worlds: [[String: Any]])?
         defer {
             if operations[path] == token { operations[path] = nil }
             if !accepted, let stage { codeStore.discard(stage) }
@@ -486,6 +487,15 @@ extension ExtensionHost {
             record.iCloudStoreID = oldRecord?.iCloudStoreID
             record.nativeMessagingErrorCompatibilityVersion = ExtensionNativeMessagingErrors.retainedVersion(from: oldRecord,
                 for: record.required, optional: record.optional)
+            // As in Chrome, an update drops the user scripts it registered: it registers them again when
+            // told of the update, which the old ones would make fail over an ID already in use.
+            if let oldRecord, enable || oldRecord.version != record.version {
+                let kept = userScripts.saved(path)
+                if !kept.scripts.isEmpty {
+                    try userScripts.save(path, scripts: [], worlds: kept.worlds)
+                    dropped = kept
+                }
+            }
             if enable {
                 try deactivate(path)
                 replaced = true
@@ -576,6 +586,9 @@ extension ExtensionHost {
             SiteChanges.shared.bump()
             return true
         } catch {
+            if let dropped, !invalidated, folders[path] != nil {
+                try? userScripts.save(path, scripts: dropped.scripts, worlds: dropped.worlds)
+            }
             if operations[path] == token, !invalidated {
                 if approvalChanged {
                     if let previous { try? ExtensionConsent.save(previous, for: URL(fileURLWithPath: path), profileID: profileID) }

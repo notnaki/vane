@@ -126,7 +126,7 @@ Touch ID or your password to save or use, and stay locked in the new Space.
 
 ## Appearance
 
-**Toolbar.** **View ▸ Show Toolbar** (<kbd>⇧⌘D</kbd>) shows the standard toolbar.
+**Toolbar.** **View → Show Toolbar** (<kbd>⇧⌘D</kbd>) shows the standard toolbar.
 In **Settings → Appearance → Toolbar**, turn on **Toolbar enhancements** for the Space
 switcher, pinned extensions, and expanded page actions. The Space switcher stays in the
 toolbar when the sidebar is docked. **Edit address in the toolbar** controls where the
@@ -227,7 +227,7 @@ Saver or Reduce Motion is on.
 
 ## Site web apps
 
-File ▸ Add to Dock… (also in the command bar) turns the current site into its own app in
+**File → Add to Dock…** (also in the command bar) turns the current site into its own app in
 `~/Applications`, with its own Dock icon, ⌘-Tab entry and one window with no tabs or sidebar.
 It works like Safari's Add to Dock:
 
@@ -239,10 +239,11 @@ It works like Safari's Add to Dock:
 - Links to the site from other apps, and plain link clicks from other sites in Vane, open in
   the app. A link clicked in another profile stays in its tab: the app has the login of the
   profile it was added from. Links that leave the site go to your default browser, except to
-  the page where the site signs in.
+  the page where the site signs in. On a page that is itself outside the site, as after the
+  site moved, links to the rest of that page's site stay in the app too.
 - A site that counts unread messages for its Dock icon, as it can in Chrome, shows the number
-  there. It goes when you leave the site or quit the app. An app added before this came needs
-  **File → Update Dock Apps…**.
+  there. It goes when you leave the site or quit the app. An app made by an earlier Vane needs
+  **File → Update Dock Apps…** first.
 - The app has no notifications, extensions, password autofill or iCloud sync. To remove it,
   move it to the Trash.
 

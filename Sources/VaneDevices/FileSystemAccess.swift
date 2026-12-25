@@ -119,7 +119,10 @@ import vane
         const a = slots.get(this), b = slots.get(other);
         if (!a || !b || a.kind !== b.kind) return false;
         if (a.file || b.file) return a === b;
-        return call('same', { a: ref(a), b: ref(b) });
+        // Never a rejection, as in Chrome: a handle kept from before a reload may not be read yet, and sites
+        // look for a newly opened file among those. Vane gives one pick one token, so another token is another entry.
+        if (a.root === b.root && a.path.join('/') === b.path.join('/')) return true;
+        return call('same', { a: ref(a), b: ref(b) }).catch(() => false);
       }, null, either);
       method(H, 'queryPermission', async function (d) {
         const s = slot(this), mode = modeOf(d);
@@ -236,7 +239,8 @@ import vane
           return;
         }
         let bytes;
-        if (typeof data === 'string') bytes = new TextEncoder().encode(data);
+        // A number or a boolean is written as its text, as in Chrome.
+        if (['string', 'number', 'boolean'].includes(typeof data)) bytes = new TextEncoder().encode(data);
         else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
         else if (tag(data) === '[object ArrayBuffer]' || tag(data) === '[object SharedArrayBuffer]') bytes = new Uint8Array(data);
         else throw new TypeError('The provided value is not of type (BufferSource or Blob or USVString or WriteParams).');

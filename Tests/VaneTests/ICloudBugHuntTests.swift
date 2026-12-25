@@ -44,6 +44,26 @@ import XCTest
         XCTAssertEqual(reopened, Data("token".utf8))
     }
 
+    /// 0.3.1 dropped History from the journal when it was turned off, but kept the token past it.
+    func testHistoryTurnedOffBeforeTheUpdateIsFetchedAgain() async throws {
+        for (epochs, token) in [([.search: "s", .history: "h"], nil), ([.search: "s"], Data("token".utf8))] as [([ICloudCategory: String], Data?)] {
+            let directory = try root(), file = ICloudJournal.file(in: directory)
+            let journal = try ICloudJournal(directory: directory, deviceID: "a")
+            try await journal.capture([setting("google")], enabled: [.search])
+            try await journal.setEpochs(epochs)
+            var old = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            old["joinedCategories"] = nil
+            old["engineState"] = Data("token".utf8).base64EncodedString()
+            try JSONSerialization.data(withJSONObject: old).write(to: file)
+            let updated = try ICloudJournal(directory: directory, deviceID: "a")
+            let kept = await updated.engineState, pending = await updated.pending(enabled: [.search])
+            XCTAssertEqual(kept, token)
+            XCTAssertEqual(pending.map(\.id), ["searchEngine"], "nothing waiting to be sent is lost")
+            let joining = await updated.joining([.search, .history])
+            XCTAssertEqual(joining, [.history], "on again, it takes in what is there before it sends")
+        }
+    }
+
     /// A new Mac's defaults must not replace what years of use put in iCloud.
     func testAMacNewToTheAccountTakesWhatIsThere() async throws {
         let used = try ICloudJournal(directory: root(), deviceID: "used"), new = try ICloudJournal(directory: root(), deviceID: "new")
@@ -148,6 +168,113 @@ import XCTest
         XCTAssertTrue(later.isEmpty, "and they never sync")
     }
 
+    /// A Boost has the same identity on every Mac. One deleted elsewhere is not the one made here.
+    func testWhatWasDeletedElsewhereBeforeThisMacJoinedStaysIfItIsItsOwn() async throws {
+        let used = try ICloudJournal(directory: root(), deviceID: "used"), new = try ICloudJournal(directory: root(), deviceID: "new")
+        let profile = UUID(), categories: Set<ICloudCategory> = [.boosts, .bookmarks]
+        func boost(_ css: String) -> ICloudItem { ICloudItem(category: .boosts, id: "site", profileID: profile, fields: ["css": Data(css.utf8)]) }
+        let bookmark = ICloudItem(category: .bookmarks, id: "b", profileID: profile, fields: ["title": Data("1".utf8)])
+        for _ in 0..<5 {
+            try await used.capture([boost("old"), bookmark], enabled: categories)
+            try await used.capture([boost("older"), bookmark], enabled: categories)
+        }
+        try await used.capture([], enabled: categories)
+        try await new.capture([boost("mine"), bookmark], enabled: categories)
+        try await new.merge(await used.outgoing(enabled: categories), joining: await new.joining(categories))
+        let kept = await new.items(enabled: categories)
+        XCTAssertEqual(kept, [boost("mine")], "a bookmark's identity is random, so that one is the one deleted")
+        try await used.merge(await new.outgoing(enabled: categories))
+        let there = await used.items(enabled: categories)
+        XCTAssertEqual(there, [boost("mine")], "and the other Mac gets it")
+    }
+
+    /// One Mac adds a picture to a board while the other moves something on it. The objects of one
+    /// with the pictures of the other cannot be read, and that stopped every later sync.
+    func testABoardChangedOnTwoMacsStaysWholeOnBoth() async throws {
+        let profile = UUID(), id = profile.uuidString.lowercased() + "/" + UUID().uuidString.lowercased()
+        func board(_ title: String, _ objects: String, picture: Bool) -> ICloudItem {
+            var fields = ["title": Data(title.utf8), "itemsDigest": Data(objects.utf8), "imageDigests": Data((picture ? "p" : "").utf8)]
+            if picture { fields["asset.p"] = Data([1]) }
+            return ICloudItem(category: .easels, id: id, profileID: profile, fields: fields)
+        }
+        func document(_ item: ICloudItem) -> [String: Data] { item.fields.filter { $0.key != "title" } }
+        for (first, second) in [("a", "b"), ("b", "a")] {
+            for renames in [false, true] {
+                let x = try ICloudJournal(directory: root(), deviceID: first), y = try ICloudJournal(directory: root(), deviceID: second)
+                try await x.capture([board("Plan", "one", picture: false)], enabled: [.easels])
+                try await y.merge(await x.pending(enabled: [.easels]))
+                try await y.markApplied([board("Plan", "one", picture: false)], enabled: [.easels])
+                let pictured = board("Plan", "two", picture: true), moved = board("Plan", "three", picture: false)
+                try await x.capture([pictured], enabled: [.easels])
+                if renames { try await x.capture([board("Trip", "two", picture: true)], enabled: [.easels]) }
+                try await y.capture([moved], enabled: [.easels])
+                let left = await x.pending(enabled: [.easels]), right = await y.pending(enabled: [.easels])
+                try await x.merge(right); try await y.merge(left)
+                let here = await x.items(enabled: [.easels]), there = await y.items(enabled: [.easels])
+                XCTAssertEqual(here, there)
+                XCTAssertEqual(here.count, 2, "one goes on and the other is kept as a copy")
+                XCTAssertEqual(Set(here.map(document)), [document(pictured), document(moved)])
+                // As iCloud hands both back: nothing more to settle.
+                try await x.merge(left + right)
+                let settled = await x.items(enabled: [.easels])
+                XCTAssertEqual(settled, here)
+            }
+            // The same when one Mac joins with its own version of the board, or deleted it and brought it back.
+            for restores in [false, true] {
+                let x = try ICloudJournal(directory: root(), deviceID: first), y = try ICloudJournal(directory: root(), deviceID: second)
+                let start = board("Plan", "one", picture: false), pictured = board("Plan", "two", picture: true), moved = board("Plan", "three", picture: false)
+                try await x.capture([restores ? start : moved], enabled: [.easels])
+                if restores {
+                    try await y.merge(await x.pending(enabled: [.easels]))
+                    try await y.markApplied([start], enabled: [.easels])
+                    try await x.capture([], enabled: [.easels])
+                    try await x.capture([moved], enabled: [.easels])
+                }
+                for objects in ["3", "4", "5", "6"] { try await y.capture([board("Plan", objects, picture: true)], enabled: [.easels]) }
+                try await y.capture([pictured], enabled: [.easels])
+                let left = await x.pending(enabled: [.easels]), right = await y.pending(enabled: [.easels])
+                try await y.merge(left, joining: restores ? [] : [.easels]); try await x.merge(right)
+                let here = await x.items(enabled: [.easels]), there = await y.items(enabled: [.easels])
+                XCTAssertEqual(here, there)
+                XCTAssertEqual(Set(here.map(document)), [document(pictured), document(moved)], "restored: \(restores)")
+            }
+            // Both had the same later rename from a third Mac when they met: they still agree.
+            let named = try ICloudJournal(directory: root(), deviceID: "c"), start = board("Plan", "one", picture: false)
+            let x = try ICloudJournal(directory: root(), deviceID: first), y = try ICloudJournal(directory: root(), deviceID: second)
+            try await named.capture([start], enabled: [.easels])
+            for (journal, objects) in [(x, "two"), (y, "three")] {
+                try await journal.merge(await named.pending(enabled: [.easels]))
+                try await journal.markApplied([start], enabled: [.easels])
+                try await journal.capture([board("Plan", objects, picture: objects == "two")], enabled: [.easels])
+            }
+            for title in ["A", "B", "C", "Trip"] { try await named.capture([board(title, "one", picture: false)], enabled: [.easels]) }
+            for journal in [x, y] { try await journal.merge(await named.pending(enabled: [.easels])) }
+            let left = await x.pending(enabled: [.easels]), right = await y.pending(enabled: [.easels])
+            try await x.merge(right); try await y.merge(left)
+            let here = await x.items(enabled: [.easels]), there = await y.items(enabled: [.easels])
+            XCTAssertEqual(here, there)
+            XCTAssertTrue(Set(here.map(document)).isSuperset(of: [document(board("", "two", picture: true)), document(board("", "three", picture: false))]))
+        }
+    }
+
+    /// History off and on again: iCloud still holds this Mac's visits, so they are not all sent again.
+    func testHistoryTurnedBackOnSendsOnlyWhatIsNew() async throws {
+        let journal = try ICloudJournal(directory: root(), deviceID: "a"), profile = UUID()
+        func visit(_ id: String) -> ICloudItem { ICloudItem(category: .history, id: id, profileID: profile, fields: ["title": Data(id.utf8)]) }
+        try await journal.capture([visit("1"), visit("2")], enabled: [.history])
+        let sent = await journal.pending(enabled: [.history])
+        try await journal.acknowledge(sent)
+        try await journal.markApplied([visit("1"), visit("2")], enabled: [.history])
+        try await journal.forget([.history])
+        let joining = await journal.joining([.history])
+        XCTAssertEqual(joining, [.history])
+        try await journal.capture([visit("1"), visit("2"), visit("3")], enabled: [.history])
+        try await journal.merge(sent, joining: joining)
+        let pending = await journal.pending(enabled: [.history]), items = await journal.items(enabled: [.history])
+        XCTAssertEqual(pending.map(\.id), ["3"])
+        XCTAssertEqual(items.count, 3)
+    }
+
     /// An older Vane does not know every field a newer one writes.
     func testAFieldThisVersionDoesNotKnowIsNotCleared() async throws {
         let newer = try ICloudJournal(directory: root(), deviceID: "newer"), older = try ICloudJournal(directory: root(), deviceID: "older")
@@ -157,6 +284,43 @@ import XCTest
         let items = await older.items(enabled: [.search]), pending = await older.pending(enabled: [.search])
         XCTAssertEqual(items, [setting("kagi", extra: ["future": "1"])])
         XCTAssertTrue(pending.isEmpty)
+    }
+
+    /// Quit while a sync was still writing what came in: read again, that is no edit made here.
+    func testWhatASyncWroteBeforeAQuitIsNotSentAsAnEdit() async throws {
+        let there = try ICloudJournal(directory: root(), deviceID: "there"), here = try ICloudJournal(directory: root(), deviceID: "here")
+        try await there.capture([setting("kagi")], enabled: [.search])
+        try await here.markApplied([], enabled: [.search])
+        try await here.merge(await there.outgoing(enabled: [.search]))
+        try await here.capture([setting("kagi")], enabled: [.search])
+        let echoed = await here.pending(enabled: [.search])
+        XCTAssertTrue(echoed.isEmpty)
+        try await here.capture([setting("google")], enabled: [.search])
+        let edited = await here.items(enabled: [.search]), pending = await here.pending(enabled: [.search])
+        XCTAssertEqual(edited, [setting("google")])
+        XCTAssertEqual(pending.count, 1)
+    }
+
+    /// Updated, this Mac knows a field that a newer one has already set.
+    func testAFieldReadForTheFirstTimeDoesNotReplaceTheOneInICloud() async throws {
+        let newer = try ICloudJournal(directory: root(), deviceID: "newer"), updated = try ICloudJournal(directory: root(), deviceID: "updated")
+        try await newer.capture([setting("kagi", extra: ["future": "1"])], enabled: [.search])
+        try await updated.merge(await newer.outgoing(enabled: [.search]))
+        try await updated.markApplied([setting("kagi")], enabled: [.search])
+        try await updated.capture([setting("kagi", extra: ["future": "0"])], enabled: [.search])
+        let items = await updated.items(enabled: [.search]), pending = await updated.pending(enabled: [.search])
+        XCTAssertEqual(items, [setting("kagi", extra: ["future": "1"])])
+        XCTAssertTrue(pending.isEmpty)
+        try await updated.capture([setting("kagi", extra: ["future": "2"])], enabled: [.search])
+        let edited = await updated.items(enabled: [.search])
+        XCTAssertEqual(edited, [setting("kagi", extra: ["future": "2"])])
+        // Came in, but Vane quit or failed before it was applied: then set here, that is an edit.
+        let behind = try ICloudJournal(directory: root(), deviceID: "z")
+        try await behind.capture([setting("kagi")], enabled: [.search])
+        try await behind.merge(await newer.outgoing(enabled: [.search]))
+        try await behind.capture([setting("kagi", extra: ["future": "2"])], enabled: [.search])
+        let set = await behind.items(enabled: [.search])
+        XCTAssertEqual(set, edited)
     }
 
     func testACategoryForgottenHereIsFetchedAgain() async throws {

@@ -97,6 +97,15 @@ public enum WebAppRules {
         return cookieMatches(host, domains: cookieDomains(scopeHost: scope.host ?? ""))
     }
 
+    /// A link the app follows itself: into its scope, or to where the site signs in. On a page
+    /// already outside the scope (the site moved, or signs in at a company's own login page)
+    /// also one to the rest of that page's site, where the browser would not be signed in.
+    public static func staysInApp(_ url: URL, scope: URL, page: URL?) -> Bool {
+        if inScope(url, scope: scope) || signsIn(url, scope: scope) { return true }
+        guard let page, !inScope(page, scope: scope) else { return false }
+        return inScope(url, scope: origin(of: page))
+    }
+
     public static func cookieMatches(_ cookieDomain: String, domains: [String]) -> Bool {
         var d = cookieDomain.lowercased()
         if d.hasPrefix(".") { d.removeFirst() }

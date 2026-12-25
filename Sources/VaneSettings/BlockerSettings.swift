@@ -82,6 +82,7 @@ package struct BlockerSettingsSection: View {
                         .disabled(localSources.updating.contains(item.id))
                     }
                     .padding(.horizontal, Look.cardInset).padding(.vertical, 9)
+                    .accessibilityElement(children: .contain).accessibilityLabel(item.name)
                 }
                 if let failure = localSources.storageError { Footnote(failure) }
                 Footnote("Disk imports are local snapshots and never update over the network. Existing file references are retained (\((UserDefaults.vane.array(forKey: "blockerLists") ?? []).count) legacy references). URL subscriptions below update daily while Vane is running, including after startup and wake.")
@@ -91,6 +92,8 @@ package struct BlockerSettingsSection: View {
                     TextField("https://example.com/filters.txt", text: $url)
                         .textFieldStyle(.roundedBorder)
                         .frame(minWidth: 160, maxWidth: 320)
+                        .accessibilityLabel("Filter list address")
+                        .onSubmit { if !adding, !url.isEmpty { add() } }
                     Button(adding ? "Adding…" : "Add") { add() }
                         .disabled(adding || url.isEmpty)
                 }
@@ -116,6 +119,7 @@ package struct BlockerSettingsSection: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Look.cardInset)
                     .padding(.vertical, 9)
+                    .accessibilityElement(children: .contain).accessibilityLabel(item.url.lastPathComponent)
                 }
                 if let storageError = subscriptions.storageError { Footnote(storageError) }
                 if let error { Footnote(error) }
@@ -134,6 +138,7 @@ package struct BlockerSettingsSection: View {
         }
         .animation(Motion.reduced ? nil : Look.quick, value: subscriptions.items)
         .animation(Motion.reduced ? nil : Look.quick, value: localSources.items)
+        .onChange(of: error) { if let error { axAnnounce(error) } }
         .task { await localSources.load() }
         .animation(Motion.reduced ? nil : Look.quick, value: status.revision)
     }

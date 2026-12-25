@@ -302,6 +302,26 @@ import VaneCore
         XCTAssertEqual(adapter.applications, before + 2, "tried again each round")
         XCTAssertNil(controller.lastError)
     }
+    /// Each sync applies every deletion there ever was. One of a page's favourite that is long gone
+    /// took the name of a tab at that address with it, and the favourite if it was just added again.
+    func testAFavouriteRemovedHereIsNotRemovedAgainEachSync() async throws {
+        let (directory, defaults) = try fixture()
+        let transport = ControllerCloud(), adapter = FavouriteAdapter()
+        let controller = ICloudController(directory: directory, defaults: defaults, transport: transport, adapters: [adapter], recovery: {})
+        await controller.setMasterEnabled(true)
+        adapter.isHere = false
+        await controller.syncNow()
+        XCTAssertNotNil(transport.sent.last?.deletion)
+        await controller.syncEverything()
+        XCTAssertEqual(adapter.deletions, 0)
+        adapter.onApply = { adapter.isHere = true }
+        await controller.syncEverything()
+        adapter.onApply = nil
+        await controller.syncNow()
+        XCTAssertNil(controller.lastError)
+        XCTAssertEqual(adapter.deletions, 0)
+        XCTAssertNil(try XCTUnwrap(transport.sent.last).deletion, "added while that sync ran, it is sent by the next")
+    }
     func testRevocationCancelsInFlightAdapterWork() async throws {
         let (directory, defaults) = try fixture()
         let adapter = ControllerAdapter()
@@ -380,5 +400,18 @@ import VaneCore
         try await onApply?()
         applications += 1
         if failApply { throw ICloudFailure.storage("Local apply failed") }
+    }
+}
+
+@MainActor private final class FavouriteAdapter: ICloudAdapter {
+    let categories: Set<ICloudCategory> = [.favourites]
+    var isHere = true
+    var deletions = 0
+    var onApply: (() -> Void)?
+    private let item = ICloudItem(category: .favourites, id: "page", profileID: UUID(), fields: ["url": Data("\"https://a.example\"".utf8)])
+    func capture(_ enabled: Set<ICloudCategory>) async throws -> [ICloudItem] { isHere ? [item] : [] }
+    func apply(_ items: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
+        deletions += deleted.count
+        onApply?()
     }
 }

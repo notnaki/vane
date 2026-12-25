@@ -91,6 +91,28 @@ import XCTest
 
     private let outcome = "promise => promise.then(value => 'ok:' + value, error => error.constructor.name + ':' + error.name)"
 
+    func testAHandleFromBeforeAReloadIsComparedAndNumbersAreWrittenAsText() async throws {
+        picks = [URL(fileURLWithPath: folder + "/notes.txt")]
+        let tab = try await load("/fsa")
+        let written = try await js(tab, """
+            window.notes = await showSaveFilePicker();
+            const writer = await notes.createWritable();
+            await writer.write(4);
+            await writer.write({ type: 'write', data: 2 });
+            await writer.close();
+            return (await notes.getFile()).text();
+            """)
+        XCTAssertEqual(written, "42")
+        // What a reload leaves of a stored handle: known, but not to be read until the user allows it again.
+        FileSystemAccess.endDocument(tabID: tab.id)
+        picks = [URL(fileURLWithPath: folder + "/readme.txt")]
+        let same = try await js(tab, """
+            const [readme] = await showOpenFilePicker();
+            return [await notes.isSameEntry(readme), await readme.isSameEntry(notes), await notes.isSameEntry(notes)].join(' ');
+            """)
+        XCTAssertEqual(same, "false false true")
+    }
+
     func testSaveThenOpenAFileBiggerThanOneMessage() async throws {
         let target = URL(fileURLWithPath: folder + "/drawing.excalidraw")
         picks = [target]

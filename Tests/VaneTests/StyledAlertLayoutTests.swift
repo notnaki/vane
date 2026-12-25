@@ -19,4 +19,26 @@ import XCTest
         XCTAssertEqual(shown.height, bare.height, accuracy: 1)
         alert.window.contentView = nil
     }
+
+    /// Escape answers every card: its cancel button, else the one Return answers with.
+    func testEscapeAnswersACardWithoutACancelButton() {
+        _ = NSApplication.shared
+        func escape(_ titles: [String], _ configure: (StyledAlert) -> Void = { _ in }) -> NSApplication.ModalResponse? {
+            let alert = StyledAlert()
+            titles.forEach { alert.addButton(withTitle: $0) }
+            configure(alert)
+            var answer: NSApplication.ModalResponse?
+            alert.prepare { answer = $0 }
+            alert.window.cancelOperation(nil)
+            alert.window.contentView = nil
+            return answer
+        }
+        XCTAssertEqual(escape(["OK"]), .alertFirstButtonReturn)
+        XCTAssertEqual(escape(["Go Back", "Load Insecurely"]), .alertFirstButtonReturn)
+        XCTAssertEqual(escape(["Delete", "Cancel"]), .alertSecondButtonReturn)
+        XCTAssertEqual(escape(["Continue", "Cancel"]) { alert in
+            alert.buttons[0].keyEquivalent = ""
+            alert.buttons[1].keyEquivalent = "\r"
+        }, .alertSecondButtonReturn)
+    }
 }

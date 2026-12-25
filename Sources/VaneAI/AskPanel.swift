@@ -11,6 +11,7 @@ extension AskOnPage {
     /// and no cloud connection in a private window.
     static func blocker(isPrivate: Bool) -> String? {
         guard AIHooks.enabled() else { return "Turn on Max to ask questions about pages." }
+        guard AIHooks.askOnPage() else { return "Turn on Ask on Page in Max to ask questions about pages." }
         if let reason = AIHooks.unavailableReason(.askOnPage) { return reason }
         if isPrivate, AIHooks.connection(.askOnPage) != nil {
             return "Cloud AI is never used in private windows. Choose Apple (On Device) for Ask on Page to use it here."
@@ -31,6 +32,7 @@ struct AskPanel: View {
     @ObservedObject var tab: Tab
     @AppStorage("aiSettingsRevision", store: .vane) private var revision = 0
     @AppStorage("appleAI", store: .vane) private var enabled = false
+    @AppStorage("askOnPage", store: .vane) private var askOn = true
     @State private var text = ""
     @State private var ready = false
     /// Keychain-backed, so computed on appear and settings changes rather than per body —
@@ -62,7 +64,8 @@ struct AskPanel: View {
                                         Text(turn.question).fontWeight(.semibold).foregroundStyle(.primary)
                                             .fixedSize(horizontal: false, vertical: true)
                                         if turn.failed {
-                                            Text("No answer. The page may have too little text, or AI is busy. Try again.")
+                                            Text(turn.reason ?? "No answer. The page may have too little text, or AI is busy. Try again.")
+                                                .fixedSize(horizontal: false, vertical: true)
                                                 .foregroundStyle(.secondary)
                                         } else if turn.answer.isEmpty {
                                             AskSkeleton()
@@ -133,7 +136,7 @@ struct AskPanel: View {
             if !text.isEmpty { submit() }
         }
         .onChange(of: revision) { blocker = AskOnPage.blocker(isPrivate: tab.isPrivate) }
-        .onChange(of: enabled) { blocker = AskOnPage.blocker(isPrivate: tab.isPrivate) }
+        .onChange(of: [enabled, askOn]) { blocker = AskOnPage.blocker(isPrivate: tab.isPrivate) }
         .onExitCommand { close() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Ask on Page")

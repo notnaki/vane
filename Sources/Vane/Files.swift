@@ -186,13 +186,13 @@ extension Tab {
         if needsRecovery { navigate(to: url); return }
         httpsUpgraded = []
         // A board, or any page over an extension's, takes the page's place without a navigation,
-        // which is where a page is asked.
+        // which is where a page is asked. A file gives the tab its name and icon before that.
         let agreed: @MainActor (Bool) -> Void = { [weak self] leave in
             guard leave, let self else { return }
             leaveAgreed = true
             go(url)
         }
-        if !isPrivate, EaselAddress.boardID(url) != nil, !canNavigateAway(agreed) { return }
+        if url.isFileURL || !isPrivate && EaselAddress.boardID(url) != nil, !canNavigateAway(agreed) { return }
         if routeEasel(url) { return }
         if url.scheme?.lowercased() == "vane", url.host?.lowercased() == "easel" { return }
         // Reachable from links and page-supplied URLs, so never an internal page — see
@@ -209,9 +209,13 @@ extension Tab {
         hasEverLoaded = true
         guard url.isFileURL else { expectNavigation(web.load(URLRequest(url: url))); return }
         // Set before the load, not on didFinish: a PDF never reports a title, and the row
-        // must not sit there as "New Tab" for as long as the file takes to render.
-        title = url.lastPathComponent
-        favicon = Files.icon(for: url)
+        // must not sit there as "New Tab" for as long as the file takes to render. A page still on
+        // screen keeps its own name until the file replaces it: it may stay (unsaved changes, or
+        // a file WebKit cannot show).
+        if extensionURL == nil {
+            title = url.lastPathComponent
+            favicon = Files.icon(for: url)
+        }
         // A nil navigation is WebKit refusing before there is anything to fail — a file the
         // sandbox never extended to us. Nothing would call `didFail`, so the tab would sit
         // there blank under a name and an icon that say it loaded.

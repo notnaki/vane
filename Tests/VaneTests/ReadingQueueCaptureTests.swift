@@ -15,8 +15,8 @@ actor HeldReadingImages: ReadingQueueImageLoading {
 }
 
 actor CountingReadingImages: ReadingQueueImageLoading {
-    var calls = 0
-    func collect(urls: [URL]) async -> ReadingQueueImageResult { calls += 1; return .init() }
+    var calls = 0, asked: [URL] = []
+    func collect(urls: [URL]) async -> ReadingQueueImageResult { calls += 1; asked = urls; return .init() }
 }
 
 @MainActor final class ReadingQueueCaptureTests: XCTestCase {
@@ -56,6 +56,24 @@ actor CountingReadingImages: ReadingQueueImageLoading {
         let saved = try await pending.value, calls = await loader.calls
         XCTAssertTrue(duplicate); XCTAssertEqual(saved, article); XCTAssertEqual(calls, 0)
         XCTAssertEqual(repository.articles.count, 1)
+    }
+    func testPicturesAreAskedForInReadingOrder() async throws {
+        TestEnvironment.prepare(); NSApplication.shared.setActivationPolicy(.prohibited)
+        let server = try CompatibilityServer(); defer { server.stop() }
+        let prose = "<p>" + String(repeating: "Readable live article words. ", count: 100) + "</p>"
+        server.pages["/pictures"] = "<title>Pictures</title><article><img src='/1.png'>\(prose)<figure><img src='/2.png'><img src='/3.png'></figure>\(prose)<img src='/4.png'></article>"
+        try await compatibilityWait { server.port != nil }
+        let url = try server.url("/pictures"), store = TabStore(profileID: ProfileManager.defaultID)
+        store.newTab(url); let tab = try XCTUnwrap(store.active)
+        defer { store.tabs.forEach { $0.tearDown() }; TabStore.all.removeAll { $0 === store } }
+        try await compatibilityWait { !tab.web.isLoading && tab.web.url == url }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try ReadingQueueStore(profileID: tab.profileID, directory: root)
+        let loader = CountingReadingImages()
+        _ = try await ReadingQueueCapture.capture(tab: tab, in: store, repository: repository, images: loader)
+        let asked = await loader.asked
+        XCTAssertEqual(asked.map(\.lastPathComponent), ["1.png", "2.png", "3.png", "4.png"])
     }
     func testSameURLDocumentChangeCancelsPublication() async throws {
         TestEnvironment.prepare()
@@ -116,6 +134,8 @@ final class ReadingQueueImageTests: XCTestCase {
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         let raster = try XCTUnwrap(ReadingQueueImages.raster(data as Data))
         XCTAssertEqual([raster.resource.pixelWidth, raster.resource.pixelHeight], [20, 40])
+        XCTAssertTrue(raster.resource.name.hasSuffix(".jpg"), "a photo saved as a PNG is soon over the limits")
+        XCTAssertEqual(CGImageSourceCreateWithData(raster.data as CFData, nil).flatMap { CGImageSourceGetType($0) } as String?, "public.jpeg")
     }
     func testRasterRoundTrip() throws {
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!

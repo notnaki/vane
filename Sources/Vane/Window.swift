@@ -524,6 +524,17 @@ package final class VaneWindow: NSWindow {
         super.close()
     }
 
+    /// Ordering a window that is in the Dock orders its tile, so it has to come out first.
+    private var leavingDock = false
+    package override func makeKeyAndOrderFront(_ sender: Any?) {
+        if isMiniaturized, !leavingDock {
+            leavingDock = true
+            deminiaturize(sender)
+            leavingDock = false
+        }
+        super.makeKeyAndOrderFront(sender)
+    }
+
     package override func miniaturize(_ sender: Any?) {
         _ = cancelSidebarResize()
         endPageResize(rebuildingKeyViewLoop: false)
@@ -1052,10 +1063,11 @@ final class TrafficLightRest: NSView {
     /// and not for a Peek, a popover, a panel or a sheet hanging off a window: the
     /// child is already over the window it belongs to, and taking key away from it is how a
     /// popover dismisses itself. With no key window at all Vane is not the app in front, and
-    /// pulling a window over whatever is is not ours to do.
-    nonisolated static func raises(hasKey: Bool, targetIsKey: Bool,
-                                   keyIsAttached: Bool) -> Bool {
-        hasKey && !targetIsKey && !keyIsAttached
+    /// pulling a window over whatever is is not ours to do. A window in the Dock is the other
+    /// way to have no key window with Vane in front, and that one does have to come out.
+    nonisolated static func raises(hasKey: Bool, targetIsKey: Bool, keyIsAttached: Bool,
+                                   targetInDock: Bool = false) -> Bool {
+        targetInDock || (hasKey && !targetIsKey && !keyIsAttached)
     }
 
     // MARK: The keyboard
@@ -1475,6 +1487,9 @@ final class TrafficLightRest: NSView {
         func windowShouldClose(_ sender: NSWindow) -> Bool { LeavePrompt.closes(sender) }
         func windowWillClose(_ n: Notification) {
             MainActor.assumeIsolated {
+                // An Easel's open text box: a closing window's views are not told they are going.
+                // ponytail: one being typed in in another window is saved and closed too.
+                NotificationCenter.default.post(name: AppLifecycle.savesDrafts, object: nil)
                 Session.enqueueSave()
                 // Every store the window is holding, not only the one on screen: a window
                 // that has hopped profiles keeps the ones behind it alive, pages and all.
@@ -2612,7 +2627,8 @@ extension TabStore {
         let key = NSApp.keyWindow
         guard let window,
               Windows.raises(hasKey: key != nil, targetIsKey: window.isKeyWindow,
-                             keyIsAttached: key?.parent != nil || key?.sheetParent != nil)
+                             keyIsAttached: key?.parent != nil || key?.sheetParent != nil,
+                             targetInDock: window.isMiniaturized && NSApp.isActive)
         else { return self }
         window.makeKeyAndOrderFront(nil)
         return self
@@ -3219,6 +3235,7 @@ extension TabStore {
             tab.park(url: url, parked)
             destination.palette = nil
             destination.current = tab.id   // selection resumes the parked history, with URL fallback
+            destination.focusPage()        // the bar had the keyboard
             return tab
         }
     }

@@ -19,6 +19,17 @@ import XCTest
             to: .init(x: 650, y: 100), in: bounds))
     }
 
+    func testALongPageIsCapturedWithFewerPixelsRatherThanRefused() throws {
+        XCTAssertEqual(PageCapture.captureScale(for: .init(width: 1400, height: 4000), backing: 2), 2)
+        let long = CGSize(width: 1400, height: 20_000)
+        let scale = try XCTUnwrap(PageCapture.captureScale(for: long, backing: 2))
+        XCTAssertGreaterThan(scale, 1)
+        XCTAssertLessThan(scale, 2)
+        XCTAssertLessThanOrEqual(long.width * long.height * scale * scale, 64_000_001)
+        XCTAssertNil(PageCapture.captureScale(for: .init(width: 1400, height: 40_000), backing: 2))
+        XCTAssertNil(PageCapture.captureScale(for: .init(width: CGFloat.infinity, height: 100), backing: 2))
+    }
+
     private func visiblePage(isPrivate: Bool = true) async throws -> (TabStore, Tab, NSWindow) {
         TestEnvironment.prepare()
         // XCTest pumps WebKit completions for these direct API/responder regressions.

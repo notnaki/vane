@@ -13,6 +13,13 @@ import VaneCore
         _ = f.seed()
         return f
     }
+    func testASecondRunningCopyIsNotTakenForDamagedData() throws {
+        let f = try fixture()
+        let directory = f.library.directory
+        let running = try BackupDirectoryLock(directory)
+        XCTAssertThrowsError(try BackupDirectoryLock(directory)) { XCTAssertTrue($0 is BackupRestore.InstanceInUse) }
+        withExtendedLifetime(running) {}
+    }
     private func rememberedSecurityDecisions(profileID: UUID) throws -> [String: Any] {
         let certificateScope = try XCTUnwrap(CertificateTrust.Scope(profileID: profileID, host: "accounts.example", port: 8443))
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys

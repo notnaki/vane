@@ -133,6 +133,7 @@ import WebKit
         let field = NSTextField(string: name)
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
         field.placeholderString = "Name"
+        field.setAccessibilityLabel("Name")
         alert.accessoryView = field
         alert.addButton(withTitle: "Add")
         alert.addButton(withTitle: "Cancel")

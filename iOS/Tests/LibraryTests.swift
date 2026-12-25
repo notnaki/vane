@@ -37,6 +37,24 @@ import WebKit
         library.remove(favourite.key)
     }
 
+    /// Both lists are kept between redraws, so a change to the records has to reach them.
+    func testBookmarksAndOpenTabsFollowTheRecords() async throws {
+        let library = Library(deviceID: "device-\(UUID())"), profile = UUID()
+        let bookmark = ICloudItem(category: .bookmarks, id: UUID().uuidString, profileID: profile, parentID: nil, fields: [
+            "url": Data(#""https://example.com/kept""#.utf8), "title": Data(#""Kept""#.utf8)])
+        let tab = RemoteTab(id: "mac|\(UUID())", deviceID: "mac-\(UUID())", deviceName: "Mac \(UUID())", profileID: profile,
+                            spaceID: nil, url: URL(string: "https://example.com/open")!, title: "Open", position: 0, at: nil)
+        let open = ICloudItem(category: .openTabs, id: tab.id, profileID: profile, parentID: nil, fields: try ICloudItem.encodedFields(tab))
+        XCTAssertTrue(library.bookmarks(profile: profile).isEmpty)
+        XCTAssertNil(library.remoteTabs.first { $0.device == tab.deviceName })
+        try await library.apply([bookmark, open], deleted: [], enabled: library.categories)
+        XCTAssertEqual(library.bookmarks(profile: profile).first?.links.map(\.title), ["Kept"])
+        XCTAssertEqual(library.remoteTabs.first { $0.device == tab.deviceName }?.tabs, [tab])
+        try await library.apply([], deleted: [bookmark, open], enabled: library.categories)
+        XCTAssertTrue(library.bookmarks(profile: profile).isEmpty)
+        XCTAssertNil(library.remoteTabs.first { $0.device == tab.deviceName })
+    }
+
     /// Incognito tabs never reach iCloud, history or the saved session.
     func testIncognitoLeavesNothing() async throws {
         let library = Library(deviceID: "device-\(UUID())")
@@ -53,6 +71,26 @@ import WebKit
         let saved = try JSONDecoder().decode([Tab.Saved].self, from: Data(contentsOf: Store.directory.appending(path: "tabs.json")))
         XCTAssertFalse(saved.contains { $0.id == tab.id })
         browser.close(tab)
+    }
+
+    /// A write that failed (a full disk) is made again at the next one, not forgotten.
+    func testWhatDidNotReachTheDiskIsSavedLater() async throws {
+        let browser = Browser()
+        browser.switchSpace(Local.space)
+        browser.open(URL(string: "https://example.com/unsaved-\(UUID())")!)
+        let tab = try XCTUnwrap(browser.selected)
+        defer { browser.close(tab); browser.flush(wait: true) }
+        let file = Store.directory.appending(path: "tabs.json")
+        try? FileManager.default.removeItem(at: file)
+        // A folder in the file's place can't be written over.
+        try FileManager.default.createDirectory(at: file.appending(path: "in the way"), withIntermediateDirectories: true)
+        browser.flush(wait: true)
+        try FileManager.default.removeItem(at: file)
+        // The failure is noted on the main actor, ahead of this.
+        await Task { @MainActor in }.value
+        browser.flush(wait: true)
+        let saved = try JSONDecoder().decode([Tab.Saved].self, from: Data(contentsOf: file))
+        XCTAssertTrue(saved.contains { $0.id == tab.id })
     }
 
     /// Idle tabs move to the archive; the tab on screen and ones opened from a pinned tab stay.
@@ -79,6 +117,14 @@ import WebKit
         XCTAssertEqual(browser.selected?.url, idle)
         XCTAssertFalse(browser.archived.contains { $0.id == item.id })
         [kept, current].forEach(browser.close); browser.selected.map(browser.close)
+    }
+
+    /// A clock that was ahead for a while leaves no tab last seen in the future.
+    func testATabSeenWhileTheClockWasAheadCountsFromNow() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.com"))
+        func tab(_ active: Date) -> Tab { Tab(.init(id: UUID(), spaceID: Local.space, url: url, title: "One", home: nil, active: active)) }
+        XCTAssertLessThanOrEqual(tab(Date(timeIntervalSinceNow: 1_000_000)).active, .now)
+        XCTAssertEqual(tab(.distantPast).active, .distantPast)
     }
 
     /// A Space deleted on another device takes no tabs out of reach; deleting one here leaves
@@ -115,6 +161,32 @@ import WebKit
         browser.close(tab)
     }
 
+    /// Clearing synced history on one device takes out the visits made on this one too, and only those.
+    func testAVisitDeletedOnAnotherDeviceLeavesThisOnesHistory() async throws {
+        let library = Library(deviceID: "device-\(UUID())")
+        let browser = Browser()
+        library.syncHistory = true
+        defer { library.syncHistory = false }
+        library.onVisitsDeleted = { browser.forget(published: $0) }
+        func visit(_ name: String) throws -> Visit {
+            browser.open(try XCTUnwrap(URL(string: "https://example.com/\(name)-\(UUID())")))
+            let tab = try XCTUnwrap(browser.selected)
+            tab.onChange()
+            defer { browser.close(tab) }
+            return try XCTUnwrap(browser.history.first { $0.url == tab.url })
+        }
+        let deleted = try visit("deleted"), kept = try visit("kept")
+        let before = Set(library.items.keys)
+        library.addVisit(deleted.url, title: deleted.title, profile: UUID(), at: deleted.at)
+        let item = try XCTUnwrap(library.items.values.first { !before.contains($0.key) })
+        library.addVisit(kept.url, title: kept.title, profile: UUID(), at: kept.at)
+        try await library.apply([], deleted: [item], enabled: library.categories)
+        XCTAssertFalse(browser.history.contains(deleted))
+        XCTAssertTrue(browser.history.contains(kept))
+        browser.forget(kept)
+        library.clearSyncedHistory()
+    }
+
     /// The search sheet's Incognito switch, on and off again, leaves you on the page you had.
     func testTheIncognitoSwitchReturnsToYourPage() throws {
         let browser = Browser()
@@ -129,6 +201,24 @@ import WebKit
         browser.switchSpace(Local.space)
         XCTAssertEqual(browser.selectedID, first.id)
         [first, last].forEach(browser.close)
+    }
+
+    /// Closed by you and by its own page at once, a tab is in Recently Closed once, and the late
+    /// one doesn't close the tab that came back.
+    func testATabClosesOnce() throws {
+        let browser = Browser()
+        browser.switchSpace(Local.space)
+        browser.open(URL(string: "https://example.com/once")!)
+        let tab = try XCTUnwrap(browser.selected)
+        browser.close(tab)
+        tab.onDownloadOnly()
+        XCTAssertEqual(browser.closed.filter { $0.saved.id == tab.id }.count, 1)
+        browser.reopenClosed()
+        let back = try XCTUnwrap(browser.selected)
+        XCTAssertEqual(back.id, tab.id)
+        browser.close(tab)
+        XCTAssertEqual(browser.selectedID, back.id)
+        browser.close(back)
     }
 
     /// Next and Previous Tab go round; a tab opened behind stays there, and Incognito again keeps the page.
