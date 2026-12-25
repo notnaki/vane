@@ -152,6 +152,9 @@ import XCTest
         store.switchTo(space: first)
         let moved = page("moved", in: store), pinned = page("pinned", in: store), stays = page("stays", in: store)
         store.current = moved.id
+        XCTAssertEqual(store.reloading([moved.id, pinned.id], movedTo: second.id, as: .today), [], "nothing to ask them")
+        XCTAssertEqual(store.reloading([moved.id], movedTo: ProfileManager.shared.createSpace(name: "Third", in: store.profileID).id, as: .today),
+                       [moved.id], "never opened: it loads there")
 
         Spaces.move(moved.id, to: second.id, as: .today, from: store)
         Spaces.move(pinned.id, to: second.id, as: .pinned, from: store)

@@ -104,7 +104,7 @@ package actor LocalSuggestionReader {
         init(_ query: String, engine: SearchEngine? = nil) {
             match = SearchMatch(query)
             self.engine = engine
-            fuzzy = match.query.count >= 3
+            fuzzy = match.isFuzzy
         }
     }
 
@@ -118,6 +118,11 @@ package actor LocalSuggestionReader {
             Unmanaged.passUnretained(context).toOpaque(), { ctx, _, values in
                 guard let ctx, let values, let data = sqlite3_user_data(ctx) else { return }
                 let context = Unmanaged<Context>.fromOpaque(data).takeUnretainedValue()
+                if context.engine == nil,
+                   let plain = context.match.plainPage(title: LocalSuggestionReader.bytes(values[0]),
+                                                               url: LocalSuggestionReader.bytes(values[1]), fuzzy: context.fuzzy) {
+                    return sqlite3_result_int(ctx, Int32(plain ?? -1))
+                }
                 let title = sqlite3_value_text(values[0]).map { String(cString: $0) } ?? ""
                 let url = sqlite3_value_text(values[1]).map { String(cString: $0) } ?? ""
                 let score = context.scores.score(title: title, url: url) {
@@ -133,6 +138,12 @@ package actor LocalSuggestionReader {
             withExtendedLifetime(context) {}
         }
         return body()
+    }
+
+    private nonisolated static func bytes(_ value: OpaquePointer?) -> UnsafeBufferPointer<UInt8> {
+        // The text first: asking for it is what settles how many bytes there are.
+        let text = sqlite3_value_text(value)
+        return UnsafeBufferPointer(start: text, count: text == nil ? 0 : Int(sqlite3_value_bytes(value)))
     }
 
     private nonisolated static func text(_ statement: OpaquePointer, _ column: Int32) -> String {
@@ -162,9 +173,11 @@ package actor LocalSuggestionReader {
         }
     }
 
+    /// A field with more bytes than characters holds something other than ASCII, whose case
+    /// and accents LIKE cannot fold. Counting is several times faster than a GLOB for the same.
     private nonisolated static let candidates = """
         (url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\'
-         OR url GLOB '*[^ -~]*' OR title GLOB '*[^ -~]*')
+         OR octet_length(url) <> length(url) OR octet_length(title) <> length(title))
         """
 
     nonisolated static func readBookmarks(_ db: OpaquePointer?, query: String, folderID: String?,
@@ -176,13 +189,15 @@ package actor LocalSuggestionReader {
         let like = "%" + q.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "%", with: "\\%")
             .replacingOccurrences(of: "_", with: "\\_") + "%"
+        // iCloud can bring a bookmark whose folder another Mac deleted: it counts as unfiled.
+        let folder = "SELECT f.id FROM bookmark_folders f WHERE f.id = bookmarks.folder_id"
         var clauses: [String] = []
         if !q.isEmpty { clauses.append(candidates) }
         if folderID != nil { clauses.append("folder_id = ?3") }
-        else if unfiledOnly { clauses.append("folder_id IS NULL") }
+        else if unfiledOnly { clauses.append("NOT EXISTS (\(folder))") }
         let whereSQL = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
         var out: [Bookmark] = []
-        rows(db, sql: "SELECT id, url, title, at, folder_id FROM bookmarks\(whereSQL) ORDER BY at DESC LIMIT ?2",
+        rows(db, sql: "SELECT id, url, title, at, (\(folder)) FROM bookmarks\(whereSQL) ORDER BY at DESC LIMIT ?2",
              pattern: like, limit: q.isEmpty ? limit : -1, folderID: folderID,
              until: { limit >= 0 && out.count >= limit }) {
             let url = text($0, 1), title = text($0, 2)
@@ -288,10 +303,14 @@ package actor LocalSuggestionReader {
             ranked(db, query: query) {
                 rows(db, sql: """
                     WITH scored AS MATERIALIZED (
-                        SELECT id, url, title, at, vane_match(title, url) AS score
-                        FROM visits WHERE \(candidates) \(dates))
-                    SELECT id, url, title, at FROM scored WHERE score >= 0
-                    ORDER BY score DESC, at DESC, id DESC LIMIT ?2
+                        SELECT id, at, vane_match(title, url) AS score
+                        FROM visits WHERE \(candidates) \(dates)),
+                    best AS MATERIALIZED (
+                        SELECT id, at, score FROM scored WHERE score >= 0
+                        ORDER BY score DESC, at DESC, id DESC LIMIT ?2)
+                    SELECT visits.id, visits.url, visits.title, visits.at
+                    FROM best JOIN visits ON visits.id = best.id
+                    ORDER BY best.score DESC, best.at DESC, best.id DESC
                     """, pattern: match.candidatePattern, limit: limit, interval: interval, collect)
             }
         }

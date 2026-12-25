@@ -17,7 +17,8 @@ extension Keybindings {
     }
 
     package static func resetAll() {
-        state = Saved()
+        // Stamped, or the next launch migrates it as an old table and drops new choices.
+        state = Saved(migrated: migration)
     }
 
     /// Every command already holding these keys. Unassigned collides with nothing —

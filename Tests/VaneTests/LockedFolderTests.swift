@@ -317,6 +317,29 @@ import LocalAuthentication
         XCTAssertEqual(store.todayShape.spot(of: secret.id.uuidString)?.parent, inner.id)
     }
 
+    func testClosingATabPassesOverALockedFolderToTheNextOne() throws {
+        for bulk in [false, true] {
+            TestEnvironment.prepare()
+            let store = TabStore(profileID: UUID(), session: [])
+            defer { cleanUp(store) }
+            let above = store.newBlankTab(focus: false)
+            let shown = store.newBlankTab(focus: false)
+            let secret = store.newBlankTab(focus: false)
+            let below = store.newBlankTab(focus: false)
+            let folder = try protected(Folder(name: "Private"))
+            store.todayShape = Pins(entries: [.init(row: .tab(above.id.uuidString)),
+                                             .init(row: .tab(shown.id.uuidString)),
+                                             .init(row: .folder(folder)),
+                                             .init(row: .tab(secret.id.uuidString), parent: folder.id),
+                                             .init(row: .tab(below.id.uuidString))])
+            store.current = shown.id
+            if bulk { store.archiveToday([shown.id]) } else { store.close(shown.id) }
+            XCTAssertEqual(store.current, below.id, "not an empty window while other tabs are open")
+            if bulk { store.archiveToday([below.id]) } else { store.close(below.id) }
+            XCTAssertEqual(store.current, above.id)
+        }
+    }
+
     func testLockedPaneCannotRenderThroughAnotherPaneOfSplit() throws {
         TestEnvironment.prepare()
         let store = TabStore(profileID: UUID(), session: [])
@@ -331,6 +354,10 @@ import LocalAuthentication
         XCTAssertEqual(store.lockedPageFolder?.id, folder.id)
         XCTAssertNil(store.activeSplit)
         XCTAssertFalse(store.onScreenTabs.contains { $0.id == secret.id })
+        // Nothing can join a split nobody can see, so nothing is made to join it either.
+        store.addSplit()
+        store.openLinkInSplit(URL(string: "about:blank")!, beside: publicTab.id)
+        XCTAssertEqual(store.tabs.map(\.id), [secret.id, publicTab.id])
     }
 
     func testExtensionCannotReadOrNavigatePreviouslyRetainedLockedTab() async throws {

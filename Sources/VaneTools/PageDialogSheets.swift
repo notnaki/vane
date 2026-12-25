@@ -11,10 +11,12 @@ import vane
         let alert = StyledAlert()
         weak var window: NSWindow?
         let completion: @MainActor (Bool) -> Void
+        /// "Leave this page?" about a close or a quit, whatever page the tab has by then.
+        let closing: Bool
         var closeObserver: NSObjectProtocol?
 
-        init(window: NSWindow, completion: @escaping @MainActor (Bool) -> Void) {
-            self.window = window; self.completion = completion
+        init(window: NSWindow, closing: Bool = false, completion: @escaping @MainActor (Bool) -> Void) {
+            self.window = window; self.closing = closing; self.completion = completion
         }
 
         func stopObserving() {
@@ -46,6 +48,7 @@ import vane
         if cancellable { alert.addButton(withTitle: "Cancel") }
         if let field {
             field.frame = CGRect(origin: .zero, size: promptFieldSize)
+            field.setAccessibilityLabel(alert.informativeText)
             alert.accessoryView = field
             alert.window.initialFirstResponder = field
         }
@@ -53,6 +56,12 @@ import vane
             alert.showsSuppressionButton = true
             alert.suppressionButton?.title = "Don’t let this site show more dialogs in this tab"
         }
+        show(request, for: tab, site: site)
+    }
+
+    private static func show(_ request: Pending, for tab: Tab, site: String?) {
+        guard let window = request.window else { return }
+        let alert = request.alert
         pending[tab.id] = request
         let id = tab.id
         request.closeObserver = NotificationCenter.default.addObserver(
@@ -65,9 +74,50 @@ import vane
             guard pending[id] === request else { return }
             pending.removeValue(forKey: id)
             request.stopObserving()
-            tab?.dialogPolicy.dismissed(site, suppress: alert.suppressionButton?.state == .on)
-            completion(response == .alertFirstButtonReturn)
+            if let site { tab?.dialogPolicy.dismissed(site, suppress: alert.suppressionButton?.state == .on) }
+            request.completion(response == .alertFirstButtonReturn)
         }
+    }
+
+    /// "Leave this page?", in the browser's own words: a page chooses that it is asked, never
+    /// what it says. True leaves. See `LeavePrompt`.
+    static func askToLeave(_ tab: Tab, names: [String?], navigating: Bool,
+                           completion: @escaping @MainActor (Bool) -> Void) {
+        // Nowhere to ask it: the page goes, as every page did before Vane asked.
+        guard let window = navigating ? tab.existingWeb?.window : LeavePrompt.bringForward(tab),
+              !navigating || window.isVisible else { completion(true); return }
+        // Something is being asked already, so nothing can be answered here. Lose nothing.
+        guard window.attachedSheet == nil, pending[tab.id] == nil else { completion(false); return }
+        // Only a page moving on by itself can keep asking; closing a tab always asks.
+        let site = navigating ? "leave " + (tab.currentURL?.host() ?? "") : nil   // apart from its alerts
+        if let site, tab.dialogPolicy.isSuppressed(site) { completion(true); return }
+        let request = Pending(window: window, closing: !navigating, completion: completion)
+        let alert = request.alert
+        // Over a sheet AppKit turns a logout down by itself, unless the sheet says otherwise.
+        alert.window.preventsApplicationTerminationWhenModal = false
+        alert.messageText = names.count == 1 ? "Leave this page?" : "Leave \(names.count) pages?"
+        alert.informativeText = leaveText(names)
+        alert.symbol = "pencil.and.outline"
+        let leave = alert.addButton(withTitle: "Leave")
+        alert.addButton(withTitle: "Stay").keyEquivalent = "\u{1b}"
+        if navigating {
+            // It can come up while the user is typing in the page: not Return's until seen.
+            leave.isEnabled = false
+            Task { try? await Task.sleep(for: SitePermissionPrompt.armDelay); leave.isEnabled = true }
+        }
+        if let site, tab.dialogPolicy.offersSuppression(site) {
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = "Don’t let this site ask again in this tab"
+        }
+        show(request, for: tab, site: site)
+    }
+
+    static func leaveText(_ names: [String?]) -> String {
+        let shown = names.compactMap { $0 }.prefix(4).map { "“\(PageDialogs.clipped(String($0.prefix(60))))”" }
+        let others = names.count - shown.count
+        guard !shown.isEmpty else { return "Changes you made may not be saved." }
+        let list = shown + (others > 0 ? ["\(others) more"] : [])
+        return "Changes you made on \(list.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) may not be saved."
     }
 
     /// Answers the page dialog showing for a tab, as its OK or Cancel would; `text` fills a
@@ -83,8 +133,11 @@ import vane
     package static func showing(tabID: UUID) -> Bool { pending[tabID] != nil }
 
     /// Resolves WebKit once when navigation, teardown or a closing window ends the dialog.
-    static func cancel(tabID: UUID) {
-        guard let request = pending.removeValue(forKey: tabID) else { return }
+    /// `moved`: a navigation, which leaves a question about closing up. A page that reloads
+    /// itself each time it is asked would otherwise answer Stay, and never close.
+    static func cancel(tabID: UUID, moved: Bool = false) {
+        guard let request = pending[tabID], !(moved && request.closing) else { return }
+        pending.removeValue(forKey: tabID)
         request.stopObserving()
         request.window?.endSheet(request.alert.window, returnCode: .abort)
         request.alert.window.orderOut(nil)

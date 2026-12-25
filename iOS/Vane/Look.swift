@@ -165,6 +165,8 @@ struct SiteIcon: View {
         }
         .frame(width: size, height: size)
         .task(id: host) {
+            // The last site's (another tab's, another page's) doesn't stand in while this one's is on its way.
+            image = nil
             let found = await SiteIcons.icon(for: host)
             // Moved on to another site meanwhile: this icon isn't that one's.
             if !Task.isCancelled { image = found }
@@ -208,14 +210,44 @@ struct SiteIcon: View {
         var answered = true
         for path in ["/apple-touch-icon.png", "/favicon.ico"] {
             guard let url = URL(string: "https://\(host)\(path)") else { continue }
-            guard let (data, response) = try? await session.data(from: url) else { answered = false; continue }
-            guard (response as? HTTPURLResponse)?.statusCode == 200, let image = UIImage(data: data), image.size.width >= 16 else { continue }
+            guard let (bytes, response) = try? await session.bytes(from: url) else { answered = false; continue }
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { bytes.task.cancel(); continue }
+            guard let data = try? await read(bytes) else { answered = false; continue }
+            guard let image = await Task.detached(operation: { Self.image(from: data) }).value else { continue }
             cache[host] = image
             missing[host] = nil
             return image
         }
         if answered { missing[host] = .now }
         return nil
+    }
+    /// As much as the Mac takes for an icon, and no more: a longer answer gives nothing.
+    nonisolated static func read(_ bytes: URLSession.AsyncBytes, limit: Int = 512_000) async throws -> Data {
+        defer { bytes.task.cancel() }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { return Data() }
+            data.append(byte)
+        }
+        return data
+    }
+    /// Drawn small from the start: an icon is shown at 52 points at most.
+    nonisolated static func image(from data: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        func width(_ index: Int) -> Int { size(index)?.width ?? 0 }
+        func size(_ index: Int) -> (width: Int, height: Int)? {
+            guard let found = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
+                  let width = found[kCGImagePropertyPixelWidth] as? Int, let height = found[kCGImagePropertyPixelHeight] as? Int else { return nil }
+            return (width, height)
+        }
+        // An .ico holds several sizes.
+        guard let index = (0..<min(CGImageSourceGetCount(source), 32)).max(by: { width($0) < width($1) }),
+              let size = size(index), (16...4096).contains(size.width), (1...4096).contains(size.height),
+              let small = CGImageSourceCreateThumbnailAtIndex(source, index, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 180,
+                  kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true,
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: small)
     }
 }
 

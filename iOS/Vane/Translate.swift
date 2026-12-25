@@ -28,7 +28,8 @@ import Translation
         Task {
             let result = try? await web.callAsyncJavaScript(Self.collectJS, arguments: ["id": id.uuidString],
                                                             contentWorld: Self.world) as? [String: Any]
-            guard tab.url == url else { return }
+            // Another page or tab is up by now: the alerts below would be about that one.
+            guard tab.url == url, web.window != nil else { return }
             guard let texts = result?["texts"] as? [String], !texts.isEmpty else {
                 problem = "Nothing on this page to translate"; return
             }
@@ -91,7 +92,8 @@ import Translation
         guard job.tab.translation == job.id else { return }
         job.tab.translation = nil
         job.tab.webView.evaluateJavaScript(Self.restoreJS, in: nil, in: Self.world) { _ in }
-        if !cancelled { problem = "Couldn't translate this page" }
+        // Said about the page on screen, as in `toggle`.
+        if !cancelled, job.tab.webView.window != nil { problem = "Couldn't translate this page" }
     }
 }
 

@@ -15,9 +15,30 @@ package struct BlockerSettingsSection: View {
     @State private var url = ""
     @State private var error: String?
     @State private var adding = false
+    /// What Hide cookie banners was just set to, until the list is in or out.
+    @State private var hiding: Bool?
 
     package var body: some View {
         SettingsSection("Content Blocking") {
+            SettingsCard {
+                SettingsRow("Hide cookie banners") {
+                    if hiding == true || subscriptions.cookieBannerList.map({ subscriptions.updating.contains($0.id) }) == true {
+                        Text("Downloading…").font(Look.caption).foregroundStyle(Look.inkSecondary)
+                    }
+                    Toggle("Hide cookie banners", isOn: Binding(get: { hiding ?? (subscriptions.cookieBannerList != nil) }, set: { on in
+                        hiding = on
+                        Task {
+                            defer { hiding = nil }
+                            do { try await subscriptions.hideCookieBanners(on); error = nil }
+                            catch { self.error = error.localizedDescription }
+                        }
+                    }))
+                    .labelsHidden()
+                    .disabled(hiding != nil)
+                }
+                if let list = subscriptions.cookieBannerList, list.lastError != nil { Footnote(subscriptionStatus(list)) }
+                Footnote("Uses EasyList’s list of cookie notices, downloaded daily, wherever ads and trackers are blocked. A notice is hidden, not answered. If a page won’t scroll or work, turn blocking off for that site in Site Controls.")
+            }
             SettingsCard {
                 SettingsRow("Rule status") {
                     Text(status.updating ? "Compiling…" : status.message)
@@ -61,6 +82,7 @@ package struct BlockerSettingsSection: View {
                         .disabled(localSources.updating.contains(item.id))
                     }
                     .padding(.horizontal, Look.cardInset).padding(.vertical, 9)
+                    .accessibilityElement(children: .contain).accessibilityLabel(item.name)
                 }
                 if let failure = localSources.storageError { Footnote(failure) }
                 Footnote("Disk imports are local snapshots and never update over the network. Existing file references are retained (\((UserDefaults.vane.array(forKey: "blockerLists") ?? []).count) legacy references). URL subscriptions below update daily while Vane is running, including after startup and wake.")
@@ -70,6 +92,8 @@ package struct BlockerSettingsSection: View {
                     TextField("https://example.com/filters.txt", text: $url)
                         .textFieldStyle(.roundedBorder)
                         .frame(minWidth: 160, maxWidth: 320)
+                        .accessibilityLabel("Filter list address")
+                        .onSubmit { if !adding, !url.isEmpty { add() } }
                     Button(adding ? "Adding…" : "Add") { add() }
                         .disabled(adding || url.isEmpty)
                 }
@@ -92,8 +116,10 @@ package struct BlockerSettingsSection: View {
                         }
                         .disabled(subscriptions.updating.contains(item.id))
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Look.cardInset)
                     .padding(.vertical, 9)
+                    .accessibilityElement(children: .contain).accessibilityLabel(item.url.lastPathComponent)
                 }
                 if let storageError = subscriptions.storageError { Footnote(storageError) }
                 if let error { Footnote(error) }
@@ -112,6 +138,7 @@ package struct BlockerSettingsSection: View {
         }
         .animation(Motion.reduced ? nil : Look.quick, value: subscriptions.items)
         .animation(Motion.reduced ? nil : Look.quick, value: localSources.items)
+        .onChange(of: error) { if let error { axAnnounce(error) } }
         .task { await localSources.load() }
         .animation(Motion.reduced ? nil : Look.quick, value: status.revision)
     }

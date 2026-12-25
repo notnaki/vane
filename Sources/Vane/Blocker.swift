@@ -9,8 +9,8 @@ import VaneCore
 /// request never leaves the machine.
 ///
 /// ponytail: this converts a documented *subset* of EasyList syntax, not all of it.
-/// WebKit's trigger vocabulary genuinely cannot express the rest (no `$important`, no
-/// `$redirect`, or procedural selectors), so anything outside
+/// WebKit's trigger vocabulary genuinely cannot express the rest (no `$redirect`
+/// or procedural selectors), so anything outside
 /// the subset is counted and dropped rather than half-translated into a rule that quietly
 /// blocks the wrong thing. Upgrade path the day that stops being enough: vendor AdGuard's
 /// SafariConverter instead of growing this file.
@@ -30,7 +30,11 @@ import VaneCore
     package static func setEnabled(_ on: Bool, for profileID: UUID) {
         if profileID == Profile.incognito.id { incognitoEnabled = on }
         else { UserDefaults.vane.set(on, forKey: ProfileManager.defaultsKey("blockerEnabled", profileID)) }
-        refresh()
+        // The lists already compiled are enough for the switch itself, so a reload right after
+        // it shows the difference. Reading every source again can take seconds, and only
+        // turning blocking on can need it: the sources may have changed while it was off.
+        reattachAll()
+        if on { refresh() } else { SiteChanges.shared.bump() }
     }
 
     private static var privateSiteExceptions: [String] = []
@@ -170,10 +174,14 @@ import VaneCore
     package nonisolated static var importedDirectory: URL { Store.directory.appendingPathComponent("FilterLists", isDirectory: true) }
 
     package nonisolated static func excluding(_ hosts: [String], from json: String) throws -> String {
-        let rules = try JSONDecoder().decode([BlockRule].self, from: Data(json.utf8)) + siteExceptionRules(hosts)
+        // `convert` wrote this array with the same encoder, so the exception goes on its end as
+        // text: reading and writing every rule again gives the same bytes, seconds later.
+        guard json.first == "[", json.last == "]" else { throw BlockerFiles.Failure("The filter rules are damaged.") }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
-        return String(decoding: try encoder.encode(rules), as: UTF8.self)
+        let added = String(decoding: try encoder.encode(siteExceptionRules(hosts)), as: UTF8.self)
+        if json == "[]" { return added }
+        return added == "[]" ? json : json.dropLast() + "," + added.dropFirst()
     }
 }
 

@@ -32,13 +32,27 @@ extension EaselWindow {
     func update(_ session: EaselSession, browser: TabStore) {
         rootView = EaselWorkspace(session: session, browser: browser)
     }
-    @objc func undo(_ sender: Any?) { session.undo() }
-    @objc func redo(_ sender: Any?) { session.redo() }
+    /// Text views and live pages leave undo to the window, which comes after this view in the
+    /// responder chain: ⌘Z while typing is the text's until it has nothing left to take back.
+    /// The name is saved as it is typed, so each letter taken back there would be an edit of its own.
+    private var typing: UndoManager? {
+        guard !session.naming, let view = window?.firstResponder, view is NSTextView || view is WKWebView else { return nil }
+        return view.undoManager
+    }
+    private func leaveText() {
+        if window?.firstResponder is NSTextView { window?.makeFirstResponder(self) }
+    }
+    @objc func undo(_ sender: Any?) {
+        if let typing, typing.canUndo { typing.undo() } else { leaveText(); session.undo() }
+    }
+    @objc func redo(_ sender: Any?) {
+        if let typing, typing.canRedo { typing.redo() } else { leaveText(); session.redo() }
+    }
     @objc func paste(_ sender: Any?) { session.paste() }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let id = session.selected else { return false }
-        if item.action == #selector(undo(_:)) { return session.repository.canUndo(id) }
-        if item.action == #selector(redo(_:)) { return session.repository.canRedo(id) }
+        if item.action == #selector(undo(_:)) { return typing?.canUndo == true || session.repository.canUndo(id) }
+        if item.action == #selector(redo(_:)) { return typing?.canRedo == true || session.repository.canRedo(id) }
         return true
     }
 }
@@ -126,7 +140,7 @@ private struct EaselEditor: View {
                             textEditingChanged: { id, active in
                                 if active { inlineEditing = id } else if inlineEditing == id { inlineEditing = nil }
                             },
-                            draw: drawingGesture)
+                            draw: drawingGesture, changeText: { changeItem($0, failed: $1) })
                 .scaleEffect(zoom, anchor: .topLeading)
                 .frame(width: EaselStore.canvasWidth * zoom, height: EaselStore.canvasHeight * zoom, alignment: .topLeading)
                 .focusable().focusEffectDisabled().focused($canvasFocused)
@@ -188,7 +202,8 @@ private struct EaselEditor: View {
         // Saves land after the typing that made them, so while the name is being typed what
         // comes back is an older one; and only typing is an edit, never a name coming back.
         .onChange(of: board.title) { if !titleFocused { title = board.title } }
-        .onChange(of: titleFocused) { if !titleFocused, repository.pendingWrites == 0 { title = board.title } }
+        .onChange(of: titleFocused) { session.naming = titleFocused; if !titleFocused, repository.pendingWrites == 0 { title = board.title } }
+        .onDisappear { session.naming = false }
         .onChange(of: board.items) {
             session.pruneLiveItems()
         }
@@ -309,11 +324,16 @@ private struct EaselEditor: View {
     }
     private func selectTool() { hand = false; drawing = false; canvasFocused = true }
     private func duplicateItem() {
-        guard var item = board.items.first(where: { $0.id == selected }) else { return }
-        item.id = UUID()
-        item = EaselItemLayout.moved(item, translation: CGSize(width: 24, height: 24), zoom: 1)
-        // Duplicates keep their relative canvas position, including notes and images.
-        if session.edit({ $0.items.append(item) }) { selected = item.id }
+        guard let selected, board.items.contains(where: { $0.id == selected }) else { return }
+        session.saveDrafts()
+        let copy = UUID()
+        // Copied from the board as the edits before this one leave it, open text box included.
+        if session.edit({ board in
+            guard var item = board.items.first(where: { $0.id == selected }) else { return }
+            item.id = copy
+            // Duplicates keep their relative canvas position, including notes and images.
+            board.items.append(EaselItemLayout.moved(item, translation: CGSize(width: 24, height: 24), zoom: 1))
+        }) { self.selected = copy }
     }
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
         guard inlineEditing == nil else { return .ignored }
@@ -377,9 +397,9 @@ private struct EaselEditor: View {
         }.buttonStyle(TactileButtonStyle()).vaneTooltip(parts[0], shortcut: shortcut).accessibilityLabel(title)
             .accessibilityAddTraits(active ? [.isSelected] : [])
     }
-    @discardableResult private func changeItem(_ item: EaselItem) -> Bool {
+    @discardableResult private func changeItem(_ item: EaselItem, failed: (@MainActor () -> Void)? = nil) -> Bool {
         guard let original = board.items.first(where: { $0.id == item.id }) else { return false }
-        return session.edit { board in
+        return session.edit(failed: failed) { board in
             if let index = board.items.firstIndex(where: { $0.id == item.id }) {
                 board.items[index] = EaselItemLayout.merging(item, from: original, into: board.items[index])
             }
@@ -387,6 +407,7 @@ private struct EaselEditor: View {
     }
     private func deleteItem() {
         guard let selected else { return }
+        session.saveDrafts()  // so Undo brings the item back with what was typed in it
         session.edit { $0.items.removeAll { $0.id == selected } }
         self.selected = nil
     }
@@ -403,16 +424,13 @@ private struct EaselEditor: View {
         for url in panel.urls {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            session.perform {
-                guard let image = NSImage(contentsOf: url) else { throw EaselStore.Failure.invalid }
-                session.add(try EaselWindow.imageItem(image, title: url.lastPathComponent))
-            }
+            session.addPicture(url)
         }
     }
     private func paste() { session.paste() }
     /// For a copy or an export, which reads what is saved: an open text box saves first, as on quit.
     private func afterTyping(_ work: @escaping @MainActor () async throws -> Void) {
-        NotificationCenter.default.post(name: AppLifecycle.savesDrafts, object: nil)
+        session.saveDrafts()
         session.performAsync(mutation: false, work)
     }
     private func exportBoard() {
@@ -507,13 +525,14 @@ private struct EaselCanvas: View {
     let change: (EaselItem) -> Bool
     var textEditingChanged: (UUID, Bool) -> Void = { _, _ in }
     let draw: ([EaselPoint]) -> Void
+    var changeText: (EaselItem, @escaping @MainActor () -> Void) -> Bool = { _, _ in true }
     var interactive = true
     var body: some View {
         ZStack(alignment: .topLeading) {
             EaselColors.paper.onTapGesture { select(nil) }
             ForEach(items) { item in
                 EaselCard(item: item, selected: selected == item.id, profileID: profileID,
-                          live: liveItems.contains(item.id), zoom: zoom, editRequest: editRequest, toggleLive: { toggleLive(item.id) }, select: { select(item.id) }, edit: { edit(item) }, annotate: { annotate(item.id) }, change: change, textEditingChanged: { textEditingChanged(item.id, $0) }, interactive: interactive)
+                          live: liveItems.contains(item.id), zoom: zoom, editRequest: editRequest, toggleLive: { toggleLive(item.id) }, select: { select(item.id) }, edit: { edit(item) }, annotate: { annotate(item.id) }, change: change, textEditingChanged: { textEditingChanged(item.id, $0) }, changeText: changeText, interactive: interactive)
                     .offset(x: item.x, y: item.y)
                     .allowsHitTesting(!drawing && !hand)
             }
@@ -550,6 +569,8 @@ struct EaselCard: View {
     let annotate: () -> Void
     let change: (EaselItem) -> Bool
     let textEditingChanged: (Bool) -> Void
+    /// `change` for the text box: the closure runs if the write then fails.
+    var changeText: (EaselItem, @escaping @MainActor () -> Void) -> Bool = { _, _ in true }
     var interactive = true
     @State private var textEditing = false
     @State var liveElsewhere: String?
@@ -660,8 +681,14 @@ struct EaselCard: View {
     }
     private func saveText() {
         guard textEditing else { return }
-        var updated = item; updated.text = String(textDraft.prefix(100_000))
-        if change(updated) { textEditing = false; textEditingChanged(false) }
+        let typed = textDraft
+        var updated = item; updated.text = String(typed.prefix(100_000))
+        let accepted = changeText(updated) {
+            // A full disk, or Easels at their size limit: the words go back in the box.
+            guard !textEditing else { return }
+            textDraft = typed; textEditing = true; textEditingChanged(true)
+        }
+        if accepted { textEditing = false; textEditingChanged(false) }
     }
     private func move(dx: Double, dy: Double) {
         var moved = item
@@ -711,6 +738,7 @@ struct EaselCard: View {
                             .buttonStyle(.plain).vaneTooltip(live ? "Pause live view" : "View source page live")
                             .accessibilityLabel(live ? "Pause live view" : "View source page live")
                         Link(destination: url) { Image(systemName: "arrow.up.right") }.vaneTooltip("Open source page")
+                            .accessibilityLabel("Open source page")
                     }
                 }.foregroundStyle(EaselColors.ink).padding(12)
             }
@@ -772,6 +800,8 @@ private struct EaselItemEditor: View {
     @State var item: EaselItem
     let save: @MainActor (EaselItem) async -> Bool
     @Environment(\.dismiss) private var dismiss
+    private static let invalidText = "Enter a valid http or https address."
+    private static let failedText = "Your changes could not be saved. They are still here; try again."
     @State private var invalid = false
     @State private var saveFailed = false
     @State private var saving = false
@@ -790,17 +820,19 @@ private struct EaselItemEditor: View {
                 TextField("Title", text: $item.text)
                 if item.kind == .link || !item.source.isEmpty { TextField("https://…", text: $item.source) }
             }
-            if invalid { Text("Enter a valid http or https address.").foregroundStyle(.red).font(.callout) }
-            if saveFailed { Text("Your changes could not be saved. They are still here; try again.").foregroundStyle(.red).font(.callout) }
+            if invalid { Text(Self.invalidText).foregroundStyle(.red).font(.callout) }
+            if saveFailed { Text(Self.failedText).foregroundStyle(.red).font(.callout) }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
                     item.source = item.source.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if (item.kind == .link || !item.source.isEmpty) && EaselItem.webURL(item.source) == nil { invalid = true; return }
+                    saveFailed = false
+                    invalid = (item.kind == .link || !item.source.isEmpty) && EaselItem.webURL(item.source) == nil
+                    if invalid { axAnnounce(Self.invalidText); return }
                     saving = true
                     Task { @MainActor in
-                        if await save(item) { dismiss() } else { saveFailed = true }
+                        if await save(item) { dismiss() } else { saveFailed = true; axAnnounce(Self.failedText) }
                         saving = false
                     }
                 }.keyboardShortcut(.defaultAction).disabled(saving)

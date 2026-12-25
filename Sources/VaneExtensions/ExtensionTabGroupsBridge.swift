@@ -187,6 +187,8 @@ extension ExtensionTabGroupsAPI {
               // The tab events of an extension that may read addresses but was given none.
               if (reads) {
                 const last = new Map();
+                // Also of an event that has its address: a site without access may be left and come back to.
+                const keep = tab => last.set(tab.id, {url: tab.url, title: tab.title, favIconUrl: tab.favIconUrl});
                 let queue = Promise.resolve();
                 for (const [event, at] of [[tabs.onCreated, 0], [tabs.onUpdated, 2]]) {
                   const keys = ['addListener', 'removeListener', 'hasListener'];
@@ -194,6 +196,7 @@ extension ExtensionTabGroupsAPI {
                   const own = new WeakMap();
                   const make = listener => (...args) => {
                     const tab = args[at];
+                    if (tab?.url && at === 2) keep(tab);
                     if (!tab || tab.url) return listener(...args);
                     queue = queue.then(() => annotate([tab])).then(() => {
                       if (at === 2) {
@@ -204,7 +207,7 @@ extension ExtensionTabGroupsAPI {
                           if (tab[key] !== undefined && tab[key] !== before?.[key]) change[key] ??= tab[key];
                         args[1] = change;
                         // After every listener of this event has compared.
-                        queueMicrotask(() => last.set(tab.id, {url: tab.url, title: tab.title, favIconUrl: tab.favIconUrl}));
+                        queueMicrotask(() => keep(tab));
                       }
                       listener(...args);
                     }).catch(error => console.error(error));

@@ -184,6 +184,46 @@ do {
     catch { check("write failure preserves errno and working app", (error as NSError).domain == NSPOSIXErrorDomain && label(target) == "old") }
 }
 do {
+    // A standard account opening the copy an administrator has just updated.
+    let (source, target) = try scene("read-only-account")
+    try install(source, target)
+    let parent = target.deletingLastPathComponent()
+    try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: parent.path)
+    let opened = BundleReplacement.beginLaunch(at: target)
+    try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path)
+    check("an account that cannot recover an update still opens the installed copy",
+          opened == .unchanged && label(target) == "new" && fm.fileExists(atPath: journal(target).path)
+              && BundleReplacement.beginLaunch(at: target) == .waitingForHealth)
+}
+do {
+    // The previous copy belongs to another administrator: it can be renamed, not deleted.
+    let (source, target) = try scene("undeletable-previous")
+    try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: target.path)
+    try install(source, target)
+    let previous = stages(target)[0]
+    let first = BundleReplacement.beginLaunch(at: target)
+    let healthy = BundleReplacement.markHealthy(at: target)
+    check("a previous copy that cannot be deleted does not hold the record",
+          first == .waitingForHealth && healthy && !fm.fileExists(atPath: journal(target).path)
+              && fm.fileExists(atPath: previous.path))
+    check("...nor the next launch", BundleReplacement.beginLaunch(at: target) == .unchanged)
+    try install(source, target)
+    check("...nor the next update", fm.fileExists(atPath: journal(target).path) && label(target) == "new")
+    try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: previous.path)
+}
+do {
+    let (source, target) = try scene("second-relocation")
+    for _ in 0..<2 {
+        try BundleReplacement.install(source: source, at: target, keepPrevious: true,
+            verify: { label($0) == "new" }, mayReplaceTarget: { _ in true })
+        _ = BundleReplacement.beginLaunch(at: target)
+        BundleReplacement.markHealthy(at: target)
+    }
+    let kept = try fm.contentsOfDirectory(at: target.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+        .filter { $0.lastPathComponent.hasPrefix(".Vane.app.vane-backup-") }
+    check("only the newest displaced copy is kept", kept.count == 1 && label(kept[0]) == "new")
+}
+do {
     let (source, target) = try scene("unavailable")
     let obstruction = target.deletingLastPathComponent().appendingPathComponent("file")
     try Data("unrelated".utf8).write(to: obstruction)

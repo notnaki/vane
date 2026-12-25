@@ -58,6 +58,14 @@ import SwiftUI
         XCTAssertGreaterThan(Palette.score("doc", "mydoc doc")!, Palette.score("doc", "mydocdoc")!)
     }
 
+    func testAWordInsideATabsAddressIsStillASearch() {
+        for query in ["watch", "com", "https", "www"] {
+            XCTAssertFalse(Palette.strong(query, title: "Cat video", url: "https://www.youtube.com/watch?v=1"), query)
+        }
+        XCTAssertTrue(Palette.strong("yout", title: "Cat video", url: "https://www.youtube.com/watch?v=1"))
+        XCTAssertTrue(Palette.strong("vane", title: "Passwords", url: "vane://settings/passwords"))
+    }
+
     func testTypedURLCannotBeDisplacedByATabTitle() {
         for query in ["https://bank.example/login", "bank.example/login", "http://localhost:8080/login",
                       "[::1]:8080/login", "mailto:ada@example.com"] {

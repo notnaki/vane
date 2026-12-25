@@ -60,7 +60,7 @@ struct ReadingQueuePane: View {
     private var request: Request { .init(query: library.query, filter: filter, profileIDs: profileIDs, revisions: collection.revisions) }
     private func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
     private func perform(_ work: @escaping @MainActor () async throws -> Void) {
-        Task { do { try await work(); message = nil } catch { message = error.localizedDescription } }
+        Task { do { try await work(); message = nil } catch { message = error.localizedDescription; axAnnounce(error.localizedDescription) } }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: Look.inset) {

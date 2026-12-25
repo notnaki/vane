@@ -16,6 +16,8 @@ import WebKit
         package var answer = ""
         package var pending = true
         package var failed = false
+        /// Why, when the AI provider said so.
+        package var reason: String?
 
         package init(question: String, answer: String = "", pending: Bool = true, failed: Bool = false) {
             self.question = question
@@ -46,13 +48,18 @@ import WebKit
             tab.documentCommitHooks[ObjectIdentifier(self)] = { [weak self] in self?.reset() }
         }
         let history = turns.filter { !$0.failed && !$0.answer.isEmpty }.map { (question: $0.question, answer: $0.answer) }
-        turns.append(Turn(question: question))
+        let turn = Turn(question: question), id = turn.id
+        turns.append(turn)
         let isPrivate = tab.isPrivate
         task = Task { [weak self] in
             var answer = ""
             let text = await Self.text(of: web)
             if !text.isEmpty {
-                for await element in AIHooks.askStream(text, question, history, isPrivate) {
+                let failed: @MainActor (String) -> Void = { [weak self] reason in
+                    guard let self, let at = self.turns.firstIndex(where: { $0.id == id }) else { return }
+                    self.turns[at].reason = reason
+                }
+                for await element in AIHooks.askStream(text, question, history, isPrivate, failed) {
                     guard let self, !Task.isCancelled else { return }
                     answer = element.trimmingCharacters(in: .whitespacesAndNewlines)
                     self.update { $0.answer = answer }
@@ -60,7 +67,7 @@ import WebKit
             }
             guard let self, !Task.isCancelled else { return }
             self.update { $0.pending = false; $0.failed = answer.isEmpty }
-            axAnnounce(answer.isEmpty ? "No answer" : answer)
+            axAnnounce(answer.isEmpty ? self.turns.last?.reason ?? "No answer" : answer)
         }
         return true
     }

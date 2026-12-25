@@ -14,6 +14,33 @@ import XCTest
             resumeData: Data("bplist00".utf8) + Data(repeating: 0, count: 64)))
     }
 
+    func testAFailureReadsAsWholeSentences() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = Downloads(directory: root, sandboxed: true)
+        let row = manager.add(.init(name: "file.bin", state: "running"))
+        manager.finish(row, error: "The network connection was lost.", resumeData: nil)
+        XCTAssertEqual(row.subtitle, "The network connection was lost. Retry starts from the beginning.")
+        XCTAssertNil(Downloads.refusal(status: 200))
+        XCTAssertNil(Downloads.refusal(status: 206))
+        XCTAssertNotNil(Downloads.refusal(status: 404))
+    }
+
+    func testQuittingLeavesNoHalfFileOfAPrivateDownload() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for (id, kept) in [(UUID(), true), (Profile.incognito.id, false)] {
+            let file = root.appendingPathComponent("movie \(id).mp4")
+            try Data("half".utf8).write(to: file)
+            let manager = Downloads(profileID: id, directory: root, sandboxed: true)
+            manager.add(.init(name: file.lastPathComponent, destination: file, total: 10, received: 4, state: "paused"))
+            manager.pauseAll()
+            XCTAssertEqual(FileManager.default.fileExists(atPath: file.path), kept)
+        }
+    }
+
     func testRepeatedResumeDoesNotMutateCompletedOrRunningRows() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

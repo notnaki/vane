@@ -22,7 +22,9 @@ import Combine
 /// call, no availability dance, and it works from inside any of these views. Ceiling: it
 /// is fire-and-forget, so there is no way to know whether it was actually spoken.
 @MainActor package func axAnnounce(_ text: String) {
-    NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+    // Nothing to say would still cut off what is being said. No app in model-only tests.
+    guard !text.isEmpty, let app = NSApp as NSApplication? else { return }
+    NSAccessibility.post(element: app, notification: .announcementRequested,
                          userInfo: [.announcement: text,
                                     .priority: NSAccessibilityPriorityLevel.high.rawValue])
 }
@@ -3462,7 +3464,7 @@ private struct FavoriteTile: View {
             .accessibilityAction(named: "Rename Tab") { store.renamingTab = tab.id }
             .accessibilityAction(named: "Unfavourite Tab") { store.toggleFavourite(tab.id) }
             .accessibilityAction(named: "Pin Tab") { store.move(tab.id, to: .pinned) }
-            .accessibilityAction(named: "Close Tab") { store.close(tab.id) }
+            .accessibilityAction(named: "Close Tab") { store.archive(tab.id) }
             .favouritePreview(tab: tab, store: store, hover: favouriteHover) { previewFocusRequested = true }
             .overlay(alignment: .topTrailing) {
                 PeekBadge(source: tab.id).offset(x: Look.peekBadgeSize / 3)   // top flush with the tile, as Arc's
@@ -4274,12 +4276,14 @@ struct TabDrop: DropDelegate {
         // *before* the target means each next tab goes after the one just placed, so the run
         // keeps its order instead of arriving inside out.
         var anchor = target
-        for id in moving {
-            guard let here = anchor else { store.move(id, to: into); continue }
-            // A tab dropped onto itself — the target's own row was in the selection — is
-            // already where it belongs; it still becomes the anchor for the rest of the run.
-            if id != here.id { store.drop(id, onto: here.id, after: after || id != moving.first) }
-            anchor = store.tabs.first { $0.id == id } ?? here
+        store.movingTogether {
+            for id in moving {
+                guard let here = anchor else { store.move(id, to: into); continue }
+                // A tab dropped onto itself — the target's own row was in the selection — is
+                // already where it belongs; it still becomes the anchor for the rest of the run.
+                if id != here.id { store.drop(id, onto: here.id, after: after || id != moving.first) }
+                anchor = store.tabs.first { $0.id == id } ?? here
+            }
         }
         return true
     }
@@ -4654,6 +4658,8 @@ private struct SpaceMenu: View {
 }
 
 @MainActor func moveSpaceAsync(_ space: Space, to profile: Profile, from store: TabStore) async {
+    // Every page loads again in the other profile: asked as a close is.
+    guard profile.id != space.profileID, await LeavePrompt.cleared(LeavePrompt.pages(of: space)) else { return }
     await SpaceToolsHooks.moveSpaceAsync(space, profile, store)
 }
 
@@ -5686,12 +5692,14 @@ private struct FolderDrop: DropDelegate {
         // Every row lands next to the *folder*, not next to the one before it, so a run
         // dropped below one has to be laid down bottom-first to come out in the order it
         // was drawn. Into the folder, and above it, in-order is already right.
-        switch where_ {
-        case .inside: moving.forEach { store.move($0, into: folder.id, in: shape) }
-        case .before: moving.forEach { store.drop($0, beside: folder.id, after: false, in: shape) }
-        case .after:  moving.reversed().forEach {
-            store.drop($0, beside: folder.id, after: true, in: shape)
-        }
+        store.movingTogether {
+            switch where_ {
+            case .inside: moving.forEach { store.move($0, into: folder.id, in: shape) }
+            case .before: moving.forEach { store.drop($0, beside: folder.id, after: false, in: shape) }
+            case .after:  moving.reversed().forEach {
+                store.drop($0, beside: folder.id, after: true, in: shape)
+            }
+            }
         }
         // A tab takes the folder's own section, in it or beside it. See `TabDrop.performDrop`.
         store.selectionLanded(tabs, in: shape == \TabStore.todayShape ? .today : .pinned)
@@ -6415,8 +6423,10 @@ struct SplitMenu: View {
         if let lead, lead.kind == .today {
             Button("Archive Tabs Below") {
                 let below = store.todayBelow(lead.id)
-                store.archiveToday(below.map(\.id))
-                axAnnounce("Archived \(below.count) tab\(below.count == 1 ? "" : "s").")
+                store.leaving(below) {
+                    store.archiveToday(below.map(\.id))
+                    store.announceArchived(below.count)
+                }
             }
             .disabled(store.todayBelow(lead.id).isEmpty)
         }
@@ -6848,7 +6858,8 @@ private struct TabRowContent: View {
         // Favourites and pinned tabs are not "other tabs" — they stay whatever happens, and
         // neither do the panes of this tab's own split, which are one row with it.
         let keep = Set(store.split(containing: tab.id)?.tabs ?? [tab.id])
-        store.archiveToday(store.tabs.filter { !keep.contains($0.id) && $0.kind == .today }.map(\.id))
+        let others = store.tabs.filter { !keep.contains($0.id) && $0.kind == .today }
+        store.leaving(others) { [store] in store.archiveToday(others.map(\.id)) }
     }
 }
 
@@ -6911,8 +6922,12 @@ package struct TabMenu: View {
         RegenerateTitleItem(tab: tab)
         Button("Duplicate") { TabActions.duplicate(tab, in: store) }
             .disabled(tab.currentURL == nil)
-        Button("Reload") { tab.reload() }
-            .disabled(tab.currentURL == nil)
+        Button("Reload") {
+            // A page out of sight is taken to be moving on by itself, and not asked about.
+            guard tab.existingWeb?.isOutOfSight == true else { return tab.reload() }
+            store.leaving([tab]) { tab.leaveAgreed = true; tab.reload() }
+        }
+        .disabled(tab.currentURL == nil)
         Button(TabAudio.isMuted(tab) ? "Unmute" : "Mute") { TabAudio.toggleMute(tab) }
         Divider()
         SplitItems(store: store, tab: tab)
@@ -6990,8 +7005,10 @@ package struct TabMenu: View {
     /// Arc's "Archive Tabs Below": everything after this one in Today, and nothing above it.
     private func archiveBelow() {
         let below = store.todayBelow(tab.id)
-        store.archiveToday(below.map(\.id))
-        axAnnounce("Archived \(below.count) tab\(below.count == 1 ? "" : "s").")
+        store.leaving(below) { [store] in
+            store.archiveToday(below.map(\.id))
+            store.announceArchived(below.count)
+        }
     }
 }
 

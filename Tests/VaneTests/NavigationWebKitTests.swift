@@ -54,6 +54,18 @@ import XCTest
         XCTAssertFalse(tab.leftPage(login))
     }
 
+    /// Back between two addresses of one page loads nothing, so nothing said it was over, and
+    /// password fill stood aside until the next real page.
+    func testBackWithinAPageLeavesNothingPending() async throws {
+        try await load("/one")
+        let one = try server.url("/one"), two = try server.url("/two")
+        _ = try await tab.web.evaluateJavaScript("history.pushState({}, '', '/two'); void 0")
+        try await compatibilityWait { self.tab.currentURL == two }
+        tab.back()
+        try await compatibilityWait { self.tab.currentURL == one && self.tab.leftPage(two) }
+        XCTAssertEqual(tab.address, one.absoluteString)
+    }
+
     /// A waking tab names its page before anything of it has arrived. Stopped there, WebKit has
     /// no url left, and a tab without one is not saved.
     func testStopKeepsTheAddressOfATabThatWasWaking() async throws {
@@ -70,6 +82,53 @@ import XCTest
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(tab.currentURL, sleeper)
         XCTAssertEqual(tab.address, sleeper.absoluteString)
+    }
+
+    /// Woken with no network, a tab shows the error page. Try Again brings back the tab that slept,
+    /// not the error page's own place in the Back list.
+    func testTryAgainAfterAFailedWakeKeepsTheBackList() async throws {
+        let first = try server.url("/first"), sleeper = try server.url("/sleeper")
+        try await load("/first")
+        try await load("/sleeper")
+        tab.suspend()
+        server.heldPaths.insert("/sleeper")
+        tab.resume()
+        try await compatibilityWait { self.tab.loading && self.server.requests.filter { $0.hasPrefix("GET /sleeper ") }.count == 2 }
+        tab.webView(tab.web, didFailProvisionalNavigation: tab.navigationState.active,
+                    withError: URLError(.notConnectedToInternet, userInfo: [NSURLErrorFailingURLErrorKey: sleeper]))
+        try await compatibilityWait { self.tab.displayingNavigationError && !self.tab.loading }
+        server.heldPaths.remove("/sleeper")
+        _ = try? await tab.web.evaluateJavaScript("location.reload(); void 0")
+        try await compatibilityWait { self.tab.title == "Page /sleeper" && !self.tab.displayingNavigationError && !self.tab.loading }
+        XCTAssertEqual(tab.web.backForwardList.backList.map(\.url), [first])
+    }
+
+    /// Stop while a tab wakes, then Reload, did nothing: WebKit has no page to reload yet.
+    func testReloadAfterStoppingAWakingTabKeepsTheBackList() async throws {
+        let first = try server.url("/first")
+        try await load("/first")
+        try await load("/sleeper")
+        tab.suspend()
+        server.heldPaths.insert("/sleeper")
+        tab.resume()
+        try await compatibilityWait { self.tab.loading && self.server.requests.filter { $0.hasPrefix("GET /sleeper ") }.count == 2 }
+        tab.stop()
+        try await compatibilityWait { !self.tab.web.isLoading && self.tab.web.url == nil }
+        server.heldPaths.remove("/sleeper")
+        tab.reload()
+        try await compatibilityWait {
+            self.server.requests.filter { $0.hasPrefix("GET /sleeper ") }.count == 3 && !self.tab.loading && !self.tab.web.isLoading
+        }
+        XCTAssertEqual(tab.web.backForwardList.backList.map(\.url), [first])
+    }
+
+    /// Go Back on a certificate warning cancels the load. In a new tab that left no address.
+    func testACancelledFirstLoadKeepsItsAddress() throws {
+        let asked = try server.url("/asked")
+        let load = try XCTUnwrap(tab.web.load(URLRequest(url: asked)))
+        tab.webView(tab.web, didFailProvisionalNavigation: load, withError: URLError(.cancelled))
+        XCTAssertEqual(tab.address, asked.absoluteString)
+        XCTAssertEqual(tab.currentURL, asked)
     }
 
     func testPOSTReloadRequiresConsentInsteadOfRepeatingSubmission() async throws {
@@ -92,6 +151,19 @@ import XCTest
         XCTAssertEqual(server.submissions.count, 1, "History may restore a cached form result but cannot silently send it again")
         let location = try await tab.web.evaluateJavaScript("location.href") as? String
         XCTAssertEqual(tab.address, location)
+    }
+
+    /// The error page has the form's address and nothing you typed: Try Again asked the site for
+    /// that address and lost the form.
+    func testAFormThatCouldNotBeSentIsKeptForTryAgain() async throws {
+        server.pages["/form"] = "<title>Form</title><form method='post' action='http://127.0.0.1:2/submit'><input name='value' value='once'></form>"
+        try await load("/form")
+        _ = try await tab.web.evaluateJavaScript("document.forms[0].submit()")
+        try await compatibilityWait { self.tab.displayingNavigationError && !self.tab.loading }
+        XCTAssertEqual(tab.failedForm?.httpMethod, "POST")
+        XCTAssertEqual(tab.failedForm?.httpBody, Data("value=once".utf8))
+        try await load("/after-form")
+        XCTAssertNil(tab.failedForm)
     }
 
     /// Under memory pressure WebKit stops a site's service worker as soon as its last page
@@ -142,12 +214,17 @@ import XCTest
 
     func testSimulatedHTTPSFailureNeverClaimsSecureConnection() async throws {
         let failed = URL(string: "https://unreachable.invalid/page")!
+        tab.kind = .pinned
+        tab.replaceHome(with: failed)
         tab.show(URLError(.cannotConnectToHost, userInfo: [NSURLErrorFailingURLErrorKey: failed]), in: tab.web)
         try await compatibilityWait { self.tab.title == "Connection refused" && !self.tab.loading }
         let model = SiteControlModel(tab)
         XCTAssertNotEqual(model.glyph, "lock")
         XCTAssertNotEqual(model.connection, "Connection is secure")
         XCTAssertFalse(tab.history.recent().contains { $0.url == failed.absoluteString })
+        // Nor is the page called that, on disk or as a pin.
+        XCTAssertEqual(tab.snapshot.title, "")
+        XCTAssertNil(TidyTitles.pinnedName(for: failed, in: tab.profileID))
     }
 
     func testALocalPageCannotCopyAnotherLocalFileIntoDownloads() async throws {
@@ -163,6 +240,9 @@ import XCTest
         _ = try await tab.web.evaluateJavaScript("location.href = 'History.sqlite'; void 0")
         try await Task.sleep(for: .seconds(1.5))
         XCTAssertTrue(Downloads.manager(for: tab.profileID).items.isEmpty)
+        // Typed, it is refused as well, and the page that stays keeps its name.
+        tab.go(secret)
+        XCTAssertEqual(tab.title, "Local")
     }
 
     func testADownloadLinkDownloadsOncePerInputWithoutLoading() async throws {
@@ -218,6 +298,60 @@ import XCTest
         tab.web.loadHTMLString(page, baseURL: base)
         try await compatibilityWait { opened == 1 }
         XCTAssertEqual(blocked.count, 1)
+    }
+
+    /// The click that opened the page is not one on it, and neither is one in another window.
+    func testAPopupNeedsInputTheOpenPageHadItself() async throws {
+        var opened = 0
+        var blocked = 0
+        let input = AutoDownloads.lastInput
+        let windows = (0..<2).map { _ in
+            NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        }
+        windows.forEach { $0.isReleasedWhenClosed = false }
+        windows[0].contentView?.addSubview(tab.web)
+        var stamp = max(input, ProcessInfo.processInfo.systemUptime)
+        func press(in window: NSWindow) throws {
+            stamp += 1
+            AutoDownloads.note(try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 10, y: 10),
+                modifierFlags: [], timestamp: stamp, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        tab.onPopup = { _, _, _ in opened += 1; return nil }
+        tab.onPopupBlocked = { _, _ in blocked += 1 }
+        defer {
+            tab.onPopup = nil; tab.onPopupBlocked = nil; AutoDownloads.lastInput = input
+            tab.web.removeFromSuperview(); windows.forEach { $0.close() }
+            SitePermissions.resetAll(profileID: tab.profileID)
+        }
+        tab.web.configuration.preferences.javaScriptCanOpenWindowsAutomatically = Popup.readsGesture
+        try press(in: windows[0])    // the click that opens the page
+        let base = try server.url("/opener")
+        tab.web.loadHTMLString("""
+            <title>Opening</title><p>Text</p><script>
+            let left = 5;
+            const timer = setInterval(() => {
+              window.open('/popup');
+              if (!--left) { clearInterval(timer); document.title = 'Opener'; }
+            }, 50);
+            </script>
+            """, baseURL: base)
+        try await compatibilityWait { self.tab.title == "Opener" && !self.tab.loading && blocked + opened > 0 }
+        XCTAssertEqual(opened, 0)
+
+        let open = "window.open('/popup'); void 0"
+        _ = try? await tab.web.evaluateJavaScript(open)
+        XCTAssertEqual(opened, 0, "nothing was pressed since the page opened")
+        try press(in: windows[1])
+        _ = try? await tab.web.evaluateJavaScript(open)
+        XCTAssertEqual(opened, 0, "nor by a click in another window")
+        try press(in: windows[0])
+        _ = try? await tab.web.evaluateJavaScript(open)
+        XCTAssertEqual(opened, 1, "a click after it opened counts")
+        tab.userInputAt = .now
+        try press(in: windows[1])
+        _ = try? await tab.web.evaluateJavaScript(open)
+        XCTAssertEqual(opened, 2)
     }
 
     func testPageLeavingForAnAllowedSiteCannotBorrowItsPopupAllow() async throws {
@@ -389,6 +523,23 @@ import XCTest
         server.heldPaths.remove("/held")
         try await compatibilityWait { !self.tab.web.isLoading }
         try await compatibilityWait { !self.tab.loading }
+    }
+
+    /// The same before the load commits: its commit is dropped too, or on macOS 27 the load is
+    /// refused. Either way the address is that of the page on screen, and nothing is pending.
+    func testAddressFollowsAStrandedLoad() async throws {
+        try await load("/shown")
+        let destination = try server.url("/held")
+        server.heldPaths.insert("/held")
+        tab.go(destination)
+        try await compatibilityWait { self.tab.loading && self.server.requests.contains { $0.hasPrefix("GET /held ") } }
+        let elsewhere = WKWebView()
+        tab.expectNavigation(elsewhere.loadHTMLString("", baseURL: nil))
+        server.heldPaths.remove("/held")
+        let another = try XCTUnwrap(URL(string: "https://another.example/"))
+        try await compatibilityWait { !self.tab.loading && !self.tab.web.isLoading && self.tab.leftPage(another) }
+        XCTAssertEqual(tab.currentURL, tab.web.url)
+        XCTAssertEqual(tab.address, tab.web.url?.absoluteString)
     }
 
     func testFirstHeldLoadSurvivesSessionSnapshotAndPinning() async throws {

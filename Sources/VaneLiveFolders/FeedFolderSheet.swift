@@ -90,7 +90,9 @@ struct FeedFolderSheet: View {
             guard !Task.isCancelled else { return }     // cancelled: no folder after all
             switch found {
             case .success(let (source, _)): finish(source)
-            case .failure(let trouble): problem = Feeds.problem(creating: trouble)
+            case .failure(let trouble):
+                problem = Feeds.problem(creating: trouble)
+                axAnnounce(problem ?? "")
             }
             checking = false
         }

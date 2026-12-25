@@ -60,7 +60,7 @@ import vane
                 && !locked.contains($0["_tab"] as? String ?? "") }.map { entry in var entry = entry; entry["_tab"] = nil; return entry }
             try Task.checkCancellation()
             if !found.isEmpty || Date.now >= deadline {
-                if !found.isEmpty { AgentControlActivity.shared.touch(acting: false, in: ControlMethods.front()) }
+                if !found.isEmpty { AgentControlActivity.shared.touch(acting: false, in: ControlMethods.front(), quietly: true) }
                 return ["next": next, "events": found, "launch": launch, "run": run, "missed": missed]
             }
             try await Task.sleep(for: .milliseconds(100))

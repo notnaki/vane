@@ -19,7 +19,7 @@ import WebKit
         package let profile: String?
     }
 
-    private static var cache: [Installed]?
+    static var cache: [Installed]?
     package static var installed: [Installed] {
         if let cache { return cache }
         let found = scan()
@@ -106,9 +106,12 @@ import WebKit
 
     package static func reindex() { cache = nil }
 
-    /// `profile`: the tab's, whose links only go to an app made from it.
+    /// `profile`: the tab's, whose links only go to an app made from it. While an
+    /// extension's proxy is on, its profile's links stay in Vane.
     package static func app(for url: URL, profile: UUID? = nil) -> Installed? {
-        let all = installed
+        let all = installed.filter { app in
+            app.profile.flatMap(UUID.init(uuidString:)).map { ProfileProxies.proxies(for: $0).isEmpty } ?? true
+        }
         guard !all.isEmpty else { return nil }
         guard let id = WebAppRules.route(url, apps: all.map { ($0.scope, $0.id, $0.profile) }, profile: profile?.uuidString)
         else { return nil }

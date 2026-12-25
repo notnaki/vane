@@ -65,7 +65,7 @@ extension CloudAI {
             switch self {
             case .configuration: "Enter a model, a valid HTTPS base URL, and an API key."
             case .unauthorized: "The provider rejected this API key. Check the key and its permissions."
-            case .rateLimited: "Your provider's quota or rate limit was reached. Try again later."
+            case .rateLimited: "Your provider's quota, credit or rate limit was reached. Check your account there, or try again later."
             case .service: "The provider could not complete the request. Check your connection and model."
             case .invalidReply: "The provider returned an incomplete or invalid answer."
             case .cutOff: "The model stopped before finishing its answer. Try a model that reasons less, or a shorter page."
@@ -101,7 +101,8 @@ extension CloudAI {
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw Failure.invalidReply }
         if http.statusCode == 401 || http.statusCode == 403 { throw Failure.unauthorized }
-        if http.statusCode == 429 { throw Failure.rateLimited }
+        // 402 is an account whose credit ran out (OpenRouter and others).
+        if http.statusCode == 429 || http.statusCode == 402 { throw Failure.rateLimited }
         guard (200..<300).contains(http.statusCode) else { throw Failure.service }
         guard let answer = content(data, status: http.statusCode) else { throw cutOff(data) ? Failure.cutOff : Failure.invalidReply }
         return answer

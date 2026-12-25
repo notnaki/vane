@@ -17,7 +17,9 @@ struct CreateSpaceFormView: View {
     private var inert: Bool { store.libraryOpen || !store.sidebarShown && !store.sidebarPeeking }
 
     private var chosenProfile: Profile {
-        profile ?? profiles.profiles.first { $0.id == store.profileID } ?? profiles.active
+        // Looked up again: Settings can rename or delete the picked one while the form is open.
+        profiles.profiles.first { $0.id == profile?.id }
+            ?? profiles.profiles.first { $0.id == store.profileID } ?? profiles.active
     }
 
     var body: some View {
@@ -60,6 +62,7 @@ struct CreateSpaceFormView: View {
                 Image(systemName: "paintbrush").frame(width: Look.tileIcon)
                 Button(colorHex == nil ? "Choose a Theme" : "Theme") { theming.toggle() }
                     .buttonStyle(.plain)
+                    .accessibilityValue(colorHex.flatMap { ThemeColor(hex: $0)?.spokenName } ?? "")
                 Spacer(minLength: 0)
                 if let colorHex, let color = Color(hex: colorHex) {
                     Circle().fill(color).frame(width: 14, height: 14)
@@ -79,7 +82,8 @@ struct CreateSpaceFormView: View {
                                                          lineWidth: colorHex == hex ? 2 : 0))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Theme colour \(hex)")
+                        .accessibilityLabel("Theme colour, \(ThemeColor(hex: hex)?.spokenName ?? hex)")
+                        .accessibilityAddTraits(colorHex == hex ? .isSelected : [])
                     }
                 }
                 .padding(.vertical, Look.inset / 2)

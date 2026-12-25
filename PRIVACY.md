@@ -1,6 +1,6 @@
 # Vane Privacy Policy
 
-Effective and last updated: **23 December 2026**
+Effective and last updated: **25 December 2026**
 
 This policy covers the Vane macOS browser, the Vane iOS app, and its [project website](https://vane.so/), maintained by [notnaki](https://github.com/notnaki). It describes the current implementation in this repository. Older releases and third-party builds may behave differently.
 
@@ -83,7 +83,7 @@ ChatGPT sign-in opens OpenAI’s authorization page in your system browser. Vane
 ## Updates and optional connections
 
 - **App updates:** automatic update checks are on by default. Vane contacts GitHub's release API at launch and periodically, and downloads release files from GitHub or its delivery infrastructure when you install an update. These requests include ordinary connection metadata and cache-validation headers, not your browsing history or saved passwords. Disable automatic checks in Settings if you prefer manual checks. Private browsing does not disable app update checks.
-- **Filter subscriptions:** no remote subscriptions are configured by default. Adding an HTTPS list contacts its host; enabled subscriptions are fetched again when due. The host receives ordinary request metadata and cache-validation headers. Subscriptions are app-wide and may update while private windows are open. Remove a subscription to stop future fetches for it.
+- **Filter subscriptions:** no remote subscriptions are configured by default. Adding an HTTPS list contacts its host, and **Hide cookie banners** (off by default) adds one that is fetched from GitHub Pages; enabled subscriptions are fetched again when due. The host receives ordinary request metadata and cache-validation headers. Subscriptions are app-wide and may update while private windows are open. Remove a subscription to stop future fetches for it.
 - **GitHub Live Folders:** connecting an account sends authentication requests to GitHub, followed by account queries and searches for pull requests or issues, including any repository filter you choose. Vane also asks for the details of pull requests and issues that leave a folder and, unless you turn it off for a folder, the check status of each pull request. OAuth uses the `repo` scope. Folders shown in a window refresh about every five minutes, when you unfold them or return to Vane, and about every minute while a check is running and Vane is in front. Disconnect in Vane to stop their authenticated requests, and revoke the authorization or token in GitHub to invalidate it there.
 - **Feed Live Folders:** none exist until you create one. Vane fetches the feed address you give it, without cookies or sign-in, when you create or edit the folder, when you choose Refresh Now, and otherwise at most every 15 minutes while a window shows the folder, with one more try about a minute after a failed connection. The feed's host receives the request. Delete the folder to stop it.
 

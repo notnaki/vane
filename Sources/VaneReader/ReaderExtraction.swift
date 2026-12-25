@@ -61,6 +61,8 @@ extension Reader {
                   sheet.replaceSync(reader.querySelector('style').textContent);
                   const article = reader.querySelector('body'), own = new Set(article.childNodes);
                   article.translate = \(!PageTranslation.isDone(tab));  // already in the user's language
+                  // What says so (the page's body, its article) is set aside; the text may start with a Latin name.
+                  if (getComputedStyle(document.querySelector('article') || document.body || root).direction === 'rtl') article.dir = 'rtl';
                   // The site's own router would show its next page inside this one.
                   article.addEventListener('click', event => event.stopPropagation());
                   const page = [...root.childNodes].filter(n => n !== head && n.dataset?.vaneZap === undefined);
@@ -117,6 +119,7 @@ extension Reader {
 
             ReaderState.shared.tabs.insert(id)
             retained[id] = e
+            Find.pageChanged(in: tab)
             // The reader document dies with any real navigation — a link the user clicked
             // inside it, a redirect, back/forward — whose commit drops the flag. When the
             // page's own script moves it, the article stays on screen, but is another address's.
@@ -188,9 +191,10 @@ extension Reader {
         e.lead = (p.lead ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         e.nodes = p.nodes ?? []
         // Nearly every article repeats its own headline as the first h1 inside the body.
-        if let first = e.nodes.first, let tag = first.e, tag == "h1" || tag == "h2",
-           plainText([first]).caseInsensitiveCompare(e.title) == .orderedSame {
-            e.nodes.removeFirst()
+        // A place a link leads to can stand before it.
+        if let at = e.nodes.firstIndex(where: { !($0.e == "" && $0.c == nil) && $0.x != " " }), let tag = e.nodes[at].e, tag == "h1" || tag == "h2",
+           plainText([e.nodes[at]]).caseInsensitiveCompare(e.title) == .orderedSame {
+            e.nodes.remove(at: at)
         }
         e.words = words(in: plainText(e.nodes))
         return e
@@ -260,6 +264,7 @@ extension Reader {
         for n in nodes {
             if let t = n.x { out += esc(t); continue }
             guard let tag = n.e?.lowercased(), allowed.contains(tag) else {
+                if let place = n.a?["id"] { out += "<span id=\"\(esc(place))\"></span>" }
                 render(n.c ?? [], base: base, localImages: localImages, into: &out)   // unknown wrapper: keep the words
                 continue
             }
@@ -283,17 +288,23 @@ extension Reader {
                 out += "<a href=\"\(esc(href))\">"
                 render(n.c ?? [], base: base, localImages: localImages, into: &out)
                 out += "</a>"
-            case "ol":
-                let start = n.a?["start"].flatMap(Int.init).map { " start=\"\($0)\"" } ?? ""
-                out += "<ol\(start)>"
-                render(n.c ?? [], base: base, localImages: localImages, into: &out)
-                out += "</ol>"
             default:
-                out += "<\(tag)>"
+                out += "<\(tag)\(layout(n))>"
                 render(n.c ?? [], base: base, localImages: localImages, into: &out)
                 out += "</\(tag)>"
             }
         }
+    }
+
+    /// How a list is numbered and a table's cells spread, the only other attributes kept.
+    private static func layout(_ n: Node) -> String {
+        var out = ""
+        for key in ["start", "value", "colspan", "rowspan"] {
+            if let number = n.a?[key].flatMap({ Int($0) }) { out += " \(key)=\"\(number)\"" }
+        }
+        if n.a?["reversed"] != nil { out += " reversed" }
+        if let type = n.a?["type"], ["a", "A", "i", "I"].contains(type) { out += " type=\"\(type)\"" }
+        return out
     }
 
     /// The reader document: head + body, no doctype. In a tab its body and styles take the
@@ -353,17 +364,18 @@ extension Reader {
           figure { margin: 1.6em 0; }
           figcaption { font: .72em/1.5 \(sansStack); color: var(--dim); text-align: center; }
           blockquote {
-            margin: 1.6em 0; padding: 0 0 0 1.1em;
-            border-left: 3px solid var(--line); color: var(--dim); font-style: italic;
+            margin: 1.6em 0; padding: 0; padding-inline-start: 1.1em;
+            border-inline-start: 3px solid var(--line); color: var(--dim); font-style: italic;
           }
           pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82em; }
-          pre { background: var(--code); padding: .9em 1em; border-radius: 6px; overflow-x: auto; }
+          pre { direction: ltr; background: var(--code); padding: .9em 1em; border-radius: 6px; overflow-x: auto; }
           code { background: var(--code); padding: .1em .3em; border-radius: 3px; }
           pre code { background: none; padding: 0; }
           table { border-collapse: collapse; display: block; overflow-x: auto; max-width: 100%; margin: 1.6em 0; }
           th, td { border: 1px solid var(--line); padding: .4em .65em; text-align: start; }
           caption { text-align: start; color: var(--dim); }
           hr { border: 0; border-top: 1px solid var(--line); margin: 2.5em 0; }
+          @media print { pre { white-space: pre-wrap; } }  /* paper does not scroll */
         </style>
         </head>
         <body>
@@ -417,6 +429,10 @@ extension Reader {
       var KEEP = {P:1,H1:1,H2:1,H3:1,H4:1,H5:1,H6:1,BLOCKQUOTE:1,PRE:1,CODE:1,UL:1,OL:1,LI:1,
                   FIGURE:1,FIGCAPTION:1,IMG:1,A:1,EM:1,STRONG:1,B:1,I:1,BR:1,HR:1,SUP:1,SUB:1,
                   DL:1,DT:1,DD:1,TABLE:1,THEAD:1,TBODY:1,TFOOT:1,TR:1,TH:1,TD:1,CAPTION:1};
+
+      // A numbered list split by a picture goes on from 4, a countdown counts down, and a
+      // heading over two columns stays over both.
+      var LAYOUT = {OL:['start','reversed','type'],LI:['value'],TD:['colspan','rowspan'],TH:['colspan','rowspan']};
 
       function txt(e) { return (e.textContent || '').replace(/\s+/g, ' ').trim(); }
       function sig(e) {
@@ -499,6 +515,16 @@ extension Reader {
       function blank(k) { return k.x === ' '; }
       function first(set) { return (set || '').trim().split(/,?\s/)[0]; }
       var BLOCKY = 'p,div,ul,ol,blockquote,pre,figure,h1,h2,h3,h4,h5,h6,table';
+      // Code marked up as an element for each line, with no line break in the text.
+      function endsLine(n, last) {
+        var next = n.nextSibling;
+        if (n.nodeType !== 1 || (KEEP[T(n)] && T(n) !== 'CODE') || !next
+            || (next.nodeType === 3 && /^[ \t]*\r?\n/.test(next.nodeValue))) { return false; }
+        while (last.c && last.c.length) { last = last.c[last.c.length - 1]; }
+        if (last.e === 'br' || /\n$/.test(last.x || '')) { return false; }
+        var box = getComputedStyle(n);
+        return /^(block|flex|grid|list-item)$/.test(box.display) && box.float === 'none' && !/absolute|fixed/.test(box.position);
+      }
       function ser(n, preformatted, depth) {
         if (depth > \#(depthLimit) || ++nodeCount > \#(nodeLimit)) throw new Error('Reader article is too large');
         if (n.nodeType === 3) {
@@ -514,8 +540,10 @@ extension Reader {
         if (tag === 'IMG') {
           // `src` holds a data: placeholder until a lazy image is scrolled to.
           var own = n.getAttribute('src') || '';
-          var lazy = n.getAttribute('data-src') || (!own || /^data:/i.test(own) ? first(n.getAttribute('data-srcset')) : '');
-          var src = lazy || (!own || /^data:/i.test(own) ? first(n.getAttribute('srcset')) : '') || own;
+          var standIn = !own || /^data:/i.test(own) || (n.naturalWidth > 0 && n.naturalWidth < 10);
+          var lazy = n.getAttribute('data-src') || (standIn ? n.getAttribute('data-lazy-src') || n.getAttribute('data-original')
+            || first(n.getAttribute('data-srcset') || n.getAttribute('data-lazy-srcset')) : '');
+          var src = lazy || (standIn ? first(n.getAttribute('srcset')) : '') || own;
           if (!src) { return null; }
           try { src = new URL(src, document.baseURI).href; } catch (_) { return null; }
           // A loaded image narrower than 100px is a spacer, an icon or a tracking pixel,
@@ -526,29 +554,36 @@ extension Reader {
         if (tag === 'BR' || tag === 'HR') { return { e: tag.toLowerCase() }; }
         // Furniture nested inside the article body: share rails, related-story boxes.
         if (n !== best && bad(n)) { return null; }
-        var kids = [];
+        var kids = [], code = preformatted || tag === 'PRE';
         for (var i = 0; i < n.childNodes.length; i++) {
-          var k = ser(n.childNodes[i], preformatted || tag === 'PRE', depth + 1);
+          var k = ser(n.childNodes[i], code, depth + 1);
           if (k) { kids.push(k); }
+          if (k && code && endsLine(n.childNodes[i], k)) { kids.push({ x: '\n' }); }
         }
-        if (preformatted || tag === 'PRE' ? !kids.length : kids.every(blank)) { return null; }
+        // Layout tables retain prose without pretending their grid is article data.
+        var table = /^(TABLE|THEAD|TBODY|TFOOT|TR|TH|TD)$/.test(tag) && n.closest('table');
+        var data = table && table.querySelector('th,caption');
+        // An empty cell still holds its column.
+        var cell = data && (tag === 'TH' || tag === 'TD');
+        var name = n.getAttribute('id') || (tag === 'A' && n.getAttribute('name'));
+        var place = name && places.has(name) && roots.indexOf(n) < 0 ? { e: '', a: { id: name } } : null;
+        if (!cell && (code ? !kids.length : kids.every(blank))) { return place; }
+        if (place) { kids.unshift(place); }
         if (tag === 'A') {
           var href = n.getAttribute('href') || '';
           return href ? { e: 'a', a: { href: n.href }, c: kids } : { e: '', c: kids };
         }
-        // Layout tables retain prose without pretending their grid is article data.
-        if (/^(TABLE|THEAD|TBODY|TFOOT|TR|TD)$/.test(tag)) {
-          var table = tag === 'TABLE' ? n : n.closest('table');
-          if (table && !table.querySelector('th,caption')) {
-            return { e: tag === 'TD' ? 'p' : '', c: kids };
-          }
+        if (table && !data) { return { e: tag === 'TD' ? 'p' : '', c: kids }; }
+        if (KEEP[tag]) {
+          var a;
+          (LAYOUT[tag] || []).forEach(function (k) {
+            var v = n.getAttribute(k), number = parseInt(v, 10);
+            if (v !== null) { (a = a || {})[k] = number === number ? String(number) : v; }
+          });
+          return { e: tag.toLowerCase(), a: a, c: kids };
         }
-        // A numbered list split by a picture goes on from 4, not from 1 again.
-        var from = tag === 'OL' ? parseInt(n.getAttribute('start'), 10) : NaN;
-        if (from === from && from !== 1) { return { e: 'ol', a: { start: String(from) }, c: kids }; }
-        if (KEEP[tag]) { return { e: tag.toLowerCase(), c: kids }; }
         // Sites that mark paragraphs up as divs would otherwise run together as one blob.
-        if ((tag === 'DIV' || tag === 'SECTION') && !n.querySelector(BLOCKY)) {
+        if (!preformatted && (tag === 'DIV' || tag === 'SECTION') && !n.querySelector(BLOCKY)) {
           return { e: 'p', c: kids };
         }
         return { e: '', c: kids };
@@ -582,6 +617,14 @@ extension Reader {
               && score >= Math.max(10, bestScore * 0.2))) { roots.push(sibling); }
         }
       }
+      // A footnote or a table of contents leads to a place in the article: keep the places.
+      var here = location.href.split('#')[0], places = new Set();
+      roots.forEach(function(e) {
+        e.querySelectorAll('a[href*="#"]').forEach(function (a) {
+          if (!a.hash || a.href.split('#')[0] !== here) { return; }
+          try { places.add(decodeURIComponent(a.hash.slice(1))); } catch (_) {}
+        });
+      });
       var nodes = [];
       roots.forEach(function(e) {
         var root = ser(e, false, 1);
@@ -601,10 +644,10 @@ extension Reader {
           }
           return out.trim();
         }
-        var head = nodes[0];
+        var head = nodes.find(function (n) { return !(n.e === '' && !n.c) && !blank(n); });
         if (head && (head.e === 'h1' || head.e === 'h2')
             && flat([head]).toLowerCase() === title.trim().toLowerCase()) {
-          nodes = nodes.slice(1);
+          nodes.splice(nodes.indexOf(head), 1);
         }
         var text = flat(nodes);
         var unspaced = (text.match(/[\u0E00-\u0EFF\u1780-\u17FF\u3040-\u30FF\u3400-\u9FFF\uF900-\uFAFF]/g) || []).length;

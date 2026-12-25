@@ -326,9 +326,15 @@ import VaneCore
     /// than mistaken for a bounce. A real loop never commits — it redirects before that.
     /// A page that commits and then bounces itself back to http by script does commit, so a
     /// host that commits this often inside the loop window keeps its attempt and gets blocked.
-    package static func noteCommitted(_ url: URL?, profileID: UUID = ProfileManager.activeProfileID, now: Date = .now) {
+    /// `upgraded`: the hosts sent to https on the way. One that only redirects (`example.com` to
+    /// `www`, a site to its sign-in) answered as well, and never commits a page of its own.
+    package static func noteCommitted(_ url: URL?, upgraded: Set<String> = [],
+                                      profileID: UUID = ProfileManager.activeProfileID, now: Date = .now) {
         guard let url, url.scheme?.lowercased() == "https", let host = url.host else { return }
-        let key = canonical(host)
+        for key in upgraded.union([canonical(host)]) { noteCommitted(host: key, profileID: profileID, now: now) }
+    }
+
+    private static func noteCommitted(host key: String, profileID: UUID, now: Date) {
         let recent = (commits[profileID]?[key] ?? []).filter { $0 <= now && now.timeIntervalSince($0) < loopWindow } + [now]
         commits[profileID, default: [:]][key] = recent
         // Every https host ever committed would otherwise stay here for the whole session.

@@ -302,7 +302,25 @@ import SwiftUI
         target.palette = nil
         target.current = moved.id
         target.window?.makeKeyAndOrderFront(nil)
+        target.focusPage()
         axAnnounce(saying)
+    }
+
+    /// `hand` without loading the page again, for a window of the same profile and kind: the tab
+    /// itself goes, with what is typed in it, a video where it was and, for a private page, its
+    /// sign-ins. Nil, and nothing done, for any other window.
+    package static func give(from store: TabStore, to target: TabStore, beside opener: Tab.ID? = nil,
+                             saying: String) -> Tab? {
+        guard store.profileID == target.profileID, store.isPrivate == target.isPrivate,
+              let tab = store.active else { return nil }
+        store.tabs.removeAll { $0 === tab }     // the window closing takes down what it still holds
+        tab.presentationOwner = nil             // drawn there at once, not after a picture of it here
+        target.palette = nil
+        target.adoptBeside(tab, opener: opener, focus: true)
+        target.window?.makeKeyAndOrderFront(nil)
+        target.focusPage()
+        axAnnounce(saying)
+        return tab
     }
 
     private static var keptDelegates: [Delegate] = []
@@ -346,6 +364,7 @@ import SwiftUI
         func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {
             VaneWindow.fullScreenPresentation(proposed)
         }
+        func windowShouldClose(_ sender: NSWindow) -> Bool { LeavePrompt.closes(sender) }
         func windowWillClose(_ n: Notification) {
             MainActor.assumeIsolated {
                 store.clearSuggestions()

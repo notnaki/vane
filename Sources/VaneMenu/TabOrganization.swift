@@ -104,7 +104,9 @@ import vane
     @Published private(set) var spaces: [Space] = []
     @Published private(set) var canUndo = false
     @Published var selection = Set<UUID>()
-    @Published var message = ""
+    /// Read out as it is shown, unless a toast is about to say it.
+    @Published var message = "" { didSet { if !toasting { axAnnounce(message) } } }
+    private var toasting = false
     private var observations: [AnyCancellable] = []
     private var tabObservations: [AnyCancellable] = []
     private var observedTabs = Set<ObjectIdentifier>()
@@ -303,11 +305,23 @@ import vane
         return expected
     }
 
+    /// Adds the closed rows to the Archive as one change, and says what it held for their
+    /// addresses before and after, for undo.
+    private func fileAway(_ selected: [Row]) -> (previous: [Archive.Entry], added: [Archive.Entry]) {
+        let archive = Archive.shared(for: profileID), urls = Set(selected.map(\.url.absoluteString))
+        let previous = archive.entries.filter { urls.contains($0.url) }
+        archive.add(selected.map { row in
+            let url = row.url.absoluteString
+            return Archive.Entry(url: url, title: row.title.isEmpty ? url : row.title, at: .now, space: row.spaceID, littleArc: nil)
+        })
+        return (previous, archive.entries.filter { urls.contains($0.url) })
+    }
+
     @discardableResult func archiveSelected(duplicatesOnly: Bool = false) -> Bool {
         guard available else { return false }
         let before = capture()
         guard let selected = reviewedSelection(in: before) else { return false }
-        let ids = Set(selected.map(\.id))
+        let ids = Set(selected.map(\.id)), gone = Set(ids.map(\.uuidString))
         if duplicatesOnly {
             // Include current protected copies, not an old duplicate count from the sheet.
             refresh()
@@ -323,13 +337,11 @@ import vane
         var undoBefore = before.filter { affected.contains($0.space.id) }
         for index in after.indices {
             after[index].records.removeAll { ids.contains($0.id) }
-            for id in ids { after[index].today.remove(tab: id.uuidString) }
+            after[index].today.removeTabs(gone.contains)
             after[index].today.removeEmptyFolders()
         }
         guard commit(after) else { return false }
-        let archive = Archive.shared(for: profileID)
-        let previous = archive.entries.filter { entry in selected.contains { $0.url.absoluteString == entry.url } }
-        for row in selected { archive.add(url: row.url, title: row.title, space: row.spaceID) }
+        let filed = fileAway(selected)
         // Closed pages are reconstructed from their own snapshots on undo. Never reuse a
         // torn-down WebKit object; moved tabs retain their identity and live object instead.
         for index in undoBefore.indices {
@@ -339,8 +351,7 @@ import vane
         }
         Self.saved[profileID] = UndoRecord(before: undoBefore,
             after: Dictionary(uniqueKeysWithValues: capture().filter { affected.contains($0.space.id) }.map { ($0.space.id, $0.mark) }),
-            previousArchive: previous,
-            addedArchive: archive.entries.filter { entry in selected.contains { $0.url.absoluteString == entry.url } })
+            previousArchive: filed.previous, addedArchive: filed.added)
         finished("Archived \(selected.count) tab\(selected.count == 1 ? "" : "s")", toast: "\(selected.count) tab\(selected.count == 1 ? "" : "s") archived", icon: "archivebox")
         return true
     }
@@ -352,12 +363,13 @@ import vane
               let selected = reviewedSelection(in: before) else { return false }
         let ids = Set(selected.filter { $0.spaceID != destination }.map(\.id))
         guard !ids.isEmpty else { message = "These tabs are already in that Space."; return false }
+        let gone = Set(ids.map(\.uuidString))
         var after = before
         let moved = before.flatMap(\.records).filter { ids.contains($0.id) }.map { $0.movedNow() }
         let affected = Set(selected.filter { ids.contains($0.id) }.compactMap(\.spaceID) + [destination])
         for index in after.indices {
             after[index].records.removeAll { ids.contains($0.id) }
-            for id in ids { after[index].today.remove(tab: id.uuidString) }
+            after[index].today.removeTabs(gone.contains)
             after[index].today.removeEmptyFolders()
         }
         after[target].records += moved
@@ -421,13 +433,13 @@ import vane
     /// `toast` is the pill's shorter wording, when it differs from the panel's.
     private func finished(_ text: String, toast: String? = nil, icon: String = "rectangle.stack") {
         selection = []
+        toasting = store != nil
         message = text + "." + (sessionSaveFailed ? " The session could not be saved." : "")
+        toasting = false
         refresh()
         rebuild()
         if let store {
             Toasts.show(toast ?? text, icon: .symbol(icon), spoken: String(message.dropLast()), action: ("Undo", { [self] in Task { _ = await undoAsync() } }), in: store)
-        } else {
-            axAnnounce(message)
         }
     }
 
@@ -543,7 +555,7 @@ import vane
         defer { working = false; PendingSessionTransactions.end() }
         let before = capture()
         guard let selected = reviewedSelection(in: before) else { return false }
-        let ids = Set(selected.map(\.id))
+        let ids = Set(selected.map(\.id)), gone = Set(ids.map(\.uuidString))
         if duplicatesOnly {
             // Include current protected copies, not an old duplicate count from the sheet.
             refresh()
@@ -559,13 +571,11 @@ import vane
         var undoBefore = before.filter { affected.contains($0.space.id) }
         for index in after.indices {
             after[index].records.removeAll { ids.contains($0.id) }
-            for id in ids { after[index].today.remove(tab: id.uuidString) }
+            after[index].today.removeTabs(gone.contains)
             after[index].today.removeEmptyFolders()
         }
         guard let published = await commitAsync(after) else { return false }
-        let archive = Archive.shared(for: profileID)
-        let previous = archive.entries.filter { entry in selected.contains { $0.url.absoluteString == entry.url } }
-        for row in selected { archive.add(url: row.url, title: row.title, space: row.spaceID) }
+        let filed = fileAway(selected)
         // Closed pages are reconstructed from their own snapshots on undo. Never reuse a
         // torn-down WebKit object; moved tabs retain their identity and live object instead.
         for index in undoBefore.indices {
@@ -575,8 +585,7 @@ import vane
         }
         Self.saved[profileID] = UndoRecord(before: undoBefore,
             after: published,
-            previousArchive: previous,
-            addedArchive: archive.entries.filter { entry in selected.contains { $0.url.absoluteString == entry.url } })
+            previousArchive: filed.previous, addedArchive: filed.added)
         finished("Archived \(selected.count) tab\(selected.count == 1 ? "" : "s")", toast: "\(selected.count) tab\(selected.count == 1 ? "" : "s") archived", icon: "archivebox")
         return true
     }
@@ -591,12 +600,13 @@ import vane
               let selected = reviewedSelection(in: before) else { return false }
         let ids = Set(selected.filter { $0.spaceID != destination }.map(\.id))
         guard !ids.isEmpty else { message = "These tabs are already in that Space."; return false }
+        let gone = Set(ids.map(\.uuidString))
         var after = before
         let moved = before.flatMap(\.records).filter { ids.contains($0.id) }.map { $0.movedNow() }
         let affected = Set(selected.filter { ids.contains($0.id) }.compactMap(\.spaceID) + [destination])
         for index in after.indices {
             after[index].records.removeAll { ids.contains($0.id) }
-            for id in ids { after[index].today.remove(tab: id.uuidString) }
+            after[index].today.removeTabs(gone.contains)
             after[index].today.removeEmptyFolders()
         }
         after[target].records += moved

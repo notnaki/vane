@@ -248,8 +248,8 @@ Downloads can be paused, resumed, or retried where the server allows. See
 
 Sites that open and save files in place work: vscode.dev **Open Folder**, Excalidraw,
 Photopea, and other web editors. The site asks with a normal Open or Save panel, and asks
-again before it edits a file you opened or a folder. Access lasts until the tab reloads,
-navigates or closes. See [files and folders](SITE-PERMISSIONS.md#files-and-folders).
+again before it edits a file you opened, a folder, or a file you dropped on the page. Access
+lasts until the tab reloads, navigates or closes. See [files and folders](SITE-PERMISSIONS.md#files-and-folders).
 
 ## Picture in Picture and media
 
@@ -332,6 +332,9 @@ Pages with unsaved form input are not put to sleep, so drafts survive switching 
 Spaces, and usually moving a tab to a Space you have opened since launch. To keep specific
 sites always loaded, add them in **Settings → Advanced → Performance → Keep these sites
 loaded** (optionally with subdomains). This applies to every profile.
+
+If a page you've used says it has unsaved changes, Vane asks **Leave this page?** before you
+follow a link away from it, reload it, close it or its window, or quit.
 
 After a restart, tabs load when you open them. If a page crashes, choose **Open Page** to
 reload it.

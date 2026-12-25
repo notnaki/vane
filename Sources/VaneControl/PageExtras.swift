@@ -172,17 +172,20 @@ extension PageDriver {
             while !Task.isCancelled, let web, Date.now.timeIntervalSince(start) < Self.longest {
                 let configuration = WKSnapshotConfiguration()
                 configuration.afterScreenUpdates = false
-                let image = try? await web.takeSnapshot(configuration: configuration)
-                // A snapshot doesn't notice Stop: nothing after it may run, least of all the pill.
+                // Given up at Stop, and while a page dialog is up, when WebKit never answers: `finish` waits for this loop.
+                let image = try? await PageDriver.rendered(timeout: 5) { try await web.takeSnapshot(configuration: configuration) }
+                // Nothing after Stop may run, least of all the pill.
                 guard !Task.isCancelled else { break }
-                // A frame of a page that isn't on the web (it went to file: or an extension page) is left out.
-                if let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil), (try? PageDriver.onWeb(web)) != nil {
+                let mine = ControlMethods.everyTab().filter { $0.tab.id == tabID }
+                // A frame of a page that isn't on the web (it went to file: or an extension page), or of a tab
+                // `vane` can't reach any more, is left out.
+                if !mine.isEmpty, let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil), (try? PageDriver.onWeb(web)) != nil {
                     self?.append(cg, at: Date.now.timeIntervalSince(start))
                 }
                 // The person sees the agent is watching for as long as it is.
-                if Date.now.timeIntervalSince(touched) > 1, let found = ControlMethods.everyTab().first(where: { $0.tab.id == tabID }) {
+                if Date.now.timeIntervalSince(touched) > 1, let found = mine.first {
                     // In a window a person can see, as for any request: the tab's own may be parked or minimised.
-                    let showing = ControlMethods.everyTab().first { $0.tab.id == tabID && $0.store.window?.isVisible == true && !$0.store.isParked } ?? found
+                    let showing = mine.first { $0.store.window?.isVisible == true && !$0.store.isParked } ?? found
                     ControlServer.showPill(.reads, tab: (showing.tab, showing.store))
                     AgentControlActivity.shared.mark(found.tab, acting: false)
                     touched = .now

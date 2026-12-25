@@ -188,6 +188,8 @@ import VaneCore
         package var resumePending = false
         package var destinationResumeOperation: UUID?
         package var partialIdentity: FileIdentity?
+        /// How much of the file there was when it was last resumed.
+        package var resumedFrom: Int64 = 0
         @Published package var fraction = 0.0
         @Published package var state: State = .running
         @Published package var received: Int64 = 0
@@ -728,11 +730,24 @@ import VaneCore
         guard acceptsRetryOrigin(download), let url = request.url else { decisionHandler(.cancel); return }
         let policy = Self.redirectPolicy(for: url, profileID: profileID)
         if policy == .allow, let item = item(for: download) { item.transfer = url; save() }
+        if policy == .cancel { refuse(download, "HTTPS-Only blocked this download: the site sent it on to an address without HTTPS.") }
         decisionHandler(policy)
     }
 
     static func redirectPolicy(for url: URL, profileID: UUID) -> WKDownload.RedirectPolicy {
         HTTPSOnly.enabled && HTTPSOnly.upgrade(url, profileID: profileID) != nil ? .cancel : .allow
+    }
+
+    /// As for the page that asked: a certificate the user let through and a login count for its
+    /// files too. Turned down, WebKit goes on without, and the row says what came of it. A
+    /// client certificate, and a download no open tab asked for, stay WebKit's to answer.
+    package func download(_ download: WKDownload, respondTo challenge: URLAuthenticationChallenge) async
+        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        guard challenge.protectionSpace.authenticationMethod != NSURLAuthenticationMethodClientCertificate,
+              let web = origins[ObjectIdentifier(download)]?.web ?? item(for: download)?.sourceWeb,
+              let tab = web.navigationDelegate as? Tab, tab.existingWeb === web else { return (.rejectProtectionSpace, nil) }
+        let answer = await CertificateTrust.handle(challenge: challenge, tab: tab, web: web)
+        return answer.0 == .cancelAuthenticationChallenge ? (.rejectProtectionSpace, nil) : answer
     }
 
     /// Straight to the profile's download folder, never overwriting — unless the profile
@@ -765,6 +780,7 @@ import VaneCore
     }
 
     package func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        if (error as? URLError)?.code != .cancelled { refuse(download, error.localizedDescription) }
         pendingDownloads.removeValue(forKey: ObjectIdentifier(download))
         saveAsDownloads.removeValue(forKey: ObjectIdentifier(download))
         privateSources.removeValue(forKey: ObjectIdentifier(download))
@@ -777,9 +793,52 @@ import VaneCore
         finish(i, error: error.localizedDescription, resumeData: resumeData)
     }
 
+    /// A download that ends before it has a row (offline, a certificate WebKit refuses, an
+    /// error page in place of the file) still says so in the list, where Retry is. A retry
+    /// says it on the row it came from.
+    @discardableResult
+    package func refuse(_ download: WKDownload, _ reason: String) -> Item? {
+        let key = ObjectIdentifier(download)
+        guard acceptsRetryOrigin(download), extensionRequests[key] == nil,
+              pendingDownloads.removeValue(forKey: key) != nil else { return nil }
+        let asks = saveAsDownloads.removeValue(forKey: key)
+        let store = privateSources.removeValue(forKey: key)
+        let web = origins.removeValue(forKey: key)?.web
+        if let item = retryOrigins.removeValue(forKey: key)?.item {
+            item.retryPending = false
+            item.status = .failed
+            item.state = .failed(reason)
+            save()
+            return item
+        }
+        let request = download.originalRequest
+        let source = request?.url?.scheme?.lowercased() == "data" ? nil : request?.url
+        var name = asks ?? ""
+        if name.isEmpty { name = source?.lastPathComponent ?? "" }
+        if name.isEmpty || name == "/" { name = source?.host() ?? "Download" }
+        let item = add(Record(name: name, source: source, state: "failed", reason: reason,
+                              destinationBookmarkIsFile: asks == nil ? nil : true, sourceMethod: request?.httpMethod))
+        item.sourceWeb = web
+        item.privateStore = store
+        return item
+    }
+
+    /// Why an answer with this status is no file, or nil if it is one: what comes with an
+    /// error is the site's own page about it, and saving that as "report.pdf" hides the error.
+    package nonisolated static func refusal(status: Int) -> String? {
+        switch status {
+        case ..<400: return nil
+        case 401, 403, 407: return "The site did not allow this download (error \(status)). Sign in there, then retry."
+        case 404, 410: return "The file is not on the site any more (error \(status))."
+        default: return "The site could not send this file (error \(status)). Retry later."
+        }
+    }
+
     /// One place decides what an interrupted transfer becomes: resumable if WebKit handed
     /// back resume data, dead otherwise.
     package func finish(_ i: Item, error: String, resumeData: Data?) {
+        // The system's own sentences end in a period, and these go on after one.
+        let error = error.hasSuffix(".") ? String(error.dropLast()) : error
         Self.pendingDestinations[i.scopeOwner] = nil
         captureFileGrant(i)
         // One continued from saved data keeps that data. What WebKit hands back the next time
@@ -1319,6 +1378,10 @@ extension Downloads {
         guard let previous else { return last }
         return inputWindow != nil && inputWindow == pageWindow && !hidden ? last : previous
     }
+    static func input(to web: WKWebView, previous: TimeInterval?) -> TimeInterval {
+        input(lastInput, to: lastInputWindow.map(ObjectIdentifier.init), page: web.window.map(ObjectIdentifier.init),
+              hidden: web.isOutOfSight, previous: previous)
+    }
 
     static func decide(_ state: inout State?, input: TimeInterval, document: UUID) -> Decision {
         if state == nil { state = State(input: input, document: document) }
@@ -1349,12 +1412,22 @@ extension Downloads {
     /// Downloads a page started while its question was up, by tab. They get the same answer.
     private static var waiting: [Tab.ID: [Once]] = [:]
 
-    static func gate(_ tab: Tab, web: WKWebView, done answer: @escaping @MainActor (Bool) -> Void) {
-        let done = Once(answer)
+    /// Whose download it is: a pop-up that has shown no page of its own is its opener's doing,
+    /// so what it fetches counts with the opener's.
+    static func asker(of tab: Tab, web: WKWebView) -> Tab {
+        guard tab.openedByScript, let opener = tab.extensionParent, !opener.tornDown,
+              web.backForwardList.currentItem.map({ $0.url.absoluteString == "about:blank" }) ?? true else { return tab }
+        return opener
+    }
+
+    static func gate(_ popup: Tab, web: WKWebView, done answer: @escaping @MainActor (Bool) -> Void) {
+        let done = Once(answer), tab = asker(of: popup, web: web)
         let document = tab.readingDocumentGeneration
-        let stamp = input(lastInput, to: lastInputWindow.map(ObjectIdentifier.init),
-                          page: web.window.map(ObjectIdentifier.init),
-                          hidden: web.isOutOfSight, previous: tab.autoDownloads?.input)
+        let previous = tab.autoDownloads?.input
+        // A click's one pop-up is stamped as it opens, and takes the screen from its opener.
+        let stamp = tab === popup
+            ? input(to: web, previous: previous)
+            : [previous, tab.popupInput].compactMap { $0 }.max() ?? lastInput
         switch decide(&tab.autoDownloads, input: stamp, document: document) {
         case .allow: done(true)
         case .refuse: done(false)
@@ -1362,7 +1435,7 @@ extension Downloads {
         case .ask:
             // A hidden tab (a playing media tab stays in the window) can't raise the sheet over
             // the one on screen: its extra download is refused rather than asked.
-            guard let window = web.window, window.isVisible, !web.isOutOfSight,
+            guard let window = ([web, tab.existingWeb] as [WKWebView?]).compactMap({ $0 }).first(where: { !$0.isOutOfSight && $0.window?.isVisible == true })?.window,
                   window.attachedSheet == nil else { tab.autoDownloads?.asking = false; done(false); return }
             let alert = NSAlert()
             // The page on screen, not WebKit's url, which names a pending load's destination.

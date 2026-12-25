@@ -82,6 +82,7 @@ typealias Tab = vane.Tab
             }
         }
         DevicesHooks.fullscreenChanged = { WindowManagement.fullscreenChanged(tab: $0, web: $1) }
+        DevicesHooks.windowChanged = { WindowManagement.windowChanged($0) }
         DevicesHooks.lockedKey = { WebKeyboard.key($0) }
         DevicesHooks.holdsEscape = { WebKeyboard.holdsEscape($0) }
         DevicesHooks.forgetAll = { forgetAll(profileID: $0) }
@@ -142,9 +143,12 @@ typealias Tab = vane.Tab
         WebMIDI.endDocument(tabID: tabID, navigationStarted: navigationStarted)
     }
 
-    /// A tab talking to hardware is busy, however long it has been in the background.
+    /// A tab talking to hardware is busy, however long it has been in the background. The camera
+    /// and microphone too: a page that records plays nothing itself.
     static func inUse(tabID: UUID) -> Bool {
-        WebSerial.hasOpenPort(tabID: tabID) || WebHID.hasOpenDevice(tabID: tabID)
+        if let web = SitePermissions.captureOwners[tabID]?.web,
+           web.cameraCaptureState != .none || web.microphoneCaptureState != .none { return true }
+        return WebSerial.hasOpenPort(tabID: tabID) || WebHID.hasOpenDevice(tabID: tabID)
             || WebUSB.hasOpenDevice(tabID: tabID) || WebBluetooth.hasConnection(tabID: tabID) || WebMIDI.isConnected(tabID: tabID)
     }
 
@@ -421,5 +425,7 @@ struct DeviceChooserList<ID: Hashable>: View {
         .padding(10)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibility)
+        // Only the first one: Bluetooth can go on finding devices for as long as it looks.
+        .onChange(of: rows.isEmpty) { axAnnounce(rows.first.map { "Found \($0.label)." } ?? empty) }
     }
 }

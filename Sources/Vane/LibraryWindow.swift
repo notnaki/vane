@@ -155,11 +155,13 @@ package enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
             // Unless that window has since moved to another profile, which parks this parent.
             let peek = Peek.live?.store === store ? Peek.live : nil
             let parent = peek?.parent.window == nil ? nil : peek?.parent
-            if peek != nil { Peek.close() }
-            let host = parent ?? Windows.current(in: store.profileID, isPrivate: store.isPrivate)
-                ?? Windows.open(isPrivate: store.isPrivate, profile: store.profile)
-            host.window?.makeKeyAndOrderFront(nil)
-            open(requested, in: host)
+            store.leaving(peek == nil ? [] : store.tabs) {   // a Little Vane stays open
+                if peek != nil { Peek.close() }
+                let host = parent ?? Windows.current(in: store.profileID, isPrivate: store.isPrivate)
+                    ?? Windows.open(isPrivate: store.isPrivate, profile: store.profile)
+                host.window?.makeKeyAndOrderFront(nil)
+                open(requested, in: host)
+            }
             return
         }
         // Like the command bar's: the slide moves every focusable view, and SwiftUI would
@@ -256,10 +258,9 @@ extension Library {
     /// they remember. The fields are whatever the row shows: a title and an address, a
     /// filename and where it came from.
     package nonisolated static func matches(_ fields: [String], _ query: String) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespaces)
+        let q = SearchMatch.fold(query.trimmingCharacters(in: .whitespaces))
         guard !q.isEmpty else { return true }
-        let how: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        return fields.contains { $0.range(of: q, options: how) != nil }
+        return fields.contains { SearchMatch.fold($0).contains(q) }
     }
 
     /// The Downloads Filter menu's one toggle. A Bool rather than the status enum, which is
@@ -294,12 +295,13 @@ extension Library {
         }
     }
 
-    /// Whole days from `date` to `now`, counted between the two days rather than in seconds,
+    /// Whole days from `date` to `now`, counted between the starts of the two days and rounded,
     /// so an hour lost or gained to daylight saving cannot move a row into the next bucket.
+    /// `dateComponents` rounds down: where summer time starts at midnight, that day starts at
+    /// 1:00, 23 hours before the next, and its rows stayed under "Today" a day too long.
     nonisolated static func daysBack(_ date: Date, now: Date, calendar: Calendar) -> Int {
-        calendar.dateComponents([.day],
-                                from: calendar.startOfDay(for: date),
-                                to: calendar.startOfDay(for: now)).day ?? 0
+        let apart = calendar.startOfDay(for: now).timeIntervalSince(calendar.startOfDay(for: date))
+        return Int(exactly: (apart / 86_400).rounded()) ?? 0
     }
 
     /// The same answer as `bucket`, as a number nothing has to be formatted to work out.
@@ -2226,8 +2228,11 @@ private struct SpaceCard: View {
 
     var body: some View {
         let live = self.live.map(LiveTabs.init)
-        let pinned = Library.visible(pinnedRows(live), toggled: toggled)
+        let allPinned = pinnedRows(live)
+        let pinned = Library.visible(allPinned, toggled: toggled)
         let today = todayRows(live)
+        // Pages, not rows: a folder is a row of its own, and a shut one hides its pages.
+        let pages = allPinned.count(where: { $0.url != nil }) + today.count
         VStack(alignment: .leading, spacing: 0) {
             header
             ScrollView {
@@ -2300,7 +2305,7 @@ private struct SpaceCard: View {
         .onChange(of: editEpoch) { revokeEditingIfNeeded() }
         .onChange(of: store.libraryOpen) { if !store.libraryOpen { editing = nil } }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(space.name), \(pinned.count + today.count) page\(pinned.count + today.count == 1 ? "" : "s")")
+        .accessibilityLabel("\(space.name), \(pages) page\(pages == 1 ? "" : "s")")
         .accessibilityValue(space.id == store.currentSpaceID ? "Current Space" : "")
     }
 

@@ -292,11 +292,27 @@ import Foundation
 
     private static func store(_ d: [String: String], _ base: String, _ profileID: UUID) {
         let key = ProfileManager.defaultsKey(base, profileID)
-        if profileID != Profile.incognito.id {
-            if d.isEmpty { UserDefaults.vane.removeObject(forKey: key) }
-            else { UserDefaults.vane.set(d, forKey: key) }
-        }
         decoded[key] = d
+        guard profileID != Profile.incognito.id else { return }
+        if unwritten == nil { write(key) } else { unwritten?.insert(key) }
+    }
+
+    private static func write(_ key: String) {
+        guard let d = decoded[key], !d.isEmpty else { return UserDefaults.vane.removeObject(forKey: key) }
+        UserDefaults.vane.set(d, forKey: key)
+    }
+
+    private static var unwritten: Set<String>?
+
+    /// Names changed by `body` are written once, after it. A write makes the next read of any
+    /// setting gather them all again, and a run of tabs reads one and writes one for each.
+    static func writingOnce(_ body: () -> Void) {
+        guard unwritten == nil else { return body() }
+        unwritten = []
+        body()
+        let keys = unwritten ?? []
+        unwritten = nil
+        keys.forEach(write)
     }
 
     /// Throw one of the three keys away, cache and all. The only other way they are written.
@@ -548,10 +564,7 @@ import Foundation
 
     private static func liveLockedRowShares(_ url: URL, in profileID: UUID, besides tab: Tab?) -> Bool {
         TabStore.all.contains { store in
-            guard store.profileID == profileID, store.hasLockedRows else { return false }
-            return store.everyTab.contains {
-                $0 !== tab && store.isTabLocked($0.id) && key(for: $0) == url  // set lookup before URL work
-            }
+            store.profileID == profileID && store.hasLockedTab { $0 !== tab && key(for: $0) == url }
         }
     }
 

@@ -378,6 +378,7 @@ extension WKWebView {
         _ = try await call(tab.web, "setTimeout(() => { location.href = '/forbidden'; });")
         try await shows("Blocked")
         // A window that page opens is made from the extension, and knows who opened it.
+        tab.userInputAt = .now    // stands in for a click
         _ = try await call(tab.web, "window.open(chrome.runtime.getURL('shared.html'));")
         var popup: Tab?
         try await compatibilityWait {

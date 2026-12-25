@@ -54,6 +54,7 @@ import XCTest
         try await compatibilityWait { tab.web.url == parent && !tab.web.isLoading && frameProbe.frame != nil }
         let parentScope = ExternalApps.Scope(url: parent, profileID: tab.profileID, privateTabID: tab.id)
         ExternalApps.allow(scope: parentScope, scheme: "vane-security-fixture")
+        tab.userInputAt = .now    // stands in for a click
         _ = try await tab.web.callAsyncJavaScript(launch, arguments: [:], in: frameProbe.frame, contentWorld: .page)
         try await compatibilityWait { self.store.externalApp != nil }
         XCTAssertEqual(store.externalApp?.host, "localhost", "An embedded site must not be credited to the parent")
@@ -67,6 +68,7 @@ import XCTest
         store.newTab(parent)
         let tab = try XCTUnwrap(store.active)
         try await compatibilityWait { tab.web.url == parent && !tab.web.isLoading }
+        tab.userInputAt = .now    // stands in for a click
         _ = try await tab.web.evaluateJavaScript("location.href = 'vane-security-fixture://open'")
         try await compatibilityWait { self.store.externalApp != nil }
         let stale = try XCTUnwrap(store.externalApp)

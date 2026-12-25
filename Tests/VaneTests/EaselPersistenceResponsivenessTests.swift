@@ -87,11 +87,26 @@ final class EaselWorkerGate: @unchecked Sendable {
         let store = EaselStore(profileID: UUID(), directory: try root(), background: true)
         var board = try await store.createAsync(title: "Full")
         board.items = (0..<257).map { _ in .init(kind: .note, text: "Note") }
-        do { try await store.saveAsync(board); XCTFail("One item too many was saved") } catch {}
+        do { try await store.saveAsync(board); XCTFail("One item too many was saved") }
+        catch { XCTAssertEqual(error.localizedDescription, EaselStore.Failure.full.localizedDescription) }
         XCTAssertNotNil(store.error)
         try await store.flush()
         let kept = try await store.snapshotAsync(board.id)
         XCTAssertTrue(kept.items.isEmpty)
+    }
+    func testTextThatCouldNotBeSavedIsHandedBack() async throws {
+        TestEnvironment.prepare()
+        let store = EaselStore(profileID: UUID(), directory: try root(), background: true)
+        await store.waitUntilReady()
+        let board = try await store.createAsync(title: "Full")
+        let session = EaselSession(store)
+        try FileManager.default.removeItem(at: store.directory)
+        try Data().write(to: store.directory)
+        var returned = false
+        XCTAssertTrue(session.edit(failed: { returned = true }) { $0.title = "Typed" })
+        await session.waitForEdits()
+        XCTAssertTrue(returned)
+        XCTAssertEqual(store.board(board.id)?.title, "Full"); XCTAssertNotNil(session.message)
     }
     func testTypingANameIsOneUndoStep() async throws {
         let store = EaselStore(profileID: UUID(), directory: try root(), background: true)

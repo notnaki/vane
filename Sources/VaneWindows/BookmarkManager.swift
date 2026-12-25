@@ -20,6 +20,7 @@ extension BookmarkManager {
             }
             profileID = requested
             window.title = title(for: requested)
+            if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
             return
@@ -344,6 +345,7 @@ private struct BookmarkManagerView: View {
             selection = BookmarkManager.keyboardSelection(ids: marks.map(\.id), selected: selection,
                                                            step: command == .previous ? -1 : 1)
             keyboardRevision += 1
+            if let mark = marks.first(where: { selection.contains($0.id) }) { axAnnounce(mark.display) }
         case .open:
             guard let mark = marks.first(where: { selection.contains($0.id) }) else { return .ignored }
             open(mark)
@@ -356,8 +358,9 @@ private struct BookmarkManagerView: View {
         selection = [mark.id]
         listFocused = true
         guard let url = URL(string: mark.url) else { return }
-        let target = BookmarkManager.browserWindow(for: profileID)
-        target?.shown.newTab(url)
+        guard let target = BookmarkManager.browserWindow(for: profileID) else { return }
+        target.shown.newTab(url)
+        axAnnounce("Opened \(mark.display) in a new tab.")
     }
 
     private func moveSelected(to folder: String?) { move(selection, to: folder) }
@@ -384,6 +387,7 @@ private struct BookmarkManagerView: View {
         resultGate.performIfCurrent(request, refreshing: searching) {
             guard store.deleteBookmarks(ids) else { showWriteFailure(); return }
             selection.subtract(ids); reloadMarks(); rebuild()
+            axAnnounce("Deleted \(counted(ids.count, "bookmark")).")
         }
     }
 
@@ -429,6 +433,8 @@ private struct BookmarkManagerView: View {
         let field = NSTextField(string: value); field.frame.size = NSSize(width: 300, height: 24)
         let alert = NSAlert(); alert.messageText = title; alert.accessoryView = field
         alert.addButton(withTitle: action); alert.addButton(withTitle: "Cancel")
+        field.setAccessibilityLabel(title)
+        alert.window.initialFirstResponder = field
         return (alert, field)
     }
 }
@@ -470,12 +476,16 @@ private struct BookmarkEditor: View {
     }
 
     private func commit() {
-        guard let url = URL(string: address), url.scheme == "http" || url.scheme == "https" else {
-            error = "Enter a complete http or https address."; return
+        // Untrimmed, a pasted trailing space is saved as "%20", an address that opens nothing.
+        guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme == "http" || url.scheme == "https", url.host?.isEmpty == false else {
+            fail("Enter a complete http or https address."); return
         }
         guard save(title, url, folderID.isEmpty ? nil : folderID) else {
-            error = "That address is already bookmarked, or the change could not be saved."; return
+            fail("That address is already bookmarked, or the change could not be saved."); return
         }
         dismiss()
     }
+
+    private func fail(_ why: String) { error = why; axAnnounce(why) }
 }

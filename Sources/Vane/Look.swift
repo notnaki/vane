@@ -835,7 +835,7 @@ package enum Look {
     package static var list: Animation { .spring(duration: listSeconds, bounce: 0.12) }
     /// Closing should finish near the departing row's fade, without a reorder spring's tail.
     static var tabCloseSeconds: Double { UIAnimation.tabClosing.duration(0.14) }
-    static var tabClose: Animation { .easeOut(duration: tabCloseSeconds) }
+    package static var tabClose: Animation { .easeOut(duration: tabCloseSeconds) }
     /// Today rows fade away before their neighbours finish sliding into the gap.
     static var tabRemovalFade: Animation { .easeOut(duration: UIAnimation.tabClosing.duration(0.08)) }
     /// The status bar: how long a link is hovered before its url appears, and how fast the

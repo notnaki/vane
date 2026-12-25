@@ -78,9 +78,12 @@ import vane
             if (status) fire(status, 'change');
           };
           const live = new Map();
-          let serial = 0;
+          // `kept` is one an earlier document showed, handed back by `getNotifications`: not shown again.
+          let serial = 0, kept;
+          const saved = data => { try { return data === null ? '' : JSON.stringify(data) ?? ''; } catch { return ''; } };
           class Notification extends EventTarget {
-            #id = ++serial;
+            #id = kept?.id ?? ++serial;
+            #from = kept?.document ?? doc;
             constructor(title, options = undefined) {
               super();
               if (!arguments.length) throw new TypeError("Failed to construct 'Notification': 1 argument required.");
@@ -95,20 +98,22 @@ import vane
                 actions: Object.freeze([]), data: o.data === undefined ? null : structuredClone(o.data)};
               for (const [name, value] of Object.entries(fields)) define(this, name, {value, enumerable: true});
               this.onclick = this.onshow = this.onclose = this.onerror = null;
+              if (this.#from !== doc) return;
               if (permission() !== 'granted') { setTimeout(() => fire(this, 'error')); return; }
               // A tag replaces its earlier notification, which then hears nothing more.
               if (fields.tag) for (const [other, shown] of live) if (shown.tag === fields.tag) live.delete(other);
               // The host tracks 100 a tab, and one nobody closes would stay here for good.
               if (live.size >= 100) live.values().next().value.close();
               live.set(id, this);
-              ask('show', {id, document: doc, title: fields.title, body: fields.body, tag: fields.tag, icon: fields.icon, silent: fields.silent === true})
+              ask('show', {id, document: doc, title: fields.title, body: fields.body, tag: fields.tag, icon: fields.icon,
+                silent: fields.silent === true, renotify: fields.renotify, data: saved(fields.data)})
                 .then(shown => shown === true, () => false)
                 .then(shown => { if (!shown) live.delete(id); fire(this, shown ? 'show' : 'error'); });
             }
             close() {
               const id = this.#id;
-              if (!live.delete(id)) return;
-              ask('close', {id, document: doc}).catch(() => {});
+              if (this.#from === doc && !live.delete(id)) return;
+              ask('close', {id, document: this.#from}).catch(() => {});
               setTimeout(() => fire(this, 'close'));
             }
             static get permission() { return permission(); }
@@ -132,8 +137,15 @@ import vane
               }});
             define(registration, 'getNotifications', {configurable: true, enumerable: true, writable: true,
               value: async function getNotifications(options = undefined) {
-                const tag = String(options?.tag ?? '');
-                return [...live.values()].filter(shown => !tag || shown.tag === tag);
+                const tag = String(options?.tag ?? ''), earlier = [];
+                // A reloaded page still finds, and can close, what it showed before.
+                for (const entry of await ask('list').catch(() => {}) ?? []) if (entry.document !== doc) {
+                  let data;
+                  try { data = JSON.parse(entry.data); } catch {}
+                  kept = entry;
+                  try { earlier.push(new Notification(entry.title, {body: entry.body, tag: entry.tag, data})); } finally { kept = undefined; }
+                }
+                return [...earlier, ...live.values()].filter(shown => !tag || shown.tag === tag);
               }});
           }
           const permissions = navigator.permissions, query = permissions?.query;
@@ -186,6 +198,14 @@ import vane
             .joined(separator: "\u{1F}")
     }
 
+    /// As in Chrome, what replaces a tag's notification takes its place without a sound or
+    /// banner unless the site says `renotify`. One the user cleared is news again, so
+    /// Notification Center is asked.
+    static func updatesQuietly(_ identifier: String, tag: String, renotify: Bool) async -> Bool {
+        guard !tag.isEmpty, !renotify, let delivered = await ExtensionNotificationService.delivered() else { return false }
+        return delivered.contains(identifier)
+    }
+
     /// From `Tab.attach`, on each fresh web view (and so each fresh content controller).
     static func attach(_ tab: Tab, _ web: WKWebView) {
         let controller = web.configuration.userContentController
@@ -206,8 +226,9 @@ import vane
                                               forMainFrameOnly: false, in: .page))
     }
 
-    /// Embedded frames lose WebKit's native `Notification` (see the type comment).
-    nonisolated static let frameScript = "if (window !== window.top) delete globalThis.Notification;"
+    /// Embedded frames lose WebKit's native `Notification` (see the type comment). No frame gets
+    /// `window.pushManager`, which WebKit has on although push is off: subscribing could only fail.
+    nonisolated static let frameScript = "delete globalThis.pushManager; if (window !== window.top) delete globalThis.Notification;"
 
     /// A tab's scripts may predate an answer change, so each commit gets the current answer.
     static func committed(_ tab: Tab) { push(tab) }
@@ -225,9 +246,30 @@ import vane
     }
 
     private static func dispatch(_ web: WKWebView, _ kind: String, _ value: Any, origin: String = "", document: String = "") {
-        web.callAsyncJavaScript("globalThis[Symbol.for('vane.notifications')]?.(kind, value, origin, document)",
-                                arguments: ["kind": kind, "value": value, "origin": origin, "document": document],
-                                in: nil, in: .page, completionHandler: nil)
+        let call = "globalThis[Symbol.for('vane.notifications')]?.(kind, value, origin, document)"
+        let arguments = ["kind": kind, "value": value, "origin": origin, "document": document]
+        // Only a click on the notification counts as the user's.
+        let quiet = NSSelectorFromString("_callAsyncJavaScript:arguments:inFrame:inContentWorld:withUserGesture:completionHandler:")
+        if kind != "click", web.responds(to: quiet), let method = web.method(for: quiet) {
+            typealias Call = @convention(c) (WKWebView, Selector, NSString, NSDictionary, WKFrameInfo?, WKContentWorld, Bool,
+                                             (@convention(block) (Any?, NSError?) -> Void)?) -> Void
+            unsafeBitCast(method, to: Call.self)(web, quiet, call as NSString, arguments as NSDictionary, nil, .page, false, nil)
+        } else {
+            web.callAsyncJavaScript(call, arguments: arguments, in: nil, in: .page, completionHandler: nil)
+        }
+    }
+
+    /// One owner each: what a tag replaced is no longer its page's to close, and left here
+    /// it would keep the new one's `close()` from taking the notification down.
+    static func track(_ identifier: String, key: String, tabID: UUID) {
+        for other in Array(shown.keys) { shown[other] = shown[other]?.filter { $0.value != identifier } }
+        // ponytail: evicts an arbitrary entry, not the oldest; its notification is removed now.
+        if shown[tabID, default: [:]].count >= 100, let first = shown[tabID]?.keys.first { withdraw(first, tabID: tabID) }
+        shown[tabID, default: [:]][key] = identifier
+    }
+
+    static func withdraw(_ key: String, tabID: UUID) {
+        if let identifier = shown[tabID]?.removeValue(forKey: key) { remove([identifier]) }
     }
 
     /// A closed tab's notifications go with it, and its clicks would have nowhere to land.
@@ -304,17 +346,13 @@ import vane
                     // Always the site: a page must not pass for another app or site.
                     content.subtitle = scope.scheme == "https" ? String(scope.origin.dropFirst("https://".count)) : scope.origin
                     if body["silent"] as? Bool != true { content.sound = .default }
-                    content.userInfo = ["tab": tab.id.uuidString, "page": id, "document": document, "origin": scope.origin]
-                    let identifier = WebNotificationService.identifier(scope: scope, tag: body["tag"] as? String ?? "")
+                    // `tag` and `data` go back to the site when a reloaded page asks what is up (`list`).
+                    let tag = body["tag"] as? String ?? "", data = body["data"] as? String ?? ""
+                    content.userInfo = ["tab": tab.id.uuidString, "page": id, "document": document, "origin": scope.origin,
+                                        "tag": tag, "data": data.utf8.count <= 16_384 ? data : ""]
+                    let identifier = WebNotificationService.identifier(scope: scope, tag: tag)
                     let key = WebNotificationService.key(document, id), tabID = tab.id, generation = tab.permissionGeneration
-                    // ponytail: evicts an arbitrary entry, not the oldest; it loses close(), and its
-                    // notification is removed now unless another entry still shares its identifier.
-                    if shown[tabID, default: [:]].count >= 100, let first = shown[tabID]?.keys.first,
-                       let gone = shown[tabID]?.removeValue(forKey: first),
-                       !shown.values.contains(where: { $0.values.contains(gone) }) {
-                        remove([gone])
-                    }
-                    shown[tabID, default: [:]][key] = identifier
+                    track(identifier, key: key, tabID: tabID)
                     latest[identifier] = key
                     Task { @MainActor in
                         var file: URL?
@@ -328,7 +366,12 @@ import vane
                         if let attachment = file.flatMap({ try? UNNotificationAttachment(identifier: "icon", url: $0) }) {
                             content.attachments = [attachment]
                         }
-                        // A newer show with the same tag already posted while this icon loaded.
+                        if await WebNotificationService.updatesQuietly(identifier, tag: tag,
+                                                                       renotify: body["renotify"] as? Bool == true) {
+                            content.sound = nil
+                            content.interruptionLevel = .passive
+                        }
+                        // A newer show with the same tag already posted while this one waited.
                         if latest[identifier] != key { replyHandler(true, nil); return }
                         latest[identifier] = nil
                         // The tab closed, the page went, the answer changed or the entry was evicted
@@ -343,13 +386,26 @@ import vane
                         replyHandler(true, nil)
                     }
                 case "close":
-                    if let id = (body["id"] as? NSNumber)?.intValue, let document = body["document"] as? String,
-                       let identifier = shown[tab.id]?.removeValue(forKey: WebNotificationService.key(document, id)),
-                       // A newer one with the same tag replaced it on screen and has its place.
-                       !shown.values.contains(where: { $0.values.contains(identifier) }) {
-                        remove([identifier])
+                    if let id = (body["id"] as? NSNumber)?.intValue, let document = body["document"] as? String {
+                        withdraw(WebNotificationService.key(document, id), tabID: tab.id)
                     }
                     replyHandler(nil, nil)
+                case "list":
+                    // Only this site's, in this tab.
+                    guard answer() == true, let mine = shown[tab.id], !mine.isEmpty,
+                          let center = WebNotificationService.center else { replyHandler(nil, nil); return }
+                    Task { @MainActor in
+                        var listed: [[String: Any]] = []
+                        for notification in await center.deliveredNotifications() {
+                            let content = notification.request.content, info = content.userInfo
+                            guard info["origin"] as? String == scope.origin, let page = info["page"] as? Int,
+                                  let document = info["document"] as? String,
+                                  mine[WebNotificationService.key(document, page)] == notification.request.identifier else { continue }
+                            listed.append(["id": page, "document": document, "title": content.title, "body": content.body,
+                                           "tag": info["tag"] as? String ?? "", "data": info["data"] as? String ?? ""])
+                        }
+                        replyHandler(listed, nil)
+                    }
                 default:
                     replyHandler(nil, "Unknown notification request.")
                 }
@@ -384,8 +440,16 @@ import vane
                     if data.count > limit { return nil }
                 }
             } catch { return nil }
+            var kind = String(type.dropFirst("image/".count).prefix(8))
+            // macOS attaches only these three, and many sites' avatars are WebP.
+            if !["png", "jpeg", "gif"].contains(kind) {
+                guard let tiff = FaviconWork.appIcon(from: data, side: 256)?.tiffRepresentation,
+                      let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return nil }
+                data = png
+                kind = "png"
+            }
             let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-                .appendingPathExtension(String(type.dropFirst("image/".count).prefix(8)))
+                .appendingPathExtension(kind)
             return (try? data.write(to: file)) != nil ? file : nil
         }
     }
@@ -439,7 +503,9 @@ import vane
     }
 
     package nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
-        async -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
+        async -> UNNotificationPresentationOptions {
+        notification.request.content.interruptionLevel == .passive ? [.list] : [.banner, .list, .sound]
+    }
 
     package nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let identifier = response.notification.request.identifier, action = response.actionIdentifier
@@ -474,6 +540,7 @@ import vane
         // Only into the same site: another site's page could hook `Symbol.for` and listen.
         // The shim ignores it unless `document` is the one still loaded.
         if let web = tab.existingWeb, SitePermissions.scope(for: tab)?.origin == origin {
+            if !dismissed { tab.userInputAt = .now }    // a click on what the page showed, as in Chrome
             dispatch(web, dismissed ? "close" : "click", page, document: document)
         }
     }

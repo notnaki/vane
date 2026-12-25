@@ -164,9 +164,9 @@ extension TabStore {
     /// should go, though — `Popup.takesFocus` — so a ⌘-click or a gesture-less popup inside
     /// a Little Vane opens *behind* it rather than jumping in front of the page being read.
     func popup(_ cfg: WKWebViewConfiguration, placement: Popup.Placement,
-               opener: Tab.ID?, features: WKWindowFeatures? = nil) -> WKWebView {
+               opener: Tab.ID?, parent: Tab? = nil, features: WKWindowFeatures? = nil) -> WKWebView {
         let tab = Tab(popup: cfg, isPrivate: isPrivate, profileID: profileID)
-        tab.extensionParent = tabs.first { $0.id == opener }
+        tab.extensionParent = parent ?? everyTab.first { $0.id == opener }
         // Only a script's pop-up goes when its opener's folder locks; a clicked link's tab is the user's.
         tab.popupRoot = Popup.linkClick ? nil : everyTab.first { $0.id == opener }?.popupRoot ?? opener
         switch placement {
@@ -246,7 +246,8 @@ extension TabStore {
             writeStash(stashed)
             extensions.sync()
         } else if isLittle, tabs.count <= 1, tabs.first?.id == id {
-            window?.performClose(nil)
+            // Not `performClose`, which asks the page: it was its own idea.
+            if window is PeekWindow { Peek.close() } else { window?.close() }
         } else {
             close(id, byScript: tabs.first { $0.id == id }?.openedByScript ?? true)
         }

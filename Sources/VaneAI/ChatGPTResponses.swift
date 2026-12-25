@@ -22,7 +22,8 @@ enum ChatGPTHTTP {
                   value.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "_-.".unicodeScalars.contains($0) }) else { return nil }
             return value
         }
-        return .api(status: status, code: identifier(error?["code"] as? String ?? json?["error"] as? String),
+        // A stream's own error event carries its code at the top.
+        return .api(status: status, code: identifier(error?["code"] as? String ?? json?["error"] as? String ?? json?["code"] as? String),
                     requestID: identifier(response?.value(forHTTPHeaderField: "x-request-id")))
     }
     static func data(_ request: URLRequest, using client: URLSession = session, limit: Int = 1_000_000) async throws -> Data {

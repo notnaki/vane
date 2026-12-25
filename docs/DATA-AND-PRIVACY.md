@@ -294,7 +294,10 @@ have a setting or a name for the same thing, iCloud's is used.
   passkeys, ChatGPT sign-ins, GitHub sign-in, downloaded files, file and permission grants, and unsaved
   forms.
 - **The iPhone app** syncs profiles, Spaces, favourites, pinned tabs, folders, bookmarks and
-  open tabs. History syncs only with its own **Include History** switch.
+  open tabs. Each profile from your Mac has its own sign-ins there, which don't sync.
+  History syncs only with its own **Include History** switch. A locked folder's
+  pages stay out of open tabs and Handoff there too, and are behind the folder again when
+  you come back to Vane from another app.
 - **Other Macs** lists open tabs and recently closed pages from your other Macs, plus
   completed-download details (source URL, filename, size, date). Opening one makes a
   regular local tab.
@@ -322,7 +325,7 @@ requests are below; the [privacy policy](../PRIVACY.md) describes them in more d
 | Search suggestions | What you type in the address bar, to the suggestion provider you choose | Off |
 | Instant Links (<kbd>⇧Return</kbd>) | Your query to DuckDuckGo | On; never in private windows |
 | [AI features](INTEGRATIONS.md#ai-connections-and-feature-routing) with a cloud connection | Tab titles, hostnames and download names; for summaries and Ask on Page, page text and your question. Never from private windows. | AI off; Apple on-device unless you pick a cloud connection |
-| [Filter subscriptions](INTEGRATIONS.md#content-blocking-and-filter-subscriptions) | A request for each list URL you add, without cookies | Built-in list only |
+| [Filter subscriptions](INTEGRATIONS.md#content-blocking-and-filter-subscriptions) | A request for each list URL you add, without cookies; **Hide cookie banners** adds one, from GitHub Pages | Built-in list only |
 | [Live Folders](INTEGRATIONS.md#live-folders) | GitHub folders: pull request or issue searches, and check status unless you turn it off, to GitHub with your token. Feed folders: a request for the feed's address, without cookies, at most every 15 minutes while a window shows the folder, plus one retry about a minute after a failed connection | Off until you create one |
 | Chrome Web Store extensions | The extension ID to Google, without cookies, at install and in a daily update check | Only for store extensions you install |
 | Link and favourite previews | Resting on a link with Shift held loads the linked page with your cookies; search results and shared links on supported sites need no Shift. Hovering a GitHub, Gmail or Calendar favourite loads its page with your cookies. A link preview sends only that site's own cookies (never SameSite=Strict ones), sends no forms or POSTs, and any other site it reaches loads signed out. Favourite previews also refresh in the background. Turn link previews off in **Settings → Max → Link Previews**, favourite previews in **Settings → General → Previews**. | On |

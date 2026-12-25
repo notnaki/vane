@@ -145,6 +145,34 @@ import XCTest
         let elsewhere = try await js(tab, "return String((await navigator.serial.getPorts()).length);")
         XCTAssertEqual(elsewhere, "0", "Another origin must not see this origin's port")
     }
+    func testAPageBackFromHistoryOpensItsPortAgainAndHearsItLeave() async throws {
+        let tab = try await load("/serial")
+        _ = try await js(tab, connect + "window.gone = 0; navigator.serial.addEventListener('disconnect', () => gone++); return 'open';")
+        // What leaving the page and coming back does, whether or not WebKit would have kept it.
+        WebSerial.endDocument(tabID: tab.id)
+        let again = try await js(tab, """
+            dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+            const closed = port.readable === null;
+            // The old connection takes a moment to give the device back.
+            for (let tries = 0; ; tries++) {
+              try { await port.open({ baudRate: 9600 }); break; }
+              catch (error) { if (tries > 100 || error.name === 'InvalidStateError') throw error; }
+              await new Promise(done => setTimeout(done, 20));
+            }
+            return closed + ' ' + (port.readable !== null);
+            """)
+        XCTAssertEqual(again, "true true")
+        plug([])
+        try await compatibilityWait { try await tab.web.evaluateJavaScript("gone") as? Int == 1 }
+        // Unplugged while the page was away: it hears of that when it is back.
+        plug([pty.device])
+        try await compatibilityWait { try await tab.web.evaluateJavaScript("port.connected") as? Bool == true }
+        WebSerial.endDocument(tabID: tab.id)
+        plug([])
+        _ = try await js(tab, "dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); return 'back';")
+        try await compatibilityWait { try await tab.web.evaluateJavaScript("gone + ' ' + port.connected") as? String == "2 false" }
+    }
+
     func testAByteReaderFillsThePagesOwnBuffer() async throws {
         let tab = try await load("/serial")
         let byteStreams = try await js(tab, "try { new ReadableStream({ type: 'bytes' }); return 'yes'; } catch { return 'no'; }")

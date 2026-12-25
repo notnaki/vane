@@ -56,7 +56,9 @@ nothing until you choose **Update from folder…**, **Update from app…** or
 access is called out. A valid update keeps the extension's settings, storage, pin and
 approval. A failed or declined update keeps the version you had.
 
-Store extensions also check for updates once a day while their profile is open. Updates
+Store extensions also check for updates once a day while their profile is open. While one of
+the extension's own pages is open, such as its options, the check waits for up to a week,
+because an update closes it. Updates
 that need no new access install on their own; others wait in **Needs Attention** for
 review. If an extension won't start, use **Retry**, then quit and reopen Vane.
 
@@ -140,6 +142,13 @@ trackers**. The built-in list works offline. Add more under **Content Blocking**
 | **Link Local File…** | Rereads the file every 30 seconds while Vane runs, and after launch and wake |
 | **Subscribe by URL** | Downloads an HTTPS list daily, without your cookies; **Update Now** checks at once |
 
+**Hide cookie banners** subscribes to [EasyList's list of cookie
+notices](https://ublockorigin.github.io/uAssets/thirdparties/easylist-cookies.txt) and works
+wherever a profile blocks ads. It is off by default. Vane hides the notices and doesn't answer
+them, so a site may treat you as not having chosen. Some notices still show, because the list
+gets rid of them by answering, which Vane doesn't do. If a page won't scroll or work with its
+notice hidden, turn blocking off for that site.
+
 Lists are shared by all profiles; the on/off switch and site exceptions belong to each
 profile. Each list has **Use these rules**, **Refresh automatically**, **Relink…**,
 **Unsupported Rules…** and **Remove**. A list that fails to update keeps its last working
@@ -151,8 +160,8 @@ reloads. **Site Controls → ⋯ → Filter Lists and Diagnostics…** shows upd
 unsupported rules and your exceptions. Choices made in private windows aren't saved.
 
 Vane supports the common EasyList syntax: anchors, wildcards, exceptions, resource and
-party options, domain restrictions, CSS element hiding, `$match-case`, `$badfilter` and
-simple regular expressions. Rules it can't represent are skipped and listed under
+party options, domain restrictions, CSS element hiding and its `#@#` exceptions, `$match-case`,
+`$badfilter` and simple regular expressions. Rules it can't represent are skipped and listed under
 **Unsupported Rules…**, never approximated.
 
 uBlock Origin scriptlets (`example.com##+js(…)`) run in each matching page and frame
@@ -335,10 +344,11 @@ requests, since they have no team ID, so try them in a build signed with your te
 
 ## Agents and the `vane` CLI
 
-With Settings → Advanced → Developer → **Allow agents to control Vane** on, agents running
+With **Settings → Advanced → Developer → Allow agents to control Vane** on, agents running
 as you can drive Vane from a terminal with `Vane.app/Contents/Helpers/vane`: open tabs,
-read pages, click, type and take screenshots. A pill with **Stop** shows at the top of the page while an agent
-uses a page or a tab. It can't quit Vane, delete data (except the cookies and storage of the site
+read pages, click, type and take screenshots. While an agent uses a page or a tab, a
+pill with **Stop** at the top of the page says what it is doing, and a pointer moves to each
+element it uses. It can't quit Vane, delete data (except the cookies and storage of the site
 a tab is on), install extensions or change privacy and security settings, but its `eval` command can read anything a page can, passwords typed into it
 included, which is why the switch is off by default. See [the `vane` CLI](CLI.md).
 
@@ -468,15 +478,17 @@ The extension's tabs sit next to Elements and Console.
   scheme. `<local>`, address ranges and entries with a port in the bypass list are accepted, but those hosts still
   go through the proxy. It never fires `onProxyError`, and can't go direct while macOS has a
   proxy on. The extension that set the proxy answers its sign-in through a blocking
-  `webRequest.onAuthRequired` listener (`webRequestAuthProvider`), as VPN extensions do. Site icons, link previews, search suggestions, feeds and other fetches Vane makes for the profile use the proxy too; where it needs a sign-in, only once a page has signed in. GitHub Live Folders, AI, updates, Chrome Web Store downloads, the Wi-Fi sign-in check and filter lists don't use it. Private windows belong to no profile, so they keep macOS's proxy settings. A new `contentSettings` rule applies to the next request, not to a camera
+  `webRequest.onAuthRequired` listener (`webRequestAuthProvider`), as VPN extensions do; it hears the page's full address only on sites the extension has access to. The proxy is in place before the first page of a launch and while the extension updates. Pages wait until a PAC script has been read, and links open in Vane rather than in a site's Dock app while an extension's proxy is on. Site icons, link previews, search suggestions, feeds and other fetches Vane makes for the profile use the proxy too; where it needs a sign-in, only once a page has signed in. GitHub Live Folders, AI, updates, Chrome Web Store downloads, the Wi-Fi sign-in check and filter lists don't use it. Private windows belong to no profile, so they keep macOS's proxy settings. A new `contentSettings` rule applies to the next request, not to a camera
   already on. `system.storage.ejectDevice` always fails, and `accessibilityFeatures` is
   missing.
 - **Embedded frames** can't use the camera, microphone, location or notifications.
 - **Web notifications** come from open pages only. A page can use `new Notification` or
   `registration.showNotification`, but notifications from inside a service worker,
   `notificationclick` and Push (`PushManager`) aren't available, so a closed site
-  can't notify you. A closed tab's notifications are removed. Icons are best effort;
-  notification actions, images and badges aren't shown. Like other browsers, Vane doesn't
+  can't notify you. A notification with the same `tag` replaces the last one without a sound
+  or banner unless the site sets `renotify` or you had cleared it. A closed tab's notifications are removed. Icons are best effort;
+  notification actions, images and badges aren't shown, and macOS decides how long a
+  notification stays (`requireInteraction` does nothing). Like other browsers, Vane doesn't
   limit how many notifications an allowed site shows. Private windows' notifications are
   removed when Vane quits, and any left from an earlier run are removed at launch.
   Extension notifications are text only (no icons or images) and reach only the background

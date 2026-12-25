@@ -309,6 +309,7 @@ import WebKit
                     self.host(child)
                     return child.web
                 }
+                tab.userInputAt = .now    // stands in for a click
                 _ = try await js(tab, """
                     window.fixturePopup = window.open('about:blank', '_blank', 'width=451,height=400');
                     if (window.fixturePopup) {
@@ -1315,6 +1316,7 @@ import WebKit
                 return made.web
             }
             try await load(source, "\(base)/a", title: "Fixture A")
+            source.userInputAt = .now    // stands in for a click
             _ = try await js(source, """
                 var a = document.createElement('a');
                 a.href = '\(base)/b'; a.target = '_blank'; a.rel = 'opener';

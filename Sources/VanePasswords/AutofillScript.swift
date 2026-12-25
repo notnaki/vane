@@ -191,9 +191,14 @@ import vane
           return !el.disabled && !el.readOnly && el.type !== 'hidden' && !oneTimeCode(el) && shown(el);
         }
         // Many sign-in steps mask the emailed or texted code as a password field without the
-        // autocomplete token: never a saved password's field, nor one to save from.
+        // autocomplete token, and checkouts mask a card's security code: never a saved
+        // password's field, nor one to save from.
         function oneTimeCode(el) {
-          return hasRole(el, 'one-time-code') || !hasRole(el, 'current-password') && !hasRole(el, 'new-password') && /(^|[^a-z])(otp|totp|hotp|2fa|mfa)([^a-z]|$)|one.?time/i.test(el.name + ' ' + el.id);
+          if (hasRole(el, 'one-time-code') || /(^|\\s)cc-/i.test(el.autocomplete || '')) return true;
+          if (hasRole(el, 'current-password') || hasRole(el, 'new-password')) return false;
+          // otpCode and cardCVV are words too.
+          var name = (el.name + ' ' + el.id).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2');
+          return /(^|[^a-z])(otp|totp|hotp|2fa|mfa|cvv|cvc)([^a-z]|$)|one.?time|security.?code/i.test(name);
         }
         function hasRole(el, role) { return (el.autocomplete || '').toLowerCase().split(/\\s+/).includes(role); }
         function usernameInput(el) {
@@ -204,6 +209,15 @@ import vane
             !oneTimeCode(el) &&
             !/captcha|verification|confirm|search/i.test(el.name + ' ' + el.id) &&
             (el.type === 'email' || hasRole(el, 'username') || /user|login|email|account|identifier/i.test(el.name + ' ' + el.id));
+        }
+        // Sign-ins by phone, member or customer number, where nothing is named like a username.
+        // Without it every account of such a site is saved nameless, each over the last.
+        function phoneOrNumberInput(el) {
+          var roles = el.autocomplete.toLowerCase().split(/\\s+/).filter(Boolean);
+          return ['text', 'tel'].includes(el.type) && !revealed(el) && !oneTimeCode(el) &&
+            roles.every(function (r) { return r === 'on' || r === 'off' || r === 'tel' || r === 'tel-national' || r.startsWith('section-'); }) &&
+            !/captcha|verification|confirm|search|code|pin/i.test(el.name + ' ' + el.id) &&
+            (roles.some(function (r) { return r.startsWith('tel'); }) || /phone|mobile|member|customer|(^|[^a-z])(uid|uname|usr)([^a-z]|$)/i.test(el.name + ' ' + el.id));
         }
         // Bound each scan; exhausting a budget refuses discovery rather than pairing
         // controls from a partial tree. No prototype patches in the page's world, with one
@@ -268,6 +282,10 @@ import vane
           }
           return inputs.filter(function (el) { return rootFor(el) === root; }).sort(composedOrder);
         }
+        // action="javascript:void(0)", where the page's script does the sending, goes nowhere else.
+        function ownTarget(url) {
+          return url.protocol === 'javascript:' || (url.origin === topOrigin && url.protocol === 'https:');
+        }
         function safeRoot(root) {
           try {
             // A form= control may live outside its native form and be slotted into
@@ -292,13 +310,13 @@ import vane
             return Array.from(new Set(forms)).every(function (form) {
               if (formElements.call(form).length > 20000 || clobbered(form)) return false;
               var action = new URL(elementGetAttribute.call(form, 'action') || document.baseURI, document.baseURI);
-              if (action.origin !== topOrigin || action.protocol !== 'https:') return false;
+              if (!ownTarget(action)) return false;
               var overrides = deepQuery(form, '[formaction]');
               if (!overrides.complete) return false;
               overrides = overrides.concat(Array.from(formElements.call(form)).filter(function (el) { return el.hasAttribute('formaction'); }));
               return overrides.every(function (button) {
                 var override = new URL(button.getAttribute('formaction') || document.baseURI, document.baseURI);
-                return override.origin === topOrigin && override.protocol === 'https:';
+                return ownTarget(override);
               });
             });
           } catch (_) { return false; }
@@ -320,6 +338,10 @@ import vane
           return /pass|pwd/i.test(named(el));
         }
         function named(el) { return el.name + ' ' + el.id + ' ' + (el.getAttribute('aria-label') || ''); }
+        // A trap for robots or another step's field can sit hidden next to the real one.
+        function shownFirst(list, test) {
+          return list.find(function (el) { return test(el) && shown(el); }) || list.find(test);
+        }
         // Prefer semantic autocomplete attributes, then the nearest preceding username.
         // Never use a registration/reset password as an existing sign-in password.
         function pair(root, capture) {
@@ -360,20 +382,28 @@ import vane
           }
           var user, before = pw ? inputs.slice(0, inputs.indexOf(pw)).reverse() : inputs;
           user = before.find(function (el) { return hasRole(el, 'username') && !oneTimeCode(el) &&
-              (['text', 'email', 'tel'].includes(el.type) || (capture && el.type === 'hidden')); });
+              (['text', 'email', 'tel'].includes(el.type) || (capture && el.type === 'hidden' && el.value)); });
           if (!user && (!pw || root !== document)) {
             user = inputs.find(function (el) { return hasRole(el, 'username') && !oneTimeCode(el) &&
-              (['text', 'email', 'tel'].includes(el.type) || (capture && el.type === 'hidden')); });
+              (['text', 'email', 'tel'].includes(el.type) || (capture && el.type === 'hidden' && el.value)); });
           }
-          if (!user && pw) user = before.find(function (el) { return usernameInput(el); });
+          var guess = false;
+          if (!user && pw) {
+            user = shownFirst(before, usernameInput);
+            // A phone number beside a password can also be the thing being changed.
+            if (!user) { user = shownFirst(before, phoneOrNumberInput); guess = !!user; }
+          }
           if (!pw && !user) {
-            user = inputs.find(function (el) {
+            user = shownFirst(inputs, function (el) {
               return usernameInput(el) && (el.type === 'email' || /user|login|email|account/i.test(el.name + ' ' + el.id));
             });
           }
           if (!pw && !user) return null;
-          var result = { user: user, pass: pw };
+          var result = { user: user, pass: pw, guess: guess };
           if (!user) result.linkedUser = linkedStepUser(result);
+          // The one it replaces tells which saved login a change without a name is about.
+          var old = capture && pw ? passwords.filter(function (el) { return el.value && el.value !== pw.value; }) : [];
+          if (old.length === 1) result.current = old[0].value;
           return result;
         }
         var lastPair = null, lastCapturePair = null, usernameStep = null;
@@ -600,23 +630,27 @@ import vane
         function offer(p) {
           if (!p) return;
           if (!p.pass) {
-            if (p.user && usableInput(p.user) && p.user.value &&
-                (hasRole(p.user, 'username') || /user|login|account/i.test(p.user.name + ' ' + p.user.id))) {
+            if (p.user && usableInput(p.user) && p.user.value) {
               rememberStep(p);
-              send({ usernameStep: p.user.value, target: token(p), mainDocument: window === topWindow });
+              // An address on its own may be someone else's: an invitation, a newsletter.
+              send({ usernameStep: p.user.value, target: token(p), mainDocument: window === topWindow,
+                guess: !(hasRole(p.user, 'username') || /user|login|account/i.test(p.user.name + ' ' + p.user.id)) });
             }
             return;
           }
           if (!p.pass.value) return;
-          offerCaptured({ token: token(p), account: p.user ? p.user.value : carriedAccount(p), password: p.pass.value });
+          offerCaptured({ token: token(p), account: p.user ? p.user.value : carriedAccount(p), guess: p.guess,
+            password: p.pass.value, current: p.current });
         }
         function offerCaptured(c) {
           var signature = c.token + '\\n' + c.account + '\\n' + c.password;
           if (lastOffered === signature) return;
           lastOffered = signature;
           lastOfferID = documentID + ':' + (++attemptSerial);
-          send({ account: c.account, password: c.password, attempt: lastOfferID,
-            mainDocument: window === topWindow });
+          var m = { account: c.account, password: c.password, attempt: lastOfferID, mainDocument: window === topWindow };
+          if (c.current) m.current = c.current;
+          if (c.guess) m.guess = true;
+          send(m);
         }
         credentialListener('submit', function (e) {
           if (!e.isTrusted) return;
@@ -625,9 +659,13 @@ import vane
           submittedAttempt = {
             form: form, parent: form.parentNode,
             before: form.previousSibling, after: form.nextSibling,
-            formsAtSubmit: deepQuery(document, 'form'), retry: null, at: Date.now()
+            formsAtSubmit: deepQuery(document, 'form'), retry: null, errors: shownErrors(form), at: Date.now()
           };
-          offer(pair(eventField(e), true));
+          // What was in the fields when the button was pressed: the page's own handler may have
+          // cleared, hidden or encrypted them since.
+          var pressed = formless && formless.form === form && Date.now() - formless.at < 10000 ? formless : null;
+          if (pressed) { formless = null; offerCaptured(pressed); }
+          else offer(pair(form, true));
         });
         // A failed sign-in can leave the page in place. An edited field starts a new attempt.
         credentialListener('input', function (e) {
@@ -654,13 +692,14 @@ import vane
         // Script-driven sign-ins (fetch, no form, a type=button "Sign In") never submit.
         // A trusted button press or Enter beside a filled password captures that pair; it
         // is offered only when the page then hides, or the password field goes away with
-        // no other password left on screen (the widget swapped to its next step).
+        // no other password left on screen (the widget swapped to its next step). A form's own
+        // button counts too: its page may sign in from the click and never submit the form.
         var formless = null;
         function activateFormless(el) {
           var p = pair(rootFor(el), true);
           if (!p || !p.pass || !p.pass.value || !shown(p.pass)) return;
-          formless = { pass: p.pass, token: token(p), account: p.user ? p.user.value : carriedAccount(p),
-            password: p.pass.value, at: Date.now() };
+          formless = { form: p.pass.form, pass: p.pass, token: token(p), account: p.user ? p.user.value : carriedAccount(p),
+            guess: p.guess, password: p.pass.value, current: p.current, at: Date.now() };
           watch();
         }
         function settleFormless() {
@@ -703,22 +742,22 @@ import vane
           var button = origin.closest && origin.closest('button,input[type="submit"]');
           if (button && button.form && button.type === 'submit') {
             activated = { form: button.form, at: Date.now() };
-            return;
-          }
-          button = origin.closest && origin.closest('button,[role="button"],input[type="submit"],input[type="button"]');
+          } else button = origin.closest && origin.closest('button,[role="button"],input[type="submit"],input[type="button"]');
           if (button && signInControl(button)) activateFormless(button);
+          // Going elsewhere with the password still there: that sign-in did not happen.
+          else if (formless && origin.closest && origin.closest('a[href],button,[role="button"]')) { settleFormless(); formless = null; }
         });
         credentialListener('keydown', function (e) {
           if (!e.isTrusted || e.key !== 'Enter' || !pairFor(eventField(e), true)) return;
           activated = { form: eventField(e).form, at: Date.now() };
-          if (!eventField(e).form) activateFormless(eventField(e));
+          activateFormless(eventField(e));
         });
         listen(window, 'pagehide', function () {
-          if (!submittedAttempt && activated && activated.form && Date.now() - activated.at < 10000)
+          if (formless && Date.now() - formless.at < 10000) offerCaptured(formless);
+          else if (!submittedAttempt && activated && activated.form && Date.now() - activated.at < 10000)
             offer(pair(activated.form, true));
           else if (submittedAttempt && replacesSubmitted(submittedAttempt.retry))
             offer(pair(submittedAttempt.retry, true));
-          if (formless && Date.now() - formless.at < 10000) offerCaptured(formless);
           formless = null;
           pauseDiscovery();
         });
@@ -758,23 +797,28 @@ import vane
           if (!visible(p) || (target && token(p) !== target)) { return false; }
           if (!focusedFrame() || (focused && !holdsFocus(p))) return false;
           // Read-only/hidden account hints are useful for validation, never for writing.
+          // A login saved without a name contradicts none: whatever name is there stays.
           var identity = pair(rootFor(p.pass || p.user), true);
           if (identity && identity.user && identity.user !== p.user) {
-            if (identity.user.value && identity.user.value !== account) return false;
+            if (account && identity.user.value && identity.user.value !== account) return false;
             if (!usableInput(identity.user)) p.user = null;
           }
           if (!p.pass && !p.user) return false;
+          // A phone number already typed stays, unless the login was picked in its own field.
+          var kept = p.guess && p.user && p.user.value && p.user.value !== account && p.user !== deepActive(document) ? p.user : null;
+          if (kept && (automatic || !p.pass)) return false;
+          var root = rootFor(p.pass || p.user), expectedTarget = token(p);
+          if (kept) p.user = null;
           if (automatic && [p.user, p.pass, rootFor(p.pass || p.user)].some(function (el) {
               return el && hasRole(el, 'off');
           })) return false;
           var carried = p.pass && !p.user && !(identity && identity.user && identity.user.value) ? carriedAccount(p) : '';
-          if (carried && carried !== account) return false;
+          if (carried && account && carried !== account) return false;
           if (continuation && (!p.pass || p.user || carried)) return false;
           if (automatic && !p.pass && !hasRole(p.user, 'username') &&
               !/user|login|account/i.test(p.user.name + ' ' + p.user.id)) return false;
           if (automatic && ((p.user && p.user.value && p.user.value !== account) ||
                             (p.pass && p.pass.value))) return false;
-          var root = rootFor(p.pass || p.user), expectedTarget = token(p);
           if (p.user && account) setValue(p.user, account);
           rememberStep(p);
           // Site input handlers can replace, hide, or reclassify fields synchronously.
@@ -782,12 +826,12 @@ import vane
           if (p.pass) {
             if (!liveDocument() || !focusedFrame() || (focused && !holdsFocus(p)) || !safeRoot(root) || !usableInput(p.pass) || passwordPurpose(p.pass) === 'new' ||
                 rootFor(p.pass) !== root || token(targetPair()) !== expectedTarget ||
-                (p.user && p.user.value !== account)) return false;
+                (account && p.user && p.user.value !== account)) return false;
             var current = pairFor(p.pass), currentIdentity = pair(root, true);
             if (!current || token(current) !== expectedTarget) return false;
             var hint = currentIdentity && currentIdentity.user;
-            if (hint && hint.value && hint.value !== account) return false;
-            if (current.user && (!hint || usableInput(hint)) && current.user.value !== account) return false;
+            if (account && !kept && hint && hint.value && hint.value !== account) return false;
+            if (account && !kept && current.user && (!hint || usableInput(hint)) && current.user.value !== account) return false;
             if (!current.user) selectedAccounts.set(p.pass, account);
             setValue(p.pass, password);
           }
@@ -797,13 +841,21 @@ import vane
         // same notification. Mutation callbacks only schedule work: searching each added
         // subtree here competes with the framework's page construction in its microtasks.
         // One discovery pass after a burst also avoids searching nested additions twice.
+        function shownErrors(form) {
+          return new Map(deepQuery(form, 'input[aria-invalid="true"],[role="alert"]').filter(function (el) {
+            return shown(el) && (el.localName === 'input' ? (el.type === 'password' || usernameInput(el)) : el.textContent.trim());
+          }).map(function (el) { return [el, el.localName === 'input' ? '' : el.textContent.trim()]; }));
+        }
         function rejectFailedAttempt() {
           if (!lastOfferID || !submittedAttempt || !submittedAttempt.form.isConnected) return;
-          var form = submittedAttempt.form;
-          var invalid = deepQuery(form, 'input[aria-invalid="true"],[role="alert"]').some(function (el) {
-            return shown(el) && (el.localName === 'input' ? (el.type === 'password' || usernameInput(el)) : el.textContent.trim());
-          });
-          if (invalid) { send({ rejectedAttempt: lastOfferID }); lastOfferID = null; }
+          var earlier = submittedAttempt.errors, now = shownErrors(submittedAttempt.form);
+          // The last try's error often stays up until this one is answered. It says nothing
+          // about this one unless it changes, comes back, or is still there well after.
+          var late = Date.now() - submittedAttempt.at > 5000;
+          var invalid = Array.from(now).some(function (e) { return late || earlier.get(e[0]) !== e[1]; });
+          Array.from(earlier.keys()).forEach(function (el) { if (!now.has(el)) earlier.delete(el); });
+          // The same login sent again after a refusal (a captcha, a lost connection) is a new attempt.
+          if (invalid) { send({ rejectedAttempt: lastOfferID }); lastOfferID = lastOffered = null; }
         }
         var seen = new WeakMap(), pending = false, passwords = [], wasShown = new WeakMap(), revealUntil = 0;
         function ready() {

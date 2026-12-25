@@ -50,7 +50,7 @@ import XCTest
     }
 
     func testWindowsLineEndsUnnamedSpacesAndMarkdownLinks() {
-        let spaces = ArcExportFile.parse("# \r\n\r\n## Favorites\r\n- [A [b] page](https://example.com/a_(b))\r\n").spaces
+        let spaces = ArcExportFile.parse("\u{FEFF}# \r\n\r\n## Favorites\r\n- [A [b] page](https://example.com/a_(b))\r\n").spaces
         XCTAssertEqual(spaces.map(\.title), ["Space"])
         XCTAssertEqual(spaces.first?.pinned, [page("https://example.com/a_(b)", "A [b] page")])
     }
@@ -102,5 +102,22 @@ import XCTest
         let work = try XCTUnwrap(ProfileManager.shared.spaces(for: profile.id).first { $0.name == "Work" })
         XCTAssertEqual(work.pinnedTabURLs?.count, 6)
         XCTAssertTrue(work.tabURLs.isEmpty)
+    }
+
+    /// A profile made for the import starts with an empty Space named after it.
+    func testASpaceNamedLikeTheNewProfilesEmptyOneComesIn() async throws {
+        TestEnvironment.prepare()
+        let manager = ProfileManager.shared
+        let profile = manager.create(name: "Work \(UUID())")
+        defer { _ = manager.delete(profile.id) }
+        let empty = try XCTUnwrap(manager.ensureSpaces(for: profile).first)
+        XCTAssertEqual(empty.name, profile.name)
+        let sidebar = ArcExportFile.parse("# \(profile.name)\n- https://example.com/\n")
+        let counts = try await ArcExportFile.apply(sidebar, into: profile.id)
+        XCTAssertEqual([counts.spaces, counts.spacesSkipped], [1, 0])
+        let spaces = manager.spaces(for: profile.id)
+        XCTAssertEqual(spaces.map(\.name), [profile.name])
+        XCTAssertNotEqual(spaces.first?.id, empty.id)
+        XCTAssertEqual(spaces.first?.pinnedTabURLs?.count, 1)
     }
 }

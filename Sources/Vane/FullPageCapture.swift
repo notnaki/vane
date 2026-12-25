@@ -24,10 +24,7 @@ extension PageCapture {
         let zoom = web.pageZoom
         let size = CGSize(width: max(web.bounds.width, dimensions[0] * zoom),
                           height: max(web.bounds.height, dimensions[1] * zoom))
-        let scale = web.window?.backingScaleFactor ?? 2
-        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
-              size.width * scale <= 32768, size.height * scale <= 32768,
-              size.width * size.height * scale * scale <= 64_000_000 else { throw Failure.tooLarge }
+        guard let scale = captureScale(for: size, backing: web.window?.backingScaleFactor ?? 2) else { throw Failure.tooLarge }
         let configuration = WKPDFConfiguration()
         configuration.rect = CGRect(origin: .zero, size: size)
         let data = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
@@ -55,11 +52,21 @@ extension PageCapture {
         return image
     }
 
+    /// Pixels per point for a page of `size`: the screen's own, or as many as the bitmap limits
+    /// leave a long page. Nil when even one is too many.
+    nonisolated static func captureScale(for size: CGSize, backing: CGFloat) -> CGFloat? {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
+        let side: CGFloat = 32768 / max(size.width, size.height)
+        let area: CGFloat = 64_000_000 / (size.width * size.height)
+        let scale = min(backing, side, area.squareRoot())
+        return scale >= 1 ? scale : nil
+    }
+
     package enum Failure: LocalizedError {
         case tooLarge, rendering, encoding
         package var errorDescription: String? {
             switch self {
-            case .tooLarge: "This page is too large to capture at full resolution. Capture a smaller region instead."
+            case .tooLarge: "This page is too large to capture. Capture a smaller region instead."
             case .rendering: "The page could not be rendered. Try capturing a region instead."
             case .encoding: "The captured image could not be converted to PNG. Please try again."
             }

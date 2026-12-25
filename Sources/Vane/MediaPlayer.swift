@@ -260,7 +260,11 @@ package enum MediaTray {
         var ua = navigator.userActivation;
         if (!ua || ua.isActive) { prompted.add(ev.target); }
         hear(ev);
+        ['pause', 'ended', 'emptied'].forEach(function (e) { ev.target.addEventListener(e, detached); });
       }, true);
+      // A player the page takes away while it plays is paused by WebKit once it is out of the
+      // document, where its events no longer come up to the listeners below.
+      function detached(ev) { if (!ev.target.isConnected) { report(); } }
       document.addEventListener('volumechange', hear, true);
       function post(msg) {
         pending = msg;
@@ -503,6 +507,13 @@ package enum MediaTray {
     package func info(for id: UUID) -> MediaTray.Info? {
         guard let source = source(for: id) else { return nil }
         return reports[id]?[source]?.info
+    }
+
+    /// The frame of the video that is playing, if that is what is playing.
+    func videoFrame(for id: UUID) -> WKFrameInfo? {
+        guard let source = source(for: id), let report = reports[id]?[source],
+              report.info.playing, report.info.video else { return nil }
+        return report.frame
     }
 
     package func isPlaying(_ tab: Tab) -> Bool {
@@ -783,7 +794,9 @@ struct MediaTrayView: View {
             (held.contains($0.id) || media.onTray($0))
                 && !$0.pictureInPicture && (media.info(for: $0.id)?.video != true || media.minimized.contains($0.id))
         }
-        let rows = all.filter { !media.isDismissed($0.id) }.map {
+        // The other panes of a split are on screen as the current tab is, their players with them.
+        let panes = store.activeSplit?.tabs ?? []
+        let rows = all.filter { !media.isDismissed($0.id) && (!panes.contains($0.id) || media.minimized.contains($0.id)) }.map {
             MediaTray.Playing(id: $0.id, playing: media.onTray($0), lastActive: $0.lastActive)
         }
         guard let id = MediaTray.showing(rows, current: store.current, held: held, minimized: media.minimized)
@@ -817,7 +830,7 @@ struct MediaTrayView: View {
         PictureInPicture.exitIfAuto(tab)
         media.returned(to: tab)
         if owner === store { store.reveal(tab.id) }
-        else { Windows.reveal(tab, in: owner) }
+        else { Peek.leaves(for: owner) { Windows.reveal(tab, in: owner) } }
     }
 
     private func player(_ tab: Tab) -> some View {

@@ -48,6 +48,9 @@ import XCTest
     func testSpacesUnspacedLanguagesAndLazyImagesSurvive() async throws {
         let headed = try await extraction("<article>\n<!-- entry --> <header>x</header> <h1>My long headline</h1><p>\(prose)</p><p>\(prose)</p></article>")
         XCTAssertFalse(Reader.plainText(headed.nodes).contains("My long headline"), "the title above the article already says it")
+        let anchored = try await extraction("<article><a name='top'></a> <h1>My long headline</h1><p>\(prose)</p><p>\(prose) <a href='#top'>Up</a></p></article>")
+        XCTAssertFalse(Reader.plainText(anchored.nodes).contains("My long headline"))
+        XCTAssertTrue(Reader.render(anchored.nodes, base: nil).contains("top"), "and the link still has its place")
 
         let joined = try await extraction("<article><p><em>Hello</em> <strong>world</strong> by <a href='/a'>Ada</a> <a href='/b'>Bob</a></p><p>\(prose)</p><p>\(prose)</p></article>")
         XCTAssertTrue(Reader.plainText(joined.nodes).contains("Hello world by Ada Bob"))
@@ -57,8 +60,9 @@ import XCTest
         XCTAssertTrue(Reader.isEnough(words: article.words))
 
         let pixel = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="
-        let lazy = try await extraction("<article><p>\(prose)</p><p>\(prose)</p><img src='\(pixel)' data-srcset='/big.jpg 1x, /bigger.jpg 2x'><img src='\(pixel)' data-src='/other.jpg'><p>\(prose)</p></article>")
+        let lazy = try await extraction("<article><p>\(prose)</p><p>\(prose)</p><img src='\(pixel)' data-srcset='/big.jpg 1x, /bigger.jpg 2x'><img src='\(pixel)' data-src='/other.jpg'><img src='\(pixel)' data-lazy-src='/rocket.jpg'><p>\(prose)</p></article>")
         let html = Reader.render(lazy.nodes, base: nil)
+        XCTAssertTrue(html.contains("https://reader.test/rocket.jpg"), html)
         XCTAssertTrue(html.contains("https://reader.test/big.jpg") && html.contains("https://reader.test/other.jpg"), html)
     }
     func testPageJSONSerializerCannotForgeReaderExtraction() async throws {
@@ -138,6 +142,22 @@ import XCTest
         XCTAssertTrue(html.contains("--r-spacing: 1.9")); XCTAssertTrue(html.contains("--r-width: 82ch"))
         XCTAssertTrue(html.contains("href=\"https://reader.test/news/story?a=1&amp;b=2\""))
     }
+    func testTextSizeKeepsTheReadingPlace() async throws {
+        TestEnvironment.prepare()
+        let size = Reader.fontSize
+        defer { Reader.fontSize = size }
+        Reader.fontSize = 19
+        let nodes = (0..<60).map { Reader.Node(e: "p", c: [Reader.Node(x: "Part \($0). \(prose)")]) }
+        let web = try await fixture(Reader.html(for: Reader.Extraction(title: "Long", nodes: nodes), url: nil))
+        let top = "[...document.querySelectorAll('article p')].findIndex(p => p.getBoundingClientRect().bottom > 0)"
+        _ = try await web.evaluateJavaScript("scrollTo(0, 9000)")
+        let before = try await web.evaluateJavaScript(top) as? Int
+        Reader.fontSize = 28
+        _ = try await web.evaluateJavaScript(Reader.preferenceScript.replacingOccurrences(of: "120ms ease-out", with: "0s") + "true")
+        let after = try await web.evaluateJavaScript(top) as? Int
+        XCTAssertGreaterThan(before ?? 0, 3)
+        XCTAssertEqual(after, before)
+    }
     func testPreferenceBoundsAndPersistence() {
         TestEnvironment.prepare()
         let keys = ["readerFontSize", "readerSerif", "readerLineSpacing", "readerWidth"]
@@ -189,6 +209,16 @@ import XCTest
         let result = try await extraction("<article><p>\(prose)</p><pre><code><span>alpha</span>\n<span>  beta</span>\n<span>    gamma</span></code></pre></article>")
         XCTAssertTrue(Reader.render(result.nodes, base: nil).contains("alpha\n  beta\n    gamma"))
     }
+    func testCodeWithAnElementForEachLineKeepsItsLines() async throws {
+        let result = try await extraction("<article><p>\(prose)</p><pre><code><div><div>alpha</div></div><div><div>  beta</div></div></code></pre>"
+            + "<pre><span style='display:block'>one</span><span style='display:block'>two</span></pre>"
+            + "<pre style='display:grid'><span>red</span>\n<span>blue</span></pre></article>")
+        let html = Reader.render(result.nodes, base: nil)
+        XCTAssertTrue(html.contains("<pre><code>alpha\n  beta</code></pre>"), html)
+        XCTAssertTrue(Reader.plainText(result.nodes).contains("alpha\nbeta"))
+        XCTAssertTrue(html.contains("<pre>one\ntwo</pre>"), html)
+        XCTAssertTrue(html.contains("<pre>red\nblue</pre>"), html)
+    }
     func testSameURLDocumentNavigationClearsReaderState() async throws {
         TestEnvironment.prepare(); WebKitStartup.prepare()
         let tab = Tab(isPrivate: true)
@@ -205,6 +235,54 @@ import XCTest
         deadline = Date().addingTimeInterval(10)
         while tab.web.isLoading, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertFalse(Reader.isOn(tab))
+    }
+    func testRightToLeftArticleStaysRightToLeft() async throws {
+        TestEnvironment.prepare(); WebKitStartup.prepare()
+        let tab = Tab(isPrivate: true)
+        defer { Reader.forget(tab: tab); tab.tearDown() }
+        tab.web.loadSimulatedRequest(URLRequest(url: URL(string: "https://reader.test/rtl")!), responseHTML:
+            "<!doctype html><title>BBC</title><body dir=rtl><article><p>\(prose)</p><blockquote>\(prose)</blockquote></article>")
+        try await compatibilityWait { !tab.web.isLoading && tab.web.url != nil }
+        Reader.enter(tab)
+        try await compatibilityWait { Reader.isOn(tab) }
+        let shown = try await tab.web.evaluateJavaScript("""
+            [getComputedStyle(document.querySelector('article p')).direction, getComputedStyle(document.querySelector('blockquote')).borderRightWidth].join()
+            """) as? String
+        XCTAssertEqual(shown, "rtl,3px")
+    }
+    func testBackFromAFootnoteStaysInReader() async throws {
+        TestEnvironment.prepare(); WebKitStartup.prepare()
+        let server = try NavigationHTTPFixture()
+        defer { server.stop() }
+        try await compatibilityWait { server.port != nil }
+        server.pages["/story"] = "<title>Story</title><article><p>\(prose)<a id=note href='#one'>1</a></p><p>\(prose)</p><ol><li id=one>Source</li></ol></article>"
+        let tab = Tab(isPrivate: true)
+        defer { Reader.forget(tab: tab); tab.tearDown() }
+        let story = try server.url("/story")
+        tab.go(story)
+        try await compatibilityWait { tab.web.url == story && !tab.loading && !tab.web.isLoading }
+        Reader.enter(tab)
+        try await compatibilityWait { Reader.isOn(tab) }
+        _ = try await tab.web.evaluateJavaScript("document.querySelector('article a').click()")
+        try await compatibilityWait { tab.web.url?.fragment() == "one" }
+        _ = tab.web.goBack()
+        try await compatibilityWait { tab.web.url == story }
+        XCTAssertTrue(Reader.isOn(tab))
+    }
+    func testAnArticleTheSiteOpensWithoutALoadCanBeRead() async throws {
+        TestEnvironment.prepare(); WebKitStartup.prepare()
+        let server = try NavigationHTTPFixture()
+        defer { server.stop() }
+        try await compatibilityWait { server.port != nil }
+        server.pages["/home"] = "<title>Home</title><p>Headlines</p>"
+        let tab = Tab(isPrivate: true)
+        defer { tab.tearDown() }
+        let home = try server.url("/home")
+        tab.go(home)
+        try await compatibilityWait { tab.web.url == home && !tab.loading && !tab.web.isLoading }
+        XCTAssertFalse(tab.readerAvailable)
+        _ = try await tab.web.evaluateJavaScript("history.pushState(null, '', '/story'); document.body.innerHTML = '<article><p>\(prose)</p></article>'")
+        try await compatibilityWait { tab.readerAvailable }
     }
     /// Reader sets the page aside rather than replacing it: leaving it loads nothing again.
     func testLeavingReaderPutsThePageItselfBack() async throws {
@@ -314,6 +392,21 @@ import XCTest
         let html = Reader.render(result.nodes, base: URL(string: "https://reader.test"))
         XCTAssertTrue(html.contains("<table>")); XCTAssertTrue(html.contains("<th>Score</th>")); XCTAssertTrue(html.contains("one\n  two\n    three"))
         XCTAssertFalse(html.contains("HIDDEN")); XCTAssertFalse(html.contains("SECRET"))
+    }
+    func testTablesKeepTheirColumnsAndListsTheirNumbers() async throws {
+        let result = try await extraction("<article><p>\(prose)</p><table><tr><th></th><th colspan='2'>2026</th></tr><tr><td rowspan='2'>A</td><td>1</td><td></td></tr></table>"
+            + "<ol reversed start='9'><li>nine</li><li value='4'>four</li></ol><ol type='a'><li>first</li></ol></article>")
+        let html = Reader.render(result.nodes, base: nil)
+        XCTAssertTrue(html.contains("<tr><th></th><th colspan=\"2\">2026</th></tr><tr><td rowspan=\"2\">A</td><td>1</td><td></td></tr>"), html)
+        XCTAssertTrue(html.contains("<ol start=\"9\" reversed><li>nine</li><li value=\"4\">four</li></ol><ol type=\"a\"><li>first</li></ol>"), html)
+    }
+    func testFootnotesLeadThereAndBack() async throws {
+        let result = try await extraction("<article><h2 id='unlinked'>Notes</h2><p>\(prose)<sup id='ref:1'><a href='#fn%3A1'>1</a></sup></p><p>\(prose)</p>"
+            + "<ol><li id='fn:1'>The source. <a href='/news/story#ref:1'>Back</a></li></ol><a name='end'></a><p><a href='#end'>End</a></p></article>")
+        let html = Reader.render(result.nodes, base: nil)
+        XCTAssertTrue(html.contains("<sup><span id=\"ref:1\"></span><a href=\"https://reader.test/news/story#fn%3A1\">1</a></sup>"), html)
+        XCTAssertTrue(html.contains("<li><span id=\"fn:1\"></span>The source."), html)
+        XCTAssertTrue(html.contains("<span id=\"end\"></span>") && !html.contains("unlinked"), html)
     }
     func testLazyFigureUsesRealImageAndKeepsCaptionAndLinks() async throws {
         // The one image here that is asked for, so not from reader.test: that waits for DNS.

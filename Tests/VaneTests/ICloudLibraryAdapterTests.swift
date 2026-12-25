@@ -105,7 +105,8 @@ import VaneCore
         let (dir, _, manager, adapter) = try fixture()
         let favourite = Session.Entry(id: UUID().uuidString, url: "https://favourite.example", title: "Favourite", kind: .favourite)
         let bytes = try XCTUnwrap(Session.encode([[favourite, .init(id: UUID().uuidString, url: "https://one.example")],
-                                                  [favourite, .init(id: UUID().uuidString, url: "https://two.example")]]))
+                                                  [favourite, .init(id: UUID().uuidString, url: "https://two.example"),
+                                                   .init(id: UUID().uuidString, url: "https://long.example/?" + String(repeating: "a", count: 100_000))]]))
         try bytes.write(to: ProfileManager.sessionURL(for: manager.profiles[0].id, in: dir))
         let tabs = try await adapter.capture([.openTabs]).filter { $0.category == .openTabs }
         XCTAssertEqual(tabs.count, 3)
@@ -271,6 +272,24 @@ import VaneCore
             XCTAssertEqual(Set(after.map(\.key)), Set(before.map(\.key)), operation)
             XCTAssertEqual(after.first?.fields, before.first?.fields, operation)
         }
+    }
+
+    /// One Mac files a bookmark while another deletes the folder: it was in no list but All.
+    func testABookmarkWhoseFolderIsGoneIsUnfiled() async throws {
+        let (_, _, manager, adapter) = try fixture()
+        let pid = manager.profiles[0].id
+        let store = adapter.localStore(for: pid)
+        _ = store.addBookmarks([(URL(string: "https://filed.example")!, "Filed")])
+        let snapshot = try await store.captureICloud([.bookmarks], profile: pid)
+        var remote = try XCTUnwrap(snapshot.first)
+        remote.fields["folderID"] = try JSONEncoder().encode("deleted-elsewhere")
+        try await store.applyICloud(remote, deleting: false)
+        XCTAssertEqual(store.managedBookmarks(unfiledOnly: true).map(\.title), ["Filed"])
+        let shown = try XCTUnwrap(store.managedBookmarks().first)
+        XCTAssertNil(shown.folderID)
+        // What syncs still names the folder, which may only be late.
+        let after = try await store.captureICloud([.bookmarks], profile: pid)
+        XCTAssertEqual(after.first?.fields["folderID"], remote.fields["folderID"])
     }
 
     func testNativeApplyKeepsLateLocalBookmarkFieldAndMergesIndependentRemoteField() async throws {

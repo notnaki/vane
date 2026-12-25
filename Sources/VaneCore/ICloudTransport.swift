@@ -557,6 +557,9 @@ public enum ICloudAccountChangeAdmission {
                 try check(ticket)
                 received += conflict.received; noteModified(previous, remote)
                 publication = conflict.publication
+                // There already, from a send that stopped partway. Saved again, a long first send
+                // would start over at every limit on requests, and never get to its end.
+                if publication == remote { acknowledged.append(publication); continue }
             }
             originals[id] = publication
             queued[id] = try await encode(publication, id: id, previous: previous)

@@ -116,9 +116,10 @@ import SwiftUI
         return try await ChatGPTResponses.catalog(token: credentials.accessToken)
     }
     static func signOut(_ connection: AIConnection) async throws -> Bool {
-        settingsChanged()
+        let names = namesTabs(connection)
+        settingsChanged(names: names)
         let revoked = try await session(connection).signOut()
-        settingsChanged(); return revoked
+        settingsChanged(names: names); return revoked
     }
     private static var inFlight = 0
     private static var limitedUntil: [UUID: Date] = [:]
@@ -145,7 +146,8 @@ import SwiftUI
         return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
     private static func reply<T: Decodable>(_ type: T.Type, feature: AIFeature, isPrivate: Bool = false, prompt: String, tokens: Int,
-                                           isCurrent: @escaping @MainActor () -> Bool = { true }) async -> T? {
+                                           isCurrent: @escaping @MainActor () -> Bool = { true },
+                                           failed: @MainActor (String) -> Void = { _ in }) async -> T? {
         // The cap, and the pause after the provider says "too many", keep background naming,
         // grouping and hover summaries from piling up; a question the user asked and waits for
         // never loses to them.
@@ -164,7 +166,17 @@ import SwiftUI
         } catch {
             guard revision == self.revision, state.connection(for: feature) == connection, !Task.isCancelled else { return nil }
             if (error as? CloudAI.Failure) == .rateLimited || (error as? ChatGPTFailure)?.rateLimited == true { limitedUntil[connection.id] = .now.addingTimeInterval(60) }
+            failed(message(error))
             return nil
+        }
+    }
+    private static func message(_ error: Error) -> String {
+        switch error {
+        case let error as ChatGPTFailure: return error.localizedDescription
+        case let error as CloudAI.Failure: return error.localizedDescription
+        case is DecodingError: return "The model did not return a usable answer. Try again, or choose another model."
+        case let error as URLError where error.code == .timedOut: return "The AI provider took too long to answer. Try again."
+        default: return "Could not connect. Check your internet connection and model."
         }
     }
     static func testConnection(_ connection: AIConnection) async -> String {
@@ -178,9 +190,7 @@ import SwiftUI
             guard revision == self.revision, state.connections.contains(connection) else { return "Connection settings changed. Test the new settings." }
             limitedUntil[connection.id] = nil
             return "Connected in \(String(format: "%.1f", Date.now.timeIntervalSince(began))) seconds."
-        } catch let error as ChatGPTFailure { return error.localizedDescription }
-        catch let error as CloudAI.Failure { return error.localizedDescription }
-        catch { return "Could not connect. Check your internet connection and model." }
+        } catch { return message(error) }
     }
 
     private static func localReply<T>(feature: AIFeature, operation: () async -> T?) async -> T? {
@@ -251,7 +261,7 @@ import SwiftUI
                 let n = min(max(sentences, 1), 8)
                 guard let body = AppleAI.payload(text) else { return }
                 struct Summary: Decodable { let text: String }
-                let prompt = AppleAI.prompt(body, ask: "Return JSON {\"text\":\"summary\"}. Summarize the page text in exactly \(n) sentences.")
+                let prompt = AppleAI.prompt(body, ask: "Return JSON {\"text\":\"summary\"}. Summarize the page text in exactly \(n) sentences, in the language it is written in.")
                 guard let answer = await reply(Summary.self, feature: .summaries, isPrivate: isPrivate, prompt: prompt, tokens: 512)?.text,
                       revision == self.revision, !Task.isCancelled,
                       AppleAI.plausibleSummary(answer, sentences: n, of: body) else { return }
@@ -264,26 +274,28 @@ import SwiftUI
 
     /// Ask on Page, routed like summaries: Apple's model may answer in a private window, a
     /// cloud connection never does. Apple streams cumulative snapshots; a cloud connection
-    /// yields one complete answer. An empty stream means no answer.
+    /// yields one complete answer. An empty stream means no answer; `failed` hears why, when
+    /// the provider gave a reason.
     static func askStream(page: String, question: String, history: [(question: String, answer: String)],
-                          isPrivate: Bool = false) -> AsyncStream<String> {
+                          isPrivate: Bool = false,
+                          failed: @escaping @MainActor (String) -> Void = { _ in }) -> AsyncStream<String> {
         let revision = revision
         let local = state.connection(for: .askOnPage) == nil
-        guard enabled, ready(for: .askOnPage), local || !isPrivate else { return AsyncStream { $0.finish() } }
+        guard askOnPage, ready(for: .askOnPage), local || !isPrivate else { return AsyncStream { $0.finish() } }
         let (stream, continuation) = AsyncStream<String>.makeStream()
         let work = Task {
             defer { continuation.finish() }
-            guard !Task.isCancelled, enabled, revision == self.revision else { return }
+            guard !Task.isCancelled, askOnPage, revision == self.revision else { return }
             if local {
                 for await element in AppleAI.askStream(page: page, question: question, history: history) {
-                    guard !Task.isCancelled, enabled, revision == self.revision else { return }
+                    guard !Task.isCancelled, askOnPage, revision == self.revision else { return }
                     continuation.yield(element)
                 }
             } else {
                 struct Answer: Decodable { let text: String }
                 let prompt = AppleAI.askPrompt(page: page, question: question, history: history)
                     + #" Return JSON {"text":"answer"}."#
-                guard let answer = await reply(Answer.self, feature: .askOnPage, isPrivate: isPrivate, prompt: prompt, tokens: 1024)?.text,
+                guard let answer = await reply(Answer.self, feature: .askOnPage, isPrivate: isPrivate, prompt: prompt, tokens: 1024, failed: failed)?.text,
                       revision == self.revision, !Task.isCancelled else { return }
                 continuation.yield(answer)
             }

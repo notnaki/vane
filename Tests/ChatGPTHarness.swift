@@ -71,6 +71,13 @@ private final class ChatGPTFixtureProtocol: URLProtocol, @unchecked Sendable {
             try failed.line("")
         } catch { rejectedFailure = true }
         checks.append(("streamed quota failure is rejected", rejectedFailure && failed.result == nil))
+        var limited = ChatGPTResponses.Stream()
+        var limit: ChatGPTFailure?
+        do {
+            try limited.line("data: {\"type\":\"error\",\"code\":\"rate_limit_exceeded\",\"message\":\"fixture\"}")
+            try limited.line("")
+        } catch { limit = error as? ChatGPTFailure }
+        checks.append(("a streamed rate limit is known as one", limit?.rateLimited == true))
         var incomplete = ChatGPTResponses.Stream()
         checks.append(("incomplete events are rejected", rejects { try incomplete.line("data: {\"type\":\"response.incomplete\"}"); try incomplete.line("") }))
         var oversized = ChatGPTResponses.Stream()

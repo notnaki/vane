@@ -20,7 +20,13 @@ import vane
         if isOn(tab) {
             shared.tabs[tab.id] = nil
             if let s = site(of: tab) { shared.answered[tab.id] = (s, false) }
-            web.evaluateJavaScript(restoreJS, in: nil, in: world) { _ in }
+            // An article Reader took from the translated page (it says so, `Reader.enter`) has no
+            // original of its own: Reader reads the page again once that has its text back.
+            web.evaluateJavaScript(restoreJS + "\ndocument.body?.translate === false", in: nil, in: world) { [weak tab] result in
+                guard let tab, (try? result.get()) as? Bool == true, Reader.isOn(tab), !isOn(tab) else { return }
+                Reader.exit(tab)
+                Reader.toggle(tab)
+            }
             SiteChanges.shared.bump()
             return
         }

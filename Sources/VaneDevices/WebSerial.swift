@@ -56,7 +56,8 @@ import vane
           } });
       };
 
-      let building = false, serial = null, listening = false;
+      // `generation` ends a listen loop left over from before the back/forward cache.
+      let building = false, serial = null, listening = false, used = false, generation = 0;
       const slots = new WeakMap(), ports = new Map();
       const slot = port => {
         const s = slots.get(port);
@@ -214,12 +215,14 @@ import vane
       };
       // One held request, answered when a granted device comes or goes. Started on first use.
       const listen = async () => {
+        used = true;
         if (listening) return;
         listening = true;
+        const mine = generation;
         try {
           for (;;) {
             const event = await call('events');
-            if (!event) break;
+            if (!event || mine !== generation) break;
             if (event.type === 'connect') fire(adopt(event.port), 'connect');
             const port = event.type === 'disconnect' && ports.get(event.id);
             if (!port) continue;
@@ -231,8 +234,32 @@ import vane
             fire(port, 'disconnect');
           }
         } catch (e) {}
-        listening = false;
+        if (mine === generation) listening = false;
       };
+      // Back from the back/forward cache: this side's document ended when the page left, and
+      // its ports closed with it. The page can open them again.
+      addEventListener('pageshow', e => {
+        if (!e.persisted) return;
+        for (const port of ports.values()) {
+          const s = slots.get(port);
+          s.state = 'closed';
+          s.readFatal = s.writeFatal = false;
+          dropStreams(s, lostError());
+        }
+        generation++;
+        listening = false;
+        if (!used) return;
+        listen();
+        // One unplugged meanwhile is not in the list, and no event says so.
+        call('ports').then(list => {
+          for (const [id, port] of ports) {
+            const s = slots.get(port);
+            if (!s.connected || s.state === 'forgotten' || list.some(info => info.id === id)) continue;
+            s.connected = false;
+            fire(port, 'disconnect');
+          }
+        }, () => {});
+      });
 
       class Serial extends EventTarget {
         constructor() {

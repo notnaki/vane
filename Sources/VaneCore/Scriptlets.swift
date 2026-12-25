@@ -54,6 +54,7 @@ public enum Scriptlets {
 
     /// nil when the line is not a scriptlet filter at all.
     public nonisolated static func parse(_ line: String) -> Parsed? {
+        guard line.utf8.contains(UInt8(ascii: "+")) else { return nil }     // most lines, without a text search
         let exception: Bool
         let marker: Range<String.Index>
         if let found = line.range(of: "#@#+js(") { exception = true; marker = found }

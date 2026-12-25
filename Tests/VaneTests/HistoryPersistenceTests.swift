@@ -3,6 +3,7 @@ import XCTest
 import SQLite3
 @testable import vane
 @testable import VaneImport
+import VaneCore
 
 @MainActor final class HistoryPersistenceTests: XCTestCase {
     private final class Notifications: @unchecked Sendable {
@@ -35,6 +36,15 @@ import SQLite3
         }
         addTeardownBlock { NotificationCenter.default.removeObserver(token) }
         return notifications
+    }
+
+    func testAVisitIsKeptWithoutTheSignInInItsAddress() throws {
+        let (store, _) = try fixture()
+        let url = URL(string: "https://ada:secret@example.com/inbox")!
+        XCTAssertTrue(store.recordNavigation(url, title: ""))
+        XCTAssertTrue(store.retitleNavigation(url, title: "Inbox"))
+        let visit = try XCTUnwrap(store.recent().first)
+        XCTAssertEqual([visit.url, visit.title], ["https://example.com/inbox", "Inbox"])
     }
 
     func testIdenticalRetitlesDoNotWriteOrRefreshHistory() throws {
@@ -106,6 +116,35 @@ import SQLite3
         execute("DROP TRIGGER reject_insert", on: db)
         _ = await store.flushPendingWrites()
         XCTAssertTrue(store.history().isEmpty, "Clear follows and removes earlier pending history")
+    }
+
+    func testAnAddressTooLongForALinkIsNotKept() throws {
+        let (store, _) = try fixture()
+        XCTAssertTrue(store.recordNavigation(URL(string: "https://example.com/?" + String(repeating: "a", count: 100_000))!, title: "Long"))
+        XCTAssertTrue(store.recordNavigation(URL(string: "https://example.com/?" + String(repeating: "a", count: 10_000))!, title: "Sign-in"))
+        XCTAssertEqual(store.history().map(\.title), ["Sign-in"])
+    }
+
+    /// One already in history stays here and out of iCloud.
+    func testAnAddressTooLongForALinkIsNeitherSentNorDeleted() async throws {
+        let (store, _) = try fixture(), profile = UUID()
+        XCTAssertTrue(store.record(URL(string: "https://example.com/?" + String(repeating: "a", count: 100_000))!, title: "Long"))
+        XCTAssertTrue(store.record(URL(string: "https://example.com/")!, title: "Short"))
+        XCTAssertEqual(store.history().count, 2)
+        let captured = try await store.captureICloud([.history], profile: profile), long = captured.filter(\.isUnsyncable)
+        XCTAssertEqual(long.count, 1)
+        XCTAssertEqual(try captured.filter { !$0.isUnsyncable }.map { try JSONDecoder().decode(String.self, from: XCTUnwrap($0.fields["title"])) }, ["Short"])
+
+        // One already in iCloud stays there.
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let journal = try ICloudJournal(directory: directory, deviceID: "a")
+        let sent = ICloudItem(category: .history, id: try XCTUnwrap(long.first).id, profileID: profile, parentID: nil, fields: ["title": Data("Long".utf8)])
+        try await journal.capture([sent], enabled: [.history])
+        try await journal.acknowledge(await journal.pending(enabled: [.history]))
+        try await journal.capture(long, enabled: [.history])
+        let pending = await journal.pending(enabled: [.history])
+        XCTAssertEqual(pending.count, 0)
     }
 
     func testFailedRetryDoesNotPublishUncommittedHistory() async throws {

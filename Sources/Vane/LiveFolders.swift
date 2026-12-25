@@ -228,8 +228,10 @@ package enum GitHub {
         }
 
         package var subtitle: String {
-            [author, state.badge,
-             date.map { $0.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)) } ?? ""]
+            // A feed that writes its local time as GMT dates a new post hours ahead: that is now.
+            let published = date.map { Swift.min($0, Date.now) }
+            return [author, state.badge,
+                    published.map { $0.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)) } ?? ""]
                 .filter { !$0.isEmpty }.joined(separator: " · ")
         }
     }
@@ -482,6 +484,10 @@ extension TabStore {
 
     /// Explicitly archive in one step; a normal pinned close only parks the page.
     func archivePullRequest(_ id: Tab.ID) {
+        leaving([id]) { [weak self] in self?.archivePullRequestNow(id) }
+    }
+
+    private func archivePullRequestNow(_ id: Tab.ID) {
         if sharingReady { SharedTabs.flush() }
         guard let pr = livePullRequest(id),
               let folder = pins.folder(holding: id.uuidString),
@@ -674,9 +680,23 @@ extension TabStore {
         // every bit as much on screen. It is also the only way `current` could come into
         // this at all: nothing below writes it.
         // And every window: these rows are shared, so closing one here closes it there.
-        let onScreen = Set([current].compactMap { $0 } + (activeSplit?.tabs ?? [])
+        var staying = Set([current].compactMap { $0 } + (activeSplit?.tabs ?? [])
             + tabs.map(\.id).filter(shownInAnotherWindow))
-        let (remove, held) = GitHub.removing(plan, showing: Set(onScreen.compactMap {
+        // Nor does a locked folder give up a row (`move` and `close` refuse). Held, so the
+        // folder still owns it and takes it once unlocked, instead of keeping it for good.
+        if isFolderLocked(folder) { staying.formUnion(byURL.values) }
+        // Nor a page at work: playing, in a call, or with something typed into it. The last
+        // takes asking the page, so it stays this time and is parked if it holds nothing.
+        for id in plan.remove.compactMap({ byURL[$0] }) + extras where !staying.contains(id) {
+            guard let tab = tabs.first(where: { $0.id == id }) else { continue }
+            if MediaState.shared.keepsRunning(tab) {
+                staying.insert(id)
+            } else if tab.existingWeb != nil, tab.touched {
+                staying.insert(id)
+                parkUnlessWorking(tab)
+            }
+        }
+        let (remove, held) = GitHub.removing(plan, showing: Set(staying.compactMap {
             rowURL($0.uuidString)
         }))
         // One close transaction, with the sidebar told once at the end: it only ever sees
@@ -687,14 +707,16 @@ extension TabStore {
                 for url in remove {
                     guard let id = byURL[url] else { continue }
                     // A pinned tab is never closed — `close` parks it in place. Nobody pinned
-                    // this one by hand, so it stops being pinned first and then goes for real,
-                    // which also puts it in Reopen Closed Tab.
+                    // this one by hand, so it stops being pinned first and then goes for real.
+                    // Reopen Closed Tab gets only one the user has opened (it has a state): a
+                    // busy feed would push out every tab they closed themselves.
+                    let opened = tabs.first { $0.id == id }.map { !$0.suspended || $0.snapshot.state != nil } ?? false
                     move(id, to: .today)
-                    close(id)
+                    close(id, moving: !opened)
                     byURL[url] = nil
                 }
                 // Same treatment for the extra copies, bar the one you are looking at.
-                for id in extras where !onScreen.contains(id) {
+                for id in extras where !staying.contains(id) {
                     move(id, to: .today)
                     close(id)
                 }
@@ -743,6 +765,16 @@ extension TabStore {
         }
         savePins()
         return held
+    }
+
+    /// Parks a page the user has left, unless it has unsaved work.
+    private func parkUnlessWorking(_ tab: Tab) {
+        Task { [weak self] in
+            if await tab.hasUnsubmittedInput() { return }
+            guard await tab.canLeaveAlone(), let self, !shownInAnotherWindow(tab.id),
+                  !onScreenTabs.contains(where: { $0 === tab }), !MediaState.shared.keepsRunning(tab) else { return }
+            tab.suspend()
+        }
     }
 
     /// Whether a row other than `tab` stands for `home` without being one a live folder

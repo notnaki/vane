@@ -134,6 +134,8 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     var onEdit: () -> Void = {}
     /// After synced changes that can remove Spaces, so tabs in one that's gone can move to one that's left.
     var onSpacesChanged: () -> Void = {}
+    /// Visits made on this device, as published, that another one deleted.
+    var onVisitsDeleted: ([Visit]) -> Void = { _ in }
     nonisolated static let file = Store.directory.appending(path: "library.json")
     private let file = Library.file
     /// The saved library couldn't be read, so this one began empty. Kept across launches until
@@ -281,6 +283,9 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     }
     /// Bookmarks by folder; unfiled ones first under a nil name.
     func bookmarks(profile: UUID) -> [(folder: String?, links: [LinkRow])] {
+        once("bookmarks|\(profile)") { _ in readBookmarks(profile: profile) }
+    }
+    private func readBookmarks(profile: UUID) -> [(folder: String?, links: [LinkRow])] {
         let all = all(.bookmarks).filter { $0.profileID == profile }
         let folders = all.filter { $0.id.hasPrefix("folder:") }
         let pages = all.filter { !$0.id.hasPrefix("folder:") }.compactMap { item -> (String?, LinkRow)? in
@@ -302,14 +307,16 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     var syncedHistory: [Visit] { once("history", readHistory) }
     private func readHistory(_ items: [String: ICloudItem]) -> [Visit] {
         // This device's own visits are already in its local history.
-        items.values.filter { $0.category == .history && !$0.id.hasPrefix(deviceID + "|") }.compactMap { item -> Visit? in
-            guard let raw = value(item, "url", String.self), let url = URL(string: raw), let at = value(item, "at", Double.self) else { return nil }
-            return Visit(url: url, title: value(item, "title", String.self) ?? raw, at: Date(timeIntervalSince1970: at))
-        }.sorted { $0.at > $1.at }
+        items.values.filter { $0.category == .history && !$0.id.hasPrefix(deviceID + "|") }.compactMap { visit($0) }.sorted { $0.at > $1.at }
+    }
+    private func visit(_ item: ICloudItem) -> Visit? {
+        guard let raw = value(item, "url", String.self), let url = URL(string: raw), let at = value(item, "at", Double.self) else { return nil }
+        return Visit(url: url, title: value(item, "title", String.self) ?? raw, at: Date(timeIntervalSince1970: at))
     }
 
     /// Other devices' open tabs, by device name.
-    var remoteTabs: [(device: String, tabs: [RemoteTab])] {
+    var remoteTabs: [(device: String, tabs: [RemoteTab])] { once("remoteTabs") { _ in readRemoteTabs() } }
+    private func readRemoteTabs() -> [(device: String, tabs: [RemoteTab])] {
         let tabs = all(.openTabs).compactMap { try? $0.decode(RemoteTab.self) }.filter { $0.deviceID != deviceID }
         return Dictionary(grouping: tabs, by: \.deviceName).sorted { $0.key < $1.key }
             .map { ($0.key, $0.value.sorted { $0.position < $1.position }) }
@@ -362,16 +369,16 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     }
     /// Bookmark and history fields are written the way the Mac's Store writes them
     /// (JSONSerialization), so the Mac's read-back is byte-identical and sends no echo.
-    private func page(_ url: URL, _ title: String) -> [String: Data] {
+    private func page(_ url: URL, _ title: String, at: Date) -> [String: Data] {
         // A page can cut its title in the middle of an emoji, and JSONSerialization won't write half of one.
         let title = String(decoding: title.utf8, as: UTF8.self)
-        let object: [String: Any] = ["url": url.absoluteString, "title": title, "at": Date.now.timeIntervalSince1970, "kind": "page", "folderID": NSNull()]
+        let object: [String: Any] = ["url": url.absoluteString, "title": title, "at": at.timeIntervalSince1970, "kind": "page", "folderID": NSNull()]
         return object.mapValues { try! JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed, .sortedKeys]) }
     }
     /// A visit on this device, published while history sync is on.
-    func addVisit(_ url: URL, title: String, profile: UUID) {
+    func addVisit(_ url: URL, title: String, profile: UUID, at: Date = .now) {
         guard syncHistory else { return }
-        let item = ICloudItem(category: .history, id: "\(deviceID)|\(UUID().uuidString)", profileID: profile, parentID: nil, fields: page(url, title))
+        let item = ICloudItem(category: .history, id: "\(deviceID)|\(UUID().uuidString)", profileID: profile, parentID: nil, fields: page(url, title, at: at))
         // `syncedHistory` leaves this device's own visits out, and nothing else reads history.
         let same = kept
         items[item.key] = item
@@ -465,7 +472,12 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     func apply(_ incoming: [ICloudItem], deleted: [ICloudItem], enabled: Set<ICloudCategory>) async throws {
         // Every sync brings every record: one assignment, and none when nothing changed.
         var items = items
-        for item in deleted where enabled.contains(item.category) { items[item.key] = nil }
+        var visits: [Visit] = []
+        let own = deviceID + "|"
+        for item in deleted where enabled.contains(item.category) {
+            guard let old = items.removeValue(forKey: item.key) else { continue }
+            if old.category == .history, old.id.hasPrefix(own), let made = visit(old) { visits.append(made) }
+        }
         for item in incoming where enabled.contains(item.category) && !isOwnTab(item) && item.profileID != Local.profile {
             let base = ICloudApplyContext.baseline[item.key]
             guard let current = items[item.key] else {
@@ -481,6 +493,7 @@ struct RemoteTab: Codable, Equatable, Identifiable {
             items[item.key] = merged
         }
         if items != self.items { self.items = items; save() }
+        if !visits.isEmpty { onVisitsDeleted(visits) }
         keepASpace()
         onSpacesChanged()
     }

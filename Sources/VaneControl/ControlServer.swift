@@ -133,6 +133,7 @@ import vane
         // A request that touches nothing (an `events` long poll) doesn't hold the pill up.
         if touch != .nothing { activity.requests += 1 }
         if touch != .nothing, let used = tab?.0 { activity.mark(used, acting: touch == .acts) }
+        if touch == .acts { tab?.0.touched = true }     // some of its work reaches the page as script
         let stepID = UUID()
         if touch != .nothing, let step = ControlStep.text(request) { activity.beginStep(step, for: stepID) }
         // Native UI this tab opens is held for the agent only while it acts there (`drives`).
@@ -319,13 +320,20 @@ final class ControlListener: @unchecked Sendable {
             guard client >= 0 else { return }
             // Only a process running as the same user as Vane.
             var uid: uid_t = 0, gid: gid_t = 0
-            guard getpeereid(client, &uid, &gid) == 0, uid == getuid(),
-                  connections.count < Self.maxConnections else {
+            guard getpeereid(client, &uid, &gid) == 0, uid == getuid() else {
                 close(client)
                 continue
             }
             var on: Int32 = 1
             setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            guard connections.count < Self.maxConnections else {
+                // Said, or the client would take it for a Vane that isn't there.
+                let full = ControlReply.line(id: 0, error: ControlError("busy",
+                    "\(Self.maxConnections) vane commands are already running; try again when one ends"))
+                _ = full.withUnsafeBytes { Darwin.write(client, $0.baseAddress, $0.count) }
+                close(client)
+                continue
+            }
             open.withLock { _ = $0.insert(client) }
             let connection = Connection(fd: client, queue: queue, owner: self)
             connections[client] = connection

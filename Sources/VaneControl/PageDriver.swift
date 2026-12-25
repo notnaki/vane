@@ -178,8 +178,8 @@ import VaneTools
             let selector = try resolve(r.require("selector"), tab)
             try await aim(selector, web, "Typing into")
             let doc = try await js(web, """
-                const el = V.find(sel); el.focus();
-                if (el.setSelectionRange && typeof el.value === 'string') { try { el.setSelectionRange(el.value.length, el.value.length); } catch {} }
+                const el = V.find(sel), held = document.activeElement; el.focus(); V.typable(el, held);
+                V.toEnd(el);
                 return V.doc;
                 """, ["sel": selector]) as? String
             await mounted(web)
@@ -249,7 +249,7 @@ import VaneTools
         try await aim(selector, web, "Typing into")
         // The document typed text goes to; nil once the field has its value.
         let doc = try await js(web, """
-            const el = V.find(sel); el.focus();
+            const el = V.find(sel), held = document.activeElement; el.focus();
             // These take a value from a picker, not typed text.
             const example = {date: '2026-12-31', time: '09:30', 'datetime-local': '2026-12-31T09:30', month: '2026-12',
                              week: '2026-W52', color: '#ff8800', range: '10'}[el.localName === 'input' ? el.type : ''];
@@ -266,6 +266,7 @@ import VaneTools
               }
               return null;
             }
+            V.typable(el, held);
             if (el.select) el.select();
             else { const range = document.createRange(); range.selectNodeContents(el);
                    const s = getSelection(); s.removeAllRanges(); s.addRange(range); }
@@ -419,7 +420,45 @@ import VaneTools
           };
           // A password field's value is never read out.
           const secret = el => el.localName === 'input' && (el.type || '').toLowerCase() === 'password';
-          const shown = el => !el.checkVisibility || el.checkVisibility({visibilityProperty: true});
+          // `checkVisibility` calls a `display: contents` wrapper hidden, having no box of its own,
+          // though what is in it shows: it shows when whatever it sits in does.
+          const contents = el => getComputedStyle(el).display === 'contents';
+          const shown = el => {
+            for (let at = el, slotted = false; at;) {
+              if (!at.checkVisibility || at.checkVisibility({visibilityProperty: true})) return true;
+              if (!contents(at) || getComputedStyle(at).visibility !== 'visible') return false;
+              // What a slot holds itself shows only when nothing was put in it, and a
+              // component's children only when it has a slot for them.
+              if (!slotted && at.localName === 'slot' && at.assignedNodes().length) return false;
+              if (!at.assignedSlot && at.parentElement?.shadowRoot) return false;
+              // Nor does what a closed <details> or a skipped part of the page holds.
+              const holder = at.parentElement;
+              if (holder?.localName === 'details' && !holder.open && at.localName !== 'summary') return false;
+              if (holder && getComputedStyle(holder).contentVisibility === 'hidden') return false;
+              slotted = !!at.assignedSlot;
+              at = at.assignedSlot || at.parentElement || at.getRootNode().host;
+            }
+            return false;
+          };
+          // What stands for an element on screen: itself, or for a wrapper with no box of its own
+          // the first element, or range of text, drawn in it. Null when there is none.
+          const inside = el => {
+            const slotted = el.localName === 'slot' ? el.assignedNodes() : [];
+            for (const node of slotted.length ? slotted : (el.shadowRoot || el).childNodes) {
+              // `shown` leaves a filled slot out, as its own fallback isn't drawn; what fills it is.
+              const open = node instanceof Element && (shown(node) || node.localName === 'slot' && node.assignedNodes().length
+                && contents(node) && getComputedStyle(node).visibility === 'visible');
+              let found = null;
+              if (node.nodeType === 3 && node.data.trim()) { found = document.createRange(); found.selectNodeContents(node); }
+              else if (open) found = contents(node) ? null : node;
+              const b = found?.getBoundingClientRect();
+              if (b?.width && b.height) return found;
+              const deeper = open && inside(node);
+              if (deeper) return deeper;
+            }
+            return null;
+          };
+          const drawn = el => !contents(el) ? el : shown(el) ? inside(el) : null;
           // Checkboxes and switches drawn from other elements say so with ARIA.
           // A label stands for its checkbox. Null when nothing says.
           const state = el => {
@@ -431,7 +470,7 @@ import VaneTools
             const r = role(el), out = {depth, role: r || 'text', name: name(el)};
             if (r && interactive.has(r)) {
               out.key = key(el);
-              const b = el.getBoundingClientRect();
+              const b = (drawn(el) || el).getBoundingClientRect();
               out.at = b.bottom < 0 ? -1 : b.top > innerHeight ? 1 : 0;
             }
             if (r === 'heading') out.level = Number(tag(el)[1]) || Number(el.getAttribute('aria-level')) || 0;
@@ -461,34 +500,42 @@ import VaneTools
             return {doc, nodes};
           };
           const fail = message => { throw new Error(message); };
+          // The page and every open web component in it, as a snapshot lists them.
+          const roots = (root = document) => [root, ...[...root.querySelectorAll('*')].flatMap(el => el.shadowRoot ? roots(el.shadowRoot) : [])];
+          const deep = css => roots().flatMap(root => [...root.querySelectorAll(css)]);
           const all = sel => {
             switch (sel.kind) {
-              case 'css': return [...document.querySelectorAll(sel.value)];
+              case 'css': {
+                const found = [...document.querySelectorAll(sel.value)];
+                return found.length ? found : deep(sel.value);
+              }
               case 'xpath': {
                 const found = document.evaluate(sel.value, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
                 return Array.from({length: found.snapshotLength}, (_, i) => found.snapshotItem(i)).filter(n => n instanceof Element);
               }
               case 'text': {
                 const want = sel.value.toLowerCase(), out = [];
-                const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
-                while (walker.nextNode()) {
-                  const parent = walker.currentNode.parentElement;
-                  if (parent && walker.currentNode.data.toLowerCase().includes(want) && shown(parent)) {
-                    const el = parent.closest('a,button,label,summary,[role],input,select,textarea') || parent;
-                    if (!out.includes(el)) out.push(el);
+                for (const root of roots()) {
+                  const walker = document.createTreeWalker(root === document ? document.body || document.documentElement : root, NodeFilter.SHOW_TEXT);
+                  while (walker.nextNode()) {
+                    const parent = walker.currentNode.parentElement;
+                    if (parent && walker.currentNode.data.toLowerCase().includes(want) && shown(parent)) {
+                      const el = parent.closest('a,button,label,summary,[role],input,select,textarea') || parent;
+                      if (!out.includes(el)) out.push(el);
+                    }
                   }
                 }
                 return out;
               }
               case 'role': {
                 const want = (sel.name || '').toLowerCase();
-                const found = [...document.querySelectorAll('*')].filter(el => role(el) === sel.value && shown(el)
+                const found = deep('*').filter(el => role(el) === sel.value && shown(el)
                   && (!want || name(el).toLowerCase().includes(want)));
                 return want ? found.sort((a, b) => (name(b).toLowerCase() === want) - (name(a).toLowerCase() === want)) : found;
               }
               case 'label': {
                 const want = sel.value.toLowerCase();
-                return [...document.querySelectorAll('input,select,textarea,[contenteditable],[aria-label],[aria-labelledby]')]
+                return deep('input,select,textarea,[contenteditable],[aria-label],[aria-labelledby]')
                   .filter(el => shown(el) && name(el).toLowerCase().includes(want));
               }
               case 'ref': {
@@ -503,14 +550,23 @@ import VaneTools
           const find = sel => all(sel)[0] || fail('no element matches ' + sel.kind + '=' + sel.value);
           const list = els => ({doc, nodes: els.slice(0, 50).map(el => describe(el, 0))});
           const center = sel => {
-            const el = find(sel);
-            el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
-            const b = el.getBoundingClientRect();
+            const el = find(sel), target = drawn(el) || fail('that element has no size on screen');
+            const text = target instanceof Range;
+            let near = text ? target.startContainer.parentElement || target.startContainer.getRootNode().host : target;
+            while (text && contents(near)) near = near.parentElement || near.getRootNode().host;
+            near.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+            let b = target.getBoundingClientRect();
             if (!b.width && !b.height) fail('that element has no size on screen');
+            // Text is brought in by what holds it, which can be taller than the window.
+            if (text && (b.top < 0 || b.bottom > innerHeight)) {
+              scrollBy({top: b.top + b.height / 2 - innerHeight / 2, behavior: 'instant'});
+              b = target.getBoundingClientRect();
+              if (b.bottom < 0 || b.top > innerHeight) fail('that text could not be scrolled into view');
+            }
             // A link wrapped over lines has a box per line; the middle of them all can miss it.
-            const line = [...el.getClientRects()].find(r => r.width && r.height) || b;
+            const line = [...target.getClientRects()].find(r => r.width && r.height) || b;
             return {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: [b.left, b.top, b.width, b.height],
-                    line: [line.left, line.top, line.width, line.height], name: called(el)};
+                    line: [line.left, line.top, line.width, line.height], name: called(el) || (text ? '' : called(target))};
           };
           // The element's name for the person watching. Not an editor's: that is what they wrote in it.
           // Nor that of a wrapper round one, whose text includes it.
@@ -528,6 +584,24 @@ import VaneTools
             const el = find(sel);
             seen(el).scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
             return place(el);
+          };
+          // Typed text goes to whatever has focus: an element that didn't take it from `held`
+          // must not send the text to that field instead.
+          const typable = (el, held) => {
+            if (el.matches(':disabled') || el.readOnly) fail('that field is disabled or read-only');
+            if (document.activeElement === held && !el.isContentEditable && !el.contains(el.getRootNode().activeElement)) {
+              fail('that element takes no text; name the field itself');
+            }
+          };
+          // The caret goes after what a field or an editor holds. Focus alone selects all of a
+          // number or email field, which takes no selection by offset, and starts an editor at its top.
+          const toEnd = el => {
+            if (typeof el.value === 'string' && el.setSelectionRange) {
+              try { el.setSelectionRange(el.value.length, el.value.length); }
+              catch { getSelection().modify('move', 'forward', 'lineboundary'); }
+            } else if (el.isContentEditable) {
+              const s = getSelection(); s.selectAllChildren(el); s.collapseToEnd();
+            }
           };
           // How many of each event the page has seen, so native input can be waited for.
           const counts = {};
@@ -550,7 +624,7 @@ import VaneTools
           };
           // Once an action has settled: a page left watched would pay for every change it makes.
           const unwatch = () => { observer?.disconnect(); observer = null; };
-          return {snapshot, find, state, ticked, watchKey, keyTaken, findAll: all, list, center, aim, place, count, doc, secret, mutations, unwatch};
+          return {snapshot, find, state, ticked, watchKey, keyTaken, findAll: all, list, center, aim, place, typable, toEnd, count, doc, secret, mutations, unwatch};
         })();
         """
 
@@ -625,7 +699,8 @@ import VaneTools
     private static func pageError(_ error: Error) -> ControlError {
         let message = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
         if let range = message.range(of: "stale: ") { return ControlError("stale_ref", String(message[range.upperBound...])) }
-        let text = message.replacingOccurrences(of: "Error: ", with: "")
+        // Only a plain Error's own prefix: `TypeError: ` says what went wrong.
+        let text = message.hasPrefix("Error: ") ? String(message.dropFirst(7)) : message
         if text == "off_web" { return offWeb }
         return ControlError(text.hasPrefix("no element matches") ? "no_element" : "page_error", text)
     }
@@ -793,7 +868,10 @@ import VaneTools
         } else if let after = await capture(tab, r) {
             let changes = before.map { ControlChanges.diff(before: $0.rows, after: after.rows) } ?? []
             let navigated = navigates || (before != nil && before?.document != after.document)
-            if navigated || before == nil || method == "browse.scroll"
+            if web.isLoading, let before, before.document == after.document, navigates || tab.currentURL != web.url {
+                // The wait ran out first: the address is the new page's, but all that shows is still the old one.
+                text = "still loading; the page before is showing until then (`vane browse wait` waits for the new one)"
+            } else if navigated || before == nil || method == "browse.scroll"
                 || ControlChanges.printsPage(changes, urlChanged: before?.url != after.url) {
                 text = (navigated ? "navigated to " : "") + after.heading + "\n" + after.tree
                 out["url"] = after.url
@@ -851,7 +929,8 @@ import VaneTools
         guard !r.bool("noSnapshot"), let web = tab.existingWeb else { return ["tab": id, "text": id] }
         if let note = try await settle(web, tab, navigates: loading) { return ["tab": id, "text": id + "\n" + note] }
         guard let after = await capture(tab, r) else { return ["tab": id, "text": id] }
-        return ["tab": id, "text": id + "\n" + after.heading + "\n" + after.tree,
+        let rest = web.isLoading ? "\nstill loading; `vane browse wait` waits for the rest" : ""
+        return ["tab": id, "text": id + "\n" + after.heading + "\n" + after.tree + rest,
                 "title": web.title ?? "", "url": web.url?.absoluteString ?? ""]
     }
 
@@ -980,8 +1059,8 @@ import VaneTools
 
     private static func wait(_ r: ControlRequest) async throws -> Any? {
         let (web, tab) = try page(r)
-        // Below the connection's idle timeout, so the reply always has somewhere to go.
-        let deadline = Date.now.addingTimeInterval(r.number("timeout", in: 0.1...55) ?? 10)
+        // A connection with a request running is never idle, so a long wait keeps its place to answer.
+        let deadline = Date.now.addingTimeInterval(r.number("timeout", in: 0.1...600) ?? 10)
         // A page showing a dialog doesn't answer: no check may outlast the wait.
         var left: Double { max(0.1, deadline.timeIntervalSinceNow) }
         let check: () async throws -> Bool
@@ -996,8 +1075,14 @@ import VaneTools
             check = { try await js(web, "return (document.body?.innerText || '').includes(text)", ["text": text], timeout: left) as? Bool == true }
         } else if let selector = r.string("selector") {
             let sel = try resolve(selector, tab)
-            check = { try await js(web, "return V.findAll(sel).length > 0", ["sel": sel], timeout: left) as? Bool == true }
+            check = {
+                do { return try await js(web, "return V.findAll(sel).length > 0", ["sel": sel], timeout: left) as? Bool == true }
+                catch let error as ControlError where error.message.hasPrefix("SyntaxError") {
+                    throw ControlError.bad("\(selector) isn't a selector the page can read")
+                }
+            }
         } else if let source = r.string("fn") {
+            _ = try evalBody(source)   // one that doesn't parse never comes true
             check = { truthy(try await evaluate(source, in: web, world: world, timeout: left)) }
         } else if r.bool("idle") {
             // ponytail: "idle" is the page loaded and no request finishing for 500 ms; a request
@@ -1017,10 +1102,15 @@ import VaneTools
                 return try await js(web, "return document.readyState", timeout: left) as? String == "complete"
             }
         }
+        let this = ControlRequest(id: r.id, method: r.method, params: ["tab": ControlMethods.label(tab: tab)])
         while true {
+            // Looked up again: the tab may have closed, gone to sleep or been locked away since.
+            _ = try page(this)
             try onWeb(web)
-            // A page mid-navigation throws; that is not yet, not a failure.
-            if (try? await check()) == true { return nil }
+            // A page mid-navigation throws; that is not yet, not a failure. A selector that can't be
+            // read, or a ref whose page or element is gone, never will be.
+            do { if try await check() { return nil } } catch let error as ControlError
+                where ["bad_request", "stale_ref"].contains(error.code) { throw error } catch {}
             guard Date.now < deadline else { throw ControlError("timeout", "wait timed out") }
             try await Task.sleep(for: .milliseconds(100))
         }

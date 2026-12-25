@@ -84,8 +84,10 @@ package enum Palette {
         guard !match.query.isEmpty else { return { _, _ in false } }
         let words = match.query.count >= 3
         return { title, url in
-            guard let score = match.page(title: title, url: url, fuzzy: false) else { return false }
-            return score >= SearchMatch.prefixFloor || (words && score >= SearchMatch.wordFloor)
+            let score = match.score(title, fuzzy: false) ?? 0
+            if score >= SearchMatch.prefixFloor || (words && score >= SearchMatch.wordFloor) { return true }
+            // Of the address, only how it begins: "com", "https" and "watch" are words in many.
+            return SearchSuggestions.key(url).hasPrefix(match.query)
         }
     }
 
@@ -1153,6 +1155,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
     let dismiss: () -> Void
 
     @State private var query = ""
+    /// The query the list was last made for: see `followQuery`.
+    @State private var followedQuery = ""
     /// The selected address is a starting value, not a query until the user edits it.
     @State private var seededAddress: String?
     @State private var initialized = false
@@ -1368,33 +1372,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 }
             }
         }
-        .onChange(of: query) { old, _ in
-            acceptedCompletion = Palette.carriedCompletion(acceptedCompletion, completion: completion,
-                                                           query: query)
-            completionAllowed = Palette.typesForward(from: old, to: query, seeded: seededAddress)
-            if query != seededAddress { seededAddress = nil }
-            // The extension answers what follows its keyword; nothing else is asked.
-            if keyword != nil {
-                omnibox.change(typed)
-                refresh()
-                return
-            }
-            if mode != .tabs, !actionsOnly, activeBang == nil, let found = omnibox.match(query, isPrivate: store.isPrivate) {
-                enterKeyword(found.keyword, text: found.text)
-                return
-            }
-            if mode != .tabs, !actionsOnly, activeBang == nil,
-               let activation = Bangs.activation(query, explicitOnly: true) {
-                enterBang(activation)
-                return
-            }
-            // Not while scoped to actions: the catalogue is local, and asking the engine
-            // for completions to "reload pa" is a network round-trip for rows the scope
-            // will not show anyway.
-            if mode != .tabs, !actionsOnly { store.suggest(typed, scopedTo: activeBang) }
-            refresh()
-            lookUpFirstLetter()
-        }
+        .onChange(of: query) { followQuery() }
         // Search Tabs can replace the mode of an already-open bar. SwiftUI keeps
         // its state in that case, so rows/scopes must refresh without another onAppear.
         .onChange(of: offersFrequentlyVisited) { _, offers in
@@ -1740,7 +1718,42 @@ private struct PaletteSuggestionWatch: View, Equatable {
 
     // MARK: Behaviour
 
+    /// Answers an edit. `key` asks too: keys pressed while Vane was busy arrive together,
+    /// before SwiftUI reports the text among them, and Return acted on the list for the text
+    /// before it, switching to a tab at rest instead of searching.
+    private func followQuery() {
+        guard query != followedQuery else { return }
+        let old = followedQuery
+        followedQuery = query
+        acceptedCompletion = Palette.carriedCompletion(acceptedCompletion, completion: completion,
+                                                       query: query)
+        completionAllowed = Palette.typesForward(from: old, to: query, seeded: seededAddress)
+        if query != seededAddress { seededAddress = nil }
+        // The extension answers what follows its keyword; nothing else is asked.
+        if keyword != nil {
+            omnibox.change(typed)
+            refresh()
+            return
+        }
+        if mode != .tabs, !actionsOnly, activeBang == nil, let found = omnibox.match(query, isPrivate: store.isPrivate) {
+            enterKeyword(found.keyword, text: found.text)
+            return
+        }
+        if mode != .tabs, !actionsOnly, activeBang == nil,
+           let activation = Bangs.activation(query, explicitOnly: true) {
+            enterBang(activation)
+            return
+        }
+        // Not while scoped to actions: the catalogue is local, and asking the engine
+        // for completions to "reload pa" is a network round-trip for rows the scope
+        // will not show anyway.
+        if mode != .tabs, !actionsOnly { store.suggest(typed, scopedTo: activeBang) }
+        refresh()
+        lookUpFirstLetter()
+    }
+
     private func key(_ k: CommandField.Key) -> Bool {
+        followQuery()
         switch k {
         case .up:         move(-1)
         case .down:       move(1)
@@ -1873,7 +1886,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
     }
 
     private var typed: String {
-        query == seededAddress ? "" : query.trimmingCharacters(in: .whitespaces)
+        // Line breaks too: text copied off a page often starts with one, and its row was blank.
+        query == seededAddress ? "" : query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Where Return loads: a fresh tab when the bar was opened by ⌘T or ⌘Return was held,
@@ -2023,7 +2037,12 @@ private struct PaletteSuggestionWatch: View, Equatable {
                 // A tab row's detail is "address — Window n" when there are several windows.
                 let tabs = matchingTabs()
                 let isStrong = Palette.strongMatcher(typed)
-                let strongFlags = tabs.map { isStrong($0.name, $0.tab.address) || ($0.name != $0.tab.title && isStrong($0.tab.title, $0.tab.address)) }
+                // The tab in front never leads: Return on it would do nothing (as at rest, #683).
+                let strongFlags = tabs.map { source -> Bool in
+                    if source.owner === store && source.tab.id == store.current { return false }
+                    return isStrong(source.name, source.tab.address)
+                        || (source.name != source.tab.title && isStrong(source.tab.title, source.tab.address))
+                }
                 let strong = zip(tabs, strongFlags).filter(\.1).map(\.0)
                 let weak = zip(tabs, strongFlags).filter { !$0.1 }.map(\.0)
                 // Not in a Little Vane (#996): its bar is a search for *this* window, and a
@@ -2112,7 +2131,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
         let history = store.history
         Task {
             let pages = await history.mostVisitedAsync(startingWith: letter)
-            guard typed == letter else { return }
+            // Filling a closed bar's rows would keep it alive: see `onDisappear`.
+            guard acceptingInput, typed == letter else { return }
             firstLetterVisits = (letter, pages)
             refresh(reset: false, rebuildLocal: false)
         }
@@ -2192,7 +2212,8 @@ private struct PaletteSuggestionWatch: View, Equatable {
         return PaletteRow(id: "typed", icon: icon, title: text, trailing: trailing,
                           kind: trailing) { target in
             // go() resolves bangs, urls and searches. Never assistants: this row says "Search".
-            target().go(text)
+            // A lone "?" is none of them, and must not leave an empty tab behind.
+            if Search.url(for: text) != nil { target().go(text) }
         }
     }
 
@@ -2284,7 +2305,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                                                         place: place),
                           trailing: isCurrent ? "" : "Switch to Tab", kind: "Open tab") { [weak tab, weak owner] _ in
             guard let tab, let owner else { return }
-            Windows.reveal(tab, in: owner)
+            Peek.leaves(for: owner) { Windows.reveal(tab, in: owner) }
         }
     }
 

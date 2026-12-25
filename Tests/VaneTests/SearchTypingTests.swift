@@ -1,4 +1,5 @@
 import Combine
+import SwiftUI
 import XCTest
 @testable import vane
 
@@ -36,6 +37,39 @@ import XCTest
             "A forgotten row's slot passes to the next row, clamped to the list")
         XCTAssertEqual(Palette.selectedIndex(selectedID: "tab:weak",
             rowIDs: ["typed", "url:history", "tab:weak"], reset: true), 0)
+    }
+
+    /// Return handled in the same turn as the text before it, as when Vane was busy while
+    /// both were typed. The window is never ordered in.
+    func testReturnActsOnTheTextTypedJustBeforeIt() async throws {
+        let store = window()
+        _ = NSApplication.shared
+        store.palette = .newTab
+        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless,
+                             backing: .buffered, defer: true)
+        panel.isReleasedWhenClosed = false
+        let content = NSHostingView(rootView: BrowserPaletteOverlay()
+            .environmentObject(store).environmentObject(ProfileManager.shared))
+        panel.contentView = content
+        defer {
+            panel.contentView = nil
+            for tab in store.everyTab { tab.tearDown() }
+        }
+        content.layoutSubtreeIfNeeded()
+        func fields(_ view: NSView) -> [NSTextField] {
+            ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap { fields($0) }
+        }
+        func bar() -> NSTextField? { fields(content).first { $0.delegate is CommandField.Coordinator } }
+        for _ in 0..<250 where bar() == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let field = try XCTUnwrap(bar())
+        let coordinator = try XCTUnwrap(field.delegate as? CommandField.Coordinator)
+        try await Task.sleep(for: .milliseconds(100))
+        field.stringValue = "http://127.0.0.1:2/typed"
+        coordinator.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+        XCTAssertTrue(coordinator.parent.onKey(.enter))
+        for _ in 0..<250 where store.active?.currentURL == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(store.active?.currentURL?.absoluteString, "http://127.0.0.1:2/typed")
+        XCTAssertEqual(store.tabs.count, 1)
     }
 
     func testNewQueryClearsOldRowsAndSeesHistoryChanges() async throws {

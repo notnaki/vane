@@ -41,6 +41,25 @@ import XCTest
         XCTAssertEqual(none, ["No results"])
     }
 
+    func testAnotherPageStartsItsOwnCount() async throws {
+        TestEnvironment.prepare()
+        let store = TabStore(isPrivate: true, profileID: UUID())
+        defer { TabStore.all.removeAll { $0 === store }; SharedTabs.release(store.tabs) }
+        let tab = store.newBlankTab(focus: true), find = Find()
+        // Split across elements, so the position is stepped rather than measured.
+        for (id, html) in [("one", "<p>apple</p>"), ("two", "<p><b>ap</b>ple</p><p><b>ap</b>ple</p>")] {
+            tab.web.loadSimulatedRequest(URLRequest(url: URL(string: "https://find.test/\(id)")!),
+                                         responseHTML: "<meta charset=utf-8><body id=\(id)>" + html)
+            try await compatibilityWait {
+                try await tab.web.evaluateJavaScript("document.readyState === 'complete' && !!document.getElementById('\(id)')") as? Bool == true
+            }
+            find.pageChanged()
+            await find.run("apple", in: tab)
+            XCTAssertFalse(find.stale)
+            XCTAssertEqual(Find.label(index: find.index, count: find.count, query: "apple"), id == "one" ? "1 of 1" : "1 of 2")
+        }
+    }
+
     func testPositionTrustsWebKitsTotal() {
         func at(_ measured: (Int, Int)?, _ total: Int?, fresh: Bool = false) -> [Int] {
             let p = Find.position(measured: measured.map { (count: $0.0, index: $0.1) }, total: total,

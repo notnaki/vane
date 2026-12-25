@@ -137,6 +137,18 @@ extension ICloudItem {
     public var isSpaceOrder: Bool { category == .sidebarFolders && profileID == nil && id == Self.spaceOrderID }
 }
 
+extension ICloudItem {
+    /// Whether the identity comes from what the item is about, a page, site or extension, and so
+    /// is the same each time one is made for it, on any device. Any other is random.
+    public var isNamedByContent: Bool {
+        switch category {
+        case .favourites, .siteSettings, .boosts, .extensions: true
+        case .contentBlocking: id.hasPrefix("exception/")
+        default: false
+        }
+    }
+}
+
 public enum ICloudLimits {
     public static let inlineBytes = 256 * 1024
     public static let assetBytes = 32 * 1024 * 1024
@@ -215,18 +227,10 @@ public struct ICloudRecord: Codable, Equatable, Sendable {
     }
     public static func merged(_ lhs: Self, _ rhs: Self) -> Self {
         precondition(lhs.key == rhs.key)
+        let whole = (lhs, rhs)
+        let (lhs, rhs) = sinceBirth(lhs, rhs)
         var result = lhs
-        if let birth = rhs.birthVersion {
-            result.birthVersion = lhs.birthVersion.map { ICloudVersion.preferred($0, birth) } ?? birth
-        }
-        // A re-created fixed-key entity must not inherit fields from its deleted
-        // incarnation. Its birth includes the observed deletion in its vector.
-        func belongsToBirth(_ field: ICloudField) -> Bool {
-            result.birthVersion.map { field.version.dominates($0) } ?? true
-        }
-        result.fields = result.fields.filter { belongsToBirth($0.value) }
         for (key, field) in rhs.fields {
-            guard belongsToBirth(field) else { continue }
             if let old = result.fields[key] {
                 if old.version == field.version {
                     // Corrupt or duplicated writers must still converge independently
@@ -235,6 +239,13 @@ public struct ICloudRecord: Codable, Equatable, Sendable {
                     else { result.fields[key] = old.value!.lexicographicallyPrecedes(field.value!) ? field : old }
                 } else { result.fields[key] = ICloudVersion.preferred(old.version, field.version) == field.version ? field : old }
             } else { result.fields[key] = field }
+        }
+        // Changed on two devices, a document comes whole from the one that `conflictCopy` does
+        // not set aside: one's pictures with the other's objects are neither's, and unreadable.
+        if lhs.isAhead(of: rhs), rhs.isAhead(of: lhs) {
+            let side = goesOn(whole.0, over: whole.1) ? lhs : rhs
+            result.fields = result.fields.filter { !side.isDocument($0.key) }
+            for (key, field) in side.fields where side.isDocument(key) { result.fields[key] = field }
         }
         if let right = rhs.deletion {
             if let left = lhs.deletion {
@@ -257,8 +268,53 @@ public struct ICloudRecord: Codable, Equatable, Sendable {
         }
         return result.compacted()
     }
+    /// Both with the newer birth, and without the fields from before it. A re-created fixed-key
+    /// entity must not inherit fields from its deleted incarnation, and its birth includes the
+    /// observed deletion in its vector.
+    static func sinceBirth(_ lhs: Self, _ rhs: Self) -> (Self, Self) {
+        let births = [lhs.birthVersion, rhs.birthVersion].compactMap { $0 }
+        guard let last = births.last else { return (lhs, rhs) }
+        let birth = ICloudVersion.preferred(births[0], last)
+        func trimmed(_ side: Self) -> Self {
+            var side = side
+            side.birthVersion = birth
+            side.fields = side.fields.filter { $0.value.version.dominates(birth) }
+            return side
+        }
+        return (trimmed(lhs), trimmed(rhs))
+    }
+    /// Whether a field is a part of the one document the record holds: a board's objects and
+    /// pictures, or an article's text and pictures.
+    private func isDocument(_ key: String) -> Bool {
+        switch category {
+        case .easels: !["id", "title", "modified"].contains(key)
+        case .offlineArticles: true
+        default: false
+        }
+    }
+    /// Whether the document here has a change that `other` has not seen.
+    private func isAhead(of other: Self) -> Bool {
+        fields.contains { key, field in
+            isDocument(key) && !(other.fields[key]?.version.dominates(field.version) ?? false)
+        }
+    }
+    /// Of a document changed on two devices, whether `lhs` goes on and `rhs` is set aside: the one
+    /// with the newest edit, never one from before it was deleted and brought back. Every device
+    /// has to say the same, whichever of the two is its own.
+    static func goesOn(_ lhs: Self, over rhs: Self) -> Bool {
+        let (left, right) = sinceBirth(lhs, rhs)
+        guard let l = left.latest, let r = right.latest else { return left.latest != nil }
+        if l != r { return ICloudVersion.preferred(l, r) == l }
+        let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
+        guard let l = try? encoder.encode(lhs), let r = try? encoder.encode(rhs) else { return true }
+        return !l.lexicographicallyPrecedes(r)
+    }
+    /// The newest version of any field.
+    private var latest: ICloudVersion? {
+        fields.values.map(\.version).reduce(nil) { current, version in current.map { ICloudVersion.preferred($0, version) } ?? version }
+    }
     /// A deleted record without its content. Merging never needs a tombstone's fields:
-    /// the deletion stays until a birth that dominates it, and `belongsToBirth` then drops
+    /// the deletion stays until a birth that dominates it, and `sinceBirth` then drops
     /// every field older than that birth. A field that outlived it would have to dominate
     /// the birth and so the deletion too, and nothing writes a field over a deletion
     /// without a birth. Only `deletionNeedsOnlyIdentity` categories, whose adapters

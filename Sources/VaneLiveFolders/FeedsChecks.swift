@@ -49,6 +49,27 @@ extension Feeds {
         assert("podcast episodes sharing the show page become their own files",
                podcast?.entries.map(\.url) == ["https://cdn.pod.com/e1.mp3", "https://cdn.pod.com/e2.mp3"])
 
+        let twice = parse(xml("""
+        <rss version="2.0"><channel><title>News</title>
+        <item><title>A</title><link>https://ex.com/a</link><enclosure url="https://ex.com/a.jpg" type="image/jpeg"/></item>
+        <item><title>A</title><link>https://ex.com/a</link><enclosure url="https://ex.com/small.jpg" type="image/jpeg"/></item>
+        </channel></rss>
+        """))
+        assert("an article listed twice opens the article, not its picture",
+               twice?.entries.map(\.url) == ["https://ex.com/a", "https://ex.com/a"])
+
+        let photos = parse(xml("""
+        <rss version="2.0"><channel><title>Photos</title><link>https://ex.com</link>
+        <item><description>A</description><link>https://ex.com/all</link><enclosure url="https://ex.com/a.jpg" type="image/jpeg"/></item>
+        <item><description>B</description><link>https://ex.com/all</link><enclosure url="https://ex.com/b.jpg" type="image/jpeg"/></item>
+        <item><description>B</description><link>https://ex.com/all</link><enclosure url="https://ex.com/c.jpg" type="image/jpeg"/></item>
+        <item><title>D</title><link>https://ex.com</link><enclosure url="https://ex.com/d.jpg" type="image/jpeg"/></item>
+        <item><title>D</title><link>https://ex.com</link><enclosure url="https://ex.com/e.jpg" type="image/jpeg"/></item>
+        </channel></rss>
+        """))
+        assert("photos sharing one page open as their own pictures",
+               photos?.entries.map(\.url) == ["a", "b", "c", "d", "e"].map { "https://ex.com/\($0).jpg" })
+
         let hostile = parse(xml("""
         <rss version="2.0"><channel><title>H</title>
         <item><title>x</title><link>javascript:alert(1)</link></item>
@@ -82,6 +103,11 @@ extension Feeds {
                date("2024-12-02") == date("2024-12-02T00:00:00Z") && date("2024-12-02T10:00:00") == nil)
         assert("a page that is not a feed parses to nothing", parse(xml("<html><body>hi</body></html>")) == nil)
         assert("…and neither do arbitrary bytes", parse(Data([0xff, 0x00, 0x13])) == nil)
+
+        let blank = parse(xml("\r\n\n<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>B</title></channel></rss>"))
+        assert("a blank line before the XML declaration does not hide a feed", blank?.title == "B")
+        let untitled = parse(xml("<rss version=\"2.0\"><channel><title>S</title><description>About S</description><item><link>https://ex.com/p</link><description>&lt;p&gt;Hello &lt;b&gt;there&lt;/b&gt;&lt;/p&gt;</description></item></channel></rss>"))
+        assert("a post with no title is called by its text", untitled?.entries.map(\.title) == ["Hello there"])
 
         let base = URL(string: "https://ex.com/blog/")!
         assert("a page's feed link is found and resolved against the page",
@@ -136,9 +162,18 @@ extension Feeds {
         assert("an entry taken out stays out",
                GitHub.dismissed(previous: [], owned: ["https://ex.com/1"], have: [],
                                 want: ["https://ex.com/1"], exact: true) == ["https://ex.com/1"])
+        assert("…also after the feed drops it for a while, unlike a pull request that closed",
+               GitHub.dismissed(previous: ["b", "a"], owned: [], have: [], want: ["c"], exact: true) == ["b", "a"]
+                   && GitHub.dismissed(previous: ["b", "a"], owned: [], have: [], want: ["a"]) == ["a"])
+        assert("…and the oldest hidden posts are the ones forgotten",
+               GitHub.dismissed(previous: (0..<300).map { "\($0)" }, owned: [], have: [], want: ["0"], exact: true)
+                   == ["0"] + (101..<300).map { "\($0)" })
         let row = GitHub.Row(author: "The Verge", state: .open, date: Date().addingTimeInterval(-7200), feed: true)
         assert("a feed row says its site and how long ago",
                row.subtitle.hasPrefix("The Verge · ") && row.subtitle.count > "The Verge · ".count)
+        let ahead = GitHub.Row(author: "Ex", state: .open, date: Date().addingTimeInterval(3 * 3600), feed: true)
+        assert("a post dated ahead of the clock is not from the future",
+               ahead.subtitle == GitHub.Row(author: "Ex", state: .open, date: Date(), feed: true).subtitle)
         assert("a feed row's goodbye adds no badge",
                GitHub.Row(author: "Ex", state: .unavailable, feed: true).subtitle == "Ex")
         assert("a closed issue reads as an issue",

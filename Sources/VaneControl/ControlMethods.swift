@@ -40,13 +40,13 @@ import VaneLiveFolders
             return everyTab().filter { space == nil || $0.space?.id == space?.id }.map(describe)
         },
         Method(name: "windows.list", summary: "browser windows", .reads) { _ in
-            stores().map { store in
+            stores().filter { !$0.isParked }.map { store in
                 ["id": label(window: store), "title": store.window?.title ?? "", "key": store.window?.isKeyWindow == true,
                  "space": store.currentSpace?.name ?? "", "tabs": store.tabs.count, "private": store.isPrivate]
             }
         },
         Method(name: "spaces.list", summary: "Spaces of every profile", .reads) { _ in
-            let current = Set(stores().compactMap(\.currentSpaceID))
+            let current = Set(stores().filter { !$0.isParked }.compactMap(\.currentSpaceID))
             return allSpaces().map { ["id": $0.id.uuidString, "name": $0.name, "current": current.contains($0.id)] }
         },
         Method(name: "tabs.open", summary: "url [space] [background] [new]", .acts) { request in
@@ -71,7 +71,10 @@ import VaneLiveFolders
                 if !background, store.palette != nil { store.palette = nil }
                 tab = store.newBlankTab(focus: !background, loading: url)
             } else {
-                guard let opened = Windows.open(urls: [url], space: space, focus: false).tabs.last else { return nil }
+                // The new window selects the url's tab, which is not the last one when the Space had it already.
+                guard let opened = Windows.open(urls: [url], space: space, focus: false).active else {
+                    throw ControlError.refused("the new window didn't open that page")
+                }
                 tab = opened
             }
             return try await PageDriver.opened(tab, request)
@@ -80,7 +83,9 @@ import VaneLiveFolders
             let (tab, store) = try tab(request.require("tab"))
             try onStrip(tab, store)
             store.close(tab.id)
-            return nil
+            // A pinned tab closes as its row's × does: the page goes first, then the pin, and only then the tab.
+            guard store.tabs.contains(where: { $0 === tab }) else { return nil }
+            return "\(label(tab: tab)) " + (tab.kind == .today ? "is unpinned and still open" : "stays in the sidebar, as a pinned or favourite tab does")
         },
         Method(name: "activate", summary: "tab or space", .acts) { request in
             let target = try request.require("target")
@@ -105,7 +110,7 @@ import VaneLiveFolders
             if let name = request.string("space") {
                 let target = try space(named: name, in: store.profileID)
                 guard target.id != store.currentSpaceID else { return nil }
-                await Spaces.moveAsync(tab.id, to: target.id, as: .today, from: store)
+                await SpaceToolsHooks.moveTabsAsync([tab.id], target.id, .today, store)   // no question to the user
                 guard !store.tabs.contains(where: { $0 === tab }) else {
                     throw ControlError.refused("\(label(tab: tab)) can't be moved to \(target.name)")
                 }
@@ -245,7 +250,9 @@ import VaneLiveFolders
         return "t\(n)"
     }
 
-    static func label(window store: TabStore) -> String {
+    /// A profile's tabs kept behind another's in one window (`isParked`) are in that window.
+    static func label(window held: TabStore) -> String {
+        let store = held.parkedIn.flatMap { window in TabStore.all.first { $0.window === window } } ?? held
         if let n = windowLabels[store.windowID] { return "w\(n)" }
         let n = windowLabels.count + 1
         windowLabels[store.windowID] = n

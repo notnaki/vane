@@ -103,17 +103,29 @@ import AVFoundation
         library.onSpacesChanged()
         library.onEdit = { sync.soon() }
         browser.homes = { library.homes }
-        browser.onVisit = { visit, space in
-            if sync.enabled, let profile = library.publishingProfile(for: space) { library.addVisit(visit.url, title: visit.title, profile: profile) }
+        browser.lockedHomes = { library.lockedHomes }
+        browser.archiveIdle()    // once it knows which tabs stay
+        browser.lockFolders()
+        // On the way back, still under the cover: what plays in a locked folder's tab plays on until then.
+        NotificationCenter.default.addObserver(forName: UIScene.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { browser.lockFolders() }
         }
+        browser.onVisit = { visit, space in
+            if sync.enabled, let profile = library.publishingProfile(for: space) { library.addVisit(visit.url, title: visit.title, profile: profile, at: visit.at) }
+        }
+        library.onVisitsDeleted = { browser.forget(published: $0) }
         browser.syncedHistory = { library.syncHistory ? library.syncedHistory : [] }
         browser.onTabsChanged = { sync.soon() }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { browser.unloadHidden() }
         }
+        // Flicked away in the app switcher, Vane may end without ever being in the background.
+        NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated { browser.flush(wait: true); library.flush() }
+        }
         library.ownTabs = {
             browser.tabs.enumerated().compactMap { index, tab in
-                guard ["http", "https"].contains(tab.url.scheme ?? ""), let profile = library.publishingProfile(for: tab.spaceID) else { return nil }
+                guard browser.goesToOtherDevices(tab), let profile = library.publishingProfile(for: tab.spaceID) else { return nil }
                 let space = library.spaces.first { $0.id == tab.spaceID && !$0.isLocal }?.id
                 // The Space is part of the identity: deleting it retires the records of the tabs in it
                 // for good, so a tab moved out of one needs a new record.

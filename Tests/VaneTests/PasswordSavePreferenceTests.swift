@@ -114,6 +114,29 @@ import WebKit
         }
     }
 
+    func testASecondTryKeepsTheNameOrEndsAnOfferForAMistypedOne() async throws {
+        try await withSubmissionDocument { tab, origin in
+            var reader = Passwords.Reader()
+            reader.matches = { _, _ in [] }
+            reader.password = { _, account, _ in account == "ada" ? "saved" : nil }
+            reader.revision = { _, _, _ in nil }
+            tab.passwordReader = reader
+            @MainActor func submit(_ account: String, _ password: String, _ attempt: String) async throws {
+                tab.offerSubmittedPassword(origin: origin, account: account, password: password, attempt: attempt)
+                try await Passwords.flushPendingOperations()
+                for _ in 0..<100 where tab.pendingSave?.attempt != attempt { try await Task.sleep(for: .milliseconds(10)) }
+            }
+            try await submit("bob", "wrong", "1")
+            try await submit("", "right", "2")   // the retry page shows only the password
+            XCTAssertEqual(tab.pendingSave?.account, "bob")
+            XCTAssertEqual(tab.pendingSave?.password, "right")
+            try await submit("adaa", "saved", "3")
+            XCTAssertEqual(tab.pendingSave?.account, "adaa")
+            try await submit("ada", "saved", "4")
+            XCTAssertNil(tab.pendingSave, "Nothing is left to save once the saved login was used")
+        }
+    }
+
     func testDisablingWhileSubmissionLookupIsBlockedDoesNotPublishOffer() async throws {
         try await withSubmissionDocument { tab, origin in
             let entered = self.expectation(description: "Submission lookup admitted")

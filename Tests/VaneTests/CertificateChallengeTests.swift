@@ -3,6 +3,7 @@ import Security
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneTools
 
 /// Only the network challenge is supplied by the fixture. The trust evaluation,
 /// navigation delegate, window sheet and rejection all run through production code.
@@ -90,6 +91,31 @@ import XCTest
         XCTAssertEqual(prompted, expectsPrompt)
         XCTAssertEqual(result?.0, .cancelAuthenticationChallenge)
         XCTAssertNil(result?.1)
+    }
+
+    /// A server may ask for a client certificate and not need one. Without any on this Mac the
+    /// page loads anyway, instead of a cancelled load and a blank tab.
+    func testAServerAskingForACertificateThisMacDoesNotHaveStillLoads() async throws {
+        TestEnvironment.prepare()
+        let tab = Tab(isPrivate: true, profileID: UUID())
+        defer { tab.tearDown() }
+        let space = URLProtectionSpace(host: "example.com", port: 443, protocol: "https", realm: nil,
+                                       authenticationMethod: NSURLAuthenticationMethodClientCertificate)
+        let request = URLAuthenticationChallenge(protectionSpace: space, proposedCredential: nil,
+            previousFailureCount: 0, failureResponse: nil, error: nil, sender: Sender())
+        tab.web.navigationDelegate = nil
+        let load = try XCTUnwrap(tab.web.loadHTMLString("certificate fixture", baseURL: nil))
+        // The page itself is looked up. Something it loads from elsewhere is answered without that.
+        for (page, expected) in [("https://example.com/", 1), ("https://other.example/", 0)] {
+            tab.allowCertificateNavigation(to: URL(string: page))
+            tab.webView(tab.web, didStartProvisionalNavigation: load)
+            var lookups = 0
+            let result = await CertificateChallenges.handle(challenge: request, tab: tab, web: tab.web,
+                                                            clientIdentities: { _ in lookups += 1; return [] })
+            XCTAssertEqual(result.0, .useCredential)
+            XCTAssertNil(result.1)
+            XCTAssertEqual(lookups, expected, page)
+        }
     }
 
     /// A page re-requesting a 401 on a timer, or navigating there again itself, must not

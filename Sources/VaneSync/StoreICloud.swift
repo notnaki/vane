@@ -32,6 +32,9 @@ extension StoreConnection {
             var exists = false
             guard run("PRAGMA table_info(\(table))", [], { if self.text($0, 1) == "sync_id" { exists = true } }) else { return false }
             if !exists && !exec("ALTER TABLE \(table) ADD COLUMN sync_id TEXT") { return false }
+            // Every incoming record looks itself up by identity: without this, each one reads
+            // the whole table. Not unique, so a library that already holds a duplicate still syncs.
+            guard exec("CREATE INDEX IF NOT EXISTS \(table)_sync_id ON \(table)(sync_id)") else { return false }
         }
         return true
     }
@@ -58,6 +61,10 @@ extension StoreConnection {
                     }
                     let folder = category == .bookmarks ? "folder_id" : "NULL"
                     guard self.run("SELECT sync_id,url,title,at,\(folder) FROM \(table)", [], { row in
+                        // Too long to sync: neither sent nor taken for deleted.
+                        if category == .history, sqlite3_column_bytes(row, 1) > URL.longestKept {
+                            return result.append(.unsyncable(category: .history, id: self.text(row, 0), profileID: profile))
+                        }
                         do {
                             let fields: [String: Any] = ["url": self.text(row, 1), "title": self.text(row, 2), "at": try self.iCloudTimestamp(row, 3), "kind": "page", "folderID": sqlite3_column_type(row, 4) == SQLITE_NULL ? NSNull() : self.text(row, 4)]
                             let encoded = try fields.mapValues { try JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed, .sortedKeys]) }

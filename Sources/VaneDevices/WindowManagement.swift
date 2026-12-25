@@ -20,8 +20,7 @@ import vane
       const handler = window.webkit && webkit.messageHandlers && webkit.messageHandlers.\(messageName);
       if (!isSecureContext || !handler || 'getScreenDetails' in window) {
         // Vane calls this name in every page; it is never the page's to fill. Here already after `document.open()`.
-        const name = Symbol.for('vane.screens');
-        if (!(name in window)) Object.defineProperty(window, name, { value() {} });
+        if (!('\(messageName)' in window)) Object.defineProperty(window, '\(messageName)', { value() {} });
         return;
       }
       \(DeviceAccess.pagePrelude(unavailable: "'NotAllowedError', 'Permission denied.'"))
@@ -140,8 +139,9 @@ import vane
         });
       } });
 
-      // Vane's way back in: a display came or went, or the next full screen may start.
-      Object.defineProperty(window, Symbol.for('vane.screens'), { value: now => {
+      // Vane's way back in: a display came or went, or the next full screen may start. A plain name on
+      // `window`, which nothing in the page can put something else in front of.
+      Object.defineProperty(window, '\(messageName)', { value: now => {
         if (typeof now === 'boolean') extended = now; else for (const go of waiting) return go();
       } });
     })();
@@ -196,6 +196,9 @@ import vane
         weak var web: WKWebView?
         /// What `screen.isExtended` says there.
         var extended: Bool
+        /// A document here was told something else than its script says. It may come back from the
+        /// back/forward cache with that, so from then on every document is told.
+        var told = false
         var current = 0
         /// The held `watch`, what that page already knows, and who asked.
         var held: (reply: Reply, seen: String, scope: SitePermissions.Scope)?
@@ -228,10 +231,16 @@ import vane
         }
     }
 
-    private static func tell(_ page: Page, _ extended: Bool) {
-        guard page.extended != extended, let web = page.web else { return }
+    /// A tab dragged to a window on another display changed its screen, and neither window did.
+    static func windowChanged(_ web: WKWebView) {
+        for (tabID, page) in pages where page.web === web { refresh(page, tabID: tabID) }
+    }
+
+    private static func tell(_ page: Page, _ extended: Bool, again: Bool = false) {
+        guard page.extended != extended || page.told && again, let web = page.web else { return }
         page.extended = extended
-        web.evaluateJavaScript("globalThis[Symbol.for('vane.screens')]?.(\(extended))", in: nil, in: .page)
+        page.told = true
+        web.evaluateJavaScript("window.\(messageName)?.(\(extended))", in: nil, in: .page)
     }
 
     private static func layout(_ page: Page) -> String {
@@ -286,7 +295,7 @@ import vane
         page.spent = nil; page.target = nil
         // The new document started from its script, which may be older than the last change.
         if let web = page.web, let extended = written.object(forKey: web.configuration.userContentController)?.boolValue { page.extended = extended }
-        tell(page, displays().count > 1)
+        tell(page, displays().count > 1, again: true)
     }
 
     /// WebKit always goes full screen on the display with the keyboard focus. Its window is
@@ -353,7 +362,7 @@ import vane
             page.target = (display, .now + .seconds(5))
             reply(["value": true], nil)
             // Runs as a user gesture, in place of the click that was just checked.
-            web.evaluateJavaScript("globalThis[Symbol.for('vane.screens')]?.()", in: nil, in: .page)
+            web.evaluateJavaScript("window.\(messageName)?.()", in: nil, in: .page)
         default:
             refuse("Permission denied.")
         }

@@ -29,7 +29,7 @@ import UIKit
     static func hides(_ browser: Browser, _ library: Library) -> Bool {
         if browser.selected?.isPrivate == true || browser.spaceID == SpaceRow.incognito.id || !openFolders.isEmpty { return true }
         let locked = library.lockedHomes
-        return !locked.isEmpty && browser.spaceTabs.contains { $0.home.map(locked.contains) == true }
+        return !locked.isEmpty && browser.spaceTabs.contains { ($0.home ?? $0.folder).map(locked.contains) == true }
     }
 
     @objc private func cover(_ note: Notification) {

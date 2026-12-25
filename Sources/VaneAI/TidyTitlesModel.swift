@@ -79,7 +79,9 @@ extension TidyTitles {
                            generate: (String, URL) async -> String? = { await AIHooks.shortTitle($0, $1, { true }, true) }) async {
         guard canRegenerate(tab), let url = key(for: tab) else { return }
         let profileID = tab.profileID
-        let raw = pinnedName(for: url, in: profileID) ?? tab.title
+        // At home the page's title of today: a document renamed since it was pinned is why
+        // someone asks. A wandered row has only the title its home was pinned under.
+        let raw = tab.atHome && realTitle(tab.title, at: url) ? tab.title : pinnedName(for: url, in: profileID) ?? tab.title
         let typed = override(for: url, in: profileID)
         let revision = UserDefaults.vane.integer(forKey: "aiSettingsRevision")
         let requestKey = RegenerationKey(profileID: profileID, url: url)

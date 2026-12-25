@@ -122,7 +122,7 @@ extension TabStore {
     /// Only rows that are actually on screen: a run the user cannot see is not a run they
     /// can draw, and a bulk action over one archives pages they were never shown.
     func section(_ kind: TabKind) -> Selection.Section {
-        if kind == .today, todayShape.entries.contains(where: { $0.folded == true }) {
+        if kind == .today, todayShape.entries.contains(where: { $0.folded == true || $0.folder?.collapsed == true }) {
             let rows = SidebarRows(tabs: accessibleTabs, splits: splits, shape: todayShape,
                                    unlocked: unlockedFolders, tabTrees: TabBranches.enabled)
             return .init(kind: kind, ids: rows.rows.compactMap { $0.tab?.id })
@@ -220,6 +220,15 @@ extension TabStore {
         axAnnounce(selection.announcement)
     }
 
+    /// Rows just folded away leave the selection: a bulk action acts on the drawn rows only,
+    /// and ⌘W over nothing but hidden ones would do nothing.
+    func dropFoldedSelection() {
+        guard let kind = selection.section else { return }
+        var kept = selection
+        kept.keep(section(kind).ids)
+        if kept != selection { selection = kept }
+    }
+
     func clearSelection() {
         guard !selection.isEmpty else { return }
         selection.clear()
@@ -247,7 +256,15 @@ extension TabStore {
     /// ⌘W with a selection, and "Archive N Tabs". Today leaves as one batch;
     /// pinned rows retain their individual unload/unpin behavior.
     func archiveSelection() {
-        let pages = selectedPages, ids = pages.map(\.id)
+        let pages = selectedPages
+        leaving(pages.filter { closingDrops($0) }) { [weak self] in
+            // Closed or moved away while one was asked: not this window's to archive any more.
+            self?.archiveNow(pages.filter { page in self?.tabs.contains { $0 === page } == true })
+        }
+    }
+
+    private func archiveNow(_ pages: [Tab]) {
+        let ids = pages.map(\.id)
         guard !ids.isEmpty else { return }
         let today = pages.allSatisfy { $0.kind == .today }
         // Asked before any of them close: the last pane of a split is still a pane.
@@ -256,10 +273,44 @@ extension TabStore {
             sidebarObservation.withCompletedChanges {
                 selection.clear()
                 if today { archiveToday(ids) }
-                else { ids.forEach { archive($0, asPane: panes.contains($0)) } }
+                else { ids.forEach { archiveNow($0, asPane: panes.contains($0)) } }
             }
         }
-        axAnnounce("Archived \(ids.count) tab\(ids.count == 1 ? "" : "s").")
+        announceArchived(ids.count)
+    }
+
+    /// A private window keeps no archive: a tab closed there is gone.
+    package func announceArchived(_ count: Int) {
+        axAnnounce("\(isPrivate ? "Closed" : "Archived") \(count) tab\(count == 1 ? "" : "s").")
+    }
+
+    /// Tabs moved as one change: the sidebar redraws once and the rows are written down once,
+    /// after the last of them. On its own every `move` writes the profile's Spaces to disk.
+    /// `leaving` names the tabs that go away with it: see `staying(from:)`.
+    package func movingTogether(_ animation: Animation = Look.list, leaving: [Tab.ID] = [], _ moves: () -> Void) {
+        let outer = TabStore.leavingTogether
+        TabStore.leavingTogether.formUnion(leaving)
+        defer { TabStore.leavingTogether = outer }
+        pinSaves.held += 1
+        TidyTitles.writingOnce {
+            Motion.animate(animation) { sidebarObservation.withCompletedChanges(moves) }
+        }
+        pinSaves.held -= 1
+        if pinSaves.held == 0, pinSaves.wanted {
+            pinSaves.wanted = false
+            savePins()
+        }
+    }
+
+    /// The Today row to show once the one that was at `i` has gone: the next, else the last
+    /// before it. Never one leaving in the same run: showing it would load a sleeping page
+    /// only to send it away.
+    func staying(from i: Int) -> Tab.ID? {
+        let leaving = TabStore.leavingTogether
+        let shown = { (tab: Tab) -> Bool in !leaving.contains(tab.id) && self.unlocked(tab.id) != nil }
+        if shown(tabs[i]) { return tabs[i].id }
+        let stays = { (tab: Tab) -> Bool in tab.kind == .today && shown(tab) }
+        return (tabs[i...].first(where: stays) ?? tabs[..<i].last(where: stays))?.id
     }
 
     /// "Pin N Tabs" / "Unpin N Tabs", and "Add N to Favourites": one `move` each, so the
@@ -268,7 +319,7 @@ extension TabStore {
     func moveSelection(to kind: TabKind) {
         let ids = selectedPages.map(\.id)
         guard !ids.isEmpty else { return }
-        TabStore.bulkMoveOrder(ids, to: kind).forEach { move($0, to: kind) }
+        movingTogether { TabStore.bulkMoveOrder(ids, to: kind).forEach { move($0, to: kind) } }
         // ponytail: Favourites are tiles, and a tile does not draw the row fill — a selection
         // that lands there is one the user can neither see nor click their way out of, so it
         // ends at the grid's edge. Upgrade path: give the tile the same ticked/edge treatment
@@ -288,7 +339,7 @@ extension TabStore {
     func moveSelection(into folder: UUID) {
         let ids = selectedPages.map(\.id)
         guard !ids.isEmpty else { return }
-        ids.forEach { move($0, into: folder) }
+        movingTogether { ids.forEach { move($0, into: folder) } }
         selectionLanded(ids, in: .pinned)
         axAnnounce("Moved \(ids.count) tab\(ids.count == 1 ? "" : "s") into the folder.")
     }
@@ -306,7 +357,8 @@ extension TabStore {
         // worse than saying nothing.
         Task { [weak self] in
             guard let self else { return }
-            for id in ids { await Spaces.moveAsync(id, to: space, as: kind, from: self) }
+            guard await leaves(reloading(ids, movedTo: space, as: kind)) else { return }
+            await SpaceToolsHooks.moveTabsAsync(ids, space, kind, self)
             let gone = ids.filter { id in !tabs.contains { $0.id == id } }.count
             let name = strip.first { $0.id == space }?.name ?? "the space"
             axAnnounce(gone == ids.count ? "Moved \(gone) tab\(gone == 1 ? "" : "s") to \(name)."

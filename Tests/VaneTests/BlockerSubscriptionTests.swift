@@ -83,6 +83,57 @@ import VaneCore
         XCTAssertTrue(started.isDue(at: attempt.addingTimeInterval(3601)))
     }
 
+    /// Every acceptance compiles all rules, so lists due together share one and an unchanged list has none.
+    func testListsDueTogetherAreCompiledOnceAndUnchangedOnesNotAtAll() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var version = 1, compiled = 0, applied = 0
+        let manager = FilterSubscriptions(directory: directory, fetch: { .init(status: 200, text: "||v\(version).\($0.url.host!)^") }, validate: { text in
+            compiled += 1
+            if text.contains("v3.two") { throw BlockerFiles.Failure("Compile failed") }
+        }, changed: { applied += 1 })
+        try await manager.add(URL(string: "https://one.example/filter.txt")!)
+        try await manager.add(URL(string: "https://two.example/filter.txt")!)
+        compiled = 0; applied = 0
+        await manager.updateDue(force: true)
+        XCTAssertEqual([compiled, applied], [0, 0])
+        XCTAssertNil(manager.items[0].lastError)
+        version = 2
+        await manager.updateDue(force: true)
+        XCTAssertEqual([compiled, applied], [1, 1])
+        XCTAssertEqual(manager.items.map(\.text), ["||v2.one.example^", "||v2.two.example^"])
+        // One of them at fault does not hold back the other.
+        version = 3
+        await manager.updateDue(force: true)
+        XCTAssertEqual(manager.items.map(\.text), ["||v3.one.example^", "||v2.two.example^"])
+        XCTAssertEqual(manager.items.map { $0.lastError == nil }, [true, false])
+        XCTAssertEqual(try FilterSubscriptions.read(directory: directory), manager.items)
+        XCTAssertTrue(manager.updating.isEmpty)
+    }
+
+    func testHideCookieBannersAddsItsListOnceAndTakesItAway() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = FilterSubscriptions(directory: directory, fetch: { _ in .init(status: 200, text: "##.cookie-notice") }, validate: { _ in })
+        let other = URL(string: "https://lists.example/filter.txt")!
+        try await manager.add(other)
+        XCTAssertNil(manager.cookieBannerList)
+        // Twice at once, as a second click while the first waits for another list's update.
+        async let first: Void = manager.hideCookieBanners(true)
+        async let second: Void = manager.hideCookieBanners(true)
+        _ = try await (first, second)
+        XCTAssertEqual(manager.items.map(\.url), [other, FilterSubscriptions.cookieBanners.url])
+        XCTAssertEqual(manager.cookieBannerList?.id, FilterSubscriptions.cookieBanners.id)
+        XCTAssertEqual(manager.cookieBannerList?.text, "##.cookie-notice")
+        try await manager.hideCookieBanners(false)
+        XCTAssertEqual(manager.items.map(\.url), [other])
+        // The same list, subscribed by hand, turns the switch on, and the switch takes it away.
+        try await manager.add(FilterSubscriptions.cookieBanners.url)
+        XCTAssertNotNil(manager.cookieBannerList)
+        try await manager.hideCookieBanners(false)
+        XCTAssertNil(manager.cookieBannerList)
+    }
+
     /// A backup carries the addresses of the lists, not the lists.
     func testARestoredBackupBringsItsListsBack() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

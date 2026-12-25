@@ -59,7 +59,8 @@ extension Spaces {
         store.spaces.first { $0.id == id } ?? store.strip.first { $0.id == id }
     }
 
-    @MainActor static func moveTabAsync(_ id: Tab.ID, to spaceID: UUID, as kind: TabKind,
+    /// Several tabs go together: one save of the destination, then every tab leaves at once.
+    @MainActor static func moveTabsAsync(_ ids: [Tab.ID], to spaceID: UUID, as kind: TabKind,
                                 from store: TabStore) async {
         PendingSessionTransactions.begin()
         defer { PendingSessionTransactions.end() }
@@ -67,47 +68,74 @@ extension Spaces {
         for owner in TabStore.all where !owner.isPrivate { _ = await owner.saveStashedSpaceAsync(spaceID) }
         // A private window has no Space and writes nothing down; moving one of its tabs into
         // a Space would put a page the user asked not to be remembered into spaces.json.
-        guard !store.isPrivate, !store.isTabLocked(id),
-              let tab = store.tabs.first(where: { $0.id == id }),
-              let url = tab.pinnedURL, TabAddress.restorable(url),   // home, not the wander
-              var space = destination(spaceID, from: store),
-              space.id != store.currentSpaceID, accepts(space, tab, from: store)
-        else { return }
-        let destinationBefore = space
-        let profile = space.profileID
+        guard !store.isPrivate, spaceID != store.currentSpaceID,
+              let target = destination(spaceID, from: store) else { return }
+        let profile = target.profileID
         let sameProfile = profile == store.profileID
-        if sameProfile, SharedTabs.hand(tab, from: store, to: spaceID, as: kind) { return store.spacesChanged() }
-        switch kind {
-        case .pinned: space.pinnedTabURLs = appending(url, to: space.pinnedTabURLs ?? [])
-        default:      space.tabURLs = appending(url, to: space.tabURLs)
+        // A live Space takes the pages themselves; the rest go through its saved list.
+        let going = ids.compactMap { id -> (tab: Tab, url: URL)? in
+            guard !store.isTabLocked(id), let tab = store.tabs.first(where: { $0.id == id }),
+                  let url = tab.pinnedURL, TabAddress.restorable(url),   // home, not the wander
+                  accepts(target, tab, from: store) else { return nil }
+            return (tab: tab, url: url)
         }
+        var rows: [(tab: Tab, url: URL)] = []
+        store.movingTogether(Look.tabClose, leaving: going.map { $0.tab.id }) {
+            var handed = false
+            for (tab, url) in going {
+                if sameProfile, SharedTabs.hand(tab, from: store, to: spaceID, as: kind, saving: false) {
+                    handed = true
+                } else { rows.append((tab, url)) }
+            }
+            if handed {
+                SharedTabs.saveHanded(to: spaceID, from: store)
+                store.spacesChanged()
+            }
+        }
+        guard !rows.isEmpty, var space = destination(spaceID, from: store) else { return }
+        let destinationBefore = space
         // The state sidecar too, so the tab comes up where it was left rather than reloading
         // from the top — unless it has wandered from its home: then it is handed over the
         // way its × would hand it over, at home with none of the wander's state, or the
         // list would say one page and the sidecar wake it on another.
         var parked = Suspension.SpaceState.load(space: spaceID, profileID: profile,
                                                 in: Store.directory)
-        // `==`, not `atHome`: in the resume gap a row has no `currentURL` yet, reads as
-        // at home, and its snapshot is still the wander's. Across profiles the title only:
-        // the snapshot was drawn with this profile's cookies, the other profile must load fresh.
-        parked[url.absoluteString] = sameProfile && tab.currentURL == url ? tab.snapshot
-            : Parked(title: TabStore.homeTitle(known: tab.history.title(for: url), url: url))
-        parked[url.absoluteString]?.lastUsed = .now     // moving it is using it
+        for (tab, url) in rows {
+            // `==`, not `atHome`: in the resume gap a row has no `currentURL` yet, reads as
+            // at home, and its snapshot is still the wander's. Across profiles the title only:
+            // the snapshot was drawn with this profile's cookies, the other profile must load fresh.
+            parked[url.absoluteString] = sameProfile && tab.currentURL == url ? tab.snapshot
+                : Parked(title: TabStore.homeTitle(known: tab.history.title(for: url), url: url))
+            parked[url.absoluteString]?.lastUsed = .now     // moving it is using it
+        }
         let sourceSpace = store.currentSpaceID
-        let sourcePage = tab.currentURL
+        let sourcePages = rows.map(\.tab.currentURL)
         guard await Suspension.SpaceState.saveAsync(parked, space: spaceID, profileID: profile,
                                                    in: Store.directory),
-              store.currentSpaceID == sourceSpace, tab.currentURL == sourcePage,
-              store.tabs.contains(where: { $0 === tab }), !store.isTabLocked(id),
-              destination(spaceID, from: store) == destinationBefore,
-              ProfileManager.shared.updateSpace(space) else { return }
-        TidyTitles.carry([url], from: store.profileID, to: profile, name: tab.workspaceName)
-        // A favourite is global, so moving one to a Space would take it out of every other
-        // Space's grid — send it down to Today first, then close it like any other tab.
-        if tab.kind != .today { store.move(id, to: .today) }
-        store.close(id, moving: true)       // moved, not closed: nothing for ⇧⌘T
-        SharedTabs.receiveSavedTab(url, parked: parked[url.absoluteString] ?? Parked(),
-                                   kind: kind, in: spaceID, profileID: profile)
+              store.currentSpaceID == sourceSpace,
+              destination(spaceID, from: store) == destinationBefore else { return }
+        // Asked again of each: one that was closed, locked or navigated meanwhile stays.
+        let moving = zip(rows, sourcePages).filter { row, page in
+            row.tab.currentURL == page && store.tabs.contains { $0 === row.tab } && !store.isTabLocked(row.tab.id)
+        }.map(\.0)
+        for (_, url) in moving {
+            switch kind {
+            case .pinned: space.pinnedTabURLs = appending(url, to: space.pinnedTabURLs ?? [])
+            default:      space.tabURLs = appending(url, to: space.tabURLs)
+            }
+        }
+        guard !moving.isEmpty, ProfileManager.shared.updateSpace(space) else { return }
+        store.movingTogether(Look.tabClose, leaving: moving.map { $0.tab.id }) {
+            for (tab, url) in moving {
+                TidyTitles.carry([url], from: store.profileID, to: profile, name: tab.workspaceName)
+                // A favourite is global, so moving one to a Space would take it out of every other
+                // Space's grid — send it down to Today first, then close it like any other tab.
+                if tab.kind != .today { store.move(tab.id, to: .today) }
+                store.close(tab.id, moving: true)       // moved, not closed: nothing for ⇧⌘T
+                SharedTabs.receiveSavedTab(url, parked: parked[url.absoluteString] ?? Parked(),
+                                           kind: kind, in: spaceID, profileID: profile)
+            }
+        }
         store.spacesChanged()
         await Session.forgetIfClosed(space: spaceID, in: profile)
     }

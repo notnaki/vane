@@ -364,7 +364,14 @@ extension ExtensionHost {
         }
     }
 
+    /// The runtime IDs of the extensions being started, updated or restarted, not turned off.
+    var startingIDs: Set<String> {
+        guard !invalidated else { return [] }
+        return Set(Set(operations.keys).union(restoring.keys).filter { !disabled.contains($0) }.compactMap { runtimeID(of: $0) })
+    }
+
     func begin(_ path: String) {
+        if let owner = runtimeID(of: path) { ExtensionChromeSettings.starting(owner: owner, profileID: profileID) }
         restoring[path] = Task {
             defer { restoring[path] = nil; prunePins(); rebuild() }
             do {
@@ -419,6 +426,7 @@ extension ExtensionHost {
         var replaced = false
         var approvalChanged = false
         var bookmarkAdded = false
+        var dropped: (scripts: [[String: Any]], worlds: [[String: Any]])?
         defer {
             if operations[path] == token { operations[path] = nil }
             if !accepted, let stage { codeStore.discard(stage) }
@@ -479,6 +487,15 @@ extension ExtensionHost {
             record.iCloudStoreID = oldRecord?.iCloudStoreID
             record.nativeMessagingErrorCompatibilityVersion = ExtensionNativeMessagingErrors.retainedVersion(from: oldRecord,
                 for: record.required, optional: record.optional)
+            // As in Chrome, an update drops the user scripts it registered: it registers them again when
+            // told of the update, which the old ones would make fail over an ID already in use.
+            if let oldRecord, enable || oldRecord.version != record.version {
+                let kept = userScripts.saved(path)
+                if !kept.scripts.isEmpty {
+                    try userScripts.save(path, scripts: [], worlds: kept.worlds)
+                    dropped = kept
+                }
+            }
             if enable {
                 try deactivate(path)
                 replaced = true
@@ -569,6 +586,9 @@ extension ExtensionHost {
             SiteChanges.shared.bump()
             return true
         } catch {
+            if let dropped, !invalidated, folders[path] != nil {
+                try? userScripts.save(path, scripts: dropped.scripts, worlds: dropped.worlds)
+            }
             if operations[path] == token, !invalidated {
                 if approvalChanged {
                     if let previous { try? ExtensionConsent.save(previous, for: URL(fileURLWithPath: path), profileID: profileID) }

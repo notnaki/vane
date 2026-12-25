@@ -78,7 +78,11 @@ import SwiftUI
         .onReceive(SessionLock.publisher()) { _ in clear() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in active = true }
         .onChange(of: admission()) { _, allowed in
-            if !allowed { clear(); problem = "Sync changed. Close this review and sync again before comparing credentials." }
+            if !allowed {
+                clear()
+                problem = "Sync changed. Close this review and sync again before comparing credentials."
+                axAnnounce(problem ?? "")
+            }
         }
     }
 
@@ -167,6 +171,7 @@ import SwiftUI
                 pending = nil
                 problem = (error as? ICloudSecrets.Failure)?.localizedDescription
                     ?? "This version could not be inspected. Sync again and try the review once more."
+                axAnnounce(problem ?? "")
             }
             if context == request { authentication = nil }
         }

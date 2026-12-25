@@ -24,20 +24,30 @@ package enum UpdateChannel: String, CaseIterable {
     // preserve that URL indefinitely without the API route and its fallback.
     package func cacheKey(_ field: String) -> String { "update.assetAPI.\(rawValue).\(field)" }
 
-    package func release(from data: Data) throws -> UpdateRelease? {
+    package func release(from data: Data, running: String? = nil) throws -> UpdateRelease? {
         let decoder = JSONDecoder()
         let releases = try self == .stable
             ? [decoder.decode(UpdateRelease.self, from: data)]
             : decoder.decode([UpdateRelease].self, from: data)
+        let own = running.flatMap { running in releases.first { $0.tag == "v" + running } }
         return releases.filter { release in
             guard !release.draft, let version = UpdateVersion(release.tag) else { return false }
-            if version.pre.isEmpty { return !release.prerelease }
+            if version.pre.isEmpty { return !release.prerelease && !Self.passed(release, version, by: own) }
             // Only the automated nightly namespace opts in. Betas and release candidates
             // may exist on GitHub but are not either update channel.
             return self == .nightly && release.prerelease && version.pre.count == 3
                 && version.pre[0] == "nightly"
                 && version.pre.dropFirst().allSatisfy { Int($0).map { $0 > 0 } ?? false }
         }.max { UpdateVersion($0.tag)! < UpdateVersion($1.tag)! }
+    }
+
+    /// A stable release can be a nightly from some days ago, published once it proved itself.
+    /// To someone already on a later nightly of that version it is older code under a higher
+    /// number, so they wait for what comes after it.
+    private static func passed(_ stable: UpdateRelease, _ version: UpdateVersion, by own: UpdateRelease?) -> Bool {
+        guard let own, let mine = UpdateVersion(own.tag), !mine.pre.isEmpty, mine.core == version.core,
+              let made = stable.created, let ours = own.created else { return false }
+        return made < ours   // ISO 8601 in UTC: text order is time order
     }
 }
 
@@ -54,9 +64,12 @@ package struct UpdateRelease: Decodable {
     package let tag: String
     let draft: Bool
     let prerelease: Bool
+    /// When its tag was made, or for a plain tag its commit. Not when it was published.
+    let created: String?
     package let assets: [Asset]
     enum CodingKeys: String, CodingKey {
         case tag = "tag_name"
+        case created = "created_at"
         case draft, prerelease, assets
     }
 }

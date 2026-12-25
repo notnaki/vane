@@ -40,7 +40,8 @@ enum ExtensionFilterRules {
             }
             // WebKit's `raw` and `document` buckets combine several uBO types.
             // Dropping these rules avoids cancelling unrelated requests/navigation.
-            let imprecise: Set<String> = ["document", "subdocument", "frame", "xmlhttprequest", "xhr", "websocket", "ping", "other", "popup"]
+            let imprecise: Set<String> = ["document", "subdocument", "frame", "xmlhttprequest", "xhr", "websocket", "ping", "other", "popup",
+                                           "all", "doc", "generichide", "ghide", "elemhide", "ehide"]
             if conditionalDepth > 0 || !opts.intersection(imprecise).isEmpty {
                 report.skipped += 1
                 report.reasonCounts[conditionalDepth > 0 ? "Conditional rule" : "Resource type cannot be represented precisely", default: 0] += 1
@@ -65,10 +66,12 @@ enum ExtensionFilterRules {
             var rules = try JSONSerialization.jsonObject(with: Data(result.json.utf8)) as? [[String: Any]] ?? []
             for index in rules.indices {
                 var trigger = rules[index]["trigger"] as? [String: Any] ?? [:]
-                if trigger["resource-type"] == nil {
+                let types = trigger["resource-type"] as? [String]
+                if types == nil || types?.contains("child-document") == true {
                     // uBlock performs separate strict-block decisions for a main
                     // document. A generic URL match must not cancel navigation.
                     trigger["resource-type"] = ["image", "style-sheet", "script", "font", "media", "raw"]
+                        .filter { types?.contains($0) != false }
                     rules[index]["trigger"] = trigger
                 }
             }

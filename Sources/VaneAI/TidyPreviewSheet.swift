@@ -152,10 +152,11 @@ struct TidyPreviewSheet: View {
     private func apply() {
         guard preview.isCurrent(in: store) else {
             message = "Tabs changed since this proposal. Cancel and run Tidy again."
+            axAnnounce(message)
             return
         }
         let count = applyTidyGroups(proposed, to: store)
-        guard count > 0 else { message = "Nothing to tidy"; return }
+        guard count > 0 else { message = "Nothing to tidy"; axAnnounce(message); return }
         dismiss()
     }
 }

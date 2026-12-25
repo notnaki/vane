@@ -65,10 +65,16 @@ import vane
             host: space.host, port: space.port, scheme: space.protocol) else {
             return (.cancelAuthenticationChallenge, nil)
         }
+        // Not the page itself, or nothing on this Mac to offer: go on without a certificate, as
+        // Chrome and Safari do. Most servers that ask do not need one, and cancelling cancels the
+        // load and leaves a blank tab. The address decides first, before anything is looked up.
         guard CertificateTrust.shouldPrompt(host: scope.host, port: scope.port,
-                           navigationURL: tab.certificateNavigationURL ?? web.url) else {
-            return (.cancelAuthenticationChallenge, nil)
+                                            navigationURL: tab.certificateNavigationURL ?? web.url) else {
+            return (.useCredential, nil)
         }
+        let found = await identities(space.distinguishedNames)
+        guard !found.isEmpty else { return (.useCredential, nil) }
+        guard tab.existingWeb === web else { return (.cancelAuthenticationChallenge, nil) }
         // Only a new eligible identity challenge replaces this chooser. Background
         // server-trust checks must not dismiss the person's unfinished selection.
         if CertificateTrust.memories.object(forKey: tab)?.clientChallenge != nil { CertificateTrust.navigationStarted(in: tab) }
@@ -84,7 +90,7 @@ import vane
         }
         guard let chosen = await CertificateTrust.clientSession.choose(scope: scope, isPrivate: tab.isPrivate,
             previousFailureCount: challenge.previousFailureCount,
-            load: { await identities(space.distinguishedNames) },
+            load: { found },
             prompt: { candidates in
                 // The chooser itself is `CertificatePrompts`'; the staleness and
                 // refusal checks run here, after it is built and before it goes up.

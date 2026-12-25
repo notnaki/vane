@@ -56,10 +56,12 @@ extension Tab {
     /// ⌥⌘U. ponytail: WebKit has no view-source: handler, so this is the page's own HTML
     /// in a <pre>. No syntax highlighting — that is what the inspector is for.
     func showSource(into store: TabStore) {
+        // An Easel, Settings or an empty tab has no page, and asking for `web` would make one.
+        guard let page = existingWeb else { return }
         viewSourceTask?.cancel()
         let request = UUID()
         viewSourceRequest = request
-        let page = web, pageURL = page.url, document = readingDocumentGeneration
+        let pageURL = page.url, document = readingDocumentGeneration
         let host = pageURL?.host ?? "page", profile = profileID
         page.evaluateJavaScript(ViewSourcePage.script) { [weak self, weak store, weak page] html, error in
             guard let self, let store, let page, error == nil, !self.tornDown,

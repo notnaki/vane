@@ -30,6 +30,10 @@ enum Extras {
                 Thread.sleep(forTimeInterval: 2)
                 continue
             }
+            if connected || waits, (reply["error"] as? [String: Any])?["code"] as? String == "busy" {
+                Thread.sleep(forTimeInterval: 2)   // every place is taken for now, which is no reason to stop listening
+                continue
+            }
             connected = true
             away = false
             if let error = reply["error"] as? [String: Any] {

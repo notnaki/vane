@@ -51,7 +51,7 @@ struct BackupCandidate: Identifiable, Sendable {
     @Published private(set) var busy = false
     @Published private(set) var progress = ""
     @Published private(set) var status: String?
-    @Published private(set) var error: String?
+    @Published private(set) var error: String? { didSet { if let error { axAnnounce(error) } } }
     @Published private(set) var recoveryError: String?
     @Published private(set) var points: [BackupPoint] = []
     @Published private(set) var preview: BackupCandidate?
@@ -124,6 +124,7 @@ struct BackupCandidate: Identifiable, Sendable {
                 try BackupCodec.write(archive, to: url, password: password, writer: BackupIO.writeSelected)
             }
             Motion.list { status = "Backup saved to \(url.lastPathComponent)." }
+            axAnnounce(status ?? "")
         } catch { self.error = error.localizedDescription }
     }
     func previewRestore(from url: URL, password: String? = nil,

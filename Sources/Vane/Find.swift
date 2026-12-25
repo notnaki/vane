@@ -41,6 +41,13 @@ import WebKit
     @Published package private(set) var count = 0
     /// Which match is showing, 1-based. 0 means "none" — nothing typed, or no match.
     @Published package private(set) var index = 0
+    /// The page went on to another document, so `count` and `index` say nothing until the next search.
+    @Published private(set) var stale = false
+    func pageChanged() { stale = true }
+    /// `tab` shows another document, or the same one's article in Reader.
+    package static func pageChanged(in tab: Tab) {
+        for store in TabStore.all where store.findOpen && store.active === tab { store.findSession.pageChanged() }
+    }
 
     /// Typing "banana" starts six searches, and each one awaits WebKit twice. They can
     /// finish in any order, so without this the count on screen is whichever search
@@ -191,6 +198,7 @@ import WebKit
             return true
         }
         let document = tab.readingDocumentGeneration
+        if stale { index = 0 }
         // Let a burst of typing supersede obsolete searches before entering WebKit.
         // Stepping remains immediate, with no debounce timer or retained page task.
         if fresh { await Task.yield() }
@@ -212,6 +220,7 @@ import WebKit
         let measured = await Self.measure(text, in: web)
         let total = await counter.count(text, in: web)
         guard current() else { return false }
+        stale = false
         (index, count) = Self.position(measured: measured, total: total, index: index, count: count,
                                        forward: forward, fresh: fresh)
         return true
@@ -270,7 +279,7 @@ import WebKit
             execute(web, edit, "Unselect", "", nil)
         }
         web.evaluateJavaScript(
-            "if (window.getSelection) { window.getSelection().removeAllRanges(); }")
+            "if (window.getSelection) { window.getSelection().removeAllRanges(); }", in: nil, in: .vane)
     }
 
     /// ⌘G and ⇧⌘G, from the menu or the key. With the bar closed but a query remembered
@@ -312,7 +321,7 @@ import WebKit
             return take((editor.string as NSString).substring(with: editor.selectedRange()))
         }
         guard let web = store.active?.existingWeb else { return NSSound.beep() }
-        web.evaluateJavaScript(selectionScript) { result, _ in take(result as? String) }
+        web.evaluateJavaScript(selectionScript, in: nil, in: .vane) { take((try? $0.get()) as? String) }
     }
 
     /// `getSelection()` leaves out what is selected inside a form field. Never a password.
@@ -440,7 +449,7 @@ private struct FindBarBody: View {
                     .frame(width: Look.findCountWidth + 2 * Look.control + 2 * Look.inset, alignment: .trailing)
                     .transition(.opacity)
             } else {
-                Text(miss || session.count > 0 ? Find.label(index: session.index, count: session.count, query: text) : "")
+                Text(settled ? Find.label(index: session.index, count: session.count, query: text) : "")
                     .font(Look.caption).monospacedDigit()
                     .foregroundStyle(miss ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                     .frame(width: Look.findCountWidth, alignment: .trailing)
@@ -483,7 +492,7 @@ private struct FindBarBody: View {
         .onExitCommand { close() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Find on page")
-        .accessibilityValue(miss || session.count > 0
+        .accessibilityValue(settled
                             ? Find.spoken(index: session.index, count: session.count, query: text) : "")
         // Ahead of the page, behind a password prompt.
         .accessibilitySortPriority(1)
@@ -497,6 +506,8 @@ private struct FindBarBody: View {
               missed.document == tab.readingDocumentGeneration else { return false }
         return text.hasPrefix(missed.query)
     }
+    /// There is something to say about the page on screen.
+    private var settled: Bool { miss || (session.count > 0 && !session.stale) }
     /// Ask on Page is a Max feature with its own switch; with either off, Find is only Find.
     private var offersAsk: Bool {
         maxOn && askOn && miss && !text.trimmingCharacters(in: .whitespaces).isEmpty

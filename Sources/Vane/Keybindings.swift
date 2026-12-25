@@ -648,7 +648,11 @@ package enum Command: String, CaseIterable, Codable, Sendable {
 
     package static func command(for binding: Keybinding) -> Command? {
         guard binding.isAssigned else { return nil }
-        return Command.allCases.first { Keybindings.binding(for: $0) == binding }
+        // Two commands may share keys (the pane only warns): the one the user gave them to
+        // wins over the one that merely ships with them, whichever is listed first.
+        let chosen = state.bindings
+        return Command.allCases.first { chosen[$0.rawValue] == binding }
+            ?? Command.allCases.first { chosen[$0.rawValue] == nil && $0.defaultBinding == binding }
     }
 
     /// A shortcut recorded before chords followed the layout's ⌘ letters was saved as the
@@ -799,9 +803,11 @@ package enum Command: String, CaseIterable, Codable, Sendable {
         let tab = focusedTab(in: window)
         // Zap mode keeps the page focused and spends ⌘Z on the last Zap in page script.
         let zapping = tab.flatMap { SiteBoostEditor.sessions[$0.id]?.zapping } == true
+        // An Easel keeps its own undo: what was drawn after the close is what ⌘Z takes back.
+        let drawn = last.map { store.active?.easelSession?.canUndo(since: $0.closed) == true } ?? false
         guard undoesClose(closedAgo: last.map { Date.now.timeIntervalSince($0.closed) },
                           typing: responder is NSText || tab?.editableFocused == true || zapping,
-                          canUndo: responder?.undoManager?.canUndo == true),
+                          canUndo: drawn || responder?.undoManager?.canUndo == true),
               let closed = ClosedTabs.pop(profileID: profileID) else { return false }
         closed.reopen(in: store)
         return true

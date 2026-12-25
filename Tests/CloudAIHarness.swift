@@ -73,6 +73,12 @@ private final class FixtureProtocol: URLProtocol, @unchecked Sendable {
             results.append(("quota errors are surfaced", false))
         } catch CloudAI.Failure.rateLimited { results.append(("quota errors are surfaced", FixtureProtocol.state.count == 1)) }
         catch { results.append(("quota errors are surfaced", false)) }
+        FixtureProtocol.state.reset(402)
+        do {
+            _ = try await CloudAI.complete(config, key: "fixture-only", prompt: "test", tokens: 256, using: session)
+            results.append(("used-up credit is surfaced", false))
+        } catch CloudAI.Failure.rateLimited { results.append(("used-up credit is surfaced", true)) }
+        catch { results.append(("used-up credit is surfaced", false)) }
         FixtureProtocol.state.reset(401)
         do {
             _ = try await CloudAI.complete(config, key: "fixture-only", prompt: "test", tokens: 256, using: session)

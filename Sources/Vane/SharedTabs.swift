@@ -174,18 +174,34 @@ import WebKit
         }
     }
 
-    /// Move to Space, when the Space is on another window's screen or kept alive behind one: the
-    /// page goes over as it is, a half-written form or a song and all, and the pages already
-    /// there stay. False when there is only the saved Space to add it to.
-    package static func hand(_ tab: Tab, from store: TabStore, to space: UUID, as kind: TabKind) -> Bool {
-        flush()
+    /// The windows showing `space`, or keeping it alive behind another, that can take the page
+    /// itself. Nil when there is only the saved Space to add it to.
+    private static func takers(of tab: Tab, from store: TabStore, to space: UUID,
+                               as kind: TabKind) -> (shown: TabStore?, kept: [TabStore])? {
         let peers = TabStore.all.filter { $0.sharesTabs && $0.profileID == store.profileID }
         let shown = peers.first { $0.currentSpaceID == space }
         // Edited on disk since a window left it, a Space is rebuilt from there instead.
         let saved = store.fingerprint(of: space)
         let kept = peers.filter { $0.stashes[space]?.fingerprint == saved }
         guard let there = shown?.tabs ?? kept.first?.stashes[space]?.tabs, let url = tab.pinnedURL,
-              !there.contains(where: { $0.kind == kind && $0.pinnedURL == url }) else { return false }
+              !there.contains(where: { $0.kind == kind && $0.pinnedURL == url }) else { return nil }
+        return (shown, kept)
+    }
+
+    /// Whether Move to Space would leave the page as it is (`hand`), not load it again.
+    static func keepsPage(_ tab: Tab, from store: TabStore, to space: UUID, as kind: TabKind) -> Bool {
+        tab.atHome && takers(of: tab, from: store, to: space, as: kind) != nil
+    }
+
+    /// Move to Space, when the Space is on another window's screen or kept alive behind one: the
+    /// page goes over as it is, a half-written form or a song and all, and the pages already
+    /// there stay. False when there is only the saved Space to add it to.
+    ///
+    /// `saving: false` leaves the write to the caller's own `saveHanded`, after a run of tabs.
+    package static func hand(_ tab: Tab, from store: TabStore, to space: UUID, as kind: TabKind,
+                             saving: Bool = true) -> Bool {
+        flush()
+        guard let url = tab.pinnedURL, let (shown, kept) = takers(of: tab, from: store, to: space, as: kind) else { return false }
         // Away from its home, it is handed over the way its × would: the row is its home page.
         store.sendHome(tab)
         // A favourite is the profile's: out of the grid first, so it leaves like any other tab.
@@ -203,16 +219,19 @@ import WebKit
                 for peer in kept { peer.stashes[space]?.append(tab) }
             }
         })
-        if let shown {
-            synchronize(from: shown)
-            shown.saveCurrentSpace()
-        } else {
-            refreshPresentation()
-            kept.first?.writeStash(space)
-        }
+        if let shown { synchronize(from: shown) } else { refreshPresentation() }
+        if saving { saveHanded(to: space, from: store) }
         // A Space saved without a layout keeps its rows' names by address only.
         TidyTitles.carry([url], from: store.profileID, to: store.profileID, name: tab.workspaceName)
         return true
+    }
+
+    /// Write down the live Space that `hand` gave pages to.
+    package static func saveHanded(to space: UUID, from store: TabStore) {
+        let peers = TabStore.all.filter { $0.sharesTabs && $0.profileID == store.profileID }
+        if let shown = peers.first(where: { $0.currentSpaceID == space }) { shown.saveCurrentSpace(); return }
+        let saved = store.fingerprint(of: space)
+        peers.first { $0.stashes[space].map { $0.fingerprint == saved } ?? false }?.writeStash(space)
     }
 
     /// A disk-backed Move to Space must reach a live destination before its next save.
@@ -238,8 +257,8 @@ import WebKit
         let i = previously.firstIndex { $0.id == selected } ?? 0
         let rest = store.tabs
         let neighbour = min(i, max(0, rest.count - 1))
-        store.current = store.unlocked(rest.indices.contains(neighbour) && rest[neighbour].kind == .today
-            ? rest[neighbour].id : nil) ?? store.openPinHandover
+        store.current = (rest.indices.contains(neighbour) && rest[neighbour].kind == .today
+            ? store.staying(from: neighbour) : nil) ?? store.openPinHandover
     }
 
     /// Remove the identity everywhere before its page is torn down, without re-archiving
