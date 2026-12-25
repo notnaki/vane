@@ -84,6 +84,7 @@ import WebKit
           if (!made) throw new DOMException('Document PiP requires user activation', 'NotAllowedError');
           made.document.dispatchEvent(new Event('\#(readyEvent)'));
           watchStyles(made);
+          made.addEventListener('pagehide', () => later(() => window.__vaneMedia?.('release')));   // a player left in it has stopped
           if (!last) {
             // From a click in the window, `focus()` brings the page's own tab forward.
             const focus = window.focus.bind(window);

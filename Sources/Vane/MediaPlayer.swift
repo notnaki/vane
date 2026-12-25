@@ -260,7 +260,7 @@ package enum MediaTray {
         var ua = navigator.userActivation;
         if (!ua || ua.isActive) { prompted.add(ev.target); }
         hear(ev);
-        ['play', 'pause', 'ended', 'emptied'].forEach(function (e) { ev.target.addEventListener(e, detached); });
+        ['play', 'pause', 'ended', 'emptied', 'loadedmetadata'].forEach(function (e) { ev.target.addEventListener(e, detached); });
       }, true);
       // A player the page takes away while it plays is paused by WebKit once it is out of the
       // document, where its events no longer come up to the listeners below. One it moved into
@@ -327,7 +327,8 @@ package enum MediaTray {
           video: !!(e && e.localName === 'video' && e.videoWidth),
           title: m && m.title ? String(m.title) : '',
           artist: m && m.artist ? String(m.artist) : '',
-          playing: e ? !e.paused && !e.ended && counts(e) : !!(ms && ms.playbackState === 'playing'),
+          // A player left in a window that closed is stopped, though WebKit never calls it paused.
+          playing: e ? !e.paused && !e.ended && !!e.ownerDocument.defaultView && counts(e) : !!(ms && ms.playbackState === 'playing'),
           next: !!handlers.nexttrack,
           prev: !!handlers.previoustrack
         });
@@ -383,8 +384,8 @@ package enum MediaTray {
         if (cmd === 'pauseAll') {
           // Pause only: every running element, then the page's own pause. Never play, and
           // never a live call's MediaStream.
-          var did = false;
-          for (var list of [videos, audios]) {
+          var did = false, moved = media();
+          for (var list of [videos, audios, moved ? [moved] : []]) {
             for (var i = 0; i < list.length; i++) {
               var el = list[i];
               if (!el.paused && !(window.MediaStream && el.srcObject instanceof MediaStream)) { el.pause(); did = true; }

@@ -140,6 +140,8 @@ import XCTest
                 """)
             try await compatibilityWait { MediaState.shared.info(for: self.tab.id)?.playing == playing }
         }
+        _ = try await js("pip.close(); return ''")   // which stops it without an event, and leaves `paused` false
+        try await compatibilityWait { MediaState.shared.info(for: self.tab.id)?.playing == false }
     }
 
     func testTheSizeAPageCanAskFor() {

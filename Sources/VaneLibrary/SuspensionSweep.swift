@@ -150,7 +150,7 @@ import vane
         // Last, since the page hears it is being left: work the draft check cannot see.
         guard Prefs.suspendTabs, Suspension.shouldSuspend(fresh, after: currentLimit), await tab.canLeaveAlone(),
               tab.existingWeb === web, tab.readingDocumentGeneration == document, tab.lastActive == lastActive,
-              tab.presentationOwner == owner, currentFacts(tab, now: .now)?.active == false else { return }
+              tab.presentationOwner == owner, let last = currentFacts(tab, now: .now), !last.active, !last.playing else { return }
         tab.suspend()
     }
 
