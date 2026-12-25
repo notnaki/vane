@@ -9,18 +9,12 @@ import XCTest
     private var server: NavigationHTTPFixture!
     private var profile = UUID()
     private var tab: Tab!
-    private var log: [String] = []
 
     override func setUp() async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared
         profile = UUID()
-        log = []
-        DocumentPictureInPicture.show = { [unowned self] panel in
-            guard let made = WebsitePopupWindow.tab(in: panel) else { log.append("no page in the window"); return }
-            log.append("made, url \(made.web.url?.absoluteString ?? "nil")")
-            made.navigationStageObserver = { [unowned self] in log.append("\($0.stage) \($0.detail)") }
-        }
+        DocumentPictureInPicture.show = { _ in }
         server = try NavigationHTTPFixture()
         try await compatibilityWait { self.server.port != nil }
         server.pages["/frame"] = "<script>function ask(what = '0,0,0,0') { return open('\(DocumentPictureInPicture.address)' + what) }</script>"
@@ -41,20 +35,7 @@ import XCTest
     /// The body of an async function in the page. WebKit runs it as a user gesture.
     private func js(_ body: String, in web: WKWebView? = nil) async throws -> String? {
         AutoDownloads.lastInput += 1   // each is new input: a page gets one pop-up per click
-        do { return try await (web ?? tab.web).callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page) as? String }
-        catch {
-            let seen = "log \(log); placement \(String(describing: tab.pictureInPicturePlacement)); input \(AutoDownloads.lastInput) last \(String(describing: tab.popupInput)); user \(tab.hasRecentUserInput); open \(WebsitePopupWindow.live.count)"
-            tab.onPopup = { [unowned self] _, _, features in log.append("onPopup \(features)"); return nil }
-            log = []
-            var tries: [String] = []
-            for address in ["about:blank", "about:blank#x", DocumentPictureInPicture.address + "0,0,0,0"] {
-                AutoDownloads.lastInput += 1
-                let got = try? await tab.web.callAsyncJavaScript("const w = open(address); const s = String(w && w.closed); w?.close(); return s", arguments: ["address": address], in: nil, contentWorld: .page)
-                tries.append("\(address) -> \(got ?? "threw") \(log)"); log = []
-            }
-            XCTFail("\(error)\n\(seen)\n\(tries.joined(separator: "\n"))")
-            throw error
-        }
+        return try await (web ?? tab.web).callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page) as? String
     }
 
     private func open(_ options: String = "{ width: 320, height: 240 }") async throws -> WebsitePopupWindow {
@@ -137,46 +118,6 @@ import XCTest
         let orphan = try await open()
         tab.navigate(to: try server.url("/frame"))
         try await compatibilityWait { orphan.tab.tornDown }
-    }
-
-    /// Prints what each address arrives as.
-    func testWhatAnAddressArrivesAs() async throws {
-        final class Spy: NSObject, WKUIDelegate, WKNavigationDelegate {
-            var log: [String] = [], made: [WKWebView] = []
-            func webView(_ w: WKWebView, createWebViewWith cfg: WKWebViewConfiguration, for action: WKNavigationAction,
-                         windowFeatures: WKWindowFeatures) -> WKWebView? {
-                let raw = (action.value(forKey: "request") as? NSURLRequest)?.url
-                log.append("asked swift=\(action.request.url?.absoluteString ?? "nil") objc=\((raw as NSURL?)?.absoluteString ?? "nil") size=\(String(describing: windowFeatures.width))x\(String(describing: windowFeatures.height))")
-                let web = WKWebView(frame: .zero, configuration: cfg)
-                web.navigationDelegate = self
-                made.append(web)
-                return web
-            }
-            func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-                log.append("policy \(action.request.url?.absoluteString ?? "nil") type=\(action.navigationType.rawValue) url=\(w.url?.absoluteString ?? "nil")")
-                decisionHandler(.allow)
-            }
-            func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) { log.append("commit \(w.url?.absoluteString ?? "nil")") }
-        }
-        let spy = Spy(), old = tab.web.uiDelegate
-        tab.web.uiDelegate = spy
-        defer { tab.web.uiDelegate = old }
-        var out: [String] = []
-        for address in ["about:blank#vane-picture-in-picture:0,0,0,0", "about:blank#x", "about:blank?vane-picture-in-picture:0,0,0,0", "about:blank?x",
-                        "about:blank?x#y", "about:blank", "", try server.url("/frame").absoluteString + "#x"] {
-            AutoDownloads.lastInput += 1
-            let got = try? await tab.web.callAsyncJavaScript("""
-                const w = open(address, '', 'popup,width=320,height=240');
-                if (!w) return 'null';
-                await new Promise(done => setTimeout(done, 300));
-                try {
-                  const a = w.document.createElement('a'); a.href = '/x.png';
-                  return [w.location.href, w.document.URL, w.document.baseURI, a.href, w.origin, w.opener === window, w.document.compatMode].join(' ');
-                } catch (error) { return String(error) }
-                """, arguments: ["address": address], in: nil, contentWorld: .page)
-            out.append("\(address) -> \(got ?? "threw") | \(URL(string: address)?.absoluteString ?? "nil") | \(spy.log)"); spy.log = []
-        }
-        print("ADDRESS " + out.joined(separator: "\nADDRESS "))
     }
 
     func testTheSizeAPageCanAskFor() {
