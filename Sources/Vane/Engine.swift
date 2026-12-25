@@ -4145,6 +4145,8 @@ package struct Stash {
     package var folderAuthentication = FolderAuthentication.shared
     let folderAccessIndex = FolderAccessIndex()
     let folderProtectionIndex = FolderAccessIndex()
+    /// See `movingTogether`.
+    var pinSaves = (held: 0, wanted: false)
     @Published package var lockedFolderBackdrop: NSImage?
     @Published package var folderUnlockRequest: FolderUnlockRequest?
     @Published package var current: Tab.ID? {
@@ -5755,6 +5757,7 @@ package struct Stash {
         // A Little Arc holds no favourites and no pinned rows; writing its empty lists down
         // would erase the profile's.
         guard !isPrivate, !isLittle else { return }
+        guard pinSaves.held == 0 else { pinSaves.wanted = true; return }
         saveShape()          // the folders around the urls; see Folders.swift
         // `pinnedURL`, not `currentURL`: what is written down is the page the row stands
         // for. A pinned row browsed away from its page used to write the page it wandered

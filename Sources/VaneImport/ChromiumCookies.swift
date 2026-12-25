@@ -373,6 +373,15 @@ enum ChromiumCookies {
         var malformed = false
     }
 
+    /// One for the whole import: making a formatter costs far more than using it.
+    private nonisolated static let expiryFormat: DateFormatter = {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = TimeZone(secondsFromGMT: 0)
+        format.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return format
+    }()
+
     /// Parse a Set-Cookie header to preserve HttpOnly. Verify the result instead of
     /// accepting Foundation's normalization of security, scope or lifetime.
     nonisolated static func cookie(_ row: Row, value: String) -> HTTPCookie? {
@@ -404,11 +413,7 @@ enum ChromiumCookies {
         }
         if let expires = (row.expires > 0 ? BrowserImport.chromiumTime(row.expires) : nil) {
             guard expires > Date() else { return nil }
-            let format = DateFormatter()
-            format.locale = Locale(identifier: "en_US_POSIX")
-            format.timeZone = TimeZone(secondsFromGMT: 0)
-            format.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-            header += "; Expires=" + format.string(from: expires)
+            header += "; Expires=" + expiryFormat.string(from: expires)
         }
         guard let cookie = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: url).first,
               cookie.name == row.name, cookie.value == value,

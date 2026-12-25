@@ -21,7 +21,7 @@ import SwiftUI
     /// `Spaces.move`/`moveAsync` and `Spaces.delete`/`deleteAsync` (`SpaceActions`): menu,
     /// drop and Settings actions, never per frame.
     package static var moveTab: (_ id: Tab.ID, _ space: UUID, _ kind: TabKind, _ from: TabStore) -> Void = { _, _, _, _ in }
-    package static var moveTabAsync: @MainActor (_ id: Tab.ID, _ space: UUID, _ kind: TabKind, _ from: TabStore) async -> Void = { _, _, _, _ in }
+    package static var moveTabsAsync: @MainActor (_ ids: [Tab.ID], _ space: UUID, _ kind: TabKind, _ from: TabStore) async -> Void = { _, _, _, _ in }
     package static var deleteSpaceRecord: (_ id: UUID, _ profileID: UUID) -> Bool = { _, _ in false }
     package static var deleteSpaceAsync: @MainActor (_ id: UUID, _ profileID: UUID, FolderAuthentication) async -> Bool = { _, _, _ in false }
 
