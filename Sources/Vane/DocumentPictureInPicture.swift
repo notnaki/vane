@@ -42,10 +42,15 @@ import WebKit
         if (node.nodeName !== 'LINK' && !(node.nodeName === 'STYLE' && node.textContent.includes('display-mode'))) return;
         try { answer(node.sheet.cssRules); } catch (e) {}   // not loaded yet, or another site's, which cannot be read
       };
-      const watchStyles = made => {
+      const watch = made => {
         const matchMedia = made.matchMedia;
         made.matchMedia = query => matchMedia.call(made, answered(query));
+        // A player left in the window stops with it, and nothing else says so. Vane's own script
+        // calls count as clicks, so it is asked from here.
+        const closed = () => later(() => window.__vaneMedia?.('report'));
+        made.addEventListener('pagehide', closed);
         new MutationObserver(changes => {
+          made.addEventListener('pagehide', closed);   // `document.write` drops it
           for (const { target, addedNodes } of changes) {
             answerSheet(target);
             for (const node of addedNodes) if (node.querySelectorAll) [node, ...node.querySelectorAll('style, link')].forEach(answerSheet);
@@ -83,8 +88,7 @@ import WebKit
           const made = open('\#(address)' + [w, h, disallowReturnToOpener ? 1 : 0, preferInitialWindowPlacement ? 1 : 0]);
           if (!made) throw new DOMException('Document PiP requires user activation', 'NotAllowedError');
           made.document.dispatchEvent(new Event('\#(readyEvent)'));
-          watchStyles(made);
-          made.addEventListener('pagehide', () => later(() => window.__vaneMedia?.('release')));   // a player left in it has stopped
+          watch(made);
           if (!last) {
             // From a click in the window, `focus()` brings the page's own tab forward.
             const focus = window.focus.bind(window);

@@ -133,6 +133,7 @@ import XCTest
             """)
         try await compatibilityWait { MediaState.shared.info(for: self.tab.id)?.playing == true }
         _ = try await open()
+        _ = try await js("pip.document.write('<!doctype html><p>Player</p>'); pip.document.close(); return ''")
         for playing in [false, true] {
             _ = try await js("""
                 pip.document.body.append(v); stopped = \(!playing);

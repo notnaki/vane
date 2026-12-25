@@ -376,16 +376,17 @@ package enum MediaTray {
         }
       });
       async function drive(cmd) {
-        if (cmd === 'release') {
-          pipMedia = null;
+        if (cmd === 'release' || cmd === 'report') {
+          if (cmd === 'release') { pipMedia = null; }
           report();
           return 'released';
         }
         if (cmd === 'pauseAll') {
           // Pause only: every running element, then the page's own pause. Never play, and
           // never a live call's MediaStream.
-          var did = false, moved = media();
-          for (var list of [videos, audios, moved ? [moved] : []]) {
+          // A player in the page's pop-out window is in neither list.
+          var did = false, known = [lastMedia, prevMedia].map(function (r) { return r && r.deref(); }).filter(Boolean);
+          for (var list of [videos, audios, known]) {
             for (var i = 0; i < list.length; i++) {
               var el = list[i];
               if (!el.paused && !(window.MediaStream && el.srcObject instanceof MediaStream)) { el.pause(); did = true; }
