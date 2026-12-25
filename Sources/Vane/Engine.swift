@@ -4773,7 +4773,10 @@ package struct Stash {
     /// The tab shows the lookup as a load: blank for that second or more, it read as a search
     /// that went nowhere. Stop ends it.
     func goInstant(_ input: String, from tab: Tab) {
-        let id = tab.id, page = tab.existingWeb?.url
+        // Where a tab is headed, else what it shows. Nil while it shows nothing.
+        @MainActor func place(_ tab: Tab) -> URL? { tab.existingWeb?.url ?? tab.extensionURL }
+        // Both, for a tab still loading: a load stopped here falls back to what was showing.
+        let id = tab.id, page = place(tab), shown = tab.extensionURL
         let looksUp = InstantLinks.split(input).contains { InstantLinks.shouldResolve($0, isPrivate: isPrivate) }
         if tab.instantLookup != nil { tab.stop() }
         if looksUp {
@@ -4797,8 +4800,8 @@ package struct Stash {
                 @MainActor func takesAnswer(_ tab: Tab) -> Bool {
                     let owners = TabStore.all.filter { $0.everyTab.contains { $0 === tab } }
                     guard !tab.tornDown, !owners.isEmpty, !owners.contains(where: { $0.isTabLocked(id) }) else { return false }
-                    return tab.existingWeb?.url == page || [tab.currentURL, tab.existingWeb?.url]
-                        .allSatisfy { $0 == nil || $0?.absoluteString == "about:blank" }
+                    guard let now = place(tab), now.absoluteString != "about:blank" else { return true }
+                    return now == page || now == shown
                 }
                 guard isFirst, let tab, takesAnswer(tab) else {
                     guard TabStore.all.contains(where: { $0 === self }) else { return }

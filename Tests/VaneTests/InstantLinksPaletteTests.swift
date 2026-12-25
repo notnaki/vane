@@ -1,3 +1,4 @@
+import Network
 import SwiftUI
 import XCTest
 @testable import vane
@@ -131,6 +132,60 @@ import XCTest
         XCTAssertFalse(tab.loading)
         try await Task.sleep(for: .milliseconds(700))
         XCTAssertEqual(store.tabs.count, 1)
+    }
+
+    /// A page the user opens in the tab meanwhile stays, an internal one included. A second
+    /// Shift+Return that stops the first one's load still gets the tab.
+    func testOnlyAPageOpenedMeanwhileKeepsTheTab() async throws {
+        TestEnvironment.prepare()
+        // Accepts connections and never answers: a page that stays on its way.
+        let listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { $0.start(queue: .main) }
+        listener.start(queue: .main)
+        defer { listener.cancel() }
+        for _ in 0..<100 where (listener.port?.rawValue ?? 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        let slow = URL(string: "http://127.0.0.1:\(try XCTUnwrap(listener.port).rawValue)/slow")!
+        let saved = CommandsHooks.topResult
+        defer { CommandsHooks.topResult = saved }
+        CommandsHooks.topResult = { query, _, _, _ in
+            if query == "slow" { return slow }
+            try? await Task.sleep(for: .milliseconds(300))
+            return URL(string: "http://127.0.0.1:2/answer")
+        }
+        let store = TabStore(profileID: UUID(), session: [])
+        defer {
+            for tab in store.everyTab { tab.tearDown() }
+            TabStore.all.removeAll { $0 === store }
+        }
+        func answered(_ tab: vane.Tab) async throws -> Bool {
+            for _ in 0..<100 where !store.tabs.contains(where: { $0.currentURL?.path == "/answer" }) {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return tab.currentURL?.path == "/answer"
+        }
+        let again = store.newBlankTab()
+        store.goInstant("slow, other", from: again)
+        for _ in 0..<100 where again.existingWeb?.url != slow { try await Task.sleep(for: .milliseconds(10)) }
+        store.goInstant("swift docs", from: again)
+        var took = try await answered(again)
+        XCTAssertTrue(took)
+        store.close(again.id)
+
+        let headed = store.newBlankTab()
+        headed.web.loadHTMLString("", baseURL: nil)
+        for _ in 0..<100 where headed.currentURL == nil || headed.existingWeb?.isLoading == true { try await Task.sleep(for: .milliseconds(10)) }
+        store.goInstant("swift docs", from: headed)
+        headed.go(slow)
+        took = try await answered(headed)
+        XCTAssertFalse(took)
+        XCTAssertEqual(headed.existingWeb?.url, slow)
+        for tab in store.tabs { store.close(tab.id) }
+
+        let settings = store.newBlankTab()
+        store.goInstant("swift docs", from: settings)
+        settings.routeVanePage(.extensions)
+        took = try await answered(settings)
+        XCTAssertFalse(took)
     }
 
     func testStopEndsTheLookup() async throws {
