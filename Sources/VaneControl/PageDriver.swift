@@ -431,23 +431,31 @@ import VaneTools
               // component's children only when it has a slot for them.
               if (!slotted && at.localName === 'slot' && at.assignedNodes().length) return false;
               if (!at.assignedSlot && at.parentElement?.shadowRoot) return false;
+              // Nor does what a closed <details> or a skipped part of the page holds.
+              const holder = at.parentElement;
+              if (holder?.localName === 'details' && !holder.open && at.localName !== 'summary') return false;
+              if (holder && getComputedStyle(holder).contentVisibility === 'hidden') return false;
               slotted = !!at.assignedSlot;
               at = at.assignedSlot || at.parentElement || at.getRootNode().host;
             }
             return false;
           };
           // What stands for an element on screen: itself, or for a wrapper with no box of its own
-          // the first thing showing in it that has one. Null when it holds only text.
-          const boxed = el => {
-            if (!contents(el)) return el;
-            const inside = [...(el.localName === 'slot' ? el.assignedElements() : []), ...(el.shadowRoot?.children || []), ...el.children];
-            for (const child of inside) {
-              const found = shown(child) && boxed(child), b = found && found.getBoundingClientRect();
-              if (b && b.width && b.height) return found;
+          // the first element, or range of text, drawn in it. Null when there is none.
+          const inside = el => {
+            const slotted = el.localName === 'slot' ? el.assignedNodes() : [];
+            for (const node of slotted.length ? slotted : (el.shadowRoot || el).childNodes) {
+              let found = null;
+              if (node.nodeType === 3 && node.data.trim()) { found = document.createRange(); found.selectNodeContents(node); }
+              else if (node instanceof Element && shown(node)) found = contents(node) ? null : node;
+              const b = found?.getBoundingClientRect();
+              if (b?.width && b.height) return found;
+              const deeper = node instanceof Element && shown(node) && inside(node);
+              if (deeper) return deeper;
             }
             return null;
           };
-          const words = el => { const range = document.createRange(); range.selectNodeContents(el); return range; };
+          const drawn = el => !contents(el) ? el : shown(el) ? inside(el) : null;
           // Checkboxes and switches drawn from other elements say so with ARIA.
           // A label stands for its checkbox. Null when nothing says.
           const state = el => {
@@ -459,7 +467,7 @@ import VaneTools
             const r = role(el), out = {depth, role: r || 'text', name: name(el)};
             if (r && interactive.has(r)) {
               out.key = key(el);
-              const b = (boxed(el) || words(el)).getBoundingClientRect();
+              const b = (drawn(el) || el).getBoundingClientRect();
               out.at = b.bottom < 0 ? -1 : b.top > innerHeight ? 1 : 0;
             }
             if (r === 'heading') out.level = Number(tag(el)[1]) || Number(el.getAttribute('aria-level')) || 0;
@@ -539,16 +547,23 @@ import VaneTools
           const find = sel => all(sel)[0] || fail('no element matches ' + sel.kind + '=' + sel.value);
           const list = els => ({doc, nodes: els.slice(0, 50).map(el => describe(el, 0))});
           const center = sel => {
-            const el = find(sel), target = boxed(el);
-            let near = target || el;
-            while (contents(near) && near.parentElement) near = near.parentElement;
+            const el = find(sel), target = drawn(el) || fail('that element has no size on screen');
+            const text = target instanceof Range;
+            let near = text ? target.startContainer.parentElement || target.startContainer.getRootNode().host : target;
+            while (text && contents(near)) near = near.parentElement || near.getRootNode().host;
             near.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
-            const drawn = target || words(el), b = drawn.getBoundingClientRect();
+            let b = target.getBoundingClientRect();
             if (!b.width && !b.height) fail('that element has no size on screen');
+            // Text is brought in by what holds it, which can be taller than the window.
+            if (text && (b.top < 0 || b.bottom > innerHeight)) {
+              scrollBy({top: b.top + b.height / 2 - innerHeight / 2, behavior: 'instant'});
+              b = target.getBoundingClientRect();
+              if (b.bottom < 0 || b.top > innerHeight) fail('that text could not be scrolled into view');
+            }
             // A link wrapped over lines has a box per line; the middle of them all can miss it.
-            const line = [...drawn.getClientRects()].find(r => r.width && r.height) || b;
+            const line = [...target.getClientRects()].find(r => r.width && r.height) || b;
             return {doc, x: line.left + line.width / 2, y: line.top + line.height / 2, box: [b.left, b.top, b.width, b.height],
-                    line: [line.left, line.top, line.width, line.height], name: called(el) || called(target || el)};
+                    line: [line.left, line.top, line.width, line.height], name: called(el) || (text ? '' : called(target))};
           };
           // The element's name for the person watching. Not an editor's: that is what they wrote in it.
           // Nor that of a wrapper round one, whose text includes it.

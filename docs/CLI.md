@@ -239,10 +239,10 @@ picker you open yourself works as always:
   `vane close` or move with `vane move`.
 
 `fill @e1 ada '#email' secret …` fills each ref or selector with its text in order and
-prints one `changes:` block. The words are pairs when the third is plainly a selector (`@e3`,
-`#id`, `.class`, `input.user`, `[name=q]`, `text=…`, `role=…`, `xpath=…`); then one that doesn't
-fit is refused, so text never lands in another field. Otherwise every word after the first is
-the text. Put text with spaces in quotes.
+prints one `changes:` block. The words are pairs when a later one is plainly a selector (`@e3`,
+`#id`, `.class`, `input.user`, `[name=q]`, `text=…`, `role=…`, `xpath=…`), and words that don't fit
+pairs are then refused. Otherwise every word after the first is the text. Put text with spaces,
+or with a `#tag`, in quotes.
 
 Selectors also find elements inside open web components (shadow DOM), as snapshots do; plain CSS
 looks there only when the page itself has no match. `get text SEL`, `get url` and `get title` are

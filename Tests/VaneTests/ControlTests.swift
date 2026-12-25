@@ -124,11 +124,13 @@ final class ControlTests: XCTestCase {
     @MainActor func testPagesListAndFindWhatIsInBoxlessWrappersAndWebComponents() async throws {
         TestEnvironment.prepare()
         let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: WKWebViewConfiguration())
+        defer { withExtendedLifetime(web) {} }   // freed during the last call, it would fail that call
         _ = web.loadHTMLString("""
             <div id=wrap style="display:contents"><button>Reply</button></div>
             <div style="display:none"><div style="display:contents"><button>Hidden</button></div></div>
             <x-box><b style="display:contents"><button>Unplaced</button></b></x-box>
             <x-slot><button>Placed</button></x-slot>
+            <details><summary>More</summary><b style="display:contents"><button>Folded</button></b></details>
             <script>
               document.querySelector('x-box').attachShadow({mode: 'open'}).innerHTML = '<button id=in>Comment</button>';
               document.querySelector('x-slot').attachShadow({mode: 'open'}).innerHTML = '<slot><button>Fallback</button></slot>';
@@ -137,7 +139,7 @@ final class ControlTests: XCTestCase {
             """, baseURL: URL(string: "https://example.test/"))
         for _ in 0..<200 where web.title != "ready" { try await Task.sleep(for: .milliseconds(50)) }
         let listed = try await PageDriver.js(web, "return V.snapshot(document.documentElement, true, 0).nodes.map(n => n.name);") as? [String]
-        XCTAssertEqual(listed?.sorted(), ["Comment", "Placed", "Reply"])
+        XCTAssertEqual(listed?.sorted(), ["Comment", "More", "Placed", "Reply"])
         for selector in [["kind": "css", "value": "#in"], ["kind": "text", "value": "Comment"],
                          ["kind": "role", "value": "button", "name": "Comment"]] {
             let found = try await PageDriver.js(web, "return V.findAll(sel).map(el => el.id);", ["sel": selector]) as? [String]
@@ -147,17 +149,19 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(name, "Reply", "a click on the wrapper goes to what is in it")
         let spots = try await PageDriver.js(web, """
             document.body.insertAdjacentHTML('beforeend', `<p style="height:3000px"></p>
-              <a id=words href="/" style="display:contents">Read more</a>
-              <div id=flat style="display:contents"><div style="height:0;position:relative"><button style="position:absolute;top:50px">Deep</button></div></div>
-              <x-host id=host role=button style="display:contents"></x-host>`);
+              <article style="height:2000px"><p style="height:1500px"></p><a id=words href="/" style="display:contents">Read more</a></article>
+              <div id=flat style="display:contents"><div style="height:0;position:relative"><i style="visibility:hidden">No</i><button style="position:absolute;top:50px">Deep</button></div></div>
+              <x-host id=host role=button style="display:contents"></x-host><x-text id=save role=button style="display:contents"></x-text>
+              <p style="height:900px"></p>`);
             document.querySelector('x-host').attachShadow({mode: 'open'}).innerHTML = '<button>Inner</button>';
-            const far = V.list([document.querySelector('#words')]).nodes[0].at;
-            return [far, ...['#wrap', '#words', '#flat', '#host'].map(value => {
+            document.querySelector('x-text').attachShadow({mode: 'open'}).innerHTML = 'Save';
+            const far = V.list([document.querySelector('#words'), document.querySelector('#save')]).nodes.map(n => n.at);
+            return [...far, ...['#wrap', '#words', '#flat', '#host', '#save'].map(value => {
               const c = V.center({kind: 'css', value}), hit = document.elementFromPoint(c.x, c.y);
-              return hit.id || hit.textContent;
-            })];
-            """) as? [AnyHashable]
-        XCTAssertEqual(spots, [1, "Reply", "words", "Deep", "host"], "a click lands on what each wrapper shows")
+              return hit ? hit.id || hit.textContent : 'nothing';
+            })].map(String);
+            """) as? [String]
+        XCTAssertEqual(spots, ["1", "1", "Reply", "words", "Deep", "host", "save"], "a click lands on what each wrapper shows")
     }
 
     func testFillTakesRefAndTextPairs() throws {
@@ -169,6 +173,8 @@ final class ControlTests: XCTestCase {
                        [["form input", "vane"], ["textarea[name=about]", "A browser"], ["@e3", "x"]], "CSS pairs, never typed into the first field")
         XCTAssertEqual(try CLI.fillPairs(["input.user", "ada", "form input[name=p]", "x"]), [["input.user", "ada"], ["form input[name=p]", "x"]])
         XCTAssertThrowsError(try CLI.fillPairs(["#user", "ada", "#pass", "my", "secret"]), "a password never lands in the field before it")
+        XCTAssertThrowsError(try CLI.fillPairs(["#user", "Ada", "Lovelace", "#pass", "secret"]))
+        XCTAssertEqual(try CLI.fillPairs(["#user", "ada", "div:nth-child(2) input", "x"])?.count, 2)
         XCTAssertThrowsError(try CLI.fillPairs(["input.user", "ada", "input.pass", "my", "long", "secret"]))
         XCTAssertNil(try CLI.fillPairs(["#q", "see", "example.com", "today"]), "a site's name in the text is not a selector")
         XCTAssertNil(try CLI.fillPairs(["@e1", "two", "words"]), "a ref and a text of two words")

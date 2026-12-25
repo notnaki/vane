@@ -436,9 +436,9 @@ enum CLI {
         func ref(_ word: String) -> Bool { word.hasPrefix("@e") && (Int(word.dropFirst(2)) ?? 0) > 0 }
         // Plainly a selector: a bare word (`input`) could as well be the text's next one.
         func selector(_ word: String) -> Bool {
-            ref(word) || word.contains(/^(text|role|xpath)=|(^|[\s>+~])([#.][A-Za-z_]|(input|textarea|select)[.:]|[a-z][a-z-]*[#\[][A-Za-z_]|\[[a-z])/)
+            ref(word) || word.contains(/^(text|role|xpath)=|\s>\s|:(nth|first|last)-|(^|[\s>+~])([#.][A-Za-z_]|(input|textarea|select)[.:]|[a-z][a-z-]*[#\[][A-Za-z_]|\[[a-z])/)
         }
-        guard words.count >= 3, selector(words[2]) || (ref(words[0]) && words.dropFirst().contains(where: ref)) else { return nil }
+        guard words.count >= 3, words.dropFirst().contains(where: selector) else { return nil }
         let later = stride(from: 2, to: words.count, by: 2).map { words[$0] }
         guard words.count.isMultiple(of: 2), later.allSatisfy(selector) else {
             throw Failure.refused("vane browse fill takes one text after each selector; quote text with spaces: fill @e1 \"two words\" '#email' more")
