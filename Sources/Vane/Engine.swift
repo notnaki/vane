@@ -29,7 +29,7 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
 /// isolated world only accepts trusted user events and runs in every frame, so relative
 /// links, linked images, links inside iframes, and open shadow roots resolve in the document
 /// that owns them. Closed shadow roots deliberately remain opaque to the document listener.
-@MainActor package final class LinkContextWebView: WKWebView, NSMenuItemValidation {
+@MainActor package final class LinkContextWebView: SearchMenuWebView, NSMenuItemValidation {
     /// Public WebKit commands can publish `url` synchronously, before policy callbacks.
     /// Keep every caller (including history menus and site controls) behind the same guard.
     package weak var navigationOwner: Tab?
@@ -189,7 +189,6 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
     var openDestination: ((URL, Destination) -> Void)?
     var canOpenSplit: (() -> Bool)?
     var saveLink: ((URL, String?) -> Void)?
-    var searchText: ((String) -> Void)?
     private var contextFilename: String?
     private var contextSourceURL: URL?
     private var originalItems: [(item: NSMenuItem, title: String)] = []
@@ -232,13 +231,6 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
             menu.removeAllItems()
             DispatchQueue.main.async { menu.cancelTrackingWithoutAnimation() }
             return
-        }
-        // WebKit's own item hands the selection to a macOS service that searches in Safari.
-        if searchText != nil, responds(to: Self.copySelection),
-           let item = menu.items.first(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierSearchWeb" }) {
-            item.title = "Search with \(Search.current.name)"
-            item.target = self
-            item.action = #selector(searchSelection(_:))
         }
         if activeMenu !== menu {
             originalItems = menu.items.map { ($0, $0.title) }
@@ -361,17 +353,6 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         guard let request = sender.representedObject as? [String: Any],
               let url = request["url"] as? URL, !url.isFileURL else { return }
         saveLink?(url, request["filename"] as? String)
-    }
-
-    private static let copySelection = #selector(NSServicesMenuRequestor.writeSelection(to:types:))
-
-    /// The selection as Services would get it: from whichever frame it is in.
-    @objc private func searchSelection(_ sender: NSMenuItem) {
-        let board = NSPasteboard.withUniqueName()
-        defer { board.releaseGlobally() }
-        // WebKit gives text only under its old name, and nothing for `.string`.
-        _ = perform(Self.copySelection, with: board, with: ["NSStringPboardType"])
-        if let text = board.string(forType: .string) { searchText?(text) }
     }
 
     @objc private func copyLinkAddress(_ sender: NSMenuItem) {
@@ -1162,6 +1143,7 @@ package struct TitleReveal: Equatable, Sendable {
                 guard let self else { return false }
                 return onOpenInSplit != nil && linkSplitIsFull?() != true
             }
+            linkView.searchTitle = { "Search with \(Search.current.name)" }
             linkView.searchText = { [weak self] text in
                 if let url = Search.search(text) { self?.onOpenBeside?(url, true) }
             }

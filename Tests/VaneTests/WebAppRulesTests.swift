@@ -227,4 +227,11 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertEqual(WebAppRules.dialogText(String(repeating: "\n", count: 500)), String(repeating: "\n", count: 23) + "…")
         XCTAssertEqual(WebAppRules.dialogText(String(repeating: "x", count: 5000)).count, 1025)
     }
+
+    func testASearchHandedToVaneKeepsItsWords() throws {
+        let words = "Gr\u{FC}\u{DF}e & a+b = c? 100%\n#x"
+        XCTAssertEqual(WebAppRules.searchText(try XCTUnwrap(WebAppRules.searchRequest(words))), words)
+        XCTAssertNil(WebAppRules.searchText(u("https://example.com/?q=x")))
+        XCTAssertNil(WebAppRules.searchText(u("https://search.vane.invalid.example.com/?q=x")))
+    }
 }

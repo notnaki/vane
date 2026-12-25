@@ -54,6 +54,7 @@ import XCTest
         native.identifier = .init("WKMenuItemIdentifierSearchWeb")
         var searched: String?
         view.searchText = { searched = $0 }
+        view.searchTitle = { "Search with Test" }
         _ = view.loadHTMLString("<p>Gr\u{FC}\u{DF}e &amp; world</p>", baseURL: nil)
         let select = "const p = document.querySelector('p'); if (p) getSelection().selectAllChildren(p); getSelection().toString()"
         for _ in 0..<100 {
@@ -62,7 +63,7 @@ import XCTest
         }
         view.willOpenMenu(menu, with: event)
         let item = try XCTUnwrap(menu.items.first { $0.identifier == native.identifier })
-        XCTAssertEqual(item.title, "Search with \(Search.current.name)")
+        XCTAssertEqual(item.title, "Search with Test")
         let action = try XCTUnwrap(item.action)
         // WebKit tells the app about a new page's first selection with the next frame it draws.
         for _ in 0..<100 where searched?.isEmpty != false {

@@ -63,6 +63,13 @@ import VaneCore
         return url
     }
 
+    /// `normalize`, with a site web app's search made into this browser's own.
+    package static func incoming(_ raw: String) -> URL? {
+        guard let url = normalize(raw) else { return nil }
+        guard let text = WebAppRules.searchText(url) else { return url }
+        return Search.search(text)
+    }
+
     private final class Handler: NSObject {
         // The descriptor is unwrapped out here, in the nonisolated event-manager callback,
         // so only Sendable values (a String, an array of URLs) cross onto the main actor.
@@ -70,7 +77,7 @@ import VaneCore
             let raw = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue
             let pid = event.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value
             MainActor.assumeIsolated {
-                guard let raw, let url = URLHandling.normalize(raw) else { return }
+                guard let raw, let url = URLHandling.incoming(raw) else { return }
                 let sender = pid.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
                 URLHandling.open([url], sender: sender)
             }
