@@ -19,6 +19,8 @@
   &nbsp;·&nbsp;
   <a href="docs/README.md">Documentation</a>
   &nbsp;·&nbsp;
+  <a href="https://www.reddit.com/r/vaneapp/">Reddit</a>
+  &nbsp;·&nbsp;
   <a href="#contributing">Contribute</a>
 </p>
 
@@ -147,7 +149,8 @@ Vane renders pages with the system WebKit, so site support follows your macOS ve
 ## Contributing
 
 Bug reports, documentation fixes, and focused code changes are welcome. Start
-with the [contributor guide](CONTRIBUTING.md).
+with the [contributor guide](CONTRIBUTING.md). Questions and ideas are
+welcome on [r/vaneapp](https://www.reddit.com/r/vaneapp/).
 
 To report a problem from inside Vane, choose **Help → Report a Problem…**. You
 can attach recent diagnostic events (event names and error codes only, never URLs
