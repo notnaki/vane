@@ -9,12 +9,18 @@ import XCTest
     private var server: NavigationHTTPFixture!
     private var profile = UUID()
     private var tab: Tab!
+    private var log: [String] = []
 
     override func setUp() async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared
         profile = UUID()
-        DocumentPictureInPicture.show = { _ in }
+        log = []
+        DocumentPictureInPicture.show = { [unowned self] panel in
+            guard let made = WebsitePopupWindow.tab(in: panel) else { log.append("no page in the window"); return }
+            log.append("made, url \(made.web.url?.absoluteString ?? "nil")")
+            made.navigationStageObserver = { [unowned self] in log.append("\($0.stage) \($0.detail)") }
+        }
         server = try NavigationHTTPFixture()
         try await compatibilityWait { self.server.port != nil }
         server.pages["/frame"] = "<script>function ask(what = '0,0,0,0') { return open('\(DocumentPictureInPicture.address)' + what) }</script>"
@@ -35,7 +41,20 @@ import XCTest
     /// The body of an async function in the page. WebKit runs it as a user gesture.
     private func js(_ body: String, in web: WKWebView? = nil) async throws -> String? {
         AutoDownloads.lastInput += 1   // each is new input: a page gets one pop-up per click
-        return try await (web ?? tab.web).callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page) as? String
+        do { return try await (web ?? tab.web).callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page) as? String }
+        catch {
+            let seen = "log \(log); placement \(String(describing: tab.pictureInPicturePlacement)); input \(AutoDownloads.lastInput) last \(String(describing: tab.popupInput)); user \(tab.hasRecentUserInput); open \(WebsitePopupWindow.live.count)"
+            tab.onPopup = { [unowned self] _, _, features in log.append("onPopup \(features)"); return nil }
+            log = []
+            var tries: [String] = []
+            for address in ["about:blank", "about:blank#x", DocumentPictureInPicture.address + "0,0,0,0"] {
+                AutoDownloads.lastInput += 1
+                let got = try? await tab.web.callAsyncJavaScript("const w = open(address); const s = String(w && w.closed); w?.close(); return s", arguments: ["address": address], in: nil, contentWorld: .page)
+                tries.append("\(address) -> \(got ?? "threw") \(log)"); log = []
+            }
+            XCTFail("\(error)\n\(seen)\n\(tries.joined(separator: "\n"))")
+            throw error
+        }
     }
 
     private func open(_ options: String = "{ width: 320, height: 240 }") async throws -> WebsitePopupWindow {
