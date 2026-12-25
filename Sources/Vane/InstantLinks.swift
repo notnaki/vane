@@ -18,8 +18,9 @@ import Foundation
         set { defaults.set(newValue, forKey: "instantLinks") }
     }
 
-    /// Bound background resolution before falling back to the ordinary results page.
-    package static let timeout: TimeInterval = 6
+    /// The longest one lookup may hold its tab before the ordinary search opens instead: the
+    /// tab shows no page until then. Measured, a lookup takes 0.5 s, or 0.8–1.3 s on a new connection.
+    package static let timeout: TimeInterval = 1.5
 
     package static let endpoint = "https://html.duckduckgo.com/html/?q="
 
@@ -74,7 +75,8 @@ import Foundation
 
     /// One url per query, in the order typed: the first result, or whatever plain Return would
     /// open when there is none. Addresses, bangs, private windows and Instant Links turned off
-    /// go straight to the latter.
+    /// go straight to the latter. `found` hears each as soon as it is known, so the first page
+    /// never waits for the rest of a list.
     ///
     /// Sequential, and that is not laziness for its own sake: resolving three queries in a
     /// TaskGroup was measured against the live endpoint and DuckDuckGo answered the burst
@@ -82,8 +84,9 @@ import Foundation
     /// three all resolved. ponytail: ceiling is that a five-query input takes five round
     /// trips and may still trip the limiter — at which point the extra tabs open on the
     /// selected engine's results pages.
+    @discardableResult
     static func targets(for input: String, isPrivate: Bool = false, profileID: UUID = ProfileManager.defaultID,
-                        using requestSession: URLSession? = nil) async -> [URL] {
+                        using requestSession: URLSession? = nil, found: (URL) -> Void = { _ in }) async -> [URL] {
         // Worked out up front: every query already has an answer before a single request
         // goes out, which is what makes "fall back" a one-liner instead of a code path.
         let planned = split(input).compactMap { q -> (String, URL, Bool)? in
@@ -94,6 +97,7 @@ import Foundation
             let result = resolve ? await CommandsHooks.topResult(query, isPrivate, profileID,
                                                                 requestSession) : nil
             out.append(result ?? fallback)
+            found(result ?? fallback)
         }
         return out
     }

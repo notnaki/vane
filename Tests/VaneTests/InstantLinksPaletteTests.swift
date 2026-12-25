@@ -53,6 +53,36 @@ import XCTest
         XCTAssertEqual(made.currentURL, answer)
     }
 
+    /// The first page of a list opens when it is known, and a tab still showing nothing takes it
+    /// even if something loaded a blank document there meanwhile.
+    func testTheFirstAnswerOpensAtOnceInATabStillShowingNothing() async throws {
+        TestEnvironment.prepare()
+        let saved = CommandsHooks.topResult
+        defer { CommandsHooks.topResult = saved }
+        var release = false
+        CommandsHooks.topResult = { query, _, _, _ in
+            if query == "second" { while !release { try? await Task.sleep(for: .milliseconds(10)) } }
+            else { try? await Task.sleep(for: .milliseconds(300)) }
+            return URL(string: "http://127.0.0.1:2/\(query)")
+        }
+        let store = TabStore(profileID: UUID(), session: [])
+        defer {
+            release = true
+            for tab in store.everyTab { tab.tearDown() }
+            TabStore.all.removeAll { $0 === store }
+        }
+        let tab = store.newBlankTab()
+        store.goInstant("first, second", from: tab)
+        tab.web.loadHTMLString("", baseURL: nil)
+        for _ in 0..<250 where tab.currentURL?.path != "/first" { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(tab.currentURL?.path, "/first")
+        XCTAssertEqual(store.tabs.count, 1, "the second is still being looked up")
+        release = true
+        for _ in 0..<250 where store.tabs.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(store.tabs.last?.currentURL?.path, "/second")
+        XCTAssertEqual(store.current, tab.id)
+    }
+
     func testStopEndsTheLookup() async throws {
         TestEnvironment.prepare()
         let saved = CommandsHooks.topResult

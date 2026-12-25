@@ -4782,30 +4782,39 @@ package struct Stash {
             tab.loading = true
         }
         let lookup = Task { [isPrivate, profileID, weak tab] in
-            let urls = await InstantLinks.targets(for: input, isPrivate: isPrivate, profileID: profileID)
-            guard !Task.isCancelled else { return }
-            tab?.instantLookup = nil
-            // A page that started loading meanwhile keeps its own bar.
-            if looksUp, let tab, tab.existingWeb?.isLoading != true { tab.loading = false }
-            guard let first = urls.first, TabStore.all.contains(where: { $0 === self }) else { return }
-            guard let tab = tabs.first(where: { $0.id == id && !$0.tornDown }), !isTabLocked(id),
-                  tab.existingWeb?.url == page else {
-                if current == nil, !isLittle { newTab(first); openBeside(urls.dropFirst()) }
-                else { openBeside(urls[...]) }
-                return
+            var answered = false
+            @MainActor func finish() {
+                answered = true
+                tab?.instantLookup = nil
+                // A page that started loading meanwhile keeps its own bar.
+                if looksUp, let tab, tab.existingWeb?.isLoading != true { tab.loading = false }
             }
-            tab.editing = false
-            // The search is not the page's name: pinned before its title arrives, the row would keep it.
-            if looksUp, page == nil, tab.title == input { tab.title = TabStore.homeTitle(known: nil, url: first) }
-            tab.go(first)
-            openBeside(urls.dropFirst())
+            await InstantLinks.targets(for: input, isPrivate: isPrivate, profileID: profileID) { url in
+                guard !Task.isCancelled else { return }
+                let isFirst = !answered
+                if isFirst { finish() }
+                guard TabStore.all.contains(where: { $0 === self }) else { return }
+                guard isFirst else { openBeside(url); return }
+                // A tab still showing nothing takes the answer whatever touched it meanwhile:
+                // opened beside it, the page would leave this one empty for good.
+                guard let tab = tabs.first(where: { $0.id == id && !$0.tornDown }), !isTabLocked(id),
+                      [nil, "about:blank"].contains(tab.currentURL?.absoluteString) || tab.existingWeb?.url == page else {
+                    if current == nil, !isLittle { newTab(url) } else { openBeside(url) }
+                    return
+                }
+                tab.editing = false
+                // The search is not the page's name: pinned before its title arrives, the row would keep it.
+                if looksUp, page == nil, tab.title == input { tab.title = TabStore.homeTitle(known: nil, url: url) }
+                tab.go(url)
+            }
+            if !answered, !Task.isCancelled { finish() }
         }
         tab.instantLookup = lookup
     }
     /// Behind what is showing, and any command bar opened since. Little Vane has one page each.
-    private func openBeside(_ urls: ArraySlice<URL>) {
+    private func openBeside(_ url: URL) {
         guard !AppLifecycle.shared.persistenceExitInProgress else { return }
-        for url in urls { if isLittle { newTab(url) } else { newBlankTab(focus: false, loading: url) } }
+        if isLittle { newTab(url) } else { newBlankTab(focus: false, loading: url) }
     }
 
     /// `focus` and `as` are for the one caller that is not the user: a live folder filling
