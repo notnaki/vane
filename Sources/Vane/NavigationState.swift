@@ -130,8 +130,7 @@ import WebKit
         let send = alert.addButton(withTitle: "Send Again")
         send.keyEquivalent = ""
         // A page can raise this without a click: not clickable until it has been up a moment.
-        send.isEnabled = false
-        Task { try? await Task.sleep(for: SitePermissionPrompt.armDelay); send.isEnabled = true }
+        SitePermissionPrompt.hold(send)
         prompt = alert
         promptWindow = window
         let answer = await alert.beginSheetModal(for: window)

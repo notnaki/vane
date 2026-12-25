@@ -219,8 +219,7 @@ import vane
         // A page can raise this without a click, so the way through isn't clickable until
         // the sheet has been up a moment; Go Back always is.
         let onward = alert.buttons.filter { ["Details…", "Visit This Site"].contains($0.title) && $0.isEnabled }
-        onward.forEach { $0.isEnabled = false }
-        Task { try? await Task.sleep(for: SitePermissionPrompt.armDelay); onward.forEach { $0.isEnabled = true } }
+        onward.forEach { SitePermissionPrompt.hold($0) }
         let response = await withTaskCancellationHandler {
             if Task.isCancelled { return NSApplication.ModalResponse.abort }
             return await alert.beginSheetModal(for: window)

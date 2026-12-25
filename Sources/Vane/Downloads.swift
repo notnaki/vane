@@ -1442,10 +1442,8 @@ extension Downloads {
             alert.messageText = "Allow \(SitePermissions.Scope(url: tab.currentURL, profileID: tab.profileID)?.origin ?? "this site") to download multiple files?"
             alert.informativeText = "The site is trying to download more files without you clicking."
             alert.addButton(withTitle: "Don’t Allow")
-            let allow = alert.addButton(withTitle: "Allow")
             // Not clickable at once, so a page can't land the sheet under a click it asked for.
-            allow.isEnabled = false
-            Task { try? await Task.sleep(for: SitePermissionPrompt.armDelay); allow.isEnabled = true }
+            SitePermissionPrompt.hold(alert.addButton(withTitle: "Allow"))
             // Clears the question even if AppKit drops the sheet without calling back.
             let asked = Once { [weak tab, id = tab.id] yes in
                 tab?.autoDownloads?.asking = false

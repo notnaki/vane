@@ -7,7 +7,7 @@ import VaneCore
     /// The address to offer. nil offers nothing: a private window, a page in a Touch ID folder
     /// (unlocked or not), or anything but a web page.
     static func page(in store: TabStore, tab: Tab?) -> URL? {
-        guard !store.isPrivate, let tab, let url = webPage(tab.currentURL),
+        guard !store.isPrivate, let tab, let url = webPage(tab.currentURL), !url.isTooLongToKeep,
               !store.isTabProtected(tab.id) else { return nil }
         return url.withoutSignIn
     }

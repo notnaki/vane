@@ -31,6 +31,7 @@ import vane
         let proceed = alert.addButton(withTitle: "Load Insecurely")
         proceed.keyEquivalent = ""
         proceed.hasDestructiveAction = true
+        SitePermissionPrompt.hold(proceed)
         guard alert.runModal() == .alertSecondButtonReturn else { return false }
         HTTPSOnly.allow(host: host, profileID: profileID)
         return true
