@@ -1091,11 +1091,12 @@ import XCTest
         }
         _ = try await js(source, "return osc();")
         try await heardAt(requester, Self.tenth)
-        _ = try await js(source, "return await play('file', '/tone.wav');")
+        // Closed first: both are 440 Hz at one level, and out of phase they cancel to silence.
+        _ = try await js(source, "await ctx.close(); return await play('file', '/tone.wav');")
         try await heardSteadily(requester)
         XCTAssertFalse(TabAudio.isAudible(source))
         XCTAssertEqual(muted(source.web), true)
-        _ = try await js(source, "await ctx.close(); document.getElementById('file').pause(); return 'stopped';")
+        _ = try await js(source, "document.getElementById('file').pause(); return 'stopped';")
         TabAudio.setMuted(source, true)
         TabShares.stop(try XCTUnwrap(TabShares.shared.sessions.first))
         XCTAssertEqual(muted(source.web), true, "The user's own mute stays")
