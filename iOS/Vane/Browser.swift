@@ -494,8 +494,9 @@ struct Article: Hashable, Identifiable {
       if (table && best.contains(table) && table.querySelector('th,caption')) continue;
       let text = node.innerText.trim();
       for (const list of lists.reverse()) {  // from the end: "Area codes" has the item "A" in it too
+        if (node.checkVisibility() && !list.checkVisibility()) continue;  // a folded list is not in it
         const words = list.innerText.trim(), at = text.lastIndexOf(words);
-        if (at < 0) continue;  // a folded list is not in it
+        if (at < 0) continue;
         text = text.slice(0, at) + text.slice(at + words.length);
       }
       // Citation markers like [12] read as noise without the reference list.

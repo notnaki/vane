@@ -411,17 +411,17 @@ package enum Feeds {
             for (raw, page) in zip(raws, pages) {
                 guard let page else { continue }
                 counts[page, default: 0] += 1
-                titles[page, default: []].insert(raw.title)
+                titles[page, default: []].insert(raw.title.isEmpty ? raw.summary : raw.title)
                 if let file = raw.enclosure { files[page, default: []].insert(file) }
             }
             // Photos on one page: each has a picture and a title of its own.
             func photos(_ page: String) -> Bool {
-                counts[page] == files[page]?.count && counts[page] == titles[page]?.count
+                counts[page, default: 0] > 1 && counts[page] == files[page]?.count && counts[page] == titles[page]?.count
             }
             let entries: [Entry] = zip(raws, pages).compactMap { raw, page in
                 var url = page
                 if let enclosure = raw.enclosure,
-                   page == nil || page == site || counts[page!, default: 0] > 1 && (!raw.picture || photos(page!)) {
+                   page == nil || (raw.picture ? photos(page!) : page == site || counts[page!, default: 0] > 1) {
                     url = enclosure
                 }
                 guard let url, let web = Feeds.web(url) else { return nil }
