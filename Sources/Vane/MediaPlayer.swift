@@ -260,11 +260,14 @@ package enum MediaTray {
         var ua = navigator.userActivation;
         if (!ua || ua.isActive) { prompted.add(ev.target); }
         hear(ev);
-        ['pause', 'ended', 'emptied'].forEach(function (e) { ev.target.addEventListener(e, detached); });
+        ['play', 'pause', 'ended', 'emptied'].forEach(function (e) { ev.target.addEventListener(e, detached); });
       }, true);
       // A player the page takes away while it plays is paused by WebKit once it is out of the
-      // document, where its events no longer come up to the listeners below.
-      function detached(ev) { if (!ev.target.isConnected) { report(); } }
+      // document, where its events no longer come up to the listeners below. One it moved into
+      // its pop-out window plays on there.
+      function detached(ev) {
+        if (!ev.target.isConnected || ev.target.ownerDocument !== document) { report(); }
+      }
       document.addEventListener('volumechange', hear, true);
       function post(msg) {
         pending = msg;

@@ -772,7 +772,8 @@ extension TabStore {
         Task { [weak self] in
             if await tab.hasUnsubmittedInput() { return }
             guard await tab.canLeaveAlone(), let self, !shownInAnotherWindow(tab.id),
-                  !onScreenTabs.contains(where: { $0 === tab }), !MediaState.shared.keepsRunning(tab) else { return }
+                  !onScreenTabs.contains(where: { $0 === tab }), !MediaState.shared.keepsRunning(tab),
+                  !DocumentPictureInPicture.isOpen(from: tab) else { return }
             tab.suspend()
         }
     }

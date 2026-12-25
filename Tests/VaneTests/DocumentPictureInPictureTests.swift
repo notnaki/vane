@@ -125,6 +125,23 @@ import XCTest
         try await compatibilityWait { orphan.tab.tornDown }
     }
 
+    func testAPlayerInTheWindowIsStillItsPages() async throws {
+        _ = try await js("""
+            window.v = document.createElement('video'); window.stopped = false;
+            Object.defineProperty(v, 'paused', { get: () => stopped });
+            document.body.append(v); v.dispatchEvent(new Event('play')); return ''
+            """)
+        try await compatibilityWait { MediaState.shared.info(for: self.tab.id)?.playing == true }
+        _ = try await open()
+        for playing in [false, true] {
+            _ = try await js("""
+                pip.document.body.append(v); stopped = \(!playing);
+                v.dispatchEvent(new Event(stopped ? 'pause' : 'play')); return ''
+                """)
+            try await compatibilityWait { MediaState.shared.info(for: self.tab.id)?.playing == playing }
+        }
+    }
+
     func testTheSizeAPageCanAskFor() {
         let display = NSSize(width: 1600, height: 1000)
         func size(_ width: Double, _ height: Double) -> NSSize {
