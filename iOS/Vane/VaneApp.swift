@@ -103,6 +103,13 @@ import AVFoundation
         library.onSpacesChanged()
         library.onEdit = { sync.soon() }
         browser.homes = { library.homes }
+        browser.lockedHomes = { library.lockedHomes }
+        browser.archiveIdle()    // once it knows which tabs stay
+        browser.lockFolders()
+        // On the way back, still under the cover: what plays in a locked folder's tab plays on until then.
+        NotificationCenter.default.addObserver(forName: UIScene.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { browser.lockFolders() }
+        }
         browser.onVisit = { visit, space in
             if sync.enabled, let profile = library.publishingProfile(for: space) { library.addVisit(visit.url, title: visit.title, profile: profile) }
         }
@@ -113,7 +120,7 @@ import AVFoundation
         }
         library.ownTabs = {
             browser.tabs.enumerated().compactMap { index, tab in
-                guard ["http", "https"].contains(tab.url.scheme ?? ""), let profile = library.publishingProfile(for: tab.spaceID) else { return nil }
+                guard browser.goesToOtherDevices(tab), let profile = library.publishingProfile(for: tab.spaceID) else { return nil }
                 let space = library.spaces.first { $0.id == tab.spaceID && !$0.isLocal }?.id
                 // The Space is part of the identity: deleting it retires the records of the tabs in it
                 // for good, so a tab moved out of one needs a new record.

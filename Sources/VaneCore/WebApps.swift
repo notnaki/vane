@@ -141,13 +141,17 @@ public enum WebAppRules {
         return site.isEmpty ? "A page with an opaque origin says" : "\(site) says"
     }
 
-    /// The dialog's text, short enough that a page can't push the buttons off screen (as
-    /// Vane's PageDialogs.clipped).
+    /// The dialog's text: long enough to read, but short enough that a page can't push the
+    /// buttons off screen. Counted in Unicode scalars.
     public static func dialogText(_ message: String) -> String {
         let lines = message.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-        let clipped = String(lines.prefix(24).joined(separator: "\n").prefix(1024))
-        return clipped.count < message.count ? clipped + "…" : message
+        let text = lines.prefix(24).joined(separator: "\n").unicodeScalars
+        guard lines.count > 24 || text.count > 1024 else { return message }
+        return String(text.prefix(1024)) + "…"
     }
+
+    /// The text a page puts in prompt()'s field, as long as Chrome allows.
+    public static func fieldText(_ text: String?) -> String { String((text ?? "").unicodeScalars.prefix(2000)) }
 
     /// Shown when a page takes the whole screen. It names the page, not who asked: WebKit does
     /// not say which frame did.

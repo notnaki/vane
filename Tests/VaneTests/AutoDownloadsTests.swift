@@ -82,4 +82,36 @@ import XCTest
         try press(in: pageWindow)
         XCTAssertTrue(download(), "a click on the page itself allows the next one")
     }
+
+    /// A pop-up that never showed a page of its own shares its opener's count.
+    func testABlankPopupsDownloadCountsWithItsOpeners() {
+        func page() -> (tab: Tab, web: WKWebView) {
+            (Tab(isPrivate: true, profileID: UUID()), WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300)))
+        }
+        func download(_ page: (tab: Tab, web: WKWebView)) -> Bool {
+            var allowed: Bool?
+            AutoDownloads.gate(page.tab, web: page.web) { allowed = $0 }
+            return allowed ?? false
+        }
+        let opener = page()
+        func popup(click: TimeInterval?) -> (tab: Tab, web: WKWebView) {
+            let made = page()
+            made.tab.extensionParent = opener.tab
+            made.tab.openedByScript = true
+            if let click { opener.tab.popupInput = click }
+            return made
+        }
+        // No window is on screen, so what would ask is refused instead.
+        XCTAssertTrue(download(popup(click: 1_000)), "one for the click that opened it")
+        XCTAssertFalse(download(popup(click: nil)), "a second pop-up without a click asks")
+        XCTAssertFalse(download(opener), "as does the page's own second file")
+        XCTAssertTrue(download(popup(click: 1_001)), "the next click allows the next")
+        XCTAssertFalse(download(popup(click: nil)))
+        XCTAssertTrue(download(page()), "a tab nobody opened has its own count")
+        for _ in 0..<2 {
+            let beside = page()
+            beside.tab.extensionParent = opener.tab
+            XCTAssertTrue(download(beside), "as does a link you opened in a new tab")
+        }
+    }
 }

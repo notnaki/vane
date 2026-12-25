@@ -640,7 +640,7 @@ import WebKit
     func webView(_ w: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                  initiatedByFrame frame: WKFrameInfo) async -> String? {
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.stringValue = defaultText ?? ""
+        field.stringValue = WebAppRules.fieldText(defaultText)
         return pageDialog(prompt, w, frame, cancellable: true, field: field) ? field.stringValue : nil
     }
 

@@ -1319,6 +1319,10 @@ extension Downloads {
         guard let previous else { return last }
         return inputWindow != nil && inputWindow == pageWindow && !hidden ? last : previous
     }
+    static func input(to web: WKWebView, previous: TimeInterval?) -> TimeInterval {
+        input(lastInput, to: lastInputWindow.map(ObjectIdentifier.init), page: web.window.map(ObjectIdentifier.init),
+              hidden: web.isOutOfSight, previous: previous)
+    }
 
     static func decide(_ state: inout State?, input: TimeInterval, document: UUID) -> Decision {
         if state == nil { state = State(input: input, document: document) }
@@ -1349,12 +1353,22 @@ extension Downloads {
     /// Downloads a page started while its question was up, by tab. They get the same answer.
     private static var waiting: [Tab.ID: [Once]] = [:]
 
-    static func gate(_ tab: Tab, web: WKWebView, done answer: @escaping @MainActor (Bool) -> Void) {
-        let done = Once(answer)
+    /// Whose download it is: a pop-up that has shown no page of its own is its opener's doing,
+    /// so what it fetches counts with the opener's.
+    static func asker(of tab: Tab, web: WKWebView) -> Tab {
+        guard tab.openedByScript, let opener = tab.extensionParent, !opener.tornDown,
+              web.backForwardList.currentItem.map({ $0.url.absoluteString == "about:blank" }) ?? true else { return tab }
+        return opener
+    }
+
+    static func gate(_ popup: Tab, web: WKWebView, done answer: @escaping @MainActor (Bool) -> Void) {
+        let done = Once(answer), tab = asker(of: popup, web: web)
         let document = tab.readingDocumentGeneration
-        let stamp = input(lastInput, to: lastInputWindow.map(ObjectIdentifier.init),
-                          page: web.window.map(ObjectIdentifier.init),
-                          hidden: web.isOutOfSight, previous: tab.autoDownloads?.input)
+        let previous = tab.autoDownloads?.input
+        // A click's one pop-up is stamped as it opens, and takes the screen from its opener.
+        let stamp = tab === popup
+            ? input(to: web, previous: previous)
+            : [previous, tab.popupInput].compactMap { $0 }.max() ?? lastInput
         switch decide(&tab.autoDownloads, input: stamp, document: document) {
         case .allow: done(true)
         case .refuse: done(false)
@@ -1362,7 +1376,7 @@ extension Downloads {
         case .ask:
             // A hidden tab (a playing media tab stays in the window) can't raise the sheet over
             // the one on screen: its extra download is refused rather than asked.
-            guard let window = web.window, window.isVisible, !web.isOutOfSight,
+            guard let window = ([web, tab.existingWeb] as [WKWebView?]).compactMap({ $0 }).first(where: { !$0.isOutOfSight && $0.window?.isVisible == true })?.window,
                   window.attachedSheet == nil else { tab.autoDownloads?.asking = false; done(false); return }
             let alert = NSAlert()
             // The page on screen, not WebKit's url, which names a pending load's destination.

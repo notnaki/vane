@@ -21,18 +21,28 @@ enum SitePrefs {
         let index = zoomSteps.firstIndex { $0 >= current - 0.001 } ?? 3
         return zoomSteps[max(0, min(zoomSteps.count - 1, index + step))]
     }
+    /// Kept: a world nothing holds is made anew for the next call, without what it had.
+    @MainActor private static let world = WKContentWorld.world(name: "vane")
     /// Text only where the page allows it, as the aA menu promises: pages with a mobile viewport ignore `pageZoom`.
     @MainActor static func applyZoom(_ zoom: CGFloat, to web: WKWebView) {
         // Unset at 100%, which is the page's own size: a page brought back by Back still has the last one.
-        let size = zoom == 1 ? "" : "\(Int((zoom * 100).rounded()))%"
+        let size = "\(Int((zoom * 100).rounded()))%"
         // An iPad's desktop pages ignore the percentage and undo a zoom's effect on text unless adjusting is off.
         // ponytail: whatever is `100vw` wide then runs past the edge; `pageZoom` would not, but its text does not wrap.
         let desktop = UIDevice.current.userInterfaceIdiom == .pad ? "navigator.platform === 'MacIntel'" : "false"
+        let style = zoom == 1 ? "''" : """
+            \(desktop) ? ':root { zoom: \(size) !important; -webkit-text-size-adjust: none !important }'
+                : ':root { -webkit-text-size-adjust: \(size) !important }'
+            """
+        // A style sheet of Vane's own, from Vane's own world: nothing on the page changes.
         web.evaluateJavaScript("""
-            { const style = document.documentElement?.style, desktop = \(desktop)
-              if (style && desktop && ('\(size)' || style.webkitTextSizeAdjust === 'none')) style.zoom = '\(size)'
-              if (style) style.webkitTextSizeAdjust = desktop && '\(size)' ? 'none' : '\(size)' }
-            """)
+            { const style = \(style)
+              if (style || globalThis.vaneTextSize) {
+                globalThis.vaneTextSize ??= new CSSStyleSheet();
+                vaneTextSize.replaceSync(style);
+                if (!document.adoptedStyleSheets.includes(vaneTextSize)) document.adoptedStyleSheets.push(vaneTextSize);
+              } }
+            """, in: nil, in: world)
     }
     /// The site you asked for: desktop, mobile, or nil for whichever this device gets by itself.
     static func desktop(_ url: URL) -> Bool? {
@@ -346,9 +356,10 @@ enum SitePrefs {
                 then answer: @escaping @MainActor (String?) -> Void) {
         let page = tab?.url.host() ?? ""
         guard webView.window != nil, !silenced.contains(page), questions.mayAsk(tapped: true) else { return answer(nil) }
+        let text = WebAppRules.dialogText(message)
         let ask = UIAlertController(title: Self.speaker(host: frame.securityOrigin.host, page: page, mainFrame: frame.isMainFrame),
-                                    message: String(message.prefix(1024)), preferredStyle: .alert)
-        if let field { ask.addTextField { $0.text = field; $0.accessibilityLabel = String(message.prefix(1024)) } }
+                                    message: text, preferredStyle: .alert)
+        if let field { ask.addTextField { $0.text = field; $0.accessibilityLabel = text } }
         let done = Once { [weak self, weak ask] yes in
             self?.questions.closed()
             self?.lastDialog = .now

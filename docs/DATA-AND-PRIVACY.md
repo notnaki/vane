@@ -294,7 +294,9 @@ have a setting or a name for the same thing, iCloud's is used.
   passkeys, ChatGPT sign-ins, GitHub sign-in, downloaded files, file and permission grants, and unsaved
   forms.
 - **The iPhone app** syncs profiles, Spaces, favourites, pinned tabs, folders, bookmarks and
-  open tabs. History syncs only with its own **Include History** switch.
+  open tabs. History syncs only with its own **Include History** switch. A locked folder's
+  pages stay out of open tabs and Handoff there too, and are behind the folder again when
+  you come back to Vane from another app.
 - **Other Macs** lists open tabs and recently closed pages from your other Macs, plus
   completed-download details (source URL, filename, size, date). Opening one makes a
   regular local tab.

@@ -220,6 +220,60 @@ import XCTest
         XCTAssertEqual(blocked.count, 1)
     }
 
+    /// The click that opened the page is not one on it, and neither is one in another window.
+    func testAPopupNeedsInputTheOpenPageHadItself() async throws {
+        var opened = 0
+        var blocked = 0
+        let input = AutoDownloads.lastInput
+        let windows = (0..<2).map { _ in
+            NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        }
+        windows.forEach { $0.isReleasedWhenClosed = false }
+        windows[0].contentView?.addSubview(tab.web)
+        var stamp = max(input, ProcessInfo.processInfo.systemUptime)
+        func press(in window: NSWindow) throws {
+            stamp += 1
+            AutoDownloads.note(try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 10, y: 10),
+                modifierFlags: [], timestamp: stamp, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        tab.onPopup = { _, _, _ in opened += 1; return nil }
+        tab.onPopupBlocked = { _, _ in blocked += 1 }
+        defer {
+            tab.onPopup = nil; tab.onPopupBlocked = nil; AutoDownloads.lastInput = input
+            tab.web.removeFromSuperview(); windows.forEach { $0.close() }
+            SitePermissions.resetAll(profileID: tab.profileID)
+        }
+        tab.web.configuration.preferences.javaScriptCanOpenWindowsAutomatically = Popup.readsGesture
+        try press(in: windows[0])    // the click that opens the page
+        let base = try server.url("/opener")
+        tab.web.loadHTMLString("""
+            <title>Opening</title><p>Text</p><script>
+            let left = 5;
+            const timer = setInterval(() => {
+              window.open('/popup');
+              if (!--left) { clearInterval(timer); document.title = 'Opener'; }
+            }, 50);
+            </script>
+            """, baseURL: base)
+        try await compatibilityWait { self.tab.title == "Opener" && !self.tab.loading && blocked + opened > 0 }
+        XCTAssertEqual(opened, 0)
+
+        let open = "window.open('/popup'); void 0"
+        _ = try? await tab.web.evaluateJavaScript(open)
+        XCTAssertEqual(opened, 0, "nothing was pressed since the page opened")
+        try press(in: windows[1])
+        _ = try? await tab.web.evaluateJavaScript(open)
+        XCTAssertEqual(opened, 0, "nor by a click in another window")
+        try press(in: windows[0])
+        _ = try? await tab.web.evaluateJavaScript(open)
+        XCTAssertEqual(opened, 1, "a click after it opened counts")
+        tab.userInputAt = .now
+        try press(in: windows[1])
+        _ = try? await tab.web.evaluateJavaScript(open)
+        XCTAssertEqual(opened, 2)
+    }
+
     func testPageLeavingForAnAllowedSiteCannotBorrowItsPopupAllow() async throws {
         var opened = 0
         var blocked: [(URL?, SitePermissions.Scope?)] = []

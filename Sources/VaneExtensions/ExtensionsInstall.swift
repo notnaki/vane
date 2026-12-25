@@ -23,7 +23,7 @@ extension ExtensionHooks {
         openOptions = { try await $0.webExtensionController($0.controller, openOptionsPageFor: $1) }
         loaded = { host, context in
             // Settings it set apply again; an engine's voices are offered (ExtensionChromeSettings, ExtensionSpeech).
-            ExtensionChromeSettings.loaded(owner: context.uniqueIdentifier, profileID: host.profileID)
+            ExtensionChromeSettings.loaded(owner: context.uniqueIdentifier, profileID: host.profileID, manifest: context.webExtension.manifest)
             if ExtensionStartup.state(owner: context.uniqueIdentifier, profileID: host.profileID).panelOnAction {
                 host.sidePanelsOnAction.insert(ObjectIdentifier(context))
             }
@@ -33,10 +33,12 @@ extension ExtensionHooks {
         }
         unloaded = { host, context in
             (host.features[ObjectIdentifier(ExtensionWebSockets.self)] as? ExtensionWebSockets)?.close(owner: ObjectIdentifier(context))
-            ExtensionChromeSettings.unloaded(owner: context.uniqueIdentifier, profileID: host.profileID)
+            ExtensionChromeSettings.unloaded(owner: context.uniqueIdentifier, profileID: host.profileID,
+                                             returning: host.startingIDs.contains(context.uniqueIdentifier))
             ExtensionSystem.release(owner: host.notificationOwner(context))
             ExtensionSpeech.shared.unloaded(owner: host.notificationOwner(context))
         }
+        settled = { ExtensionChromeSettings.settle(profileID: $0.profileID, starting: $0.startingIDs) }
         removed = {
             ExtensionChromeSettings.removed(owner: $0, profileID: $1)
             ExtensionStartup.removed(owner: $0, profileID: $1)

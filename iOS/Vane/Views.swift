@@ -229,7 +229,7 @@ struct RootView: View {
         // A link from another app shows its page, not a sheet left open over it.
         .onChange(of: browser.externalOpen) { settings = false; mac = false; archive = false; themeDemo = false; switcherDemo = false }
         .task { if onboarded { search() }; demo() }
-        .userActivity(NSUserActivityTypeBrowsingWeb, isActive: browser.selected.map { !$0.isPrivate && ["http", "https"].contains($0.url.scheme ?? "") } ?? false) { activity in
+        .userActivity(NSUserActivityTypeBrowsingWeb, isActive: browser.selected.map { browser.goesToOtherDevices($0) } ?? false) { activity in
             activity.webpageURL = browser.selected?.url
             activity.title = browser.selected?.title
         }

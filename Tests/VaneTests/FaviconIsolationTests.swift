@@ -85,7 +85,14 @@ private final class IsolatedFaviconProtocol: URLProtocol, @unchecked Sendable {
         let direct = cache.session, plain = sessions.session(for: other)
         XCTAssertTrue(direct.configuration.proxyConfigurations.isEmpty)
 
+        let site = URL(string: "https://app.test/")!, link = site.appending(path: "inbox"), apps = WebApps.cache
+        defer { WebApps.cache = apps }
+        WebApps.cache = [.init(scope: site, id: "app", url: URL(fileURLWithPath: "/app"), name: "App", profile: profile.uuidString)]
+        XCTAssertEqual(WebApps.app(for: link, profile: profile)?.id, "app")
         ProfileProxies.apply([ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: 9))], to: profile)
+        for sender in [profile, nil] {
+            XCTAssertNil(WebApps.app(for: link, profile: sender), "the page stays in Vane while a proxy is on")
+        }
         let proxied = cache.session
         XCTAssertFalse(proxied === direct)
         XCTAssertTrue(cache.session === proxied, "kept until the proxies change again")

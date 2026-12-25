@@ -110,6 +110,7 @@ import XCTest
     func clickFirstControl() async throws {
         // Each click is new input: a page gets one pop-up per click (Popup.firstForInput).
         AutoDownloads.lastInput += 1
+        opener.userInputAt = .now    // stands in for a click
         _ = try await opener.web.evaluateJavaScript("document.querySelector('button,a').click(); void 0")
         try await compatibilityWait { self.child != nil }
     }
@@ -158,6 +159,21 @@ import XCTest
         defer { other.tearDown() }
         XCTAssertFalse(other.web.configuration.websiteDataStore === opener.web.configuration.websiteDataStore)
         XCTAssertFalse(opener.history.recent().contains { $0.url == (try? server.url("/provider", host: "localhost").absoluteString) })
+    }
+
+    /// Clicks are counted in the window they were made in.
+    func testATabOpenedFromAPopupBelongsToThePopup() async throws {
+        server.pages["/window"] = "<title>Window</title>"
+        try await prepare(isPrivate: false, html: "<button onclick=\"window.open('/window','w','width=451,height=600')\">Open</button>")
+        try await clickFirstControl()
+        let popup = try XCTUnwrap(child)
+        XCTAssertEqual(placement, .window)
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let web = popup.onPopup?(config, .tab(focus: false), WKWindowFeatures())
+        let tab = try XCTUnwrap(web?.uiDelegate as? Tab)
+        XCTAssertTrue(store.tabs.contains { $0 === tab })
+        XCTAssertTrue(tab.extensionParent === popup)
     }
 
 }

@@ -281,7 +281,9 @@ import VaneCore
 
     @Published package var folders: [String: String] = [:]
     @Published package var failures: [String: String] = [:]
-    @Published package var operations: [String: UUID] = [:]
+    @Published package var operations: [String: UUID] = [:] {
+        didSet { if operations.count < oldValue.count { ExtensionHooks.settled(self) } }
+    }
     @Published package var disabled: Set<String> = []
     package var candidates: [String: WKWebExtensionContext] = [:]
     package var limitations: [String: [String]] = [:]
@@ -526,7 +528,9 @@ import VaneCore
     }
 
     package var invalidated = false
-    package var restoring: [String: Task<Void, Never>] = [:]
+    package var restoring: [String: Task<Void, Never>] = [:] {
+        didSet { if restoring.count < oldValue.count { ExtensionHooks.settled(self) } }
+    }
 
     /// Profile deletion: `storage.local`/`.sync` live in the controller's own store, which
     /// neither the code store nor website data removal reaches.
@@ -709,6 +713,7 @@ import VaneCore
         contextIdentifiers = identities
         folders[path] = folders.removeValue(forKey: old) ?? folder.lastPathComponent
         if disabled.remove(old) != nil { disabled.insert(path) }
+        if let sites = deniedSites.removeValue(forKey: old) { deniedSites[path] = sites }
         var bookmarks = contextBookmarks
         bookmarks[old] = nil
         bookmarks[path] = bookmark

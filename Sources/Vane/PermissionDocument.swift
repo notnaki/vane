@@ -98,6 +98,11 @@ extension Tab {
     package var hasRecentUserInput: Bool {
         userInputAt.map { ContinuousClock.now - $0 < .seconds(5) } ?? false
     }
+    /// A click or a key went to the page since it opened: its own report, or for a frame that
+    /// can't run script, the window's.
+    func hadInput(in web: WKWebView) -> Bool {
+        hasRecentUserInput || AutoDownloads.input(to: web, previous: inputBeforeDocument) != inputBeforeDocument
+    }
 
     /// Stop both devices through supported WebKit APIs even if another owner retains
     /// the view during teardown. Location/display tracks end with WebKit's document.
@@ -112,6 +117,7 @@ extension Tab {
         guard !navigationStarted else { return }
         DocumentPictureInPicture.window(of: self)?.window?.close()
         userInputAt = nil
+        inputBeforeDocument = AutoDownloads.lastInput
         existingWeb?.setCameraCaptureState(.none, completionHandler: nil)
         existingWeb?.stopMicrophone()
     }

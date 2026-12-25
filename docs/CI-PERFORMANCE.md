@@ -228,10 +228,18 @@ Build, native tests and packaging now share one job. It queues once and drops th
 transfers and the shard planner. The trade-off is that a run which gets runners at once takes
 several minutes longer, and re-running a failure repeats the (cached) build.
 
-The suite still runs as two processes, as the two shards did. In one process,
+The suite ran as two processes at first, as the two shards did. In one process,
 `testALocalPageCannotCopyAnotherLocalFileIntoDownloads` timed out loading a local file in
 [run 51000255216](https://github.com/notnaki/vane/actions/runs/51000255216), as it had twice in
-full local suites. Which earlier test causes that is not known.
+full local suites.
+
+The likely cause is the number of tests, not one of them. Each profile's website data takes
+about ten sandbox extensions in WebKit's network process, and tests' profiles stay open until
+their process ends. With some 190
+open, macOS refuses more ("sandbox_extension_consume failed: 12"), and pages of later profiles
+can't save anything: `testDroppedFilesAndFoldersGiveHandlesToReadAndAskToChange` then failed on
+and off in a process that had opened 245. The suite now runs as five processes, the largest with
+about 120. The app opens one per profile, and private tabs take none.
 
 Main's reuse rule now compares trees directly instead of requiring the PR branch to
 contain the latest `main`. Of 29 recent merges, that adds four to those that could skip.

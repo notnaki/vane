@@ -171,6 +171,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
 
     private func stable(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined() }
     private func web(_ url: URL?) -> Bool { url.map { ["http", "https"].contains($0.scheme?.lowercased() ?? "") } ?? false }
+    /// An open or closed tab's address. Leaves out one too long for a link.
+    private func sendable(_ address: String) -> Bool { URL(string: address).map { web($0) && !$0.isTooLongToKeep } ?? false }
     private func read<T: Decodable>(_ type: T.Type, at file: URL, missing: T) throws -> T {
         do { return try JSONDecoder().decode(type, from: Data(contentsOf: file)) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return missing }
@@ -417,7 +419,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                     for (window, rows) in loaded.snapshot.windows.enumerated() {
                         let spaceID = loaded.snapshot.spaces.indices.contains(window) ? loaded.snapshot.spaces[window] : nil
                         let candidates = spaceID.flatMap { id in spaces.first { $0.id == id } }.map { [$0] } ?? spaces
-                        for (index, row) in rows.enumerated() where web(URL(string: row.url)) {
+                        for (index, row) in rows.enumerated() where sendable(row.url) {
                             guard try canPublish(row, in: candidates) else { continue }
                             let tab = ICloudRemoteTab(id: "\(deviceID)|\(pid)|\(row.id ?? stable("\(window)|\(index)|\(row.url)"))", deviceID: deviceID, deviceName: deviceName, profileID: pid,
                                 spaceID: spaceID,
@@ -429,7 +431,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                 }
             }
             if enabled.contains(.recentlyClosedTabs), let bytes = defaults.data(forKey: ProfileManager.defaultsKey("archivedTabs", pid)) {
-                for (index, row) in try JSONDecoder().decode([Archive.Entry].self, from: bytes).enumerated() where web(URL(string: row.url)) {
+                for (index, row) in try JSONDecoder().decode([Archive.Entry].self, from: bytes).enumerated() where sendable(row.url) {
                     let tab = ICloudRemoteTab(id: "\(deviceID)|\(pid)|\(stable(row.url))", deviceID: deviceID, deviceName: deviceName, profileID: pid, spaceID: row.space, url: URL(string: row.url)!, title: row.title, position: index, at: row.at)
                     out.append(ICloudItem(category: .recentlyClosedTabs, id: tab.id, profileID: pid, parentID: row.space?.uuidString, fields: try fields(tab)))
                 }
@@ -438,7 +440,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                 for row in try Downloads.committedICloudHistory(profileID: pid, directory: directory) where ["done", "missing"].contains(row.state) && row.completed != nil {
                     guard row.source == nil || web(row.source) else { continue }
                     let record = ICloudRemoteDownload(id: "\(deviceID)|\(pid)|\(row.id)", deviceID: deviceID, deviceName: deviceName,
-                        profileID: pid, source: row.source, name: URL(fileURLWithPath: row.name).lastPathComponent,
+                        profileID: pid, source: row.source?.isTooLongToKeep == false ? row.source : nil, name: URL(fileURLWithPath: row.name).lastPathComponent,
                         size: max(0, row.total), completed: row.completed!)
                     out.append(ICloudItem(category: .downloadHistory, id: record.id, profileID: pid, parentID: nil, fields: try fields(record)))
                 }
