@@ -3766,7 +3766,7 @@ package struct TitleReveal: Equatable, Sendable {
         guard w === existingWeb, !tornDown, !suspended,
               !AppLifecycle.shared.persistenceExitInProgress else { return nil }
         if let ask = DocumentPictureInPicture.ask(action.request.url) {
-            return DocumentPictureInPicture.answer(ask, cfg, from: action.sourceFrame, gesture: Popup.userInitiated(action), opener: self)
+            return DocumentPictureInPicture.answer(ask, cfg, from: action.sourceFrame, gesture: hadInput(in: w) && Popup.userInitiated(action), opener: self)
         }
         if let url = action.request.url,
            !LinkInteraction.allows(url, from: action.sourceFrame.request.url) { return nil }

@@ -39,6 +39,7 @@ import XCTest
     }
 
     private func open(_ options: String = "{ width: 320, height: 240 }") async throws -> WebsitePopupWindow {
+        tab.userInputAt = .now
         _ = try await js("window.pip = await documentPictureInPicture.requestWindow(\(options)); return ''")
         return try XCTUnwrap(DocumentPictureInPicture.window(of: tab))
     }
@@ -94,6 +95,8 @@ import XCTest
     func testOnlyThePageItselfHasOneWindow() async throws {
         let frame = try await js("return [typeof frames[0].documentPictureInPicture, frames[0].ask()].join()")
         XCTAssertEqual(frame, "undefined,", "A frame has neither the API nor what is behind it")
+        let clickless = try await js("return documentPictureInPicture.requestWindow().then(() => 'opened', error => error.name)")
+        XCTAssertEqual(clickless, "NotAllowedError", "Nobody has clicked the page")
         XCTAssertFalse(DocumentPictureInPicture.isOpen(from: tab))
 
         let first = try await open()
