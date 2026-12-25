@@ -228,6 +228,24 @@ import XCTest
         XCTAssertEqual(asked, [["Draft", "Draft"]], "one question for all of them")
     }
 
+    func testMovingSeveralTabsToASpaceAsksOnceAndStayMovesNone() async throws {
+        let there = Space(name: "There", profileID: profile.id)
+        XCTAssertTrue(ProfileManager.shared.saveSpaces([Space(name: "Here", profileID: profile.id), there], for: profile.id))
+        let ids = [try await open("/first"), try await open("/edit", dirty: true), try await open("/edit", dirty: true)].map(\.id)
+        func moved() -> [URL] { ProfileManager.shared.spaces(for: profile.id).first { $0.id == there.id }?.tabURLs ?? [] }
+        store.moveTabs(ids, toSpace: there.id, as: .today)
+        try await compatibilityWait { self.asked.count == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(store.tabs.map(\.id), ids)
+        XCTAssertEqual(moved(), [])
+
+        leave = true
+        store.moveTabs(ids, toSpace: there.id, as: .today)
+        try await compatibilityWait { self.store.tabs.isEmpty }
+        XCTAssertEqual(asked, [["Draft", "Draft"], ["Draft", "Draft"]], "one question for the run, each time")
+        XCTAssertEqual(moved().map(\.path), ["/first", "/edit"], "one address is one saved row")
+    }
+
     func testTheErrorPageOfTheNavigationAgreedToDoesNotAskAgain() async throws {
         let draft = try await open("/edit", dirty: true)
         leave = true

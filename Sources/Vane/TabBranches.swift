@@ -3,7 +3,7 @@ import SwiftUI
 extension Pins {
     /// Parents precede children, so a single forward pass also handles multiple
     /// consecutive generations closing together.
-    mutating func removeTabs(_ remove: (String) -> Bool) {
+    package mutating func removeTabs(_ remove: (String) -> Bool) {
         guard entries.contains(where: { $0.branch != nil }) else {
             entries.removeAll { $0.tab.map(remove) ?? false }
             return

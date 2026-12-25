@@ -170,10 +170,14 @@ import VaneCore
     package nonisolated static var importedDirectory: URL { Store.directory.appendingPathComponent("FilterLists", isDirectory: true) }
 
     package nonisolated static func excluding(_ hosts: [String], from json: String) throws -> String {
-        let rules = try JSONDecoder().decode([BlockRule].self, from: Data(json.utf8)) + siteExceptionRules(hosts)
+        // `convert` wrote this array with the same encoder, so the exception goes on its end as
+        // text: reading and writing every rule again gives the same bytes, seconds later.
+        guard json.first == "[", json.last == "]" else { throw BlockerFiles.Failure("The filter rules are damaged.") }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
-        return String(decoding: try encoder.encode(rules), as: UTF8.self)
+        let added = String(decoding: try encoder.encode(siteExceptionRules(hosts)), as: UTF8.self)
+        if json == "[]" { return added }
+        return added == "[]" ? json : json.dropLast() + "," + added.dropFirst()
     }
 }
 

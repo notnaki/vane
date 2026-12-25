@@ -925,7 +925,7 @@ extension TabStore {
         if sharingReady { SharedTabs.flush() }
         let live = ids.filter { id in !isTabLocked(id) && tabs.contains { $0.id == id } }
         guard !live.isEmpty else { return }
-        Motion.list {
+        movingTogether {
             live.forEach { move($0, to: kind) }
             guard let shape = TabStore.shape(of: kind) else { return }
             syncShapes()
@@ -935,8 +935,8 @@ extension TabStore {
                                         at: Pins.Spot(parent: nil, index: atHead ? 0 : .max))
             }
             applyOrder(kind)
+            savePins()
         }
-        savePins()
         axAnnounce("Moved to \(TabMenu.name(kind)).")
     }
 

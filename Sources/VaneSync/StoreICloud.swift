@@ -32,6 +32,9 @@ extension StoreConnection {
             var exists = false
             guard run("PRAGMA table_info(\(table))", [], { if self.text($0, 1) == "sync_id" { exists = true } }) else { return false }
             if !exists && !exec("ALTER TABLE \(table) ADD COLUMN sync_id TEXT") { return false }
+            // Every incoming record looks itself up by identity: without this, each one reads
+            // the whole table. Not unique, so a library that already holds a duplicate still syncs.
+            guard exec("CREATE INDEX IF NOT EXISTS \(table)_sync_id ON \(table)(sync_id)") else { return false }
         }
         return true
     }
