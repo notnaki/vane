@@ -129,6 +129,7 @@ import XCTest
         _ = try await js("""
             window.v = document.createElement('video'); window.stopped = false;
             Object.defineProperty(v, 'paused', { get: () => stopped });
+            v.pause = () => { stopped = true };
             document.body.append(v); v.dispatchEvent(new Event('play')); return ''
             """)
         try await compatibilityWait { MediaState.shared.info(for: self.tab.id)?.playing == true }
@@ -141,6 +142,10 @@ import XCTest
                 """)
             try await compatibilityWait { MediaState.shared.info(for: self.tab.id)?.playing == playing }
         }
+        MediaState.shared.send(.pauseAll, to: tab)
+        try await compatibilityWait { try await self.js("return String(stopped)") == "true" }
+        _ = try await js("stopped = false; v.dispatchEvent(new Event('play')); return ''")
+        try await compatibilityWait { MediaState.shared.info(for: self.tab.id)?.playing == true }
         _ = try await js("pip.close(); return ''")   // which stops it without an event, and leaves `paused` false
         try await compatibilityWait { MediaState.shared.info(for: self.tab.id)?.playing == false }
     }

@@ -289,7 +289,7 @@ package enum MediaTray {
       // first one on the page, which is what a paused player is.
       function media() {
         var floating = pipMedia && pipMedia.deref();
-        if (floating && floating.isConnected) { return floating; }
+        if (floating && floating.isConnected && floating.ownerDocument.defaultView) { return floating; }
         var first = null, running = null;
         function earlier(a, b) {
           return !a || (b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING) ? b : a;
@@ -384,9 +384,8 @@ package enum MediaTray {
         if (cmd === 'pauseAll') {
           // Pause only: every running element, then the page's own pause. Never play, and
           // never a live call's MediaStream.
-          // A player in the page's pop-out window is in neither list.
-          var did = false, known = [lastMedia, prevMedia].map(function (r) { return r && r.deref(); }).filter(Boolean);
-          for (var list of [videos, audios, known]) {
+          var did = false, pip = window.documentPictureInPicture, popout = pip && pip.window;
+          for (var list of [videos, audios, popout ? popout.document.querySelectorAll('video, audio') : []]) {
             for (var i = 0; i < list.length; i++) {
               var el = list[i];
               if (!el.paused && !(window.MediaStream && el.srcObject instanceof MediaStream)) { el.pause(); did = true; }
