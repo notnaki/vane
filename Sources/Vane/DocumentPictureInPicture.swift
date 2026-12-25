@@ -9,7 +9,7 @@ import WebKit
 /// WebKit's own word on the click and the frame comes with it. A page that writes that address by
 /// hand gets what `requestWindow` gives, so there is nothing to forge.
 @MainActor package enum DocumentPictureInPicture {
-    nonisolated static let address = "about:blank#vane-picture-in-picture:"
+    nonisolated static let address = "about:blank?vane-picture-in-picture:"
     private static let readyEvent = "vane-picture-in-picture"
 
     /// Page world, main frame only: definitions, and nothing else until the page asks for its window.

@@ -139,6 +139,46 @@ import XCTest
         try await compatibilityWait { orphan.tab.tornDown }
     }
 
+    /// Prints what each address arrives as.
+    func testWhatAnAddressArrivesAs() async throws {
+        final class Spy: NSObject, WKUIDelegate, WKNavigationDelegate {
+            var log: [String] = [], made: [WKWebView] = []
+            func webView(_ w: WKWebView, createWebViewWith cfg: WKWebViewConfiguration, for action: WKNavigationAction,
+                         windowFeatures: WKWindowFeatures) -> WKWebView? {
+                let raw = (action.value(forKey: "request") as? NSURLRequest)?.url
+                log.append("asked swift=\(action.request.url?.absoluteString ?? "nil") objc=\((raw as NSURL?)?.absoluteString ?? "nil") size=\(String(describing: windowFeatures.width))x\(String(describing: windowFeatures.height))")
+                let web = WKWebView(frame: .zero, configuration: cfg)
+                web.navigationDelegate = self
+                made.append(web)
+                return web
+            }
+            func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+                log.append("policy \(action.request.url?.absoluteString ?? "nil") type=\(action.navigationType.rawValue) url=\(w.url?.absoluteString ?? "nil")")
+                decisionHandler(.allow)
+            }
+            func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) { log.append("commit \(w.url?.absoluteString ?? "nil")") }
+        }
+        let spy = Spy(), old = tab.web.uiDelegate
+        tab.web.uiDelegate = spy
+        defer { tab.web.uiDelegate = old }
+        var out: [String] = []
+        for address in ["about:blank#vane-picture-in-picture:0,0,0,0", "about:blank#x", "about:blank?vane-picture-in-picture:0,0,0,0", "about:blank?x",
+                        "about:blank?x#y", "about:blank", "", try server.url("/frame").absoluteString + "#x"] {
+            AutoDownloads.lastInput += 1
+            let got = try? await tab.web.callAsyncJavaScript("""
+                const w = open(address, '', 'popup,width=320,height=240');
+                if (!w) return 'null';
+                await new Promise(done => setTimeout(done, 300));
+                try {
+                  const a = w.document.createElement('a'); a.href = '/x.png';
+                  return [w.location.href, w.document.URL, w.document.baseURI, a.href, w.origin, w.opener === window, w.document.compatMode].join(' ');
+                } catch (error) { return String(error) }
+                """, arguments: ["address": address], in: nil, contentWorld: .page)
+            out.append("\(address) -> \(got ?? "threw") | \(URL(string: address)?.absoluteString ?? "nil") | \(spy.log)"); spy.log = []
+        }
+        print("ADDRESS " + out.joined(separator: "\nADDRESS "))
+    }
+
     func testTheSizeAPageCanAskFor() {
         let display = NSSize(width: 1600, height: 1000)
         func size(_ width: Double, _ height: Double) -> NSSize {
