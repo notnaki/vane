@@ -107,7 +107,9 @@ import XCTest
             try { await documentPictureInPicture.requestWindow(); return 'opened' } catch (error) { return error.name }
             """, in: first.tab.web)
         XCTAssertEqual(nested, "NotAllowedError")
-        let second = try await open()
+        XCTAssertNil(tab.userInputAt)
+        _ = try await js("await documentPictureInPicture.requestWindow(); return ''")   // by that click in the first
+        let second = try XCTUnwrap(DocumentPictureInPicture.window(of: tab))
         XCTAssertFalse(first === second)
         XCTAssertTrue(first.tab.tornDown)
         XCTAssertFalse(second.tab.tornDown)

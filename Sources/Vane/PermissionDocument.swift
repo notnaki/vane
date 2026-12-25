@@ -99,9 +99,10 @@ extension Tab {
         userInputAt.map { ContinuousClock.now - $0 < .seconds(5) } ?? false
     }
     /// A click or a key went to the page since it opened: its own report, or for a frame that
-    /// can't run script, the window's.
+    /// can't run script, the window's. What is in its own small window still runs its code.
     func hadInput(in web: WKWebView) -> Bool {
-        hasRecentUserInput || AutoDownloads.input(to: web, previous: inputBeforeDocument) != inputBeforeDocument
+        hasRecentUserInput || DocumentPictureInPicture.window(of: self)?.tab.hasRecentUserInput == true
+            || AutoDownloads.input(to: web, previous: inputBeforeDocument) != inputBeforeDocument
     }
 
     /// Stop both devices through supported WebKit APIs even if another owner retains
