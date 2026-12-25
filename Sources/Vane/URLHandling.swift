@@ -38,14 +38,14 @@ import VaneCore
     /// The rules are asked per url rather than for the batch: three links arriving together
     /// can perfectly well belong in three different places, which is the point of having them.
     /// `sender`: the bundle id of the app that sent the urls, so a site web app's "Open in
-    /// Vane" is not routed straight back to it.
-    package static func open(_ urls: [URL], sender: String? = nil, onReady: (@MainActor ([URL]) -> Void)? = nil) {
+    /// Vane" is not routed straight back to it. `search`: asked for in Vane, so no web app gets it.
+    package static func open(_ urls: [URL], sender: String? = nil, search: Bool = false, onReady: (@MainActor ([URL]) -> Void)? = nil) {
         AppLifecycle.shared.afterBootstrap {
             if let onReady { onReady(urls) }
             else {
                 // A link to a site installed with Add to Dock opens that app, before Air
                 // Traffic or Little Vane get a say.
-                let rest = urls.filter { !WebApps.open($0, from: sender) }
+                let rest = search ? urls : urls.filter { !WebApps.open($0, from: sender) }
                 if !rest.isEmpty { LinksHooks.openURLs(rest) }
             }
         }
@@ -64,10 +64,10 @@ import VaneCore
     }
 
     /// `normalize`, with a site web app's search made into this browser's own.
-    package static func incoming(_ raw: String) -> URL? {
+    package static func incoming(_ raw: String) -> (url: URL, search: Bool)? {
         guard let url = normalize(raw) else { return nil }
-        guard let text = WebAppRules.searchText(url) else { return url }
-        return Search.search(text)
+        guard let text = WebAppRules.searchText(url) else { return (url, false) }
+        return Search.search(text).map { ($0, true) }
     }
 
     private final class Handler: NSObject {
@@ -77,9 +77,9 @@ import VaneCore
             let raw = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue
             let pid = event.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value
             MainActor.assumeIsolated {
-                guard let raw, let url = URLHandling.incoming(raw) else { return }
+                guard let raw, let (url, search) = URLHandling.incoming(raw) else { return }
                 let sender = pid.flatMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
-                URLHandling.open([url], sender: sender)
+                URLHandling.open([url], sender: sender, search: search)
             }
         }
     }

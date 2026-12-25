@@ -64,9 +64,13 @@ import VaneCore
     func testASearchFromAWebAppUsesVanesEngine() throws {
         let words = "Gr\u{FC}\u{DF}e & a+b"
         let request = try XCTUnwrap(WebAppRules.searchRequest(words))
-        XCTAssertEqual(URLHandling.incoming(request.absoluteString), try XCTUnwrap(Search.search(words)))
+        let search = try XCTUnwrap(URLHandling.incoming(request.absoluteString))
+        XCTAssertEqual(search.url, try XCTUnwrap(Search.search(words)))
+        XCTAssertTrue(search.search, "A search must not go to a web app of the engine's own")
         XCTAssertNil(URLHandling.incoming(try XCTUnwrap(WebAppRules.searchRequest(" ")).absoluteString))
-        XCTAssertEqual(URLHandling.incoming("https://example.com/?q=x")?.absoluteString, "https://example.com/?q=x")
+        let link = try XCTUnwrap(URLHandling.incoming("https://example.com/?q=x"))
+        XCTAssertEqual(link.url.absoluteString, "https://example.com/?q=x")
+        XCTAssertFalse(link.search)
         XCTAssertNil(URLHandling.incoming("javascript:alert(1)"))
     }
 }

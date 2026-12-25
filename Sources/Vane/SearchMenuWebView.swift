@@ -27,6 +27,8 @@ import WebKit
         defer { board.releaseGlobally() }
         // WebKit gives text only under its old name, and nothing for `.string`.
         _ = perform(Self.copySelection, with: board, with: ["NSStringPboardType"])
-        if let text = board.string(forType: .string) { searchText?(text) }
+        guard let text = board.string(forType: .string),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        searchText?(text)
     }
 }
