@@ -631,6 +631,8 @@ package struct TitleReveal: Equatable, Sendable {
     }
     let pageActivity = TabPageActivity()
     @Published package var loading = false
+    /// Shift-Return's lookup, shown as this tab's load until it answers. See `TabStore.goInstant`.
+    var instantLookup: Task<Void, Never>?
     /// Only an actual provisional load may offer a certificate exception. An anchor
     /// navigation receives policy approval too, but never starts a new document load.
     package var certificateNavigationURL: URL? {
@@ -3835,6 +3837,12 @@ package struct TitleReveal: Equatable, Sendable {
         else if easelSession == nil, vanePage == nil { expectNavigation(existingWeb?.reloadFromOrigin()) }
     }
     func stop() {
+        if let lookup = instantLookup {
+            lookup.cancel()
+            instantLookup = nil
+            // Only the lookup was loading: the page under it, if any, finished long ago.
+            if existingWeb?.isLoading != true { loading = false; return }
+        }
         // Loading but no longer provisional: the page committed and is on screen.
         let committedUnfinished = loading && !provisional
         if !navigationState.finished { stoppedLoad = navigationState.active }
@@ -4945,31 +4953,65 @@ package struct Stash {
 
     /// Shift-Return in the address bar: skip the results page. The first target replaces
     /// the current tab and the rest open beside it, with focus staying where the user was.
-    /// The lookup is a network round trip, so the tab is found again by id afterwards: it
-    /// may have closed, moved to another window, locked or gone to another page in the meantime. Then everything
+    /// The lookup is a network round trip. The tab keeps its answer in whichever Space or window
+    /// it is by then, unless it closed, locked or went to another page. Then everything
     /// opens in new tabs instead, and the selection is whatever it was when the answer came
-    /// (the first target, if nothing was selected). If the window itself closed, nothing opens:
+    /// (the first target, if nothing was selected). If the window itself closed, no new tab opens:
     /// a store taken down with its window would hold a windowless page that keeps loading.
+    /// The tab shows the lookup as a load: blank for that second or more, it read as a search
+    /// that went nowhere. Stop ends it.
     func goInstant(_ input: String, from tab: Tab) {
-        let id = tab.id, page = tab.existingWeb?.url
-        Task { [isPrivate, profileID] in
-            let urls = await InstantLinks.targets(for: input, isPrivate: isPrivate, profileID: profileID)
-            guard let first = urls.first, TabStore.all.contains(where: { $0 === self }) else { return }
-            guard let tab = tabs.first(where: { $0.id == id && !$0.tornDown }), !isTabLocked(id),
-                  tab.existingWeb?.url == page else {
-                if current == nil, !isLittle { newTab(first); openBeside(urls.dropFirst()) }
-                else { openBeside(urls[...]) }
-                return
-            }
-            tab.editing = false
-            tab.go(first)
-            openBeside(urls.dropFirst())
+        // Where a tab is headed, else what it shows. Nil while it shows nothing.
+        @MainActor func place(_ tab: Tab) -> URL? { tab.existingWeb?.url ?? tab.extensionURL }
+        // Both, for a tab still loading: a load stopped here falls back to what was showing.
+        let id = tab.id, page = place(tab), shown = tab.extensionURL
+        let looksUp = InstantLinks.split(input).contains { InstantLinks.shouldResolve($0, isPrivate: isPrivate) }
+        if tab.instantLookup != nil { tab.stop() }
+        if looksUp {
+            if tab.currentURL == nil { tab.title = input; tab.address = input }
+            tab.progress = 0.08
+            tab.loading = true
         }
+        let lookup = Task { [isPrivate, profileID, weak tab] in
+            var answered = false
+            @MainActor func finish() {
+                answered = true
+                // A page that started loading meanwhile keeps its own bar.
+                if looksUp, let tab, tab.existingWeb?.isLoading != true { tab.loading = false }
+            }
+            await InstantLinks.targets(for: input, isPrivate: isPrivate, profileID: profileID) { url in
+                guard !Task.isCancelled else { return }
+                let isFirst = !answered
+                if isFirst { finish() }
+                // A tab still showing nothing takes the answer whatever touched it meanwhile:
+                // opened beside it, the page would leave this one empty for good.
+                @MainActor func takesAnswer(_ tab: Tab) -> Bool {
+                    let owners = TabStore.all.filter { $0.everyTab.contains { $0 === tab } }
+                    guard !tab.tornDown, !owners.isEmpty, !owners.contains(where: { $0.isTabLocked(id) }) else { return false }
+                    guard let now = place(tab), now.absoluteString != "about:blank" else { return true }
+                    return now == page || now == shown
+                }
+                guard isFirst, let tab, takesAnswer(tab) else {
+                    guard TabStore.all.contains(where: { $0 === self }) else { return }
+                    if isFirst, current == nil, !isLittle { newTab(url) } else { openBeside(url) }
+                    return
+                }
+                tab.editing = false
+                // The search is not the page's name: pinned before its title arrives, the row would keep it.
+                if looksUp, page == nil, tab.title == input { tab.title = TabStore.homeTitle(known: nil, url: url) }
+                tab.go(url)
+            }
+            // Kept until the whole list is done, so that Stop ends what is left of it.
+            guard !Task.isCancelled else { return }
+            tab?.instantLookup = nil
+            if !answered { finish() }
+        }
+        tab.instantLookup = lookup
     }
     /// Behind what is showing, and any command bar opened since. Little Vane has one page each.
-    private func openBeside(_ urls: ArraySlice<URL>) {
+    private func openBeside(_ url: URL) {
         guard !AppLifecycle.shared.persistenceExitInProgress else { return }
-        for url in urls { if isLittle { newTab(url) } else { newBlankTab(focus: false, loading: url) } }
+        if isLittle { newTab(url) } else { newBlankTab(focus: false, loading: url) }
     }
 
     /// `focus` and `as` are for the one caller that is not the user: a live folder filling

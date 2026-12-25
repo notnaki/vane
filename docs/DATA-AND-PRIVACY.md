@@ -323,7 +323,7 @@ requests are below; the [privacy policy](../PRIVACY.md) describes them in more d
 | --- | --- | --- |
 | App updates | Update checks to GitHub's release API; no browsing data | On |
 | Search suggestions | What you type in the address bar, to the suggestion provider you choose | Off |
-| Instant Links (<kbd>⇧Return</kbd>) | Your query to DuckDuckGo | On; never in private windows |
+| Instant Links (<kbd>⇧Return</kbd>) | Your query to DuckDuckGo, then to your own search engine if no result is found | On; never in private windows |
 | [AI features](INTEGRATIONS.md#ai-connections-and-feature-routing) with a cloud connection | Tab titles, hostnames and download names; for summaries and Ask on Page, page text and your question. Never from private windows. | AI off; Apple on-device unless you pick a cloud connection |
 | [Filter subscriptions](INTEGRATIONS.md#content-blocking-and-filter-subscriptions) | A request for each list URL you add, without cookies; **Hide cookie banners** adds one, from GitHub Pages | Built-in list only |
 | [Live Folders](INTEGRATIONS.md#live-folders) | GitHub folders: pull request or issue searches, and check status unless you turn it off, to GitHub with your token. Feed folders: a request for the feed's address, without cookies, at most every 15 minutes while a window shows the folder, plus one retry about a minute after a failed connection | Off until you create one |

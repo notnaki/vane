@@ -82,7 +82,7 @@ struct MaxPane: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Instant Links uses DuckDuckGo regardless of your search engine, and falls back to its results page if needed. Addresses and site searches keep their destinations. It never resolves in private windows or for text that looks like an address.")
+                    Text("Instant Links finds the first result with DuckDuckGo, whichever search engine you use. If it finds none, your own search engine opens instead. Addresses and site searches keep their destinations. It never resolves in private windows or for text that looks like an address.")
                     Text("Loading a link preview visits that website. AI features use their selected connection; cloud AI is never used in private windows.")
                 }
                 .font(.system(size: 11)).foregroundStyle(.secondary)

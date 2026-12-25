@@ -99,7 +99,7 @@ private final class InstantResultProtocol: URLProtocol, @unchecked Sendable {
         }
     }
 
-    func testResolutionFailuresAlwaysOpenDuckDuckGoResults() async {
+    func testResolutionFailuresOpenTheSelectedEnginesResults() async {
         await withSettings { session in
             Search.add(custom)
             let failures: [InstantResultProtocol.Reply] = [
@@ -114,8 +114,7 @@ private final class InstantResultProtocol: URLProtocol, @unchecked Sendable {
                 for failure in failures {
                     InstantResultProtocol.state.reset([failure])
                     let targets = await InstantLinks.targets(for: "swift & concurrency", using: session)
-                    XCTAssertEqual(targets.map(\.absoluteString),
-                                   ["https://duckduckgo.com/?q=swift%20%26%20concurrency"], engine.name)
+                    XCTAssertEqual(targets, [Search.search("swift & concurrency", using: engine)!], engine.name)
                     XCTAssertEqual(InstantResultProtocol.state.requests.count, 1)
                 }
             }
@@ -129,7 +128,7 @@ private final class InstantResultProtocol: URLProtocol, @unchecked Sendable {
             let targets = await InstantLinks.targets(
                 for: "swift docs, hacker news, https://example.com/path, !g swift", using: session)
             XCTAssertEqual(targets.map(\.absoluteString), [
-                "https://docs.swift.org/", "https://duckduckgo.com/?q=hacker%20news",
+                "https://docs.swift.org/", "https://www.google.com/search?q=hacker%20news",
                 "https://example.com/path", "https://www.google.com/search?q=swift",
             ])
             let queries = InstantResultProtocol.state.requests.map {
