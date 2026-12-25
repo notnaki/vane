@@ -174,7 +174,7 @@ struct Onboarding: View {
         return VStack(spacing: 8) {
             if above { dots.padding(.top, 8) }
             HStack(spacing: 16) {
-                Button { move(Step(rawValue: step.rawValue - 1)!) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                Button { if let back = Step(rawValue: step.rawValue - 1) { move(back) } } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                     .accessibilityLabel("Back")
                 if !above { dots }
                 Spacer(minLength: 12)
