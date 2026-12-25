@@ -52,7 +52,7 @@ extension Feeds {
         let twice = parse(xml("""
         <rss version="2.0"><channel><title>News</title>
         <item><title>A</title><link>https://ex.com/a</link><enclosure url="https://ex.com/a.jpg" type="image/jpeg"/></item>
-        <item><title>A</title><link>https://ex.com/a</link><enclosure url="https://ex.com/a.jpg" type="image/jpeg"/></item>
+        <item><title>A</title><link>https://ex.com/a</link><enclosure url="https://ex.com/small.jpg" type="image/jpeg"/></item>
         </channel></rss>
         """))
         assert("an article listed twice opens the article, not its picture",
@@ -60,8 +60,8 @@ extension Feeds {
 
         let photos = parse(xml("""
         <rss version="2.0"><channel><title>Photos</title><link>https://ex.com</link>
-        <item><title>A</title><link>https://ex.com</link><enclosure url="https://ex.com/a.jpg" type="image/jpeg"/></item>
-        <item><title>B</title><link>https://ex.com</link><enclosure url="https://ex.com/b.jpg" type="image/jpeg"/></item>
+        <item><title>A</title><link>https://ex.com/all</link><enclosure url="https://ex.com/a.jpg" type="image/jpeg"/></item>
+        <item><title>B</title><link>https://ex.com/all</link><enclosure url="https://ex.com/b.jpg" type="image/jpeg"/></item>
         </channel></rss>
         """))
         assert("photos sharing one page open as their own pictures",

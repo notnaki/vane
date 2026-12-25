@@ -3603,7 +3603,7 @@ package struct TitleReveal: Equatable, Sendable {
         }
         // A field that only looks like the name, such as a phone number: a saved login with this
         // password is what the form is about, whatever else it holds.
-        if body["guess"] as? Bool == true { step = account; account = "" }
+        if body["guess"] as? Bool == true, body["account"] as? String != "" { step = account; account = "" }
         // Already stored and unchanged — nothing to ask about. Only the account being
         // submitted is decrypted (without a name, this site's logins), and only to answer that.
         offerSubmittedPassword(origin: credential.origin, account: account, password: password,

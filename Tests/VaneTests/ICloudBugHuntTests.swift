@@ -238,6 +238,22 @@ import XCTest
                 XCTAssertEqual(here, there)
                 XCTAssertEqual(Set(here.map(document)), [document(pictured), document(moved)], "restored: \(restores)")
             }
+            // Both had the same later rename from a third Mac when they met: they still agree.
+            let named = try ICloudJournal(directory: root(), deviceID: "c"), start = board("Plan", "one", picture: false)
+            let x = try ICloudJournal(directory: root(), deviceID: first), y = try ICloudJournal(directory: root(), deviceID: second)
+            try await named.capture([start], enabled: [.easels])
+            for (journal, objects) in [(x, "two"), (y, "three")] {
+                try await journal.merge(await named.pending(enabled: [.easels]))
+                try await journal.markApplied([start], enabled: [.easels])
+                try await journal.capture([board("Plan", objects, picture: objects == "two")], enabled: [.easels])
+            }
+            for title in ["A", "B", "C", "Trip"] { try await named.capture([board(title, "one", picture: false)], enabled: [.easels]) }
+            for journal in [x, y] { try await journal.merge(await named.pending(enabled: [.easels])) }
+            let left = await x.pending(enabled: [.easels]), right = await y.pending(enabled: [.easels])
+            try await x.merge(right); try await y.merge(left)
+            let here = await x.items(enabled: [.easels]), there = await y.items(enabled: [.easels])
+            XCTAssertEqual(here, there)
+            XCTAssertTrue(Set(here.map(document)).isSuperset(of: [document(board("", "two", picture: true)), document(board("", "three", picture: false))]))
         }
     }
 

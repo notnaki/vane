@@ -88,7 +88,7 @@ import XCTest
         let icons = ProfileManager.faviconDir(for: profile, in: Store.directory)
         try FileManager.default.createDirectory(at: icons, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: icons) }
-        for name in ["gone.example", "gone.example@0011", "stays.example", "stays.example@0011", "never.example"] {
+        for name in ["gone.example", "gone.example@0011", "stays.example", "stays.example@0011", "never.example", "late.example"] {
             try Data([1]).write(to: icons.appendingPathComponent(name))
         }
         let now = Date.now, old = now.addingTimeInterval(-7200)
@@ -102,7 +102,7 @@ import XCTest
         // Asked for during an import, it waits for the visits to go.
         Store.setAdmissionPaused(true)
         defer { Store.setAdmissionPaused(false) }
-        XCTAssertEqual(store.record([(URL(string: "https://gone.example/late")!, "", now)]), 1)
+        XCTAssertEqual(store.record([(URL(string: "https://gone.example/late")!, "", now), (URL(string: "https://late.example/")!, "", now)]), 2)
         XCTAssertTrue(store.clearHistory(since: now.addingTimeInterval(-3600)))
         XCTAssertTrue(FileManager.default.fileExists(atPath: icons.appendingPathComponent("gone.example").path))
         Store.setAdmissionPaused(false)

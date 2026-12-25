@@ -23,6 +23,8 @@ package enum AgentUse { case reading, acting }
     /// Set by VaneControl: closes every connection and turns agent control off.
     package var stop: @MainActor () -> Void = {}
     private var clear: Task<Void, Never>?
+    /// The `acting` VoiceOver last heard, nil once the agent is gone.
+    private var said: Bool?
     /// Requests still running: a long `wait` outlasts the hold.
     package var requests = 0
 
@@ -32,7 +34,7 @@ package enum AgentUse { case reading, acting }
     package func touch(acting: Bool, in store: TabStore?, quietly: Bool = false) {
         let acting = acting || (active && self.acting), owner = store.map(ObjectIdentifier.init)
         // Once as it starts and once if it goes from reading to acting, not on every request.
-        if !quietly, !active || acting != self.acting { axAnnounce(acting ? "Agent is controlling Vane" : "Agent is reading Vane") }
+        if !quietly, said != acting { said = acting; axAnnounce(acting ? "Agent is controlling Vane" : "Agent is reading Vane") }
         if self.acting != acting { self.acting = acting }
         if self.owner != owner { self.owner = owner }
         if !active { active = true }
@@ -46,6 +48,7 @@ package enum AgentUse { case reading, acting }
         if active { active = false }
         if acting { acting = false }
         stopped = true
+        said = nil
         axAnnounce("Agent control stopped")
         endStep()
         if pointer != nil { pointer = nil }
@@ -67,6 +70,7 @@ package enum AgentUse { case reading, acting }
             if requests > 0, !stopped { clear(after: Self.hold); return }
             if active { active = false }
             if acting { acting = false }
+            said = nil
             if stopped { stopped = false }
             if pointer != nil { pointer = nil }
             unmarkTabs()

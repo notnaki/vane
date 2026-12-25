@@ -709,14 +709,7 @@ public actor ICloudJournal {
         }
         guard concurrent else { return nil }
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
-        let loser: ICloudRecord
-        let (l, r) = ICloudRecord.sinceBirth(left, right)
-        if let l = l.latest, let r = r.latest, l != r {
-            loser = ICloudVersion.preferred(l, r) == l ? right : left
-        } else if (l.latest == nil) != (r.latest == nil) {
-            // Edited here or there from before the board was deleted and brought back.
-            loser = l.latest == nil ? left : right
-        } else { loser = try encoder.encode(left).lexicographicallyPrecedes(encoder.encode(right)) ? left : right }
+        let loser = ICloudRecord.goesOn(left, over: right) ? right : left
         let identity = ICloudIdentity.uuid("easel-conflict:" + ICloudIdentity.digest(String(decoding: try encoder.encode(loser), as: UTF8.self)))
         var copy = loser
         copy.id = loser.profileID.map { $0.uuidString.lowercased() + "/" } ?? ""

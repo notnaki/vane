@@ -3,6 +3,7 @@ import Foundation
 import Darwin
 import SQLite3
 import VaneCore
+import os
 
 private let TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
@@ -474,10 +475,14 @@ package struct BookmarkImportResult: Equatable, Sendable {
         // ponytail: a partial clear keeps it, since entries carry no visit time to cut by.
         if since == nil, let profileID { CertificateTrust.forgetHSTS(profileID: profileID) }
         let urls = since.map { connection.urlsLeaving("v.at >= ?1", [$0.timeIntervalSince1970]) }, queued = gated
-        let done = removing(urls, mutate(true, rejected: false, operation: { $0.clearHistory(since: since) }, immediate: { $0.clearHistory(since: since) }))
+        // Queued, others are written before it, and which sites have no visit left shows after it.
+        let leaving = OSAllocatedUnfairLock(initialState: urls ?? [])
+        let done = removing(urls, mutate(true, rejected: false, operation: { store in
+            if let since { let urls = store.urlsLeaving("v.at >= ?1", [since.timeIntervalSince1970]); leaving.withLock { $0 = urls } }
+            return store.clearHistory(since: since)
+        }, immediate: { $0.clearHistory(since: since) }))
         if done, let profileID {
-            let forget = { [self] in HistoryWindow.forgetTraces(profileID, since: since, sites: sitesGone(from: urls ?? [])) }
-            // Queued, the visits are still there: which sites have none left shows once it is written.
+            let forget = { [self] in HistoryWindow.forgetTraces(profileID, since: since, sites: sitesGone(from: leaving.withLock { $0 })) }
             if queued { afterReplay.append(forget) } else { forget() }
         }
         return done

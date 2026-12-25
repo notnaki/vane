@@ -227,6 +227,7 @@ public struct ICloudRecord: Codable, Equatable, Sendable {
     }
     public static func merged(_ lhs: Self, _ rhs: Self) -> Self {
         precondition(lhs.key == rhs.key)
+        let whole = (lhs, rhs)
         let (lhs, rhs) = sinceBirth(lhs, rhs)
         var result = lhs
         for (key, field) in rhs.fields {
@@ -241,8 +242,8 @@ public struct ICloudRecord: Codable, Equatable, Sendable {
         }
         // Changed on two devices, a document comes whole from the one that `conflictCopy` does
         // not set aside: one's pictures with the other's objects are neither's, and unreadable.
-        if lhs.isAhead(of: rhs), rhs.isAhead(of: lhs), let left = lhs.latest, let right = rhs.latest {
-            let side = ICloudVersion.preferred(left, right) == left ? lhs : rhs
+        if lhs.isAhead(of: rhs), rhs.isAhead(of: lhs) {
+            let side = goesOn(whole.0, over: whole.1) ? lhs : rhs
             result.fields = result.fields.filter { !side.isDocument($0.key) }
             for (key, field) in side.fields where side.isDocument(key) { result.fields[key] = field }
         }
@@ -297,8 +298,19 @@ public struct ICloudRecord: Codable, Equatable, Sendable {
             isDocument(key) && !(other.fields[key]?.version.dominates(field.version) ?? false)
         }
     }
-    /// The newest version of any field: of two boards changed at once, the one with it goes on.
-    var latest: ICloudVersion? {
+    /// Of a document changed on two devices, whether `lhs` goes on and `rhs` is set aside: the one
+    /// with the newest edit, never one from before it was deleted and brought back. Every device
+    /// has to say the same, whichever of the two is its own.
+    static func goesOn(_ lhs: Self, over rhs: Self) -> Bool {
+        let (left, right) = sinceBirth(lhs, rhs)
+        guard let l = left.latest, let r = right.latest else { return left.latest != nil }
+        if l != r { return ICloudVersion.preferred(l, r) == l }
+        let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
+        guard let l = try? encoder.encode(lhs), let r = try? encoder.encode(rhs) else { return true }
+        return !l.lexicographicallyPrecedes(r)
+    }
+    /// The newest version of any field.
+    private var latest: ICloudVersion? {
         fields.values.map(\.version).reduce(nil) { current, version in current.map { ICloudVersion.preferred($0, version) } ?? version }
     }
     /// A deleted record without its content. Merging never needs a tombstone's fields:

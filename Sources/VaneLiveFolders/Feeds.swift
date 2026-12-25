@@ -407,16 +407,21 @@ package enum Feeds {
             // unless that is only the picture of an article listed twice.
             let pages = raws.map { $0.alternate ?? ($0.link.isEmpty ? nil : $0.link)
                 ?? ($0.guidIsLink && !$0.guid.isEmpty ? $0.guid : nil) }
-            var counts: [String: Int] = [:], files: [String: Set<String>] = [:]
+            var counts: [String: Int] = [:], titles: [String: Set<String>] = [:], files = titles
             for (raw, page) in zip(raws, pages) {
                 guard let page else { continue }
                 counts[page, default: 0] += 1
+                titles[page, default: []].insert(raw.title)
                 if let file = raw.enclosure { files[page, default: []].insert(file) }
+            }
+            // Photos on one page: each has a picture and a title of its own.
+            func photos(_ page: String) -> Bool {
+                counts[page] == files[page]?.count && counts[page] == titles[page]?.count
             }
             let entries: [Entry] = zip(raws, pages).compactMap { raw, page in
                 var url = page
                 if let enclosure = raw.enclosure,
-                   page == nil || (page == site || counts[page!, default: 0] > 1) && (!raw.picture || files[page!, default: []].count > 1) {
+                   page == nil || page == site || counts[page!, default: 0] > 1 && (!raw.picture || photos(page!)) {
                     url = enclosure
                 }
                 guard let url, let web = Feeds.web(url) else { return nil }

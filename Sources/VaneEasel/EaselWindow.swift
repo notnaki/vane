@@ -203,6 +203,7 @@ private struct EaselEditor: View {
         // comes back is an older one; and only typing is an edit, never a name coming back.
         .onChange(of: board.title) { if !titleFocused { title = board.title } }
         .onChange(of: titleFocused) { session.naming = titleFocused; if !titleFocused, repository.pendingWrites == 0 { title = board.title } }
+        .onDisappear { session.naming = false }
         .onChange(of: board.items) {
             session.pruneLiveItems()
         }
