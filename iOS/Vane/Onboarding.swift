@@ -13,6 +13,10 @@ struct Onboarding: View {
     @State private var color: String?
     @State private var appeared = false
     @AccessibilityFocusState private var heard: Step?
+    @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric(relativeTo: .largeTitle) private var welcomeSize: CGFloat = 34
+    @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = 28
+    @State private var position = ScrollPosition()
 
     enum Step: Int, CaseIterable { case welcome, theme, search, mac, ready }
     /// The Mac's welcome colours, in its order.
@@ -38,7 +42,9 @@ struct Onboarding: View {
                     .padding(.horizontal, 28)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .defaultScrollAnchor(.center)
+            // In the middle when it fits; from its title when it doesn't, at every step.
+            .defaultScrollAnchor(.center, for: .alignment)
+            .scrollPosition($position)
             if step != .welcome { footer }
         }
         .foregroundStyle(ink)
@@ -46,12 +52,13 @@ struct Onboarding: View {
         .tint(ink)
         .onAppear { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.55)) { appeared = true } }
         // Continue stays under VoiceOver's finger while the step above it changes: read the new one.
-        .onChange(of: step) { heard = step }
+        .onChange(of: step) { heard = step; position.scrollTo(edge: .top) }
     }
 
     private var header: some View {
         ZStack {
-            if step != .welcome {
+            // Skip setup needs its room at the accessibility text sizes.
+            if step != .welcome, !type.isAccessibilitySize {
                 HStack(spacing: 6) {
                     Image("Preview-AppIcon").resizable().frame(width: 22, height: 22).clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     Text("Vane").font(.system(size: 15, weight: .semibold))
@@ -62,7 +69,7 @@ struct Onboarding: View {
                 Spacer()
                 // The last step's Start browsing does the same thing.
                 if step != .ready {
-                    Button("Skip setup", action: done).font(.footnote).foregroundStyle(muted).padding(.horizontal, 20)
+                    Button(action: done) { Text("Skip setup").reach(x: 20, y: 14) }.font(.footnote).foregroundStyle(muted).padding(.horizontal, 20)
                 }
             }
         }
@@ -77,7 +84,7 @@ struct Onboarding: View {
                     .opacity(appeared ? 1 : 0).scaleEffect(appeared ? 1 : 0.94).blur(radius: appeared ? 0 : 5)
                     .accessibilityLabel("Vane")
                 Text("A little more room\nfor the web.")
-                    .font(.system(size: 34, weight: .medium)).tracking(-0.9).multilineTextAlignment(.center)
+                    .font(.system(size: welcomeSize, weight: .medium)).tracking(-0.9).multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
                     .opacity(appeared ? 1 : 0).offset(y: appeared ? 0 : 10)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.5).delay(0.08), value: appeared)
@@ -122,6 +129,8 @@ struct Onboarding: View {
                     ForEach(SearchEngine.allCases) { engine in
                         Button(engine.name) { browser.engine = engine }
                             .buttonStyle(Ink(primary: false, ink: ink, paper: paper, surface: surface, line: line, selected: browser.engine == engine))
+                            // A name is one word: smaller before it breaks.
+                            .lineLimit(1).minimumScaleFactor(0.5)
                             .accessibilityAddTraits(browser.engine == engine ? .isSelected : [])
                     }
                 }
@@ -160,25 +169,36 @@ struct Onboarding: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 16) {
-            Button { move(Step(rawValue: step.rawValue - 1)!) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
-                .accessibilityLabel("Back")
-            HStack(spacing: 5) {
-                ForEach(Step.allCases.dropFirst(), id: \.self) { item in
-                    Capsule().fill(ink.opacity(item == step ? 1 : item.rawValue < step.rawValue ? 0.45 : 0.18))
-                        .frame(width: item == step ? 23 : 13, height: 3)
+        // The dots go above at the accessibility text sizes: beside them "Continue" would break in two.
+        let above = type.isAccessibilitySize
+        return VStack(spacing: 8) {
+            if above { dots.padding(.top, 8) }
+            HStack(spacing: 16) {
+                Button { if let back = Step(rawValue: step.rawValue - 1) { move(back) } } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                    .accessibilityLabel("Back")
+                if !above { dots }
+                Spacer(minLength: 12)
+                Button(step == .ready ? "Start browsing" : "Continue") {
+                    if let next = Step(rawValue: step.rawValue + 1) { move(next) } else { finish() }
                 }
+                .buttonStyle(Ink(primary: step == .ready, ink: ink, paper: paper, surface: surface, line: line))
+                // Smaller before a word breaks.
+                .lineLimit(step == .ready ? 2 : 1).minimumScaleFactor(0.7)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Step \(step.rawValue) of \(Step.allCases.count - 1)")
-            Spacer(minLength: 12)
-            Button(step == .ready ? "Start browsing" : "Continue") {
-                if let next = Step(rawValue: step.rawValue + 1) { move(next) } else { finish() }
-            }
-            .buttonStyle(Ink(primary: step == .ready, ink: ink, paper: paper, surface: surface, line: line))
         }
         .padding(.horizontal, 20).padding(.bottom, 8)
         .frame(maxWidth: 520)
+    }
+
+    private var dots: some View {
+        HStack(spacing: 5) {
+            ForEach(Step.allCases.dropFirst(), id: \.self) { item in
+                Capsule().fill(ink.opacity(item == step ? 1 : item.rawValue < step.rawValue ? 0.45 : 0.18))
+                    .frame(width: item == step ? 23 : 13, height: 3)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Step \(step.rawValue) of \(Step.allCases.count - 1)")
     }
 
     private func page(_ title: String, _ detail: String, @ViewBuilder _ body: () -> some View) -> some View {
@@ -191,7 +211,7 @@ struct Onboarding: View {
 
     private func copy(_ title: String, _ detail: String) -> some View {
         VStack(spacing: 10) {
-            Text(title).font(.system(size: 28, weight: .medium)).tracking(-0.7).accessibilityAddTraits(.isHeader)
+            Text(title).font(.system(size: titleSize, weight: .medium)).tracking(-0.7).accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($heard, equals: step)
             Text(detail).font(.subheadline).foregroundStyle(muted).lineSpacing(3)
         }
@@ -222,16 +242,23 @@ private struct Ink: ButtonStyle {
     let primary: Bool
     let ink: Color, paper: Color, surface: Color, line: Color
     var selected = false
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.subheadline.weight(.medium))
-            .padding(.horizontal, 18).frame(minWidth: primary ? 0 : nil, maxWidth: selected || !primary ? .infinity : nil).frame(minHeight: 44)
+    @Environment(\.dynamicTypeSize) private var type
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        // On several lines a capsule would round off into the text.
+        if type.isAccessibilitySize { drawn(configuration, RoundedRectangle(cornerRadius: 22, style: .continuous)) } else { drawn(configuration, Capsule()) }
+    }
+    private func drawn(_ configuration: Configuration, _ shape: some InsettableShape) -> some View {
+        configuration.label.font(.subheadline.weight(.medium)).multilineTextAlignment(type.isAccessibilitySize ? .center : .leading)
+            // Clear of the tick, which a long name reaches at the accessibility sizes.
+            .padding(.horizontal, selected && type.isAccessibilitySize ? 44 : 18).padding(.vertical, type.isAccessibilitySize ? 6 : 0).frame(minWidth: primary ? 0 : nil, maxWidth: selected || !primary ? .infinity : nil).frame(minHeight: 44)
             .foregroundStyle(primary ? paper : ink)
-            .background((primary ? ink : surface).opacity(configuration.isPressed ? 0.8 : 1), in: Capsule())
-            .overlay(Capsule().strokeBorder(primary ? .clear : selected ? ink.opacity(0.6) : line, lineWidth: selected ? 1.4 : 1))
+            .background((primary ? ink : surface).opacity(configuration.isPressed ? 0.8 : 1), in: shape)
+            .overlay(shape.strokeBorder(primary ? .clear : selected ? ink.opacity(0.6) : line, lineWidth: selected ? 1.4 : 1))
             // The choice reads at a glance, not only by its slightly darker outline.
             .overlay(alignment: .trailing) {
                 if selected {
                     Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(ink)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .padding(.trailing, 18).transition(.scale(scale: 0.5).combined(with: .opacity))
                         .accessibilityHidden(true)
                 }

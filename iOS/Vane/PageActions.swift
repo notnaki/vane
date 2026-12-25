@@ -723,6 +723,7 @@ struct DownloadPill: View {
     @Environment(Browser.self) private var browser
     @State private var downloads = Downloads.shared
     @State private var preview: URL?
+    @Environment(\.dynamicTypeSize) private var type
     var body: some View {
         ZStack { content }.animation(.smooth(duration: 0.3), value: downloads.current?.id)
     }
@@ -732,11 +733,14 @@ struct DownloadPill: View {
             // No percentage until there is one: a server need not say how long the file is.
             let status: String = item.failed ? item.retry == nil ? "Download failed" : "Download failed · Retry" : done ? "Saved to Downloads · Open"
                 : item.progress > 0 ? "Downloading… \(Int(item.progress * 100))%" : "Downloading…"
+            // On several lines a capsule would round off into the text.
+            let shape = type.isAccessibilitySize ? AnyShape(RoundedRectangle(cornerRadius: 26, style: .continuous)) : AnyShape(Capsule())
             HStack(spacing: 10) {
                 Image(systemName: item.failed ? "exclamationmark.circle" : done ? "doc.fill" : "arrow.down.circle")
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.name).font(.subheadline.weight(.medium)).lineLimit(1)
+                    Text(item.name).font(.subheadline.weight(.medium)).lineLimit(type.isAccessibilitySize ? 2 : 1)
                     Text(status).font(.caption).foregroundStyle(.secondary)
                 }
                 // The pill's tap is a gesture, not a button: give VoiceOver and Full Keyboard Access the same open/retry.
@@ -744,12 +748,15 @@ struct DownloadPill: View {
                 .accessibilityAddTraits(done || item.retry != nil ? .isButton : [])
                 .accessibilityAction { if done { preview = item.file } else { item.retry?() } }
                 Spacer(minLength: 4)
-                Button { downloads.current = nil } label: { Image(systemName: "xmark").font(.caption.weight(.semibold)) }
+                Button { downloads.current = nil } label: { Image(systemName: "xmark").font(.caption.weight(.semibold)).reach(x: 16, y: 16) }
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .accessibilityLabel("Dismiss")
             }
-            .padding(.horizontal, 14).frame(height: 52)
-            .glassEffect(.regular, in: Capsule())
-            .contentShape(Capsule())
+            .padding(.horizontal, 14).room(height: 52)
+            // As wide as a phone held upright gives it, and no wider on its side or on an iPad.
+            .frame(maxWidth: 420)
+            .glassEffect(.regular, in: shape)
+            .contentShape(shape)
             .onTapGesture { if done { preview = item.file } else { item.retry?() } }
             // Starts, ends or fails while VoiceOver is on the page: said aloud, but not every percent.
             .onChange(of: "\(item.id) \(done) \(item.failed)", initial: true) {
