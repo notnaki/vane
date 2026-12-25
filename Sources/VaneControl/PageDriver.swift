@@ -445,12 +445,15 @@ import VaneTools
           const inside = el => {
             const slotted = el.localName === 'slot' ? el.assignedNodes() : [];
             for (const node of slotted.length ? slotted : (el.shadowRoot || el).childNodes) {
+              // `shown` leaves a filled slot out, as its own fallback isn't drawn; what fills it is.
+              const open = node instanceof Element && (shown(node) || node.localName === 'slot' && node.assignedNodes().length
+                && contents(node) && getComputedStyle(node).visibility === 'visible');
               let found = null;
               if (node.nodeType === 3 && node.data.trim()) { found = document.createRange(); found.selectNodeContents(node); }
-              else if (node instanceof Element && shown(node)) found = contents(node) ? null : node;
+              else if (open) found = contents(node) ? null : node;
               const b = found?.getBoundingClientRect();
               if (b?.width && b.height) return found;
-              const deeper = node instanceof Element && shown(node) && inside(node);
+              const deeper = open && inside(node);
               if (deeper) return deeper;
             }
             return null;

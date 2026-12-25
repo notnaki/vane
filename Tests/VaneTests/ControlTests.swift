@@ -152,16 +152,18 @@ final class ControlTests: XCTestCase {
               <article style="height:2000px"><p style="height:1500px"></p><a id=words href="/" style="display:contents">Read more</a></article>
               <div id=flat style="display:contents"><div style="height:0;position:relative"><i style="visibility:hidden">No</i><button style="position:absolute;top:50px">Deep</button></div></div>
               <x-host id=host role=button style="display:contents"></x-host><x-text id=save role=button style="display:contents"></x-text>
+              <x-label id=buy style="display:contents"><button>Buy</button></x-label>
               <p style="height:900px"></p>`);
             document.querySelector('x-host').attachShadow({mode: 'open'}).innerHTML = '<button>Inner</button>';
             document.querySelector('x-text').attachShadow({mode: 'open'}).innerHTML = 'Save';
+            document.querySelector('x-label').attachShadow({mode: 'open'}).innerHTML = '<slot></slot>';
             const far = V.list([document.querySelector('#words'), document.querySelector('#save')]).nodes.map(n => n.at);
-            return [...far, ...['#wrap', '#words', '#flat', '#host', '#save'].map(value => {
+            return [...far, ...['#wrap', '#words', '#flat', '#host', '#save', '#buy'].map(value => {
               const c = V.center({kind: 'css', value}), hit = document.elementFromPoint(c.x, c.y);
               return hit ? hit.id || hit.textContent : 'nothing';
             })].map(String);
             """) as? [String]
-        XCTAssertEqual(spots, ["1", "1", "Reply", "words", "Deep", "host", "save"], "a click lands on what each wrapper shows")
+        XCTAssertEqual(spots, ["1", "1", "Reply", "words", "Deep", "host", "save", "Buy"], "a click lands on what each wrapper shows")
     }
 
     func testFillTakesRefAndTextPairs() throws {
@@ -174,7 +176,9 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(try CLI.fillPairs(["input.user", "ada", "form input[name=p]", "x"]), [["input.user", "ada"], ["form input[name=p]", "x"]])
         XCTAssertThrowsError(try CLI.fillPairs(["#user", "ada", "#pass", "my", "secret"]), "a password never lands in the field before it")
         XCTAssertThrowsError(try CLI.fillPairs(["#user", "Ada", "Lovelace", "#pass", "secret"]))
-        XCTAssertEqual(try CLI.fillPairs(["#user", "ada", "div:nth-child(2) input", "x"])?.count, 2)
+        for pass in ["div:nth-child(2) input", #"#\:r2\:"#, "form>input", "*[name=p]"] {
+            XCTAssertEqual(try CLI.fillPairs([#"#\:r1\:"#, "ada", pass, "x"])?.count, 2, pass)
+        }
         XCTAssertThrowsError(try CLI.fillPairs(["input.user", "ada", "input.pass", "my", "long", "secret"]))
         XCTAssertNil(try CLI.fillPairs(["#q", "see", "example.com", "today"]), "a site's name in the text is not a selector")
         XCTAssertNil(try CLI.fillPairs(["@e1", "two", "words"]), "a ref and a text of two words")

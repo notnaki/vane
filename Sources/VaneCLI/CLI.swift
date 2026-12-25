@@ -436,7 +436,7 @@ enum CLI {
         func ref(_ word: String) -> Bool { word.hasPrefix("@e") && (Int(word.dropFirst(2)) ?? 0) > 0 }
         // Plainly a selector: a bare word (`input`) could as well be the text's next one.
         func selector(_ word: String) -> Bool {
-            ref(word) || word.contains(/^(text|role|xpath)=|\s>\s|:(nth|first|last)-|(^|[\s>+~])([#.][A-Za-z_]|(input|textarea|select)[.:]|[a-z][a-z-]*[#\[][A-Za-z_]|\[[a-z])/)
+            ref(word) || word.contains(/^(text|role|xpath)=|\s>\s|^[a-z]+>[a-z]|^\*\[|:(nth|first|last)-|(^|[\s>+~])([#.][A-Za-z_\\]|(input|textarea|select)[.:]|[a-z][a-z-]*[#\[][A-Za-z_\\]|\[[a-z])/)
         }
         guard words.count >= 3, words.dropFirst().contains(where: selector) else { return nil }
         let later = stride(from: 2, to: words.count, by: 2).map { words[$0] }
