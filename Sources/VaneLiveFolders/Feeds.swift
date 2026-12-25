@@ -404,24 +404,19 @@ package enum Feeds {
         func result() -> Parsed {
             // An entry's page, then a permalink guid. Podcasts point every item at the show's
             // page: an entry whose page is the site's, or another entry's, is its file instead,
-            // unless that is only the picture of an article listed twice.
+            // unless that is only the picture of an article listed twice, under one title.
             let pages = raws.map { $0.alternate ?? ($0.link.isEmpty ? nil : $0.link)
                 ?? ($0.guidIsLink && !$0.guid.isEmpty ? $0.guid : nil) }
-            var counts: [String: Int] = [:], titles: [String: Set<String>] = [:], files = titles
+            var counts: [String: Int] = [:], titles: [String: Set<String>] = [:]
             for (raw, page) in zip(raws, pages) {
                 guard let page else { continue }
                 counts[page, default: 0] += 1
-                titles[page, default: []].insert(raw.title.isEmpty ? raw.summary : raw.title)
-                if let file = raw.enclosure { files[page, default: []].insert(file) }
-            }
-            // Photos on one page: each has a picture and a title of its own.
-            func photos(_ page: String) -> Bool {
-                counts[page, default: 0] > 1 && counts[page] == files[page]?.count && counts[page] == titles[page]?.count
+                titles[page, default: []].insert([raw.title, raw.summary, raw.enclosure ?? ""].first { !$0.isEmpty } ?? "")
             }
             let entries: [Entry] = zip(raws, pages).compactMap { raw, page in
                 var url = page
                 if let enclosure = raw.enclosure,
-                   page == nil || (raw.picture ? photos(page!) : page == site || counts[page!, default: 0] > 1) {
+                   page == nil || page == site || (raw.picture ? titles[page!, default: []].count : counts[page!, default: 0]) > 1 {
                     url = enclosure
                 }
                 guard let url, let web = Feeds.web(url) else { return nil }
