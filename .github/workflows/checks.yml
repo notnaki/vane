@@ -142,11 +142,14 @@ jobs:
           SWIFT_BACKTRACE: enable=yes,interactive=no,color=no,threads=crashed,registers=none,images=none,limit=48,top=0,sanitize=yes,output-to=stderr,timeout=10s,warnings=suppressed
         run: |
           set -euo pipefail
-          # Three processes, one after the other: a local file load has timed out late in
-          # whole-suite single-process runs, and each process has its own 600 s budget.
+          # Five processes, one after the other, each with its own 600 s budget. Most tests open
+          # a profile's website data and none is closed before its process ends: with some 190
+          # open, macOS gives WebKit's network process no more folders, and later tests can't
+          # save or load files. Keep each process well under that.
           # The last --skip takes whatever the filters did not.
           set -f # the patterns are regexes, not globs
-          for part in "--filter ^VaneTests\.[A-L]" "--filter ^VaneTests\.[M-S]" "--skip ^VaneTests\.[A-S]"; do
+          for part in "--filter ^VaneTests\.[A-D]" "--filter ^VaneTests\.E" "--filter ^VaneTests\.[F-L]" \
+                      "--filter ^VaneTests\.[M-S]" "--skip ^VaneTests\.[A-S]"; do
             # shellcheck disable=SC2086 # the flag and its pattern are two words
             python3 scripts/run-native-tests.py --skip-build --jobs 1 $part \
               2>&1 | tee -a "$RUNNER_TEMP/vane-swift-tests.log"
