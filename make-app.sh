@@ -92,8 +92,8 @@ build_helper "$ICON_SERVICE_BIN" -swift-version 6 -O -package-name vane Sources/
 
 echo ">> building site web app host and installer..."
 WEBAPP_HOST_BIN=".build/$CONF/VaneWebApp"
-build_helper "$WEBAPP_HOST_BIN" -swift-version 6 -O Sources/VaneCore/WebApps.swift Sources/VaneCore/FileName.swift \
-  Sources/VaneWebApp/main.swift
+build_helper "$WEBAPP_HOST_BIN" -swift-version 6 -O -package-name vane Sources/VaneCore/WebApps.swift Sources/VaneCore/FileName.swift \
+  Sources/Vane/SearchMenuWebView.swift Sources/VaneWebApp/main.swift
 WEBAPP_INSTALLER_BIN=".build/$CONF/VaneWebAppInstaller"
 build_helper "$WEBAPP_INSTALLER_BIN" -O -package-name vane Sources/VaneCore/WebApps.swift Sources/VaneCore/FileName.swift \
   Sources/Vane/AppIconPersistence.swift Sources/VaneMenu/WebAppInstalling.swift Sources/WebAppInstaller/main.swift

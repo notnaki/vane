@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+import VaneCore
 @testable import vane
 
 @MainActor final class BootstrapIngressTests: XCTestCase {
@@ -57,5 +58,19 @@ import XCTest
         XCTAssertTrue(actions.isEmpty)
         lifecycle.endPersistenceExit()
         XCTAssertEqual(actions, ["file", "reopen", "window"])
+    }
+
+    /// A site web app's "Search in Vane" becomes a search with the engine chosen here.
+    func testASearchFromAWebAppUsesVanesEngine() throws {
+        let words = "Gr\u{FC}\u{DF}e & a+b"
+        let request = try XCTUnwrap(WebAppRules.searchRequest(words))
+        let search = try XCTUnwrap(URLHandling.incoming(request.absoluteString))
+        XCTAssertEqual(search.url, try XCTUnwrap(Search.search(words)))
+        XCTAssertTrue(search.search, "A search must not go to a web app of the engine's own")
+        XCTAssertNil(URLHandling.incoming(try XCTUnwrap(WebAppRules.searchRequest(" ")).absoluteString))
+        let link = try XCTUnwrap(URLHandling.incoming("https://example.com/?q=x"))
+        XCTAssertEqual(link.url.absoluteString, "https://example.com/?q=x")
+        XCTAssertFalse(link.search)
+        XCTAssertNil(URLHandling.incoming("javascript:alert(1)"))
     }
 }

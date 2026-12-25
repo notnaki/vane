@@ -90,12 +90,17 @@ import vane
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.setURLSchemeHandler(transport, forURLScheme: SavedReaderContent.scheme)
-        web = WKWebView(frame: .zero, configuration: configuration)
+        let page = SearchMenuWebView(frame: .zero, configuration: configuration)
+        web = page
         window = NSWindow(contentRect: .init(x: 0, y: 0, width: 850, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init()
         window.title = "Saved copy — \(article.title)"
         window.minSize = .init(width: 520, height: 360); window.isReleasedWhenClosed = false
         window.delegate = self; web.navigationDelegate = self
+        page.searchTitle = { "Search with \(Search.current.name)" }
+        page.searchText = { [weak self] text in
+            if let url = Search.search(text) { self?.open(url) }
+        }
         window.contentView = NSHostingView(rootView: SavedReaderView(session: self, repository: repository))
         window.center()
         web.load(URLRequest(url: document))

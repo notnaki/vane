@@ -169,6 +169,24 @@ public enum WebAppRules {
         return "Full screen" + (host.isEmpty ? "" : " · Browsing \(host)") + " · Press Esc to exit"
     }
 
+    // MARK: Search
+
+    /// The words an app hands Vane to search for, with the engine chosen there. An `https` url
+    /// since a sandboxed app may only open what the other declares; `.invalid` is never a site.
+    static let searchHost = "search.vane.invalid"
+
+    public static func searchRequest(_ text: String) -> URL? {
+        var parts = URLComponents()
+        parts.scheme = "https"; parts.host = searchHost; parts.path = "/"
+        parts.queryItems = [URLQueryItem(name: "q", value: text)]
+        return parts.url
+    }
+
+    public static func searchText(_ url: URL) -> String? {
+        guard url.scheme?.lowercased() == "https", url.host?.lowercased() == searchHost else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value ?? ""
+    }
+
     // MARK: Dock badge
 
     public static let badgeMessage = "vaneBadge"

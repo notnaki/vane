@@ -63,7 +63,7 @@ import WebKit
         config.applicationNameForUserAgent = "Version/\(safari) Safari/605.1.15"
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         offerBadge(in: config)
-        web = WKWebView(frame: .zero, configuration: config)
+        web = page(config)
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
@@ -692,7 +692,7 @@ import WebKit
             else { NSWorkspace.shared.open(url) }
             return nil
         }
-        let child = WKWebView(frame: .zero, configuration: config)
+        let child = page(config)
         child.navigationDelegate = self
         child.uiDelegate = self
         let size = NSSize(width: windowFeatures.width?.doubleValue ?? 520, height: windowFeatures.height?.doubleValue ?? 640)
@@ -841,10 +841,21 @@ import WebKit
     /// Vane would route the page straight back here (it is in this app's scope), so it
     /// skips routing for urls a web app sends to itself; see URLHandling.
     @objc func openInVane(_ sender: Any?) {
-        guard let url = front.url,
-              let vane = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.github.notnaki.vane")
-        else { return }
+        if let url = front.url, let vane { Self.open(url, in: vane) }
+    }
+    var vane: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: "io.github.notnaki.vane") }
+    static func open(_ url: URL, in vane: URL) {
         NSWorkspace.shared.open([url], withApplicationAt: vane, configuration: NSWorkspace.OpenConfiguration())
+    }
+    /// A web view whose menu searches in Vane, not Safari; WebKit's own item stays if Vane is gone.
+    func page(_ config: WKWebViewConfiguration) -> WKWebView {
+        let page = SearchMenuWebView(frame: .zero, configuration: config)
+        if vane != nil {
+            page.searchText = { [weak self] text in
+                if let vane = self?.vane, let url = WebAppRules.searchRequest(text) { Self.open(url, in: vane) }
+            }
+        }
+        return page
     }
     /// The page's own print operation: `NSView.printView` prints only what WebKit has drawn.
     @objc func printPage(_ sender: Any?) {
