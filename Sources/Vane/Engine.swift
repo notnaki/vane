@@ -889,7 +889,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// What is written down for the next launch: the clock `Archive.idle` reads, which a tab
     /// still playing has not started.
     var lastUsed: Date {
-        max(lastActive, lastQuiet, inMeetCall || TabAudio.isPlaying(self) ? Self.usedNow : .distantPast)
+        max(lastActive, lastQuiet, inMeetCall || TabAudio.isPlaying(self) || DocumentPictureInPicture.isOpen(from: self) ? Self.usedNow : .distantPast)
     }
     /// Now, for a tab in use for as long as it stays there. By ten minutes, so that an autosave
     /// with nothing else to say finds the file as it is.
@@ -939,6 +939,8 @@ package struct TitleReveal: Equatable, Sendable {
     private var popupNoticeAt: ContinuousClock.Instant?
     /// The input the last gesture pop-up used; one click opens one pop-up.
     var popupInput: TimeInterval?
+    /// The size this page last asked `DocumentPictureInPicture` for, and where the user left that window.
+    var pictureInPicturePlacement: (asked: NSSize?, frame: NSRect)?
     /// `window.close()`. Only ever called for a page a script opened, which is why every tab
     /// can carry it: WebKit refuses the call on a page the user navigated to themselves.
     package var onClose: (() -> Void)?
@@ -1064,6 +1066,7 @@ package struct TitleReveal: Equatable, Sendable {
                                     forMainFrameOnly: false, in: UserInput.world))
         DevicesHooks.install(c)
         TabShareHooks.install(c)
+        DocumentPictureInPicture.install(on: c)
         c.addUserScript(
             WKUserScript(source: Autofill.script, injectionTime: .atDocumentEnd,
                          forMainFrameOnly: false, in: Autofill.world))
@@ -1366,7 +1369,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// The write is deliberately not tied to the tab's life: a tab closed inside the window
     /// still leaves the title it earned behind.
     private func scheduleRetitle(_ url: URL, title: String) {
-        guard !isPrivate, !displayingNavigationError,
+        guard !isPrivate, !displayingNavigationError, !isPictureInPictureWindow,   // that has its page's address
               (navigationState.simulated == nil || navigationState.active !== navigationState.simulated),
               TidyTitles.realTitle(title, at: url) else { return }
         retitleTask?.cancel()
@@ -2896,8 +2899,10 @@ package struct TitleReveal: Equatable, Sendable {
         if !displayingNavigationError { PageTranslation.offer(self) }
         probeReader(url, in: w)
         TabAudio.reapply(self)         // no-op unless this tab is muted
-        navigationState.lastHistoryURL = displayingNavigationError ? nil : url
-        if !displayingNavigationError, !isPrivate {
+        // A page's own window takes its opener's address: not another visit to it.
+        let isVisit = !displayingNavigationError && !isPictureInPictureWindow
+        navigationState.lastHistoryURL = isVisit ? url : nil
+        if isVisit, !isPrivate {
             Trace.note("history")
             history.recordNavigation(url, title: w.title ?? "")
         }
@@ -3157,6 +3162,14 @@ package struct TitleReveal: Equatable, Sendable {
                     Downloads.manager(for: self.profileID).attach(download, from: w)
                 }
             }
+            return
+        }
+        // `DocumentPictureInPicture`: the window holds what its page put there, and going anywhere else ends it.
+        if isPictureInPictureWindow, navigationAction.targetFrame?.isMainFrame == true,
+           committedURL != nil || DocumentPictureInPicture.ask(navigationAction.request.url) == nil,   // not the blank page it opens with
+           !Self.sameDocument(navigationAction, from: committedURL) {
+            decisionHandler(.cancel)
+            onClose?()
             return
         }
         // Everything that only looked like leaving the page has gone its own way by now.
@@ -3862,6 +3875,9 @@ package struct TitleReveal: Equatable, Sendable {
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard w === existingWeb, !tornDown, !suspended,
               !AppLifecycle.shared.persistenceExitInProgress else { return nil }
+        if let ask = DocumentPictureInPicture.ask(action.request.url) {
+            return DocumentPictureInPicture.answer(ask, cfg, from: action.sourceFrame, gesture: hadInput(in: w) && Popup.userInitiated(action), opener: self)
+        }
         if let url = action.request.url,
            !LinkInteraction.allows(url, from: action.sourceFrame.request.url) { return nil }
         // `window.open('zoommtg:…')`. Belt and braces around the same test in

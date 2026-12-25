@@ -260,11 +260,14 @@ package enum MediaTray {
         var ua = navigator.userActivation;
         if (!ua || ua.isActive) { prompted.add(ev.target); }
         hear(ev);
-        ['pause', 'ended', 'emptied'].forEach(function (e) { ev.target.addEventListener(e, detached); });
+        ['play', 'pause', 'ended', 'emptied', 'loadedmetadata'].forEach(function (e) { ev.target.addEventListener(e, detached); });
       }, true);
       // A player the page takes away while it plays is paused by WebKit once it is out of the
-      // document, where its events no longer come up to the listeners below.
-      function detached(ev) { if (!ev.target.isConnected) { report(); } }
+      // document, where its events no longer come up to the listeners below. One it moved into
+      // its pop-out window plays on there.
+      function detached(ev) {
+        if (!ev.target.isConnected || ev.target.ownerDocument !== document) { report(); }
+      }
       document.addEventListener('volumechange', hear, true);
       function post(msg) {
         pending = msg;
@@ -286,7 +289,7 @@ package enum MediaTray {
       // first one on the page, which is what a paused player is.
       function media() {
         var floating = pipMedia && pipMedia.deref();
-        if (floating && floating.isConnected) { return floating; }
+        if (floating && floating.isConnected && floating.ownerDocument.defaultView) { return floating; }
         var first = null, running = null;
         function earlier(a, b) {
           return !a || (b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING) ? b : a;
@@ -324,7 +327,8 @@ package enum MediaTray {
           video: !!(e && e.localName === 'video' && e.videoWidth),
           title: m && m.title ? String(m.title) : '',
           artist: m && m.artist ? String(m.artist) : '',
-          playing: e ? !e.paused && !e.ended && counts(e) : !!(ms && ms.playbackState === 'playing'),
+          // A player left in a window that closed is stopped, though WebKit never calls it paused.
+          playing: e ? !e.paused && !e.ended && !!e.ownerDocument.defaultView && counts(e) : !!(ms && ms.playbackState === 'playing'),
           next: !!handlers.nexttrack,
           prev: !!handlers.previoustrack
         });
@@ -372,16 +376,16 @@ package enum MediaTray {
         }
       });
       async function drive(cmd) {
-        if (cmd === 'release') {
-          pipMedia = null;
+        if (cmd === 'release' || cmd === 'report') {
+          if (cmd === 'release') { pipMedia = null; }
           report();
           return 'released';
         }
         if (cmd === 'pauseAll') {
           // Pause only: every running element, then the page's own pause. Never play, and
           // never a live call's MediaStream.
-          var did = false;
-          for (var list of [videos, audios]) {
+          var did = false, pip = window.documentPictureInPicture, popout = pip && pip.window;
+          for (var list of [videos, audios, popout ? popout.document.querySelectorAll('video, audio') : []]) {
             for (var i = 0; i < list.length; i++) {
               var el = list[i];
               if (!el.paused && !(window.MediaStream && el.srcObject instanceof MediaStream)) { el.pause(); did = true; }

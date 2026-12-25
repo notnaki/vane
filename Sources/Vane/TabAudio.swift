@@ -314,13 +314,18 @@ import WebKit
     package static func isMuted(_ tab: Tab) -> Bool { mutedIDs.contains(tab.id) }
     static func isMuted(_ id: UUID) -> Bool { mutedIDs.contains(id) }
 
-    package static func toggleMute(_ tab: Tab) { setMuted(tab, !isMuted(tab)) }
+    package static func toggleMute(_ tab: Tab) {
+        // From a page's own small window: the page, which its window follows.
+        let tab = WebsitePopupWindow.live.first { $0.tab === tab }?.page ?? tab
+        setMuted(tab, !isMuted(tab))
+    }
 
     static func setMuted(_ tab: Tab, _ on: Bool) {
         guard tab.easelID == nil else { return }
         setMuted(tab.id, on)
         tab.objectWillChange.send()   // a silent tab's speaker glyph follows the map alone
         apply(tab)
+        if let made = DocumentPictureInPicture.window(of: tab) { setMuted(made.tab, on) }   // the page's own window
         tab.extensions.setNeedsSync()
         // Muting does not stop the player, which is exactly why the tray stays up for it.
         tell(tab.id, isAudible(tab), playing: playingAudio(tab.existingWeb) ?? audibleIDs.contains(tab.id))

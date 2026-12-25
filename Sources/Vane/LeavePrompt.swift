@@ -163,9 +163,10 @@ extension Tab {
     static var leaveLimit = Duration.seconds(1)
 
     /// Asks the page's leave handlers, showing nothing. True when it has none, or no page, or
-    /// nobody has `touched` it. Otherwise `answer` hears on a later turn whether it objected.
+    /// nobody has `touched` it, or it is a page's Picture in Picture window, which gives back
+    /// what it holds. Otherwise `answer` hears on a later turn whether it objected.
     package func canLeave(_ answer: @escaping @MainActor (_ objects: Bool) -> Void) -> Bool {
-        guard let w = existingWeb, !tornDown, !suspended, touched else { return true }
+        guard let w = existingWeb, !tornDown, !suspended, touched, !isPictureInPictureWindow else { return true }
         if leaveCheck != nil { leaveCheck?.answers.append(answer); return false }
         let check = LeaveCheck(answers: [answer]), id = check.id
         leaveCheck = check
@@ -262,7 +263,7 @@ extension Tab {
             return
         }
         // Already asked (`canNavigateAway`), or nobody is looking.
-        guard !leaveAgreed, touched, !w.isOutOfSight else { completionHandler(true); return }
+        guard !leaveAgreed, touched, !isPictureInPictureWindow, !w.isOutOfSight else { completionHandler(true); return }
         // Going back, WebKit asks even after the policy refused it, when nothing is leaving.
         if let objectedAt, abs(objectedAt.timeIntervalSinceNow) < 1 { completionHandler(false); return }
         askToNavigateAway { [weak w] leave in

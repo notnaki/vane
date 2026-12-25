@@ -10,12 +10,16 @@ import SwiftUI
     package let tab: Tab
     private weak var origin: TabStore?
     private let opener: Tab.ID?
+    /// The page whose own `DocumentPictureInPicture` window this is.
+    private(set) weak var page: Tab?
+    var isPictureInPicture: Bool { window is CallPopoutWindow }
     private var observation: AnyCancellable?
     private let location = NSTextField(labelWithString: "about:blank")
 
+    /// Not a page's Picture in Picture: browser commands work past that one, as past a call window.
     static func owns(_ window: NSWindow?) -> Bool {
         guard let window else { return false }
-        return tab(in: window) != nil
+        return tab(in: window) != nil && !(window is CallPopoutWindow)
     }
 
     package static func tab(in window: NSWindow?) -> Tab? {
@@ -90,6 +94,35 @@ import SwiftUI
             page.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             page.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
+        // The tab's committed address, never WebKit's provisional url: a popup that sends
+        // itself somewhere slow must not wear that site's name over its own page.
+        observation = tab.$address.receive(on: RunLoop.main).sink { [weak self] address in
+            self?.showLocation(URL(string: address))
+        }
+        if let spot, let screen { window.setFrame(Popup.frame(size: window.frame.size, at: spot, in: screen.visibleFrame), display: false) }
+        else { window.center(on: screen) }
+        content.layoutSubtreeIfNeeded()
+        wire()
+    }
+
+    init(pictureInPicture tab: Tab, of page: Tab, in panel: CallPopoutWindow) {
+        self.tab = tab
+        self.page = page
+        let popup = Self.live.first { $0.tab === page }   // the page may be in a website pop-up itself
+        origin = popup?.origin ?? TabStore.all.first { $0.everyTab.contains { $0 === page } }
+        opener = popup?.opener ?? page.id
+        super.init(window: panel)
+        panel.delegate = self
+        let content = NSHostingView(rootView: WebsitePopupPage(tab: tab).font(Look.text))
+        content.sizingOptions = []
+        content.safeAreaRegions = []
+        panel.mount(content)
+        content.layoutSubtreeIfNeeded()
+        wire()
+        Self.live.append(self)
+    }
+
+    private func wire() {
         // Keep profile-scoped link actions, but replace the tab-store close/popup owners.
         origin?.wire(tab)
         // It is in no strip, so there is nothing to split with, and a Peek would open over
@@ -115,14 +148,6 @@ import SwiftUI
                 self.window?.close()   // the page's own doing: nothing to ask it about
             }
         }
-        // The tab's committed address, never WebKit's provisional url: a popup that sends
-        // itself somewhere slow must not wear that site's name over its own page.
-        observation = tab.$address.receive(on: RunLoop.main).sink { [weak self] address in
-            self?.showLocation(URL(string: address))
-        }
-        if let spot, let screen { window.setFrame(Popup.frame(size: window.frame.size, at: spot, in: screen.visibleFrame), display: false) }
-        else { window.center(on: screen) }
-        content.layoutSubtreeIfNeeded()
     }
 
     package required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -157,6 +182,8 @@ import SwiftUI
 
     package func windowWillClose(_ notification: Notification) {
         SitePermissionPrompt.uncoveredAt = .now
+        if let frame = window?.frame { page?.pictureInPicturePlacement?.frame = frame }
+        page?.lastQuiet = .now   // in use until now, as a tab that played
         observation = nil
         tab.onPopup = nil
         tab.onClose = nil
