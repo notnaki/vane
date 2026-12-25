@@ -83,6 +83,34 @@ import VaneCore
         XCTAssertTrue(started.isDue(at: attempt.addingTimeInterval(3601)))
     }
 
+    /// Every acceptance compiles all rules, so lists due together share one and an unchanged list has none.
+    func testListsDueTogetherAreCompiledOnceAndUnchangedOnesNotAtAll() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var version = 1, compiled = 0, applied = 0
+        let manager = FilterSubscriptions(directory: directory, fetch: { .init(status: 200, text: "||v\(version).\($0.url.host!)^") }, validate: { text in
+            compiled += 1
+            if text.contains("v3.two") { throw BlockerFiles.Failure("Compile failed") }
+        }, changed: { applied += 1 })
+        try await manager.add(URL(string: "https://one.example/filter.txt")!)
+        try await manager.add(URL(string: "https://two.example/filter.txt")!)
+        compiled = 0; applied = 0
+        await manager.updateDue(force: true)
+        XCTAssertEqual([compiled, applied], [0, 0])
+        XCTAssertNil(manager.items[0].lastError)
+        version = 2
+        await manager.updateDue(force: true)
+        XCTAssertEqual([compiled, applied], [1, 1])
+        XCTAssertEqual(manager.items.map(\.text), ["||v2.one.example^", "||v2.two.example^"])
+        // One of them at fault does not hold back the other.
+        version = 3
+        await manager.updateDue(force: true)
+        XCTAssertEqual(manager.items.map(\.text), ["||v3.one.example^", "||v2.two.example^"])
+        XCTAssertEqual(manager.items.map { $0.lastError == nil }, [true, false])
+        XCTAssertEqual(try FilterSubscriptions.read(directory: directory), manager.items)
+        XCTAssertTrue(manager.updating.isEmpty)
+    }
+
     func testHideCookieBannersAddsItsListOnceAndTakesItAway() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

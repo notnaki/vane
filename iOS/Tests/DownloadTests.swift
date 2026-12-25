@@ -155,6 +155,23 @@ import XCTest
         downloads.current = nil
     }
 
+    /// Its last progress is heard a turn after it ended, and mustn't put the pill back to "Downloading…".
+    func testLateProgressDoesNotUndoTheEnd() async throws {
+        let downloads = Downloads.shared, web = try await page(), ended = expectation(description: "ended")
+        downloads.current = nil
+        web.startDownload(using: URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:2/late.bin")))) { download in
+            downloads.start(download, store: .nonPersistent())
+            download.progress.totalUnitCount = 10
+            download.progress.completedUnitCount = 5
+            download.delegate?.downloadDidFinish?(download)
+            ended.fulfill()
+        }
+        await fulfillment(of: [ended], timeout: 30)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(downloads.current?.progress, 1)
+        downloads.current = nil
+    }
+
     func testARefusalToGoOnIsNotTheFile() async throws {
         let server = try await download(cuts: 1, tag: true, refuses: true, kept: [true, false])
         XCTAssertEqual(server.continued, 1)

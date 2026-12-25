@@ -105,7 +105,7 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
         if let u = Bangs.resolve(s) { return u }
         if let u = explicitScheme(s) { return u }
         if let u = filePath(s) { return u }
-        if AddressText.looksLikeHost(s), let url = URL(page: scheme(for: s) + s) {
+        if AddressText.looksLikeHost(s), let url = URL(page: scheme(for: s) + unwrapped(s)) {
             return url
         }
         return search(s)
@@ -115,7 +115,7 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
     package nonisolated static func address(_ input: String) -> URL? {
         let s = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty, !isJavaScriptURL(s) else { return nil }
-        return explicitScheme(s) ?? URL(page: scheme(for: s) + s)
+        return explicitScheme(s) ?? URL(page: scheme(for: s) + unwrapped(s))
     }
 
     /// Bangs live in `Bangs.swift`. That file used to be a comment here reading "no bang
@@ -173,20 +173,28 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
     nonisolated private static let schemesWithoutSlashes: Set<String> =
         ["mailto", "about", "data", "tel", "sms", "view-source", "file"]
 
+    /// A URL wrapped over two lines (pasted from a mail or a terminal) is one address: the
+    /// URL Standard drops every tab and line break before parsing, as Chrome and Safari do.
+    /// Escaping them instead loaded the path with "%0A" in it.
+    nonisolated private static func unwrapped(_ input: String) -> String {
+        input.filter { $0 != "\t" && !$0.isNewline }
+    }
+
     /// `//` after the colon settles it. Without it the scheme has to be one we know, or
     /// `localhost:3000` and `swift:generics` would both parse as a scheme.
     nonisolated private static func explicitScheme(_ input: String) -> URL? {
-        // A URL wrapped over two lines (pasted from a mail or a terminal) is one address: the
-        // URL Standard drops every tab and line break before parsing, as Chrome and Safari do.
-        // Escaping them instead loaded the path with "%0A" in it.
-        let s = input.filter { $0 != "\t" && !$0.isNewline }
+        let s = unwrapped(input)
         guard let colon = s.firstIndex(of: ":") else { return nil }
         let scheme = s[..<colon].lowercased()
         guard let first = scheme.first, first.isLetter,
               scheme.allSatisfy({ $0.isLetter || $0.isNumber || "+-.".contains($0) })
         else { return nil }
-        guard s[s.index(after: colon)...].hasPrefix("//")
-                || schemesWithoutSlashes.contains(scheme) else { return nil }
+        // "about: me" and "file: not found" are words, as "sms: what is it" is on iPhone.
+        let rest = s[s.index(after: colon)...], word = rest.drop { $0.isWhitespace }
+        // "tel: +90 555" and "mailto: ada@example.com", as pages write them, are not.
+        let contact = ["mailto", "tel", "sms"].contains(scheme) && (word.contains("@") || word.first.map { $0 == "+" || $0.isNumber } == true)
+        guard rest.hasPrefix("//")
+                || (schemesWithoutSlashes.contains(scheme) && (word.count == rest.count || contact)) else { return nil }
         // `page:` is what saves "https://x.com/a b" — the strict RFC 3986 parser rejects the
         // raw space outright.
         return URL(page: s)
@@ -208,8 +216,10 @@ package struct SearchEngine: Identifiable, Codable, Hashable, Sendable {
     /// that HTTPS-Only would then overrule.
     /// ponytail: ceiling is that a public IP typed bare also gets http.
     nonisolated private static func scheme(for s: String) -> String {
-        let host = AddressText.authority(s).split(separator: ":").first.map(String.init) ?? ""
+        let authority = AddressText.authority(s)
+        let host = authority.split(separator: ":").first.map(String.init) ?? ""
         let local = AddressText.isIPv4(host) || s.hasPrefix("[") || HTTPSOnly.isLocal(host)
-        return local ? "http://" : "https://"
+        // Port 80 never answers https. HTTPS-Only drops the port when it upgrades the address.
+        return local || authority.hasSuffix(":80") ? "http://" : "https://"
     }
 }

@@ -36,6 +36,14 @@ final class SearchMatchTests: XCTestCase {
                        5_000_000)
     }
 
+    func testDotlessIMatchesAPlainOne() {
+        XCTAssertNotNil(SearchMatch("diyarbakir").score("Diyarbakır", fuzzy: false))
+        XCTAssertNotNil(SearchMatch("ışık").score("Işık", fuzzy: false))
+        XCTAssertNotNil(SearchMatch("ısparta").score("ISPARTA", fuzzy: false))
+        XCTAssertTrue(Library.matches(["Diyarbakır"], "diyarbakir"), "The Library's own search")
+        XCTAssertTrue(Library.matches(["Café menu"], "cafe"))
+    }
+
     func testFuzzyScoresMatchOriginalForAllShortASCIIAlignments() {
         var targets = [""]
         var frontier = [""]

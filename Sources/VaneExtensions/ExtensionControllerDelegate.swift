@@ -666,6 +666,9 @@ extension ExtensionHost {
             await releasePages(from: context.uniqueIdentifier)
             try checkLifetime()
         }
+        // WebKit takes the open windows and tabs as they are when it loads one. Noted here too, or the
+        // first extension would hear that the tab in front was just switched to, and its window focused.
+        if loaded.isEmpty { sync(noting: true) }
         try controller.load(context)
         // Settings it set apply again; an engine's voices are offered (ExtensionChromeSettings, ExtensionSpeech).
         ExtensionHooks.loaded(self, context)

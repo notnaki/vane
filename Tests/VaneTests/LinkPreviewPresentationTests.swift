@@ -82,6 +82,27 @@ import XCTest
         XCTAssertNil(previews.preview(for: tab)?.image, "Settings changes must revalidate the cached preview")
     }
 
+    func testAHalfWrittenSummaryIsNotRememberedForTheNextHover() {
+        TestEnvironment.prepare()
+        let previews = Previews(), tab = vane.Tab(isPrivate: true)
+        let enabled = Previews.enabled, mode = BatterySaver.shared.mode
+        Previews.enabled = true; BatterySaver.shared.setMode(.off)
+        defer {
+            previews.cancel(); tab.tearDown()
+            Previews.enabled = enabled; BatterySaver.shared.setMode(mode)
+        }
+        let url = URL(string: "https://example.com/article")!
+        previews.request(url, from: tab)
+        var half = Previews.Preview(url: url, title: "Article", image: NSImage())
+        half.summary = "The program landed"
+        half.summarizing = true
+        previews.publish(half, for: previews.begin())
+        previews.cancel()
+        previews.request(url, from: tab)
+        XCTAssertEqual(previews.preview(for: tab)?.summary, "")
+        XCTAssertNil(previews.preview(for: tab)?.image, "The page loads again, so its summary can finish")
+    }
+
     func testNavigationDismissesOnlyTheRequestingTabsPreview() throws {
         TestEnvironment.prepare()
         let previews = Previews.shared

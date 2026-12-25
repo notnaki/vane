@@ -246,6 +246,26 @@ import XCTest
         XCTAssertEqual(moved().map(\.path), ["/first", "/edit"], "one address is one saved row")
     }
 
+    func testGivingASpaceAnotherProfileAsksFirst() async throws {
+        let here = Space(name: "Here", profileID: profile.id)
+        XCTAssertTrue(ProfileManager.shared.saveSpaces([here], for: profile.id))
+        store.switchTo(space: here)
+        let draft = try await open("/edit", dirty: true)
+        let move = SpaceToolsHooks.moveSpaceAsync
+        defer { SpaceToolsHooks.moveSpaceAsync = move }
+        var moves = 0
+        SpaceToolsHooks.moveSpaceAsync = { _, _, _ in moves += 1 }
+        await moveSpaceAsync(here, to: profile, from: store)
+        XCTAssertEqual(asked.count, 0, "it is in that one already")
+        await moveSpaceAsync(here, to: Profile(name: "Other"), from: store)
+        XCTAssertEqual(asked, [["Draft"]])
+        XCTAssertEqual(moves, 0)
+        try await stillEditing(draft)
+        leave = true
+        await moveSpaceAsync(here, to: Profile(name: "Other"), from: store)
+        XCTAssertEqual(moves, 1)
+    }
+
     func testTheErrorPageOfTheNavigationAgreedToDoesNotAskAgain() async throws {
         let draft = try await open("/edit", dirty: true)
         leave = true
@@ -331,6 +351,15 @@ import XCTest
         try await compatibilityWait { page.easelSession != nil }
         XCTAssertEqual(asked.count, 1)
         XCTAssertFalse(page.leaveAgreed)
+    }
+
+    func testStayingWhenAFileIsOpenedKeepsThePagesName() async throws {
+        let page = try await open("/edit", dirty: true)
+        page.go(URL(fileURLWithPath: "/tmp/Other.txt"))
+        try await compatibilityWait { self.asked.count == 1 }
+        XCTAssertEqual(asked, [["Draft"]], "the page being left, not the file")
+        try await stillEditing(page)
+        XCTAssertEqual(page.title, "Draft")
     }
 
     func testQuittingAsksFirstAndStayingCancelsIt() async throws {

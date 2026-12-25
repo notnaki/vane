@@ -1167,6 +1167,60 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         expectFalse(capture.messages.contains { $0["ready"] as? Bool == true })
     }
 
+    func testTheVisibleOrPhoneFieldIsTheAccountName() async throws {
+        for fields in ["<input class=name name=login><input name=email style='display:none'>",
+                       "<input class=name type=tel name=mobile>", "<input class=name name=customerNumber>",
+                       "<input type=hidden name=username autocomplete=username><input class=name type=tel name=mobile>"] {
+            let (web, capture) = try await fixture("<form>\(fields)<input id=password type=password></form>")
+            expectTrue(try await fill(web), fields)
+            expectEqual(try await js(web, "document.querySelector('.name').value") as? String, "ada", fields)
+            _ = try await js(web, "document.forms[0].requestSubmit()")
+            try await wait { capture.messages.contains { $0["password"] != nil } }
+            expectEqual(capture.messages.last { $0["password"] != nil }?["account"] as? String, "ada", fields)
+        }
+    }
+
+    func testAnEmailOnlyFirstStepIsRememberedForThePasswordStep() async throws {
+        for (name, guess) in [("email", true), ("loginEmail", false)] {
+            let (web, capture) = try await fixture("<form><input type=email name=\(name) value=ada@example.test></form>")
+            _ = try await js(web, "document.forms[0].requestSubmit()")
+            try await wait { capture.messages.contains { $0["usernameStep"] as? String == "ada@example.test" } }
+            expectEqual(capture.messages.last { $0["usernameStep"] != nil }?["guess"] as? Bool, guess, name)
+        }
+    }
+
+    /// "Change your mobile number", with the password to confirm it.
+    func testAPhoneNumberAlreadyTypedStaysBesideAPickedLogin() async throws {
+        let (web, capture) = try await fixture("<form><input id=phone type=tel name=mobile value=5550100><input id=password type=password></form>")
+        expectTrue(try await fill(web))
+        expectEqual(try await js(web, "phone.value + ' ' + password.value") as? String, "5550100 fixture-secret")
+        _ = try await js(web, "document.forms[0].requestSubmit()")
+        try await wait { capture.messages.contains { $0["password"] != nil } }
+        let sent = capture.messages.last { $0["password"] != nil }
+        expectEqual(sent?["account"] as? String, "5550100")
+        expectEqual(sent?["guess"] as? Bool, true)
+        // Nothing fills over it unasked.
+        _ = try await js(web, "password.value = ''")
+        expectFalse(try await fill(web, automatic: true))
+    }
+
+    func testALoginSavedWithoutANameFillsBesideATypedName() async throws {
+        let (web, _) = try await fixture("<form><input id=user autocomplete=username value=ada><input id=password type=password></form>")
+        expectTrue(try await fill(web, account: ""))
+        expectEqual(try await js(web, "user.value + ' ' + password.value") as? String, "ada fixture-secret")
+    }
+
+    func testMaskedCodesAndCardSecurityCodesAreNotLoginPasswords() async throws {
+        for field in ["name=otpCode", "id=cardCVV", "name=securityCode", "autocomplete=cc-csc"] {
+            let (web, capture) = try await fixture("<form><input name=email value=ada@example.test><input class=code type=password \(field)></form>")
+            _ = try await js(web, "document.querySelector('.code').focus()")
+            expectFalse(try await fill(web), field)
+            _ = try await js(web, "document.querySelector('.code').value='123'; document.forms[0].requestSubmit()")
+            try await Task.sleep(for: .milliseconds(150))
+            expectFalse(capture.messages.contains { $0["password"] != nil }, field)
+        }
+    }
+
     func testReusedUsernameNodeBecomesANewPasswordStep() async throws {
         try await withDocumentFixture("<form><input id=field autocomplete=username></form>") { web, capture in
             try await wait(for: "initial username ready notification") {
@@ -1342,6 +1396,12 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             expectFalse(try await fill(web))
             expectEqual(try await js(web, "password.value") as? String, "")
         }
+    }
+
+    func testAFormItsScriptSendsStillFills() async throws {
+        let (web, _) = try await fixture("<form action='javascript:void(0)'><input id=user autocomplete=username><input id=password type=password></form>")
+        expectTrue(try await fill(web))
+        expectEqual(try await js(web, "password.value") as? String, "fixture-secret")
     }
 
     func testHardeningClobberedAncestryCannotSkipCrossOriginOuterForm() async throws {

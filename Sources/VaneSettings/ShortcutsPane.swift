@@ -233,6 +233,8 @@ import VaneSettingsKit
         let isHovered = hovered == command
         let live = recording == command
         let priority = prepared.priorities[command] ?? .browser
+        var keys = binding.isAssigned ? "shortcut \(binding.display)" : "no shortcut"
+        if priority == .page { keys += ", website first" }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Look.inset) {
                 Text(command.title)
@@ -276,8 +278,7 @@ import VaneSettingsKit
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(command.title)
-        .accessibilityValue(live ? "recording a shortcut"
-                            : binding.isAssigned ? "shortcut \(binding.display)" : "no shortcut")
+        .accessibilityValue(live ? "recording a shortcut" : keys)
         .accessibilityHint(note?.text ?? "Activate to change this shortcut.")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { startRecording(command) }
@@ -411,9 +412,11 @@ import VaneSettingsKit
         notes[command] = Self.alsoUsedBy(others).map { Note(text: $0, bad: false) }
         refreshConflicts()
         stopRecording()
-        axAnnounce(binding.isAssigned
-                   ? "Shortcut for \(command.title) set to \(binding.display)."
-                   : "Shortcut for \(command.title) cleared.")
+        let done = binding.isAssigned
+            ? "Shortcut for \(command.title) set to \(binding.display)."
+            : "Shortcut for \(command.title) cleared."
+        // The clash is only an orange line under the row otherwise.
+        axAnnounce(done + (Self.alsoUsedBy(others).map { " \($0)." } ?? ""))
     }
 
     /// Changing one command's keys can end another's conflict.
@@ -434,8 +437,9 @@ import VaneSettingsKit
         let others = Keybindings.conflicts(Keybindings.binding(for: command)).filter { $0 != command }
         notes[command] = Self.alsoUsedBy(others).map { Note(text: $0, bad: false) }
         refreshConflicts()
-        axAnnounce("Shortcut for \(command.title) reset to "
-                   + "\(Keybindings.binding(for: command).display).")
+        let now = Keybindings.binding(for: command)
+        axAnnounce("Shortcut for \(command.title) reset to \(now.isAssigned ? now.display : "none")."
+                   + (Self.alsoUsedBy(others).map { " \($0)." } ?? ""))
     }
 
     private func setPriority(_ priority: Keybindings.Priority, for command: Command) {

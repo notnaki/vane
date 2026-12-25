@@ -95,20 +95,34 @@ extension BrowsingData {
                     completion(false)
                     return
                 }
-                // Favicon files don't say when they were fetched, so only clearing everything drops them.
-                if options.range == .everything { HistoryWindow.forgetTraces(profileID) }
-                else { ClosedTabs.forget(profileID: profileID, since: since) }
             }
             // Shared app-opening permissions are not profile website storage.
             let types = dataTypes(cookies: options.cookies, cache: options.cache)
             guard !types.isEmpty else { completion(true); return }
             let store = ProfileManager.dataStore(for: profileID)
             FavouritePreviews.shared.beginClearing(profileID: profileID)
-            await store.removeData(ofTypes: types, modifiedSince: since)
+            // Extensions' own pages keep their storage in this store, and it is no site's. Only a
+            // removal by record can spare it, as `chrome.browsingData` does, and records have no
+            // dates to cut by. ponytail: so a time range still takes what they saved within it.
+            let installed: [String: ExtensionCodeStore.Record] = (try? ExtensionCodeStore(profileID: profileID).records()) ?? [:]
+            let extensions = Set(installed.values.map { $0.pageHost })
+            let storage: Set<String> = options.range == .everything && !extensions.isEmpty ? types.intersection(pageStorage) : []
+            if !storage.isEmpty {
+                let records = await store.dataRecords(ofTypes: storage).filter { !extensions.contains($0.displayName.lowercased()) }
+                await store.removeData(ofTypes: storage, for: records)
+            }
+            await store.removeData(ofTypes: types.subtracting(storage), modifiedSince: since)
             FavouritePreviews.shared.endClearing(profileID: profileID)
             completion(true)
         }
     }
+
+    /// What an extension's own pages can store. The other types hold only what sites left.
+    private static let pageStorage: Set<String> = [
+        WKWebsiteDataTypeLocalStorage, WKWebsiteDataTypeSessionStorage, WKWebsiteDataTypeIndexedDBDatabases,
+        WKWebsiteDataTypeFileSystem, WKWebsiteDataTypeWebSQLDatabases, WKWebsiteDataTypeServiceWorkerRegistrations,
+        WKWebsiteDataTypeFetchCache,
+    ]
 
     // MARK: Offline check
 
@@ -222,7 +236,7 @@ struct ClearDataSheet: View {
             if let status { Text(status).font(Look.footnote).foregroundStyle(Look.inkSecondary) }
             HStack {
                 Spacer()
-                Button(isClearing ? "Close" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(isClearing || status != nil ? "Close" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Clear Data") {
                     guard ProfileManager.shared.profiles.contains(where: { $0.id == profileID }) else {
                         status = "This profile is no longer available. Close this view."
@@ -240,7 +254,7 @@ struct ClearDataSheet: View {
                         isClearing = false
                         if success {
                             rebuild()
-                            status = "WebKit finished the requested clear. Open pages may retain or recreate data."
+                            status = "Cleared. Open pages may retain or recreate data."
                         } else { status = "Couldn’t clear browsing history. Website data was kept." }
                     }
                 }
@@ -252,5 +266,6 @@ struct ClearDataSheet: View {
         .frame(width: 460)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Clear Browsing Data")
+        .onChange(of: status) { if let status { axAnnounce(status) } }
     }
 }

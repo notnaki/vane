@@ -566,6 +566,7 @@ struct PasswordOfferCard: View {
             guard let self, self.request == request else { return }
             guard ok else {
                 self.problem = "Authentication was not completed. Try again with your Mac login password."
+                axAnnounce(self.problem ?? "")
                 return
             }
             self.revealed = true

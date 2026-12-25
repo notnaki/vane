@@ -82,6 +82,38 @@ import XCTest
         XCTAssertTrue(store.history().isEmpty)
     }
 
+    func testClearingATimeRangeTakesTheIconsOfSitesItLeavesWithNoVisit() async throws {
+        let (_, path, _) = try history()
+        let profile = UUID(), store = Store(path: path, profileID: profile)
+        let icons = ProfileManager.faviconDir(for: profile, in: Store.directory)
+        try FileManager.default.createDirectory(at: icons, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: icons) }
+        for name in ["gone.example", "gone.example@0011", "stays.example", "stays.example@0011", "never.example", "late.example"] {
+            try Data([1]).write(to: icons.appendingPathComponent(name))
+        }
+        let now = Date.now, old = now.addingTimeInterval(-7200)
+        XCTAssertEqual(store.record([
+            (URL(string: "https://stays.example/old")!, "", old),
+            (URL(string: "https://www.stays.example/new")!, "", now),
+            (URL(string: "https://www.gone.example/new")!, "", now),
+            // A longer host that starts the same is not a visit to it.
+            (URL(string: "https://gone.example.org/")!, "", old),
+        ]), 4)
+        // Asked for during an import, it waits for the visits to go.
+        Store.setAdmissionPaused(true)
+        defer { Store.setAdmissionPaused(false) }
+        XCTAssertEqual(store.record([(URL(string: "https://gone.example/late")!, "", now), (URL(string: "https://late.example/")!, "", now)]), 2)
+        XCTAssertTrue(store.clearHistory(since: now.addingTimeInterval(-3600)))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: icons.appendingPathComponent("gone.example").path))
+        Store.setAdmissionPaused(false)
+        let written = await store.flushPendingWrites()
+        XCTAssertTrue(written)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: icons.path)),
+                       ["stays.example", "stays.example@0011", "never.example"])
+        XCTAssertTrue(store.clearHistory())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: icons.path))
+    }
+
     func testProfileDeletionPurgesArchiveAndEveryShapeIncludingOrphans() async throws {
         for asynchronous in [false, true] {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

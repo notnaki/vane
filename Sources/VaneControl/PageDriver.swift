@@ -178,8 +178,8 @@ import VaneTools
             let selector = try resolve(r.require("selector"), tab)
             try await aim(selector, web, "Typing into")
             let doc = try await js(web, """
-                const el = V.find(sel); el.focus();
-                if (el.setSelectionRange && typeof el.value === 'string') { try { el.setSelectionRange(el.value.length, el.value.length); } catch {} }
+                const el = V.find(sel), held = document.activeElement; el.focus(); V.typable(el, held);
+                V.toEnd(el);
                 return V.doc;
                 """, ["sel": selector]) as? String
             await mounted(web)
@@ -249,7 +249,7 @@ import VaneTools
         try await aim(selector, web, "Typing into")
         // The document typed text goes to; nil once the field has its value.
         let doc = try await js(web, """
-            const el = V.find(sel); el.focus();
+            const el = V.find(sel), held = document.activeElement; el.focus();
             // These take a value from a picker, not typed text.
             const example = {date: '2026-12-31', time: '09:30', 'datetime-local': '2026-12-31T09:30', month: '2026-12',
                              week: '2026-W52', color: '#ff8800', range: '10'}[el.localName === 'input' ? el.type : ''];
@@ -266,6 +266,7 @@ import VaneTools
               }
               return null;
             }
+            V.typable(el, held);
             if (el.select) el.select();
             else { const range = document.createRange(); range.selectNodeContents(el);
                    const s = getSelection(); s.removeAllRanges(); s.addRange(range); }
@@ -529,6 +530,24 @@ import VaneTools
             seen(el).scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
             return place(el);
           };
+          // Typed text goes to whatever has focus: an element that didn't take it from `held`
+          // must not send the text to that field instead.
+          const typable = (el, held) => {
+            if (el.matches(':disabled') || el.readOnly) fail('that field is disabled or read-only');
+            if (document.activeElement === held && !el.isContentEditable && !el.contains(el.getRootNode().activeElement)) {
+              fail('that element takes no text; name the field itself');
+            }
+          };
+          // The caret goes after what a field or an editor holds. Focus alone selects all of a
+          // number or email field, which takes no selection by offset, and starts an editor at its top.
+          const toEnd = el => {
+            if (typeof el.value === 'string' && el.setSelectionRange) {
+              try { el.setSelectionRange(el.value.length, el.value.length); }
+              catch { getSelection().modify('move', 'forward', 'lineboundary'); }
+            } else if (el.isContentEditable) {
+              const s = getSelection(); s.selectAllChildren(el); s.collapseToEnd();
+            }
+          };
           // How many of each event the page has seen, so native input can be waited for.
           const counts = {};
           const count = type => {
@@ -550,7 +569,7 @@ import VaneTools
           };
           // Once an action has settled: a page left watched would pay for every change it makes.
           const unwatch = () => { observer?.disconnect(); observer = null; };
-          return {snapshot, find, state, ticked, watchKey, keyTaken, findAll: all, list, center, aim, place, count, doc, secret, mutations, unwatch};
+          return {snapshot, find, state, ticked, watchKey, keyTaken, findAll: all, list, center, aim, place, typable, toEnd, count, doc, secret, mutations, unwatch};
         })();
         """
 
@@ -625,7 +644,8 @@ import VaneTools
     private static func pageError(_ error: Error) -> ControlError {
         let message = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
         if let range = message.range(of: "stale: ") { return ControlError("stale_ref", String(message[range.upperBound...])) }
-        let text = message.replacingOccurrences(of: "Error: ", with: "")
+        // Only a plain Error's own prefix: `TypeError: ` says what went wrong.
+        let text = message.hasPrefix("Error: ") ? String(message.dropFirst(7)) : message
         if text == "off_web" { return offWeb }
         return ControlError(text.hasPrefix("no element matches") ? "no_element" : "page_error", text)
     }
@@ -793,7 +813,10 @@ import VaneTools
         } else if let after = await capture(tab, r) {
             let changes = before.map { ControlChanges.diff(before: $0.rows, after: after.rows) } ?? []
             let navigated = navigates || (before != nil && before?.document != after.document)
-            if navigated || before == nil || method == "browse.scroll"
+            if web.isLoading, let before, before.document == after.document, navigates || tab.currentURL != web.url {
+                // The wait ran out first: the address is the new page's, but all that shows is still the old one.
+                text = "still loading; the page before is showing until then (`vane browse wait` waits for the new one)"
+            } else if navigated || before == nil || method == "browse.scroll"
                 || ControlChanges.printsPage(changes, urlChanged: before?.url != after.url) {
                 text = (navigated ? "navigated to " : "") + after.heading + "\n" + after.tree
                 out["url"] = after.url
@@ -851,7 +874,8 @@ import VaneTools
         guard !r.bool("noSnapshot"), let web = tab.existingWeb else { return ["tab": id, "text": id] }
         if let note = try await settle(web, tab, navigates: loading) { return ["tab": id, "text": id + "\n" + note] }
         guard let after = await capture(tab, r) else { return ["tab": id, "text": id] }
-        return ["tab": id, "text": id + "\n" + after.heading + "\n" + after.tree,
+        let rest = web.isLoading ? "\nstill loading; `vane browse wait` waits for the rest" : ""
+        return ["tab": id, "text": id + "\n" + after.heading + "\n" + after.tree + rest,
                 "title": web.title ?? "", "url": web.url?.absoluteString ?? ""]
     }
 
@@ -980,8 +1004,8 @@ import VaneTools
 
     private static func wait(_ r: ControlRequest) async throws -> Any? {
         let (web, tab) = try page(r)
-        // Below the connection's idle timeout, so the reply always has somewhere to go.
-        let deadline = Date.now.addingTimeInterval(r.number("timeout", in: 0.1...55) ?? 10)
+        // A connection with a request running is never idle, so a long wait keeps its place to answer.
+        let deadline = Date.now.addingTimeInterval(r.number("timeout", in: 0.1...600) ?? 10)
         // A page showing a dialog doesn't answer: no check may outlast the wait.
         var left: Double { max(0.1, deadline.timeIntervalSinceNow) }
         let check: () async throws -> Bool
@@ -996,8 +1020,14 @@ import VaneTools
             check = { try await js(web, "return (document.body?.innerText || '').includes(text)", ["text": text], timeout: left) as? Bool == true }
         } else if let selector = r.string("selector") {
             let sel = try resolve(selector, tab)
-            check = { try await js(web, "return V.findAll(sel).length > 0", ["sel": sel], timeout: left) as? Bool == true }
+            check = {
+                do { return try await js(web, "return V.findAll(sel).length > 0", ["sel": sel], timeout: left) as? Bool == true }
+                catch let error as ControlError where error.message.hasPrefix("SyntaxError") {
+                    throw ControlError.bad("\(selector) isn't a selector the page can read")
+                }
+            }
         } else if let source = r.string("fn") {
+            _ = try evalBody(source)   // one that doesn't parse never comes true
             check = { truthy(try await evaluate(source, in: web, world: world, timeout: left)) }
         } else if r.bool("idle") {
             // ponytail: "idle" is the page loaded and no request finishing for 500 ms; a request
@@ -1017,10 +1047,15 @@ import VaneTools
                 return try await js(web, "return document.readyState", timeout: left) as? String == "complete"
             }
         }
+        let this = ControlRequest(id: r.id, method: r.method, params: ["tab": ControlMethods.label(tab: tab)])
         while true {
+            // Looked up again: the tab may have closed, gone to sleep or been locked away since.
+            _ = try page(this)
             try onWeb(web)
-            // A page mid-navigation throws; that is not yet, not a failure.
-            if (try? await check()) == true { return nil }
+            // A page mid-navigation throws; that is not yet, not a failure. A selector that can't be
+            // read, or a ref whose page or element is gone, never will be.
+            do { if try await check() { return nil } } catch let error as ControlError
+                where ["bad_request", "stale_ref"].contains(error.code) { throw error } catch {}
             guard Date.now < deadline else { throw ControlError("timeout", "wait timed out") }
             try await Task.sleep(for: .milliseconds(100))
         }

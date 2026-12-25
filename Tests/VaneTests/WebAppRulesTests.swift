@@ -75,6 +75,22 @@ final class WebAppRulesTests: XCTestCase {
         XCTAssertEqual(WebAppRules.badgeLabel(Double.infinity), "99+")
     }
 
+    func testLinksOnAPageTheSiteMovedToStayInTheApp() {
+        let scope = u("https://twitter.com/")
+        func stays(_ url: String, on page: String?) -> Bool {
+            WebAppRules.staysInApp(u(url), scope: scope, page: page.map { u($0) })
+        }
+        XCTAssertTrue(stays("https://twitter.com/home", on: "https://twitter.com/"))
+        XCTAssertFalse(stays("https://x.com/home", on: "https://twitter.com/"))
+        XCTAssertFalse(stays("https://x.com/home", on: nil))
+        // The old address now leads to x.com.
+        XCTAssertTrue(stays("https://x.com/home", on: "https://x.com/"))
+        XCTAssertTrue(stays("https://twitter.com/home", on: "https://x.com/"))
+        XCTAssertFalse(stays("https://example.com/", on: "https://x.com/"))
+        XCTAssertFalse(stays("http://x.com/home", on: "https://x.com/"))
+        XCTAssertFalse(stays("https://example.com/", on: "about:blank"))
+    }
+
     func testScopeFromManifestStaysOnTheStartOrigin() {
         let start = u("https://mail.example.com/app/inbox")
         XCTAssertEqual(WebAppRules.scope(start: start, manifestScope: "/app/"), u("https://mail.example.com/app/"))

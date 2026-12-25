@@ -916,8 +916,8 @@ extension TabStore {
     /// ⌘W with its toast: "Tab archived" beside the page's icon, and Undo brings the page back out of the
     /// archive. A favourite or a pinned tab is only parked by ⌘W — nothing has left the
     /// sidebar, so there is nothing to say and nothing to undo.
-    /// ponytail: Undo reopens the page as a new Today tab at the end of the list, not in the
-    /// slot it left. Ceiling: remembering the index, which `unarchive` does not either.
+    /// Undo puts it back in the slot it left, folder included, with its back/forward list.
+    /// ponytail: a Today folder goes with its last tab, and that one comes back at the end.
     func archiveWithToast() {
         guard let tab = active else { return }
         leaving(closingDrops(tab) ? [tab] : []) { [weak self] in self?.archiveWithToastNow(tab) }
@@ -928,6 +928,7 @@ extension TabStore {
         // Taken now: the tab, and its icon with it, is gone once archived.
         let icon = tab.favicon.map(Toasts.Icon.favicon) ?? .symbol("archivebox")
         let before = ClosedTabs.stack.last?.id
+        let spot = todayShape.spot(of: tab.id.uuidString), space = currentSpaceID
         archiveNow(tab.id)
         guard leaving else { return }
         // The close behind the archive also left a ⇧⌘T entry. Undo brings the page back,
@@ -941,15 +942,27 @@ extension TabStore {
                 guard let self, let url else { return }
                 // Gone from the stack: ⇧⌘T already brought this page back, and Undo would
                 // open it a second time.
-                if let reopenEntry, ClosedTabs.take(reopenEntry) == nil { return }
+                let closed = reopenEntry.flatMap { ClosedTabs.take($0) }
+                if reopenEntry != nil, closed == nil { return }
+                let reopened: Tab?
                 if let entry = Archive.shared(for: profileID).entries
                     .first(where: { $0.url == url.absoluteString }) {
-                    unarchive(entry)
+                    reopened = unarchive(entry, closed: closed)
                 } else {
-                    newTabFromApp(url)
+                    reopened = reopen(url, closed: closed)
                 }
+                guard let restored = reopened, let spot, currentSpaceID == space,
+                      tabs.contains(where: { $0 === restored }),
+                      spot.parent.map({ !self.isFolderLocked($0) }) ?? true else { return }
+                Motion.list {
+                    self.todayShape.put(restored.id.uuidString, at: spot)
+                    self.applyOrder(.today)
+                }
+                savePins()
             })
         }
-        Toasts.show("Tab archived", icon: icon, spoken: "Archived \(title)", action: undo, in: self)
+        // A private tab, or one with no page to bring back, is closed and not archived.
+        Toasts.show(restorable ? "Tab archived" : "Tab closed", icon: icon,
+                    spoken: "\(restorable ? "Archived" : "Closed") \(title)", action: undo, in: self)
     }
 }

@@ -22,7 +22,9 @@ import Combine
 /// call, no availability dance, and it works from inside any of these views. Ceiling: it
 /// is fire-and-forget, so there is no way to know whether it was actually spoken.
 @MainActor package func axAnnounce(_ text: String) {
-    NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+    // Nothing to say would still cut off what is being said. No app in model-only tests.
+    guard !text.isEmpty, let app = NSApp as NSApplication? else { return }
+    NSAccessibility.post(element: app, notification: .announcementRequested,
                          userInfo: [.announcement: text,
                                     .priority: NSAccessibilityPriorityLevel.high.rawValue])
 }
@@ -4656,6 +4658,8 @@ private struct SpaceMenu: View {
 }
 
 @MainActor func moveSpaceAsync(_ space: Space, to profile: Profile, from store: TabStore) async {
+    // Every page loads again in the other profile: asked as a close is.
+    guard profile.id != space.profileID, await LeavePrompt.cleared(LeavePrompt.pages(of: space)) else { return }
     await SpaceToolsHooks.moveSpaceAsync(space, profile, store)
 }
 
@@ -6421,7 +6425,7 @@ struct SplitMenu: View {
                 let below = store.todayBelow(lead.id)
                 store.leaving(below) {
                     store.archiveToday(below.map(\.id))
-                    axAnnounce("Archived \(below.count) tab\(below.count == 1 ? "" : "s").")
+                    store.announceArchived(below.count)
                 }
             }
             .disabled(store.todayBelow(lead.id).isEmpty)
@@ -7003,7 +7007,7 @@ package struct TabMenu: View {
         let below = store.todayBelow(tab.id)
         store.leaving(below) { [store] in
             store.archiveToday(below.map(\.id))
-            axAnnounce("Archived \(below.count) tab\(below.count == 1 ? "" : "s").")
+            store.announceArchived(below.count)
         }
     }
 }

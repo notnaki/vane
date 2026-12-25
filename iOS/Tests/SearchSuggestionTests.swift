@@ -24,7 +24,7 @@ final class SearchSuggestionTests: XCTestCase {
     func testOnlyPlainQueriesAreSent() {
         XCTAssertTrue(SearchEngine.mayAsk("weather vane"))
         XCTAssertTrue(SearchEngine.mayAsk("node.js tutorial"))
-        for text in ["w", "example.com", "https://a.b", "me@mail.com", "/etc/hosts", "~/notes", "intranet.local", "localhost:3000/admin?token=abc", "nas:5000/photo", "tel:+905551234567"] {
+        for text in ["ada:some", "w", "example.com", "https://a.b", "me@mail.com", "/etc/hosts", "~/notes", "intranet.local", "localhost:3000/admin?token=abc", "nas:5000/photo", "tel:+905551234567"] {
             XCTAssertFalse(SearchEngine.mayAsk(text), text)
         }
         XCTAssertEqual(SearchEngine.google.url(for: "c++ & go")?.absoluteString, "https://www.google.com/search?q=c%2B%2B%20%26%20go")

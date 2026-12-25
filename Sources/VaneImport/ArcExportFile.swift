@@ -27,7 +27,8 @@ enum ArcExportFile {
             var rows: [ArcRow] { tabs + folders.map { .folder(name: $0.name, rows: $0.rows) } }
         }
         var spaces: [Node] = [], path: [Node] = []
-        for line in text.split(whereSeparator: \.isNewline) {
+        // Some editors save a mark before the first letter, which would hide the first Space.
+        for line in text.drop(while: { $0 == "\u{FEFF}" }).split(whereSeparator: \.isNewline) {
             let line = line.trimmingCharacters(in: .whitespaces)
             let level = line.prefix { $0 == "#" }.count
             let rest = line.dropFirst(level)

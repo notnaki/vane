@@ -56,7 +56,9 @@ nothing until you choose **Update from folder…**, **Update from app…** or
 access is called out. A valid update keeps the extension's settings, storage, pin and
 approval. A failed or declined update keeps the version you had.
 
-Store extensions also check for updates once a day while their profile is open. Updates
+Store extensions also check for updates once a day while their profile is open. While one of
+the extension's own pages is open, such as its options, the check waits for up to a week,
+because an update closes it. Updates
 that need no new access install on their own; others wait in **Needs Attention** for
 review. If an extension won't start, use **Retry**, then quit and reopen Vane.
 
@@ -342,10 +344,11 @@ requests, since they have no team ID, so try them in a build signed with your te
 
 ## Agents and the `vane` CLI
 
-With Settings → Advanced → Developer → **Allow agents to control Vane** on, agents running
+With **Settings → Advanced → Developer → Allow agents to control Vane** on, agents running
 as you can drive Vane from a terminal with `Vane.app/Contents/Helpers/vane`: open tabs,
-read pages, click, type and take screenshots. A pill with **Stop** shows at the top of the page while an agent
-uses a page or a tab. It can't quit Vane, delete data (except the cookies and storage of the site
+read pages, click, type and take screenshots. While an agent uses a page or a tab, a
+pill with **Stop** at the top of the page says what it is doing, and a pointer moves to each
+element it uses. It can't quit Vane, delete data (except the cookies and storage of the site
 a tab is on), install extensions or change privacy and security settings, but its `eval` command can read anything a page can, passwords typed into it
 included, which is why the switch is off by default. See [the `vane` CLI](CLI.md).
 
@@ -482,8 +485,10 @@ The extension's tabs sit next to Elements and Console.
 - **Web notifications** come from open pages only. A page can use `new Notification` or
   `registration.showNotification`, but notifications from inside a service worker,
   `notificationclick` and Push (`PushManager`) aren't available, so a closed site
-  can't notify you. A closed tab's notifications are removed. Icons are best effort;
-  notification actions, images and badges aren't shown. Like other browsers, Vane doesn't
+  can't notify you. A notification with the same `tag` replaces the last one without a sound
+  or banner unless the site sets `renotify` or you had cleared it. A closed tab's notifications are removed. Icons are best effort;
+  notification actions, images and badges aren't shown, and macOS decides how long a
+  notification stays (`requireInteraction` does nothing). Like other browsers, Vane doesn't
   limit how many notifications an allowed site shows. Private windows' notifications are
   removed when Vane quits, and any left from an earlier run are removed at launch.
   Extension notifications are text only (no icons or images) and reach only the background

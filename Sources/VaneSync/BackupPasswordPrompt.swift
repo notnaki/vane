@@ -81,7 +81,7 @@ import SwiftUI
     /// The export card's error line. It holds its height while empty, so the card does not
     /// grow under the pointer when a mistake appears.
     @MainActor final class InlineError: ObservableObject {
-        @Published var text = ""
+        @Published var text = "" { didSet { axAnnounce(text) } }
     }
 
     private struct InlineErrorText: View {

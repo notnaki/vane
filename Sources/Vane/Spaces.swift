@@ -172,22 +172,19 @@ package enum Spaces {
 
     // MARK: - Favourites are global
 
-    /// Arc caps the grid at twelve tiles.
-    package static let favouritesCap = 12
-
     /// The union of the profile's Favourites and every Space's old per-space grid, in order:
     /// what the profile already had first (it is the newest list, written by the last window
     /// to save), then each Space's, in the Space order the sidebar shows. Deduped on the
-    /// absolute string, capped, and never reordered — a user's grid is muscle memory.
+    /// absolute string and never reordered — a user's grid is muscle memory — nor cut short:
+    /// the grid takes more than Arc's twelve.
     ///
     /// Pure so the migration can be proved without a disk: this is the one function that can
     /// silently lose somebody's favourites.
-    package static func mergedFavourites(existing: [URL], perSpace: [[URL]],
-                                 cap: Int = favouritesCap) -> [URL] {
+    package static func mergedFavourites(existing: [URL], perSpace: [[URL]]) -> [URL] {
         var seen = Set<String>()
         var out: [URL] = []
         for url in existing + perSpace.flatMap({ $0 }) {
-            guard out.count < cap, seen.insert(url.absoluteString).inserted else { continue }
+            guard seen.insert(url.absoluteString).inserted else { continue }
             out.append(url)
         }
         return out
@@ -204,9 +201,7 @@ package enum Spaces {
         guard spaces.contains(where: { !$0.pinnedURLs.isEmpty }) else {
             return existing
         }
-        // Uncapped: the old grids are cleared below, so a cap here would delete tiles the
-        // grid itself (which takes more than twelve) would have kept.
-        let merged = mergedFavourites(existing: existing, perSpace: spaces.map(\.pinnedURLs), cap: .max)
+        let merged = mergedFavourites(existing: existing, perSpace: spaces.map(\.pinnedURLs))
         UserDefaults.vane.set(merged.map(\.absoluteString), forKey: key)
         var cleared = spaces
         for i in cleared.indices { cleared[i].pinnedURLs = [] }

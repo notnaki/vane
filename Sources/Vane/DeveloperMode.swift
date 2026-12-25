@@ -55,7 +55,8 @@ import ExtensionResourceBridge
 
     /// The answer for a url: what the user said about its host, else whether it is local.
     package nonisolated static func wants(_ url: URL?, said: [String: Bool]) -> Bool {
-        guard let url, let h = url.host()?.lowercased() else { return false }
+        guard let url, url.scheme?.lowercased() != "vane",  // an Easel or Settings is not a site
+              let h = url.host()?.lowercased() else { return false }
         return said[h] ?? isLocal(url)
     }
 
@@ -64,7 +65,7 @@ import ExtensionResourceBridge
     /// Remember the answer for this host; forget it when it is what the automatic one would
     /// have said anyway.
     package nonisolated static func set(_ on: Bool, for url: URL, in table: inout [String: Bool]) {
-        guard let h = url.host()?.lowercased() else { return }
+        guard url.scheme?.lowercased() != "vane", let h = url.host()?.lowercased() else { return }
         if on == isLocal(url) { table.removeValue(forKey: h) } else { table[h] = on }
     }
 
@@ -219,7 +220,7 @@ private struct DeveloperBar: View {
                 tool("terminal", "Console") { Inspector.showConsole(tab.web) }
                 tool("scope", "Web Inspector") { Inspector.show(tab.web) }
             }
-            tool("arrow.clockwise", "Reload Ignoring Cache") { tab.web.reloadFromOrigin() }
+            tool("arrow.clockwise", "Reload Ignoring Cache") { tab.hardReload() }
         }
         .font(Look.caption.weight(.medium)).foregroundStyle(Color(white: 0.86))
         .buttonStyle(CompactControlStyle(bar: true))

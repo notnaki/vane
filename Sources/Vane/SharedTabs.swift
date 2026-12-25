@@ -257,8 +257,8 @@ import WebKit
         let i = previously.firstIndex { $0.id == selected } ?? 0
         let rest = store.tabs
         let neighbour = min(i, max(0, rest.count - 1))
-        store.current = store.unlocked(rest.indices.contains(neighbour) && rest[neighbour].kind == .today
-            ? rest[neighbour].id : nil) ?? store.openPinHandover
+        store.current = (rest.indices.contains(neighbour) && rest[neighbour].kind == .today
+            ? store.staying(from: neighbour) : nil) ?? store.openPinHandover
     }
 
     /// Remove the identity everywhere before its page is torn down, without re-archiving

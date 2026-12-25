@@ -133,7 +133,7 @@ struct GeneralPane: View {
                     SettingsRow("Automatically enter Picture in Picture", icon: "pip", tint: .purple) {
                         Toggle("Automatically enter Picture in Picture", isOn: $autoPiP).labelsHidden()
                     }
-                    Footnote("Keep a playing video in view when switching tabs. Return to its tab to put it back in the page.")
+                    Footnote("Keep a playing video in view when you leave its tab, Space or profile. Return to its tab to put it back in the page.")
                     SettingsRow("Show notifications for", icon: "bell.fill", tint: .purple) {
                         Picker("Show notifications for", selection: $toastSeconds) {
                             ForEach(Prefs.toastChoices, id: \.seconds) { Text($0.name).tag($0.seconds) }
@@ -485,10 +485,11 @@ struct ProfilesPane: View {
         guard confirm("Delete the profile “\(victim.name)”?", "Delete",
                       "Its history, bookmarks, saved passwords, cookies and extensions are "
                       + "deleted with it. This cannot be undone." + ProfileManager.recoveryNote) else { return }
+        let wasActive = victim.id == manager.active.id
         Task { @MainActor in
             if await manager.deleteAsync(victim.id) {
                 selected = manager.active.id
-                _ = Windows.switchTo(profile: manager.active)
+                if wasActive { _ = Windows.switchTo(profile: manager.active) }
                 rebuild()
             } else {
                 Toasts.show("Couldn’t delete profile", kind: .error, detail: "Its data was kept.")
@@ -843,16 +844,10 @@ struct SearchPane: View {
                               prompt: Text("https://example.com/search?q=%s"))
                         .settingsField().frame(width: 230)
                         .accessibilityLabel("Engine address")
-                    Button("Add") {
-                        let name = newName.trimmingCharacters(in: .whitespaces)
-                        Search.add(SearchEngine(
-                            id: id(for: name), name: name,
-                            queryTemplate: newTemplate.trimmingCharacters(in: .whitespaces)))
-                        engines = Search.all
-                        newName = ""; newTemplate = ""
-                    }
-                    .disabled(!engineIsValid)
+                    Button("Add") { addEngine() }
+                        .disabled(!engineIsValid)
                 }
+                .onSubmit { addEngine() }
                 Footnote("Suggestions send what you type to your search engine. A custom engine's "
                          + "address needs one %s where the search words go.")
             }
@@ -890,6 +885,7 @@ struct SearchPane: View {
                     Button("Add") { addBang() }
                         .disabled(newBang.isEmpty || newBangURL.isEmpty)
                 }
+                .onSubmit { addBang() }
                 if let bangError {
                     Text(bangError).font(Look.text).foregroundStyle(.red)
                         .padding(.horizontal, Look.cardInset)
@@ -899,17 +895,28 @@ struct SearchPane: View {
             }
         }
         // Custom engines sync through iCloud: an engine another Mac added and chose would
-        // otherwise be missing from the picker, which then shows no engine at all.
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-            if SettingsWindow.holds(note.object as? NSWindow) { engines = Search.all }
-        }
+        // otherwise be missing from the picker, which then shows no engine at all. This pane is
+        // in a tab, not the Settings window, so it follows the saved list itself.
+        .onReceive(SiteChanges.shared.$revision) { _ in engines = Search.all }
+    }
+
+    private func addEngine() {
+        guard engineIsValid else { return }
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        Search.add(SearchEngine(
+            id: id(for: name), name: name,
+            queryTemplate: newTemplate.trimmingCharacters(in: .whitespaces)))
+        engines = Search.all
+        newName = ""; newTemplate = ""
     }
 
     private func addBang() {
+        guard !newBang.isEmpty, !newBangURL.isEmpty else { return }
         let result = Bangs.add(Bang(bang: newBang, newBang, newBangURL))
         switch result {
         case .rejected(let reason):
             bangError = reason
+            axAnnounce(reason)
         case .accepted:
             bangError = nil
             newBang = ""; newBangURL = ""
@@ -1116,6 +1123,7 @@ struct KeepLoadedRow: View {
                 get: { rule.subdomains },
                 set: { change(KeepLoadedRule(host: rule.host, subdomains: $0)) }
             )).toggleStyle(.checkbox)
+                .accessibilityLabel("Keep subdomains of \(rule.host) loaded")
             Button { change(nil) } label: { Image(systemName: "minus.circle") }
                 .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                 .accessibilityLabel("Stop keeping \(rule.host) loaded")

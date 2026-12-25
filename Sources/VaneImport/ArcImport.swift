@@ -841,17 +841,14 @@ extension ArcImport {
     /// The profile's favourites grid, appended to rather than replaced: a user who has
     /// already set Vane up keeps what they put there, and a second run adds nothing.
     ///
-    /// Capped at `Spaces.favouritesCap`, which is the same twelve tiles Arc draws and the
-    /// same number `Spaces.favourites` would silently trim back to on the next read — so what
-    /// the toast counts is what the grid will actually hold.
+    /// All of them: the grid holds more than Arc's twelve, so what does not come is only what
+    /// is already there.
     @MainActor private static func write(favourites urls: [URL], into profileID: UUID,
                                          counts: inout Counts) {
         let key = TabStore.defaultsKey(.favourite, profileID)
         let have = (UserDefaults.vane.stringArray(forKey: key) ?? []).compactMap(URL.init(string:))
         // The profile's own rule for this list: what is there first, Arc's after, deduped on
-        // the absolute string and capped at `Spaces.favouritesCap`. It has to be that rule —
-        // `Spaces.favourites` trims the key back to the cap on the next read, so anything
-        // past twelve written here would be counted in the toast and then quietly dropped.
+        // the absolute string.
         let merged = Spaces.mergedFavourites(existing: have, perSpace: [urls])
         let before = Set(have.map(\.absoluteString))
         let added = merged.filter { !before.contains($0.absoluteString) }
@@ -1000,11 +997,13 @@ extension ArcImport {
         try Task.checkCancellation()
         counts.noKey = scan.requiresKey && key == nil
 
-        // A fresh default profile is born with an empty first Space named after itself. Arc's
+        // A fresh profile is born with an empty first Space named after itself. Arc's
         // Spaces don't count it as a duplicate name, and it goes once they are written, so a
         // window showing it moves to an imported Space instead of being left with none.
-        let placeholder = scan.sidebar.spaces.contains(where: { ids[$0.profileDirectory] == ProfileManager.defaultID })
-            ? Spaces.emptyPlaceholder(in: ProfileManager.defaultID) : nil
+        var placeholders: [UUID: UUID] = [:]
+        for profileID in Set(scan.sidebar.spaces.compactMap { ids[$0.profileDirectory] }) {
+            placeholders[profileID] = Spaces.emptyPlaceholder(in: profileID)
+        }
         var gained: Set<UUID> = []
         var spaceIDs: [String: UUID] = [:]
         var created: Set<UUID> = []
@@ -1013,8 +1012,7 @@ extension ArcImport {
             try Task.checkCancellation()
             guard let profileID = ids[space.profileDirectory],
                   ProfileManager.shared.profiles.contains(where: { $0.id == profileID }) else { continue }
-            let ignoring = profileID == ProfileManager.defaultID ? placeholder : nil
-            if let id = try await write(space, into: profileID, ignoring: ignoring, update: update,
+            if let id = try await write(space, into: profileID, ignoring: placeholders[profileID], update: update,
                                         createdThisRun: created, counts: &counts) {
                 created.insert(id)
                 spaceIDs[space.id] = id
@@ -1023,9 +1021,9 @@ extension ArcImport {
         }
         // Still empty after the writes, with a real Space beside it: the placeholder goes.
         // A cancelled or fully skipped import keeps it, so the profile is never left bare.
-        if let placeholder, gained.contains(ProfileManager.defaultID),
-           Spaces.emptyPlaceholder(in: ProfileManager.defaultID) == placeholder {
-            Spaces.delete(placeholder, in: ProfileManager.defaultID)
+        for (profileID, placeholder) in placeholders
+        where gained.contains(profileID) && Spaces.emptyPlaceholder(in: profileID) == placeholder {
+            Spaces.delete(placeholder, in: profileID)
         }
         importRouting(scan.routing, unavailable: scan.routingUnavailable, spaceIDs: spaceIDs, counts: &counts)
         for (directory, urls) in scan.sidebar.favourites.sorted(by: { $0.key < $1.key }) {
@@ -1111,7 +1109,7 @@ extension ArcImport {
             else { throw CancellationError() }
         }
         try check()
-        let placeholder = profileID == ProfileManager.defaultID ? Spaces.emptyPlaceholder(in: profileID) : nil
+        let placeholder = Spaces.emptyPlaceholder(in: profileID)
         var gained: Set<UUID> = [], created: Set<UUID> = []
         defer { refreshSpaces(afterImporting: gained) }
         for space in sidebar.spaces {
@@ -1580,16 +1578,11 @@ extension ArcImport {
 
         // MARK: the favourites grid
         //
-        // `write(favourites:)` is this function over the profile's own list, so the cap the
-        // toast counts against is the cap `Spaces.favourites` trims the key back to.
+        // `write(favourites:)` is this function over the profile's own list.
         let held = (0..<10).compactMap { URL(string: "https://held\($0).example/") }
         let fromArc = (0..<10).compactMap { URL(string: "https://arc\($0).example/") }
-        assert("arc favourites: a grid that is nearly full takes what fits and no more",
-               Spaces.mergedFavourites(existing: held, perSpace: [fromArc]).count
-                   == Spaces.favouritesCap)
-        assert("arc favourites: the tiles already there keep their places",
-               Array(Spaces.mergedFavourites(existing: held, perSpace: [fromArc]).prefix(10))
-                   == held)
+        assert("arc favourites: all of them come in, after the tiles already there",
+               Spaces.mergedFavourites(existing: held, perSpace: [fromArc]) == held + fromArc)
 
         // MARK: what the user is told
         //

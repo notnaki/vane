@@ -181,6 +181,7 @@ import vane
             self.retireInlineContext()
             guard ok else {
                 self.problem = "Authentication was not completed. Try again and use your Mac login password if Touch ID is unavailable."
+                axAnnounce(self.problem ?? "")
                 return
             }
             self.unlockedProfile = profile

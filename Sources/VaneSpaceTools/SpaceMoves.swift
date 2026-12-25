@@ -73,13 +73,16 @@ extension Spaces {
         let profile = target.profileID
         let sameProfile = profile == store.profileID
         // A live Space takes the pages themselves; the rest go through its saved list.
+        let going = ids.compactMap { id -> (tab: Tab, url: URL)? in
+            guard !store.isTabLocked(id), let tab = store.tabs.first(where: { $0.id == id }),
+                  let url = tab.pinnedURL, TabAddress.restorable(url),   // home, not the wander
+                  accepts(target, tab, from: store) else { return nil }
+            return (tab: tab, url: url)
+        }
         var rows: [(tab: Tab, url: URL)] = []
-        store.movingTogether(Look.tabClose) {
+        store.movingTogether(Look.tabClose, leaving: going.map { $0.tab.id }) {
             var handed = false
-            for id in ids {
-                guard !store.isTabLocked(id), let tab = store.tabs.first(where: { $0.id == id }),
-                      let url = tab.pinnedURL, TabAddress.restorable(url),   // home, not the wander
-                      accepts(target, tab, from: store) else { continue }
+            for (tab, url) in going {
                 if sameProfile, SharedTabs.hand(tab, from: store, to: spaceID, as: kind, saving: false) {
                     handed = true
                 } else { rows.append((tab, url)) }
@@ -122,7 +125,7 @@ extension Spaces {
             }
         }
         guard !moving.isEmpty, ProfileManager.shared.updateSpace(space) else { return }
-        store.movingTogether(Look.tabClose) {
+        store.movingTogether(Look.tabClose, leaving: moving.map { $0.tab.id }) {
             for (tab, url) in moving {
                 TidyTitles.carry([url], from: store.profileID, to: profile, name: tab.workspaceName)
                 // A favourite is global, so moving one to a Space would take it out of every other

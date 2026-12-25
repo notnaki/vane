@@ -96,6 +96,17 @@ import XCTest
                        "a page that keeps clicking its way back to http is a loop")
     }
 
+    func testAHostThatOnlyRedirectsAnsweredHTTPSAsWell() {
+        let www = URL(string: "https://www.probe.example/")!
+        for round in 0..<3 {
+            XCTAssertEqual(HTTPSOnly.decide(url: http, isMainFrame: true, profileID: normal, now: now), .upgrade(https),
+                           "round \(round): it answered with a redirect to a page that loaded")
+            HTTPSOnly.noteCommitted(www, upgraded: ["probe.example"], profileID: normal, now: now)
+        }
+        XCTAssertEqual(HTTPSOnly.decide(url: http, isMainFrame: true, profileID: normal, now: now), .block(http),
+                       "pages that keep sending each other back to http are a loop")
+    }
+
     func testUpgradeAttemptsStayWithinTheirBrowsingSession() {
         for (source, destination) in isolationPairs {
             HTTPSOnly.forgetLoopState()

@@ -191,7 +191,8 @@ import vane
         if let deterministic = clean(suggested: suggested, pageTitle: pageTitle, sourceURL: sourceURL) {
             return deterministic
         }
-        guard junk else { return nil }  // fine as-is: do not spend 8s
+        // Fine as-is, or neither a title nor a site to go by: do not spend 8s.
+        guard junk, pageTitle?.isEmpty == false || sourceURL.host() != nil else { return nil }
         guard let answer = await AIHooks.filename(suggested, pageTitle,
                                                   sourceURL, isPrivate, nil) else { return nil }
         // AppleAI.safeFilename already ran. It is not the thing to rely on: it re-derives the
@@ -340,8 +341,10 @@ import vane
         // Deliberately the name **on disk**, not the name the server suggested: between the
         // two, Downloads may already have uniquified it, and the file we are about to move is
         // the truth.
+        // A file the page made itself has no source, and the folders it landed in say nothing
+        // about it: they would name it after the user's home folder.
         guard let better = await suggest(suggested: from.lastPathComponent, pageTitle: title,
-                                         sourceURL: item.source ?? from, file: from,
+                                         sourceURL: item.source ?? URL(fileURLWithPath: "/"), file: from,
                                          isPrivate: isPrivate || downloads?.profileID == Profile.incognito.id) else { return false }
         return apply(better, to: item, in: downloads)
     }

@@ -44,6 +44,15 @@ import VaneCore
         }
     }
 
+    /// A rule without `$third-party` stops the company's own page from opening too.
+    func testBuiltInListLeavesTheCompaniesOwnSitesOpen() throws {
+        let rules = try JSONDecoder().decode([BlockRule].self, from: Data(Blocker.convert(Blocker.builtin).json.utf8))
+        for site in ["mixpanel", "hotjar", "analytics\\.google", "optimizely"] {
+            let rule = try XCTUnwrap(rules.first { $0.trigger.urlFilter.contains(site) }, site)
+            XCTAssertEqual(rule.trigger.loadType, ["third-party"], site)
+        }
+    }
+
     func testDiagnosticsKeepLineNumbersAndCountReasons() {
         let result = Blocker.convert("! comment\n\n||ads.example^\n/(regex|alternative)/\nexample.com##+js(foo)\n||x.example^$redirect=noop\n")
         XCTAssertEqual(result.rules, 1)
@@ -75,7 +84,7 @@ import VaneCore
     }
 
     func testUnsupportedNegationsCannotBroadenOrInvertRules() {
-        for options in ["~image", "script,~script", "xmlhttprequest,~ping", "image,~other", "script,~document"] {
+        for options in ["script,~script", "xmlhttprequest,~ping", "image,~other", "script,~document", "~xmlhttprequest", "~image,~subdocument"] {
             let converted = Blocker.convert("||ads.example^$" + options)
             XCTAssertEqual(converted.rules, 0, options)
             XCTAssertEqual(converted.skipped, 1, options)
@@ -95,6 +104,15 @@ import VaneCore
         for text in ["||ads.example^$domain=a.com|~b.a.com", "invalid##.ad", "||ads.example^$domain=valid.com|bad/path", "a.com,~b.a.com##.ad"] {
             XCTAssertEqual(Blocker.convert(text).rules, 0, text)
             XCTAssertEqual(Blocker.convert(text).skipped, 1, text)
+        }
+    }
+
+    /// One `name.*` among the sites used to drop the rule for all of them.
+    func testNamesWithAnyEndingLeaveTheRuleToTheOtherSites() {
+        XCTAssertEqual(Blocker.rule(for: "a.com,shop.*,b.com##.ad")?.trigger.ifDomain, ["*a.com", "*b.com"])
+        XCTAssertEqual(Blocker.rule(for: "||ads.example^$domain=shop.*|a.com")?.trigger.ifDomain, ["*a.com"])
+        for text in ["shop.*##.ad", "~shop.*##.ad", "shop.*,~a.com##.ad", "||ads.example^$domain=shop.*", "||ads.example^$domain=~shop.*|~a.com"] {
+            XCTAssertEqual(Blocker.convert(text).rules, 0, text)
         }
     }
 
@@ -313,6 +331,20 @@ extension BlockerTests {
         let compiled = try await store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: result.json)
         XCTAssertNotNil(compiled)
         try await store.removeContentRuleList(forIdentifier: id)
+    }
+
+    /// Each exception cancels what comes before it, so the order says what a site keeps.
+    func testPageExceptionsAndImportantRulesTakeTheirPlaceInTheList() throws {
+        let result = Blocker.convertSources(["||ads.example^\n##.generic\na.example##.own\n||strong.example^$third-party,important",
+                                             "@@||shop.example^$generichide\n@@||b.example^$ghide\n@@||c.example^$elemhide\n@@||d.example^$document\n@@||ok.example^"])
+        XCTAssertEqual(result.skipped, 0)
+        XCTAssertEqual(result.rules, 9)
+        let rules = try JSONDecoder().decode([BlockRule].self, from: Data(result.json.utf8))
+        XCTAssertEqual(rules.map { $0.action.selector ?? $0.trigger.ifDomain?.joined(separator: " ") ?? $0.action.type },
+                       [".generic", "*shop.example *b.example", ".own", "*c.example", "block", "ignore-previous-rules", "block", "*d.example"])
+        XCTAssertEqual(rules[6].trigger.loadType, ["third-party"])
+        XCTAssertEqual(Blocker.convert("@@||shop.example^$generichide\n@@||shop.example^$generichide,badfilter").rules, 0)
+        XCTAssertEqual(Blocker.convert("@@||shop.example/page^$generichide\n@@||shop.example^$important").skipped, 2)
     }
 
     func testBadfilterRejectsRepeatedOrderSensitiveOptionsWithoutRemovingDifferentRule() {

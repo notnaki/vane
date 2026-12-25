@@ -119,6 +119,7 @@ extension ExtensionUserScriptsAPI {
     }
 
     /// The guard expression and the joined code, or nil when nothing should run.
+    /// As in Chrome, a page matches by `matches` or by `includeGlobs`; content scripts need both.
     private nonisolated static func guarded(_ script: [String: Any], allowed: [String], denied: [String]) -> (String, String)? {
         let code = (script["js"] as? [[String: Any]] ?? []).compactMap { $0["code"] as? String }
         guard !code.isEmpty, !allowed.isEmpty, code.allSatisfy(parses) else { return nil }
@@ -131,7 +132,7 @@ extension ExtensionUserScriptsAPI {
         let test = """
             (([matches, excluded, included, excludedGlobs, allowed, denied]) => {
               const url = location.href.split('#')[0], any = list => list.some(pattern => new RegExp(pattern).test(url));
-              return any(matches) && !any(excluded) && (!included.length || any(included)) && !any(excludedGlobs) && any(allowed) && !any(denied);
+              return (any(matches) || any(included)) && !any(excluded) && !any(excludedGlobs) && any(allowed) && !any(denied);
             })([\(rules.joined(separator: ", "))])
             """
         return (test, code.joined(separator: "\n;\n"))

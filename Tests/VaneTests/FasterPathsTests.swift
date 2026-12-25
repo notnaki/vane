@@ -142,6 +142,35 @@ import XCTest
         XCTAssertEqual(paths(saved(spaces[1]).tabURLs), ["3"])
     }
 
+    func testMovingTheTabOnScreenWithOthersWakesNoneOfThem() async {
+        for loaded in [true, false] {
+            let (store, spaces) = fixture(tabs: 5)
+            if loaded { store.switchTo(space: spaces[1]); store.switchTo(space: spaces[0]) }
+            store.current = store.tabs[0].id
+            let moving = Array(store.tabs[0...2]), next = store.tabs[3]
+            XCTAssertTrue(moving.dropFirst().allSatisfy { $0.suspended })
+            await SpaceToolsHooks.moveTabsAsync(moving.map(\.id), spaces[1].id, .today, store)
+            XCTAssertFalse(store.tabs.contains { tab in moving.contains { $0 === tab } })
+            XCTAssertEqual(store.current, next.id, "the first row that stays")
+            XCTAssertTrue(moving.dropFirst().allSatisfy { $0.suspended }, "a sleeping tab is not loaded on its way out")
+        }
+    }
+
+    func testMovingTwoPagesAtOneAddressAsksForTheOneThatCloses() {
+        let (store, spaces) = fixture(tabs: 2)
+        let twin = Tab(profileID: store.profileID)
+        twin.park(url: URL(string: "https://t.example/0")!, Parked(title: "Page 0"))
+        store.tabs.append(twin)
+        store.syncShapes()
+        store.switchTo(space: spaces[1]); store.switchTo(space: spaces[0])
+        XCTAssertEqual(store.reloading(store.tabs.map(\.id), movedTo: spaces[1].id, as: .today), [twin.id])
+        // Also when the first is a pinned tab that has gone elsewhere, and is sent home by the move.
+        store.tabs[0].kind = .pinned
+        store.tabs[0].replaceHome(with: URL(string: "https://t.example/0")!)
+        store.tabs[0].park(url: URL(string: "https://t.example/away")!, Parked(title: "Away"))
+        XCTAssertTrue(store.reloading([store.tabs[0].id, twin.id], movedTo: spaces[1].id, as: .today).contains(twin.id))
+    }
+
     // MARK: Sync
 
     func testSyncedRowsAreFoundByIndexEvenWithADuplicateIdentity() async throws {

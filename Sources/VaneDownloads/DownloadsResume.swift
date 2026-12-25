@@ -149,6 +149,8 @@ extension Downloads {
         item.status = .running
         item.state = .running
         item.pausedByUser = false
+        // From the disk: WebKit's own count can hold the first part twice (see `finish`).
+        item.resumedFrom = item.url.flatMap { Self.validFileSize($0) } ?? 0
         saveList()
         item.resumePending = true
         resumeWebView(for: item).resumeDownload(fromResumeData: data) { [weak self] d in
@@ -188,6 +190,12 @@ extension Downloads {
     /// for up to two seconds. Ugly, and the only difference between a resumable download
     /// and a dead one on ⌘Q.
     func pauseAllDownloads() {
+        // Nothing private is remembered, so nobody could finish these after a quit: they go,
+        // half-written files included, as when the last private window closes.
+        if profileID == Profile.incognito.id {
+            for item in items where item.status.isLive { cancel(item) }
+            return
+        }
         let pending = items.filter { $0.status == .running || ($0.pausedByUser && $0.status == .paused) }
         guard !pending.isEmpty else { return }
         for i in pending where i.status == .running { pauseDownload(i) }

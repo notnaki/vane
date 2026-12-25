@@ -230,8 +230,11 @@ struct RootView: View {
         .onChange(of: browser.externalOpen) { settings = false; mac = false; archive = false; themeDemo = false; switcherDemo = false }
         .task { if onboarded { search() }; demo() }
         .userActivity(NSUserActivityTypeBrowsingWeb, isActive: browser.selected.map { browser.goesToOtherDevices($0) } ?? false) { activity in
-            activity.webpageURL = browser.selected?.url
-            activity.title = browser.selected?.title
+            // Checked again: this can run once another tab is in front, and an address that isn't
+            // a web page's would end the app here.
+            guard let tab = browser.selected, browser.goesToOtherDevices(tab) else { return }
+            activity.webpageURL = tab.url.withoutSignIn
+            activity.title = tab.title
         }
         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
             // As a link from another app: the search sheet stays away while Vane comes forward.
@@ -356,6 +359,8 @@ struct BottomBar: View {
             }
         }
         .onChange(of: browser.externalOpen) { sharing = false }
+        // The page being shared left the screen: closed itself, or its folder locked while Vane was away.
+        .onChange(of: browser.selectedID) { sharing = false; MacBackupImport.share?.presentingViewController?.dismiss(animated: true) }
         .sheet(isPresented: $sharing) { if let url = browser.selected?.url { ShareSheet(items: browser.selected.map(shareItems) ?? [url]).presentationDetents([.medium, .large]) } }
     }
 
@@ -580,8 +585,8 @@ struct PageMenu: View {
             item(tab.reading == nil ? "Reader" : "Close Reader", tab.reading == nil ? "doc.plaintext" : "doc.plaintext.fill") {
                 if tab.reading != nil { tab.reading = nil } else {
                     let url = tab.url
-                    // Left for another page while the article was read: that page's Reader isn't this one.
-                    Task { let article = await tab.article(); guard tab.url == url else { return }; tab.reading = article; noArticle = article == nil }
+                    // Left for another page or tab while the article was read: that one's Reader isn't this one's.
+                    Task { let article = await tab.article(); guard tab.url == url else { return }; tab.reading = article; noArticle = article == nil && browser.selectedID == tab.id }
                 }
             }
             item(tab.translation == nil ? "Translate Page" : "Show Original", "translate") { PageTranslator.shared.toggle(tab) }
@@ -1146,8 +1151,7 @@ struct SearchSheet: View {
         let pinned = keeps ? library.pinned(space: space!.id) : []
         let folders = keeps ? library.folders(space: space!.id) : []
         let today = folders.filter(\.today)
-        var seen = Set<URL>()
-        let recent = space?.isIncognito == true ? [] : Array(browser.allHistory.filter { seen.insert($0.url).inserted }.prefix(6))
+        let recent = space?.isIncognito == true ? [] : browser.recentPages(6)
         VStack(alignment: .leading, spacing: 8) {
             if UIPasteboard.general.hasStrings || UIPasteboard.general.hasURLs {
                 // The system's paste button reads the clipboard without the paste prompt; it goes straight there.
@@ -1161,7 +1165,7 @@ struct SearchSheet: View {
                 section("Favourites")
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 12) {
                     ForEach(favourites.prefix(12)) { link in
-                        Button { browser.editing = nil; browser.open(link.url, home: link.url, shared: library.spaceIDs(profile: space!.profileID)) } label: {
+                        Button { browser.open(link.url, home: link.url, shared: library.spaceIDs(profile: space!.profileID)) } label: {
                             VStack(spacing: 5) {
                                 SiteIcon(url: link.url, size: 24)
                                     .frame(maxWidth: .infinity).frame(height: 52)
@@ -1176,11 +1180,11 @@ struct SearchSheet: View {
             }
             if !pinned.isEmpty || folders.contains(where: { !$0.today }), let space {
                 section("Pinned · \(space.name)")
-                VStack(spacing: 2) { PinnedRows(space: space.id) { link in browser.editing = nil; browser.open(link.url, home: link.url) } }
+                VStack(spacing: 2) { PinnedRows(space: space.id) { link in browser.open(link.url, home: link.url) } }
             }
             if !today.isEmpty {
                 section("Today")
-                VStack(spacing: 2) { ForEach(today) { FolderView(folder: $0) { link in browser.editing = nil; browser.open(link.url, home: link.url) } } }
+                VStack(spacing: 2) { ForEach(today) { FolderView(folder: $0) { link in browser.open(link.url, home: link.url) } } }
             }
             if !recent.isEmpty {
                 section("Recently Visited")
@@ -1771,7 +1775,7 @@ struct HistoryView: View {
         // By day, newest first, as Safari lists it.
         // Only this device's own visits can go one by one; synced ones clear from Settings.
         // With history sync on, a page deleted here would stay on the other devices: Clear History covers those.
-        let own = library.syncHistory ? [] : Set(browser.history)
+        let own = !library.syncHistory   // and then no synced ones are listed
         let days = Dictionary(grouping: visits) { Calendar.current.startOfDay(for: $0.at) }.sorted { $0.key > $1.key }
         List {
             ForEach(days, id: \.key) { day, visits in
@@ -1791,13 +1795,13 @@ struct HistoryView: View {
                             }
                         }
                         .foregroundStyle(.primary)
-                        .swipeActions { if own.contains(visit) { Button("Delete", role: .destructive) { browser.forget(visit) } } }
+                        .swipeActions { if own { Button("Delete", role: .destructive) { browser.forget(visit) } } }
                     }
                 }
             }
         }
         .searchable(text: $query)
-        .overlay { if browser.allHistory.isEmpty { ContentUnavailableView("No History", systemImage: "clock") } }
+        .overlay { if browser.history.isEmpty, browser.syncedHistory().isEmpty { ContentUnavailableView("No History", systemImage: "clock") } }
         .navigationTitle("History")
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
             today = Calendar.current.startOfDay(for: .now)

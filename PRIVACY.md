@@ -1,6 +1,6 @@
 # Vane Privacy Policy
 
-Effective and last updated: **23 December 2026**
+Effective and last updated: **25 December 2026**
 
 This policy covers the Vane macOS browser, the Vane iOS app, and its [project website](https://vane.so/), maintained by [notnaki](https://github.com/notnaki). It describes the current implementation in this repository. Older releases and third-party builds may behave differently.
 

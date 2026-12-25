@@ -46,6 +46,7 @@ struct SpaceTemplatesSheet: View {
                         } else {
                             HStack {
                                 TextField("Template name", text: $rename).textFieldStyle(.roundedBorder)
+                                    .onSubmit { if !model.busy, rename != selected.name { model.rename(name: rename) } }
                                 Button("Rename") { model.rename(name: rename) }.disabled(model.busy || rename == selected.name)
                             }
                         }
@@ -126,6 +127,8 @@ struct SpaceTemplatesSheet: View {
         .onChange(of: store.creatingSpace) {
             if model.request.creatingSpace && !store.creatingSpace { model.cancel(); dismiss() }
         }
+        .onChange(of: model.message) { if !model.message.isEmpty { axAnnounce(model.message) } }
+        .onChange(of: model.notice) { if !model.notice.isEmpty { axAnnounce(model.notice) } }
         .onDisappear { model.cancel() }
         .alert("Delete this template?", isPresented: $confirmingDelete) {
             Button("Delete", role: .destructive) { model.delete() }
@@ -156,6 +159,7 @@ struct SpaceTemplatesSheet: View {
                                             in: .rect(cornerRadius: Look.pillRadius))
                         }.buttonStyle(TactileButtonStyle(scales: false)).disabled(model.busy)
                             .accessibilityLabel("Template \(template.name), \(counted(template.layout.tabs.count, "tab"))")
+                            .accessibilityAddTraits(!model.saving && model.selection == template.id ? .isSelected : [])
                     }
                     if model.templates.isEmpty {
                         Text("No saved templates yet.").foregroundStyle(.secondary).font(.callout).padding(.top, 12)

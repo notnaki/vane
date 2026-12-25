@@ -409,7 +409,8 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "release $TAG exists — replacing its assets"
             gh release upload "$TAG" Vane.dmg Vane.zip --clobber
-            gh release edit "$TAG" --prerelease="$PRE" "$@"
+            # `gh release create` uploads into a draft: an attempt that stopped there left one.
+            gh release edit "$TAG" --draft=false --prerelease="$PRE" "$@"
           else
             gh release create "$TAG" Vane.dmg Vane.zip --verify-tag --generate-notes --prerelease="$PRE" "$@"
           fi

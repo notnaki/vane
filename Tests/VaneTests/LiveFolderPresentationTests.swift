@@ -13,6 +13,12 @@ final class LiveFolderPresentationTests: XCTestCase {
         XCTAssertEqual(row.state, .open)
     }
 
+    func testASearchCutShortIsKnown() {
+        XCTAssertTrue(GitHub.incomplete(Data(#"{"total_count":2,"incomplete_results":true,"items":[]}"#.utf8)))
+        XCTAssertFalse(GitHub.incomplete(Data(#"{"total_count":0,"incomplete_results":false,"items":[]}"#.utf8)))
+        XCTAssertFalse(GitHub.incomplete(Data("<html>".utf8)))
+    }
+
     func testOnlyPullRequestPagesBecomeRows() throws {
         let data = Data(#"{"items":[{"html_url":"javascript:alert(1)","title":"x","number":1},{"html_url":"https://evil.example/a/b/pull/2","title":"y","number":2},{"html_url":"https://github.com/notnaki/vane/pull/195","title":"z","number":195}]}"#.utf8)
         XCTAssertEqual(try XCTUnwrap(GitHub.decode(data)).map(\.url), [url])
@@ -172,8 +178,50 @@ final class LiveFolderPresentationTests: XCTestCase {
             for _ in 0..<5 { receive([], live: live, folder: folder) }
             XCTAssertTrue(store.tabs.contains { $0 === row })
             peer.current = nil
+            MediaState.shared.asking.remove(row.id)  // the page has said that it plays no video
             for _ in 0..<5 { receive([], live: live, folder: folder) }
             XCTAssertFalse(store.tabs.contains { $0 === row }, "gone once nobody is reading it")
+        }
+    }
+
+    func testARowNobodyOpenedIsNotAClosedTab() throws {
+        try withFixture { store, live, folder in
+            receive([1, 2], live: live, folder: folder)
+            let read = try XCTUnwrap(store.tabs.first { store.rowURL($0.id.uuidString)?.hasSuffix("/2") == true })
+            read.park(url: URL(string: "https://github.com/fixture/project/pull/2")!, Parked(title: "PR 2", state: Data([1])))
+            for _ in 0..<2 { receive([], live: live, folder: folder) }
+            XCTAssertTrue(store.tabs.isEmpty)
+            XCTAssertEqual(ClosedTabs.stack.filter { $0.profileID == store.profileID }.map(\.url.lastPathComponent), ["2"])
+            ClosedTabs.forget(profileID: store.profileID)
+        }
+    }
+
+    func testRefreshKeepsAClosedPullRequestInACall() throws {
+        try withFixture { store, live, folder in
+            receive([1], live: live, folder: folder)
+            let row = try XCTUnwrap(store.tabs.first)
+            row.inMeetCall = true
+            for _ in 0..<4 { receive([], live: live, folder: folder) }
+            XCTAssertTrue(store.tabs.contains { $0 === row })
+            row.inMeetCall = false
+            for _ in 0..<2 { receive([], live: live, folder: folder) }
+            XCTAssertFalse(store.tabs.contains { $0 === row })
+        }
+    }
+
+    func testALockedFolderTakesItsClosedRowsOnceUnlocked() throws {
+        try withFixture { store, live, folder in
+            store.folderAuthentication = FolderAuthentication { _, reply in reply(true); return nil }
+            receive([1, 2], live: live, folder: folder)
+            store.pins.edit(folder: folder.id) { $0.requiresAuthentication = true }
+            XCTAssertTrue(store.isFolderLocked(folder.id))
+            for _ in 0..<4 { receive([2], live: live, folder: folder) }
+            XCTAssertEqual(store.pins.children(of: folder.id).count, 2)
+            store.folderAuthentication.unlock(folder.id, profile: store.profileID, reason: "") { _ in }
+            store.folderDisclosureSettles = 0
+            for _ in 0..<2 { receive([2], live: live, folder: folder) }
+            XCTAssertEqual(store.pins.children(of: folder.id).compactMap(store.rowURL),
+                           ["https://github.com/fixture/project/pull/2"])
         }
     }
 

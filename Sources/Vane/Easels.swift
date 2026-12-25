@@ -160,12 +160,13 @@ nonisolated enum EaselIntentContext {
     }
 
     package enum Failure: LocalizedError {
-        case damaged, invalid, tooLarge, missing, loading, exiting
+        case damaged, invalid, tooLarge, full, missing, loading, exiting
         package var errorDescription: String? {
             switch self {
             case .damaged: "The saved Easels could not be read. The original file has been kept. Restore it from a backup, then choose Retry."
             case .invalid: "This Easel contains unsupported or invalid content."
             case .tooLarge: "This Easel is too large. Use fewer or smaller images."
+            case .full: "This Easel is full: it holds \(EaselStore.itemLimit) items, and each pen stroke is one. Delete some, or carry on in a new Easel."
             case .missing: "This Easel no longer exists."
             case .loading: "Easels are still loading. Try again."
             case .exiting: "Vane is finishing a restore or quit. Try again when it finishes."
@@ -173,6 +174,7 @@ nonisolated enum EaselIntentContext {
         }
     }
     package struct Archive: Codable, Sendable { package var version = 1; package var boards: [EaselBoard] }
+    package nonisolated static let itemLimit = 256
     package nonisolated static let canvasWidth = 6000.0
     package nonisolated static let canvasHeight = 4000.0
     package nonisolated static let imageLimit = 8 * 1024 * 1024
@@ -535,8 +537,9 @@ nonisolated enum EaselIntentContext {
         try data.write(to: url, options: .atomic)
     }
     package nonisolated static func validate(_ board: EaselBoard) throws {
+        guard board.items.count <= itemLimit else { throw Failure.full }
         guard board.version == 1, board.title.count <= 200, board.modified.timeIntervalSince1970.isFinite,
-              board.items.count <= 256, Set(board.items.map(\.id)).count == board.items.count else { throw Failure.invalid }
+              Set(board.items.map(\.id)).count == board.items.count else { throw Failure.invalid }
         for item in board.items {
             try item.style?.validate()
             guard [item.x, item.y, item.width, item.height].allSatisfy(\.isFinite),

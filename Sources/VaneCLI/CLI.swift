@@ -172,7 +172,8 @@ enum CLI {
     }
 
     /// `changes`: an action's reply, whose `text` is what changed (or the old plain answer).
-    enum Output { case plain, changes, tabs, windows, spaces, commands, settings, cookies, network, methods(String?), image(String), pdf(String), movie(String) }
+    /// `value`: something read from the page, where nothing there is `null`, not `ok`.
+    enum Output { case plain, value, changes, tabs, windows, spaces, commands, settings, cookies, network, methods(String?), image(String), pdf(String), movie(String) }
 
     /// The most words after its own name each command takes, and the options it has beyond
     /// `common`. Anything more is refused: `close t3 t4` that closed t3 alone looked done.
@@ -206,7 +207,7 @@ enum CLI {
         // An unknown command gets its own error below.
         guard let (most, options) = takes[name] else { return }
         let words = a.positional.dropFirst(page ? 2 : 1)
-        // `wait --load networkidle` is agent-browser's.
+        // `wait --load networkidle` is agent-browser's `--idle`.
         if words.count > most, !(name == "browse wait" && a.has("--load") && words.count == 1) {
             throw Failure.refused("vane \(name) doesn't take “\(words.dropFirst(most).first ?? "")”; put text with spaces in quotes (`vane help` lists commands)")
         }
@@ -314,7 +315,7 @@ enum CLI {
             for key in ["--url", "--text", "--selector", "--fn", "--timeout"] {
                 if let value = a.value(key) { extra[String(key.dropFirst(2))] = value }
             }
-            if a.has("--idle") { extra["idle"] = true }
+            if a.has("--idle") || p.first == "networkidle" { extra["idle"] = true }
             return make("wait", extra)
         case "snapshot":
             var extra: [String: Any] = ["interactive": a.has("-i") || a.has("--interactive")]
@@ -328,9 +329,9 @@ enum CLI {
             if what == "attr" {
                 // agent-browser's order: the element first, then the attribute.
                 let selector = try need("SELECTOR")
-                return make("get", ["what": what, "selector": selector, "name": try need("NAME")])
+                return make("get", ["what": what, "selector": selector, "name": try need("NAME")], .value)
             }
-            return make("get", ["what": what, "selector": try need("SELECTOR")])
+            return make("get", ["what": what, "selector": try need("SELECTOR")], .value)
         case "find":
             var extra: [String: Any] = ["by": try need("role|text|label"), "value": try need("VALUE")]
             if let name = a.value("--name") { extra["name"] = name }
@@ -394,7 +395,7 @@ enum CLI {
             let kind = try need("local|session")
             guard kind == "local" || kind == "session" else { throw Failure.refused("vane browse storage local|session …") }
             switch p.first ?? "get" {
-            case "get": return make("storage", p.count > 1 ? ["kind": kind, "key": p[1]] : ["kind": kind])
+            case "get": return make("storage", p.count > 1 ? ["kind": kind, "key": p[1]] : ["kind": kind], .value)
             case "set":
                 guard p.count == 3 else { throw Failure.refused("vane browse storage \(kind) set KEY VALUE") }
                 return make("storage.set", ["kind": kind, "key": p[1], "value": p[2]])
@@ -418,20 +419,20 @@ enum CLI {
             }
         case "eval":
             let source = try need("JS")
-            return make("eval", ["js": source == "-" ? try stdin() : source, "pageWorld": a.has("--page-world")])
+            return make("eval", ["js": source == "-" ? try stdin() : source, "pageWorld": a.has("--page-world")], .value)
         default: throw Failure.refused("unknown browse command \(sub)\n\n" + usage)
         }
     }
 
     /// `fill @e1 ada @e2 secret`: ref and text pairs, filled in order. Nil for the one-field
-    /// form, `fill SEL TEXT…`, whose words make one text. Refs in every other place with a
-    /// word missing (`fill @e1 ada @e2`) are refused, never typed as "ada @e2".
+    /// form, `fill SEL TEXT…`, whose words make one text. A later ref that doesn't fit the pairs
+    /// (`fill @e1 ada @e2`, `fill @e1 Ada Lovelace @e2 x`) is refused, never typed as text.
     static func fillPairs(_ words: [String]) throws -> [[String]]? {
         func ref(_ word: String) -> Bool { word.hasPrefix("@e") && (Int(word.dropFirst(2)) ?? 0) > 0 }
         let leads = stride(from: 0, to: words.count, by: 2).map { words[$0] }
-        guard words.count >= 3, leads.allSatisfy(ref) else { return nil }
-        guard words.count.isMultiple(of: 2) else {
-            throw Failure.refused("vane browse fill: \(words.last!) has no text; fill takes REF TEXT pairs (quote text with spaces)")
+        guard words.count >= 3, ref(words[0]), words.dropFirst().contains(where: ref) else { return nil }
+        guard words.count.isMultiple(of: 2), leads.allSatisfy(ref) else {
+            throw Failure.refused("vane browse fill takes one text after each ref; quote text with spaces: fill @e1 \"two words\" @e2 more")
         }
         return stride(from: 0, to: words.count, by: 2).map { [words[$0], words[$0 + 1]] }
     }
@@ -502,7 +503,8 @@ enum CLI {
             let shown = value is String ? try render(value, as: .plain)
                 : String(decoding: try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed, .withoutEscapingSlashes]), as: UTF8.self)
             return shown + "\n" + text
-        case .plain:
+        case .value where result == nil || result is NSNull: return "null"
+        case .plain, .value:
             switch result {
             case let s as String: return s
             // 1 and 0 are numbers, not true and false: only a real boolean is printed as one.
@@ -525,11 +527,11 @@ enum CLI {
         guard JSONSerialization.isValidJSONObject(request) else {
             throw Failure.refused("the request's parameters aren't plain JSON (NaN, Infinity or a date?)")
         }
-        let existing = directories.map { $0 + "/" + socketName }.first { path in
+        let existing = directories.map { $0 + "/" + socketName }.filter { path in
             var info = stat()
             return lstat(path, &info) == 0 || errno == EPERM || errno == EACCES
         }
-        guard let path = existing else {
+        guard var path = existing.first else {
             throw Failure.unreachable("Vane isn't running, or agent control is off: turn on Settings → Advanced → "
                 + "Allow agents to control Vane. (Looked in \(directories.joined(separator: ", ")).)")
         }
@@ -537,7 +539,13 @@ enum CLI {
         defer { close(fd) }
         var on: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-        guard connect(fd, to: path) == 0 else {
+        var connected = connect(fd, to: path)
+        // A Vane that has quit leaves its socket's file behind: another may be running further on.
+        for other in existing.dropFirst() where connected != 0 && errno == ECONNREFUSED {
+            path = other
+            connected = connect(fd, to: path)
+        }
+        guard connected == 0 else {
             let reason = errno == EPERM || errno == EACCES
                 ? "macOS didn't let this terminal reach Vane's data folder; allow it to access data from other apps"
                 : "Vane isn't running (\(String(cString: strerror(errno))))"
@@ -604,7 +612,8 @@ enum CLI {
             }
             return true
         }
-        guard sent else { throw Failure.unreachable("Vane closed the connection") }
+        // Vane hung up on the request: what it said first is still there to read, then the end.
+        if !sent { shutdown(fd, SHUT_WR) }
         var reply = Data()
         var chunk = [UInt8](repeating: 0, count: 65_536)
         // Only the new chunk is scanned: rescanning the whole reply made large screenshots quadratic.
@@ -727,7 +736,7 @@ enum CLI {
 
         page (vane browse CMD [--tab tN|SITE|TITLE]; the active tab otherwise):
           open URL | back | forward | reload | url | title
-          wait [--load|--idle|--url GLOB|--text T|--selector S|--fn JS] [--timeout S]   (default: page load)
+          wait [--load|--idle|--url GLOB|--text T|--selector S|--fn JS] [--timeout S]   (default: page load, 10 s; at most 600)
           snapshot [-i] [--all] [--urls] [--selector S] [--depth N]   (-i on a big page: what's on screen; --all for the rest)
           read (main content as Markdown)   text [SEL]   get attr SEL NAME | get value|html|box SEL   find role|text|label VALUE [--name N]
           screenshot [--full] [--el SEL] [-o FILE]    pdf -o FILE

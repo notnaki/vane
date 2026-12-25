@@ -49,7 +49,8 @@ public enum AddressText {
         // typo like "exmaple.con" still navigates. An intranet's own endings have to.
         // A single word is a device on the network only with a port: `raspberrypi:8123`, not `16:9`.
         guard labels.count > 1, let tld = labels.last else { return hasPort && host.contains(where: \.isLetter) }
-        guard tld.count >= 2, tld.allSatisfy(\.isLetter) else { return false }
+        // An international ending as other programs write it: `xn--e1afmkfd.xn--p1ai`.
+        guard tld.count >= 2, tld.allSatisfy(\.isLetter) || tld.lowercased().hasPrefix("xn--") else { return false }
         return hasPort || s.contains("/") || !fileTypes.contains(tld.lowercased())
     }
 

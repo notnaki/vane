@@ -1324,7 +1324,8 @@ extension BrowserImport {
             rows.append(.init("square.stack", "\(layout.spaces.formatted()) Space\(layout.spaces == 1 ? "" : "s") and "
                 + "\(layout.favourites.formatted()) favourite\(layout.favourites == 1 ? "" : "s") imported"))
             if layout.spacesSkipped > 0 {
-                rows.append(.init("minus", "\(layout.spacesSkipped.formatted()) Spaces already existed by name and were kept as they were"))
+                rows.append(.init("minus", layout.spacesSkipped == 1 ? "1 Space already existed by name and was kept as it was"
+                    : "\(layout.spacesSkipped.formatted()) Spaces already existed by name and were kept as they were"))
             }
         }
         if let issue = result.libraryIssue { rows.append(.init("exclamationmark.triangle", issue, tint: .orange)) }

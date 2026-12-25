@@ -40,6 +40,7 @@ import VaneSettingsKit
 
     static func show(for host: ExtensionHost = .shared) {
         if let window = windows[host.profileID] {
+            if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate()
             NotificationCenter.default.post(name: presentationRequest, object: host.profileID)
@@ -228,6 +229,7 @@ struct ExtensionManagementView: View {
                 importFolder(folder)
                 return true
             } isTargeted: { dropTargeted = $0 }
+            .onChange(of: importError) { if let importError { axAnnounce(importError) } }
     }
 
     // MARK: vane://settings/extensions

@@ -46,16 +46,28 @@ extension EaselSession {
         return true
     }
     package func undo() { if let selected {
+        saveDrafts()
         if repository.background { performAsync { [self] in try await repository.undoAsync(selected); pruneLiveItems() } }
         else { perform { try repository.undo(selected) }; pruneLiveItems() }
     } }
     package func redo() { if let selected {
+        saveDrafts()
         if repository.background { performAsync { [self] in try await repository.redoAsync(selected); pruneLiveItems() } }
         else { perform { try repository.redo(selected) }; pruneLiveItems() }
     } }
-    package func paste() {
-        let clipboard = NSPasteboard.general
-        if let image = NSImage(pasteboard: clipboard) {
+    package func addPicture(_ file: URL) {
+        perform {
+            guard let image = NSImage(contentsOf: file) else { throw EaselStore.Failure.invalid }
+            add(try EaselWindow.imageItem(image, title: file.lastPathComponent))
+        }
+    }
+    package func paste(from clipboard: NSPasteboard = .general) {
+        // Finder copies a file with its icon, which NSImage would take for the picture.
+        let files = clipboard.readObjects(forClasses: [NSURL.self], options: [
+            .urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: NSImage.imageTypes]) as? [URL] ?? []
+        if !files.isEmpty {
+            for file in files { addPicture(file) }
+        } else if let image = NSImage(pasteboard: clipboard) {
             perform { add(try EaselWindow.imageItem(image)) }
         } else if let text = clipboard.string(forType: .string) {
             let url = EaselItem.webURL(text.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -129,10 +141,26 @@ extension EaselWindow {
         guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               pixels.width <= 16_000, pixels.height <= 16_000,
               pixels.width * pixels.height <= 32_000_000,
-              let png = NSBitmapImageRep(cgImage: pixels).representation(using: .png, properties: [:]),
-              png.count <= EaselStore.imageLimit else { throw EaselStore.Failure.tooLarge }
+              let data = encoded(pixels) else { throw EaselStore.Failure.tooLarge }
         let width = min(520, max(120, image.size.width))
         let height = min(1600, max(100, width * image.size.height / image.size.width + 44))
-        return EaselItem(kind: .image, text: title, source: source, image: png, width: width, height: height)
+        return EaselItem(kind: .image, text: title, source: source, image: data, width: width, height: height)
+    }
+
+    /// PNG keeps every pixel. A photo too large for that is kept as a JPEG rather than refused.
+    static func encoded(_ pixels: CGImage) -> Data? {
+        if let png = NSBitmapImageRep(cgImage: pixels).representation(using: .png, properties: [:]),
+           png.count <= EaselStore.imageLimit { return png }
+        // On white, as the card shows it: a JPEG has no transparency.
+        guard let space = CGColorSpace(name: CGColorSpace.displayP3),
+              let context = CGContext(data: nil, width: pixels.width, height: pixels.height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        let bounds = CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height)
+        context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(bounds)
+        context.draw(pixels, in: bounds)
+        guard let flat = context.makeImage(),
+              let jpeg = NSBitmapImageRep(cgImage: flat).representation(using: .jpeg, properties: [.compressionFactor: 0.8]),
+              jpeg.count <= EaselStore.imageLimit else { return nil }
+        return jpeg
     }
 }

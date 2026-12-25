@@ -44,6 +44,14 @@ import SwiftUI
     /// the sheet can reach `press(_:)` and the text.
     package final class Panel: NSPanel {
         weak var alert: StyledAlert?
+
+        /// Escape on a card with no button for it. Return's button is then the only one, or
+        /// the one that changes nothing ("Go Back", "Don’t Allow", a "Cancel" put first).
+        override package func cancelOperation(_ sender: Any?) {
+            guard let alert, let button = alert.buttons.first(where: { $0.keyEquivalent == "\u{1b}" })
+                    ?? alert.buttons.first(where: { $0.keyEquivalent == "\r" }) else { return }
+            alert.press(button.title)
+        }
     }
 
     package init() { window.alert = self }
@@ -129,6 +137,8 @@ import SwiftUI
 
     private func focusInitialResponder() {
         if let first = window.initialFirstResponder { window.makeFirstResponder(first) }
+        // VoiceOver lands on a field or a button and says only that. NSAlert reads its text out.
+        axAnnounce([messageText, informativeText].filter { !$0.isEmpty }.joined(separator: ". "))
     }
 
     /// Never call this from inside a SwiftUI action (a `Button` closure): SwiftUI queues the

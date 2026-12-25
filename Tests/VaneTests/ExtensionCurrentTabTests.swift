@@ -52,7 +52,11 @@ import XCTest
         try await page.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) as? String
     }
 
-    func testPopupHasNoCurrentTabAndATabPageHasItself() async throws {
+    func testPopupHasNoCurrentTabAndATabPageHasItself() async throws { try await running { try await self.check() } }
+
+    func testTheFirstExtensionDoesNotHearThatTheTabInFrontWasSwitchedTo() async throws { try await running { try await self.checkTabInFront() } }
+
+    private func running(_ check: () async throws -> Void) async throws {
         let loop = try await NativeFixtureApplicationLoop.acquire(activationPolicy: .accessory)
         var failure: (any Error)?
         do { try await check() } catch { failure = error }
@@ -62,7 +66,7 @@ import XCTest
         if let failure { throw failure }
     }
 
-    private func check() async throws {
+    private func openWindow() -> (store: TabStore, tab: Tab) {
         let store = TabStore(profileID: profile, session: [])
         let window = NSWindow(contentRect: NSRect(x: 120, y: 150, width: 600, height: 400),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -73,6 +77,37 @@ import XCTest
         stores.append(store)
         let tab = store.newBlankTab()
         tab.navigate(to: URL(string: "about:blank")!)
+        return (store, tab)
+    }
+
+    private func checkTabInFront() async throws {
+        try Data(#"{"manifest_version":3,"name":"Open Tabs Fixture","version":"1.0","permissions":["tabs","storage"],"background":{"service_worker":"worker.js"}}"#.utf8)
+            .write(to: folder.appendingPathComponent("manifest.json"))
+        try Data("""
+            const activated = [];
+            chrome.tabs.onActivated.addListener(({tabId}) => { activated.push(tabId); chrome.storage.session.set({activated}); });
+            """.utf8).write(to: folder.appendingPathComponent("worker.js"))
+        let store = openWindow().store
+        let host = ExtensionHost.host(for: profile)
+        _ = try await host.load(folder, installing: true) { _ in true }
+        let context = try XCTUnwrap(host.installed.first)
+        host.sync()
+
+        let page = store.newBlankTab(loading: context.baseURL.appendingPathComponent("page.html"), extensionContext: context)
+        try await wait("extension page in a tab") { !page.web.isLoading && page.web.title == "Fixture page" }
+        let heard = try await run("""
+            const own = (await chrome.tabs.getCurrent()).id;
+            const activated = async () => (await chrome.storage.session.get('activated')).activated ?? [];
+            for (let tries = 0; tries < 200 && !(await activated()).includes(own); tries++) await new Promise(resolve => setTimeout(resolve, 50));
+            await new Promise(resolve => setTimeout(resolve, 300));
+            const ids = await activated();
+            return [ids.includes(own), ids.length].join();
+            """, in: page.web)
+        XCTAssertEqual(heard, "true,1", "Only the tab opened after the extension started was switched to")
+    }
+
+    private func check() async throws {
+        let (store, tab) = openWindow()
 
         let host = ExtensionHost.host(for: profile)
         _ = try await host.load(folder, installing: true) { _ in true }

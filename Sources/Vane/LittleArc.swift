@@ -302,6 +302,7 @@ import SwiftUI
         target.palette = nil
         target.current = moved.id
         target.window?.makeKeyAndOrderFront(nil)
+        target.focusPage()
         axAnnounce(saying)
     }
 
@@ -317,6 +318,7 @@ import SwiftUI
         target.palette = nil
         target.adoptBeside(tab, opener: opener, focus: true)
         target.window?.makeKeyAndOrderFront(nil)
+        target.focusPage()
         axAnnounce(saying)
         return tab
     }

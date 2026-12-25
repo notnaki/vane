@@ -99,6 +99,31 @@ import XCTest
         XCTAssertNil(ClosedTabs.pop())
     }
 
+    func testUndoOfAnArchivedTabPutsItBackInItsFolderWithItsHistory() async throws {
+        let store = store()
+        let tab = store.newBlankTab(focus: false)
+        let beside = store.newBlankTab(focus: false), below = store.newBlankTab(focus: false)
+        beside.park(url: try server.url("/beside"), Parked(title: "Beside"))
+        below.park(url: try server.url("/below"), Parked(title: "Below"))
+        let folder = Folder(name: "Reading")
+        store.todayShape = Pins(entries: [.init(row: .folder(folder)),
+            .init(row: .tab(tab.id.uuidString), parent: folder.id),
+            .init(row: .tab(beside.id.uuidString), parent: folder.id),
+            .init(row: .tab(below.id.uuidString))])
+        store.current = tab.id
+        for path in ["/first", "/second"] { try await load(path, in: tab) }
+        store.archiveWithToast()
+        XCTAssertEqual(store.tabs.map(\.id), [beside.id, below.id])
+        Toasts.shared.act(try XCTUnwrap(Toasts.shared.queue.latest))
+        let back = try XCTUnwrap(store.active)
+        XCTAssertEqual(store.tabs.map(\.id), [back.id, beside.id, below.id])
+        XCTAssertEqual(store.todayShape.tabs(in: folder.id), [back.id.uuidString, beside.id.uuidString])
+        XCTAssertNil(ClosedTabs.pop(), "⇧⌘T does not open it a second time")
+        XCTAssertTrue(Archive.shared(for: store.profileID).entries.isEmpty)
+        try await settled("/second", in: back)
+        XCTAssertTrue(back.web.canGoBack)
+    }
+
     func testDifferentProfileReopensOnlyURLWithoutImportingHistory() async throws {
         let source = store(), destination = store()
         let tab = source.newBlankTab()

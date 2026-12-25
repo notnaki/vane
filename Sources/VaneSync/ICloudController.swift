@@ -617,8 +617,10 @@ import Foundation
                 try await journal.reassertRestored(beforeApply, enabled: enabled, complete: result.complete)
                 guard admitted(token) else { return }
                 let items = await journal.items(enabled: enabled)
-                let deleted = await journal.deleted(enabled: enabled)
                 let observed = Dictionary(beforeApply.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+                // A page's favourite that is not here has nothing left to delete but what has come
+                // since: one added while this runs, or the name of a tab at the same address.
+                let deleted = await journal.deleted(enabled: enabled).filter { observed[$0.key] != nil || !$0.isNamedByContent }
                 for adapter in adapters {
                     let categories = enabled.intersection(adapter.categories)
                     guard !categories.isEmpty else { continue }

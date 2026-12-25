@@ -79,9 +79,11 @@ import vane
         let user = NSTextField(frame: NSRect(x: 0, y: 28, width: 260, height: 22))
         user.autoresizingMask = [.width, .minYMargin]
         user.placeholderString = "Username"
+        user.setAccessibilityLabel("Username")
         let password = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 22))
         password.autoresizingMask = [.width, .maxYMargin]
         password.placeholderString = "Password"
+        password.setAccessibilityLabel("Password")
         let box = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 50))
         box.addSubview(user)
         box.addSubview(password)

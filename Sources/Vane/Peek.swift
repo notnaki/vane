@@ -462,7 +462,8 @@ import WebKit
             return handOver(session, inSplit: inSplit, itself: true)
         }
         if tab.canLeave({ objects in
-            if live === session { handOver(session, inSplit: false, itself: objects) }
+            // A page too busy to say goes over as it is, too.
+            if live === session { handOver(session, inSplit: false, itself: objects || !tab.leaveHeard) }
         }) { handOver(session, inSplit: false, itself: false) }
     }
 

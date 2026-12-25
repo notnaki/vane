@@ -57,12 +57,13 @@ import vane
         else { extracted = await Reader.extract(from: web) }
         try current()
         guard let extraction = extracted, Reader.isEnough(words: extraction.words) else { throw ReadingQueueFailure.unsupported }
-        var imageURLs: [URL] = [], stack = extraction.nodes.map { ($0, 1) }, nodes = 0
+        // In reading order: an article with more pictures than a copy may hold keeps its first ones.
+        var imageURLs: [URL] = [], stack = extraction.nodes.reversed().map { ($0, 1) }, nodes = 0
         while let (node, depth) = stack.popLast() {
             nodes += 1
             guard depth <= 64, nodes <= 50_000 else { throw ReadingQueueFailure.tooLarge }
             if node.e == "img", let resolved = Reader.resolve(node.a?["src"] ?? "", base: url), let image = ReadingArticleCodec.webURL(resolved) { imageURLs.append(image) }
-            stack += (node.c ?? []).map { ($0, depth + 1) }
+            stack += (node.c ?? []).reversed().map { ($0, depth + 1) }
         }
         if imageURLs.isEmpty, let lead = Reader.resolve(extraction.lead, base: url), let image = ReadingArticleCodec.webURL(lead) { imageURLs.append(image) }
         // Fetched under a possibly upgraded address; the page's nodes keep naming the original.

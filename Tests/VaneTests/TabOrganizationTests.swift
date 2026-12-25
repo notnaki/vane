@@ -206,6 +206,24 @@ import SwiftUI
         }
     }
 
+    func testTidyUndoSurvivesATidyInAnotherSpace() {
+        let (store, first, second) = fixture()
+        func tidy(_ name: String) {
+            let a = tab("https://example.com/\(name)/a", in: store), b = tab("https://example.com/\(name)/b", in: store)
+            XCTAssertEqual(TidyTabs.apply([.init(name: name, tabIDs: [a.id, b.id])], to: store), 1)
+        }
+        tidy("Reading")
+        store.switchTo(space: second)
+        tidy("Work")
+        store.switchTo(space: first)
+        XCTAssertTrue(TidyTabs.canUndo(store))
+        TidyTabs.undo(store)
+        XCTAssertTrue(store.todayShape.entries.compactMap(\.folder).isEmpty)
+        XCTAssertFalse(TidyTabs.canUndo(store))
+        store.switchTo(space: second)
+        XCTAssertTrue(TidyTabs.canUndo(store))
+    }
+
     func testUndoDoesNotOverwriteLaterTabChanges() {
         let (store, _, _) = fixture()
         let a = tab("https://example.com/a", in: store)

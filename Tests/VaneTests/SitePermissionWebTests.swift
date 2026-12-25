@@ -231,6 +231,7 @@ import XCTest
         let track = try await tab.web.evaluateJavaScript("window.track === 'granted' ? window.held.readyState + ':' + window.held.muted : window.track") as? String
         XCTAssertEqual(track, "live:false")
         XCTAssertEqual(tab.web.microphoneCaptureState, .active)
+        XCTAssertTrue(DevicesHooks.inUse(tab.id), "a page that records is not unloaded in the background")
     }
 
     func testJavaScriptLocationBlockReturnsPermissionDeniedAndPersists() async throws {

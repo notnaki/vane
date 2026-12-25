@@ -313,6 +313,7 @@ package struct Split: Equatable, Sendable {
             Split.refuseFull(in: self)
             return
         }
+        guard !splitLocked([anchor]) else { return }
         let fresh = newBlankTab()          // appends, and takes focus
         addPane(fresh.id, beside: anchor, side: side)
         palette = .address
@@ -326,9 +327,19 @@ package struct Split: Equatable, Sendable {
             Split.refuseFull(in: self)
             return
         }
+        guard !splitLocked([anchor]) else { return }
         let fresh = newTabBeside(anchor, focus: false)
         fresh.go(url)
         addPane(fresh.id, beside: anchor)
+    }
+
+    /// Whether one of these is a pane of a split a locked folder hides; says so when it is.
+    private func splitLocked(_ ids: [Tab.ID]) -> Bool {
+        guard ids.contains(where: { pane in
+            split(containing: pane) == nil && splits.contains { $0.contains(pane) }
+        }) else { return false }
+        Toasts.show("Unlock the folder with this tab’s split first", kind: .info, in: self)
+        return true
     }
 
     /// The context menu's "Add Split View" / "Add to Split", ⌥-click on a row, and a drop on
@@ -342,12 +353,7 @@ package struct Split: Equatable, Sendable {
         guard let anchor, anchor != id, tabs.contains(where: { $0.id == id }) else { return }
         // Still a pane of a split hidden by a locked folder: leaving it would put the locked
         // pane on screen, and staying would leave the tab in two splits.
-        guard ![id, anchor].contains(where: { pane in
-            split(containing: pane) == nil && splits.contains { $0.contains(pane) }
-        }) else {
-            Toasts.show("Unlock the folder with this tab’s split first", kind: .info, in: self)
-            return
-        }
+        guard !splitLocked([id, anchor]) else { return }
         if let existing = split(containing: anchor) {
             // Already a pane of this very split: the ask is only to look at it.
             guard !existing.contains(id) else { focusPane(id); return }
@@ -371,6 +377,11 @@ package struct Split: Equatable, Sendable {
             splits.append(made)
             current = id
         }
+        // The pane beside it stays on screen, so its page would keep the keyboard.
+        let holder = window?.firstResponder as? NSView
+        focusPage(from: tabs.first { tab in
+            tab.existingWeb.map { holder?.isDescendant(of: $0) == true } ?? false
+        }?.existingWeb)
         axAnnounce("Added to split view.")
     }
 
@@ -382,6 +393,7 @@ package struct Split: Equatable, Sendable {
         guard let i = splits.firstIndex(where: { $0.contains(id) }),
               let gone = splits[i].tabs.firstIndex(of: id) else { return nil }
         let vertical = splits[i].vertical
+        touch([id])
         if let shrunk = splits[i].removing(id) {
             splits[i] = shrunk
             PageDropPreview.shared.close(Split.Slot(vertical: vertical, index: gone),
@@ -422,8 +434,7 @@ package struct Split: Equatable, Sendable {
     package func focusNextPane() {
         guard !isLittle, let split = activeSplit, let here = current else { return }
         let moved = split.focusing(here).next()
-        replace(moved, keyedOn: here)
-        current = moved.activeTab
+        focusPane(moved.activeTab)
         axAnnounce("Pane \(moved.active + 1) of \(moved.tabs.count).")
     }
 
@@ -435,7 +446,10 @@ package struct Split: Equatable, Sendable {
             replace(split.focusing(id), keyedOn: id)
         }
         guard current != id else { return }
+        // Both pages stay on screen, so the one being left would keep the keyboard.
+        let previousPage = activePageResponder
         current = id
+        focusPage(from: previousPage)
     }
 
     /// "Separate All Tabs": the split dissolves and its panes go back to being ordinary rows.

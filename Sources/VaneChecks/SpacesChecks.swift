@@ -147,7 +147,7 @@ extension Spaces {
         assert("nothing stranded leaves the space's rows exactly as they are",
                mergedPins([u("a"), u("b")], []).map(\.lastPathComponent) == ["a", "b"])
 
-        // Favourites migration: the union, in space order, deduped, capped.
+        // Favourites migration: the union, in space order, deduped.
         assert("the profile's own favourites come first",
                mergedFavourites(existing: [u("a")], perSpace: [[u("b")]]).map(\.lastPathComponent)
                    == ["a", "b"])
@@ -157,12 +157,6 @@ extension Spaces {
         assert("a favourite in two spaces is kept once, at its first position",
                mergedFavourites(existing: [], perSpace: [[u("a"), u("b")], [u("b"), u("c")]])
                    .map(\.lastPathComponent) == ["a", "b", "c"])
-        assert("the merged grid keeps Arc's cap of twelve",
-               mergedFavourites(existing: (0..<9).map { u("e\($0)") },
-                                perSpace: [(0..<9).map { u("s\($0)") }]).count == favouritesCap)
-        assert("the cap keeps the profile's own favourites, not the spaces'",
-               mergedFavourites(existing: (0..<12).map { u("e\($0)") }, perSpace: [[u("s")]])
-                   .allSatisfy { $0.lastPathComponent.hasPrefix("e") })
         assert("nothing to merge leaves the list alone",
                mergedFavourites(existing: [u("a"), u("b")], perSpace: [[], []])
                    .map(\.lastPathComponent) == ["a", "b"])

@@ -407,6 +407,27 @@ extension TidyTabs {
         assert("singleton groups are folded into Other",
                clean?.last?.name == "Other" && clean?.last?.tabIDs == [id(7), id(8)])
 
+        // The model sees only the first tabs of a long list; the rest are still grouped.
+        let long = [Candidate(id: id(1), title: "Actors", host: "swift.example"),
+                    Candidate(id: id(2), title: "Sendable", host: "blog.example.org"),
+                    Candidate(id: id(3), title: "Flights", host: "fly.example.net"),
+                    Candidate(id: id(4), title: "Hotels", host: "stay.example.edu"),
+                    Candidate(id: id(5), title: "Pulls", host: "github.com"),
+                    Candidate(id: id(6), title: "Issues", host: "github.com")]
+        let whole = completed([Group(name: "Swift", tabIDs: [id(1), id(2)]),
+                               Group(name: "Travel", tabIDs: [id(3), id(4)])], from: long)
+        assert("tabs the model was never shown get the plain grouping",
+               whole.map(\.name) == ["Swift", "Travel", "Github"] && whole.last?.tabIDs == [id(5), id(6)])
+        assert("a leftover group with a name the model used joins that group",
+               completed([Group(name: "GitHub", tabIDs: [id(1), id(2)])], from: long).first?.tabIDs
+                   == [id(1), id(2), id(5), id(6)])
+
+        assert("a long name is cut between words",
+               tidy("Software Development Tools") == "Software Development"
+                   && tidy("Personal Finance Reading List") == "Personal Finance Reading"
+                   && tidy(String(repeating: "x", count: 40))?.count == nameLimit
+                   && AppleAI.tidyTitle("Introducing Swift Testing Features") == "Introducing Swift Testing")
+
         // Bulk Unpin / Pin / Favourite: `move` takes a row to the head of Today and to the
         // end of every other section, and the run still has to land in its drawn order.
         func landed(_ run: [Int], in kind: TabKind) -> [Int] {

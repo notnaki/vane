@@ -17,7 +17,6 @@ import SwiftUI
     package static func clearAll(_ store: Store) async -> Bool {
         do {
             try await SyncHooks.clearHistory(store, nil)
-            if let profile = store.profileID { forgetTraces(profile) }
             return true
         }
         catch {
@@ -31,10 +30,21 @@ import SwiftUI
         }
     }
 
-    /// The visited hosts also live on as favicon file names and ⌘⇧T entries.
-    package static func forgetTraces(_ profileID: UUID) {
-        ClosedTabs.forget(profileID: profileID)
-        _ = Favicons.forget(profileID, keeping: Favicons.kept(for: profileID))
+    /// The visited hosts also live on as favicon file names and ⌘⇧T entries. A partial clear
+    /// (`since`) takes the tabs closed from then on, and the icons of `sites` (`Favicons.key`),
+    /// the ones it left with no visit. `Store.clearHistory` calls this.
+    static func forgetTraces(_ profileID: UUID, since: Date?, sites: Set<String>) {
+        ClosedTabs.forget(profileID: profileID, since: since ?? .distantPast)
+        var keeping = Favicons.kept(for: profileID)
+        if since != nil {
+            let files = (try? FileManager.default.contentsOfDirectory(
+                atPath: ProfileManager.faviconDir(for: profileID, in: Store.directory).path)) ?? []
+            // A page's own icon is its host's name, "@" and a digest.
+            let others = files.filter { !sites.contains(String($0.prefix(while: { $0 != "@" }))) }
+            guard others.count < files.count else { return }
+            keeping.formUnion(others)
+        }
+        _ = Favicons.forget(profileID, keeping: keeping)
     }
 
     package static let clearAllText = "Local recovery points are also deleted. Bookmarks, saved passwords and exported backups are not affected."

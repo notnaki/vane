@@ -11,6 +11,7 @@ import XCTest
     var supportsRanges = true
     var offersValidators = true
     var rejectRanges = false
+    var denyRanges = false
     var disconnectAfter: Int?
     var held = false
     var holdAllBytes = false
@@ -70,6 +71,11 @@ import XCTest
                 }
                 if request.hasPrefix("GET /redirect ") {
                     connection.send(content: Data("HTTP/1.1 302 Found\r\nLocation: /file\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8),
+                        completion: .contentProcessed { _ in connection.cancel() })
+                    return
+                }
+                if request.hasPrefix("GET /denied ") || self.denyRanges && request.lowercased().contains("\r\nrange:") {
+                    connection.send(content: Data("HTTP/1.1 403 Forbidden\r\nContent-Type: text/html\r\nContent-Length: 6\r\nConnection: close\r\n\r\nDenied".utf8),
                         completion: .contentProcessed { _ in connection.cancel() })
                     return
                 }

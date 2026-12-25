@@ -211,6 +211,12 @@ extension Downloads {
             completionHandler(entry.url)
             return
         }
+        if let reason = Self.refusal(status: (response as? HTTPURLResponse)?.statusCode ?? 200) {
+            started = refuse(download, reason)
+            started?.byExtension = asked?.by
+            completionHandler(nil)
+            return
+        }
         let privateStore = privateSources.removeValue(forKey: ObjectIdentifier(download))
         let origin = origins.removeValue(forKey: ObjectIdentifier(download))
         var target = Self.uniqueDestination(in: destinationDirectory, suggested: Self.unhidden(suggestedFilename),
@@ -224,6 +230,7 @@ extension Downloads {
             let name = asked?.path?.last ?? Self.saveAsFilename(anchor: anchorFilename, server: Self.unhidden(suggestedFilename), disposition: disposition)
             guard let chosen = askWhereToSave(suggested: name,
                                               in: destinationDirectory) else {
+                pendingDownloads[ObjectIdentifier(download)] = nil
                 completionHandler(nil)      // cancelled: no file, and no row either
                 return
             }
@@ -240,6 +247,7 @@ extension Downloads {
                 target = chosen.file
                 replaces = chosen.replaces
             } else if FileManager.default.fileExists(atPath: destinationDirectory.path) {
+                pendingDownloads[ObjectIdentifier(download)] = nil
                 completionHandler(nil)      // a path out of the folder
                 return
             }   // A missing folder: the check below says so on the row.
@@ -309,7 +317,9 @@ extension Downloads {
     private func askWhereToSave(suggested: String, in directory: URL) -> URL? {
         let panel = NSSavePanel()
         let suggested = Self.filenameWithoutBidiControls(suggested)
-        panel.nameFieldStringValue = suggested.isEmpty ? "download" : suggested
+        // Cut to what a disk takes, or Save would only complain that the name is too long.
+        let (stem, ext) = FileName.parts(suggested.isEmpty ? "download" : suggested)
+        panel.nameFieldStringValue = stem + ext
         panel.directoryURL = directory
         panel.canCreateDirectories = true
         panel.message = "Where should this download be saved?"
@@ -326,6 +336,13 @@ extension Downloads {
               let size = Self.validFileSize(destination, expected: i.total > 0 ? i.total : nil) else {
             i.unwatch()
             finish(i, error: "The downloaded file is unavailable or unreadable. Retry the download.", resumeData: nil)
+            return
+        }
+        // Asked for the rest, a site can answer with an error page (an expired link), which
+        // WebKit saves in the file's place. The whole file is never less than its first part.
+        guard size >= i.resumedFrom else {
+            i.unwatch()
+            finish(i, error: "The site did not send the rest of this file", resumeData: nil)
             return
         }
         if let name = i.replaces {
