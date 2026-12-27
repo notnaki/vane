@@ -509,7 +509,7 @@ import vane
           return usernameStep || (visible(ungrouped) ? ungrouped : null);
         }
         // Where a chooser should hang: under the username field, its width, in CSS pixels
-        // relative to the viewport — which is exactly what the web view is showing.
+        // relative to the viewport, which is exactly what the web view is showing.
         function anchor(proposed) {
           var p = proposed || targetPair();
           if (!p) { return null; }
@@ -561,7 +561,7 @@ import vane
         function ours(el) { return !!pairFor(el) || !!generationFor(el); }
         // Chromium drops its list of saved accounts under the username field the moment you
         // focus it, and Arc inherits that. Capture phase throughout: a site that stops these
-        // events from bubbling must not also stop the browser's own chrome from appearing —
+        // events from bubbling must not also stop the browser's own chrome from appearing -
         // or, worse, from going away again.
         function focused(el) {
           var captured = pairFor(el, true);

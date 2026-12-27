@@ -653,7 +653,7 @@ import vane
                     ? Promise.resolve(undefined) : Promise.resolve(getCurrent()).then(tab => tab ?? undefined), callback)});
               }
               // WebKit's alarms.create returns nothing; Chrome's returns a promise, which
-              // extensions chain on (`create(…).catch(…)`). Keep the native write.
+              // extensions chain on (`create(...).catch(...)`). Keep the native write.
               // WebKit also stores `when` as a delay from now, so its scheduledTime is a few ms
               // off; Chrome's is `when` itself. The host keeps each name's `when`, past worker
               // restarts, and an alarm still within a second of it reports it.

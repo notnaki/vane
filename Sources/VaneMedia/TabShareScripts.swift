@@ -150,7 +150,7 @@ import vane
     // decoded by Vane from its source, with WebCodecs, and sent in step with the element's own
     // clock, after its volume, as Chrome's capture is. An MSE player (YouTube, Twitch): from
     // what the page itself appends to its audio SourceBuffers. A file: see `mediaFile`. The
-    // page's MSE calls run first, untouched — same arguments, same exceptions, same timing —
+    // page's MSE calls run first, untouched - same arguments, same exceptions, same timing -
     // and only then is a copy taken, best-effort, in a later task.
     //
     // Kept per audio SourceBuffer even before a share, so a share that starts mid-play has the
@@ -253,7 +253,7 @@ import vane
     }
     function sampleEntry(b, s, e) {
       const type = fourcc(b, s + 4), end = Math.min(e, s + u32(b, s));
-      // Anything else — an encrypted 'enca' among them — is not followed.
+      // Anything else, an encrypted 'enca' among them, is not followed.
       if (type !== 'mp4a' && type !== 'Opus' && type !== '.mp3') return null;
       const version = u16(b, s + 16), channels = u16(b, s + 24), rate = u32(b, s + 32) >>> 16;
       let track = type === '.mp3' ? { codec: 'mp3', sampleRate: rate, numberOfChannels: channels || 2 } : null;
@@ -652,7 +652,7 @@ import vane
     }
 
     // The players. A feed per element, while armed: its audio SourceBuffer's (or its file's)
-    // frames decoded a little ahead of the element, and sent as the element reaches them —
+    // frames decoded a little ahead of the element, and sent as the element reaches them -
     // after its volume, silent when it is muted, starting over at a seek, a loop or a pause,
     // and resampled by its playback rate (so 2× is heard at 2×, its pitch with it).
     const decoderSupported = Decoder && Decoder.isConfigSupported;
@@ -1401,8 +1401,8 @@ import vane
             }
 
             // Native tells this frame when to tap by answering a waiting message, never by
-            // running script in it. A frame native has let go of — its page put in the
-            // back/forward cache, or the oldest past a page's 64 — says hello again, later
+            // running script in it. A frame native has let go of - its page put in the
+            // back/forward cache, or the oldest past a page's 64 - says hello again, later
             // each time, while it still has something to be heard. Whatever happens in the
             // loop, it ends disarmed and free to greet again.
             async function greet() {
@@ -1537,7 +1537,7 @@ import vane
 
             // Every connection a page makes to a context's speakers is also made to a bus,
             // which nothing pulls (so it costs nothing) until a share arms it with a tap.
-            // `destination` itself is left alone — pages read its channel count.
+            // `destination` itself is left alone; pages read its channel count.
             replace(proto, 'connect', 1, function connect(target) {
               const result = apply(nativeConnect, this, arguments);
               if (!(target instanceof Destination)) return result;
