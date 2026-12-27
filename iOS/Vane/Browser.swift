@@ -153,7 +153,9 @@ import WebKit
         // Back where it was, with its back and forward list: a reopened tab, one put away under
         // memory pressure, or one from before a relaunch. Otherwise its address, fresh.
         // A script's window is loaded by WebKit, or by the script.
-        if let state = restoreState ?? Self.savedState(id) { web.interactionState = state } else if popup == nil { web.load(URLRequest(url: url)) }
+        if let state = restoreState ?? Self.savedState(id) { web.interactionState = state }
+        // Also when that list has no page in it, as an earlier version saved for one that never opened.
+        if popup == nil, web.backForwardList.currentItem == nil { web.load(URLRequest(url: url)) }
         restoreState = nil
         view = web
         return web

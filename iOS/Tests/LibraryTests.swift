@@ -513,6 +513,16 @@ import WebKit
         XCTAssertEqual(tab.webView.url, url, "put away before it loaded, it loads its address again")
     }
 
+    /// The version in the App Store also saved the back list of such a tab, with no page in it.
+    func testASavedBackListWithoutAPageLoadsTheAddress() throws {
+        let id = UUID(), url = URL(string: "https://127.0.0.1:1/")!
+        let empty = try XCTUnwrap(WKWebView().interactionState as? Data)
+        try FileManager.default.createDirectory(at: Tab.statesFolder, withIntermediateDirectories: true)
+        try empty.write(to: Tab.stateFile(id))
+        let tab = Tab(.init(id: id, spaceID: Local.space, url: url, title: "Local"))
+        XCTAssertEqual(tab.webView.url, url)
+    }
+
     /// A page without a title goes by its host, not by the last page's title; a reload keeps its title.
     func testAnUntitledPageDoesNotKeepTheLastTitle() async throws {
         let tab = Tab(.init(id: UUID(), spaceID: Local.space, url: URL(string: "about:blank")!, title: "Saved"))
