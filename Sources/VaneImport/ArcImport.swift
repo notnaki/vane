@@ -1027,6 +1027,12 @@ extension ArcImport {
         where gained.contains(profileID) && Spaces.emptyPlaceholder(in: profileID) == placeholder {
             Spaces.delete(placeholder, in: profileID)
         }
+        // Arc has one row of Spaces for all its profiles. With no saved order, Vane's shows them
+        // profile by profile.
+        let arrived = scan.sidebar.spaces.compactMap { spaceIDs[$0.id] }
+        let current = ProfileManager.shared.allSpaces.map(\.id)
+        let order = current.filter { !arrived.contains($0) } + arrived
+        if !update, order != current { ProfileManager.shared.saveSpaceOrder(order) }
         importRouting(scan.routing, unavailable: scan.routingUnavailable, spaceIDs: spaceIDs, counts: &counts)
         for (directory, urls) in scan.sidebar.favourites.sorted(by: { $0.key < $1.key }) {
             try Task.checkCancellation()

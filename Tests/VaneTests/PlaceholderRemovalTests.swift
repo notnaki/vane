@@ -46,6 +46,23 @@ import XCTest
                        "Arc's Space with the placeholder's name was skipped")
     }
 
+    func testSpacesOfTwoArcProfilesKeepArcsOrder() async throws {
+        let manager = ProfileManager.shared, before = Set(manager.profiles.map(\.id)), order = manager.spaceOrder
+        defer {
+            for profile in manager.profiles where !before.contains(profile.id) { _ = manager.delete(profile.id) }
+            manager.saveSpaceOrder(order)
+        }
+        let page = try XCTUnwrap(URL(string: "https://example.test/\(UUID())"))
+        let sidebar = ArcSidebar(spaces: [("Home", "Default"), ("Work", "Profile 1"), ("Play", "Default")].map {
+            ArcSpace(id: UUID().uuidString, title: $0.0, profileDirectory: $0.1, theme: nil, pinned: [],
+                     today: [.tab(url: page, title: "Page")])
+        })
+        _ = try await ArcImport.apply(ArcImport.Scan(
+            root: FileManager.default.temporaryDirectory.appendingPathComponent("arc-order-\(UUID())"), sidebar: sidebar,
+            profiles: [ArcProfile(directory: "Profile 1", name: "Office \(UUID())")], directories: ["Default", "Profile 1"]))
+        XCTAssertEqual(manager.allSpaces.filter { $0.tabURLs == [page] }.map(\.name), ["Home", "Work", "Play"])
+    }
+
     func testUpdateReplacesTheSameNamedSpaceInPlace() async throws {
         let manager = ProfileManager.shared
         let first = manager.createSpace(name: "First", in: ProfileManager.defaultID)
