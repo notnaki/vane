@@ -558,6 +558,12 @@ import WebKit
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String) async -> URL? {
         let target = destination(for: suggestedFilename)
+        // The site's error page, not the file. As in Vane's tabs (Downloads.refusal).
+        if let status = (response as? HTTPURLResponse)?.statusCode, status >= 400 {
+            // After WebKit has its answer: the alert may hold this app up.
+            Task { @MainActor in couldNotDownload(target, "The site could not send this file (error \(status)).") }
+            return nil
+        }
         downloads[ObjectIdentifier(download)] = target
         return target
     }
