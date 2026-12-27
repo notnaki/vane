@@ -501,6 +501,9 @@ import vane
     }
     private static var sessions: [UUID: Session] = [:]
 
+    /// Something is written and not saved yet: it goes when the page does.
+    static func isWriting(tabID: UUID) -> Bool { sessions[tabID].map { !$0.swaps.isEmpty } ?? false }
+
     /// A new document, or none. A navigation that has only started takes the picker and the
     /// bubble down but keeps the grants, because it may yet turn into a download.
     static func endDocument(tabID: UUID, navigationStarted: Bool = false) {

@@ -113,6 +113,15 @@ import XCTest
         XCTAssertEqual(same, "false false true")
     }
 
+    func testATabPartWayThroughSavingIsNotPutToSleep() async throws {
+        picks = [URL(fileURLWithPath: folder + "/export.bin")]
+        let tab = try await load("/fsa")
+        _ = try await js(tab, "window.writer = await (await showSaveFilePicker()).createWritable(); await writer.write('half');")
+        XCTAssertTrue(DevicesHooks.inUse(tab.id))
+        _ = try await js(tab, "await writer.close();")
+        XCTAssertFalse(DevicesHooks.inUse(tab.id))
+    }
+
     func testSaveThenOpenAFileBiggerThanOneMessage() async throws {
         let target = URL(fileURLWithPath: folder + "/drawing.excalidraw")
         picks = [target]
