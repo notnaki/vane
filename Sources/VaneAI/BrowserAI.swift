@@ -288,7 +288,7 @@ import SwiftUI
             guard !Task.isCancelled, askOnPage, revision == self.revision else { return }
             if local {
                 for await element in AppleAI.askStream(page: page, question: question, history: history) {
-                    guard !Task.isCancelled, askOnPage, revision == self.revision else { return }
+                    guard !Task.isCancelled, askOnPage, revision == self.revision else { continuation.yield(""); return }
                     continuation.yield(element)
                 }
             } else {
