@@ -250,8 +250,13 @@ import WebKit
 
     func windowWillClose(_ note: Notification) {
         guard let closing = note.object as? NSWindow else { return }
-        if closing === window { closed = true; touched = false; web.pauseAllMediaPlayback(completionHandler: nil) }
-        else if let child = popups.removeValue(forKey: closing) {
+        if closing === window {
+            closed = true
+            touched = false
+            // A call would go on with nobody there to see it. The Dock opens the start page anyway.
+            if web.cameraCaptureState != .none || web.microphoneCaptureState != .none { web.loadHTMLString("", baseURL: nil) }
+            else { web.pauseAllMediaPlayback(completionHandler: nil) }
+        } else if let child = popups.removeValue(forKey: closing) {
             shown[ObjectIdentifier(child)] = nil
             downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(child) }
             lastCrashReload[ObjectIdentifier(child)] = nil
