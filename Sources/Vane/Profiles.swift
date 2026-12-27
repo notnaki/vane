@@ -465,7 +465,9 @@ package struct Space: Identifiable, Codable, Equatable {
         // completion into a null run loop and the app segfaults on launch. Hopping to the
         // main actor puts it after the run loop is up, which is also when the profile's
         // stores are least likely to be open.
-        if !sandboxed, Self.maySweepDataStores(dataDirectory: Store.overrideDirectory) {
+        // Not with a list that could not be read: the profiles in it would count as gone, and
+        // their logins cannot be put back.
+        if !sandboxed, profileListReadable, Self.maySweepDataStores(dataDirectory: Store.overrideDirectory) {
             let live = profiles.map(\.id)
             // The sweep itself is in VaneProfiles (`ProfileStoreSweep`).
             Task { @MainActor in ProfilesHooks.sweepOrphanedDataStores(live) }

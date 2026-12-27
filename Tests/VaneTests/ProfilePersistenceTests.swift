@@ -136,6 +136,25 @@ import XCTest
         XCTAssertEqual(try Data(contentsOf: file), damaged)
     }
 
+    /// The launch sweep removes the website data of profiles not in the list.
+    func testAnUnreadableProfileListRemovesNoWebsiteData() async throws {
+        try XCTSkipIf(Store.overrideDirectory != nil, "a data-dir instance never sweeps")
+        // The shared manager's own sweep, if this is the first use of it, is over before counting.
+        _ = ProfileManager.shared
+        await Task { @MainActor in }.value
+        let installed = ProfilesHooks.sweepOrphanedDataStores
+        defer { ProfilesHooks.sweepOrphanedDataStores = installed }
+        var kept: [[UUID]] = []
+        ProfilesHooks.sweepOrphanedDataStores = { kept.append($0) }
+        let damaged = try manager(), good = try manager()
+        try Data("damaged profile list".utf8).write(to: damaged.directory.appendingPathComponent("profiles.json"))
+        let work = good.create(name: "Work")
+        _ = ProfileManager(directory: damaged.directory)
+        _ = ProfileManager(directory: good.directory)
+        for _ in 0..<1000 where kept.isEmpty { await Task.yield() }
+        XCTAssertEqual(kept, [[ProfileManager.defaultID, work.id]])
+    }
+
     func testLaterSuccessfulEditClearsThePendingWarning() throws {
         let manager = try manager()
         let id = manager.active.id
