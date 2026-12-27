@@ -156,20 +156,20 @@ import XCTest
         _ = ProfileManager(directory: damaged.directory)
         _ = ProfileManager(directory: missing.directory)
         _ = ProfileManager(directory: older.directory)
-        for _ in 0..<1000 where kept.isEmpty { await Task.yield() }
-        XCTAssertEqual(kept, [[ProfileManager.defaultID, work.id, late]], "nor one that still has files here")
+        for _ in 0..<1000 where kept.count < 2 { await Task.yield() }
+        XCTAssertEqual(kept, [[ProfileManager.defaultID, late], [ProfileManager.defaultID, work.id, late]], "nor one that still has files here")
     }
 
-    func testAMissingListBesideAnotherProfilesFilesIsNotAFirstLaunch() throws {
+    func testAMissingListLosesNoProfileThatHasFilesHere() throws {
         let manager = try manager(), work = manager.create(name: "Work")
         let list = manager.directory.appendingPathComponent("profiles.json")
         XCTAssertTrue(manager.saveSpaces([Space(name: "Mail", profileID: work.id)], for: work.id))
         try FileManager.default.removeItem(at: list)
         let reopened = ProfileManager(directory: manager.directory, sandboxed: true)
-        XCTAssertFalse(reopened.isProfileListReadable)
-        XCTAssertEqual(reopened.saveFailures.first?.canRetry, false)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: list.path))
+        XCTAssertTrue(reopened.saveFailures.isEmpty)
+        XCTAssertEqual(reopened.lostProfiles, [work.id])
         XCTAssertEqual(reopened.spaces(for: work.id).map(\.name), ["Mail"])
+        XCTAssertEqual(ProfileManager(directory: manager.directory, sandboxed: true).lostProfiles, [work.id], "nor at the launch after")
 
         // The files the first Vane without profiles left are the default profile's.
         let first = try self.manager()
@@ -178,7 +178,7 @@ import XCTest
                      "downloads-\(Profile.incognito.id.uuidString.lowercased()).json", "icloud-account-\(UUID().uuidString).json"] {
             try Data().write(to: first.directory.appendingPathComponent(name))
         }
-        XCTAssertTrue(ProfileManager(directory: first.directory, sandboxed: true).isProfileListReadable)
+        XCTAssertTrue(ProfileManager(directory: first.directory, sandboxed: true).lostProfiles.isEmpty)
     }
 
     func testAnOlderProfileListMarksTheProfilesItLeavesOutAsLost() throws {
@@ -191,6 +191,13 @@ import XCTest
         }
         XCTAssertTrue(manager.delete(deleted.id))
         XCTAssertTrue(manager.lostProfiles.isEmpty)
+        // Vane ended before the deletion had removed every file.
+        try Data("[]".utf8).write(to: ProfileManager.spacesURL(for: deleted.id, in: manager.directory))
+        let next = ProfileManager(directory: manager.directory, sandboxed: true)
+        XCTAssertTrue(next.lostProfiles.isEmpty)
+        next.rename(work.id, to: "Office")
+        XCTAssertTrue(ProfileManager(directory: manager.directory, sandboxed: true).lostProfiles.isEmpty, "remembered while its files are here")
+        try FileManager.default.removeItem(at: ProfileManager.spacesURL(for: deleted.id, in: manager.directory))
         try older.write(to: list)
         XCTAssertEqual(ProfileManager(directory: manager.directory, sandboxed: true).lostProfiles, [work.id])
     }
