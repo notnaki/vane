@@ -327,10 +327,12 @@ import vane
       // so every connection dropped and every attribute went stale.
       addEventListener('pageshow', e => {
         if (!e.persisted) return;
+        const gone = [...devices.values()].filter(device => slots.get(device).connected);
         for (const device of devices.values()) dropped(slots.get(device));
         generation++;
         listening = false;
         if (used) listen();
+        for (const device of gone) device.dispatchEvent(new Event('gattserverdisconnected', { bubbles: true }));
       });
 
       class Bluetooth extends EventTarget {

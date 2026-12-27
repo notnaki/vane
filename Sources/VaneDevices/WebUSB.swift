@@ -322,11 +322,18 @@ import vane
       // so every device closed and every id went stale. Start over with what is granted now.
       addEventListener('pageshow', e => {
         if (!e.persisted) return;
+        const gone = [...devices.values()].filter(device => !slots.get(device).forgotten);
         for (const device of devices.values()) { const s = slots.get(device); s.opened = false; reset(s); }
         devices.clear();
         generation++;
         listening = false;
-        if (used) listen();
+        if (!used) return;
+        listen();
+        // To the page they were unplugged, and are plugged in again: it opens the new ones as it did these.
+        for (const device of gone) usb.dispatchEvent(new USBConnectionEvent('disconnect', { device }));
+        if (gone.length) call('devices').then(list => {
+          for (const info of list) usb.dispatchEvent(new USBConnectionEvent('connect', { device: adopt(info) }));
+        }, () => {});
       });
 
       class USB extends EventTarget {
