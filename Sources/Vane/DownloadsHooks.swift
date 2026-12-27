@@ -26,6 +26,8 @@ import WebKit
     package static var decideDestination: (Downloads, WKDownload, URLResponse, String,
                                            @escaping @MainActor (URL?) -> Void) -> Void = { _, _, _, _, done in done(nil) }
     package static var didFinish: (Downloads, WKDownload) -> Void = { _, _ in }
+    /// The document in WebKit's PDF viewer: its bytes, name, address and page.
+    package static var savePDF: (Downloads, Data, String, URL?, WKWebView) -> Void = { _, _, _, _, _ in }
     /// Read once per manager, at init: the worker-side destination check.
     package static var inspectDestination: @Sendable (Downloads.DestinationRequest) -> Downloads.DestinationResult = {
         Downloads.DestinationResult(request: $0, unavailable: true)

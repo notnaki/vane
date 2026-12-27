@@ -326,6 +326,29 @@ extension Downloads {
         return panel.runModal() == .OK ? panel.url : nil
     }
 
+    /// The PDF as it is on screen, not asked for again: a statement can be the answer to a form,
+    /// or behind a sign-in that has run out.
+    func savePDF(_ pdf: Data, suggestedFilename: String, source: URL?, from web: WKWebView) {
+        let ask = DownloadLocation.askEveryTime(for: profileID), name = Self.unhidden(suggestedFilename)
+        let place: URL? = ask ? askWhereToSave(suggested: name, in: destinationDirectory)
+            : Self.uniqueDestination(in: destinationDirectory, suggested: name, reserved: writing)
+        guard let target = place else { return }
+        do { try pdf.write(to: target, options: .atomic) } catch {
+            Toasts.show("Couldn’t save PDF", kind: .error, detail: error.localizedDescription)
+            return
+        }
+        Self.quarantine(target, source: source, page: web.url, isPrivate: profileID == Profile.incognito.id)
+        let size = Int64(pdf.count)
+        let item = add(Record(name: target.lastPathComponent, destination: target,
+                              source: source?.scheme?.lowercased() == "data" ? nil : source,
+                              total: size, received: size, state: "done", completed: .now,
+                              destinationBookmark: DownloadLocation.bookmark(for: target, profileID: profileID, selectedFile: ask),
+                              destinationBookmarkIsFile: ask ? true : nil))
+        NotificationCenter.default.post(name: DownloadFeedback.started,
+            object: DownloadFeedback.Start(name: item.name, profileID: profileID, window: web.window))
+        InteractionSounds.play(.complete)
+    }
+
     func finishDownload(_ download: WKDownload) {
         resuming.removeValue(forKey: ObjectIdentifier(download))
         retryOrigins.removeValue(forKey: ObjectIdentifier(download))?.item.retryPending = false

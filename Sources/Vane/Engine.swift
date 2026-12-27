@@ -3333,6 +3333,13 @@ package struct TitleReveal: Equatable, Sendable {
         Downloads.manager(for: profileID).attach(download, from: w)
     }
 
+    /// The save button of WebKit's PDF viewer, which hands over the document and does nothing else.
+    @objc(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:)
+    func savePDF(_ w: WKWebView, data: Data, suggestedFilename: String, mimeType: String, originatingURL: URL?) {
+        guard w === existingWeb, !tornDown, !suspended else { return }
+        DownloadsHooks.savePDF(Downloads.manager(for: profileID), data, suggestedFilename, originatingURL, w)
+    }
+
     /// A new tab whose first navigation became a download has no document to keep.
     /// The URL can already name the provisional download, so use committed history
     /// rather than `url` or `hasEverLoaded` (which is set at provisional start).
