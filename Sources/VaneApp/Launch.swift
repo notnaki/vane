@@ -113,6 +113,7 @@ if args.first == "import" {
     WebNotifications.clearAtLaunch()
     FirstLaunch.prepare()
     Favicons.resetAfter1074(profiles: ProfileManager.shared.profiles.map(\.id))
+    ICloudController.markMissingFiles(of: ProfileManager.shared.profiles.map(\.id), in: Store.directory)
     await Suspension.SpaceState.prepare(profiles: ProfileManager.shared.profiles.map(\.id), in: Store.directory)
     await SiteBoosts.prepare(profiles: ProfileManager.shared.profiles.map(\.id))
 

@@ -232,14 +232,19 @@ nonisolated enum EaselIntentContext {
                     let loaded = try await writer.load(url, inspection: inspection)
                     guard !invalidated else { loading = false; return }
                     publishLoad(loaded)
-                } catch { readable = false; self.error = Failure.damaged.localizedDescription }
+                } catch { failLoad() }
                 loading = false
             }
             tail = task
         } else {
             do { publishLoad(try Self.read(Self.file(profileID: profileID, directory: directory))) }
-            catch { readable = false; self.error = Failure.damaged.localizedDescription }
+            catch { failLoad() }
         }
+    }
+    /// The copy restored in its place is often an older one, and what that lacks nobody deleted.
+    private func failLoad() {
+        readable = false; error = Failure.damaged.localizedDescription
+        try? ICloudJournal.markLost([profileID: [.easels]], in: directory)
     }
     private func publishLoad(_ loaded: [EaselBoard]) {
         boards = loaded; readable = true; error = nil; unsaved = false

@@ -195,12 +195,31 @@ import XCTest
         try await journal.capture(items, enabled: categories)
         try await journal.markApplied(items, enabled: categories)
         try await journal.acknowledge(await journal.pending(enabled: categories))
-        try await journal.noteLostSpaces(of: [profile])
+        try await journal.noteLost([profile: ICloudJournal.inSpaces])
         try await journal.observeAncestorInventory([])
         try await journal.capture([items[1]], enabled: categories)
         let left = await journal.items(enabled: categories), pending = await journal.pending(enabled: categories)
         XCTAssertEqual(left.count, 2)
         XCTAssertTrue(pending.isEmpty)
+    }
+
+    /// A file gone at launch is lost, not emptied: the first sync must not repeat it everywhere.
+    func testFilesMissingAtLaunchAreLostNotDeleted() throws {
+        let directory = try root(), profile = ProfileManager.defaultID
+        ICloudController.markMissingFiles(of: [profile], in: directory)
+        XCTAssertTrue(try ICloudJournal.lost(in: directory).isEmpty, "iCloud was never on")
+        try Data("{}".utf8).write(to: ICloudJournal.file(in: directory))
+        try Data("[]".utf8).write(to: ProfileManager.spacesURL(for: profile, in: directory))
+        try Data("{}".utf8).write(to: EaselStore.file(profileID: profile, directory: directory))
+        try Data().write(to: ProfileManager.dbURL(for: profile, in: directory))
+        ICloudController.markMissingFiles(of: [profile], in: directory)
+        let expected: Set<ICloudCategory> = [.bookmarks, .history, .readingQueue, .offlineArticles, .spaceTemplates, .extensions, .extensionSyncData]
+        XCTAssertEqual(try ICloudJournal.lost(in: directory), [profile: expected])
+        try ICloudJournal.markLost([profile: ICloudJournal.inSpaces], in: directory)
+        XCTAssertEqual(try ICloudJournal.lost(in: directory), [profile: expected.union(ICloudJournal.inSpaces)])
+        // As the nightlies before this wrote it: Spaces alone.
+        try Data((profile.uuidString + "\n").utf8).write(to: ICloudJournal.lostMarker(in: directory))
+        XCTAssertEqual(try ICloudJournal.lost(in: directory), [profile: ICloudJournal.inSpaces])
     }
 
     /// A profile an older profile list leaves out is lost here, not deleted.
@@ -211,7 +230,7 @@ import XCTest
         try await journal.observeAncestorInventory([fence(lost), fence(other)])
         try await journal.capture([bookmark(lost), bookmark(other)], enabled: [.bookmarks])
         try await journal.acknowledge(await journal.pending(enabled: [.bookmarks]))
-        try await journal.noteLostProfiles([lost])
+        try await journal.noteLost([lost: Set(ICloudCategory.allCases)])
         try await journal.observeAncestorInventory([fence(other)])
         try await journal.capture([], enabled: [.bookmarks])
         let fences = await journal.deletionFences(), left = await journal.items(enabled: [.bookmarks])

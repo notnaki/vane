@@ -890,9 +890,8 @@ package struct Space: Identifiable, Codable, Equatable {
             // iCloud would take the Spaces missing from the list written below for deletions, and
             // remove them from every device for good. This says they are only lost here, and
             // iCloud's copies come back.
-            let marker = ICloudJournal.lostSpacesMarker(in: directory)
-            let lost = ((try? Data(contentsOf: marker)) ?? Data()) + Data((profileID.uuidString + "\n").utf8)
-            if SnapshotPersistence.isFile(ICloudJournal.file(in: directory)), !SnapshotPersistence.write(lost, to: marker) {
+            do { try ICloudJournal.markLost([profileID: ICloudJournal.inSpaces], in: directory) }
+            catch {
                 reportSaveFailure(target, message: "The saved Spaces couldn’t be read, so they were left untouched. Check storage and folder access.")
                 return false
             }

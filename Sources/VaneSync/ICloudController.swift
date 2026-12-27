@@ -320,6 +320,26 @@ import Foundation
     }
     private var restoreRead: Task<Void, Never>?
 
+    /// Each launch, before a window or a store makes an empty one in its place: a file that is not
+    /// there took what it held with it, and the next sync would delete that on every device. Naming
+    /// one a profile never had costs nothing. Open tabs and downloads are this Mac's own rows.
+    package static func markMissingFiles(of profiles: [UUID], in directory: URL) {
+        func missing(_ url: URL) -> Bool { ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int ?? 0) == 0 }
+        var lost: [UUID: Set<ICloudCategory>] = [:]
+        for id in profiles {
+            let files: [(URL, Set<ICloudCategory>)] = [
+                (ProfileManager.spacesURL(for: id, in: directory), ICloudJournal.inSpaces),
+                (ProfileManager.dbURL(for: id, in: directory), [.bookmarks, .history]),
+                (EaselStore.file(profileID: id, directory: directory), [.easels]),
+                (ReadingQueueFiles.profileURL(id, in: directory), [.readingQueue, .offlineArticles]),
+                (WorkspaceTemplates.url(profile: id, directory: directory), [.spaceTemplates]),
+                (ExtensionCodeStore(profileID: id, directory: directory).index, [.extensions, .extensionSyncData])]
+            for (file, categories) in files where missing(file) { lost[id, default: []].formUnion(categories) }
+        }
+        do { try ICloudJournal.markLost(lost, in: directory) }
+        catch { NSLog("[vane] could not note missing files for iCloud: %@", String(describing: error)) }
+    }
+
     /// The first launch after a backup restore, before any window opens and so before
     /// anything the user does: reads the restored library's identities and saves them in
     /// the marker, for the journal's next use (`applyRestoreSnapshot`), whether or not
@@ -391,19 +411,16 @@ import Foundation
     /// and so does one this build cannot use, rather than stop every sync.
     private func applyRestoreSnapshot() async throws {
         await restoreRead?.value
+        var lost = try ICloudJournal.lost(in: directory)
         if let profiles = library?.profiles {
             // Every category, not only the library's: the profiles of a list that could not be read
             // would count as deleted, with all that is in them.
             guard profiles.isProfileListReadable else { throw ICloudFailure.storage("The saved profile list couldn’t be read, so nothing was synced.") }
-            let lost = profiles.lostProfiles
-            if !lost.isEmpty { try await prepareJournal().noteLostProfiles(lost) }
+            for profile in profiles.lostProfiles { lost[profile] = Set(ICloudCategory.allCases) }
         }
-        let lost = ICloudJournal.lostSpacesMarker(in: directory)
-        if FileManager.default.fileExists(atPath: lost.path) {
-            let profiles = try String(contentsOf: lost, encoding: .utf8).split(separator: "\n").compactMap { UUID(uuidString: String($0)) }
-            try await prepareJournal().noteLostSpaces(of: Set(profiles))
-            try FileManager.default.removeItem(at: lost)
-        }
+        if !lost.isEmpty { try await prepareJournal().noteLost(lost) }
+        let named = ICloudJournal.lostMarker(in: directory)
+        if FileManager.default.fileExists(atPath: named.path) { try FileManager.default.removeItem(at: named) }
         let marker = ICloudJournal.restoreMarker(in: directory)
         guard FileManager.default.fileExists(atPath: marker.path) else { return }
         var snapshot = RestoreSnapshot()

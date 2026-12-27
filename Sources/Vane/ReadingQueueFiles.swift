@@ -4,7 +4,7 @@ import Darwin
 /// Exact queue ownership grammar shared with backup/restore. Staging is deliberately absent.
 package enum ReadingQueueFiles {
     static func root(in directory: URL) -> URL { directory.appendingPathComponent("ReadingQueue", isDirectory: true) }
-    static func profileURL(_ id: UUID, in directory: URL) -> URL { root(in: directory).appendingPathComponent(id.uuidString.lowercased(), isDirectory: true) }
+    package static func profileURL(_ id: UUID, in directory: URL) -> URL { root(in: directory).appendingPathComponent(id.uuidString.lowercased(), isDirectory: true) }
     static func articleURL(profileID: UUID, articleID: UUID, in directory: URL) -> URL {
         profileURL(profileID, in: directory).appendingPathComponent(articleID.uuidString.lowercased(), isDirectory: true)
     }

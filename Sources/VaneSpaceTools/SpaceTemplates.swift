@@ -132,8 +132,11 @@ package struct WorkspaceTemplate: Codable, Equatable, Identifiable {
         let file = Self.url(profile: profile, directory: manager.directory)
         do { return try Self.validate(Data(contentsOf: file), profile: profile) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return [] }
-        catch let error as WorkspaceError { throw error }
-        catch { throw WorkspaceError.damaged }
+        catch {
+            // The copy restored in its place is often an older one, and what that lacks nobody deleted.
+            try? ICloudJournal.markLost([profile: [.spaceTemplates]], in: manager.directory)
+            throw error as? WorkspaceError ?? WorkspaceError.damaged
+        }
     }
     private func write(_ templates: [WorkspaceTemplate], profile: UUID) throws {
         do {
