@@ -64,7 +64,7 @@ click an extension for its options, **Pin**/**Unpin**, or **Remove from Vane…*
 
 **Act as Chrome** (in **⋯** and **Site Settings…**) is for sites that turn away browsers
 other than Chrome. It is off by default and works per site and per profile. In private
-windows it is kept in memory until Vane quits, shared by all private windows. When on,
+windows it is kept in memory until the last one closes, shared by all private windows. When on,
 that site sees a Chrome user agent and Chrome's `navigator` details. Other sites keep the
 normal identity. Turning it on reloads the page. Streaming video (Netflix, Disney+) may
 stop working with it on. If you picked a user agent in **View → Developer → User Agent**,
@@ -224,7 +224,7 @@ Typing `settings` still opens the Settings window.
 ## Library and downloads
 
 Press <kbd>⇧⌘L</kbd> or click the bucket in the sidebar footer to open Library. It holds
-Downloads, Media, Easels, Boosts, Archived Tabs, and Reading Queue for every profile. You
+Downloads, Media, Easels, Boosts, Spaces, Archived Tabs, and Reading Queue for every profile. You
 can also swipe past your first Space to reach it.
 
 Hover the bucket to preview the last four downloads. Click one to open it, or right-click

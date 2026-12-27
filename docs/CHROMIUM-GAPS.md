@@ -99,7 +99,7 @@ Some sites refuse to load in anything but Chrome, even when they would work fine
 Vane is Chrome.
 
 - **Per site.** It's off by default and set per exact host, per profile. Other sites
-  keep Vane's normal identity. In private windows it lasts until Vane quits.
+  keep Vane's normal identity. In private windows it lasts until the last one closes.
 - **Consistent.** For that host, the user-agent header, `navigator.userAgent` and
   `navigator.userAgentData` all say Chrome, so they agree with each other. The
   `window.chrome` object many sites look for is there too.
