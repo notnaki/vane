@@ -125,7 +125,7 @@ final class WebAppBundleTests: XCTestCase {
         XCTAssertNil(WebAppBundle.templateRequirement(service: "cdhash H\"11\"", template: nil))
     }
 
-    func testOnlyAnUnchangedTemplateIsInstalled() throws {
+    @MainActor func testOnlyAnUnchangedTemplateIsInstalled() throws {
         let fm = FileManager.default
         let template = folder.appendingPathComponent("Template.app")
         let macOS = template.appendingPathComponent("Contents/MacOS")
@@ -150,7 +150,16 @@ final class WebAppBundleTests: XCTestCase {
         let apps = folder.appendingPathComponent("Applications")
         let built = try WebAppBundle.build(template: template, templateRequirement: requirement, request: request,
                                            icon: icon, entitlements: entitlements, into: apps)
-        XCTAssertTrue(AppIconPersistence.verified(built.app, requirement: "identifier \"\(id)\" and (\(built.signature))"))
+        let recorded = "identifier \"\(id)\" and (\(built.signature))"
+        XCTAssertTrue(AppIconPersistence.verified(built.app, requirement: recorded))
+
+        // Get Info's own icon, or a tag: still the app Vane made. A changed file in it is not.
+        var finder = [UInt8](repeating: 0, count: 32)
+        finder[8] = 0x04
+        XCTAssertEqual(setxattr(built.app.path, "com.apple.FinderInfo", finder, finder.count, 0, 0), 0)
+        XCTAssertTrue(WebApps.verified(built.app, requirement: recorded))
+        try Data("changed".utf8).write(to: built.app.appendingPathComponent("Contents/Resources/AppIcon.icns"))
+        XCTAssertFalse(WebApps.verified(built.app, requirement: recorded))
 
         var changed = plist
         changed["CFBundleExecutable"] = "Other"
