@@ -735,6 +735,10 @@ package final class VaneWindow: NSWindow {
         super.keyDown(with: event)
     }
 
+    /// Whether the last press was on bare ground. A first click that closed the last tab's row
+    /// or a toast leaves ground under the second, which is not a double-click on it.
+    private var pressedGround = false
+
     /// Arc's sidebar *is* the window's title bar: dragging its bare ground moves the window,
     /// and dragging anything on it does that thing instead. `WindowDragGround` is SwiftUI's
     /// own answer to "is the pointer on bare ground", so this is the whole of it — and it
@@ -777,14 +781,15 @@ package final class VaneWindow: NSWindow {
            event.chordCharacters?.lowercased() == "a",
            MainActor.assumeIsolated({ Selection.selectAll(in: self) }) { return }
         if event.type == .leftMouseDown {
-            let at = event.locationInWindow
-            if MainActor.assumeIsolated({
+            let at = event.locationInWindow, secondOnGround = pressedGround
+            pressedGround = MainActor.assumeIsolated({
                 Self.picksUpWindow(overGround: WindowDragGround.shared.over(in: self, at: at),
                                    onLight: onTrafficLight(at))
-            }) {
+            })
+            if pressedGround {
                 // The ground is the title bar, so a double-click does what System Settings ›
                 // Desktop & Dock says one on a title bar does (AppKit never sees this one).
-                if event.clickCount == 2 {
+                if event.clickCount == 2, secondOnGround {
                     switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
                     case _ where styleMask.contains(.fullScreen): break     // it would only beep
                     case "None": break
