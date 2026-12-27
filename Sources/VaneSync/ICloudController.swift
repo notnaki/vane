@@ -71,8 +71,11 @@ import Foundation
          transport: (any ICloudTransport)? = nil, adapters: [any ICloudAdapter]? = nil,
          secrets: ICloudSecrets? = nil, recovery: (@MainActor () async throws -> Void)? = nil) {
         self.directory = directory; self.defaults = defaults
-        deviceID = defaults.string(forKey: "icloud.deviceID") ?? UUID().uuidString
+        let known = defaults.string(forKey: "icloud.deviceID")
+        deviceID = known ?? UUID().uuidString
         defaults.set(deviceID, forKey: "icloud.deviceID")
+        // Made once and kept with the settings: none beside a journal means the settings were reset.
+        if known == nil, FileManager.default.fileExists(atPath: ICloudJournal.file(in: directory).path) { defaults.set(true, forKey: Self.settingsReset) }
         masterEnabled = defaults.bool(forKey: "icloud.enabled")
         needsAccountConsent = defaults.bool(forKey: "icloud.needsAccountConsent")
         enabledCategories = Set(ICloudCategory.allCases.filter { category in
@@ -266,6 +269,11 @@ import Foundation
         }
     }
 
+    /// What was in settings that were reset is missing here, not deleted, and what is there now is
+    /// what Vane starts with. As on a new Mac, these take in what iCloud holds before they send.
+    private static let settingsReset = "icloud.settingsReset"
+    private static let inSettings: Set<ICloudCategory> = [.favourites, .recentlyClosedTabs, .boosts, .appearance, .readerPreferences,
+        .search, .keyboardShortcuts, .portablePreferences, .siteSettings, .contentBlocking]
     private func prepareJournal() async throws -> ICloudJournal {
         let journal: ICloudJournal
         if let open = self.journal { journal = open } else {
@@ -273,6 +281,10 @@ import Foundation
             let opened = try await Task.detached(priority: .utility) { try ICloudJournal(directory: directory, deviceID: deviceID) }.value
             // Another caller may have opened it meanwhile; one actor owns the file.
             if let open = self.journal { journal = open } else { journal = opened; self.journal = opened }
+        }
+        if defaults.bool(forKey: Self.settingsReset) {
+            try await journal.forget(Self.inSettings)
+            defaults.removeObject(forKey: Self.settingsReset)
         }
         if await journal.deviceID != deviceID { try await journal.adopt(device: deviceID) }
         return journal

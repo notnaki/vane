@@ -322,6 +322,21 @@ import VaneCore
         XCTAssertEqual(adapter.deletions, 0)
         XCTAssertNil(try XCTUnwrap(transport.sent.last).deletion, "added while that sync ran, it is sent by the next")
     }
+    /// The settings were reset and the data folder stayed. What was in them is lost here, not deleted.
+    func testResetSettingsDeleteNothingElsewhere() async throws {
+        let (directory, defaults) = try fixture(), reset = try fixture().1
+        let transport = ControllerCloud(), adapter = FavouriteAdapter()
+        let first = ICloudController(directory: directory, defaults: defaults, transport: transport, adapters: [adapter], recovery: {})
+        await first.setMasterEnabled(true)
+        XCTAssertEqual(transport.sent.map(\.category), [.favourites])
+        transport.received = transport.sent
+        transport.sent = []
+        adapter.isHere = false
+        let second = ICloudController(directory: directory, defaults: reset, transport: transport, adapters: [adapter], recovery: {})
+        await second.setMasterEnabled(true)
+        XCTAssertNil(second.lastError)
+        XCTAssertTrue(transport.sent.isEmpty)
+    }
     func testRevocationCancelsInFlightAdapterWork() async throws {
         let (directory, defaults) = try fixture()
         let adapter = ControllerAdapter()
