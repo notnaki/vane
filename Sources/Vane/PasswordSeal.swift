@@ -86,7 +86,7 @@ package enum PasswordSeal {
     /// What a read path lets through: everything while trust on first use is still open,
     /// sealed items only once it closed.
     package struct Gate {
-        let key: SymmetricKey?
+        package let key: SymmetricKey?
         package func admits(_ item: [String: Any], password: String? = nil) -> Bool {
             guard let key else { return true }
             return PasswordSeal.verifies(item: item, password: password, key: key)

@@ -48,6 +48,26 @@ import VaneCore
         XCTAssertNil(second.values[password])
     }
 
+    /// macOS replaced the login keychain with an empty one. Nobody deleted what was in it.
+    func testAReplacedKeychainTakesItsPasswordsBackFromICloud() async throws {
+        let store = MemorySecretKeychain(), first = MemoryLocalSecrets(), second = MemoryLocalSecrets()
+        first.values[password] = Data("fixture".utf8)
+        first.keychain = "old"
+        let a = bridge(store, first), b = bridge(store, second)
+        try await a.sync(enabled: [.passwords], generationIsCurrent: { true })
+        try await b.sync(enabled: [.passwords], generationIsCurrent: { true })
+        first.values = [:]
+        first.keychain = "new"
+        try await a.sync(enabled: [.passwords], generationIsCurrent: { true })
+        try await b.sync(enabled: [.passwords], generationIsCurrent: { true })
+        XCTAssertEqual(first.values[password], Data("fixture".utf8))
+        XCTAssertEqual(second.values[password], Data("fixture".utf8))
+        first.values = [:]
+        try await a.sync(enabled: [.passwords], generationIsCurrent: { true })
+        try await b.sync(enabled: [.passwords], generationIsCurrent: { true })
+        XCTAssertNil(second.values[password], "one deleted since still goes")
+    }
+
     func testDisabledCategoriesAndTestNamespacesNeverReadOrWriteEachOther() async throws {
         let store = MemorySecretKeychain(), first = MemoryLocalSecrets(), second = MemoryLocalSecrets()
         first.values[password] = Data("password".utf8)
@@ -749,6 +769,8 @@ private final class RevocationFlag: @unchecked Sendable {
     var afterSnapshot: (@MainActor () -> Void)?
     /// API keys whose connection is not on this Mac.
     var unavailable: Set<ICloudSecrets.Identity> = []
+    var keychain: String?
+    func keychainID() async throws -> String? { keychain }
     func snapshot(kind: ICloudSecrets.Kind, admission: @escaping @Sendable () throws -> Void) async throws -> [ICloudSecrets.Identity: Data] {
         try admission()
         let captured = values.filter { $0.key.kind == kind }

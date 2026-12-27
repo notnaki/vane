@@ -17,6 +17,11 @@ package protocol ICloudSecretsKeychain: Sendable {
 @MainActor package protocol ICloudSecretsLocalStore: AnyObject {
     func snapshot(kind: ICloudSecrets.Kind, admission: @escaping @Sendable () throws -> Void) async throws -> [ICloudSecrets.Identity: Data]
     func apply(_ identity: ICloudSecrets.Identity, value: Data?, expected: Data?, admission: @escaping @Sendable () throws -> Void) async throws -> Bool
+    /// Which keychain the originals are in, nil when that can't be told.
+    func keychainID() async throws -> String?
+}
+extension ICloudSecretsLocalStore {
+    package func keychainID() async throws -> String? { nil }
 }
 
 @MainActor package final class ICloudSecrets {
@@ -93,6 +98,8 @@ package protocol ICloudSecretsKeychain: Sendable {
         var epoch: String
         var values: [Identity: Baseline] = [:]
         var erasedPayloads: Set<UUID> = []
+        /// The keychain these were read from (`keychainID`).
+        var keychain: String?
     }
     private struct ResetMarker: Codable, Sendable {
         var schema = 1
@@ -221,6 +228,14 @@ package protocol ICloudSecretsKeychain: Sendable {
                 let snapshot = try await local.snapshot(kind: kind, admission: { try permit.check() })
                 try check(permit, generationIsCurrent)
                 guard snapshot.count <= 20_000, snapshot.values.allSatisfy({ $0.count <= 64 * 1024 }) else { throw Failure.invalidData }
+                let keychain = try await local.keychainID()
+                try check(permit, generationIsCurrent)
+                if let keychain, baselines.keychain != keychain {
+                    // macOS replaced the login keychain: what is missing went with the old one and
+                    // was not deleted, so iCloud's copies come back.
+                    if baselines.keychain != nil { baselines = Baselines(epoch: epoch) }
+                    baselines.keychain = keychain
+                }
                 for identity in Set(snapshot.keys).union(versions.map(\.identity)).union(baselines.values.keys) {
                     try identity.validate()
                     try check(permit, generationIsCurrent)
@@ -714,6 +729,13 @@ package protocol ICloudSecretsKeychain: Sendable {
     }
 
     private final class SystemLocalStore: ICloudSecretsLocalStore {
+        /// Told by the seal key, which is made once in a keychain and never again while Vane
+        /// remembers having made it. Throws then: nothing here says what is in the new one.
+        func keychainID() async throws -> String? {
+            try await Passwords.perform {
+                try PasswordSeal.gate().key.map { digest(Data(HMAC<SHA256>.authenticationCode(for: Data("vane.keychain".utf8), using: $0))) }
+            }
+        }
         func snapshot(kind: Kind, admission: @escaping @Sendable () throws -> Void) async throws -> [Identity: Data] {
             switch kind {
             case .passwords:
