@@ -355,7 +355,7 @@ extension SearchSuggestions {
             ("a phrase with a colon inside a word is still sent",
              shouldSend("site:example.com shoes") && shouldSend("3:10 to Yuma")),
             ("a path with a space in it is never sent",
-             !shouldSend("nas:/My Files/tax.pdf") && !shouldSend(#"C:\My Files\tax.pdf"#)),
+             !shouldSend("nas:/My Files/tax.pdf") && !shouldSend("nas:My Files/tax.pdf") && !shouldSend(#"C:\My Files\tax.pdf"#)),
             ("a phrase with a dot in it is still sent", shouldSend("swift 6.2 concurrency")),
         ]
 

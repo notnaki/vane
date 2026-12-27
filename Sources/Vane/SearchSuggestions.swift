@@ -106,7 +106,7 @@ import Foundation
         // a search again (`site:example.com shoes`, `3:10 to Yuma`), but not a path: `nas:/My Files`.
         let word = s.prefix { !$0.isWhitespace }
         if word.dropLast().contains(":"),
-           word.endIndex == s.endIndex || word.contains("/") || word.contains("\\") { return true }
+           word.endIndex == s.endIndex || s.contains("/") || s.contains("\\") { return true }
         return Search.url(for: s) != Search.search(s)
     }
 

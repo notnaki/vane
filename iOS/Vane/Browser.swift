@@ -1236,7 +1236,7 @@ enum SearchEngine: String, CaseIterable, Identifiable {
               // `name:something`, as on the Mac: the start of an address, until a space makes it a
               // phrase. A path has spaces too: `nas:/My Files`.
               !word.dropLast().contains(":")
-                || (word.endIndex != q.endIndex && !word.contains("/") && !word.contains("\\")),
+                || (word.endIndex != q.endIndex && !q.contains("/") && !q.contains("\\")),
               !AddressText.looksLikeHost(q), Browser.otherApp(q) == nil else { return false }
         // A single word with a dot (a host, a file name) stays here.
         return q.contains(" ") || !q.contains(".")
