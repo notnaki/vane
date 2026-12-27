@@ -384,8 +384,9 @@ import WebKit
               ["http", "https"].contains(scheme), !WebAppRules.inScope(url, scope: scope)
         else { decisionHandler(.allow); return }
         // Out of scope but a redirect or script step of an in-scope load (e.g. a sign-in
-        // bounce): let it through; only a user's link click leaves the app.
-        if action.navigationType == .linkActivated,
+        // bounce): let it through; only a user's link click leaves the app. A redirect of
+        // that click is a link too, to WebKit.
+        if action.navigationType == .linkActivated, !says("_isRedirect", action),
            !WebAppRules.staysInApp(url, scope: scope, page: shown[ObjectIdentifier(w)]) {
             decisionHandler(.cancel); NSWorkspace.shared.open(url)
         } else { decisionHandler(.allow) }
@@ -408,15 +409,16 @@ import WebKit
         guard let url = action.request.url, let scheme = url.scheme?.lowercased(),
               !["http", "https", "about", "blob", "data", "javascript"].contains(scheme) else { return false }
         if !url.isFileURL, action.sourceFrame.isMainFrame,
-           action.navigationType == .linkActivated || isUserInitiated(action) { askToOpen(url, from: w) }
+           action.navigationType == .linkActivated || says("_isUserInitiated", action) { askToOpen(url, from: w) }
         return true
     }
 
-    /// WebKit's own word that a click or key is behind this, also when the page's script did
-    /// the rest (a button that sets `location`). As in Vane's tabs (Popup.userInitiated).
-    func isUserInitiated(_ action: NSObject) -> Bool {
+    /// WebKit's own word on a navigation: that a click or key is behind it, also when the page's
+    /// script did the rest (`_isUserInitiated`: a button that sets `location`; as in Vane's tabs,
+    /// Popup.userInitiated), or that a server sent it on (`_isRedirect`).
+    func says(_ name: String, _ action: NSObject) -> Bool {
         typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
-        let selector = NSSelectorFromString("_isUserInitiated")
+        let selector = NSSelectorFromString(name)
         guard action.responds(to: selector), let getter = action.method(for: selector) else { return false }
         return unsafeBitCast(getter, to: Getter.self)(action, selector)
     }

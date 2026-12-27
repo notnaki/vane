@@ -138,6 +138,10 @@ final class WebAppRulesTests: XCTestCase {
                                      ("https://docs.google.com/", "https://mail.google.com/", false),
                                      ("https://login.example.com/", "https://app.example.com/", true),
                                      ("https://accounts.google.com/", "https://linear.app/", false),
+                                     ("https://github.com/login/oauth/authorize?client_id=x&state=y", "https://linear.app/", true),
+                                     ("https://idp.example/sso?SAMLRequest=x", "https://linear.app/", true),
+                                     ("http://idp.example/sso?SAMLRequest=x", "https://linear.app/", false),
+                                     ("https://github.com/login?ref=client_id", "https://linear.app/", false),
                                      ("https://accounts.google.com.evil.com/", "https://www.youtube.com/", false)] {
             XCTAssertEqual(WebAppRules.signsIn(u(link), scope: u(scope)), stays, link)
         }
