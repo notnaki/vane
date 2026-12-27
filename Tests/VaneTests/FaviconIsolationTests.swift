@@ -107,6 +107,24 @@ private final class IsolatedFaviconProtocol: URLProtocol, @unchecked Sendable {
         await cache.retire().value
     }
 
+    func testSessionsOfOldProxiesAreLetGo() async {
+        final class Spy: NSObject, URLSessionDelegate, @unchecked Sendable {
+            let ended: XCTestExpectation
+            init(_ ended: XCTestExpectation) { self.ended = ended }
+            func urlSession(_ session: URLSession, didBecomeInvalidWithError error: (any Error)?) { ended.fulfill() }
+        }
+        let ended = expectation(description: "the two oldest end")
+        ended.expectedFulfillmentCount = 2
+        ended.assertForOverFulfill = false   // the rest end with `sessions`
+        let profile = UUID(), sessions = ProfileSessions(delegate: Spy(ended)) { .ephemeral }
+        for _ in 0..<7 {
+            _ = sessions.session(for: profile)
+            ProfileProxies.apply([], to: profile)
+        }
+        await fulfillment(of: [ended], timeout: 30)
+        withExtendedLifetime(sessions) {}
+    }
+
     func testFetchDisablesCookieHandlingAndNetworkCaching() async throws {
         TestEnvironment.prepare()
         let cache = Favicons(profileID: UUID())

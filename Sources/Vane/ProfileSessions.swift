@@ -43,8 +43,8 @@ extension URLSessionConfiguration {
     private let delegate: (any URLSessionDelegate)?
     private let configuration: @MainActor () -> URLSessionConfiguration
     private var current: [UUID: (revision: Int, session: URLSession)] = [:]
-    /// Sessions a proxy change replaced. A fetch may still be entering one, so they are only
-    /// invalidated at the end.
+    /// Sessions a proxy change replaced. A fetch may still be entering one, so the last few are only
+    /// invalidated at the end; extensions that change server all day would pile them up.
     private var replaced: [URLSession] = []
 
     package init(delegate: (any URLSessionDelegate)? = nil,
@@ -63,6 +63,7 @@ extension URLSessionConfiguration {
         if let known = current[profileID] {
             if known.revision == revision { return known.session }
             replaced.append(known.session)
+            if replaced.count > 4 { replaced.removeFirst().finishTasksAndInvalidate() }
         }
         let configuration = self.configuration()
         configuration.useProxies(of: profileID)
