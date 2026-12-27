@@ -203,6 +203,22 @@ import XCTest
         XCTAssertTrue(pending.isEmpty)
     }
 
+    /// A profile an older profile list leaves out is lost here, not deleted.
+    func testAProfileMissingFromTheListIsNotDeletedElsewhere() async throws {
+        let journal = try ICloudJournal(directory: root(), deviceID: "a"), lost = UUID(), other = UUID()
+        func fence(_ id: UUID) -> ICloudDeletionFence { ICloudDeletionFence(kind: .profile, profileID: id, id: id.uuidString) }
+        func bookmark(_ id: UUID) -> ICloudItem { ICloudItem(category: .bookmarks, id: "b", profileID: id, fields: ["title": Data("1".utf8)]) }
+        try await journal.observeAncestorInventory([fence(lost), fence(other)])
+        try await journal.capture([bookmark(lost), bookmark(other)], enabled: [.bookmarks])
+        try await journal.acknowledge(await journal.pending(enabled: [.bookmarks]))
+        try await journal.noteLostProfiles([lost])
+        try await journal.observeAncestorInventory([fence(other)])
+        try await journal.capture([], enabled: [.bookmarks])
+        let fences = await journal.deletionFences(), left = await journal.items(enabled: [.bookmarks])
+        XCTAssertTrue(fences.isEmpty)
+        XCTAssertEqual(left.compactMap(\.profileID), [lost], "a deletion in another profile still goes out")
+    }
+
     func testAProfileDeletedElsewhereBeforeThisMacJoinedStaysHere() async throws {
         let journal = try ICloudJournal(directory: root(), deviceID: "new"), profile = UUID()
         let fence = ICloudDeletionFence(kind: .profile, profileID: profile, id: profile.uuidString)

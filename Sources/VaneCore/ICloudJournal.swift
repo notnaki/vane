@@ -295,6 +295,17 @@ public actor ICloudJournal {
         try save(next)
     }
 
+    /// `profiles` have their files here but are missing from the profile list, as after an older
+    /// list was put back. That is no deletion: what this device knew of them leaves the baseline,
+    /// and iCloud's copies put them on the list again.
+    public func noteLostProfiles(_ profiles: Set<UUID>) throws {
+        var next = state
+        next.baseline = next.baseline.filter { !($0.value.profileID.map(profiles.contains) ?? false) }
+        next.ancestorInventory?.removeAll { profiles.contains($0.profileID) }
+        guard next != state else { return }
+        try save(next)
+    }
+
     /// The first exchange of each category after a backup restore, once its records are
     /// merged: the backup wins over whatever iCloud holds from before the restore, received
     /// just now or earlier. Each restored identity still present here (`local`, captured

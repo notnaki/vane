@@ -391,6 +391,13 @@ import Foundation
     /// and so does one this build cannot use, rather than stop every sync.
     private func applyRestoreSnapshot() async throws {
         await restoreRead?.value
+        if let profiles = library?.profiles {
+            // Every category, not only the library's: the profiles of a list that could not be read
+            // would count as deleted, with all that is in them.
+            guard profiles.isProfileListReadable else { throw ICloudFailure.storage("The saved profile list couldn’t be read, so nothing was synced.") }
+            let lost = profiles.lostProfiles
+            if !lost.isEmpty { try await prepareJournal().noteLostProfiles(lost) }
+        }
         let lost = ICloudJournal.lostSpacesMarker(in: directory)
         if FileManager.default.fileExists(atPath: lost.path) {
             let profiles = try String(contentsOf: lost, encoding: .utf8).split(separator: "\n").compactMap { UUID(uuidString: String($0)) }

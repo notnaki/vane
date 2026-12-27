@@ -33,6 +33,10 @@ preferences/WebKit identities.
   intact. A damaged or unsupported primary is copied to a unique
   `.json.damaged-<UUID>` sibling before replacement; failure to preserve it stops
   the write. Unreadable originals are never replaced.
+- `profiles.json` that can't be read, or is missing while other profiles' files are there,
+  is never replaced: Vane opens the default profile, says the list needs recovery, and
+  removes and syncs nothing of the others. Put an older list back and the profiles made
+  since keep their files and website data; iCloud, if on, puts them on the list again.
 - Space interaction-state sidecars use the same previous-generation and damaged
   original protection. Pages recovered from a sidecar fallback discard opaque state
   and load when shown.

@@ -146,13 +146,53 @@ import XCTest
         defer { ProfilesHooks.sweepOrphanedDataStores = installed }
         var kept: [[UUID]] = []
         ProfilesHooks.sweepOrphanedDataStores = { kept.append($0) }
-        let damaged = try manager(), good = try manager()
+        let damaged = try manager(), missing = try manager(), older = try manager()
         try Data("damaged profile list".utf8).write(to: damaged.directory.appendingPathComponent("profiles.json"))
-        let work = good.create(name: "Work")
+        try FileManager.default.removeItem(at: missing.directory.appendingPathComponent("profiles.json"))
+        let work = older.create(name: "Work"), late = UUID()
+        for directory in [missing.directory, older.directory] {
+            try Data().write(to: ProfileManager.dbURL(for: late, in: directory))
+        }
         _ = ProfileManager(directory: damaged.directory)
-        _ = ProfileManager(directory: good.directory)
+        _ = ProfileManager(directory: missing.directory)
+        _ = ProfileManager(directory: older.directory)
         for _ in 0..<1000 where kept.isEmpty { await Task.yield() }
-        XCTAssertEqual(kept, [[ProfileManager.defaultID, work.id]])
+        XCTAssertEqual(kept, [[ProfileManager.defaultID, work.id, late]], "nor one that still has files here")
+    }
+
+    func testAMissingListBesideAnotherProfilesFilesIsNotAFirstLaunch() throws {
+        let manager = try manager(), work = manager.create(name: "Work")
+        let list = manager.directory.appendingPathComponent("profiles.json")
+        XCTAssertTrue(manager.saveSpaces([Space(name: "Mail", profileID: work.id)], for: work.id))
+        try FileManager.default.removeItem(at: list)
+        let reopened = ProfileManager(directory: manager.directory, sandboxed: true)
+        XCTAssertFalse(reopened.isProfileListReadable)
+        XCTAssertEqual(reopened.saveFailures.first?.canRetry, false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: list.path))
+        XCTAssertEqual(reopened.spaces(for: work.id).map(\.name), ["Mail"])
+
+        // The files the first Vane without profiles left are the default profile's.
+        let first = try self.manager()
+        try FileManager.default.removeItem(at: first.directory.appendingPathComponent("profiles.json"))
+        for name in ["vane.db", "session.json", "favicons", "easels-\(ProfileManager.defaultID.uuidString).json",
+                     "downloads-\(Profile.incognito.id.uuidString.lowercased()).json", "icloud-account-\(UUID().uuidString).json"] {
+            try Data().write(to: first.directory.appendingPathComponent(name))
+        }
+        XCTAssertTrue(ProfileManager(directory: first.directory, sandboxed: true).isProfileListReadable)
+    }
+
+    func testAnOlderProfileListMarksTheProfilesItLeavesOutAsLost() throws {
+        let manager = try manager()
+        let list = manager.directory.appendingPathComponent("profiles.json")
+        let older = try Data(contentsOf: list)
+        let work = manager.create(name: "Work"), deleted = manager.create(name: "Deleted")
+        for profile in [work, deleted] {
+            XCTAssertTrue(manager.saveSpaces([Space(name: "Mail", profileID: profile.id)], for: profile.id))
+        }
+        XCTAssertTrue(manager.delete(deleted.id))
+        XCTAssertTrue(manager.lostProfiles.isEmpty)
+        try older.write(to: list)
+        XCTAssertEqual(ProfileManager(directory: manager.directory, sandboxed: true).lostProfiles, [work.id])
     }
 
     func testLaterSuccessfulEditClearsThePendingWarning() throws {

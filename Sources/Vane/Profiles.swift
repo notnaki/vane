@@ -392,6 +392,11 @@ package struct Space: Identifiable, Codable, Equatable {
     private var profileListReadable = true
     package var iCloudPlaceholderCache: [String: Set<UUID>]?
     private var deletedProfileIDs = Set<UUID>()
+    /// Profiles with files here that the list read at launch does not name.
+    private var unlisted = Set<UUID>()
+    /// Lost from the list, not deleted: deleting a profile takes its files too. An older
+    /// profiles.json put back by hand leaves out the profiles made since.
+    package var lostProfiles: Set<UUID> { unlisted.subtracting(profiles.map(\.id)).subtracting(deletedProfileIDs) }
 
     /// The profile everything unqualified resolves to. Falls back to the first profile, so
     /// a stale or deleted selection can never leave the app with no profile at all.
@@ -438,10 +443,12 @@ package struct Space: Identifiable, Codable, Equatable {
         self.directory = directory
         self.sandboxed = sandboxed
         let file = directory.appendingPathComponent("profiles.json")
+        let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path)
         if let data = try? Data(contentsOf: file),
            let disk = try? JSONDecoder().decode(Disk.self, from: data),
            !disk.profiles.isEmpty {
             profiles = disk.profiles
+            unlisted = Self.owners(of: names ?? []).subtracting(disk.profiles.map(\.id))
             activeID = disk.profiles.contains { $0.id == disk.activeID } ? disk.activeID : disk.profiles[0].id
             spaceOrder = Self.validSpaceOrder(disk.spaceOrder ?? [])
         } else {
@@ -449,9 +456,9 @@ package struct Space: Identifiable, Codable, Equatable {
             activeID = Self.defaultID
             // An absent or unreadable directory is not evidence that the profile list
             // never existed. It may return during this process's lifetime; only an
-            // accessible directory with no such entry permits first-launch creation.
-            if let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path),
-               !names.contains(file.lastPathComponent) {
+            // accessible directory with no such entry, and no file of another profile,
+            // permits first-launch creation.
+            if let names, !names.contains(file.lastPathComponent), Self.owners(of: names).isEmpty {
                 persist()
             } else {
                 profileListReadable = false
@@ -465,10 +472,10 @@ package struct Space: Identifiable, Codable, Equatable {
         // completion into a null run loop and the app segfaults on launch. Hopping to the
         // main actor puts it after the run loop is up, which is also when the profile's
         // stores are least likely to be open.
-        // Not with a list that could not be read: the profiles in it would count as gone, and
-        // their logins cannot be put back.
-        if !sandboxed, profileListReadable, Self.maySweepDataStores(dataDirectory: Store.overrideDirectory) {
-            let live = profiles.map(\.id)
+        // Not with a list that could not be read, nor a profile that still has files here: it
+        // would count as gone, and its logins cannot be put back.
+        if !sandboxed, profileListReadable, names != nil, Self.maySweepDataStores(dataDirectory: Store.overrideDirectory) {
+            let live: [UUID] = profiles.map(\.id) + Array(unlisted)
             // The sweep itself is in VaneProfiles (`ProfileStoreSweep`).
             Task { @MainActor in ProfilesHooks.sweepOrphanedDataStores(live) }
         }
@@ -697,6 +704,17 @@ package struct Space: Identifiable, Codable, Equatable {
 
     package nonisolated static func suffix(_ id: UUID) -> String {
         id == defaultID ? "" : "-" + id.uuidString.lowercased()
+    }
+
+    /// The profiles other than the default one whose files are among `names`, a data folder's.
+    package nonisolated static func owners(of names: [String]) -> Set<UUID> {
+        let bases: Set<String> = ["vane", "session", "spaces", "spacestate", "favicons", "downloads", "downloads-resume", "easels", "space-templates"]
+        return Set(names.compactMap { name -> UUID? in
+            let stem = name.prefix { $0 != "." }
+            guard let id = UUID(uuidString: String(stem.suffix(36))), id != defaultID, id != Profile.incognito.id,
+                  stem.dropLast(36).last == "-", bases.contains(String(stem.dropLast(37))) else { return nil }
+            return id
+        })
     }
 
     package nonisolated static func dbURL(for id: UUID, in dir: URL) -> URL {
