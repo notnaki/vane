@@ -105,7 +105,7 @@ import WebKit
 
     /// The main window's subtitle is the page title in scope and the host outside it; a
     /// popup's title is always its host, since popups may go anywhere. Full screen would
-    /// hide that name, so only an in-scope page in the main window may take it.
+    /// hide that name, so only an in-scope page may take it.
     func watch(_ w: WKWebView) {
         watches.append(w.observe(\.url) { [weak self] w, _ in
             MainActor.assumeIsolated {
@@ -135,7 +135,7 @@ import WebKit
     /// screen, as in browsers, and `noticeFullscreen` says so.
     func limitFullscreen(_ w: WKWebView) {
         guard w.fullscreenState == .enteringFullscreen || w.fullscreenState == .inFullscreen,
-              w !== web || WebAppRules.originLabel(shown[ObjectIdentifier(w)], scope: scope) != nil else { return }
+              WebAppRules.originLabel(shown[ObjectIdentifier(w)], scope: scope) != nil else { return }
         w.closeAllMediaPresentations {}
     }
 
