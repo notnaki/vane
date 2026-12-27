@@ -236,6 +236,7 @@ scripts/check-ai-routing.sh
 scripts/check-chatgpt.sh
 scripts/check-chatgpt-session.sh
 bash scripts/test-cli-import.sh .build/debug/vane
+python3 Tests/ClientCertificates/fixture.py
 python3 scripts/test-update-channel.py
 python3 scripts/test-native-fixture-runner.py
 ./make-app.sh debug
