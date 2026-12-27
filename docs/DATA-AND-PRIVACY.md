@@ -21,7 +21,8 @@ storage, and extensions. Favourites are shared within a profile.
 - **Switch:** **Spaces → Profiles**, or pick one of the profile's Spaces.
 
 Deleting a profile removes its history, bookmarks, passwords, cookies, archived tabs,
-captures saved to Media and extensions, including their stored data. You can't delete the last profile. Back up
+captures saved to Media and extensions, including their stored data. Every local recovery
+point goes too, since each one holds that profile's data. You can't delete the last profile. Back up
 first, and export passwords separately: backups don't contain them.
 
 Library shows downloads, media, Spaces, Easels, Boosts, archived tabs and offline articles
@@ -81,9 +82,8 @@ What each browser brings with **Import History & Bookmarks…**:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Zen | ✓ every profile | ✓ | ✓ | ✓ each Zen Space becomes a Vane Space (name, emoji icon, theme colour) with its pinned tabs and folders, and open tabs | ✓ from Essentials | ✓ optional | CSV |
 | Chrome, Edge, Brave, Vivaldi, Opera, Chromium | ✓ every profile | ✓ | ✓ | ✓ one Space: pinned tabs Pinned, open tabs Today, tab groups as folders | — | ✓ optional | CSV |
-| Dia, Thorium, Helium | ✓ every profile | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
+| Dia, Thorium, Helium, Opera GX, Comet | ✓ every profile | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
 | Firefox, Floorp, LibreWolf, Waterfox | ✓ every profile | ✓ | ✓ | ✓ one Space: pinned tabs Pinned, open tabs Today, tab groups as folders | — | ✓ optional | CSV |
-| Opera GX, Comet | Only with **Choose Profile Folder…** in release builds | ✓ | ✓ | ✓ as for Chrome | — | — | CSV |
 | Arc | ✓ every profile | ✓ | ✓ | use **Import from Arc…** | use **Import from Arc…** | ✓ optional | use **Import from Arc…** |
 | Safari | ✓ | ✓ | ✓ | — | — | — | CSV from the Passwords app |
 | Orion | ✓ every profile | ✓ | ✓ | — | — | — | CSV |
@@ -161,7 +161,8 @@ opening their data, and lists each one it may not read yet with **Allow Access�
 opens the folder picker already showing the browser's data folder (for example
 `~/Library/Application Support/Google/Chrome`); choose **Allow** to let Vane read it. Vane
 accepts only that exact folder, never a wider one, and remembers the
-choice, so later imports from that browser don't ask again. Safari's data also needs Full
+choice, so later imports from that browser don't ask again. A browser Vane didn't find
+installed is under **Allow Another Browser…**. Safari's data also needs Full
 Disk Access. Vane then shows what it found before you confirm.
 If macOS blocks a location, Vane says so rather than importing nothing. Importing again
 adds no duplicate visits or bookmarks. Existing Vane passwords are kept, unless you choose
@@ -238,7 +239,7 @@ A backup does **not** contain:
 
 - passwords and tokens from the Keychain
 - cookies, website sign-ins and website storage
-- downloaded files and caches
+- downloaded files, the download list, captures saved to Media, and caches
 - extension code and extension data
 
 **Restore Backup…** shows the backup's date, profiles and item counts beside your current
