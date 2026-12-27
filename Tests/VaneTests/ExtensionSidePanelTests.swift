@@ -29,7 +29,8 @@ import XCTest
     }
 
     /// A page of an extension's own with nothing but `ExtensionPageUI` behind it, as an options window has.
-    private func optionsPage(openLink: @escaping (URL) -> Void = { _ in },
+    /// Not `own`: a website in its place.
+    private func optionsPage(own: Bool = true, openLink: @escaping (URL) -> Void = { _ in },
                              saveFile: @escaping (WKDownload, WKWebView) -> Void = { _, _ in }) async throws -> (WKWebView, ExtensionPageUI) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("options-page-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -37,6 +38,7 @@ import XCTest
         let manifest: [String: Any] = ["manifest_version": 3, "name": "Options", "version": "1.0"]
         try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
         let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: folder))
+        if own { context.baseURL = URL(string: "webkit-extension://options.test/")! }
         let configuration = WKWebViewConfiguration()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
         let web = WKWebView(frame: .zero, configuration: configuration)
@@ -53,7 +55,10 @@ import XCTest
         let (web, ui) = try await optionsPage(openLink: { opened.append($0) })
         _ = try await web.evaluateJavaScript("window.open('https://example.test/help'); 1")
         XCTAssertEqual(opened.map(\.absoluteString), ["https://example.test/help"])
-        withExtendedLifetime(ui) {}
+        let (site, siteUI) = try await optionsPage(own: false, openLink: { opened.append($0) })
+        _ = try await site.evaluateJavaScript("window.open('https://example.test/other'); 1")
+        XCTAssertEqual(opened.count, 1, "a website in the window opens nothing")
+        withExtendedLifetime((ui, siteUI)) {}
     }
 
     func testAnExportedFileInAnOptionsPageIsSavedAndThePageStays() async throws {
