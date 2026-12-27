@@ -889,10 +889,13 @@ package struct TitleReveal: Equatable, Sendable {
     /// tab that played for eight hours has not been idle for eight hours, and `Archive.idle`
     /// starts its clock here, for the archive and for sleep.
     package var lastQuiet = Date.distantPast
+    /// The same for what played muted, which counts for the archive and not for sleep: clip after
+    /// clip would keep the tab awake.
+    package var lastMutedQuiet = Date.distantPast
     /// What is written down for the next launch: the clock `Archive.idle` reads, which a tab
     /// still playing has not started.
     var lastUsed: Date {
-        max(lastActive, lastQuiet, inMeetCall || TabAudio.isPlaying(self) || DocumentPictureInPicture.isOpen(from: self) ? Self.usedNow : .distantPast)
+        max(lastActive, lastQuiet, lastMutedQuiet, inMeetCall || TabAudio.isPlaying(self) || DocumentPictureInPicture.isOpen(from: self) ? Self.usedNow : .distantPast)
     }
     /// Now, for a tab in use for as long as it stays there. By ten minutes, so that an autosave
     /// with nothing else to say finds the file as it is.
@@ -1263,6 +1266,8 @@ package struct TitleReveal: Equatable, Sendable {
                     if w.fullscreenState == .notInFullscreen {
                         self.lastQuiet = .now
                         (w.superview as? WebHost)?.fullScreenEnded(w)
+                        // A call whose tab was left meanwhile has no window now. Once WebKit is done here.
+                        Task { @MainActor in CallPopout.presentationChanged(self) }
                     }
                 }
             },

@@ -246,7 +246,8 @@ import WebKit
             // It has just gone quiet, so stamp the tab: that is where the auto-archive clock
             // starts. A tab nobody clicked but everybody listened to is not an idle tab.
             // See `Archive.idle`.
-            Suspension.allTabs.first { $0.id == id }?.lastQuiet = .now
+            let tab = Suspension.allTabs.first { $0.id == id }
+            if mutedIDs.contains(id) { tab?.lastMutedQuiet = .now } else { tab?.lastQuiet = .now }
         }
         sinks[id]?(audible)
         for o in observers { o(id) }

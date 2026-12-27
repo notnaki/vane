@@ -33,7 +33,7 @@ extension TabStore {
         let doomed = everyTab.compactMap { tab -> (tab: Tab, stashed: UUID?)? in
             guard seen.insert(tab.id).inserted, !blocked.contains(tab.id.uuidString),
                   Archive.due(kind: tab.kind,
-                    idle: Archive.idle(now: now, lastActive: tab.lastActive, lastQuiet: tab.lastQuiet),
+                    idle: Archive.idle(now: now, lastActive: tab.lastActive, lastQuiet: max(tab.lastQuiet, tab.lastMutedQuiet)),
                     // Only an address an archive entry can hold: a file:// or custom-scheme
                     // tab would go with no entry and no undo (`finishArchivingToday`).
                     after: after, active: tab.id == current || shown.isActive(tab), loaded: TabAddress.restorable(tab.currentURL),
