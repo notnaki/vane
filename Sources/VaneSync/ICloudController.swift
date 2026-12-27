@@ -650,7 +650,10 @@ import Foundation
             try await journal.setEpochs(result.epochs)
             guard admitted(token) else { return }
             // After a part of iCloud too: the next round no longer knows which Space was the first.
-            if let firstSpace { library?.dropFirstSpace(firstSpace) }
+            // One iCloud has already is another Mac's too, tabs and all: it is not this Mac's to drop.
+            if let firstSpace, !result.received.contains(where: { record in
+                record.category == .spaces && record.deletion == nil && record.id == firstSpace.uuidString
+            }) { library?.dropFirstSpace(firstSpace) }
             if !result.complete {
                 // Only part of iCloud came in: nothing that needs all of it, and fetch the rest now.
                 syncAgain = true; status = "Downloading from iCloud…"; return
