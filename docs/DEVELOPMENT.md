@@ -86,8 +86,8 @@ local validation. Required PR CI still applies before merging.
 ### CI overview
 
 CI checks the diff in a Linux job and selects the checks to run. The root `.gitignore`, root Markdown files, Markdown under `docs/`,
-Markdown issue/PR templates, and website HTML, CSS, JavaScript, images, and fonts
-under `docs/` take this fast path and the final `checks` gate, without macOS builds
+Markdown issue/PR templates, everything under `iOS/` (which has its own workflow, `ios.yml`),
+and website HTML, CSS, JavaScript, images, and fonts under `docs/` take this fast path and the final `checks` gate, without macOS builds
 or native tests. Changes combining only these files
 also take the fast path. Any other path (including nested `.gitignore` files),
 empty diffs, or missing comparison history requires the full path. The classifier
@@ -133,7 +133,7 @@ fallback. Content-matching timestamps for every regular input allow unchanged fi
 SwiftPM still validates the build. CI skips IDE index generation and reuses debug XPC
 helpers only when their contents, flags, packaging policy and toolchain match; release
 and normal local packaging always compile them. Successful aggregate checks retain the two newest
-Swift debug caches. Superseded runs on the same branch or PR are cancelled. The release
+Swift debug caches. Superseded runs of the same PR are cancelled; runs on `main` are not. The release
 workflow builds and smoke-tests the optimized app separately; its products are never
 cached because they can contain the OAuth secret.
 
@@ -150,9 +150,8 @@ runs out of folders it may use when too many tests share one (see [CI performanc
 `swift test list --skip-build`
 supplies the inventory, and `scripts/check-native-tests.py` verifies that every listed test
 completed and that the worker navigator identity probe is present.
-The preflight's outer 90-second process limit includes SwiftPM planning before
-XCTest starts; the owned AppKit loop retains its separate 12-second lifecycle
-watchdogs. A slow CLI launch must not be mistaken for a failed native loop.
+The owned AppKit loop has 12-second lifecycle watchdogs, which start after SwiftPM's
+planning. A slow CLI launch must not be mistaken for a failed native loop.
 Same-desktop `--parallel` execution remains unsupported because UI fixtures share
 focus and application state.
 
@@ -232,6 +231,10 @@ scripts/check-webkit-startup.sh
 python3 scripts/run-native-tests.py --jobs 1
 scripts/check-app-icons.sh
 scripts/check-cloud-ai.sh
+scripts/check-ai-connections.sh
+scripts/check-ai-routing.sh
+scripts/check-chatgpt.sh
+scripts/check-chatgpt-session.sh
 bash scripts/test-cli-import.sh .build/debug/vane
 python3 scripts/test-update-channel.py
 python3 scripts/test-native-fixture-runner.py
@@ -239,7 +242,9 @@ python3 scripts/test-native-fixture-runner.py
 ./scripts/test-build-dmg.sh
 bash scripts/test-update-installer.sh Vane.app --unsigned
 scripts/test-updater-recovery.sh
+bash scripts/test-update-launch-ownership.sh
 python3 scripts/test-updater-transport.py
+python3 scripts/test-updater-archive.py
 scripts/test-updater-relaunch.sh
 ```
 
@@ -263,7 +268,7 @@ for the precise boundaries and remaining real-site/device validation.
 ### Website popup fixtures
 
 ```sh
-swift test --filter 'WebsitePopup|NavigationWebKit|LinkInteraction|LittleArcSpaceMenu|PasswordChooser'
+swift test --filter 'WebsitePopup|NavigationWebKit|LinkInteraction|LittleArcSpaceMenu|PasswordAutofill'
 ```
 
 These local WebKit fixtures cover temporary dialog windows, opener messaging, blank
@@ -393,7 +398,7 @@ checks, see [release validation](RELEASING.md#updater-and-distribution-validatio
 
 Additional persistence areas include `Backup*`, `ReadingQueue*`, `SpaceTemplate*`, and
 `SiteBoost*` under `Sources/Vane`. The signed XPC entry points live under
-`Sources/UpdateInstaller` and `Sources/IconService`; `installer/` contains their plists
+`Sources/UpdateInstaller`, `Sources/IconService` and `Sources/WebAppInstaller`; `installer/` contains their plists
 and packaging support.
 
 The public website is maintained at the root of the separate
@@ -406,7 +411,7 @@ and public media live with the website source.
 Use a separate checkout of `website`, then run its checks from that checkout:
 
 ```sh
-node tests/galaxy.test.cjs
+node tests/site-metadata.test.cjs
 python3 tests/site-links.py
 ```
 
@@ -420,7 +425,7 @@ validation of the current native browser. See [website maintenance](WEBSITE.md).
 Start with the [contributor guide](../CONTRIBUTING.md) for a first change, issue
 reporting, and PR expectations.
 
-Follow [AGENTS.md](../AGENTS.md): work on an isolated `codex/` branch, preserve
+Follow [AGENTS.md](../AGENTS.md): work on an isolated task branch, preserve
 unrelated changes, run relevant checks, open a PR, obtain an independent review of its
 current head, address findings, and wait for required CI/approvals before
 squash-merging. Merging does not publish a release.
