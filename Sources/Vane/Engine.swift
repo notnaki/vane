@@ -2633,7 +2633,8 @@ package struct TitleReveal: Equatable, Sendable {
     /// cut off midway) is still a visit: didFinish, where History and a pinned tab's saved
     /// record follow the page, never comes for it.
     private func recordStoppedVisit(in w: WKWebView) {
-        guard let url = w.url else { return }
+        // A link clicked before the page finished ends it too, and `w.url` is the link's by then.
+        guard let url = provisional ? committedURL : w.url else { return }
         navigationState.lastHistoryURL = displayingNavigationError ? nil : url
         if !displayingNavigationError, !isPrivate { history.recordNavigation(url, title: w.title ?? "") }
         if stays { TabStore.savePins(owning: self) }
