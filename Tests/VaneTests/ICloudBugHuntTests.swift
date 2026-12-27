@@ -44,6 +44,57 @@ import XCTest
         XCTAssertEqual(reopened, Data("token".utf8))
     }
 
+    /// Quit between the two files: the old token is past the records just dropped, and used
+    /// again it would leave them out for good.
+    func testATokenFromBeforeRecordsWereDroppedIsNotUsed() async throws {
+        let directory = try root(), journal = try ICloudJournal(directory: directory, deviceID: "a")
+        try await journal.capture([setting("google")], enabled: [.search])
+        try await journal.setEngineState(Data("token".utf8))
+        let file = directory.appendingPathComponent("icloud-journal-token.json"), token = try Data(contentsOf: file)
+        try await journal.reset([.search])
+        try token.write(to: file)
+        let reopened = try await ICloudJournal(directory: directory, deviceID: "a").engineState
+        XCTAssertNil(reopened)
+    }
+
+    /// Years of history do not fit one exchange. Each takes a part, however large its first record.
+    func testALongFirstSyncIsSentInParts() async throws {
+        let journal = try ICloudJournal(directory: root(), deviceID: "a")
+        let items: [ICloudItem] = ["a", "b", "c"].map { ICloudItem(category: .search, id: $0, fields: ["value": Data(count: 1000)]) }
+        try await journal.capture(items, enabled: [.search])
+        var sent: [String] = []
+        for _ in items {
+            let part = await journal.outgoing(enabled: [.search], bytes: 1)
+            sent += part.map { $0.id }
+            try await journal.acknowledge(part)
+        }
+        XCTAssertEqual(sent, ["a", "b", "c"])
+        let left = await journal.pending(enabled: [.search])
+        XCTAssertTrue(left.isEmpty)
+    }
+
+    /// A disk copied to a second Mac, both in use. The tabs filed under the shared identity stay
+    /// with the Mac that keeps it: not having them here is not closing them.
+    func testACopiedMacTakesItsOwnIdentityAndLeavesTheOthersTabsOpen() async throws {
+        let here = try ICloudJournal(directory: root(), deviceID: "copied"), there = try ICloudJournal(directory: root(), deviceID: "copied")
+        let tabs = ICloudItem(category: .openTabs, id: "copied", fields: ["tabs": Data("x".utf8)]), both: Set<ICloudCategory> = [.openTabs, .search]
+        try await here.capture([tabs, setting("google")], enabled: both)
+        try await here.acknowledge(await here.pending(enabled: both))
+        for name in ["a", "b", "c"] { try await there.capture([setting(name)], enabled: [.search]) }
+        try await here.merge(await there.pending(enabled: [.search]))
+        let once = await here.sharesDevice
+        XCTAssertFalse(once, "once can be this Mac's own past, from before its disk was restored")
+        try await there.capture([setting("d")], enabled: [.search])
+        try await here.merge(await there.pending(enabled: [.search]))
+        let twice = await here.sharesDevice
+        XCTAssertTrue(twice)
+        try await here.adopt(device: "own")
+        try await here.capture([setting("d")], enabled: both)
+        let deleted = await here.deleted(enabled: [.openTabs]), device = await here.deviceID
+        XCTAssertEqual(deleted, [])
+        XCTAssertEqual(device, "own")
+    }
+
     /// 0.3.1 dropped History from the journal when it was turned off, but kept the token past it.
     func testHistoryTurnedOffBeforeTheUpdateIsFetchedAgain() async throws {
         for (epochs, token) in [([.search: "s", .history: "h"], nil), ([.search: "s"], Data("token".utf8))] as [([ICloudCategory: String], Data?)] {
