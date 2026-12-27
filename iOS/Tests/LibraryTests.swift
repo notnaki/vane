@@ -201,6 +201,38 @@ import WebKit
         XCTAssertEqual(browser.allHistory.filter { $0.url == url }.count, 2, "once, and the visit made elsewhere")
     }
 
+    /// A page in a locked folder of one Space and pinned plainly in another: the plain pin's tab stays on screen.
+    func testAPlainPinsTabStaysWhenALockedFolderHasTheSamePage() async throws {
+        let library = Library(deviceID: "device-\(UUID())")
+        defer { library.dropSynced(Set(ICloudCategory.allCases)) }
+        let profile = UUID(), plain = UUID(), locked = UUID(), folder = UUID(), enc = JSONEncoder()
+        let url = try XCTUnwrap(URL(string: "https://example.com/both"))
+        let name = try enc.encode("Space"), address = try enc.encode(url)
+        func record(_ category: ICloudCategory, _ id: UUID, in space: UUID?, _ fields: [String: Data]) -> ICloudItem {
+            ICloudItem(category: category, id: id.uuidString, profileID: profile, parentID: space?.uuidString, fields: fields)
+        }
+        let records: [ICloudItem] = [
+            record(.spaces, plain, in: nil, ["name": name]), record(.spaces, locked, in: nil, ["name": name]),
+            record(.sidebarFolders, folder, in: locked, ["section": try enc.encode(1), "requiresAuthentication": try enc.encode(true)]),
+            record(.pinnedTabs, UUID(), in: locked, ["url": address, "parentFolderID": try enc.encode(folder)]),
+            record(.pinnedTabs, UUID(), in: plain, ["url": address]),
+        ]
+        try await library.apply(records, deleted: [], enabled: library.categories)
+        let browser = Browser(), before = browser.spaceID
+        browser.lockedHomes = { library.lockedHomes }
+        browser.opensFreely = { url, space in library.opensFreely(url, space: space) }
+        for (space, stays) in [(plain, true), (locked, false)] {
+            browser.switchSpace(space)
+            browser.open(url, home: url)
+            let tab = try XCTUnwrap(browser.selected)
+            browser.lockFolders()
+            XCTAssertEqual(browser.selectedID == tab.id, stays)
+            XCTAssertEqual(browser.spaceTabs.contains { $0.id == tab.id }, stays)
+            browser.close(tab)
+        }
+        browser.switchSpace(before)
+    }
+
     /// The search sheet's Incognito switch, on and off again, leaves you on the page you had.
     func testTheIncognitoSwitchReturnsToYourPage() throws {
         let browser = Browser()

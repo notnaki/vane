@@ -243,6 +243,12 @@ struct RemoteTab: Codable, Equatable, Identifiable {
         }
         return pins[url]
     }
+    /// Whether a favourite, or a pin outside a locked folder, opens this page in this Space.
+    func opensFreely(_ url: URL, space: UUID) -> Bool {
+        if pin(url, space: space) != nil { return true }
+        guard let profile = spaces.first(where: { $0.id == space })?.profileID else { return false }
+        return favourites(profile: profile).contains { $0.url == url }
+    }
     /// The addresses of the pins in locked folders, in every Space.
     var lockedHomes: Set<URL> {
         once("lockedHomes") { _ in Set(all(.pinnedTabs).filter { inLockedFolder($0) }.compactMap { value($0, "url", URL.self) }) }

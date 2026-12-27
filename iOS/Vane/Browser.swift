@@ -695,7 +695,12 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     private func isFromLockedFolder(_ tab: Tab) -> Bool { (tab.home ?? tab.folder).map(lockedHomes().contains) == true }
     /// Tabs opened from their pin since Vane last left the screen.
     private var opened: Set<UUID> = []
-    private func isBehindFolder(_ tab: Tab) -> Bool { !opened.contains(tab.id) && isFromLockedFolder(tab) }
+    /// Whether a favourite, or a pin outside a locked folder, opens this page in this Space: then it opens this very tab.
+    var opensFreely: (URL, UUID) -> Bool = { _, _ in false }
+    private func isBehindFolder(_ tab: Tab) -> Bool {
+        guard !opened.contains(tab.id), isFromLockedFolder(tab), let home = tab.home ?? tab.folder else { return false }
+        return !opensFreely(home, tab.spaceID)
+    }
     /// Vane comes back on screen: a locked folder's tabs are behind it again, live as they are, as its row locks.
     func lockFolders() {
         opened = []

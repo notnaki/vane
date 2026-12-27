@@ -104,6 +104,7 @@ import AVFoundation
         library.onEdit = { sync.soon() }
         browser.homes = { library.homes }
         browser.lockedHomes = { library.lockedHomes }
+        browser.opensFreely = { url, space in library.opensFreely(url, space: space) }
         browser.archiveIdle()    // once it knows which tabs stay
         browser.lockFolders()
         // On the way back, still under the cover: what plays in a locked folder's tab plays on until then.
