@@ -82,7 +82,7 @@ struct ToolbarPageMenu: View {
             Divider()
             Button { run { WebApps.installPage(tab) } } label: {
                 Label("Install This Site as an App…", systemImage: "desktopcomputer.and.arrow.down")
-            }.disabled(tab.isPrivate || tab.existingWeb == nil)
+            }.disabled(tab.isPrivate || tab.existingWeb == nil || !["http", "https"].contains(url.scheme?.lowercased() ?? ""))
             Divider()
             zoom
             Button { run { settings = true } } label: {
