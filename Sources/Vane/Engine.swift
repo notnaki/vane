@@ -756,6 +756,11 @@ package struct TitleReveal: Equatable, Sendable {
     /// is in the background — which is exactly when a PiP video is being watched.
     @Published package var pictureInPicture = false
     @Published package var inMeetCall = false
+    /// Its page has the camera or the microphone, muted or not: a call with nobody speaking, a
+    /// recording. It makes no sound then, so nothing else says it is in use.
+    package var capturing: Bool {
+        existingWeb.map { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } ?? false
+    }
     @Published var callPoppedOut = false
     var meetCallRead = UUID()
     /// The frame of this page that last said it holds a video, and so the frame ⌥⌘P and
@@ -895,7 +900,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// What is written down for the next launch: the clock `Archive.idle` reads, which a tab
     /// still playing has not started.
     var lastUsed: Date {
-        max(lastActive, lastQuiet, lastMutedQuiet, inMeetCall || TabAudio.isPlaying(self) || DocumentPictureInPicture.isOpen(from: self) ? Self.usedNow : .distantPast)
+        max(lastActive, lastQuiet, lastMutedQuiet, inMeetCall || capturing || TabAudio.isPlaying(self) || DocumentPictureInPicture.isOpen(from: self) ? Self.usedNow : .distantPast)
     }
     /// Now, for a tab in use for as long as it stays there. By ten minutes, so that an autosave
     /// with nothing else to say finds the file as it is.

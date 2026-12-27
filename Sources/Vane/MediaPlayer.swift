@@ -537,7 +537,7 @@ package enum MediaTray {
     func keepsRunning(_ tab: Tab) -> Bool {
         // The in-memory sets first; the tab's own published flags cost a key-path read each.
         isPlaying(tab) || asking.contains(tab.id) || held.contains(tab.id) || tab.inMeetCall || tab.pictureInPicture
-            || TabShares.shared.busy(tab.id)
+            || TabShares.shared.busy(tab.id) || tab.capturing
     }
 
     func handle(_ body: Any, for tab: Tab, from frame: WKFrameInfo) {

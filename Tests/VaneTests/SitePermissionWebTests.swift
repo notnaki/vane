@@ -291,6 +291,7 @@ import XCTest
         }
         XCTAssertEqual(tab.web.cameraCaptureState, .active)
         XCTAssertEqual(tab.web.microphoneCaptureState, .active)
+        XCTAssertTrue(MediaState.shared.keepsRunning(tab), "A silent call or recording is in use")
     }
 
     func testAskRevokesActiveCameraAndPreservesMicrophone() async throws {
