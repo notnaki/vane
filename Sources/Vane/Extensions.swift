@@ -1698,6 +1698,17 @@ private extension Tab {
         return ExtensionHost.host(for: tab.profileID).adapter(for: parent, in: owner)
     }
 
+    /// WebKit ends every `tabs.update` of a tab that has an opener with this, nil when the call
+    /// named none, and fails a call it cannot make. Chrome keeps the opener then.
+    package func setParentTab(_ parentTab: (any WKWebExtensionTab)?, for context: WKWebExtensionContext) async throws {
+        guard let parentTab else { return }
+        guard accessible, let tab, let parent = (parentTab as? ExtTab)?.tab, parent !== tab,
+              parent.profileID == tab.profileID, parent.isPrivate == tab.isPrivate else {
+            throw ExtensionHost.Failure("This tab cannot have that opener.")
+        }
+        tab.extensionParent = parent
+    }
+
     // Everything WebKit can read straight off the web view (zoom, loading, snapshots,
     // back/forward, reload) is deliberately left unimplemented — the protocol's documented
     // defaults already do it against `webView(for:)`.

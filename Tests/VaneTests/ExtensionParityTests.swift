@@ -206,9 +206,11 @@ import XCTest
             out.push(await send());
             out.push(chrome.i18n.getMessage('blocked', [12, 'example.com']));
             out.push(await chrome.permissions.contains({permissions: ['notifications', 'tabs']}), (await chrome.permissions.getAll()).permissions.includes('notifications'));
+            const child = await chrome.tabs.create({url: 'about:blank', openerTabId: id, active: false});
+            out.push(await chrome.tabs.update(child.id, {muted: true}).then(tab => tab.openerTabId === id, error => error.message));
             return JSON.stringify(out);
             """, in: page)
-        XCTAssertEqual(answers, #"["Could not establish connection. Receiving end does not exist.","undefined","ping pong","12 trackers on example.com",true,true]"#)
+        XCTAssertEqual(answers, #"["Could not establish connection. Receiving end does not exist.","undefined","ping pong","12 trackers on example.com",true,true,true]"#)
 
         func command(_ flags: NSEvent.ModifierFlags, _ typed: String, _ code: UInt16) throws -> String? {
             let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
