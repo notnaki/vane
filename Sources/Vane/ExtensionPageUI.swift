@@ -157,6 +157,13 @@ import VaneCore
         return nil
     }
 
+    /// "Save and close" in an options window. A popup and a side panel close themselves.
+    func webViewDidClose(_ webView: WKWebView) {
+        if let original = originalUIDelegate, original.responds(to: NSSelectorFromString("webViewDidClose:")) {
+            original.webViewDidClose?(webView)
+        } else { webView.window?.close() }
+    }
+
     /// "Export settings": a link with the download attribute is a file to save. No delegate
     /// under this one saves any, and allowed, it would load in place of the page.
     private func savesFile(_ action: WKNavigationAction) -> Bool {
