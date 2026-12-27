@@ -122,7 +122,7 @@ and betas are not offered by either in-app update channel.
 
 ### Nightly channel
 
-**Settings → General → Update channel** offers **Stable** (the default) and
+**Settings → General → Updates → Update channel** offers **Stable** (the default) and
 **Nightly**. Nightly opts into automated early builds as well as newer stable
 releases. Both channels use the same app, profile data, signed installer, and
 version/downgrade checks. Changing the channel clears any pending offer and
@@ -362,6 +362,6 @@ installation and upgrade still need to be exercised separately.
 - Make each stable release's notes visual, not a wall of bullets. Lead with its 3–5 biggest features, each with a short heading, one sentence and a screenshot or short looping video. List the smaller changes and fixes after them as short bullets without media. Older sections stay as they are. The first release that uses media adds its figure/video styling to `site.css` on the `website` branch (responsive `max-width`) and bumps the `site.css?v=` cache version in every HTML page.
 - Release-note media: put files in `media/release-notes/<tag>/` on the `website` branch. Every image or video gets `width`/`height` so the page doesn't jump while it loads. Images also get `alt` text and `loading="lazy"`. Videos are MP4 under about 5 MB with `autoplay muted loop playsinline preload="none"` and a poster image. Under `prefers-reduced-motion`, drop `autoplay` and show `controls`. Use one capture per feature, in whichever theme reads best. Agents don't take over the user's screen, so capture from an isolated demo copy or ask the user for captures. Never block the release on them: if media is still missing at publish time, ship that feature text-only.
 
-Passkeys additionally need Apple’s managed browser entitlement approval, matching
-provisioning, and registration/sign-in validation. A Developer ID certificate or
+Passkeys additionally need Apple’s managed browser entitlement, approved for Vane, in the
+provisioning profile, and registration/sign-in validation. A Developer ID certificate or
 notarization alone does not enable them.
