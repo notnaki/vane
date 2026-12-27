@@ -101,28 +101,13 @@ extension BrowsingData {
             guard !types.isEmpty else { completion(true); return }
             let store = ProfileManager.dataStore(for: profileID)
             FavouritePreviews.shared.beginClearing(profileID: profileID)
-            // Extensions' own pages keep their storage in this store, and it is no site's. Only a
-            // removal by record can spare it, as `chrome.browsingData` does, and records have no
-            // dates to cut by. ponytail: so a time range still takes what they saved within it.
-            let installed: [String: ExtensionCodeStore.Record] = (try? ExtensionCodeStore(profileID: profileID).records()) ?? [:]
-            let extensions = Set(installed.values.map { $0.pageHost })
-            let storage: Set<String> = options.range == .everything && !extensions.isEmpty ? types.intersection(pageStorage) : []
-            if !storage.isEmpty {
-                let records = await store.dataRecords(ofTypes: storage).filter { !extensions.contains($0.displayName.lowercased()) }
-                await store.removeData(ofTypes: storage, for: records)
-            }
-            await store.removeData(ofTypes: types.subtracting(storage), modifiedSince: since)
+            // By date, not by record: WebKit doesn't list a record for all it stores.
+            // ponytail: so this takes what extensions' own pages stored too (not `storage.local`).
+            await store.removeData(ofTypes: types, modifiedSince: since)
             FavouritePreviews.shared.endClearing(profileID: profileID)
             completion(true)
         }
     }
-
-    /// What an extension's own pages can store. The other types hold only what sites left.
-    private static let pageStorage: Set<String> = [
-        WKWebsiteDataTypeLocalStorage, WKWebsiteDataTypeSessionStorage, WKWebsiteDataTypeIndexedDBDatabases,
-        WKWebsiteDataTypeFileSystem, WKWebsiteDataTypeWebSQLDatabases, WKWebsiteDataTypeServiceWorkerRegistrations,
-        WKWebsiteDataTypeFetchCache,
-    ]
 
     // MARK: Offline check
 
