@@ -123,7 +123,10 @@ enum ZenImport {
         let boxes = containers(top)
         var spaces = workspaces(top["spaces"])
         for box in boxes { spaces += workspaces(box["spaces"]) }
-        for w in extra where !spaces.contains(where: { $0.id == w.id }) { spaces.append(w) }
+        // Zen 1.18 moved Spaces and pins into the session and left the old tables behind, out of
+        // date, so what they say counts only for a session older than that.
+        let oldTables = spaces.isEmpty
+        if oldTables { spaces = extra }
         var seenSpace = Set<String>()
         spaces = spaces.filter { seenSpace.insert($0.id).inserted }.sorted { $0.position < $1.position }
 
@@ -200,7 +203,7 @@ enum ZenImport {
         }
 
         // Older Zen: pins in `zen_pins`, used only when the session had none.
-        if pinned.isEmpty && favourites.isEmpty {
+        if oldTables && pinned.isEmpty && favourites.isEmpty {
             for pin in pins.sorted(by: { $0.position < $1.position }) {
                 if pin.essential { if !favourites.contains(pin.url) { favourites.append(pin.url) }; continue }
                 let space = pin.workspace.flatMap { id in spaces.contains { $0.id == id } ? id : nil } ?? fallback
@@ -392,6 +395,11 @@ enum ZenImport {
                                   Pin(url: URL(string: "https://p.com/")!, title: "P", workspace: "x", essential: false, position: 1)])
         assert("zen: older zen_pins rows fill Essentials and pins",
                legacy.favourites[directory]?.count == 1 && legacy.spaces.first?.pinned.count == 1)
+        let moved = parse(session: ["spaces": [["uuid": "a", "name": "Home"]], "tabs": [tab("https://n.com/", ws: "a")]] as [String: Any],
+                          workspaces: [Workspace(id: "a", name: "Old name"), Workspace(id: "gone", name: "Deleted")],
+                          pins: [Pin(url: URL(string: "https://p.com/")!, title: "P", workspace: "gone", essential: false, position: 0)])
+        assert("zen: Spaces and pins removed since Zen 1.18 stay removed",
+               moved.spaces.map(\.title) == ["Home"] && moved.spaces.first?.pinned.isEmpty == true)
         var hostile = tab("https://h.com/", ws: "x")
         hostile["index"] = Int.min
         assert("zen: a hostile tab index does not trap",
