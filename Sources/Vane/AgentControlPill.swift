@@ -191,6 +191,7 @@ package enum AgentUse { case reading, acting }
     package func mark(_ tab: Tab, acting: Bool) {
         let use: AgentUse = acting || tab.agentUse == .acting ? .acting : .reading
         if tab.agentUse != use { tab.agentUse = use }
+        tab.lastQuiet = .now   // in use, though nobody looks at it: not idle
         marked[tab.id] = WeakTab(tab: tab)
     }
 
