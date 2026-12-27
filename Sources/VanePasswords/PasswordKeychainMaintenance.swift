@@ -120,7 +120,10 @@ extension Passwords {
                                                       keychain: IntegrationTokens.Keychain = .system) -> Bool {
         serialized {
             guard dataDir == Store.overrideDirectory else { return true }
-            if PasswordSeal.enforced { return true }
+            // The key can be gone with every login it sealed: macOS replaced the login keychain.
+            // Then this pass finds nothing to trust, and makes the new key saving needs.
+            let replaced = PasswordSeal.enforced
+            if replaced, PasswordSeal.keyExists() || PasswordSeal.key() != nil { return true }
             // No key exists yet (it would enforce), so this pass makes it. Tests supply one.
             let existing = PasswordSeal.key()
             let key = existing ?? SymmetricKey(size: .bits256)
@@ -137,6 +140,7 @@ extension Passwords {
                 guard ownsInstance(dataDir: dataDir, itemDomain: itemDomain),
                       let origin = PasswordOrigin(attributes: item), origin != PasswordOrigin.gitHubIntegrationLegacy
                 else { continue }
+                if replaced { return true }     // sealed with the lost key or not at all: never trusted again
                 guard let ref = item[kSecValuePersistentRef as String] as? Data else { return false }
                 var secret: CFTypeRef?
                 let read = keychain.copy([kSecClass as String: kSecClassInternetPassword,

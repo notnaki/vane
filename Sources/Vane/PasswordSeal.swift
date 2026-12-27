@@ -138,7 +138,7 @@ package enum PasswordSeal {
     /// Whether the key item is (or may be) in the keychain: an attribute-only lookup, so it
     /// never prompts. Anything but "not found" counts as present (fail closed); only a
     /// definite answer is remembered.
-    static func keyExists() -> Bool {
+    package static func keyExists() -> Bool {
         lock.withLock { () -> Bool in
             if found { return true }
             let status = probe()
@@ -175,8 +175,9 @@ package enum PasswordSeal {
     /// Residual: an item planted under this name *before* Vane stores its own key closes
     /// trust on first use without stamping, and is used if Vane can read it (the same trust
     /// on first use as the stamping). If the key goes missing after stamping, nothing
-    /// verifies while `stampedKey` is set: a new key is never minted then, since that would
-    /// reopen trust on first use for whoever deleted it.
+    /// verifies while `stampedKey` is set. A new key is minted then only where no saved login is
+    /// left either, as after macOS replaced the login keychain (`Passwords.stampSeals`): with
+    /// one there, it would reopen trust on first use for whoever deleted the old key.
     private static var base: [String: Any] { [kSecClass as String: kSecClassGenericPassword,
                                               kSecAttrService as String: "vane.password-seal",
                                               kSecAttrAccount as String: SecurityOptOut.account("key"),

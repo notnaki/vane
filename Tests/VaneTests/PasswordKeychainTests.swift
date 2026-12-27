@@ -321,6 +321,34 @@ extension PasswordSeal {
         XCTAssertNil(UserDefaults.vane.object(forKey: PasswordSeal.stampedKey))
     }
 
+    /// macOS replaced the login keychain, and the key went with the logins. Without a new one
+    /// nothing could ever be saved again. A login that is there without its key stays untrusted.
+    func testAReplacedKeychainGetsANewKeyOnlyWithNoLoginInIt() throws {
+        TestEnvironment.prepare()
+        let current = try XCTUnwrap(PasswordSeal.key())
+        let previous = UserDefaults.vane.object(forKey: PasswordSeal.stampedKey)
+        defer {
+            PasswordSeal.setLoader { current }
+            UserDefaults.vane.set(previous, forKey: PasswordSeal.stampedKey)
+        }
+        PasswordSeal.markStamped()
+        PasswordSeal.setLoader { nil }
+        XCTAssertThrowsError(try PasswordSeal.gate())
+        var item: [String: Any] = [kSecAttrServer as String: "fixture.invalid", kSecAttrProtocol as String: kSecAttrProtocolHTTPS,
+            kSecAttrAccount as String: "planted", kSecValuePersistentRef as String: Data([1])]
+        item[kSecAttrSecurityDomain as String] = Passwords.namespace(profileID: UUID(), dataDir: Store.overrideDirectory)
+        func keychain(_ items: [[String: Any]]) -> IntegrationTokens.Keychain {
+            .init(copy: { _, result in
+                result?.pointee = items as CFArray
+                return items.isEmpty ? errSecItemNotFound : errSecSuccess
+            }, add: { _, _ in errSecParam }, delete: { _ in errSecParam }, update: { _, _ in errSecParam })
+        }
+        XCTAssertTrue(Passwords.stampSeals(keychain: keychain([item])))
+        XCTAssertThrowsError(try PasswordSeal.gate())
+        XCTAssertTrue(Passwords.stampSeals(keychain: keychain([])))
+        XCTAssertNotNil(try PasswordSeal.gate().key)
+    }
+
     /// An owned login whose secret the user refused to Vane keeps the pass open, so it is
     /// not hidden (nor read as deleted by an iCloud snapshot) once seals are enforced.
     func testRefusedLoginKeepsStampingOpen() throws {

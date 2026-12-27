@@ -232,8 +232,9 @@ extension ICloudSecretsLocalStore {
                 try check(permit, generationIsCurrent)
                 if let keychain, baselines.keychain != keychain {
                     // macOS replaced the login keychain: what is missing went with the old one and
-                    // was not deleted, so iCloud's copies come back.
-                    if baselines.keychain != nil { baselines = Baselines(epoch: epoch) }
+                    // was not deleted, so iCloud's copies come back. One replaced before this was
+                    // noted down is empty.
+                    if baselines.keychain != nil || snapshot.isEmpty { baselines = Baselines(epoch: epoch) }
                     baselines.keychain = keychain
                 }
                 for identity in Set(snapshot.keys).union(versions.map(\.identity)).union(baselines.values.keys) {
@@ -729,8 +730,7 @@ extension ICloudSecretsLocalStore {
     }
 
     private final class SystemLocalStore: ICloudSecretsLocalStore {
-        /// Told by the seal key, which is made once in a keychain and never again while Vane
-        /// remembers having made it. Throws then: nothing here says what is in the new one.
+        /// Told by the seal key, which is made once in each keychain (`Passwords.stampSeals`).
         func keychainID() async throws -> String? {
             try await Passwords.perform {
                 try PasswordSeal.gate().key.map { digest(Data(HMAC<SHA256>.authenticationCode(for: Data("vane.keychain".utf8), using: $0))) }
