@@ -330,12 +330,15 @@ import XCTest
         let drag = Dragging.shared
         defer { drag.leaveSplitHover(nil) }
         let (first, second) = (UUID(), UUID())
-        var retracked = 0
-        XCTAssertFalse(drag.splitReady(over: first) { retracked += 1 })
+        var retracked = 0, left = 0
+        XCTAssertFalse(drag.splitReady(over: first) { left += 1 })
         XCTAssertFalse(drag.splitReady(over: second) { retracked += 1 }, "moving on restarts the clock")
         drag.leaveSplitHover(first)
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: Dragging.splitDwell + 0.15))
+        // A run loop that was held up can pass its end without firing the timer.
+        let deadline = Date(timeIntervalSinceNow: 10)
+        while retracked == 0, Date() < deadline { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02)) }
         XCTAssertEqual(retracked, 1, "the resting row re-tracks once, without a pointer move")
+        XCTAssertEqual(left, 0, "the row the pointer left does not")
         XCTAssertTrue(drag.splitReady(over: second) {})
         XCTAssertTrue(drag.splitReady(over: second, at: CGPoint(x: 80, y: 0)) {}, "an offered split follows the pointer across")
         XCTAssertFalse(drag.splitReady(over: nil) {})

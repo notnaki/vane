@@ -285,7 +285,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         expectEqual(try await js(web, "embedded.contentDocument.getElementById('password').value") as? String, "fixture-secret")
         expectEqual(try await js(web, "decoy.value") as? String, "")
         _ = try await js(web, "embedded.contentDocument.forms[0].onsubmit=e=>e.preventDefault(); embedded.contentDocument.forms[0].requestSubmit()")
-        try await Task.sleep(for: .milliseconds(100))
+        try await wait { capture.messages.contains { $0["password"] != nil } }
         expectEqual(capture.messages.last { $0["password"] != nil }?["account"] as? String, "ada")
     }
 
@@ -410,8 +410,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             tab.web.loadSimulatedRequest(URLRequest(url: origin.url.appendingPathComponent("password")),
                 responseHTML: "<form><input id=password type=password autocomplete=current-password></form>")
             try await wait { !tab.web.isLoading }
-            try await Task.sleep(for: .milliseconds(250))
-            expectEqual(try await js(tab.web, "password.value") as? String, "bob-secret")
+            try await wait { try await self.js(tab.web, "password.value") as? String == "bob-secret" }
             _ = try await js(tab.web, "document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()")
             try await Task.sleep(for: .milliseconds(100))
             expectTrue(tab.pendingSave == nil, "An unchanged saved password must not create a save prompt")
@@ -1099,9 +1098,11 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             else { try await wait(timeout: .seconds(30)) { try await js(tab.web, "password.value") as? String == expected } }
             expectEqual(try await js(tab.web, "password.value") as? String, expected)
             _ = try await js(tab.web, "user.value='typed'; password.value='typed-secret'; document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()")
-            try await Task.sleep(for: .milliseconds(100))
-            if privateMode || address.hasPrefix("http:") { expectTrue(tab.pendingSave == nil) }
-            else {
+            if privateMode || address.hasPrefix("http:") {
+                try await Task.sleep(for: .milliseconds(100))
+                expectTrue(tab.pendingSave == nil)
+            } else {
+                try await wait { tab.pendingSave != nil }
                 expectEqual(tab.pendingSave?.account, "typed")
                 expectEqual(tab.pendingSave?.origin, PasswordOrigin(url: URL(string: address)!))
                 expectEqual(tab.pendingSave?.update, false)
@@ -1342,7 +1343,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
     func testGeneratorFillsOnlyNewPasswordsAndTheirConfirmation() async throws {
         let (web, capture) = try await fixture("<form><input id=old type=password autocomplete=current-password value=keep><input id=newPassword type=password autocomplete=new-password><input id=confirmation type=password autocomplete=new-password></form>")
         _ = try await js(web, "newPassword.focus()")
-        try await Task.sleep(for: .milliseconds(100))
+        try await wait { capture.messages.contains { $0["generate"] as? Bool == true && $0["target"] is String } }
         let target = capture.messages.last { $0["generate"] as? Bool == true }?["target"] as? String ?? "missing"
         let args = String(decoding: try JSONSerialization.data(withJSONObject: ["generated-fixture", target]), as: UTF8.self)
         expectTrue(try await js(web, "!!window.__vaneGenerate && window.__vaneGenerate.apply(null," + args + ")", world: Autofill.world) as? Bool == true)
@@ -1352,7 +1353,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
     func testGeneratedPasswordRevalidatesConfirmationAfterSiteEvents() async throws {
         let (web, capture) = try await fixture("<form><input id=newPassword type=password autocomplete=new-password><input id=confirmation type=password autocomplete=new-password></form><script>newPassword.addEventListener('input',()=>{confirmation.autocomplete='current-password'});</script>")
         _ = try await js(web, "newPassword.focus()")
-        try await Task.sleep(for: .milliseconds(100))
+        try await wait { capture.messages.contains { $0["generate"] as? Bool == true && $0["target"] is String } }
         let target = capture.messages.last { $0["generate"] as? Bool == true }?["target"] as? String ?? "missing"
         let args = String(decoding: try JSONSerialization.data(withJSONObject: ["generated-fixture", target]), as: UTF8.self)
         expectFalse(try await js(web, "!!window.__vaneGenerate && window.__vaneGenerate.apply(null," + args + ")", world: Autofill.world) as? Bool == true)

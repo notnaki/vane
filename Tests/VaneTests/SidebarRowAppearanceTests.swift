@@ -57,12 +57,13 @@ import XCTest
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
 
-        func settle() {
-            hosting.layoutSubtreeIfNeeded()
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
-        }
         func check(_ scheme: ColorScheme, _ step: String) throws {
-            settle()
+            // Until both rows drew the new values: a busy Mac can take longer than any fixed pause.
+            let deadline = Date(timeIntervalSinceNow: 10)
+            repeat {
+                hosting.layoutSubtreeIfNeeded()
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+            } while !(seen.scheme["A"] == scheme && seen.scheme["B"] == scheme && seen.theme == model.theme) && Date() < deadline
             XCTAssertEqual(seen.scheme["A"], scheme, step)
             XCTAssertEqual(seen.scheme["B"], scheme, step)
         }

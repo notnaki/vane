@@ -447,13 +447,13 @@ import XCTest
         // An answer nobody reads gives its reply object back after a while.
         let targets = try XCTUnwrap(ExtensionDebuggerAPI.Request(
             URL(string: "__vane_bridge__?op=targets", relativeTo: context.baseURL)?.absoluteURL, base: context.baseURL))
-        host.debugger.replyPatience = 0.05
         let first = try await host.debugger.handle(targets, tab: nil, panels: [], for: context)
         let second = try await host.debugger.handle(targets, tab: nil, panels: [], for: context)
         XCTAssertFalse(first === second, "An unread answer is not overwritten")
-        try await Task.sleep(for: .milliseconds(120))
-        let third = try await host.debugger.handle(targets, tab: nil, panels: [], for: context)
-        XCTAssertTrue(third === first || third === second, "An abandoned reply serves again")
+        host.debugger.replyPatience = 0
+        let abandoned = try await host.debugger.handle(targets, tab: nil, panels: [], for: context)
+        let next = try await host.debugger.handle(targets, tab: nil, panels: [], for: context)
+        XCTAssertTrue(next === abandoned, "An abandoned reply serves again")
         host.debugger.replyPatience = 30
 
         // The debugger takes the tab only where its extension has host access.
