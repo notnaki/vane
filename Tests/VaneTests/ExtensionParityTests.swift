@@ -223,6 +223,27 @@ import XCTest
         XCTAssertNil(try command([.option, .command], "s", 1))
     }
 
+    func testATabOpenedFromAnExtensionsPopupWindowGoesToTheBrowserWindow() async throws {
+        let store = browser()
+        _ = store.newBlankTab()
+        let host = ExtensionHost.host(for: profile)
+        _ = try await host.load(folder, installing: true) { _ in true }
+        let context = try XCTUnwrap(host.installed.first)
+        host.sync()
+        let page = try await page(context), before = store.tabs.count
+        let shown = ExtensionWindowPresentation(web: page, context: context, parentStore: store, parentTab: nil, title: "Popup") { _ in }
+        let window = ExtensionRequestedWindow(shown)
+        host.requestedWindows[ObjectIdentifier(shown)] = window
+        defer { host.requestedWindows.removeAll(); context.didCloseWindow(window); shown.close() }
+        context.didOpenWindow(window)
+        let answer = try await run("""
+            const own = await chrome.windows.getCurrent(), tab = await chrome.tabs.create({url: 'about:blank'});
+            return [own.type, tab.windowId === own.id].join();
+            """, in: page)
+        XCTAssertEqual(answer, "popup,false")
+        XCTAssertEqual(store.tabs.count, before + 1)
+    }
+
     func testAnAlarmsNextTime() {
         var alarm = ExtensionStartup.Alarm(time: 1_000_000, exact: true, period: 1)
         XCTAssertEqual(alarm.due, 1_000_000)

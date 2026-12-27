@@ -73,7 +73,9 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         // folder is one a file:/// grant could then read. Stricter than Chrome, which allows
         // it behind a per-extension "file URLs" switch Vane does not have.
         if configuration.url?.isFileURL == true { throw Failure("Extensions cannot open local files.") }
-        if let requested = configuration.window {
+        // A pop-up window the extension opened holds one page: a tab asked for there, or asked
+        // for while it is in front, goes to a browser window, as in Chrome.
+        if let requested = configuration.window, !(requested is ExtensionRequestedWindow) {
             guard let store = (requested as? ExtWindow)?.store,
                   myStores.contains(where: { $0 === store }),
                   context.hasAccessToPrivateData || !store.isPrivate else {
@@ -84,7 +86,8 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         // ordinary window even while a private one is in front (`focusedWindowFor` agrees).
         let reachable = myStores.filter { context.hasAccessToPrivateData || !$0.isPrivate }
         let focused = myFocusedStore.flatMap { focused in reachable.contains { $0 === focused } ? focused : nil }
-        let store = strip(for: (configuration.window as? ExtWindow)?.store ?? focused ?? reachable.last
+        let store = strip(for: (configuration.window as? ExtWindow)?.store ?? focused
+            ?? Windows.current(in: profileID) ?? reachable.last
             ?? Windows.open(profile: ProfileManager.shared.profiles.first { $0.id == profileID }))
         let url = configuration.url
         let owner = url.flatMap { Self.ownsPage($0, context: context) ? context : nil }
