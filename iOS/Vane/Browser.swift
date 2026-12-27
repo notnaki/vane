@@ -1220,8 +1220,8 @@ enum SearchEngine: String, CaseIterable, Identifiable {
     nonisolated static func mayAsk(_ text: String) -> Bool {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard q.count >= 2, !q.contains("://"), !q.contains("@"), !q.hasPrefix("/"), !q.hasPrefix("~"),
-              // `name:something`, as on the Mac: the start of an address, not a phrase yet.
-              !q.prefix(while: { !$0.isWhitespace }).dropLast().contains(":"),
+              // `name:something`, as on the Mac: the start of an address, until a space makes it a phrase.
+              q.contains(where: { $0.isWhitespace }) || !q.dropLast().contains(":"),
               !AddressText.looksLikeHost(q), Browser.otherApp(q) == nil else { return false }
         // A single word with a dot (a host, a file name) stays here.
         return q.contains(" ") || !q.contains(".")
