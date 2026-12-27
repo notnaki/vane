@@ -187,6 +187,20 @@ import WebKit
         library.clearSyncedHistory()
     }
 
+    /// A device that takes a new identity gets its own published visits back as another device's.
+    func testAVisitThatComesBackUnderAnotherIdentityIsListedOnce() throws {
+        let browser = Browser()
+        let url = try XCTUnwrap(URL(string: "https://example.com/twice-\(UUID())"))
+        browser.open(url)
+        let tab = try XCTUnwrap(browser.selected)
+        tab.onChange()
+        let visit = try XCTUnwrap(browser.history.first { $0.url == url })
+        defer { browser.forget(visit); browser.close(tab) }
+        browser.syncedHistory = { [Visit(url: url, title: visit.title, at: visit.at.addingTimeInterval(1)),
+                                   Visit(url: url, title: "Elsewhere", at: visit.at.addingTimeInterval(-60))] }
+        XCTAssertEqual(browser.allHistory.filter { $0.url == url }.count, 2, "once, and the visit made elsewhere")
+    }
+
     /// The search sheet's Incognito switch, on and off again, leaves you on the page you had.
     func testTheIncognitoSwitchReturnsToYourPage() throws {
         let browser = Browser()

@@ -646,11 +646,18 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         guard !synced.isEmpty else { return history }
         var merged: [Visit] = []
         merged.reserveCapacity(history.count + synced.count)
+        // What this device published before it took a new identity (`ICloudJournal.sharesDevice`) comes
+        // back as another's: listed once. As in `forget(published:)`, its time may be a moment later.
+        func add(_ visit: Visit) {
+            if let last = merged.last, last.at.timeIntervalSince(visit.at) < 15, last.url == visit.url { return }
+            merged.append(visit)
+        }
         var (i, j) = (0, 0)
         while i < history.count, j < synced.count {
-            if history[i].at >= synced[j].at { merged.append(history[i]); i += 1 } else { merged.append(synced[j]); j += 1 }
+            if history[i].at >= synced[j].at { add(history[i]); i += 1 } else { add(synced[j]); j += 1 }
         }
-        merged += history[i...]; merged += synced[j...]
+        for visit in history[i...] { add(visit) }
+        for visit in synced[j...] { add(visit) }
         return merged
     }
     /// One in-memory store shared by Incognito tabs (so a sign-in carries across them),
