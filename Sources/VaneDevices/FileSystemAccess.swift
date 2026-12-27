@@ -250,6 +250,8 @@ import vane
         else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
         else if (tag(data) === '[object ArrayBuffer]' || tag(data) === '[object SharedArrayBuffer]') bytes = new Uint8Array(data);
         else throw new TypeError('The provided value is not of type (BufferSource or Blob or USVString or WriteParams).');
+        // Sent in pieces, and the page may use its buffer again, or WebAssembly take it away, before the last one.
+        if (bytes.length > CHUNK) bytes = bytes.slice();
         let offset = 0;
         do {
           await call('write', { id, data: toBase64.call(bytes.slice(offset, offset + CHUNK)), ...(offset ? {} : at) });

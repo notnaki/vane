@@ -122,6 +122,25 @@ import XCTest
         XCTAssertFalse(DevicesHooks.inUse(tab.id))
     }
 
+    func testABufferUsedAgainDuringALongWriteIsSavedAsItWas() async throws {
+        let target = URL(fileURLWithPath: folder + "/export.bin")
+        picks = [target]
+        let tab = try await load("/fsa")
+        let size = FileSystemAccess.chunk * 2 + 5
+        _ = try await js(tab, """
+            const writer = await (await showSaveFilePicker()).createWritable();
+            await new Promise(done => setTimeout(done));    // the stream has started
+            const data = new Uint8Array(\(size)).fill(7), written = writer.write(data);
+            data.fill(0);
+            structuredClone(data.buffer, { transfer: [data.buffer] });
+            await written;
+            await writer.close();
+            """)
+        let disk = try Data(contentsOf: target)
+        XCTAssertEqual(disk.count, size)
+        XCTAssertTrue(disk.allSatisfy { $0 == 7 })
+    }
+
     func testSaveThenOpenAFileBiggerThanOneMessage() async throws {
         let target = URL(fileURLWithPath: folder + "/drawing.excalidraw")
         picks = [target]
