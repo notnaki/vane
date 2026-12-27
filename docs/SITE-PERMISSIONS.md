@@ -256,7 +256,7 @@ The page script is trusted with nothing. Every message is checked again natively
   `deploy.sh` in a web IDE is fine. A suggested save name that Finder would run or follow
   (`.command`, `.app`, `.sh` and similar) gets `.download` added and loses any leading
   dots. Blocked names match in any letter case. Saving over an existing file empties it, as Chrome does. A page has at
-  most 32 writes open at once. Creates and removes go through the folder's descriptor
+  most 128 writes open at once. Creates and removes go through the folder's descriptor
   without following links.
 - **How much.** Opening grants read. Saving grants read and write. A folder picked with
   `mode: 'readwrite'`, or a later `requestPermission({ mode: 'readwrite' })`, asks in
@@ -267,7 +267,7 @@ The page script is trusted with nothing. Every message is checked again natively
 Writes go to a copy (macOS's item-replacement folder on the same volume, or a
 `.crswap` file beside the target when that is refused) and replace the file on
 `close()`, keeping its permissions. Abort, an error, or the page going away leaves the
-file as it was. Written files are quarantined like downloads. Files are read and
+file as it was. A tab with a write open is not suspended. Written files are quarantined like downloads. Files are read and
 written in 4 MiB messages.
 
 Grants last for the document: a reload, navigation or closed tab ends them, and a
@@ -365,8 +365,8 @@ Permissions** (one row per device, or **Reset Permissions…** for the profile; 
 menu does every profile), with `device.forget()`, or by deleting the profile; an open
 device closes at once. Devices close when the document is replaced, the tab closes, or
 the device is unplugged (`disconnect` fires, and `connect` when it comes back, if it has a serial number). A page
-restored from the back/forward cache finds its devices closed and gets new
-`HIDDevice` objects from `getDevices()`. A tab
+restored from the back/forward cache finds its devices closed: `disconnect` fires for each it knew, then
+`connect` with the new `HIDDevice` objects `getDevices()` gives. A tab
 with an open device is not suspended. Up to 1,024 input reports wait for a page that is
 busy; past that the oldest go.
 
@@ -417,7 +417,8 @@ the device's descriptors and this document's own record of what it opened and cl
 - **One change at a time.** While a `selectConfiguration`, `claimInterface`,
   `releaseInterface`, `selectAlternateInterface` or `reset` is running on a device, another
   rejects with `InvalidStateError`. The configuration is read from the device when it opens.
-  At most 16 calls and 16 MiB of transfer buffers may be in flight per device.
+  At most 64 calls and 16 MiB of transfer buffers may be in flight per device; those to one
+  endpoint run one by one, in the order the page made them.
 
 Grants, forgetting (Site Controls' **USB Device** row, Settings → Profiles → Privacy and
 Security → Site Permissions, `device.forget()`, Reset Permissions, deleting the profile), private tabs,
