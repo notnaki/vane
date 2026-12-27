@@ -6910,7 +6910,7 @@ private struct TabRowContent: View {
         // neither do the panes of this tab's own split, which are one row with it.
         let keep = Set(store.split(containing: tab.id)?.tabs ?? [tab.id])
         let others = store.tabs.filter { !keep.contains($0.id) && $0.kind == .today }
-        store.leaving(others) { [store] in store.archiveToday(others.map(\.id)) }
+        store.leaving(others) { [store] in store.announceArchived(store.archiveToday(others.map(\.id))) }
     }
 }
 
