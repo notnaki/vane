@@ -496,6 +496,12 @@ package final class WebHost: NSView {
         return page.perform(selector)?.takeUnretainedValue() as? NSView
     }
 
+    /// In full screen on another display than its window: on view whatever the window shows.
+    static func isOnAnotherDisplay(_ page: WKWebView) -> Bool {
+        guard let screen = page.window?.screen, let own = fullScreenPicture(of: page)?.window?.screen else { return false }
+        return screen != own
+    }
+
     /// WebKit put `page` back from full screen, on view and with the keyboard, though this host
     /// may show another tab's by now.
     func fullScreenEnded(_ page: WKWebView) {

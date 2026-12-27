@@ -449,6 +449,8 @@ extension WKContentWorld {
         }
         // The other pane of a split, or the same page in another window, is still on screen.
         guard !CallPopout.visibleInBrowser(tab, excluding: minimizingWindow) else { return }
+        // So are slides on a projector, and WebKit ends full screen when a video of theirs pops out.
+        if let web = tab.existingWeb, WebHost.isOnAnotherDisplay(web) { return }
         // The page has already popped out what it wants on screen.
         guard !DocumentPictureInPicture.isOpen(from: tab) else { return }
         PiPMinimizeControls.prepare(for: tab)
