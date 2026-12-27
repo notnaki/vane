@@ -337,8 +337,9 @@ requests are below; the [privacy policy](../PRIVACY.md) describes them in more d
 | [Translate Page](FEATURES.md#translate-page) | Nothing: translation runs on device | Offered for pages in other languages |
 
 **Performance data** stays on your Mac. **Settings → Advanced → Performance →
-Diagnostics** shows launch time, hangs and Space-switch times, plus Apple's crash and hang
-reports, kept in `performance.json` (up to 500 samples per measure). **Export…** writes an
+Diagnostics** shows launch time, hangs and Space-switch times, kept in `performance.json`
+(up to 500 samples per measure), plus Apple's metric and crash reports, kept in
+`MetricKit/` (the last 30 of each). **Export…** writes an
 anonymous file: timings, counts, the Vane version and day, and Apple reports with messages
 and file paths removed. **Include Mac details in exports** (off) adds the Mac model, macOS
 version, memory, core count and binary identifiers. **Clear** deletes it all.
