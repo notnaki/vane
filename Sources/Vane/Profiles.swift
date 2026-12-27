@@ -394,6 +394,9 @@ package struct Space: Identifiable, Codable, Equatable {
     private var deletedProfileIDs = Set<UUID>()
     /// Profiles with files here that the list read at launch does not name.
     private var unlisted = Set<UUID>()
+    /// Set when the list was missing and made again beside an iCloud journal, until that has let go
+    /// of what it knew of the profiles (`ICloudController.prepareJournal`).
+    package static let madeAgain = "icloud.profilesMadeAgain"
     /// Those the list says were deleted: cut short, a deletion leaves files, and they are not lost.
     private var leftovers = Set<UUID>()
     /// Lost from the list, not deleted: deleting a profile takes its files too. An older
@@ -456,8 +459,13 @@ package struct Space: Identifiable, Codable, Equatable {
            !disk.profiles.isEmpty {
             profiles = disk.profiles
             let owners = Self.owners(of: names ?? [])
-            leftovers = owners.intersection(disk.deleted ?? [])
-            unlisted = owners.subtracting(disk.profiles.map(\.id)).subtracting(leftovers)
+            unlisted = owners.subtracting(disk.profiles.map(\.id))
+            leftovers = unlisted.intersection(disk.deleted ?? [])
+            unlisted.subtract(leftovers)
+            // The rest of a deletion that was cut short. A backup refuses files of no profile.
+            for name in names ?? [] where !Self.owners(of: [name]).isDisjoint(with: leftovers) {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            }
             activeID = disk.profiles.contains { $0.id == disk.activeID } ? disk.activeID : disk.profiles[0].id
             spaceOrder = Self.validSpaceOrder(disk.spaceOrder ?? [])
         } else {
@@ -469,6 +477,10 @@ package struct Space: Identifiable, Codable, Equatable {
             // other profiles there say the list was lost: they stay, for iCloud or a backup.
             if let names, !names.contains(file.lastPathComponent) {
                 unlisted = Self.owners(of: names)
+                // A new list's name and colour are no edit for other devices to take.
+                if !sandboxed, names.contains(ICloudJournal.file(in: directory).lastPathComponent) {
+                    UserDefaults.vane.set(true, forKey: Self.madeAgain)
+                }
                 persist()
             } else {
                 profileListReadable = false

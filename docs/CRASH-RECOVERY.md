@@ -36,7 +36,8 @@ preferences/WebKit identities.
 - `profiles.json` that can't be read is never replaced: Vane opens the default profile, says
   the list needs recovery, and removes and syncs nothing of the others. With the list
   missing, or an older one put back, the profiles it leaves out keep their files and website
-  data; iCloud, if on, puts them on the list again, and so does **Restore Backup…**.
+  data; iCloud, if on, puts them on the list again, and so does **Restore Backup…**. The files
+  of a profile deletion that was cut short go at the next launch.
 - Space interaction-state sidecars use the same previous-generation and damaged
   original protection. Pages recovered from a sidecar fallback discard opaque state
   and load when shown.

@@ -283,9 +283,10 @@ import Foundation
             // Another caller may have opened it meanwhile; one actor owns the file.
             if let open = self.journal { journal = open } else { journal = opened; self.journal = opened }
         }
-        if defaults.bool(forKey: Self.settingsReset) {
-            try await journal.forget(Self.inSettings)
-            defaults.removeObject(forKey: Self.settingsReset)
+        let anew: [(String, Set<ICloudCategory>)] = [(Self.settingsReset, Self.inSettings), (ProfileManager.madeAgain, [.profiles])]
+        for (key, categories) in anew where defaults.bool(forKey: key) {
+            try await journal.forget(categories)
+            defaults.removeObject(forKey: key)
         }
         if await journal.deviceID != deviceID { try await journal.adopt(device: deviceID) }
         return journal
@@ -641,6 +642,8 @@ import Foundation
             guard result.received.allSatisfy({ enabled.contains($0.category) && !$0.category.isSecret }) else {
                 throw ICloudFailure.invalid("iCloud returned a disabled data category.")
             }
+            // Before any of iCloud's Spaces are here, however this round ends.
+            defaults.set(first, forKey: Self.firstSpace)
             // Reading the whole library twice more and writing it all back is a stutter a minute.
             // Once an hour all the same, for anything an apply could not finish.
             let revision = await journal.revision
@@ -695,7 +698,6 @@ import Foundation
             guard admitted(token) else { return }
             if !result.complete {
                 // Only part of iCloud came in: nothing that needs all of it, and fetch the rest now.
-                defaults.set(first, forKey: Self.firstSpace)
                 syncAgain = true; status = "Downloading from iCloud…"; return
             }
             if let first { library?.dropFirstSpace(first) }

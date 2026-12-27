@@ -196,8 +196,9 @@ import XCTest
         let next = ProfileManager(directory: manager.directory, sandboxed: true)
         XCTAssertTrue(next.lostProfiles.isEmpty)
         next.rename(work.id, to: "Office")
-        XCTAssertTrue(ProfileManager(directory: manager.directory, sandboxed: true).lostProfiles.isEmpty, "remembered while its files are here")
-        try FileManager.default.removeItem(at: ProfileManager.spacesURL(for: deleted.id, in: manager.directory))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ProfileManager.spacesURL(for: deleted.id, in: manager.directory).path),
+                       "the deletion is finished")
+        XCTAssertEqual(next.spaces(for: work.id).map(\.name), ["Mail"])
         try older.write(to: list)
         XCTAssertEqual(ProfileManager(directory: manager.directory, sandboxed: true).lostProfiles, [work.id])
     }
