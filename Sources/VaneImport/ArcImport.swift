@@ -437,6 +437,8 @@ extension ArcImport {
         /// your cookies" are different answers, and the second one used to be reported as
         /// the first because the read was a `try?`.
         var unreadable = 0
+        /// Why the first of them would not.
+        var issue: (any Error)?
     }
 
     /// One vault with its sealed rows opened. What is left is ordinary strings, so every
@@ -557,14 +559,14 @@ extension ArcImport {
                     }
                     vault.logins = logins
                 }
-            } catch { vault.unreadable += 1 }
+            } catch { vault.unreadable += 1; vault.issue = vault.issue ?? error }
         }
         if ChromiumCookies.file(at: path) != nil {
             do {
                 let snapshot = try ChromiumCookies.read(at: path)
                 vault.cookieVersion = snapshot.version
                 vault.cookies = snapshot.rows
-            } catch { vault.unreadable += 1 }
+            } catch { vault.unreadable += 1; vault.issue = vault.issue ?? error }
         }
         return vault
     }

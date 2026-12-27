@@ -18,7 +18,7 @@ import vane
         var guidance: String {
             switch kind {
             case .accessDenied: "macOS blocked access to some browser data."
-            case .busy: "Close \(browser) and check again to include its history and bookmarks."
+            case .busy: "Close \(browser) and check again to include everything."
             case .unavailable: "Some data couldn’t be read. Available items can still be imported."
             }
         }
@@ -281,6 +281,10 @@ import vane
                 try Task.checkCancellation()
                 guard token == generation else { return }
                 scan.reviewedLibrary = library
+                // Arc holds its passwords and cookies for as long as it runs.
+                for vault in scan.vaults.values.sorted(by: { $0.directory < $1.directory }) {
+                    if let issue = vault.issue { recordIssue(browser: "Arc", profile: vault.directory, error: issue) }
+                }
                 candidates.append(Candidate(id: "arc", browser: "Arc", profile: "All profiles",
                     spaces: scan.sidebar.spaces.count, tabs: tabs,
                     bookmarks: library.values.reduce(0) { $0 + $1.bookmarks.count },
