@@ -802,6 +802,10 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         if !all.contains(where: { $0.id == sid }), deleting || ICloudApplyContext.baseline[item.key] != nil { return }
         if !all.contains(where: { $0.id == sid }) { try profiles.markICloudPlaceholder(sid, category: "spaces", placeholder: true, profileID: pid) }
         var space = all.first { $0.id == sid } ?? Space(id: sid, name: "Synced Space", profileID: pid)
+        // Unpinned here, alone or with its folder: the row in Today is this Mac's own tab, and the
+        // end of the pin it was must not take it out of its folder there.
+        if deleting, item.category == .pinnedTabs,
+           space.layout?.tabs.contains(where: { $0.id.uuidString == item.id && $0.kind == .today }) == true { return }
         let requestedKind: TabKind = item.category == .pinnedTabs ? .pinned : try field(item, "section", TabKind.self)
         guard requestedKind == .pinned || requestedKind == .today else { throw CocoaError(.fileReadCorruptFile) }
         var currentKind = requestedKind

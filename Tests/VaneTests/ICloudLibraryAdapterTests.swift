@@ -553,6 +553,25 @@ import VaneCore
         }
     }
 
+    /// Every sync applies every deletion, the one this Mac made by unpinning included.
+    func testAnUnpinnedTabStaysInItsTodayFolder() async throws {
+        let (_, _, manager, adapter) = try fixture()
+        let pid = manager.profiles[0].id
+        let url = URL(string: "https://unpinned.example")!, folder = Folder(name: "Moved to Today")
+        let page = SpaceLayout.Page(id: UUID(), url: url, kind: .today, title: "Page", home: nil)
+        var space = manager.createSpace(name: "Unpinned", in: pid)
+        space.tabURLs = [url]
+        space.layout = SpaceLayout(tabs: [page], pins: Pins(), today: Pins(entries: [
+            .init(row: .folder(folder), parent: nil), .init(row: .tab(page.id.uuidString), parent: folder.id)]), splits: [])
+        XCTAssertTrue(manager.updateSpace(space))
+        let pin = ICloudItem(category: .pinnedTabs, id: page.id.uuidString, profileID: pid, parentID: space.id.uuidString,
+                             fields: ["url": try JSONEncoder().encode(url), "title": try JSONEncoder().encode("Page")])
+        try await adapter.apply([], deleted: [pin], enabled: [.pinnedTabs, .sidebarFolders])
+        let saved = try XCTUnwrap(manager.spaces(for: pid).first { $0.id == space.id }?.layout)
+        XCTAssertEqual(saved.tabs.map(\.id), [page.id])
+        XCTAssertEqual(saved.today.tabs(in: folder.id), [page.id.uuidString])
+    }
+
     func testKnownBaselineEntitiesDeletedLocallyAreNotRecreatedByStaleApply() async throws {
         let (_, defaults, manager, adapter) = try fixture()
         let pid = manager.profiles[0].id
