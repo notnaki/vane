@@ -320,7 +320,8 @@ package struct BackupLibrary: @unchecked Sendable {
         guard let preferences = try PropertyListSerialization.propertyList(from: archive.preferences, format: nil) as? [String: Any] else {
             throw BackupError.invalid("Invalid preferences.")
         }
-        guard !preferences.keys.contains(where: Self.isLocalPreference) else { throw BackupError.invalid("Local startup metadata cannot be restored.") }
+        // A key of `isLocalPreference` is no reason to refuse: a Vane that did not know it as one
+        // yet wrote it. `applyPreferences` leaves it out.
         _ = try aiConnections(preferences)
         let imported = preferences["blockerImportedLists"] as? [String] ?? []
         for name in imported {
