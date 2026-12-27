@@ -531,22 +531,43 @@ import WebKit
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String) async -> URL? {
+        let target = destination(for: suggestedFilename)
+        downloads[ObjectIdentifier(download)] = target
+        return target
+    }
+
+    /// A free name in the Downloads folder.
+    func destination(for suggested: String) -> URL {
         let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        let name = FileName.safe((suggestedFilename as NSString).lastPathComponent)
+        let name = FileName.safe((suggested as NSString).lastPathComponent)
         let (stem, ext) = FileName.parts(name.isEmpty ? "download" : name)
         var target = folder.appendingPathComponent(stem + ext), n = 2
         while FileManager.default.fileExists(atPath: target.path) || downloads.values.contains(target) {
             target = folder.appendingPathComponent("\(stem) \(n)\(ext)"); n += 1
         }
-        downloads[ObjectIdentifier(download)] = target
         return target
     }
 
-    /// The Dock's Downloads stack bounces.
     func downloadDidFinish(_ download: WKDownload) {
         guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
-        Self.quarantine(file, source: download.originalRequest?.url, page: download.webView?.url)
+        saved(file, source: download.originalRequest?.url, page: download.webView?.url)
+    }
+
+    /// The Dock's Downloads stack bounces.
+    func saved(_ file: URL, source: URL?, page: URL?) {
+        Self.quarantine(file, source: source, page: page)
         DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: file.path)
+    }
+
+    /// The save button of WebKit's PDF viewer, which hands over the document and does nothing
+    /// else. As in Vane's tabs (Engine.swift).
+    @objc(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:)
+    func savePDF(_ w: WKWebView, data: Data, suggestedFilename: String, mimeType: String, originatingURL: URL?) {
+        let file = destination(for: suggestedFilename)
+        do { try data.write(to: file, options: .atomic) } catch {
+            return couldNotDownload(file, error.localizedDescription)
+        }
+        saved(file, source: originatingURL, page: w.url)
     }
 
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
@@ -554,9 +575,13 @@ import WebKit
         // WebKit writes under the real name, and nothing here can resume it.
         if let file { try? FileManager.default.removeItem(at: file) }
         guard (error as NSError).code != NSURLErrorCancelled else { return }
+        couldNotDownload(file, error.localizedDescription)
+    }
+
+    func couldNotDownload(_ file: URL?, _ reason: String) {
         let alert = NSAlert()
         alert.messageText = "Couldn’t download \(file.map { "“\($0.lastPathComponent)”" } ?? "the file")"
-        alert.informativeText = error.localizedDescription
+        alert.informativeText = reason
         if window.isVisible { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
 
