@@ -133,7 +133,7 @@ struct ICloudSettings: View {
             SettingsDisclosure("What stays on this Mac", summary: "Private data, sign-ins, and local files",
                                icon: "lock.shield.fill", tint: .green) {
                 SettingsCard {
-                    Footnote("Private browsing, cookies, website sign-ins, website storage, passkeys, unsaved forms, active media, downloaded files, and in-progress downloads stay local. You may need to sign in to websites again on another Mac.")
+                    Footnote("Private browsing, cookies, website sign-ins, website storage, unsaved forms, active media, downloaded files, and in-progress downloads stay local. macOS keeps passkeys, not Vane. You may need to sign in to websites again on another Mac.")
                     Footnote("GitHub Live Folder definitions can sync, but GitHub authentication stays on each Mac: sign in again there. macOS permissions, extension grants, local paths, file access grants, biometric unlock, and certificate exceptions also stay local. Extension storage outside its sync namespace stays with the extension on each Mac.")
                     Footnote("Synced Boost scripts arrive disabled. Extensions need verification and this Mac’s consent before activation; Safari extensions need their host app installed here.")
                     Footnote("Saved assets are limited to 32 MB each, with up to 256 MB per sync cycle. iCloud storage or transfer failures appear above; your local data and pending changes are kept.")
@@ -220,7 +220,7 @@ struct ICloudSettings: View {
         case .downloadHistory: "Completed-download details only: source URL, filename, size, date, and owning Mac. Downloaded files and local file access never transfer."
         case .offlineArticles: "Saved article text and images. Reading queue links and read state have their own switch."
         case .extensionSyncData: "Only values an extension places in storage.sync transfer. Extensions may put sensitive data there; Vane cannot identify its meaning. Local and session storage do not transfer. Imported data waits for this Mac’s approved activation. Writes already submitted to WebKit may finish after you turn sync off."
-        case .passwords: "Vane-owned saved website logins. Website sign-in sessions and passkeys are separate and stay local."
+        case .passwords: "Vane-owned saved website logins. Website sign-in sessions stay local. macOS keeps passkeys, not Vane."
         case .aiKeys: "Registered API connection keys only. Matching connection definitions and API feature routes use Portable preferences. ChatGPT registrations, tokens and routes stay on this Mac. Only enable this if you want API keys in iCloud Keychain."
         default: nil
         }
