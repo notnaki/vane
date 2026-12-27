@@ -251,7 +251,7 @@ import XCTest
         try await clearsCacheStorage(of: store())
     }
 
-    /// With an extension installed, sites' storage goes record by record, to spare its pages'.
+    /// Sparing what an extension's own pages stored must not spare what sites did.
     func testClearingWithAnExtensionInstalledStillRemovesWhatSitesStored() async throws {
         if try await runInFreshHost(#function) { return }
         let opened = store(), none = ExtensionAccess(permissions: [], sites: [])
