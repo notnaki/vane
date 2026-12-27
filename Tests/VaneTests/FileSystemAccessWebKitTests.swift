@@ -122,6 +122,19 @@ import XCTest
         XCTAssertFalse(DevicesHooks.inUse(tab.id))
     }
 
+    func testTheFilesOfAFolderAreSavedAllAtOnce() async throws {
+        let tab = try await load("/fsa")
+        let saved = try await js(tab, """
+            const folder = await showDirectoryPicker({ mode: 'readwrite' });
+            const writers = await Promise.all(Array.from({ length: 100 }, async (_, i) =>
+              (await folder.getFileHandle(i + '.txt', { create: true })).createWritable()));
+            await Promise.all(writers.map(async (writer, i) => { await writer.write(String(i)); await writer.close(); }));
+            return 'saved';
+            """)
+        XCTAssertEqual(saved, "saved")
+        XCTAssertEqual(try String(contentsOfFile: folder + "/99.txt", encoding: .utf8), "99")
+    }
+
     func testABufferUsedAgainDuringALongWriteIsSavedAsItWas() async throws {
         let target = URL(fileURLWithPath: folder + "/export.bin")
         picks = [target]

@@ -29,8 +29,15 @@ import vane
     static let gestureEvent = "vane-file-access-request"
     /// Bytes per message each way. Base64 makes each about 5.6 MB of text.
     nonisolated static let chunk = 4 * 1024 * 1024
-    /// Open `createWritable()` streams per document.
-    static let maxWritables = 32
+    /// Open `createWritable()` streams per document. Sites save the files of a folder all at once.
+    static let maxWritables = 128
+    /// macOS lets an app open 256 files until it asks for more, and those streams could take them all.
+    private static let raiseFileLimit: Void = {
+        var limit = rlimit()
+        guard getrlimit(RLIMIT_NOFILE, &limit) == 0, limit.rlim_cur < 1024 else { return }
+        limit.rlim_cur = min(1024, limit.rlim_max)
+        _ = setrlimit(RLIMIT_NOFILE, &limit)
+    }()
 
     /// One request per real input event: `isActive` stays true for seconds after a click, so
     /// without `used` one click could chain picker after picker.
@@ -732,6 +739,7 @@ import vane
             guard session.swaps.count < maxWritables else {
                 throw FileAccessError(name: "QuotaExceededError", message: "Too many files are open for writing.")
             }
+            _ = raiseFileLimit
             let keep = body["keep"] as? Bool ?? false
             let swap = try await io { () throws(FileAccessError) in
                 try FileAccessDisk.openSwap(try target.resolve(), keepExistingData: keep)
