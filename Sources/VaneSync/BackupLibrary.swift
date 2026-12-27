@@ -45,7 +45,7 @@ package struct BackupLibrary: @unchecked Sendable {
     static func isLocalPreference(_ key: String) -> Bool {
         key.hasPrefix("backup.") || key.hasPrefix("icloud.") || key.hasPrefix("extensionFilterBridge.")
             || ["blockerLastGoodList", "blockerLastGoodSnapshot", "midiPortSecret", "firstLaunchWelcome", "lastLaunchedVersion",
-                PasswordSeal.stampedKey, WebApps.recordsKey].contains(key)
+                PasswordSeal.stampedKey, PasswordSeal.replacedKey, WebApps.recordsKey].contains(key)
     }
     private static func isRememberedSecurityDecision(_ key: String) -> Bool {
         if ["certException.", "sitePermission.", "externalApp.", "linkHandler.", "serialPort.", "hidDevice.", "usbDevice.", "bluetoothDevice."].contains(where: { key.hasPrefix($0) }) { return true }

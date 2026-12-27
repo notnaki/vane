@@ -20,8 +20,10 @@ The first launch of this version seals every login Vane already holds in that da
 directory, then turns the check on (trust on first use; a locked keychain or a cancelled
 prompt retries at the next launch). Editing an item's comment in Keychain Access, or saving
 with an older Vane after that, hides the item. If the seal key is deleted after the first
-launch, no login verifies and no new key is made; removing `passwordSealsStamped.v1` from
-Vane's defaults reseals the current items.
+launch, no login verifies and no new key is made while one is left; removing
+`passwordSealsStamped.v1` from Vane's defaults reseals the current items. With no login left,
+as after macOS replaced the login keychain, Vane makes a new key at the next launch or iCloud
+sync, and iCloud's copies come back. Logins of the old keychain stay hidden if it is added again.
 
 ## Fill a saved account
 

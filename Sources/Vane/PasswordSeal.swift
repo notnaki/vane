@@ -82,6 +82,8 @@ package enum PasswordSeal {
     package nonisolated static let stampedKey = "passwordSealsStamped.v1"
     package static var enforced: Bool { UserDefaults.vane.bool(forKey: stampedKey) || keyExists() }
     package static func markStamped() { UserDefaults.vane.set(true, forKey: stampedKey) }
+    /// The key was made anew because macOS had replaced the keychain (`Passwords.stampSeals`).
+    package nonisolated static let replacedKey = "passwordSealsReplaced.v1"
 
     /// What a read path lets through: everything while trust on first use is still open,
     /// sealed items only once it closed.
@@ -144,6 +146,17 @@ package enum PasswordSeal {
             let status = probe()
             if status == errSecSuccess { found = true }
             return status != errSecItemNotFound
+        }
+    }
+
+    /// Forgets a key the keychain no longer has: macOS can replace the login keychain while Vane
+    /// runs, and what is sealed with a lost key can never be read back.
+    package static func recheck() {
+        lock.withLock {
+            guard probe() == errSecItemNotFound else { return }
+            if found { markStamped() }     // there was one, so seals stay enforced
+            cached = nil
+            found = false
         }
     }
 

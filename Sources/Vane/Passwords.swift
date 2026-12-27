@@ -186,6 +186,7 @@ package enum Passwords {
                                 profileID: UUID) throws -> [String: Any] {
         // Before the stamping pass there is no key: the item is saved unsealed, trusted like
         // every item until then, and that pass seals it with the rest.
+        PasswordSeal.recheck()
         let key = PasswordSeal.key()
         if key == nil, PasswordSeal.enforced { throw Failure(status: errSecNotAvailable) }
         var add = query(origin: origin, account: account, profileID: profileID)

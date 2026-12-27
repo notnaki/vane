@@ -122,6 +122,7 @@ extension Passwords {
             guard dataDir == Store.overrideDirectory else { return true }
             // The key can be gone with every login it sealed: macOS replaced the login keychain.
             // Then this pass finds nothing to trust, and makes the new key saving needs.
+            PasswordSeal.recheck()
             let replaced = PasswordSeal.enforced
             if replaced, PasswordSeal.keyExists() || PasswordSeal.key() != nil { return true }
             // No key exists yet (it would enforce), so this pass makes it. Tests supply one.
@@ -165,6 +166,8 @@ extension Passwords {
                 NSLog("[vane] %d saved logins could not be read to seal; seals stay unenforced", unread)
                 return false
             }
+            // iCloud must know before there is a login in the new keychain (`ICloudSecrets.sync`).
+            if replaced { UserDefaults.vane.set(true, forKey: PasswordSeal.replacedKey) }
             if existing == nil, !PasswordSeal.install(key) { return false }
             PasswordSeal.markStamped()
             if stamped > 0 { NSLog("[vane] Sealed %d saved logins", stamped) }
