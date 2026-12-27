@@ -3,6 +3,7 @@ import Darwin
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneExtensions
 @testable import VaneTools
 @testable import VaneSettings
 
@@ -247,7 +248,21 @@ import XCTest
 
     func testCookiesOnlyClearRemovesPersistedCacheStorageMarker() async throws {
         if try await runInFreshHost(#function) { return }
-        let (profile, persistent) = store()
+        try await clearsCacheStorage(of: store())
+    }
+
+    /// With an extension installed, sites' storage goes record by record, to spare its pages'.
+    func testClearingWithAnExtensionInstalledStillRemovesWhatSitesStored() async throws {
+        if try await runInFreshHost(#function) { return }
+        let opened = store(), none = ExtensionAccess(permissions: [], sites: [])
+        let record = ExtensionCodeStore.Record(identity: UUID().uuidString, revision: UUID().uuidString, sourcePath: "/fixture",
+            name: "Fixture", version: "1", summary: "", required: none, optional: none, compatibility: [])
+        try ExtensionCodeStore(profileID: opened.0).save(["/fixture": record])
+        try await clearsCacheStorage(of: opened)
+    }
+
+    private func clearsCacheStorage(of opened: (UUID, WKWebsiteDataStore)) async throws {
+        let (profile, persistent) = opened
         let server = try CompatibilityServer()
         defer { server.stop() }
         try await compatibilityWait { server.port != nil }
