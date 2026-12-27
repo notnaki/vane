@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 @testable import vane
 @testable import VaneExtensions
@@ -25,5 +26,22 @@ import XCTest
         for outside in ["https://example.com/panel.html", "//example.com/panel.html", "__vane_side_panel__?op=open", ""] {
             XCTAssertNil(ExtensionSidePanelAPI.page(outside, base: base), outside)
         }
+    }
+
+    func testANewWindowLinkInAnOptionsPageReachesTheBrowser() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("options-links-\(UUID())")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let manifest: [String: Any] = ["manifest_version": 3, "name": "Options", "version": "1.0"]
+        try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
+        let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: folder))
+        let configuration = WKWebViewConfiguration()
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        var opened: [URL] = []
+        let ui = ExtensionPageUI(web: web, context: context, isEnabled: { true }, openLink: { opened.append($0) })
+        web.uiDelegate = ui
+        _ = try await web.evaluateJavaScript("window.open('https://example.test/help'); 1")
+        XCTAssertEqual(opened.map(\.absoluteString), ["https://example.test/help"])
     }
 }

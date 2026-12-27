@@ -13,18 +13,21 @@ import WebKit
     var hasView: Bool { web != nil }
     private let requestID = UUID()
     private let isEnabled: () -> Bool
+    private let openLink: (URL) -> Void
     private let didClose: (ExtensionPageUI) -> Void
     private var observers: [NSObjectProtocol] = []
     private weak var popover: NSPopover?
     private weak var window: NSWindow?
 
     init(web: WKWebView, context: WKWebExtensionContext, isEnabled: @escaping () -> Bool,
+         openLink: @escaping (URL) -> Void,
          didClose: @escaping (ExtensionPageUI) -> Void = { _ in }) {
         originalUIDelegate = web.uiDelegate
         originalNavigationDelegate = web.navigationDelegate
         self.web = web
         self.context = context
         self.isEnabled = isEnabled
+        self.openLink = openLink
         self.didClose = didClose
     }
 
@@ -77,6 +80,18 @@ import WebKit
                 return self.web === webView && self.isEnabled()
                     && (self.popover == nil || self.popover?.isShown == true)
             }, completion: completionHandler)
+    }
+
+    /// An action popup and a side panel open their own new-window links. An options window has
+    /// no delegate that does, and WebKit drops the link.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let original = originalUIDelegate,
+           original.responds(to: NSSelectorFromString("webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:")) {
+            return original.webView?(webView, createWebViewWith: configuration, for: action, windowFeatures: windowFeatures)
+        }
+        if isEnabled(), let url = action.request.url { openLink(url) }
+        return nil
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
