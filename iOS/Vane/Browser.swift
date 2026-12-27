@@ -1231,9 +1231,12 @@ enum SearchEngine: String, CaseIterable, Identifiable {
     static var suggests: Bool { UserDefaults.standard.bool(forKey: "searchSuggestions") }
     nonisolated static func mayAsk(_ text: String) -> Bool {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let word = q.prefix { !$0.isWhitespace }
         guard q.count >= 2, !q.contains("://"), !q.contains("@"), !q.hasPrefix("/"), !q.hasPrefix("~"),
-              // `name:something`, as on the Mac: the start of an address, until a space makes it a phrase.
-              q.contains(where: { $0.isWhitespace }) || !q.dropLast().contains(":"),
+              // `name:something`, as on the Mac: the start of an address, until a space makes it a
+              // phrase. A path has spaces too: `nas:/My Files`.
+              !word.dropLast().contains(":")
+                || (word.endIndex != q.endIndex && !word.contains("/") && !word.contains("\\")),
               !AddressText.looksLikeHost(q), Browser.otherApp(q) == nil else { return false }
         // A single word with a dot (a host, a file name) stays here.
         return q.contains(" ") || !q.contains(".")
