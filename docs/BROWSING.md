@@ -195,6 +195,8 @@ as you type.
 - **Autocomplete.** Typing the start of a site you've visited completes it. Press
   <kbd>→</kbd> to accept and keep editing, or <kbd>Delete</kbd> to remove it.
 - **Paste and Go.** Right-click the field to open or search for what you copied in one step.
+- **Selected text.** Right-click text you selected on a page and choose **Search with** your
+  search engine to look it up in a new tab.
 - **Site search.** Type a site name such as `youtube` or `github` and press
   <kbd>Tab</kbd> to search that site. Keywords like `yt`, bangs like `!yt` or `!github`,
   and your custom bangs work too. Built-in sites include Twitch, TikTok, Pinterest,

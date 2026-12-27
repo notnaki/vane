@@ -244,6 +244,7 @@ It works like Safari's Add to Dock:
 - A site that counts unread messages for its Dock icon, as it can in Chrome, shows the number
   there. It goes when you leave the site or quit the app. An app made by an earlier Vane needs
   **File → Update Dock Apps…** first.
+- Right-click selected text and choose **Search in Vane** to search for it in Vane.
 - The app has no notifications, extensions, password autofill or iCloud sync. To remove it,
   move it to the Trash.
 
