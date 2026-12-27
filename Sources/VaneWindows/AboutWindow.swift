@@ -3,11 +3,12 @@ import vane
 import SwiftUI
 
 /// Vane's About window, in place of the stock panel: icon, name, tagline, Version / Build /
-/// Commit, then Docs and GitHub. The values come from the bundle, which make-app.sh stamps
+/// Commit, then Docs, GitHub and Reddit. The values come from the bundle, which make-app.sh stamps
 /// from the git tag and history; a dev binary shows dashes.
 @MainActor enum AboutWindow {
     static let repo = URL(string: "https://github.com/notnaki/vane")!
     static let docs = URL(string: "https://vane.so/docs.html")!
+    static let reddit = URL(string: "https://www.reddit.com/r/vaneapp/")!
     private static var window: NSWindow?
 
     static func show() {
@@ -72,6 +73,7 @@ struct AboutView: View {
             HStack(spacing: 10) {
                 Link("Docs", destination: AboutWindow.docs)
                 Link("GitHub", destination: AboutWindow.repo)
+                Link("Reddit", destination: AboutWindow.reddit)
             }
             .buttonStyle(.bordered)
             .controlSize(.large)
