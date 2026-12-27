@@ -482,9 +482,9 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         TestEnvironment.prepare()
         let profile = UUID()
         defer { Passwords.deleteAll(profileID: profile) }
-        guard Passwords.save(origin: origin, account: "bob", password: "bob-secret", profileID: profile),
-              Passwords.save(origin: origin, account: "ada", password: "ada-secret", profileID: profile)
-        else { throw XCTSkip("Disposable Keychain fixtures unavailable") }
+        try TestEnvironment.requireKeychain()
+        expectTrue(Passwords.save(origin: origin, account: "bob", password: "bob-secret", profileID: profile))
+        expectTrue(Passwords.save(origin: origin, account: "ada", password: "ada-secret", profileID: profile))
         nativeFixtureProfiles.insert(profile)
         let app = NSApplication.shared
         let previousPolicy = app.activationPolicy()
@@ -1072,8 +1072,8 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         let profile = UUID(), otherProfile = UUID()
         let origin = PasswordOrigin(host: "isolation.example.test")
         defer { Passwords.deleteAll(profileID: profile) }
-        guard Passwords.save(origin: origin, account: "ada", password: "owned-secret", profileID: profile)
-        else { throw XCTSkip("Disposable Keychain fixtures unavailable") }
+        try TestEnvironment.requireKeychain()
+        expectTrue(Passwords.save(origin: origin, account: "ada", password: "owned-secret", profileID: profile))
         let cases: [(UUID, Bool, String, String)] = [
             (profile, false, "https://isolation.example.test/", "owned-secret"),
             (otherProfile, false, "https://isolation.example.test/", ""),
