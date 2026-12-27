@@ -99,9 +99,9 @@ import WebKit
         }
     }
 
-    /// The bundle still carries the signature recorded at install, whatever Finder put on it since.
+    /// The bundle still carries the signature recorded at install.
     static func verified(_ app: URL, requirement: String) -> Bool {
-        AppIconPersistence.verified(app, requirement: requirement, strict: false)
+        AppIconPersistence.verified(app, requirement: requirement)
     }
 
     package static func reindex() { cache = nil }

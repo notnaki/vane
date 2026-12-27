@@ -93,14 +93,14 @@ package enum AppIconPersistence {
     }
 
     /// Nothing in `bundle` was changed since it was signed, and its signature meets
-    /// `requirement`. Not `strict`: Finder may have put a tag or an icon on the bundle itself.
-    package static func verified(_ bundle: URL, requirement: String, strict: Bool = true) -> Bool {
+    /// `requirement`.
+    package static func verified(_ bundle: URL, requirement: String) -> Bool {
         var code: SecStaticCode?
         var req: SecRequirement?
         guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &code) == errSecSuccess, let code,
               SecRequirementCreateWithString(requirement as CFString, [], &req) == errSecSuccess, let req
         else { return false }
-        let flags = SecCSFlags(rawValue: (strict ? kSecCSStrictValidate : 0) | kSecCSCheckAllArchitectures | kSecCSRestrictSymlinks)
+        let flags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSRestrictSymlinks)
         return SecStaticCodeCheckValidity(code, flags, req) == errSecSuccess
     }
 
