@@ -23,7 +23,7 @@ import VaneCore
                                                ("@@/unrelated$script", false, [false, false]),
                                                ("@@||127.0.0.1^$generichide", false, [false, true]),
                                                ("@@||127.0.0.1^$document", false, [true, true]),
-                                               ("@@/ad.js$script\n/ad.js$script,important", false, [false, false]),
+                                               ("@@/ad.js$script\n/ad.js$script,important", false, [true, false]),
                                                ("", true, [true, true])] {
             let conversion = Blocker.convertSources(["/ad.js$script\n##.ad\n||unused.invalid^\n||another.invalid^", override],
                                                     excludingHosts: excepted ? ["127.0.0.1"] : [])
