@@ -391,6 +391,11 @@ extension WKContentWorld {
                 let frames = NSApp.windows.filter { NSStringFromClass(type(of: $0)) == "PIPPanel" && $0.isVisible }
                     .map(\.frame) + [lastPanelFrame].compactMap { $0 }
                 panelMouseUp = lands(point, onAnyOf: frames) ? time : 0
+                // The last video is back: Vane need not wake for every click in other apps.
+                if let monitor = panelClickMonitor, !TabStore.all.contains(where: { $0.everyTab.contains { $0.pictureInPicture } }) {
+                    NSEvent.removeMonitor(monitor)
+                    panelClickMonitor = nil
+                }
             }
         }
     }
