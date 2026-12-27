@@ -3,7 +3,8 @@
 Vane stores passwords locally in the macOS login Keychain. Existing creator codes,
 profile security domains and default HTTPS credential identities are unchanged. Edits
 update the owned Keychain item in place; macOS can refresh its opaque reference when a
-website or username changes. No vault, backend, synchronization or cloud analysis is added.
+website or username changes. No vault, backend or cloud analysis is added. Syncing through
+iCloud Keychain is [optional](DATA-AND-PRIVACY.md#icloud-sync) and off until you choose it.
 
 ## Sealed logins
 
