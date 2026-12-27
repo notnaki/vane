@@ -102,7 +102,7 @@ public enum Scriptlets {
     /// page stuck, and WebKit's rules can only hide. nil for every other `:style()`.
     private nonisolated static func scrollUnlock(_ line: String) -> Rule? {
         guard line.utf8.last == UInt8(ascii: ")"), let style = line.range(of: ":style("),
-              let marker = line.range(of: "##"), marker.upperBound < style.lowerBound else { return nil }
+              let marker = line.range(of: "##") ?? line.range(of: "#@#"), marker.upperBound < style.lowerBound else { return nil }
         let selector = String(line[marker.upperBound..<style.lowerBound])
         let declarations = String(line[style.upperBound...].dropLast())
         let hosts = line[..<marker.lowerBound].split(separator: ",", omittingEmptySubsequences: false)
@@ -112,7 +112,8 @@ public enum Scriptlets {
               declarations.wholeMatch(of: /[A-Za-z0-9 :;!.%-]+/) != nil,
               !selector.contains("{"), !selector.contains("}"), hosts.allSatisfy({ validHost($0) }) else { return nil }
         // In a layer, `!important` also wins over the page's own `!important`.
-        return Rule(include: hosts, exclude: [], call: ["style", "@layer { \(selector) { \(declarations) } }"], exception: false)
+        return Rule(include: hosts, exclude: [], call: ["style", "@layer { \(selector) { \(declarations) } }"],
+                    exception: line[marker] == "#@#")
     }
 
     /// `set-constant` values the library knows, besides small integers.

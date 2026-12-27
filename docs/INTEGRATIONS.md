@@ -162,7 +162,8 @@ unsupported rules and your exceptions. Choices made in private windows aren't sa
 Vane supports the common EasyList syntax: anchors, wildcards, exceptions, resource and
 party options, domain restrictions, CSS element hiding and its `#@#` exceptions, `$match-case`,
 `$badfilter` and simple regular expressions. Rules it can't represent are skipped and listed under
-**Unsupported Rules…**, never approximated.
+**Unsupported Rules…**, never approximated. One exception: an `$important` block counts as
+an ordinary one, so an `@@` exception can still win over it.
 
 uBlock Origin scriptlets (`example.com##+js(…)`) run in each matching page and frame
 before the page's own scripts. Supported: `set-constant`, `json-prune`,
