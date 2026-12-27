@@ -132,6 +132,10 @@ final class ScriptletTests: XCTestCase {
         let excepted = filters + "\nb.example#@#body,html:style(overflow: auto !important; position: initial !important;)"
         XCTAssertEqual(eval(try context(excepted, host: "b.example", before: sheets), "document.adoptedStyleSheets.length").toInt32(), 0)
         XCTAssertEqual(eval(try context(excepted, before: sheets), "document.adoptedStyleSheets.length").toInt32(), 1)
+        for exception in ["#@##app:style(overflow: auto !important)", "a.example#@##app:style(overflow: auto !important)"] {
+            let lines = "a.example###app:style(overflow: auto !important)\n" + exception
+            XCTAssertEqual(eval(try context(lines, host: "a.example", before: sheets), "document.adoptedStyleSheets.length").toInt32(), 0, exception)
+        }
         let refused = ["##body:style(overflow: auto !important)", "~a.example##body:style(overflow: auto !important)",
                        "a.example##.ad:style(height: 0 !important)", "a.example##.ad:style(overflow: hidden)", "a.example##body:style(overflow: auto; background: url(//b.example/x))",
                        "a.example##body{}p:style(overflow: auto !important)", "a.example##+js(style, body)"]
