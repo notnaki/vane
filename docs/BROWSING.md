@@ -203,8 +203,9 @@ as you type.
 - **Actions.** Commands such as **Pin Tab** appear when you type their name. Press
   <kbd>Tab</kbd> (or click **⇥ Actions**) to search only actions.
 - **Instant Links.** <kbd>⇧Return</kbd> opens DuckDuckGo's first result directly, whatever
-  your search engine. Separate queries with commas to open several tabs. Turn it off in
-  **Settings → Max → Instant Links**. Not used in private windows. See the
+  your search engine. If it finds none, your own engine's results open. Separate queries
+  with commas to open several tabs. Turn it off in **Settings → Max → Instant Links**.
+  Not used in private windows. See the
   [privacy policy](../PRIVACY.md).
 - **Tabs and history.** <kbd>⇧⌘A</kbd> searches open tabs, with an **All open Spaces**
   filter. <kbd>⌘Y</kbd> opens History, filtered by profile and by Today, Yesterday,
