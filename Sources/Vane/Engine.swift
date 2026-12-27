@@ -4049,13 +4049,15 @@ package struct Stash {
     /// that reaches in here. It goes out of the order, out of both folder shapes, and out of
     /// whatever split it was a pane of; a split down to one pane stops being a split, exactly
     /// as `dropPane` decides it on screen.
-    /// A page opened by one of these tabs, beside it. An opener inside a folder keeps it out.
+    /// A page opened by one of these tabs, beside it. An opener inside a folder keeps it out,
+    /// at the head of Today, in the strip as in the shape.
     @MainActor mutating func insert(_ tab: Tab, beside opener: Tab.ID) {
-        let at = TabStore.insertionIndexBeside(current: tabs.firstIndex { $0.id == opener }, kinds: tabs.map(\.kind))
-        tabs.insert(tab, at: min(at, tabs.count))
-        todayShape.sync(tabs: tabs.filter { $0.kind == .today }.map(\.id.uuidString))
+        todayShape.sync(tabs: (tabs + [tab]).filter { $0.kind == .today }.map(\.id.uuidString))
         let loose = todayShape.entries.contains { $0.tab == opener.uuidString && $0.parent == nil }
         todayShape.insert(tab.id.uuidString, after: loose ? opener.uuidString : nil)
+        let beside = loose ? tabs.firstIndex(where: { $0.id == opener }) : nil
+        let head = tabs.firstIndex { $0.kind == .today } ?? tabs.count
+        tabs.insert(tab, at: beside.map { $0 + 1 } ?? head)
     }
 
     /// A tab moved here from another Space, at the end of its section.

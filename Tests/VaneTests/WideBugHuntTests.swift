@@ -233,6 +233,19 @@ import VaneCore
         XCTAssertEqual(kept.fingerprint, store.fingerprint(of: spaces[0].id), "its pages are still the Space's")
     }
 
+    /// An opener in a folder keeps the new row out of it, and ⌘1 counts what is drawn first.
+    func testAPopupFromAHiddenSpacesFolderCountsWhereItIsDrawn() throws {
+        let (store, opener, spaces) = try hidden()
+        let folder = Folder(name: "Calls")
+        store.stashes[spaces[0].id]?.todayShape = Pins(entries: [
+            Pins.Entry(row: .folder(folder)),
+            Pins.Entry(row: .tab(opener.id.uuidString), parent: folder.id)])
+        let web = store.popup(WKWebViewConfiguration(), placement: .tab(focus: false), opener: opener.id)
+        let kept = try XCTUnwrap(store.stashes[spaces[0].id])
+        XCTAssertTrue(kept.tabs.first?.existingWeb === web)
+        XCTAssertEqual(kept.todayShape.tabs, kept.tabs.map(\.id.uuidString))
+    }
+
     /// With a second window showing that Space, the new tab was dropped at its next change.
     func testAPopupFromAHiddenSpaceReachesTheWindowShowingIt() throws {
         let (store, opener, spaces) = try hidden()
