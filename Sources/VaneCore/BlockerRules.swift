@@ -100,7 +100,7 @@ extension BlockerRuleConverting {
     ///
     /// Also supports a conservative ASCII regex subset and exact network `$badfilter`.
     /// `##+js(…)` scriptlets go to `Scriptlets` (a page script, not a WebKit rule) and count
-    /// as rules when the library has them.
+    /// as rules when the library has them, as does a `:style(overflow: …)` that lets a page scroll.
     /// `domains#@#selector` takes its sites out of the `##selector` rules, in every source.
     /// `$important` blocks are read as plain ones (see `importantRule`), and `@@||site^` with
     /// `$generichide`, `$elemhide` or `$document` leaves that site's pages alone.
