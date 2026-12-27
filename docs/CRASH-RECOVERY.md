@@ -1,9 +1,9 @@
 # Crash and session recovery
 
 Vane saves regular windows on clean quit, on window close, and every 30 seconds
-while running. A successful write publishes a complete file atomically. Force Quit,
-SIGKILL, SIGTERM, logout termination, and a native crash leave the same dirty
-marker; Vane cannot distinguish their causes.
+while running if something changed. A successful write publishes a complete file atomically. Force Quit,
+SIGKILL, SIGTERM, and a native crash leave the same dirty marker; Vane cannot
+distinguish their causes. An ordinary logout or shutdown is a clean quit.
 
 After an unclean exit, **Continue where I left off** restores saved windows and
 loads the selected pages. **Ask me** offers the same recovery. **Start fresh** skips
