@@ -135,12 +135,13 @@ enum ZenImport {
                     guard let id = f["id"] as? String else { continue }
                     folders[id] = ((f["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? folders[id]?.name ?? "Folder",
                                    f["parentId"] as? String ?? folders[id]?.parent,
-                                   truthy(f["splitViewGroup"]) || folders[id]?.split == true)
+                                   // Its name in `folders`, then the one in `groups`.
+                                   truthy(f["splitViewGroup"]) || truthy(f["splitView"]) || folders[id]?.split == true)
                 }
             }
         }
 
-        enum Node { case tab(URL, String), folder(String) }
+        enum Node { case tab(URL, String, String?), folder(String) }
         struct Section { var top: [Node] = []; var kids: [String: [Node]] = [:]; var listed = Set<String>() }
         var pinned: [String: Section] = [:], today: [String: Section] = [:]
         var favourites: [URL] = []
@@ -175,13 +176,16 @@ enum ZenImport {
                 let entry = entries.indices.contains(index) ? entries[index] : [:]
                 let isPinned = truthy(tab["pinned"])
                 // A pinned tab's home page is what it resets to; that is what Vane pins.
-                var home: [String: Any]? = tab["zenPinnedEntry"] as? [String: Any]
+                var home: [String: Any]? = (tab["_zenPinnedInitialState"] as? [String: Any])?["entry"] as? [String: Any]
+                    ?? tab["zenPinnedEntry"] as? [String: Any]
                 if let text = tab["zenPinnedEntry"] as? String {
                     home = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
                 }
                 guard let url = (isPinned ? web(home?["url"]) : nil) ?? web(entry["url"]) else { continue }
                 let title = (isPinned ? home?["title"] as? String : nil) ?? entry["title"] as? String ?? ""
-                let dedupe = (tab["zenPinnedId"] as? String) ?? "\(tab["zenWorkspace"] as? String ?? "")|\(isPinned)|\(tab["groupId"] as? String ?? "")|\(url.absoluteString)"
+                let renamed = (tab["zenStaticLabel"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                let syncID: String? = tab["zenSyncId"] as? String ?? tab["zenPinnedId"] as? String
+                let dedupe = syncID ?? "\(tab["zenWorkspace"] as? String ?? "")|\(isPinned)|\(tab["groupId"] as? String ?? "")|\(url.absoluteString)"
                 guard seenTab.insert(dedupe).inserted else { continue }
 
                 if truthy(tab["zenEssential"]) {
@@ -190,8 +194,8 @@ enum ZenImport {
                 }
                 let space = (tab["zenWorkspace"] as? String).flatMap { id in spaces.contains { $0.id == id } ? id : nil } ?? fallback
                 let path = chain(tab["groupId"] as? String)
-                if isPinned { add(.tab(url, title), folders: path, to: &pinned[space, default: Section()]) }
-                else { add(.tab(url, title), folders: path, to: &today[space, default: Section()]) }
+                if isPinned { add(.tab(url, title, renamed), folders: path, to: &pinned[space, default: Section()]) }
+                else { add(.tab(url, title, renamed), folders: path, to: &today[space, default: Section()]) }
             }
         }
 
@@ -200,14 +204,14 @@ enum ZenImport {
             for pin in pins.sorted(by: { $0.position < $1.position }) {
                 if pin.essential { if !favourites.contains(pin.url) { favourites.append(pin.url) }; continue }
                 let space = pin.workspace.flatMap { id in spaces.contains { $0.id == id } ? id : nil } ?? fallback
-                add(.tab(pin.url, pin.title), folders: [], to: &pinned[space, default: Section()])
+                add(.tab(pin.url, pin.title, nil), folders: [], to: &pinned[space, default: Section()])
             }
         }
 
         func rows(_ nodes: [Node], in section: Section, depth: Int = 0) -> [ArcRow] {
             nodes.flatMap { node -> [ArcRow] in
                 switch node {
-                case .tab(let url, let title): return [.tab(url: url, title: title)]
+                case .tab(let url, let title, let renamed): return [.tab(url: url, title: title, customName: renamed)]
                 case .folder(let id):
                     let kids = depth < 32 ? rows(section.kids[id] ?? [], in: section, depth: depth + 1) : []
                     return kids.isEmpty ? [] : [.folder(name: folders[id]?.name ?? "Folder", rows: kids)]
@@ -359,6 +363,22 @@ enum ZenImport {
                         .tab(url: URL(string: "https://split.com/")!, title: "T https://split.com/")])
         assert("zen: open tabs become Today; empty tabs and unknown Spaces fall back",
                parsed.spaces.first?.today.count == 2)
+
+        // Zen 1.19 and later: `zen-sessions.jsonlz4` with the pin's home, the user's name for the
+        // tab and an id that outlives a second window.
+        var renamedPin = tab("https://gh.com/pulls", ws: "b", pinned: true)
+        renamedPin["zenSyncId"] = "s-1"
+        renamedPin["zenStaticLabel"] = "Work code"
+        renamedPin["_zenPinnedInitialState"] = ["entry": ["url": "https://gh.com/", "title": "GitHub"], "image": NSNull()] as [String: Any]
+        var left = tab("https://left.com/", ws: "b", group: "g1"), right = tab("https://right.com/", ws: "b", group: "g1")
+        left["zenSyncId"] = "s-2"; right["zenSyncId"] = "s-3"
+        let current = parse(session: ["spaces": [["uuid": "b", "name": "Work"]], "tabs": [renamedPin, left, right],
+                                      "folders": [] as [Any], "groups": [["id": "g1", "name": "", "splitView": true]]] as [String: Any])
+        assert("zen: a pin keeps its home page and the name it was given",
+               current.spaces.first?.pinned == [.tab(url: URL(string: "https://gh.com/")!, title: "GitHub", customName: "Work code")])
+        assert("zen: a split view does not become a folder",
+               current.spaces.first?.today == [.tab(url: URL(string: "https://left.com/")!, title: "T https://left.com/"),
+                                               .tab(url: URL(string: "https://right.com/")!, title: "T https://right.com/")])
 
         let closed = parse(session: ["windows": [], "_closedWindows": [["closedAt": 1.0, "tabs": [tab("https://old.com/", ws: "x")]],
                                                                         ["closedAt": 2.0, "tabs": [tab("https://new.com/", ws: "x")]]]],
