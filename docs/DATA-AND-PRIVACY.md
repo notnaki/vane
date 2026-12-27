@@ -292,7 +292,7 @@ have a setting or a name for the same thing, iCloud's is used.
 
 - **Off until you choose them:** history, passwords, AI API keys and extension sync data.
 - **Always local:** private browsing, cookies and website sign-ins, website storage,
-  passkeys, ChatGPT sign-ins, GitHub sign-in, downloaded files, file and permission grants, and unsaved
+  ChatGPT sign-ins, GitHub sign-in, downloaded files, file and permission grants, and unsaved
   forms.
 - **The iPhone app** syncs profiles, Spaces, favourites, pinned tabs, folders, bookmarks and
   open tabs. Each profile from your Mac has its own sign-ins there, which don't sync.
