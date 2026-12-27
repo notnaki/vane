@@ -58,9 +58,10 @@ import Foundation
     private var activeAdmission: ICloudAdmission?
     private var activeSyncID: UUID?
     private var syncAgain = false
-    /// A new Mac's one empty Space, until all of iCloud is in. `shared` once iCloud turns out to
-    /// have it too: then it is another Mac's, tabs and all, and not this one's to drop.
-    private var firstSpace: (id: UUID, shared: Bool)?
+    /// Between the parts of a first sync, a new Mac's one empty Space (`untouchedFirstSpace`): after
+    /// one part there are more Spaces. Empty once iCloud turns out to have it too: then it is
+    /// another Mac's, tabs and all, and not this one's to drop.
+    private static let firstSpace = "icloud.firstSpace"
     private var removalInProgress = false
     private var wake: NSObjectProtocol?
     private var accountChange: AnyCancellable?
@@ -169,7 +170,7 @@ import Foundation
         secrets?.pause()
     }
     private func requireAccountReview() {
-        revoke(); firstSpace = nil; masterEnabled = false; needsAccountConsent = true; saveSwitches()
+        revoke(); defaults.removeObject(forKey: Self.firstSpace); masterEnabled = false; needsAccountConsent = true; saveSwitches()
         lastError = ICloudFailure.accountChanged.localizedDescription; status = "Review your Apple Account"
     }
     private func saveSwitches() {
@@ -599,7 +600,7 @@ import Foundation
             // in a second round: its fresh install's defaults must not replace years of use elsewhere.
             let joining = await journal.joining(enabled), new = !(await journal.joined)
             // Kept from the first part of iCloud to the last: after one, there are more Spaces than that.
-            if firstSpace == nil, joining.contains(.spaces) { firstSpace = library?.untouchedFirstSpace().map { ($0, false) } }
+            var first: String? = joining.contains(.spaces) ? defaults.string(forKey: Self.firstSpace) ?? library?.untouchedFirstSpace() : nil
             try await capture(enabled, into: journal, admitted: token)
             guard admitted(token) else { return }
             if enabled.contains(where: { !$0.isSecret }) {
@@ -622,9 +623,9 @@ import Foundation
             let currentAccount = try await transport.account()
             guard admitted(token) else { return }
             guard currentAccount == account else { throw ICloudFailure.accountChanged }
-            if let first = firstSpace, result.received.contains(where: {
-                $0.category == .spaces && $0.deletion == nil && $0.id == first.id.uuidString
-            }) { firstSpace?.shared = true }
+            if let mark = first, result.received.contains(where: {
+                $0.category == .spaces && $0.deletion == nil && mark.hasPrefix($0.id)
+            }) { first = "" }
             if !result.reset.isEmpty {
                 revoke()
                 enabledCategories.subtract(result.reset)
@@ -694,10 +695,11 @@ import Foundation
             guard admitted(token) else { return }
             if !result.complete {
                 // Only part of iCloud came in: nothing that needs all of it, and fetch the rest now.
+                defaults.set(first, forKey: Self.firstSpace)
                 syncAgain = true; status = "Downloading from iCloud…"; return
             }
-            if let first = firstSpace, !first.shared { library?.dropFirstSpace(first.id) }
-            firstSpace = nil
+            if let first { library?.dropFirstSpace(first) }
+            defaults.removeObject(forKey: Self.firstSpace)
             // What this round did not send: what is new here, and what was past `outgoing`'s limit.
             if !joining.isEmpty || (pending.count < waiting && !result.acknowledged.isEmpty),
                !(await journal.outgoing(enabled: enabled)).isEmpty { syncAgain = true }

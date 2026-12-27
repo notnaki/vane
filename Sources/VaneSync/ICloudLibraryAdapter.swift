@@ -212,13 +212,18 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
     private static func rank(_ index: Int, among shared: [Bool]) -> Int { shared.prefix(index).count { $0 } }
 
     /// A new Mac's one empty Space, made at its first launch.
-    func untouchedFirstSpace() -> UUID? {
+    func untouchedFirstSpace() -> String? {
         guard !profiles.sandboxed, profiles.spaces(for: ProfileManager.defaultID).count == 1 else { return nil }
-        return Spaces.emptyPlaceholder(in: ProfileManager.defaultID)
+        return Spaces.emptyPlaceholder(in: ProfileManager.defaultID).flatMap(mark)
+    }
+    /// Its id and name: renamed, it is the person's own.
+    private func mark(_ id: UUID) -> String? {
+        profiles.spaces(for: ProfileManager.defaultID).first { $0.id == id }.map { $0.id.uuidString + " " + $0.name }
     }
     /// iCloud had Spaces for the profile: the empty one goes, or every new Mac would add one more to them all.
-    func dropFirstSpace(_ id: UUID) {
-        guard profiles.spaces(for: ProfileManager.defaultID).count > 1, Spaces.isEmpty(id, in: ProfileManager.defaultID) else { return }
+    func dropFirstSpace(_ mark: String) {
+        guard let id = UUID(uuidString: String(mark.prefix(36))), self.mark(id) == mark,
+              profiles.spaces(for: ProfileManager.defaultID).count > 1, Spaces.isEmpty(id, in: ProfileManager.defaultID) else { return }
         Spaces.delete(id, in: ProfileManager.defaultID)
     }
 
