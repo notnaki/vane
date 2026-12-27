@@ -618,8 +618,8 @@ extension BrowserImport {
         // Firefox folders are `<salt>.<name>`; its own default profile keeps the plain name.
         let firefoxName = p.profile.split(separator: ".", maxSplits: 1).last.map(String.init) ?? p.profile
         let name = family(of: p).isFirefox
-            ? (["default-release", "default", "Default (release)"].contains(firefoxName) ? p.browser : "\(p.browser) (\(firefoxName))")
-            : (p.profile == "Default" ? p.browser : "\(p.browser) (\(p.profile))")
+            ? (["default-release", "default", "Default (release)"].contains(firefoxName) ? p.browser : "\(p.browser) (\(p.name ?? firefoxName))")
+            : (p.profile == "Default" ? p.browser : "\(p.browser) (\(p.label))")
         // An Arc replacement's Spaces live in its own files, not in Chromium's session.
         // Falls through to the Chromium session when the library isn't there.
         if let indie = indie(p), let folder = p.profile == "Library" ? path : libraryFolder(indie, for: path),
