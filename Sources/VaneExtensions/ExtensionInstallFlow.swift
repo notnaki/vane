@@ -508,6 +508,8 @@ extension ExtensionHost {
                     if oldRecord == nil && folders[path] == nil {
                         // Left by a Vane that did not remove it with the extension.
                         Self.removeStorageFolder(of: controller, runtimeID: storeSource.id)
+                        // Left by an install that failed after its worker ran, which would not be told it is new.
+                        ExtensionHooks.removed(storeSource.id, profileID)
                         let data = await controller.dataRecord(ofTypes: Self.persistentExtensionDataTypes, for: context)
                         try checkLifetime()
                         if let data {

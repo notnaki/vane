@@ -70,6 +70,13 @@ import XCTest
         XCTAssertEqual(restored.installed.first?.uniqueIdentifier, source.id)
     }
 
+    func testAFirstInstallForgetsWhatAFailedOneLeft() async throws {
+        let host = ExtensionHost.host(for: profile), id = source.id
+        ExtensionStartup.update(owner: id, profileID: profile) { $0.installed = true }
+        _ = try await install(host)
+        XCTAssertFalse(ExtensionStartup.state(owner: id, profileID: profile).installed)
+    }
+
     func testStoreUpdatePreservesAnExistingUUIDOnlyHost() async throws {
         let host = ExtensionHost.host(for: profile)
         _ = try await install(host)
