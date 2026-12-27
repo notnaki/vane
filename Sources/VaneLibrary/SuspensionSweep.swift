@@ -19,7 +19,8 @@ import vane
               loading: tab.loading,
               kept: KeepLoadedRule.matches(tab.currentURL, in: Prefs.keepLoaded), warm: warm, suspended: tab.suspended,
               loaded: tab.existingWeb?.url != nil,
-              idle: Archive.idle(now: now, lastActive: tab.lastActive, lastQuiet: tab.lastQuiet))
+              // Not for what plays muted: clip after clip would keep it awake.
+              idle: Archive.idle(now: now, lastActive: tab.lastActive, lastQuiet: TabAudio.isMuted(tab) ? .distantPast : tab.lastQuiet))
     }
 
     /// Asynchronous probes must use current ownership rather than the sweep snapshot.
