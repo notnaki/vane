@@ -352,6 +352,8 @@ extension SearchSuggestions {
             ("a ~ file path is never sent", !shouldSend("~/Documents/passwords.txt")),
             ("a word with a colon inside is never sent", !shouldSend("ada:some") && !shouldSend("nas:80")),
             ("a phrase with a colon after a word is still sent", shouldSend("swift: actors")),
+            ("a phrase with a colon inside a word is still sent",
+             shouldSend("site:example.com shoes") && shouldSend("3:10 to Yuma")),
             ("a phrase with a dot in it is still sent", shouldSend("swift 6.2 concurrency")),
         ]
 
