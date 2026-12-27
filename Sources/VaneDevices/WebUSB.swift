@@ -312,7 +312,9 @@ import vane
               // Unplugged, or forgotten from Site Controls: closed either way.
               s.opened = false;
               reset(s);
-              if (event.type === 'disconnect') usb.dispatchEvent(new USBConnectionEvent('disconnect', { device }));
+              if (event.type !== 'disconnect') continue;
+              devices.delete(event.id);   // plugged in again, it is another
+              usb.dispatchEvent(new USBConnectionEvent('disconnect', { device }));
             }
           }
         } catch (e) {}
@@ -332,7 +334,9 @@ import vane
         // To the page they were unplugged, and are plugged in again: it opens the new ones as it did these.
         for (const device of gone) usb.dispatchEvent(new USBConnectionEvent('disconnect', { device }));
         if (gone.length) call('devices').then(list => {
-          for (const info of list) usb.dispatchEvent(new USBConnectionEvent('connect', { device: adopt(info) }));
+          for (const info of list) if (gone.some(d => d.vendorId === info.vendorId && d.productId === info.productId)) {
+            usb.dispatchEvent(new USBConnectionEvent('connect', { device: adopt(info) }));
+          }
         }, () => {});
       });
 

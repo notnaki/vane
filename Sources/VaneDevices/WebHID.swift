@@ -212,7 +212,9 @@ import vane
               }
               // Unplugged, or forgotten from Site Controls: closed either way.
               s.opened = false;
-              if (event.type === 'disconnect') hid.dispatchEvent(new HIDConnectionEvent('disconnect', { device }));
+              if (event.type !== 'disconnect') continue;
+              devices.delete(event.id);   // plugged in again, it is another
+              hid.dispatchEvent(new HIDConnectionEvent('disconnect', { device }));
             }
           }
         } catch (e) {}
@@ -232,7 +234,9 @@ import vane
         // To the page they were unplugged, and are plugged in again: it opens the new ones as it did these.
         for (const device of gone) hid.dispatchEvent(new HIDConnectionEvent('disconnect', { device }));
         if (gone.length) call('devices').then(list => {
-          for (const info of list) hid.dispatchEvent(new HIDConnectionEvent('connect', { device: adopt(info) }));
+          for (const info of list) if (gone.some(d => d.vendorId === info.vendorId && d.productId === info.productId)) {
+            hid.dispatchEvent(new HIDConnectionEvent('connect', { device: adopt(info) }));
+          }
         }, () => {});
       });
 
