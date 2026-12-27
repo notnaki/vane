@@ -408,6 +408,23 @@ import WebKit
         XCTAssertFalse(Library(deviceID: "device").lost)
     }
 
+    /// Nor is one that went missing beside the sync journal: nobody deleted what was in it.
+    func testAMissingLibraryIsNotCaptured() async throws {
+        let file = Library.file, journal = ICloudJournal.file(in: Store.directory)
+        try FileManager.default.createDirectory(at: Store.directory, withIntermediateDirectories: true)
+        let saved = [file, journal].map { ($0, try? Data(contentsOf: $0)) }
+        defer {
+            UserDefaults.standard.removeObject(forKey: "libraryLost")
+            for (url, data) in saved { if let data { try? data.write(to: url) } else { try? FileManager.default.removeItem(at: url) } }
+        }
+        for (url, _) in saved { try? FileManager.default.removeItem(at: url) }
+        XCTAssertFalse(Library(deviceID: "device").lost, "a first launch")
+        try Data("{}".utf8).write(to: journal)
+        let library = Library(deviceID: "device")
+        do { _ = try await library.capture(library.categories); XCTFail("captured") } catch {}
+        XCTAssertNil(library.profileIDs)
+    }
+
     /// The copy kept of a library that couldn't be read holds visits and synced records too.
     func testClearingDropsTheUnreadableLibraryCopy() throws {
         let copy = Library.file.appendingPathExtension("unreadable-1")
