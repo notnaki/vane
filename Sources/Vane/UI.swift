@@ -427,19 +427,25 @@ package final class WebHost: NSView {
         }
         let outgoing = web
         if outgoing !== next { pageResizeOwnershipWillChange?() }
-        if let outgoing, outgoing !== next { Inspector.hideAttached(to: outgoing, in: self) }
-        if next.superview !== self {
-            if let previousHost = next.superview {
+        if let outgoing, outgoing !== next {
+            Inspector.hideAttached(to: outgoing, in: self)
+            if let left = WebHost.fullScreenPicture(of: outgoing), left.superview === self { left.isHidden = true }
+        }
+        let picture = WebHost.fullScreenPicture(of: next)
+        let shown = picture ?? next
+        if shown.superview !== self {
+            if let previousHost = shown.superview {
                 Inspector.hideAttached(to: next, in: previousHost)
                 // Retire the previous host's resize owner before destination geometry. A
                 // stage has none: its page moves straight here, so its media plays on.
-                if !ShareStage.holds(next) { next.removeFromSuperview() }
+                if !ShareStage.holds(next) { shown.removeFromSuperview() }
             }
-            next.frame = bounds
-            next.autoresizingMask = [.width, .height]
-            addSubview(next)
-            ground(next)
+            shown.frame = bounds
+            shown.autoresizingMask = [.width, .height]
+            addSubview(shown)
+            if picture == nil { ground(next) }
         }
+        picture?.isHidden = false
         WebHost.reveal(next)
         web = next
         ShareStage.shown(next, by: self)
@@ -479,6 +485,26 @@ package final class WebHost: NSView {
         // A page let go of here, and a page some other host or a suspension took out from
         // under this one, must not be kept alive by the order alone.
         recent.removeAll { $0.superview !== self }
+    }
+
+    /// A page in full screen is in WebKit's own window, maybe on another display while this
+    /// window goes on being used. WebKit leaves a picture of it in its place and puts the page
+    /// back where that is, so the picture is what a host shows of it. nil when not in full screen.
+    private static func fullScreenPicture(of page: WKWebView) -> NSView? {
+        let selector = Selector(("_fullScreenPlaceholderView"))
+        guard page.responds(to: selector) else { return nil }
+        return page.perform(selector)?.takeUnretainedValue() as? NSView
+    }
+
+    /// WebKit put `page` back from full screen, on view and with the keyboard, though this host
+    /// may show another tab's by now.
+    func fullScreenEnded(_ page: WKWebView) {
+        if !recent.contains(where: { $0 === page }) { recent.append(page) }
+        guard let web, web !== page else { return }
+        if let window, let holder = window.firstResponder as? NSView, holder.isDescendant(of: page) {
+            window.makeFirstResponder(web)
+        }
+        WebHost.conceal(page)
     }
 
     /// Put a floating call back without replacing the newer tab this host now shows.
