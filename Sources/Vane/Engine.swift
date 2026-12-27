@@ -1798,6 +1798,8 @@ package struct TitleReveal: Equatable, Sendable {
         // scripts and their source alive after every close and every suspension.
         old.configuration.userContentController.removeAllScriptMessageHandlers()
         LiveFavicon.forget(self)
+        // Closed in full screen, WebKit would leave its picture of the page over the tabs here.
+        WebHost.fullScreenPicture(of: old)?.removeFromSuperview()
         if let host = old.superview as? WebHost { host.remove(old) }
         else { old.removeFromSuperview() }
         // Explicitly stop the WebKit page before dropping our final ownership edge.

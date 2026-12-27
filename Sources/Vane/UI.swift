@@ -490,7 +490,7 @@ package final class WebHost: NSView {
     /// A page in full screen is in WebKit's own window, maybe on another display while this
     /// window goes on being used. WebKit leaves a picture of it in its place and puts the page
     /// back where that is, so the picture is what a host shows of it. nil when not in full screen.
-    private static func fullScreenPicture(of page: WKWebView) -> NSView? {
+    static func fullScreenPicture(of page: WKWebView) -> NSView? {
         let selector = Selector(("_fullScreenPlaceholderView"))
         guard page.responds(to: selector) else { return nil }
         return page.perform(selector)?.takeUnretainedValue() as? NSView

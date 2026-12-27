@@ -63,7 +63,8 @@ import WebKit
 
     private static func present(_ tab: Tab) {
         guard sessions[tab.id] == nil, tab.inMeetCall, !tab.tornDown, !tab.suspended,
-              let web = tab.existingWeb, let sourceWindow = web.window else { return }
+              // In full screen WebKit's own window has the page, and it is on view there.
+              let web = tab.existingWeb, web.fullscreenState == .notInFullscreen, let sourceWindow = web.window else { return }
         let screen = sourceWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1024, height: 768)
         let size = NSSize(width: min(720, screen.width - 32), height: min(560, screen.height - 32))
