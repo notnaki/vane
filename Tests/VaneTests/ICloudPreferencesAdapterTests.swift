@@ -246,6 +246,18 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
         }
     }
 
+    /// Settings' Homepage field writes each letter; a sync in between must not rewrite it.
+    @MainActor func testAHomepageBeingTypedStaysAsTyped() async throws {
+        try await fixture { root, defaults, profile in
+            defaults.set("exam", forKey: "homepage")
+            let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] })
+            let items = try await adapter.capture([.search])
+            XCTAssertEqual(items.first { $0.id == "homepage" }?.isUnsyncable, false)
+            try await adapter.apply(items, deleted: [], enabled: [.search])
+            XCTAssertEqual(defaults.string(forKey: "homepage"), "exam")
+        }
+    }
+
     @MainActor private final class ParserGate {
         var entered = false
         var continuation: CheckedContinuation<Void, Never>?

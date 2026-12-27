@@ -251,7 +251,9 @@ import WebKit
                     if updatesOwners { AIHooks.settingsChanged() }
                 } else if updatesOwners, write.baseKey == "appleAI", let value = decoded as? NSNumber {
                     AIHooks.enabledBinding().wrappedValue = value.boolValue
-                } else { defaults.set(decoded, forKey: local) }
+                } else if value != current["value"] { // else it is here already, a homepage maybe as typed
+                    defaults.set(decoded, forKey: local)
+                }
             }
         }
         try ICloudApplyContext.check()
