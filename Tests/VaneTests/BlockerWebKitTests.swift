@@ -45,7 +45,9 @@ import VaneCore
             XCTAssertTrue(navigation.finished)
             let result = try await web.evaluateJavaScript("[window.adLoaded === true, getComputedStyle(document.querySelector('.ad')).display !== 'none']") as? [Bool]
             XCTAssertEqual(result, expected, "override \(override), site exception \(excepted)")
-            for list in lists { try await store.removeContentRuleList(forIdentifier: list.identifier) }
+            // Two parts with the same rules are one list, removed once.
+            let identifiers: Set<String> = Set(lists.map { $0.identifier! })
+            for id in identifiers { try await store.removeContentRuleList(forIdentifier: id) }
         }
     }
 
