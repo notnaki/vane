@@ -3572,6 +3572,12 @@ private struct FavoriteTile: View {
             bits.append("in \(folder.name)")
         }
     }
+    return (bits + pageState(tab, in: store)).joined(separator: ", ")
+}
+
+/// The part of `tabState` that is about the page rather than the row: a split's pane says it too.
+@MainActor private func pageState(_ tab: Tab, in store: TabStore) -> [String] {
+    var bits: [String] = []
     if tab.inMeetCall { bits.append("in a Google Meet call") }
     if TabShares.shared.sharing(tab.id) != nil { bits.append("being shared") }
     if TabAudio.isMuted(tab) { bits.append("muted") } else if tab.audible { bits.append("playing audio") }
@@ -3580,7 +3586,7 @@ private struct FavoriteTile: View {
     if tab.needsRecovery { bits.append("paused after an unexpected stop, select to recover") }
     else if tab.sidebarSleeping { bits.append("sleeping") }
     else { bits.append(tab.loading ? "loading" : "loaded") }
-    return bits.joined(separator: ", ")
+    return bits
 }
 
 // MARK: Drag and drop
@@ -4140,11 +4146,16 @@ private struct PanePill: View {
         // Tab Options hold each pane's, as in Arc.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(TidyTitles.title(for: tab))
-        .accessibilityValue("Pane \(index + 1) of \(of)" + (active ? ", showing" : ""))
+        .accessibilityValue(axValue)
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
         .accessibilityHint("Activate to show this pane. Rename is available in Actions.")
         .accessibilityAction { store.focusPane(tab.id) }
         .accessibilityAction(named: "Rename Tab") { store.renamingTab = tab.id }
+    }
+
+    private var axValue: String {
+        let place = "Pane \(index + 1) of \(of)" + (active ? ", showing" : "")
+        return ([place] + pageState(tab, in: store)).joined(separator: ", ")
     }
 }
 
