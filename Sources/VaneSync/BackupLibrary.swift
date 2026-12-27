@@ -74,6 +74,11 @@ package struct BackupLibrary: @unchecked Sendable {
     private static func isLocalExtensionState(_ key: String) -> Bool {
         localExtensionStateKeys.contains { isProfileKey(key, base: $0) }
     }
+    /// What extensions hold themselves, their settings and user scripts: a restore ignores it, so a
+    /// backup leaves it out. The turned-off lists stay in: a restore joins them with this Mac's.
+    private static func isExtensionData(_ key: String) -> Bool {
+        isLocalExtensionState(key) && ![ExtensionHost.disabledKey, ExtensionHost.deniedSitesKey].contains { isProfileKey(key, base: $0) }
+    }
     /// Which sites and usernames have saved logins: passwords stay out of backups, so the
     /// list of them does too. And which sites sent HSTS, a list of sites visited. A restore
     /// keeps this Mac's.
@@ -83,7 +88,9 @@ package struct BackupLibrary: @unchecked Sendable {
     }
     func currentPreferences(includeLocal: Bool = false) throws -> Data {
         let all = defaults.persistentDomain(forName: domain) ?? [:]
-        let kept = includeLocal ? all : all.filter { !Self.isLocalPreference($0.key) && !Self.isSavedLoginIndex($0.key) }
+        let kept = includeLocal ? all : all.filter {
+            !Self.isLocalPreference($0.key) && !Self.isSavedLoginIndex($0.key) && !Self.isExtensionData($0.key)
+        }
         return try PropertyListSerialization.data(fromPropertyList: kept, format: .binary, options: 0)
     }
     func applyPreferences(_ data: Data, includeLocal: Bool = false) throws {
