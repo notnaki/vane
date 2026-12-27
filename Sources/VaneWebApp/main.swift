@@ -14,6 +14,8 @@ import WebKit
     let scope: URL
     var window: NSWindow!
     var web: WKWebView!
+    /// What the user called it; the process is named after the host.
+    static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""
     /// Popups the page opened (sign-in windows). They go wherever they are sent.
     var popups: [NSWindow: WKWebView] = [:]
     /// Until launch finishes: a url to open instead of the start page, and the login Vane
@@ -78,7 +80,7 @@ import WebKit
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""
+        window.title = Self.name
         window.isReleasedWhenClosed = false
         window.contentView = web
         window.collectionBehavior.insert(.fullScreenPrimary)
@@ -544,7 +546,7 @@ import WebKit
     /// first opens, and Finder shows where it came from.
     static func quarantine(_ file: URL, source: URL?, page: URL?) {
         var properties: [String: Any] = [
-            kLSQuarantineAgentNameKey as String: ProcessInfo.processInfo.processName,
+            kLSQuarantineAgentNameKey as String: name,
             kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String,
         ]
         if let id = Bundle.main.bundleIdentifier { properties[kLSQuarantineAgentBundleIdentifierKey as String] = id }
@@ -936,7 +938,7 @@ import WebKit
     }
 
     func menu() -> NSMenu {
-        let name = ProcessInfo.processInfo.processName
+        let name = Self.name
         func sub(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             item.submenu = NSMenu(title: title)
