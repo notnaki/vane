@@ -286,7 +286,8 @@ and sync access handles are not supported on picked files; a handle survives a
 structured clone only when read from IndexedDB, as the value itself, in a record, or in a
 list of either, so `postMessage` to a worker or nesting it deeper gives a plain object; `types`
 filter the open panel only with `excludeAcceptAllOption` (there is no type menu);
-`getFile()` reads the whole file into memory and refuses files over 2 GiB; picks are not listed in Site Controls.
+`getFile()` reads the whole file into memory and refuses files over 2 GiB, except for a file dropped on the page, which
+can be of any size until it changes; picks are not listed in Site Controls.
 
 ## Fonts and colors
 

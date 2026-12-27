@@ -238,10 +238,14 @@ import XCTest
         try Data("twin".utf8).write(to: URL(fileURLWithPath: folder + "/twin/readme.txt"))
         let tab = try await load("/drop")
         tab.web.setFrameSize(NSSize(width: 400, height: 400))
-        let files = ["/readme.txt", "/src", "/twin/readme.txt"].map { folder + $0 }
+        XCTAssertTrue(FileManager.default.createFile(atPath: folder + "/film.mov", contents: nil))
+        let film = try FileHandle(forWritingTo: URL(fileURLWithPath: folder + "/film.mov"))
+        try film.truncate(atOffset: UInt64(FileAccessDisk.maxReadSize + 1))    // sparse: nothing is written
+        try film.close()
+        let files = ["/readme.txt", "/src", "/twin/readme.txt", "/film.mov"].map { folder + $0 }
         try await drop(files, on: tab)
         let first = try await js(tab, """
-            const [file, dir, twin] = await drops[0];
+            const [file, dir, twin, film] = await drops[0];
             window.file = file; window.step = 'handles';
             const text = async handle => (await handle.getFile()).text();
             await new Promise((resolve, reject) => {
@@ -265,14 +269,16 @@ import XCTest
             window.step = 'read back';
             return [file instanceof FileSystemFileHandle, await text(file), dir.kind, dir.name, await text(twin),
                     await file.queryPermission({ mode: 'readwrite' }), await recent.handle.isSameEntry(file),
-                    await text(recent.all[1])].join(' ');
+                    await text(recent.all[1]), (await film.getFile()).size].join(' ');
             """)
-        XCTAssertEqual(first, "true hello directory src twin prompt true twin")
+        XCTAssertEqual(first, "true hello directory src twin prompt true twin \(FileAccessDisk.maxReadSize + 1)")
         XCTAssertTrue(prompts.isEmpty, "reading what was dropped asks nothing")
-        _ = try await js(tab, """
+        let saved = try await js(tab, """
             window.step = 'save';
-            const w = await file.createWritable(); await w.write('changed'); await w.close(); return '';
+            const w = await file.createWritable(); await w.write('changed'); await w.close();
+            return (await file.getFile()).text();
             """)
+        XCTAssertEqual(saved, "changed", "not the file as it was dropped")
         XCTAssertEqual(prompts, ["edit readme.txt"])
         XCTAssertEqual(try String(contentsOfFile: folder + "/readme.txt", encoding: .utf8), "changed")
 

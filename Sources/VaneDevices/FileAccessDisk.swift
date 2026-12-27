@@ -195,7 +195,7 @@ extension FileAccessDisk {
         guard fstat(fd, &info) == 0 else { throw .errno() }
         guard info.st_mode & S_IFMT == S_IFREG else { throw .typeMismatch }
         let size = Int64(info.st_size)
-        guard size <= maxReadSize else { throw FileAccessError(name: "NotReadableError", message: "The file is too large to read.") }
+        guard length == 0 || size <= maxReadSize else { throw FileAccessError(name: "NotReadableError", message: "The file is too large to read.") }
         let modified = Int64(info.st_mtimespec.tv_sec) * 1000 + Int64(info.st_mtimespec.tv_nsec) / 1_000_000
         if let expect, expect.size != size || expect.modified != modified { throw .changed }
         let count = Int(max(0, min(Int64(length), size - max(0, offset))))

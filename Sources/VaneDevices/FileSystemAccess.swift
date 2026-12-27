@@ -153,6 +153,12 @@ import vane
       method(F, 'getFile', async function () {
         const s = slot(this, 'file'), parts = [];
         if (s.file) return s.file;
+        // The page already holds a dropped file, of any size: that one, until the file changes.
+        if (s.dropped) {
+          const now = await call('read', { h: ref(s), at: 0, probe: true });
+          if (now.size === s.dropped.size && now.modified === s.dropped.modified) return s.dropped.file;
+          s.dropped = null;
+        }
         let info = null, at = 0;
         for (;;) {
           const r = await call('read', { h: ref(s), at, ...(info ? { size: info.size, modified: info.modified } : {}) });
@@ -327,7 +333,11 @@ import vane
           const index = drop ? Array.from(drop.items).filter(item => item.kind === 'file').indexOf(this) : -1;
           // A pasted item is not the last drop's file of that name.
           const found = event && event.type === 'paste' ? null : await call('dropped', { name: file.name, index }).catch(() => null);
-          if (found) return make(found.root, [], found.kind, found.name);
+          if (found) {
+            const handle = make(found.root, [], found.kind, found.name);
+            if (found.size !== undefined) slots.get(handle).dropped = { file, size: found.size, modified: found.modified };
+            return handle;
+          }
           if (folder) return null;
           // A picture from Photos or another page, or a protected place: what the page was given, to read only.
           const handle = make('', [], 'file', file.name);
@@ -612,15 +622,18 @@ import vane
             let placed = session.dropped.indices.contains(index) && same.contains(session.dropped[index]) ? session.dropped[index] : nil
             guard let path = placed ?? (same.count == 1 ? same[0] : nil) else { return nil }
             let rules = FileAccessDisk.defaultRules
-            let root = try await io { () throws(FileAccessError) in
+            let (root, seen) = try await io { () throws(FileAccessError) -> (Root, FileAccessDisk.Chunk?) in
                 guard let kind = FileAccessDisk.kind(path) else { throw .notFound }
-                return Root(path: try FileAccessDisk.picked(path, kind: kind, create: false, rules: rules), kind: kind, name: name)
+                let real = try FileAccessDisk.picked(path, kind: kind, create: false, rules: rules)
+                return (Root(path: real, kind: kind, name: name), try? FileAccessDisk.read(real, at: 0, length: 0, expect: nil))
             }
             guard current else { throw .abort }
             // To read, as the page can already; to change it, it asks. An earlier "Don't Allow" stands.
             let token = register(root, scope: scope)
             session.grant(token, .read)
-            return ["root": token, "kind": root.kind.rawValue, "name": root.name]
+            var reply: [String: Any] = ["root": token, "kind": root.kind.rawValue, "name": root.name]
+            if let seen { reply["size"] = seen.size; reply["modified"] = seen.modified }
+            return reply
         case "query":
             let mode = try Mode(body["mode"])
             guard let token = (body["h"] as? [String: Any])?["root"] as? String else { return "prompt" }
@@ -693,8 +706,9 @@ import vane
             let size = try offset(body["size"]), modified = try offset(body["modified"])
             let expect = size.flatMap { size in modified.map { (size: size, modified: $0) } }
             let name = target.root.name, last = target.path.last ?? name
+            let length = body["probe"] as? Bool == true ? 0 : chunk
             let piece = try await io { () throws(FileAccessError) in
-                let piece = try FileAccessDisk.read(try target.resolve(), at: at, length: chunk, expect: expect)
+                let piece = try FileAccessDisk.read(try target.resolve(), at: at, length: length, expect: expect)
                 return (data: piece.data.base64EncodedString(), size: piece.size, modified: piece.modified)
             }
             guard current else { throw .abort }
