@@ -2583,11 +2583,7 @@ private struct PillBody: View {
         }
         .onHover { hovering = $0 }
         .onTapGesture { open() }
-        .addressKeyboardAction(store: store, value: axValue, customActions: [
-            ("Copy Link", copyLink),
-            ("Site Controls", { if tab != nil, tab?.easelID == nil, !address.isEmpty { showingSiteControls = true } }),
-            ("Actual Size", { if let tab, zoom != nil { Zoom.reset(tab) } })
-        ], focusChanged: { pillFocused = $0 }, claims: !plain || tab == nil || (tab === store.active && MainToolbar.shown), action: open)
+        .addressKeyboardAction(store: store, value: axValue, customActions: axActions, focusChanged: { pillFocused = $0 }, claims: !plain || tab == nil || (tab === store.active && MainToolbar.shown), action: open)
         // An auto-hidden Little Vane bar stays up while its field is in use.
         .preference(key: CompactBarEngaged.self, value: pillFocused || showingSiteControls)
         // Arc's "drag a tab to the top of the sidebar" to make it a favourite: the pill is
@@ -2815,6 +2811,17 @@ private struct PillBody: View {
         if site.insecure { s += ", not secure" }
         if let zoom { s += ", zoomed to \(zoom)" }
         return s
+    }
+
+    /// Only those with something to act on: an offered action that does nothing reads as broken.
+    private var axActions: [(String, () -> Void)] {
+        var actions: [(String, () -> Void)] = []
+        if !address.isEmpty { actions.append(("Copy Link", { copyLink() })) }
+        if let tab, tab.easelID == nil, !address.isEmpty {
+            actions.append(("Site Controls", { showingSiteControls = true }))
+        }
+        if let tab, zoom != nil { actions.append(("Actual Size", { Zoom.reset(tab) })) }
+        return actions
     }
 
     /// With a page, the bar opens on its address; with none, on nothing — and what is
