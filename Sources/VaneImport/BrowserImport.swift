@@ -390,7 +390,12 @@ extension BrowserImport {
                 try snapshot(file, copying: true) { db in
                     let hasVisits = try hasTable("visits", in: db, file: file)
                     // As above: Chrome's History leaves these out.
-                    let shown = try hasColumn("hidden", of: "urls", in: db, file: file) ? "hidden = 0" : "1"
+                    var shown = try hasColumn("hidden", of: "urls", in: db, file: file) ? "hidden = 0" : "1"
+                    // Redirect hops are not hidden there. They lack CHAIN_END, and have the same time
+                    // and title as the page they led to. 3 and 4 are frames, 10 a search engine's site.
+                    if hasVisits, try hasColumn("transition", of: "visits", in: db, file: file) {
+                        shown += " AND v.transition & 0x20000000 AND v.transition & 0xFF NOT IN (3, 4, 10)"
+                    }
                     let sql = hasVisits ? """
                         SELECT u.url, u.title, v.visit_time FROM visits v
                         JOIN urls u ON u.id = v.url WHERE v.visit_time > 0 AND \(shown) ORDER BY v.visit_time DESC

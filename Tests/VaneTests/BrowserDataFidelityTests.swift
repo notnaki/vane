@@ -58,6 +58,21 @@ import SQLite3
         XCTAssertEqual(source.bookmarks.map(\.title), ["Bookmark", "In the account"])
     }
 
+    func testChromiumImportLeavesOutTheHopsOfARedirect() throws {
+        let dir = try directory(), profile = try chromium(in: dir)
+        // As Chrome writes them: a link through a hop (CHAIN_START, then a server redirect with
+        // CHAIN_END), and a page in a frame.
+        try sql(dir.appendingPathComponent("History"), """
+            DELETE FROM visits;
+            ALTER TABLE visits ADD COLUMN transition INTEGER DEFAULT 0 NOT NULL;
+            UPDATE urls SET hidden = 0;
+            INSERT INTO visits VALUES (1, 2, 13344473600000000, 0x10000000), (2, 1, 13344473600000000, -1610612736),
+                (3, 1, 13344473500000000, 0x30000001), (4, 1, 13344473400000000, 0x30000004);
+            """)
+        let source = try BrowserImport.readSource(from: profile)
+        XCTAssertEqual(source.visits.map(\.url.path), ["/a", "/a"])
+    }
+
     func testSecretExportIsOwnerOnlyEvenOverAReadableFile() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("vane-secret-\(UUID()).csv")
         defer { try? FileManager.default.removeItem(at: file) }
