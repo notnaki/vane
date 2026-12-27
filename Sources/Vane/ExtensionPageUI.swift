@@ -21,6 +21,7 @@ import VaneCore
     private weak var popover: NSPopover?
     private weak var window: NSWindow?
     private var dialog: (alert: StyledAlert, answer: @MainActor (Bool) -> Void)?
+    private var dialogPolicy = PageDialogPolicy()
 
     init(web: WKWebView, context: WKWebExtensionContext, isEnabled: @escaping () -> Bool,
          openLink: @escaping (URL) -> Void,
@@ -97,11 +98,11 @@ import VaneCore
     /// own popup delegate has none, and then confirm() is silently false. Answers exactly once.
     private func ask(_ message: String, _ frame: WKFrameInfo, cancellable: Bool = true, field: NSTextField? = nil,
                      answer: @escaping @MainActor (Bool) -> Void) {
+        let host = frame.securityOrigin.host
         guard isEnabled(), dialog == nil, let context, let window = web?.window, window.isVisible,
-              window.attachedSheet == nil else { answer(false); return }
+              window.attachedSheet == nil, !dialogPolicy.isSuppressed(host) else { answer(false); return }
         let alert = StyledAlert()
         // Names the frame's own site, so an embedded page can't pass as the extension.
-        let host = frame.securityOrigin.host
         let name = host.lowercased() == context.baseURL.host?.lowercased() ? context.webExtension.displayName ?? "This extension" : host
         alert.messageText = name.isEmpty ? "An embedded page says" : "\(name) says"
         alert.informativeText = PageDialogs.clipped(message)
@@ -114,8 +115,13 @@ import VaneCore
             alert.accessoryView = field
             alert.window.initialFirstResponder = field
         }
+        if dialogPolicy.offersSuppression(host) {
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = "Don’t let this page show more dialogs"
+        }
         dialog = (alert, answer)
         alert.beginSheetModal(for: window) { [weak self] response in
+            self?.dialogPolicy.dismissed(host, suppress: alert.suppressionButton?.state == .on)
             self?.endDialog(response == .alertFirstButtonReturn)
         }
     }
@@ -145,6 +151,12 @@ import VaneCore
         ask(prompt, frame, field: field) { accepted in completionHandler(accepted ? field.stringValue : nil) }
     }
 
+    /// Whether the extension's own page asks, not a website in a frame of it.
+    private func isOwn(_ action: WKNavigationAction) -> Bool {
+        guard let host = context?.baseURL.host?.lowercased() else { return false }
+        return (action.sourceFrame as WKFrameInfo?)?.securityOrigin.host.lowercased() == host
+    }
+
     /// An action popup and a side panel open their own new-window links. An options window has
     /// no delegate that does, and WebKit drops the link.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
@@ -153,7 +165,7 @@ import VaneCore
            original.responds(to: NSSelectorFromString("webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:")) {
             return original.webView?(webView, createWebViewWith: configuration, for: action, windowFeatures: windowFeatures)
         }
-        if isEnabled(), let url = action.request.url { openLink(url) }
+        if isEnabled(), isOwn(action), let url = action.request.url { openLink(url) }
         return nil
     }
 
@@ -167,7 +179,7 @@ import VaneCore
     /// "Export settings": a link with the download attribute is a file to save. No delegate
     /// under this one saves any, and allowed, it would load in place of the page.
     private func savesFile(_ action: WKNavigationAction) -> Bool {
-        action.shouldPerformDownload && action.targetFrame != nil
+        action.shouldPerformDownload && action.targetFrame != nil && isOwn(action)
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
