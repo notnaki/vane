@@ -181,6 +181,8 @@ extension PaletteCommand {
             out.append(PaletteCommand(.toggleSidebar, icon: "sidebar.left"))
             out.append(PaletteCommand(MainToolbar.shown ? "Hide Toolbar" : "Show Toolbar",
                                       icon: "menubar.rectangle", command: .toggleToolbar))
+            out.append(PaletteCommand(.toggleTabStrip, icon: "rectangle.topthird.inset.filled"))
+            out.append(PaletteCommand(.toggleTabStripFocus, icon: "rectangle.dashed"))
             if active != nil {
                 out += [
                     PaletteCommand(active?.kind == .pinned ? "Unpin Tab" : "Pin Tab",

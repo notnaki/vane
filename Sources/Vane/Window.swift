@@ -120,7 +120,7 @@ package final class VaneWindow: NSWindow {
         guard store.libraryOpen, store.libraryGesture.progress == nil, !store.spaceSwiping,
               !Motion.isInstant, !slide.isSliding, !sidebarPageSliding, isVisible, !isPreparingPageResize,
               !inLiveResize, let root = contentView,
-              let expansion = slide.closeExpansion(sidebar: store.sidebarShown ? SidebarWidth.inWindow(store) : BrowserPageFrame.gap),
+              let expansion = slide.closeExpansion(sidebar: store.sidebarShown ? SidebarWidth.inWindow(store) : TabStrip.hiddenGap(store)),
               expansion > 0.5 else { return nil }
         // From the open Library at rest; a swipe that just let go leaves the hosts' layout
         // flagged disabled until the window next lays it out.
@@ -230,7 +230,10 @@ package final class VaneWindow: NSWindow {
     func prepareSidebarClose(_ store: TabStore) -> Bool {
         guard !sidebarPageSliding, isVisible, !isPreparingPageResize, !inLiveResize, let root = contentView,
               store.sidebarShown, !store.libraryOpen else { return false }
-        let expansion = SidebarWidth.inWindow(store) - BrowserPageFrame.gap
+        // Under tabs across the top the card's side margins tighten too, so the page ends
+        // wider still. Its height change is left to the slide: no reflow of the text.
+        let gap = BrowserPageFrame.gap, stripGap = TabStrip.hiddenGap(store)
+        let expansion = SidebarWidth.inWindow(store) - stripGap + 2 * (gap - stripGap)
         let pages = WindowResizePreparation.targets(in: root, nextSize: root.bounds.size,
                                                     leadingExpansion: expansion)
         guard !pages.isEmpty else { return false }
@@ -250,6 +253,7 @@ package final class VaneWindow: NSWindow {
     }
 
     private var toolbarResizePreparation: SidebarPageResizePreparation?
+    private var tallerPageOwner = ""
 
     /// Hiding View › Show Toolbar raises the page's top edge by `MainToolbar.height`. Paint the
     /// page at its new height under the card's clip first, exactly as a sidebar close does,
@@ -258,7 +262,22 @@ package final class VaneWindow: NSWindow {
     /// card's foot bare. A second toggle while the first is still waiting for paint cancels
     /// it; anything else that ends the wait still flips the setting.
     func prepareToolbarToggle(_ store: TabStore, commit: @escaping @MainActor () -> Void) -> Bool {
-        if toolbarResizePreparation?.awaitingPaint == true {
+        // A split's panes keep their strips with the pref off, so their pages don't grow:
+        // nothing to prepare, the same as mid-slide.
+        prepareTallerPage(store, owner: "toolbar", by: MainToolbar.height,
+                          sliding: MainToolbar.sliding || store.paneStripsShown,
+                          still: { MainToolbar.shown }, commit: commit)
+    }
+
+    /// The same for any change that raises the page's top edge by `height` while `still`
+    /// holds: the toolbar going, or the tab strip's focus mode coming on.
+    /// `owner` keeps one feature's second press from silently cancelling the other's: only
+    /// the same owner undoes a waiting preparation; another lets it commit, then prepares.
+    func prepareTallerPage(_ store: TabStore, owner: String, by height: CGFloat, sliding: Bool,
+                           still: @escaping @MainActor () -> Bool,
+                           commit: @escaping @MainActor () -> Void) -> Bool {
+        defer { if toolbarResizePreparation != nil { tallerPageOwner = owner } }
+        if toolbarResizePreparation?.awaitingPaint == true, tallerPageOwner == owner {
             toolbarResizePreparation?.commitsOnCancel = false
             toolbarResizePreparation?.cancel()
             toolbarResizePreparation = nil
@@ -267,20 +286,18 @@ package final class VaneWindow: NSWindow {
         toolbarResizePreparation?.cancel()
         toolbarResizePreparation = nil
         // Mid-slide the host is between heights, so no prepared height would match it.
-        // A split's panes keep their strips with the pref off, so their pages don't grow.
-        guard MainToolbar.shown, !store.paneStripsShown, !MainToolbar.sliding, isVisible,
-              !isPreparingPageResize,
+        guard still(), !sliding, isVisible, !isPreparingPageResize,
               !inLiveResize, let root = contentView, !store.isLittle, !store.libraryOpen
         else { return false }
         let pages = WindowResizePreparation.targets(in: root, nextSize: root.bounds.size,
-                                                    heightExpansion: MainToolbar.height)
+                                                    heightExpansion: height)
         guard !pages.isEmpty else { return false }
         pages.forEach { $0.topAnchored = true }
         let preparation = SidebarPageResizePreparation(window: self, pages: pages,
             isCurrent: { [weak self, weak store] in
                 guard let self, let store else { return false }
-                return store.window === self && store.profileVisible && !store.libraryOpen && MainToolbar.shown
-            }, commit: { if MainToolbar.shown { commit() } })
+                return store.window === self && store.profileVisible && !store.libraryOpen && still()
+            }, commit: { if still() { commit() } })
         preparation.commitsOnCancel = true
         toolbarResizePreparation = preparation
         preparation.start()

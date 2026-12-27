@@ -18,6 +18,12 @@ struct SidebarTrafficLightMotion: AnimatableModifier {
     /// strip as it slides in or out rather than jumping ahead of it.
     var stay: CGFloat = 0
     var pageGap: CGFloat
+    /// Tabs across the top: the lights stay, risen to the bar's centre line. Takes the
+    /// place of `stay`; the toolbar below the bar then leaves them no room.
+    var strip = false
+    /// How far the lights have risen toward the bar's centre line. Animated with the
+    /// sidebar, so the lights glide up as the bar arrives rather than jumping.
+    var lift: CGFloat = 0
 
     private var stayingOffset: CGPoint {
         let shift = MainToolbar.lightsShift(pageGap: pageGap)
@@ -26,13 +32,16 @@ struct SidebarTrafficLightMotion: AnimatableModifier {
     }
 
     nonisolated var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>,
-                                                   AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>>> {
+                                                   AnimatablePair<AnimatablePair<CGFloat, CGFloat>,
+                                                                  AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>>> {
         get { AnimatablePair(AnimatablePair(slide, inset),
-                             AnimatablePair(AnimatablePair(lightsInset, visibility), AnimatablePair(stay, pageGap))) }
+                             AnimatablePair(AnimatablePair(lightsInset, visibility),
+                                            AnimatablePair(stay, AnimatablePair(pageGap, lift)))) }
         set {
             slide = newValue.first.first; inset = newValue.first.second
             lightsInset = newValue.second.first.first; visibility = newValue.second.first.second
-            stay = newValue.second.second.first; pageGap = newValue.second.second.second
+            stay = newValue.second.second.first
+            pageGap = newValue.second.second.second.first; lift = newValue.second.second.second.second
         }
     }
 
@@ -46,9 +55,12 @@ struct SidebarTrafficLightMotion: AnimatableModifier {
             .opacity(visibility)
             .background {
                 LibraryLightsPlacement(store: store, gesture: store.libraryGesture, libraryOpen: libraryOpen,
-                    offset: libraryOpen ? .zero : CGPoint(x: slide + lightsInset, y: lightsInset),
-                    visibility: libraryOpen ? 1 : visibility,
-                    stay: libraryOpen ? 0 : stay, stayingOffset: stayingOffset, peeking: peeking)
+                    // Under the bar the lights never ride the panel: they glide between the
+                    // bar's line and a peeking panel's row, which slides in beneath them.
+                    offset: libraryOpen ? CGPoint(x: 0, y: -lift)
+                        : CGPoint(x: strip ? lightsInset : slide + lightsInset, y: lightsInset - lift),
+                    visibility: libraryOpen || strip ? 1 : visibility,
+                    stay: libraryOpen || strip ? 0 : stay, stayingOffset: stayingOffset, peeking: peeking)
                     .frame(width: 0, height: 0)
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
