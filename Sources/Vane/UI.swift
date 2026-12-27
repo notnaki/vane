@@ -5415,10 +5415,11 @@ private struct FolderRow: View {
     private var state: String {
         let failed = folder.live != nil
             && LiveFoldersState.shared(for: store.profileID).failing.contains(folder.id)
+        let noun = folder.live?.noun ?? "pull request"
         return (folder.live == nil ? "Folder, " : "Live folder, ")
             + "\(counted(store[keyPath: shape].tabs(in: folder.id).count, "tab")), "
             + (locked ? "locked" : (folder.collapsed ? "collapsed" : "expanded"))
-            + (showsArrivals ? ", new pull requests shown below" : "")
+            + (showsArrivals ? ", new \(noun)s shown below" : "")
             + (failed ? ", last refresh failed" : "")
     }
 }
