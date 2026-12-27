@@ -15,7 +15,8 @@ import vane
               isPrivate: tab.isPrivate, playing: tab.inMeetCall || DocumentPictureInPicture.isOpen(from: tab) || DevicesHooks.inUse(tab.id) || TabShares.shared.busy(tab.id) || ExtensionDebugger.driven.contains(tab.id),
               loading: tab.loading,
               kept: KeepLoadedRule.matches(tab.currentURL, in: Prefs.keepLoaded), warm: warm, suspended: tab.suspended,
-              loaded: tab.existingWeb?.url != nil, idle: now.timeIntervalSince(tab.lastActive))
+              loaded: tab.existingWeb?.url != nil,
+              idle: Archive.idle(now: now, lastActive: tab.lastActive, lastQuiet: tab.lastQuiet))
     }
 
     /// Asynchronous probes must use current ownership rather than the sweep snapshot.

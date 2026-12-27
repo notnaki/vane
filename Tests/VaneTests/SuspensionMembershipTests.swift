@@ -103,6 +103,16 @@ import XCTest
         return (owner, page)
     }
 
+    func testSleepCountsFromWhenThePageStoppedBeingUsed() async throws {
+        let (_, page) = try await backgroundPage()
+        page.lastQuiet = .now   // its small window just closed, or its podcast was just paused
+        await Suspension.suspendIfEligible(page, underPressure: false, draftCheck: { _ in false })
+        XCTAssertFalse(page.suspended)
+        page.lastQuiet = .distantPast
+        await Suspension.suspendIfEligible(page, underPressure: false, draftCheck: { _ in false })
+        XCTAssertTrue(page.suspended)
+    }
+
     func testSidebarSleepingHintFollowsSuspendAndResume() async throws {
         let (_, page) = try await backgroundPage()
         XCTAssertNil(page.sleepHint)

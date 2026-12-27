@@ -882,9 +882,9 @@ package struct TitleReveal: Equatable, Sendable {
     /// tray's tie-break as well as an input to the idle clock, which is why nothing but a
     /// real visit ever writes it.
     package var lastActive = Date.now
-    /// When this tab last stopped making noise — written by `TabAudio`, read only by the
-    /// auto-archive sweep. A tab that played for eight hours has not been idle for eight
-    /// hours, and `Archive.idle` starts its clock here. `.distantPast` until it plays.
+    /// When this tab last stopped being used without being looked at: it played, or had its own
+    /// small window open. A tab that played for eight hours has not been idle for eight
+    /// hours, and `Archive.idle` starts its clock here, for the archive and for sleep.
     package var lastQuiet = Date.distantPast
     /// What is written down for the next launch: the clock `Archive.idle` reads, which a tab
     /// still playing has not started.
