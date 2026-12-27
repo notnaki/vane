@@ -11,9 +11,11 @@ import vane
     /// process. `playing` and `hasInput` are filled in later, only for tabs that got this
     /// far, because both cost a round trip into WebKit.
     private static func facts(_ tab: Tab, now: Date, active: Bool, stashed: Bool, warm: Bool) -> Suspension.Facts {
-        Suspension.Facts(active: active, pinned: tab.stays, stashed: stashed,
+        // Slides on another display, with another tab in the window.
+        let fullScreen: Bool = tab.existingWeb.map { $0.fullscreenState != .notInFullscreen } ?? false
+        return Suspension.Facts(active: active, pinned: tab.stays, stashed: stashed,
               isPrivate: tab.isPrivate, playing: tab.inMeetCall || DocumentPictureInPicture.isOpen(from: tab) || DevicesHooks.inUse(tab.id) || TabShares.shared.busy(tab.id)
-                || ExtensionDebugger.driven.contains(tab.id) || tab.agentUse != nil,
+                || ExtensionDebugger.driven.contains(tab.id) || tab.agentUse != nil || fullScreen,
               loading: tab.loading,
               kept: KeepLoadedRule.matches(tab.currentURL, in: Prefs.keepLoaded), warm: warm, suspended: tab.suspended,
               loaded: tab.existingWeb?.url != nil,

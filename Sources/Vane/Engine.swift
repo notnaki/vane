@@ -883,9 +883,9 @@ package struct TitleReveal: Equatable, Sendable {
     /// real visit ever writes it.
     package var lastActive = Date.now
     /// When this tab last stopped being used without being looked at: it played, had its own
-    /// small window open, or an agent worked in it. A tab that played for eight hours has not
-    /// been idle for eight hours, and `Archive.idle` starts its clock here, for the archive
-    /// and for sleep.
+    /// small window open, was in full screen on another display, or an agent worked in it. A
+    /// tab that played for eight hours has not been idle for eight hours, and `Archive.idle`
+    /// starts its clock here, for the archive and for sleep.
     package var lastQuiet = Date.distantPast
     /// What is written down for the next launch: the clock `Archive.idle` reads, which a tab
     /// still playing has not started.
@@ -1258,7 +1258,10 @@ package struct TitleReveal: Equatable, Sendable {
                     if w.fullscreenState == .inFullscreen {
                         FullscreenNotice.show(pageURL: self.currentURL, over: w)
                     } else { FullscreenNotice.hide(over: w) }
-                    if w.fullscreenState == .notInFullscreen { (w.superview as? WebHost)?.fullScreenEnded(w) }
+                    if w.fullscreenState == .notInFullscreen {
+                        self.lastQuiet = .now
+                        (w.superview as? WebHost)?.fullScreenEnded(w)
+                    }
                 }
             },
             web.observe(\.hasOnlySecureContent, options: [.new]) { [weak self] w, _ in
