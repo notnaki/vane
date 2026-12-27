@@ -15,6 +15,7 @@ import VaneCore
     private let requestID = UUID()
     private let isEnabled: () -> Bool
     private let openLink: (URL) -> Void
+    private let saveFile: (WKDownload, WKWebView) -> Void
     private let didClose: (ExtensionPageUI) -> Void
     private var observers: [NSObjectProtocol] = []
     private weak var popover: NSPopover?
@@ -23,6 +24,7 @@ import VaneCore
 
     init(web: WKWebView, context: WKWebExtensionContext, isEnabled: @escaping () -> Bool,
          openLink: @escaping (URL) -> Void,
+         saveFile: @escaping (WKDownload, WKWebView) -> Void,
          didClose: @escaping (ExtensionPageUI) -> Void = { _ in }) {
         originalUIDelegate = web.uiDelegate
         originalNavigationDelegate = web.navigationDelegate
@@ -30,6 +32,7 @@ import VaneCore
         self.context = context
         self.isEnabled = isEnabled
         self.openLink = openLink
+        self.saveFile = saveFile
         self.didClose = didClose
     }
 
@@ -154,8 +157,19 @@ import VaneCore
         return nil
     }
 
+    /// "Export settings": a link with the download attribute is a file to save. No delegate
+    /// under this one saves any, and allowed, it would load in place of the page.
+    private func savesFile(_ action: WKNavigationAction) -> Bool {
+        action.shouldPerformDownload && action.targetFrame != nil
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        saveFile(download, webView)
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        if savesFile(action) { decisionHandler(.download); return }
         if action.targetFrame?.isMainFrame == true { cancel() }
         if let original = originalNavigationDelegate,
            original.responds(to: NSSelectorFromString("webView:decidePolicyForNavigationAction:decisionHandler:")) {
@@ -166,6 +180,10 @@ import VaneCore
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        if savesFile(action) {
+            decisionHandler(.download, action.targetFrame?.isMainFrame == false ? WKWebpagePreferences() : preferences)
+            return
+        }
         // WebKit can defer starting navigation until the open-panel reply. Cancel at
         // policy admission and forward exactly one of the original policy variants.
         if action.targetFrame?.isMainFrame == true { cancel() }
