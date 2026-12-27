@@ -31,7 +31,8 @@ extension ExtensionHost {
                 request.setValue(pair[1], forHTTPHeaderField: pair[0])
             }
             if let ua = arguments["ua"] as? String { request.setValue(ua, forHTTPHeaderField: "User-Agent") }
-            request.setValue(origin, forHTTPHeaderField: "Origin")
+            // As Chrome: a site that checks who asks would refuse a read that names the extension.
+            if !["GET", "HEAD"].contains(method.uppercased()) { request.setValue(origin, forHTTPHeaderField: "Origin") }
             request.httpBody = body
             let cookies = Self.cookies(await store.httpCookieStore.allCookies(), for: url)
             if !cookies.isEmpty { request.setValue(HTTPCookie.requestHeaderFields(with: cookies)["Cookie"], forHTTPHeaderField: "Cookie") }
