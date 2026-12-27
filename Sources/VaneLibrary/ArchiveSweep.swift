@@ -38,7 +38,7 @@ extension TabStore {
                     // tab would go with no entry and no undo (`finishArchivingToday`).
                     after: after, active: tab.id == current || shown.isActive(tab), loaded: TabAddress.restorable(tab.currentURL),
                     playing: tab.inMeetCall || DocumentPictureInPicture.isOpen(from: tab) || TabAudio.isPlaying(tab)
-                        || tab.existingWeb.map { $0.fullscreenState != .notInFullscreen } ?? false) else { return nil }
+                        || DevicesHooks.inUse(tab.id) || tab.existingWeb.map { $0.fullscreenState != .notInFullscreen } ?? false) else { return nil }
             return (tab, stashedSpaces[tab.id])
         }
         // A page that would ask before it is closed stays: nobody is here to answer.
