@@ -32,7 +32,7 @@ package enum UpdateChannel: String, CaseIterable {
         let own = running.flatMap { running in releases.first { $0.tag == "v" + running } }
         return releases.filter { release in
             guard !release.draft, let version = UpdateVersion(release.tag) else { return false }
-            if version.pre.isEmpty { return !release.prerelease && !Self.passed(release, version, by: own) }
+            if version.pre.isEmpty { return !release.prerelease && !Self.passed(release, by: own) }
             // Only the automated nightly namespace opts in. Betas and release candidates
             // may exist on GitHub but are not either update channel.
             return self == .nightly && release.prerelease && version.pre.count == 3
@@ -42,10 +42,11 @@ package enum UpdateChannel: String, CaseIterable {
     }
 
     /// A stable release can be a nightly from some days ago, published once it proved itself.
-    /// To someone already on a later nightly of that version it is older code under a higher
-    /// number, so they wait for what comes after it.
-    private static func passed(_ stable: UpdateRelease, _ version: UpdateVersion, by own: UpdateRelease?) -> Bool {
-        guard let own, let mine = UpdateVersion(own.tag), !mine.pre.isEmpty, mine.core == version.core,
+    /// To someone already on a later nightly it is older code under a higher number, so they
+    /// wait for what comes after it. Whatever the number: nightlies always count on by a patch,
+    /// and the stable made from one is a minor or major version when it carries a new feature.
+    private static func passed(_ stable: UpdateRelease, by own: UpdateRelease?) -> Bool {
+        guard let own, UpdateVersion(own.tag)?.pre.isEmpty == false,
               let made = stable.created, let ours = own.created else { return false }
         return made < ours   // ISO 8601 in UTC: text order is time order
     }
