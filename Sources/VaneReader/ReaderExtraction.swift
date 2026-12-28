@@ -226,7 +226,7 @@ extension Reader {
         "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption",
         // Formulas: a fraction or a power written out as plain letters says something else.
         "math", "mrow", "mi", "mn", "mo", "ms", "mtext", "mspace", "mstyle", "mpadded", "mfrac", "msqrt", "mroot",
-        "msub", "msup", "msubsup", "munder", "mover", "munderover", "mmultiscripts", "mprescripts", "mtable", "mtr", "mtd",
+        "msub", "msup", "msubsup", "munder", "mover", "munderover", "mmultiscripts", "mprescripts", "none", "mtable", "mtr", "mtd",
     ]
 
     /// Enough for element content and for a double-quoted attribute value.
@@ -428,8 +428,10 @@ extension Reader {
       var BAD = /combx|comment|com-|contact|foot|masthead|outbrain|promo|related|scroll|shoutbox|sidebar|sponsor|shopping|widget|nav|menu|share|social|banner|newsletter|subscribe|popup|modal|cookie|breadcrumb|advert|recirc|teaser|\bads?\b/i;
       // Broad layout words such as scroll/content are scoring signals, not deletion
       // rules. Hard deletion is reserved for clear furniture tokens and semantic tags.
-      // Not `paywall`: search engines ask for that class on the article's own paragraphs.
+      // Not `paywall`: search engines ask for that class on the article's own paragraphs, see `withheld`.
       var FURNITURE = /(^|[\s_-])(comments?|related|sidebar|share|social|newsletter|subscribe|popup|modal|cookie|breadcrumb|advert(?:isement)?|ads?|recirc|promo|sponsor|navigation|menu)(?=$|[\s_-])/i;
+      // Never the story, however long.
+      var OTHERS = /(^|[\s_-])(comments?|related|recirc|advert(?:isement)?|ads?)(?=$|[\s_-])/i;
       var GOOD = /article|body|content|entry|hentry|h-entry|main|page|post|text|blog|story|prose/i;
       // XHTML (and SVG inside HTML) report lowercase tagName; every check below is uppercase.
       function T(e) { return e && e.tagName ? e.tagName.toUpperCase() : ''; }
@@ -442,7 +444,7 @@ extension Reader {
 
       // A numbered list split by a picture goes on from 4, a countdown counts down, and a
       // heading over two columns stays over both.
-      var MATH = /^(MATH|MROW|MI|MN|MO|MS|MTEXT|MSPACE|MSTYLE|MPADDED|MFRAC|MSQRT|MROOT|MSUB|MSUP|MSUBSUP|MUNDER|MOVER|MUNDEROVER|MMULTISCRIPTS|MPRESCRIPTS|MTABLE|MTR|MTD)$/;
+      var MATH = /^(MATH|MROW|MI|MN|MO|MS|MTEXT|MSPACE|MSTYLE|MPADDED|MFRAC|MSQRT|MROOT|MSUB|MSUP|MSUBSUP|MUNDER|MOVER|MUNDEROVER|MMULTISCRIPTS|MPRESCRIPTS|NONE|MTABLE|MTR|MTD)$/;
       var LAYOUT = {OL:['start','reversed','type'],LI:['value'],TD:['colspan','rowspan'],TH:['colspan','rowspan']};
 
       function txt(e) { return (e.textContent || '').replace(/\s+/g, ' ').trim(); }
@@ -465,18 +467,42 @@ extension Reader {
       var story = semanticMain || document.querySelector('article'), total, verdicts = new WeakMap();
       function prose(e) {
         return Array.from(e.querySelectorAll('p')).reduce(function (sum, p) {
-          return hidden(p) || p.closest('nav,aside,footer,form,dialog,[class*="comment" i],[id*="comment" i]') ? sum : sum + txt(p).length;
+          return hidden(p) || withheld(p) || p.closest('nav,aside,footer,form,dialog,[class*="comment" i],[id*="comment" i]') ? sum : sum + txt(p).length;
         }, 0);
       }
       function bad(e) {
         // A heading's id is its own words, for links to it: `cookie-attributes`, `form-navigation`.
-        if (!FURNITURE.test(/^H[1-6]$/.test(T(e)) ? e.className : sig(e)) || (semanticMain && e.contains(semanticMain))) { return false; }
-        if (!story || !story.contains(e)) { return true; }
+        var name = /^H[1-6]$/.test(T(e)) ? e.className : sig(e);
+        if (withheld(e)) { return true; }
+        if (!FURNITURE.test(name) || (semanticMain && e.contains(semanticMain))) { return false; }
+        if (!story || !story.contains(e) || OTHERS.test(name)) { return true; }
         if (!verdicts.has(e)) {
           total = total === undefined ? prose(story) : total;
           verdicts.set(e, prose(e) <= total / 2);
         }
         return verdicts.get(e);
+      }
+      // Text for subscribers that the site keeps from this reader: a box over the page, or it is
+      // cut off, blurred or see-through. What a page does not show, Reader does not either.
+      var walls = new WeakMap(), barrier;
+      function withheld(e) {
+        var box = e.closest('body [class*="paywall" i],body [id*="paywall" i]');
+        if (!box || !/(^|[\s_-])paywall(?=$|[\s_-])/i.test(sig(box)) || (semanticMain && box.contains(semanticMain))) { return false; }
+        if (walls.has(box)) { return walls.get(box); }
+        if (barrier === undefined) {
+          barrier = Array.from(document.querySelectorAll('[class*="paywall" i],[id*="paywall" i],[class*="barrier" i],[id*="barrier" i]')).some(function (b) {
+            var r = b.getBoundingClientRect();
+            return !hidden(b) && /fixed|absolute|sticky/.test(getComputedStyle(b).position) && r.height > 0
+              && r.height >= innerHeight / 2 && r.width >= innerWidth / 2;
+          });
+        }
+        var value = barrier;
+        for (var b = box; b && !value; b = b.parentElement) {
+          var style = getComputedStyle(b);
+          value = parseFloat(style.opacity) < 0.2 || /blur/.test(style.filter)
+            || (/hidden|clip/.test(style.overflowY) && b.scrollHeight > b.clientHeight + 40);
+        }
+        walls.set(box, value); return value;
       }
       var visibility = new WeakMap();
       function hidden(e) {
@@ -607,7 +633,7 @@ extension Reader {
         if (KEEP[tag] || math) {
           var a;
           (math ? ['display', 'mathvariant', 'linethickness', 'stretchy'] : LAYOUT[tag] || []).forEach(function (k) {
-            var v = n.getAttribute(k), number = parseInt(v, 10);
+            var v = n.getAttribute(k), number = math ? NaN : parseInt(v, 10);
             if (v !== null) { (a = a || {})[k] = number === number ? String(number) : v; }
           });
           return { e: tag.toLowerCase(), a: a, c: kids };
@@ -650,10 +676,11 @@ extension Reader {
       // An article cut into boxes of one kind by its pictures and adverts, each of them as
       // deep as `best`: all from the first of them to the last.
       var articles = document.querySelectorAll('article'), kind = best.classList[0];
-      var article = best.closest('article') || (articles.length > 1 ? null : articles[0] || semanticMain);
+      var article = best.closest('article') || (articles.length === 1 ? articles[0] : null);
       var parts = kind && article && article.contains(best) ? cands.filter(function (e) {
         return e === best || (e.classList[0] === kind && T(e) === T(best) && article.contains(e) && density(e) < 0.5);
       }) : [];
+      if (parts.length > 1) { parts = parts.concat(roots); }
       var whole = best;
       while (parts.some(function (e) { return !whole.contains(e); })) { whole = whole.parentElement; }
       if (parts.length > 1 && parts.indexOf(whole) < 0) {
@@ -670,7 +697,8 @@ extension Reader {
       // most of the article.
       var most = article ? prose(article) / 2 : 0;
       if (roots.reduce(function (sum, e) { return sum + txt(e).length; }, 0) < most) {
-        for (var next = article; next; next = Array.from(best.children).find(function (e) { return prose(e) > most; })) { best = next; }
+        if (!article.contains(best)) { best = article; }
+        while (best !== article && prose(best) <= most) { best = best.parentElement; }
         roots = [best];
       }
       // A footnote or a table of contents leads to a place in the article: keep the places.

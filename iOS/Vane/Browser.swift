@@ -474,8 +474,10 @@ struct Article: Hashable, Identifiable {
     /// if real articles come out wrong.
     static let script = """
     const candidates = new Map();
+    // Folded away, as Wikipedia's sections are on a phone, is still there to read; hidden is not.
+    const shown = p => p.checkVisibility() || !!p.closest('details,[hidden="until-found" i],[class*="collapsible" i]');
     for (const p of document.querySelectorAll('p')) {
-      const parent = p.parentElement; if (!parent) continue;
+      const parent = p.parentElement; if (!parent || !shown(p)) continue;
       candidates.set(parent, (candidates.get(parent) || 0) + p.innerText.trim().length);
     }
     let best = null, score = 0;
@@ -489,7 +491,7 @@ struct Article: Hashable, Identifiable {
     if (scope && location.pathname !== '/') {
       const inside = [...scope.querySelectorAll('p')].filter(p => {
         const beside = p.closest('a,nav,aside,footer,form,[role=navigation],#comments,.comments');
-        return !beside || beside.contains(scope);
+        return (!beside || beside.contains(scope)) && shown(p);
       }).map(p => [p, p.innerText.trim().length]);
       const text = box => inside.reduce((sum, [p, length]) => sum + (box.contains(p) ? length : 0), 0);
       const all = text(scope);
@@ -503,7 +505,7 @@ struct Article: Hashable, Identifiable {
       // Only inside the article: a page wrapper with a generic class like sidebar must not hide it all.
       const skip = node.closest('nav,aside,footer,form,figure figcaption,#toc,.toc,.vector-toc,[role=navigation],.navbox,.reflist,.mw-editsection,.infobox,.hatnote,.sidebar,.metadata');
       if (skip && best.contains(skip)) continue;
-      if (whole?.contains(node)) continue;
+      if (whole?.contains(node) || (node.tagName === 'P' && !shown(node))) continue;
       // An item with a list of its own: its words here, that list's items after it.
       const lists = node.tagName === 'LI' ? [...node.querySelectorAll('ul,ol')].filter(l => l.parentElement.closest('li') === node) : [];
       if (lists.length && [...node.querySelectorAll('p')].some(p => p.closest('li') === node)) continue;

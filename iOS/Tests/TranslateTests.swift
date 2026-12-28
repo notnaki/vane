@@ -32,7 +32,8 @@ final class TranslateTests: XCTestCase {
         let web = WKWebView()
         web.loadHTMLString("""
             <main><div><h2>One</h2><section><p>First part of it.</p></section><div>Advert</div>
-            <section><p>Second part, the longest.</p></section><section><p>Third part of it.</p></section></div>
+            <section><p>Second part, the longest.</p></section><section><p>Third part of it.</p></section>
+            <section style="display:none"><p>For another edition, and nobody sees it here.</p></section></div>
             <aside><p>Something else to read, which is longer than all of it put together, as they often are.</p></aside></main>
             """, baseURL: URL(string: "https://example.com/story"))
         for _ in 0..<400 where web.isLoading { try await Task.sleep(for: .milliseconds(25)) }

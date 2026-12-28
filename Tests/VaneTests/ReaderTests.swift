@@ -188,6 +188,21 @@ import XCTest
         let result = try await extraction("<article><div class='body__inner-container'><p>FIRST \(prose)</p><p class='paywall'>SECOND \(prose)</p><p class='paywall'>THIRD \(prose)</p></div></article>")
         let text = Reader.plainText(result.nodes)
         XCTAssertTrue(text.contains("FIRST") && text.contains("SECOND") && text.contains("THIRD"), text)
+        // Those a site keeps from you are not shown here either.
+        for (box, over) in [("style='height:60px;overflow:hidden'", ""), ("style='filter:blur(8px)'", ""),
+                            ("", "<div class='paywall-modal' style='position:fixed;inset:0'>Subscribe</div>")] {
+            let kept = try await extraction("<article><div class='body'><p>FIRST \(prose)</p><p>\(prose)</p><div class='paywall' \(box)><p>SECOND \(prose)</p><p>\(prose)</p></div></div></article>\(over)")
+            let text = Reader.plainText(kept.nodes)
+            XCTAssertTrue(text.contains("FIRST") && !text.contains("SECOND") && !text.contains("Subscribe"), box + over)
+        }
+    }
+    func testOtherStoriesNeverStandInForTheStory() async throws {
+        let teasers = (0..<10).map { "<article-teaser><p>TEASER \($0) \(prose)</p></article-teaser>" }.joined()
+        let story = try await extraction("<main><div class='story'><p>STORY \(prose)</p><p>\(prose)</p></div><section class='related'>\(teasers)</section></main>")
+        let text = Reader.plainText(story.nodes)
+        XCTAssertTrue(text.contains("STORY") && !text.contains("TEASER"), text)
+        let parts = try await extraction("<main><section><div class='container'><p>STORY \(prose)</p><p>\(prose)</p><p>\(prose)</p></div></section><section><div class='container'><p>JOIN \(prose)</p></div></section></main>")
+        XCTAssertFalse(Reader.plainText(parts.nodes).contains("JOIN"))
     }
     /// Substack, Ghost's `tag-newsletter`, France 24 and Business Insider as they are today.
     func testAStoryInABoxNamedLikeFurnitureStays() async throws {
@@ -228,6 +243,10 @@ import XCTest
         let text = Reader.plainText(result.nodes)
         for word in ["FIRST", "CAPTION", "SECOND", "MIDDLE", "LAST"] { XCTAssertTrue(text.contains(word), word) }
         XCTAssertFalse(text.contains("SIGNUP") || text.contains("AFTER"), text)
+        // The opening and the ending in boxes of another kind.
+        let framed = try await extraction("<article><div><div><div class='intro'><p>OPENING \(prose)</p></div><div class='body-text'><p>\(prose)</p></div><figure><img src='/a.jpg'></figure><div class='body-text'><p>\(prose)</p></div><div class='outro'><p>ENDING \(prose)</p></div></div></div></article>")
+        let whole = Reader.plainText(framed.nodes)
+        XCTAssertTrue(whole.contains("OPENING") && whole.contains("ENDING"), whole)
         // TIME: so many boxes around each paragraph that no box above them gets its votes.
         let boxed = (0..<12).map { "<div class='a\($0)'><div><div><div><p>Part \($0). \(prose)</p></div></div></div></div>" }.joined()
         let deep = try await extraction("<main><article>\(boxed)</article></main>")

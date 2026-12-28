@@ -63,6 +63,8 @@ extension GitHub {
                    == ["involves:@me", "review-requested:@me", "assignee:@me", "author:@me", "mentions:@me", "user:@me"])
         assert("a repository narrows it",
                terms(GitHubQuery(repo: "apple/swift")) == "is:pr is:open (involves:@me OR review-requested:@me) repo:apple/swift")
+        assert("a repository stands for your own ones: an organisation's is none of them",
+               terms(GitHubQuery(filter: .onMyRepos, repo: "acme/app")) == "is:pr is:open repo:acme/app")
         // Issues: the same search, `is:issue`, and no "Review Requested" (issues have no reviews).
         assert("an issues folder asks for open issues",
                terms(GitHubQuery(), issues: true) == "is:issue is:open involves:@me")
