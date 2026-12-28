@@ -122,6 +122,8 @@ import VaneSettingsKit
             if unlocked, let problem = problem ?? deletion.failure ?? metadata.error {
                 Text(problem).font(Look.text).foregroundStyle(Look.warning)
                     .fixedSize(horizontal: false, vertical: true)
+                    // A list that did not load; `fail` and the deletion say theirs themselves.
+                    .onAppear { if self.problem == nil, deletion.failure == nil { axAnnounce(problem) } }
                 Button("Refresh passwords") { deletion.failure = nil; reload() }
             }
         }
