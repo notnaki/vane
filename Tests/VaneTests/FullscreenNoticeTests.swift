@@ -156,26 +156,6 @@ import XCTest
         }
     }
 
-    func testAPageMayTakeThePointer() {
-        TestEnvironment.prepare()
-        let tab = Tab(isPrivate: true)
-        defer { tab.tearDown() }
-        XCTAssertTrue(tab.responds(to: NSSelectorFromString("_webViewDidRequestPointerLock:completionHandler:")),
-                      "Without it WebKit refuses every page")
-        tab.didRequestPointerLock(WKWebView()) { XCTAssertFalse($0) }
-        XCTAssertFalse(tab.holdsPointer)
-        let hasKeyboard = Tab.hasKeyboard
-        defer { Tab.hasKeyboard = hasKeyboard }
-        Tab.hasKeyboard = { _ in false }
-        tab.didRequestPointerLock(tab.web) { XCTAssertFalse($0, "Esc would not reach it") }
-        XCTAssertFalse(tab.holdsPointer)
-        Tab.hasKeyboard = { _ in true }
-        tab.didRequestPointerLock(tab.web) { XCTAssertTrue($0) }
-        XCTAssertTrue(tab.holdsPointer, "Escape goes to the page, not to stopping the load")
-        tab.didLosePointerLock(tab.web)
-        XCTAssertFalse(tab.holdsPointer)
-    }
-
     func testLongOriginStaysInsideScreenWithoutTruncation() async throws {
         try await withPage { tab, window in
             let screen = try XCTUnwrap(window.screen ?? NSScreen.main)

@@ -62,8 +62,6 @@ import WebKit
     /// The window and page exist before any `application(_:open:)` can arrive.
     func applicationWillFinishLaunching(_ note: Notification) {
         NSApp.mainMenu = menu()
-        // Misspelled words are underlined, as in Vane (WebKitStartup).
-        UserDefaults.standard.register(defaults: ["WebContinuousSpellCheckingEnabled": true])
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = true
         // Without this the user agent names no browser, and sites call it unsupported.
@@ -156,8 +154,6 @@ import WebKit
     }
 
     var notice: NSPanel?
-    /// The last address whose page said it took the pointer.
-    var pointerNoticed: URL?
 
     /// Whose page is on screen and the way out, for a few seconds, as Vane's own tabs show
     /// (FullscreenNotice).
@@ -165,15 +161,10 @@ import WebKit
         notice?.orderOut(nil)
         notice = nil
         guard w.fullscreenState == .inFullscreen, let screen = w.window?.screen ?? NSScreen.main else { return }
-        showNotice(WebAppRules.fullscreenNotice(shown[ObjectIdentifier(w)]), in: screen.frame)
-    }
-
-    func showNotice(_ text: String, in area: NSRect) {
-        notice?.orderOut(nil)
-        let label = NSTextField(labelWithString: text)
+        let label = NSTextField(labelWithString: WebAppRules.fullscreenNotice(shown[ObjectIdentifier(w)]))
         label.font = .systemFont(ofSize: 13, weight: .medium)
         let size = label.fittingSize
-        let frame = NSRect(x: area.midX - (size.width + 32) / 2, y: area.maxY - size.height - 64,
+        let frame = NSRect(x: screen.frame.midX - (size.width + 32) / 2, y: screen.frame.maxY - size.height - 64,
                            width: size.width + 32, height: size.height + 16)
         let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .screenSaver
@@ -862,18 +853,6 @@ import WebKit
               let key = NSApp.keyWindow, key === lastInputWindow, key.attachedSheet == nil else { return }
         focusedInput = lastInput
         w.window?.makeKeyAndOrderFront(nil)
-    }
-
-    /// `requestPointerLock()`, which WebKit asks about only after a click and refuses without
-    /// this (Vane's Tab.didRequestPointerLock). Esc gives the pointer back.
-    @objc(_webViewDidRequestPointerLock:completionHandler:)
-    func didRequestPointerLock(_ w: WKWebView, completionHandler: @escaping @MainActor (Bool) -> Void) {
-        guard NSApp.isActive, w.window?.isKeyWindow == true, w.window?.attachedSheet == nil else { completionHandler(false); return }
-        if pointerNoticed != w.url, w.fullscreenState == .notInFullscreen, let window = w.window {
-            pointerNoticed = w.url
-            showNotice("Pointer hidden · Press Esc to show it", in: window.frame)
-        }
-        completionHandler(true)
     }
 
     func webViewDidClose(_ w: WKWebView) {

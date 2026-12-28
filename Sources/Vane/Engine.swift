@@ -474,8 +474,6 @@ package struct TitleReveal: Equatable, Sendable {
     package var readingDocumentGeneration = UUID()
     /// The document on screen and the one before it. A load that ends as a download changes neither.
     var committedDocument = UUID(), previousDocument: UUID?
-    /// Whether the page has the pointer, and the last document that said so on screen.
-    var holdsPointer = false, pointerNoticed: UUID?
     var autoDownloads: AutoDownloads.State?
     /// Runs when a new main-frame document commits. Fragment links and pushState don't
     /// commit, so a page that rewrites its own address keeps its Ask on Page conversation.
@@ -1265,14 +1263,10 @@ package struct TitleReveal: Equatable, Sendable {
         // the card's ground (the Space's light or dark, as Arc's loading card wears it)
         // show instead. Drawing comes back on below, so a page with no background of its
         // own (text/plain, JSON) is opaque again once it has loaded.
-        // Back on at the first `isLoading` false, not at commit, because a tab woken through
-        // `interactionState` gets no didCommit; and before that as soon as there is text to
-        // read (`renderingProgressDidChange`), which one slow picture must not keep black on
-        // a dark Space.
+        // ponytail: back on at the first `isLoading` false, not at commit, because a tab
+        // woken through `interactionState` gets no didCommit. Ceiling: a page that never
+        // finishes its first load and paints no background stays see-through until it does.
         web.setValue(false, forKey: "drawsBackground")
-        if web.responds(to: NSSelectorFromString("_setObservedRenderingProgressEvents:")) {
-            web.setValue(Tab.firstContent, forKey: "observedRenderingProgressEvents")
-        }
         obs = [
             web.observe(\.title, options: [.new]) { [weak self] w, _ in
                 MainActor.assumeIsolated {
@@ -1282,7 +1276,9 @@ package struct TitleReveal: Equatable, Sendable {
             web.observe(\.isLoading, options: [.new]) { [weak self] w, _ in
                 MainActor.assumeIsolated {
                     guard let self, self.existingWeb === w, !w.isLoading else { return }
-                    self.drawBackground(of: w)
+                    if w.value(forKey: "drawsBackground") as? Bool == false {
+                        w.setValue(true, forKey: "drawsBackground")
+                    }
                     self.reconcileIdleDocument(in: w)
                     self.scheduleTitleSettle(for: w)
                     self.settleStrandedLoad(in: w)
@@ -1363,25 +1359,6 @@ package struct TitleReveal: Equatable, Sendable {
         // tab's rows and mark the session for saving. `setMuted` publishes for the mute itself.
         TabAudio.watch(self) { [weak self] in if let self, self.audible != $0 { self.audible = $0 } }
         TabAudio.reapply(self)
-    }
-
-    /// Only the first load of a web view has it off (see `attach`).
-    private func drawBackground(of w: WKWebView) {
-        if w.value(forKey: "drawsBackground") as? Bool == false { w.setValue(true, forKey: "drawsBackground") }
-    }
-
-    /// `_WKRenderingProgressEventFirstVisuallyNonEmptyLayout`.
-    private static let firstContent: UInt = 1 << 1
-
-    /// The page being loaded has something on it. An empty one that its scripts have yet to
-    /// fill counts too, and stays as it is: white would be the flash again.
-    @objc(_webView:renderingProgressDidChange:)
-    func renderingProgressDidChange(_ w: WKWebView, _ events: UInt) {
-        guard events & Tab.firstContent != 0, existingWeb === w,
-              w.value(forKey: "drawsBackground") as? Bool == false else { return }
-        w.evaluateJavaScript("!!document.body?.innerText.trim()", in: nil, in: .vane) { [weak self, weak w] answer in
-            if let self, let w, (try? answer.get()) as? Bool == true { self.drawBackground(of: w) }
-        }
     }
 
     private func updatePageTitle(from observedWeb: WKWebView, settled: Bool = false) {
@@ -1856,7 +1833,6 @@ package struct TitleReveal: Equatable, Sendable {
         // The page that said it was in PiP is going; a waking tab restores without a commit
         // to clear it, and a stale flag keeps it out of the media tray and off auto-unload.
         pictureInPicture = false
-        holdsPointer = false
         NativePiPHostBridge.unregister(id)
         TabShareHooks.released(self)
         guard let old = existingWeb else { return }
@@ -4162,32 +4138,6 @@ package struct TitleReveal: Equatable, Sendable {
             }
             return false
         }
-    }
-
-    /// `requestPointerLock()`: games, 3D editors and remote desktops read the mouse without its
-    /// pointer. WebKit asks after a click, for the page with the keyboard, and gives the pointer
-    /// back on Esc or when that page loses the keyboard. Without this method it always refuses.
-    @objc(_webViewDidRequestPointerLock:completionHandler:)
-    func didRequestPointerLock(_ w: WKWebView, completionHandler: @escaping @MainActor (Bool) -> Void) {
-        // WebKit lets a page that gave the pointer back take it again with no click, and doesn't
-        // look whether another window, a sheet or another app has the keyboard, and so Esc.
-        guard w === existingWeb, !tornDown, !suspended, Self.hasKeyboard(w) else { completionHandler(false); return }
-        holdsPointer = true
-        // Once a page: an editor takes it for each drag. Full screen has a notice of its own.
-        if pointerNoticed != committedDocument, w.fullscreenState == .notInFullscreen {
-            pointerNoticed = committedDocument
-            FullscreenNotice.show(pageURL: currentURL, over: w, pointer: true)
-        }
-        completionHandler(true)
-    }
-
-    static var hasKeyboard: @MainActor (WKWebView) -> Bool = {
-        NSApp.isActive && $0.window?.isKeyWindow == true && $0.window?.attachedSheet == nil
-    }
-
-    @objc(_webViewDidLosePointerLock:)
-    func didLosePointerLock(_ w: WKWebView) {
-        if w === existingWeb { holdsPointer = false }
     }
 
     /// `window.close()`, which a page may only call on a window a script opened — so this

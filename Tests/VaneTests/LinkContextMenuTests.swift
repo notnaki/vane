@@ -47,13 +47,6 @@ import XCTest
         XCTAssertEqual(opened.count, 5, "A split that filled while the menu was open must not open another tab")
     }
 
-    /// WebKit starts with spelling unchecked; Safari and Chrome underline as you type.
-    func testPagesCheckSpellingAsYouTypeUnlessTurnedOff() {
-        WebKitStartup.configureBrowser(WKWebViewConfiguration())
-        let key = "WebContinuousSpellCheckingEnabled"
-        XCTAssertEqual(UserDefaults.standard.volatileDomain(forName: UserDefaults.registrationDomain)[key] as? Bool, true)
-    }
-
     /// Edit ▸ Speech ▸ Stop Speaking and the Spelling and Substitutions ticks are WebKit's to say.
     func testTheEditMenuGetsWebKitsAnswer() {
         let (view, _, _) = fixture()

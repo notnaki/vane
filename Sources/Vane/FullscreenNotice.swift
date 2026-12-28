@@ -11,13 +11,11 @@ import WebKit
     private static var dismissal: DispatchWorkItem?
     private static var observations: [NSObjectProtocol] = []
 
-    /// `pointer`: the page took the pointer instead, in its window.
-    package static func show(pageURL: URL?, over web: WKWebView, pointer: Bool = false) {
+    package static func show(pageURL: URL?, over web: WKWebView) {
         guard let window = web.window, let screen = window.screen else { return }
         let context = origin(pageURL).map { " · Browsing \($0)" } ?? ""
         let exit = DevicesHooks.holdsEscape(web) ? "Press and hold Esc to exit" : "Press Esc to exit"
-        let notice = pointer ? "Pointer hidden\(context) · Press Esc to show it" : "Full screen\(context) · \(exit)"
-        let area = pointer ? window.frame : screen.frame
+        let notice = "Full screen\(context) · \(exit)"
         if owner === web, text == notice { return }    // it is up
         hide(immediately: true)
         text = notice
@@ -28,11 +26,11 @@ import WebKit
         label.lineBreakMode = .byCharWrapping
         label.maximumNumberOfLines = 0
         label.setAccessibilityRole(.staticText)
-        let width = min(label.fittingSize.width, max(1, min(640, area.width - 64) - 32))
+        let width = min(label.fittingSize.width, max(1, min(640, screen.frame.width - 64) - 32))
         label.preferredMaxLayoutWidth = width
         let size = NSSize(width: width, height: label.fittingSize.height)
-        let frame = NSRect(x: area.midX - (size.width + 32) / 2,
-                           y: area.maxY - size.height - 16 - 48,
+        let frame = NSRect(x: screen.frame.midX - (size.width + 32) / 2,
+                           y: screen.frame.maxY - size.height - 16 - 48,
                            width: size.width + 32, height: size.height + 16)
         let p = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: false)
