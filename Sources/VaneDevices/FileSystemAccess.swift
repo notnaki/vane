@@ -564,10 +564,11 @@ import vane
     /// The isolated world saw the request while the page had transient activation, or the user has
     /// just picked the thing asked about. One use.
     private static func takeGesture(_ session: Session, about token: String = "") -> Bool {
-        defer { session.gesture = nil; session.picked = [:] }
-        if let clicked = session.gesture, ContinuousClock.now - clicked < .seconds(2) { return true }
-        guard let picked = session.picked[token] else { return false }
-        return ContinuousClock.now - picked < .seconds(5)
+        let now = ContinuousClock.now
+        guard session.gesture.map({ now - $0 < .seconds(2) }) == true
+                || session.picked[token].map({ now - $0 < .seconds(5) }) == true else { return false }
+        session.gesture = nil; session.picked = [:]
+        return true
     }
 
     struct Ref: Sendable {

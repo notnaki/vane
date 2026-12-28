@@ -1180,7 +1180,7 @@ import VaneTools
     private static func screenshot(_ r: ControlRequest) async throws -> Any? {
         let (web, tab) = try page(r)
         try noDialog(tab)
-        let image: NSImage
+        var image: NSImage?
         var cut: CGImage?
         if r.bool("full") {
             try onWeb(web)
@@ -1198,10 +1198,10 @@ import VaneTools
             }
             configuration.afterScreenUpdates = true
             try onWeb(web)
-            image = try await rendered { try await web.takeSnapshot(configuration: configuration) }
+            if cut == nil { image = try await rendered { try await web.takeSnapshot(configuration: configuration) } }
         }
         try onWeb(web)   // the tab may have moved on while the picture was taken
-        guard let cg = cut ?? image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+        guard let cg = cut ?? image?.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
             throw ControlError("failed", "could not encode the screenshot")
         }

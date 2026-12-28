@@ -88,6 +88,13 @@ struct BluetoothAdvertisement: Equatable, Sendable {
     var manufacturer: [Int: Data] = [:]
 
     var label: String { name.flatMap { $0.isEmpty ? nil : $0 } ?? "Unknown or Unsupported Device" }
+
+    /// Scan responses carry the name; advertisements may not. Keeps what was heard.
+    mutating func merge(_ ad: BluetoothAdvertisement) {
+        if let name = ad.name, !name.isEmpty { self.name = name }
+        services = Array(Set(services).union(ad.services)).sorted()
+        manufacturer.merge(ad.manufacturer) { $1 }
+    }
 }
 
 /// A service, characteristic or descriptor of one connected peripheral. `instance` is the
@@ -135,6 +142,8 @@ enum BluetoothEvent: Sendable {
     private var central: CBCentralManager?
     private var scanning = false
     private var peripherals: [UUID: CBPeripheral] = [:]
+    /// What each of them has said of itself on the air.
+    private var heard: [UUID: BluetoothAdvertisement] = [:]
     private var attributes: [UInt64: (peripheral: UUID, attribute: CBAttribute)] = [:]
     private var instances: [ObjectIdentifier: UInt64] = [:]
     private var next: UInt64 = 0
@@ -210,8 +219,10 @@ enum BluetoothEvent: Sendable {
             guard let central = await ready(), scanning else { return }
             // One that is connected here already, for another tab, is silent on the air: listed as it is known, as in Chrome.
             for (id, peripheral) in peripherals where peripheral.state == .connected {
-                onEvent?(.found(BluetoothAdvertisement(id: id, name: peripheral.name,
-                                                       services: (peripheral.services ?? []).map { BluetoothUUID.from($0.uuid) })))
+                var known = BluetoothAdvertisement(id: id, name: peripheral.name,
+                                                   services: (peripheral.services ?? []).map { BluetoothUUID.from($0.uuid) })
+                if let ad = heard[id] { known.merge(ad) }
+                onEvent?(.found(known))
             }
             central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
         }
@@ -224,6 +235,7 @@ enum BluetoothEvent: Sendable {
         peripherals = peripherals.filter { id, peripheral in
             keeping.contains(id) || peripheral.state != .disconnected || connecting[id] != nil
         }
+        heard = heard.filter { peripherals[$0.key] != nil }
     }
 
     func connect(_ id: UUID) async -> Bool {
@@ -367,6 +379,7 @@ extension CoreBluetoothBackend: @preconcurrency CBCentralManagerDelegate, @preco
         if let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data, data.count >= 2 {
             found.manufacturer[Int(data[data.startIndex]) | Int(data[data.startIndex + 1]) << 8] = data.dropFirst(2)
         }
+        heard[found.id, default: found].merge(found)
         onEvent?(.found(found))
     }
 

@@ -97,6 +97,8 @@ import WebKit
         }
     }
     private static var pending: [UUID: Pending] = [:]
+    /// How many of a tab's requests wait for the question on screen.
+    private static var inLine: [UUID: Int] = [:]
     private static let prefix = "sitePermission.v2."
 
     package struct Scope: Hashable, Sendable {
@@ -361,6 +363,9 @@ import WebKit
             }
             guard !answered, window.attachedSheet == nil else { return .deny }
             guard let open = activePrompt(in: window) else { break }
+            guard inLine[tabID, default: 0] < 8 else { return .deny }
+            inLine[tabID, default: 0] += 1
+            defer { inLine[tabID] = inLine[tabID].flatMap { $0 > 1 ? $0 - 1 : nil } }
             answered = pending[tabID].map { $0.scope == scope && type.devices.isSubset(of: $0.type.devices) } ?? false
             while activePrompt(in: window) === open, !Task.isCancelled, isCurrent() {
                 // One put away with its own tab may be long in coming back.
