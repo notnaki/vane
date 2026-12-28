@@ -370,6 +370,23 @@ import VaneCore
         XCTAssertEqual(target.easel.boards.count, 2)
         XCTAssertNotNil(target.easel.board(conflictID), "Retry must reuse the stable conflict identity")
     }
+    func testAnEarlierVersionsCopyLeavesListNumbersAlone() async throws {
+        let old = try fixture(), new = try fixture()
+        var article = makeReadingArticle(text: "Step"), stripped = article
+        article.nodes = [.init(e: "ol", c: [.init(e: "li", c: [.init(x: "Step")])], r: ["start": "4"])]
+        stripped.nodes = [.init(e: "ol", c: [.init(e: "li", c: [.init(x: "Step")])])]
+        try await new.queue.publish(.init(article: article, images: [:]))
+        try await old.queue.publish(.init(article: stripped, images: [:]))
+        let sent = try await old.adapter.capture([.offlineArticles])
+        let baseline = Dictionary(uniqueKeysWithValues: sent.map { ($0.key, $0) })
+        try await ICloudApplyContext.$baseline.withValue(baseline) {
+            try await new.adapter.apply(sent, deleted: [], enabled: [.offlineArticles])
+        }
+        let kept = try await new.queue.candidate(article.id)
+        XCTAssertEqual(kept.article.nodes, article.nodes)
+        let captured = try await ICloudPreferencesAdapter.$extensionBaseline.withValue(baseline) { try await new.adapter.capture([.offlineArticles]) }
+        XCTAssertEqual(captured, sent, "Sending this Mac's copy would be an edit nobody made")
+    }
     func testHeldArticleImportPreservesLateReadStateAndOfflineBody() async throws {
         let source = try fixture(), target = try fixture(), article = makeReadingArticle(text: "Baseline body")
         try await source.queue.publish(.init(article: article, images: [:]))

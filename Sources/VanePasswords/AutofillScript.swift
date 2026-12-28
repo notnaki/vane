@@ -386,6 +386,11 @@ import vane
           return /pass|pwd|senha|contrase|kennwort|parol|sifre|\\u015fifre|wachtwoord|hasl|heslo|jelsz|\\u043f\\u0430\\u0440\\u043e\\u043b\\u044c|\\u5bc6\\u7801|\\u5bc6\\u78bc/i.test(named(el));
         }
         function named(el) { return el.name + ' ' + el.id + ' ' + (el.getAttribute('aria-label') || ''); }
+        // Whether anything calls it a password, and what else it goes by: tells the code after a
+        // sign-in from the password asked for again.
+        function askedFor(p) {
+          return { named: !!p.user || !!passwordPurpose(p.pass) || namedPassword(p.pass), field: named(p.pass).trim() };
+        }
         // A trap for robots or another step's field can sit hidden next to the real one.
         function shownFirst(list, test, scrolled) {
           return list.find(function (el) { return test(el) && shown(el, scrolled); }) || list.find(test);
@@ -622,6 +627,7 @@ import vane
             m.passwordOnly = !!p && !!p.pass && (!p.user || !usableInput(p.user));
             // The account may be known from the page before; Vane tells it from a guessed field here.
             if (m.ready && p && p.pass && (p.guess || p.lone)) { m.passwordOnly = true; m.accountHint = ''; }
+            if (m.ready && p && p.pass) Object.assign(m, askedFor(p));
           }
           if (m.focus) recentContext = context;
           if (m.focus || m.generate) listOpen = true;
@@ -711,11 +717,11 @@ import vane
             return;
           }
           if (!p.pass.value) return;
-          offerCaptured({ token: token(p), account: p.user ? p.user.value : carriedAccount(p), guess: p.guess, lone: p.lone,
+          offerCaptured({ token: token(p), asked: askedFor(p), account: p.user ? p.user.value : carriedAccount(p), guess: p.guess, lone: p.lone,
             password: p.pass.value, current: p.current, sets: p.sets });
         }
         function loginOf(c) {
-          var m = { account: c.account, password: c.password };
+          var m = Object.assign({ account: c.account, password: c.password }, c.asked);
           if (c.current) m.current = c.current;
           if (c.guess) m.guess = true;
           if (c.lone) m.lone = true;
@@ -782,17 +788,19 @@ import vane
           var p = pair(rootFor(el), true, true);
           if (!p || !p.pass || !p.pass.value) return;
           if (otherWay) dropFormless();
-          formless = { form: p.pass.form, pass: p.pass, token: token(p), account: p.user ? p.user.value : carriedAccount(p),
+          formless = { form: p.pass.form, pass: p.pass, scrolled: !shown(p.pass), token: token(p), asked: askedFor(p),
+            account: p.user ? p.user.value : carriedAccount(p),
             guess: p.guess, lone: p.lone, password: p.pass.value, current: p.current, sets: p.sets, at: Date.now() };
           formless.held = window === topWindow && !frameCopy && !otherWay && lastOffered !== signatureOf(formless);
-          if (formless.held) send({ pressed: Object.assign(loginOf(formless), { named: !!p.user || !!passwordPurpose(p.pass) || namedPassword(p.pass) }), mainDocument: true });
+          if (formless.held) send({ pressed: loginOf(formless), mainDocument: true });
           watch();
         }
         function settleFormless() {
           var a = formless;
           if (!a) return;
           if (Date.now() - a.at > 30000) { dropFormless(); return; }
-          if (a.pass.isConnected && shown(a.pass, true)) return;
+          // A sheet that slid away below is gone, unless its field was out of sight at the press.
+          if (a.pass.isConnected && shown(a.pass, a.scrolled)) return;
           // A password still on screen is a retry, an error or a re-render: not a success.
           if (passwords.some(function (el) { return el !== a.pass && el.isConnected && shown(el); })) { dropFormless(); return; }
           formless = null;

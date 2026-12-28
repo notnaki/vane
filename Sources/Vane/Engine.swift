@@ -755,6 +755,8 @@ package struct TitleReveal: Equatable, Sendable {
         let account: String, password: String, current: String?, step: String, signIn: Bool
     }
     private var pressedLogin: PressedLogin?
+    /// What the page calls the password field last sent, to know it when it is asked for again.
+    private var sentPasswordField = ""
     /// A cross-origin frame that owns a login (a sign-in widget in an iframe), keyed by the
     /// isolated script's target for it. Its origin is WebKit's, from the frame's
     /// `WKFrameInfo`, and is the only origin its credentials are read, filled or saved for.
@@ -809,6 +811,10 @@ package struct TitleReveal: Equatable, Sendable {
     /// recording. It makes no sound then, so nothing else says it is in use.
     package var capturing: Bool {
         existingWeb.map { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } ?? false
+    }
+    /// In use until now, as a tab that stopped playing.
+    private func captureChanged(in web: WKWebView) {
+        if existingWeb === web, !tornDown, !capturing { lastQuiet = .now }
     }
     @Published var callPoppedOut = false
     var meetCallRead = UUID()
@@ -1325,6 +1331,12 @@ package struct TitleReveal: Equatable, Sendable {
                         if !CallPopout.holds(w) { Task { @MainActor in CallPopout.presentationChanged(self) } }
                     }
                 }
+            },
+            web.observe(\.cameraCaptureState, options: [.new]) { [weak self] w, _ in
+                MainActor.assumeIsolated { self?.captureChanged(in: w) }
+            },
+            web.observe(\.microphoneCaptureState, options: [.new]) { [weak self] w, _ in
+                MainActor.assumeIsolated { self?.captureChanged(in: w) }
             },
             web.observe(\.hasOnlySecureContent, options: [.new]) { [weak self] w, _ in
                 MainActor.assumeIsolated {
@@ -3626,7 +3638,9 @@ package struct TitleReveal: Equatable, Sendable {
         // password page after the username page where that account was picked.
         if body["ready"] as? Bool == true {
             // The page a sign-in led to asks for the password again: the site refused the one sent.
-            if subframe == nil, !provisional, body["mainDocument"] as? Bool == true,
+            // Not where its field goes by another name that is no password's: a masked code.
+            let field = body["field"] as? String ?? ""
+            if subframe == nil, body["named"] as? Bool == true || field.isEmpty || field == sentPasswordField, !provisional, body["mainDocument"] as? Bool == true,
                (body["target"] as? String)?.contains(":password:") == true, let offer = pendingSave, offer.update,
                offer.signedInFrom != nil, offer.signedInFrom == previousDocument, offer.origin == secureOrigin {
                 pendingSave?.refused = true
@@ -3735,15 +3749,19 @@ package struct TitleReveal: Equatable, Sendable {
         // A field that only looks like the name, such as a phone number: a saved login with this
         // password is what the form is about, whatever else it holds.
         if guessed { step = account; account = "" }
+        // A masked field that nothing calls a password, on a page after a sign-in, is its code,
+        // unless it goes by the name the password's had.
+        let field = login["field"] as? String ?? ""
+        let unnamed = login["named"] as? Bool != true && (field.isEmpty || field != sentPasswordField)
         if pressed != nil {
-            // A second click while the first one's navigation runs changes nothing. Nor does a masked field
-            // that nothing calls a password, on a page after a sign-in: that is its code.
-            let code = login["named"] as? Bool != true
+            // A second click while the first one's navigation runs changes nothing.
+            let code = unnamed
                 && (pendingSave?.origin == credential.origin || pressedLogin == nil && followedSubmission?.origin == credential.origin)
             guard subframe == nil, body["mainDocument"] as? Bool == true, Passwords.offersSaving(profileID: profileID),
                   !(pressedLogin?.password == password && followedSubmission?.bound == true), !code else { return }
             let follow = FollowedSubmission(request: UUID(), origin: credential.origin)
             followedSubmission = follow
+            sentPasswordField = field
             pressedLogin = PressedLogin(request: follow.request, origin: credential.origin, at: .now, account: account, password: password,
                                         current: login["current"] as? String, step: step, signIn: login["signIn"] as? Bool == true)
             Task { [weak self] in
@@ -3752,6 +3770,8 @@ package struct TitleReveal: Equatable, Sendable {
             }
             return
         }
+        guard !unnamed || pendingSave?.origin != credential.origin else { return }
+        sentPasswordField = field
         // Already stored and unchanged — nothing to ask about. Only the account being
         // submitted is decrypted (without a name, this site's logins), and only to answer that.
         offerSubmittedPassword(origin: credential.origin, account: account, password: password,

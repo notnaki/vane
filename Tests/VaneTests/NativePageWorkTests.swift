@@ -352,6 +352,30 @@ private final class PasswordReadGate: @unchecked Sendable {
         }
     }
 
+    /// A masked code asked for after the sign-in is neither the password asked for again nor a new
+    /// one. A field of the password's own name, such as a bank's PIN, is.
+    func testACodeAfterASignInLeavesTheOfferToUpdateAlone() async throws {
+        var reader = Passwords.Reader()
+        reader.matches = { _, _ in [] }
+        reader.password = { _, _, _ in "saved" }
+        reader.revision = { _, _, _ in nil }
+        for (field, again) in [("code", false), ("pin", true)] {
+            let tab = try await loadedTab(reader: reader)
+            defer { tab.tearDown() }
+            func post(_ body: String) async throws {
+                _ = try await script(tab.web, "window.webkit.messageHandlers.vanepw.postMessage({mainDocument:true,named:false,\(body)}); 0")
+                try await Task.sleep(for: .milliseconds(150))
+            }
+            try await post("account:'ada',password:'changed',attempt:'one',signIn:true,field:'pin'")
+            XCTAssertEqual(tab.pendingSave?.password, "changed")
+            try await show("https://worker.invalid/next", in: tab)
+            try await post("ready:true,target:'a:password:b',field:'\(field)'")
+            XCTAssertEqual(tab.pendingSave?.refused, again, field)
+            try await post("account:'',password:'123456',attempt:'two',signIn:true,field:'\(field)'")
+            XCTAssertEqual(tab.pendingSave?.password, again ? "123456" : "changed", field)
+        }
+    }
+
     func testNewerSubmissionWinsWhileOldReadWaits() async throws {
         let gate = PasswordReadGate()
         var reader = Passwords.Reader()

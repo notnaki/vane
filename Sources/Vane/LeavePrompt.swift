@@ -31,6 +31,9 @@ import WebKit
         }
     }
 
+    /// Questions still up. The page one brings up is not the user going to it: a Peek stays until they answer.
+    private(set) static var asking = 0
+
     private static func ask(_ pages: [Tab], _ answer: @escaping @MainActor (Bool) -> Void) {
         // Bringing up a page of another profile closes a Peek, so one that objects is the page shown.
         let peeked = Peek.live?.store.tabs ?? []
@@ -44,11 +47,16 @@ import WebKit
         // The question brings its page up. What was there before comes back once it may go.
         let window = store(of: pages[0]).flatMap { $0.window ?? $0.parkedIn }
         let showing = TabStore.all.first { window != nil && $0.window === window }, before = showing?.active
+        let aboutPeek = peeked.contains { $0 === pages[0] }
+        asking += 1
         ToolsHooks.askToLeave(pages[0], names, false) { leave in
+            asking -= 1
             if leave, let showing, let before, showing.window == nil || showing.active !== before {
                 Windows.reveal(before, in: showing)
             }
             answer(leave)
+            // Not after its own: Stay would only be asked again.
+            if !aboutPeek, let peek = Peek.live { Peek.followSelection(of: peek.parent) }
         }
     }
 

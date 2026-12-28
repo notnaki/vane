@@ -382,7 +382,7 @@ import WebKit
     static func followSelection(of parent: TabStore) {
         guard let session = live, session.parent === parent else { return }
         Task {
-            guard live === session, !parent.onScreenTabs.contains(where: { $0.id == session.source }) else { return }
+            guard live === session, LeavePrompt.asking == 0, !parent.onScreenTabs.contains(where: { $0.id == session.source }) else { return }
             dismiss()
         }
     }
