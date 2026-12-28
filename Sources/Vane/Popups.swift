@@ -138,14 +138,15 @@ package enum Popup {
 extension Tab {
     /// `popup.focus()`, and a link or `window.open` that names a window already open: WebKit leaves
     /// bringing the page forward to the browser. Only for the page the user is in, about one it
-    /// opened or was opened by, once for each click or key. ⌘ asks for a tab behind.
+    /// opened, was opened by or was opened with, once for each click or key. ⌘ asks for a tab behind.
     @objc(_focusWebView:)
     func focusWebView(_ w: WKWebView) {
         guard w === existingWeb, !tornDown, !suspended, !isPictureInPictureWindow,
               !AutoDownloads.lastInputOpensElsewhere,
               let front = NSApp.keyWindow?.firstResponder as? WKWebView,
               let asking = LeavePrompt.everyPage.first(where: { $0.existingWeb === front }),
-              asking === extensionParent || asking.extensionParent === self,
+              asking === extensionParent || asking.extensionParent === self
+                || asking.extensionParent != nil && asking.extensionParent === extensionParent,
               asking.hasRecentUserInput, !asking.isPictureInPictureWindow,
               Popup.firstForInput(true, input: AutoDownloads.lastInput, last: &asking.popupInput) else { return }
         _ = LeavePrompt.bringForward(self)

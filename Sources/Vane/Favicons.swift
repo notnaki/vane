@@ -601,9 +601,9 @@ import VaneCore
             }
             guard let href = entry["href"] else { return nil }
             let embedded = isEmbedded(href)
-            if embedded { room -= href.utf8.count }
-            guard embedded ? room >= 0 : href.utf8.count <= 8192, let url = URL(page: href),
+            guard href.utf8.count <= (embedded ? room : 8192), let url = URL(page: href),
                   embedded || ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+            if embedded { room -= href.utf8.count }
             var type = entry["type"] ?? ""
             if embedded, type.isEmpty { type = String(href.dropFirst(5).prefix { $0 != ";" && $0 != "," }) }
             return Declaration(url: url, rel: entry["rel"] ?? "icon", sizes: entry["sizes"] ?? "", type: type)
