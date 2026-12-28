@@ -161,6 +161,23 @@ import XCTest
         XCTAssertEqual(host.userScripts.saved(path).worlds.count, 1)
     }
 
+    /// A background page never asks for "startup.restore", so its version is kept here.
+    func testAnExtensionWithABackgroundPageHearsOfAnUpdateOnce() async throws {
+        try manifest(version: "2.0")
+        let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: folder))
+        ExtensionStartup.update(owner: context.uniqueIdentifier, profileID: profile) {
+            $0.installed = true
+            $0.version = "1.0"
+            $0.menus = [ExtensionStartup.Menu(id: "old", item: "{}")]
+        }
+        func told() throws -> [String: String]? {
+            try ExtensionStartup.answer("startup.installed", ["reason": "install"], extras: ExtensionExtrasState(), for: context, profileID: profile) as? [String: String]
+        }
+        XCTAssertEqual(try told(), ["reason": "update", "previousVersion": "1.0"])
+        XCTAssertNil(try told(), "turned off and on again")
+        XCTAssertTrue(ExtensionStartup.state(owner: context.uniqueIdentifier, profileID: profile).menus.isEmpty)
+    }
+
     func testNavigationsAndMessagesAsInChrome() async throws {
         let server = try NavigationHTTPFixture()
         defer { server.stop() }

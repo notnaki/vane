@@ -3666,8 +3666,9 @@ package struct TitleReveal: Equatable, Sendable {
             // Still awaiting its navigation, it came from the document on screen: the step before
             // this one on a single-page site, or an address sent for something else.
             if !sent.awaitingNavigation, !sent.guess { account = sent.account; guessed = false }
-            // Both guesses: the only field of its page is the better one.
-            else if account.isEmpty || !sent.awaitingNavigation { step = sent.account; account = ""; guessed = false }
+            // Both guesses: the only field of its page is the better one, unless this one holds an
+            // address, which may be another person's than the one that page was sent.
+            else if account.isEmpty || !sent.awaitingNavigation && !account.contains("@") { step = sent.account; account = ""; guessed = false }
         }
         // A field that only looks like the name, such as a phone number: a saved login with this
         // password is what the form is about, whatever else it holds.
@@ -3681,17 +3682,18 @@ package struct TitleReveal: Equatable, Sendable {
 
     @discardableResult
     private func acceptUsernameStep(account: String, target: String?, origin: PasswordOrigin, guess: Bool) -> Bool {
-        let selectedExpiry = chosenAccount.flatMap { chosen -> Date? in
-            guard chosen.origin == origin, chosen.account.caseInsensitiveCompare(account) == .orderedSame,
-                  chosen.document == readingDocumentGeneration,
-                  chosen.target == target, chosen.expires > .now else { return nil }
-            return chosen.expires
+        let selected = chosenAccount.flatMap { chosen in
+            chosen.origin == origin && chosen.account.caseInsensitiveCompare(account) == .orderedSame
+                && chosen.document == readingDocumentGeneration
+                && chosen.target == target && chosen.expires > .now ? chosen : nil
         }
         // Typed usernames still carry into save prompts. Only a choice in this exact
-        // main-document username target authorizes the next page to read a secret.
-        let allowed = selectedExpiry != nil
+        // main-document username target authorizes the next page to read a secret: the
+        // login that was chosen, in its own spelling, whatever the page made of it.
+        let allowed = selected != nil
         passwordContinuationFill = nil
-        passwordStep = (UUID(), origin, account, selectedExpiry ?? .now.addingTimeInterval(120), true, allowed, guess)
+        passwordStep = (UUID(), origin, selected?.account ?? account,
+                        selected?.expires ?? .now.addingTimeInterval(120), true, allowed, guess)
         return allowed
     }
 

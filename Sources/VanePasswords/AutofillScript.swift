@@ -358,7 +358,7 @@ import vane
           return el.type === 'text' && wasShown.has(el) && (!!passwordPurpose(el) || namedPassword(el));
         }
         function namedPassword(el) {
-          return /pass|pwd|senha|contrase|kennwort|parol|sifre|şifre|wachtwoord|hasl|heslo|jelsz|пароль|密码|密碼|暗証/i.test(named(el));
+          return /pass|pwd|senha|contrase|kennwort|parol|sifre|şifre|wachtwoord|hasl|heslo|jelsz|пароль|密码|密碼/i.test(named(el));
         }
         function named(el) { return el.name + ' ' + el.id + ' ' + (el.getAttribute('aria-label') || ''); }
         // A trap for robots or another step's field can sit hidden next to the real one.
