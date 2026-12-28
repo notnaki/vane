@@ -110,6 +110,10 @@ extension Feeds {
         assert("a page that is not a feed parses to nothing", parse(xml("<html><body>hi</body></html>")) == nil)
         assert("…and neither do arbitrary bytes", parse(Data([0xff, 0x00, 0x13])) == nil)
 
+        let archive = xml("<rss><channel><title>L</title><item><link>https://ex.com/new</link></item><item><title>"
+            + String(repeating: "x", count: maxBytes))
+        assert("a feed longer than Vane reads still has its newest posts, and a broken one has none",
+               parse(archive.prefix(maxBytes))?.entries.map(\.url) == ["https://ex.com/new"] && parse(archive.prefix(100)) == nil)
         let blank = parse(xml("\r\n\n<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>B</title></channel></rss>"))
         assert("a blank line before the XML declaration does not hide a feed", blank?.title == "B")
         let untitled = parse(xml("<rss version=\"2.0\"><channel><title>S</title><description>About S</description><item><link>https://ex.com/p</link><description>&lt;p&gt;Hello &lt;b&gt;there&lt;/b&gt;&lt;/p&gt;</description></item></channel></rss>"))

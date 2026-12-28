@@ -36,7 +36,8 @@ package enum Feeds {
 
     /// How many entries a feed folder holds. A feed is a stream; past this it's an archive.
     package static let cap = 25
-    /// A feed bigger than this is not a feed anyone means to put in a sidebar.
+    /// How much of a feed or a page is read. A long-running podcast's feed goes on for many times
+    /// this, its newest episodes first.
     package static let maxBytes = 5_000_000
 
     /// The url, if it's somewhere a tab may go: http(s) with a host. A row is a tab, so never
@@ -51,7 +52,8 @@ package enum Feeds {
     }
 
     /// RSS 2.0, RSS 1.0 (RDF) or Atom, or nil when the body is none of those (an HTML page,
-    /// say, or a feed too broken to parse — a half-read feed would read as entries gone).
+    /// say, or a feed too broken to parse — a half-read feed would read as entries gone). One cut
+    /// at `maxBytes` ends mid-entry: the entries before it are whole.
     /// `base` is where it came from: a feed may name its pages relative to itself.
     package static func parse(_ data: Data, base: URL? = nil) -> Parsed? {
         let reader = Reader()
@@ -61,7 +63,7 @@ package enum Feeds {
         parser.shouldResolveExternalEntities = false
         parser.shouldProcessNamespaces = false
         parser.delegate = reader
-        guard parser.parse(), reader.isFeed else { return nil }
+        guard parser.parse() || data.count >= maxBytes && !reader.raws.isEmpty, reader.isFeed else { return nil }
         return reader.result()
     }
 
@@ -180,7 +182,7 @@ package enum Feeds {
     }
 
     /// GET a feed or page: an ephemeral session with no cookies, no credentials and no shared
-    /// cache, so a feed folder tells the site nothing about who is reading it. Capped at
+    /// cache, so a feed folder tells the site nothing about who is reading it. Stops at
     /// `maxBytes`. Returns the body and the url it finally came from.
     package static func get(_ url: URL, profileID: UUID) async -> Result<(Data, URL), GitHub.Trouble> {
         guard web(url.absoluteString) != nil else { return .failure(.badQuery) }
@@ -205,11 +207,10 @@ package enum Feeds {
             let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else { return .failure(.offline) }
             guard (200..<300).contains(http.statusCode) else { return .failure(.refused(http.statusCode)) }
-            if http.expectedContentLength > maxBytes { return .failure(.refused(413)) }
             var data = Data()
             for try await byte in bytes {
                 data.append(byte)
-                if data.count > maxBytes { return .failure(.refused(413)) }
+                if data.count == maxBytes { break }
             }
             return .success((data, http.url ?? url))
         } catch {
