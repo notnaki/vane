@@ -1193,6 +1193,18 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         }
     }
 
+    /// Its page after "That password is incorrect". Anywhere else the same field is a new password.
+    func testMicrosoftsPasswordFieldStillTakesTheSavedLoginAfterARefusal() async throws {
+        for (address, fills) in [("https://login.live.com/ppsecure/post.srf", true), ("https://login.example.test/", false)] {
+            let (web, _) = try await fixture("""
+                <form method=post><input type=hidden name=login value=ada>
+                <input id=passwordEntry name=passwd type=password autocomplete=new-password></form>
+                """, url: URL(string: address)!)
+            expectEqual(try await fill(web), fills, address)
+            expectEqual(try await js(web, "passwordEntry.value") as? String, fills ? "fixture-secret" : "", address)
+        }
+    }
+
     func testAnEmailOnlyFirstStepIsRememberedForThePasswordStep() async throws {
         for (name, guess) in [("email", true), ("loginEmail", false)] {
             let (web, capture) = try await fixture("<form><input type=email name=\(name) value=ada@example.test></form>")

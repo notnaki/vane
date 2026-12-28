@@ -346,6 +346,8 @@ import vane
         }
         function passwordPurpose(el) {
           if (hasRole(el, 'current-password')) return 'current';
+          // Microsoft's sign-in calls its one password new once it has refused a try.
+          if (el.id === 'passwordEntry' && el.name === 'passwd' && topOrigin === 'https://login.live.com') return 'current';
           if (hasRole(el, 'new-password')) return 'new';
           var name = el.name + ' ' + el.id + ' ' + (el.getAttribute('aria-label') || '');
           if (/current|old|existing/i.test(name)) return 'current';
