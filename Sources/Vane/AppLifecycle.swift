@@ -382,6 +382,7 @@ package enum QuitAsk {
     /// Quit, closing each sheet first the way its own Cancel would. `after` runs back here,
     /// which happens only when the quit did not, or is still finishing its saves.
     package func terminateClosingSheets(then after: @escaping @MainActor () -> Void) {
+        NotificationCenter.default.post(name: Self.savesDrafts, object: nil)   // one may be written in a sheet
         for window in NSApp.windows where window.isVisible {
             if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
         }

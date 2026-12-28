@@ -208,17 +208,19 @@ private struct EaselEditor: View {
             session.pruneLiveItems()
         }
         .sheet(item: $editing) { item in
-            EaselItemEditor(item: item) { updated in
-                let saved = await session.editPersisted { board in
-                    if let index = board.items.firstIndex(where: { $0.id == updated.id }) {
-                        board.items[index] = EaselItemLayout.merging(updated, from: item, into: board.items[index])
-                    }
-                    else { board.items.append(session.placed(updated, in: board)) }
-                }
+            EaselItemEditor(item: item, draft: { updated in
+                if updated != item { session.edit { put(updated, from: item, on: &$0) } }
+            }) { updated in
+                let saved = await session.editPersisted { put(updated, from: item, on: &$0) }
                 if saved { selected = updated.id }
                 return saved
             }
         }
+    }
+    private func put(_ updated: EaselItem, from original: EaselItem, on board: inout EaselBoard) {
+        if let index = board.items.firstIndex(where: { $0.id == updated.id }) {
+            board.items[index] = EaselItemLayout.merging(updated, from: original, into: board.items[index])
+        } else { board.items.append(session.placed(updated, in: board)) }
     }
     private var toolbar: some View {
         HStack(spacing: 3) {
@@ -798,6 +800,7 @@ struct EaselStroke: View {
 
 private struct EaselItemEditor: View {
     @State var item: EaselItem
+    let draft: (EaselItem) -> Void
     let save: @MainActor (EaselItem) async -> Bool
     @Environment(\.dismiss) private var dismiss
     private static let invalidText = "Enter a valid http or https address."
@@ -805,6 +808,9 @@ private struct EaselItemEditor: View {
     @State private var invalid = false
     @State private var saveFailed = false
     @State private var saving = false
+    private var hasInvalidSource: Bool {
+        (item.kind == .link || !item.source.isEmpty) && EaselItem.webURL(item.source) == nil
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(item.kind == .note ? "Write a note" : "Edit item").font(.title2.weight(.semibold))
@@ -828,7 +834,7 @@ private struct EaselItemEditor: View {
                 Button("Save") {
                     item.source = item.source.trimmingCharacters(in: .whitespacesAndNewlines)
                     saveFailed = false
-                    invalid = (item.kind == .link || !item.source.isEmpty) && EaselItem.webURL(item.source) == nil
+                    invalid = hasInvalidSource
                     if invalid { axAnnounce(Self.invalidText); return }
                     saving = true
                     Task { @MainActor in
@@ -838,6 +844,10 @@ private struct EaselItemEditor: View {
                 }.keyboardShortcut(.defaultAction).disabled(saving)
             }
         }.padding(24).frame(width: 430)
+            // Quit closes the sheet: what is written in it goes on the board, as an open text box does.
+            .onReceive(NotificationCenter.default.publisher(for: AppLifecycle.savesDrafts)) { _ in
+                if !saving, !hasInvalidSource { draft(item) }
+            }
     }
 }
 
