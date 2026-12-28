@@ -151,6 +151,24 @@ import VaneCore
         }
     }
 
+    /// Every close sent the whole list again, up to two thousand tabs.
+    func testOneMoreClosedTabIsTheOnlyOneSent() async throws {
+        let (_, defaults, manager, adapter) = try fixture("one")
+        let (_, _, _, other) = try fixture("other")
+        let pid = manager.profiles[0].id, key = ProfileManager.defaultsKey("archivedTabs", pid)
+        var closed = (0..<3).map { Archive.Entry(url: "https://closed.example/\($0)", title: "\($0)", at: Date(timeIntervalSince1970: 1_700_000_000 - Double($0) * 60)) }
+        defaults.set(try JSONEncoder().encode(closed), forKey: key)
+        let before = try await adapter.capture([.recentlyClosedTabs])
+        closed.insert(Archive.Entry(url: "https://closed.example/new", title: "new", at: Date(timeIntervalSince1970: 1_700_000_100)), at: 0)
+        defaults.set(try JSONEncoder().encode(closed), forKey: key)
+        let after = try await adapter.capture([.recentlyClosedTabs])
+        XCTAssertEqual(after.filter { !before.contains($0) }.count, 1)
+        try await other.apply(after, deleted: [], enabled: [.recentlyClosedTabs])
+        XCTAssertEqual(other.remoteRecentlyClosedTabs.map(\.url.absoluteString), closed.map(\.url))
+        try await other.apply(Array(after.dropFirst()), deleted: [after[0]], enabled: [.recentlyClosedTabs])
+        XCTAssertEqual(other.remoteRecentlyClosedTabs.map(\.url.absoluteString), closed.dropFirst().map(\.url))
+    }
+
     func testOtherDeviceTabsNeverChangeLocalSession() async throws {
         let (dir, _, manager, adapter) = try fixture("other")
         let id = manager.profiles[0].id
