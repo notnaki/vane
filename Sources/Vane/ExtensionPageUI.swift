@@ -157,12 +157,15 @@ import VaneCore
         return (action.sourceFrame as WKFrameInfo?)?.securityOrigin.host.lowercased() == host
     }
 
-    /// An action popup and a side panel open their own new-window links. An options window has
-    /// no delegate that does, and WebKit drops the link.
+    /// A plain `window.open` is a tab, as in Chrome: WebKit's delegate for an action popup
+    /// opens a browser window for each. One that asks for a small window stays that delegate's;
+    /// an options window has none, and WebKit drops the link.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let original = originalUIDelegate,
-           original.responds(to: NSSelectorFromString("webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:")) {
+        let original = originalUIDelegate.flatMap {
+            $0.responds(to: NSSelectorFromString("webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:")) ? $0 : nil
+        }
+        if let original, !isOwn(action) || Popup.placement(features: windowFeatures, userInitiated: true) == .window {
             return original.webView?(webView, createWebViewWith: configuration, for: action, windowFeatures: windowFeatures)
         }
         if isEnabled(), isOwn(action), let url = action.request.url { openLink(url) }
