@@ -388,11 +388,11 @@ import vane
         }
         function named(el) { return el.name + ' ' + el.id + ' ' + (el.getAttribute('aria-label') || ''); }
         // Whether anything calls it a password, its label too, and what else it goes by: tells the
-        // code after a sign-in from the password asked for again. One with no name is itself alone.
+        // code after a sign-in from the password asked for again. The label first: ids are often made up anew.
         function askedFor(p) {
-          var says = Array.from(p.pass.labels || []).map(function (label) { return label.textContent; }).join(' ') + ' ' + p.pass.placeholder;
+          var says = (Array.from(p.pass.labels || []).map(function (label) { return label.textContent; }).join(' ') + ' ' + p.pass.placeholder).trim();
           return { named: !!p.user || !!passwordPurpose(p.pass) || namedPassword(p.pass) || (saysPassword(says) && !/code|one.?time/i.test(says)),
-            field: named(p.pass).trim() || '#' + fieldID(p.pass) };
+            field: says || named(p.pass).trim() || '#' };
         }
         // A trap for robots or another step's field can sit hidden next to the real one.
         function shownFirst(list, test, scrolled) {
@@ -696,6 +696,7 @@ import vane
         // Only while the list is actually up. A scroll handler that posts on every wheel
         // event of every page, forever, is a message per frame for a list that is not there.
         listen(window, 'scroll', credentialListener('scroll', function () {
+          if (formless) formless.scrolled = true;
           if (listOpen) { send({ dismiss: 'scroll' }); }
         }), true);
         // A single-page app changes the form under us without a navigation.
@@ -791,7 +792,7 @@ import vane
           var p = pair(rootFor(el), true, true);
           if (!p || !p.pass || !p.pass.value) return;
           if (otherWay) dropFormless();
-          formless = { form: p.pass.form, pass: p.pass, scrolled: !shown(p.pass), y: window.scrollY, token: token(p), asked: askedFor(p),
+          formless = { form: p.pass.form, pass: p.pass, scrolled: !shown(p.pass), token: token(p), asked: askedFor(p),
             account: p.user ? p.user.value : carriedAccount(p),
             guess: p.guess, lone: p.lone, password: p.pass.value, current: p.current, sets: p.sets, at: Date.now() };
           formless.held = window === topWindow && !frameCopy && !otherWay && lastOffered !== signatureOf(formless);
@@ -803,7 +804,7 @@ import vane
           if (!a) return;
           if (Date.now() - a.at > 30000) { dropFormless(); return; }
           // A sheet that slid away below is gone; a field out of sight at the press, or scrolled away since, is not.
-          if (a.pass.isConnected && shown(a.pass, a.scrolled || a.y !== window.scrollY)) return;
+          if (a.pass.isConnected && shown(a.pass, a.scrolled)) return;
           // A password still on screen is a retry, an error or a re-render: not a success.
           if (passwords.some(function (el) { return el !== a.pass && el.isConnected && shown(el); })) { dropFormless(); return; }
           formless = null;
