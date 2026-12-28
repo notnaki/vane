@@ -75,6 +75,16 @@ import SwiftUI
         XCTAssertEqual(pasted.text, file.lastPathComponent)
         XCTAssertEqual(NSBitmapImageRep(data: try XCTUnwrap(pasted.image))?.pixelsWide,
                        NSBitmapImageRep(data: try XCTUnwrap(imageItem().image))?.pixelsWide)
+        // A file that is no picture is its name, not its icon.
+        let report = NSPasteboardItem()
+        report.setString("file:///tmp/report.docx", forType: .fileURL)
+        report.setString("report.docx", forType: .string)
+        report.setData(try XCTUnwrap(icon.tiffRepresentation), forType: .tiff)
+        clipboard.clearContents()
+        XCTAssertTrue(clipboard.writeObjects([report]))
+        session.paste(from: clipboard)
+        XCTAssertEqual(session.board?.items.last?.kind, .note)
+        XCTAssertEqual(session.board?.items.last?.text, "report.docx")
     }
     func testUndoWhileTypingIsTheTextsBeforeItIsTheBoards() throws {
         TestEnvironment.prepare()

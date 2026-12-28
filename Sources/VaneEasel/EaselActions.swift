@@ -62,12 +62,13 @@ extension EaselSession {
         }
     }
     package func paste(from clipboard: NSPasteboard = .general) {
-        // Finder copies a file with its icon, which NSImage would take for the picture.
+        // Finder copies a file with its icon, which NSImage would take for the picture. A file
+        // that is no picture goes in as its name.
         let files = clipboard.readObjects(forClasses: [NSURL.self], options: [
             .urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: NSImage.imageTypes]) as? [URL] ?? []
         if !files.isEmpty {
             for file in files { addPicture(file) }
-        } else if let image = NSImage(pasteboard: clipboard) {
+        } else if clipboard.types?.contains(.fileURL) != true, let image = NSImage(pasteboard: clipboard) {
             perform { add(try EaselWindow.imageItem(image)) }
         } else if let text = clipboard.string(forType: .string) {
             let url = EaselItem.webURL(text.trimmingCharacters(in: .whitespacesAndNewlines))
