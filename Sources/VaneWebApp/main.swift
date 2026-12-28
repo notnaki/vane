@@ -35,7 +35,7 @@ import WebKit
     var lastInput: TimeInterval = 0
     weak var lastInputWindow: NSWindow?
     var spentInput: TimeInterval = 0
-    /// When Open Link in New Window, or the like, was last chosen in a page's menu.
+    /// When Open Link, Open Link in New Window or the like was last chosen in a page's menu.
     var menuOpensAt: TimeInterval = -5
     /// Who a download question is about: a site in a page, and whether it is the page's own.
     struct DownloadSite: Hashable { let page: ObjectIdentifier, host: String, own: Bool }
@@ -97,12 +97,13 @@ import WebKit
             }
             return event
         }
-        // Open Link in New Window: a choice in the page's own menu, however long it was open and
-        // whichever frame the link is in.
+        // Open Link and Open Link in New Window: a choice in the page's own menu, however long it
+        // was open and whichever frame the link is in.
         NotificationCenter.default.addObserver(forName: NSMenu.willSendActionNotification, object: nil, queue: nil) { note in
             nonisolated(unsafe) let item = note.userInfo?["MenuItem"] as? NSMenuItem
             MainActor.assumeIsolated {
-                if item?.identifier?.rawValue.hasSuffix("InNewWindow") == true { self.menuOpensAt = ProcessInfo.processInfo.systemUptime }
+                guard let id = item?.identifier?.rawValue, id == "WKMenuItemIdentifierOpenLink" || id.hasSuffix("InNewWindow") else { return }
+                self.menuOpensAt = ProcessInfo.processInfo.systemUptime
             }
         }
     }
@@ -437,8 +438,10 @@ import WebKit
     /// A page opens a window, or a link in the browser, only after a click or key. WebKit forgets
     /// one while the page waits for its server: the page's own window has it for as long as in Chrome.
     func isClicked(_ action: WKNavigationAction, in w: WKWebView) -> Bool {
-        isUserInitiated(action) || isOwn(action.sourceFrame, in: w) && lastInput != spentInput
-            && lastInputWindow != nil && lastInputWindow === w.window && ProcessInfo.processInfo.systemUptime - lastInput < 5
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - menuOpensAt < 5 { menuOpensAt = -5; return true }
+        return isUserInitiated(action) || isOwn(action.sourceFrame, in: w) && lastInput != spentInput
+            && lastInputWindow != nil && lastInputWindow === w.window && now - lastInput < 5
     }
 
     /// The page itself, or a frame of its own site in it. A frame without a site (empty host) isn't.
@@ -512,7 +515,7 @@ import WebKit
 
     /// A new page in a window gets no click made on the one before it.
     func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) {
-        if lastInputWindow === w.window { spentInput = lastInput }
+        if lastInputWindow === w.window { spentInput = lastInput; menuOpensAt = -5 }
         if w === web { touched = false }
         downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(w) }
         if w === web, w.url.map({ WebAppRules.inScope($0, scope: scope) }) != true { NSApp.dockTile.badgeLabel = nil }
@@ -710,10 +713,7 @@ import WebKit
     func webView(_ w: WKWebView, createWebViewWith config: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // Before there is a window, or an empty one stays behind.
-        if leavesForAnotherApp(action, from: w) { return nil }
-        let fromMenu = action.navigationType == .other && ProcessInfo.processInfo.systemUptime - menuOpensAt < 5
-        if fromMenu { menuOpensAt = -5 }
-        guard fromMenu || isClicked(action, in: w) else { return nil }
+        if leavesForAnotherApp(action, from: w) || !isClicked(action, in: w) { return nil }
         // A plain link with target=_blank: in scope it stays here, else the browser.
         // A page's own blob: or data: opens as a window: nothing else can open one.
         if action.navigationType == .linkActivated, let url = action.request.url,
