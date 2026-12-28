@@ -120,6 +120,11 @@ import XCTest
         XCTAssertFalse(try typed("two words").upgraded, "the search engine was not typed")
         XCTAssertEqual(offered(typed: true), http)
         XCTAssertNil(offered(typed: false), "another load of the site was never upgraded")
+        HTTPSOnly.enabled = false
+        XCTAssertNil(offered(typed: true), "a server that never answers is not waited for twice")
+        let refused = NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost)
+        XCTAssertEqual(HTTPSOnly.downgradeOffer(after: refused, url: https, typed: true, profileID: normal, now: now), http)
+        HTTPSOnly.enabled = true
         HTTPSOnly.allow(host: "probe.example", profileID: normal)
         XCTAssertEqual(try typed("probe.example/path").url, http, "already agreed to")
         HTTPSOnly.forget(host: "probe.example", profileID: normal)

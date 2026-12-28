@@ -175,8 +175,7 @@ extension Tab {
         go(url)
     }
 
-    /// `upgraded`: https is Vane's own guess, so a server that never answers there is given up on sooner.
-    package func go(_ url: URL, upgraded: Bool = false) {
+    package func go(_ url: URL) {
         // WebKit can execute these without asking the navigation delegate. Guard before
         // recovery, page-state changes, or creating/loading the web view.
         guard !Search.isJavaScriptURL(url.absoluteString) else { return }
@@ -208,7 +207,7 @@ extension Tab {
         // away and `WKWebView.url` is further still, and the width of that gap is the whole
         // point of the flag. See `Tab.hasEverLoaded`.
         hasEverLoaded = true
-        guard url.isFileURL else { expectNavigation(web.load(upgraded ? HTTPSOnly.request(url) : URLRequest(url: url))); return }
+        guard url.isFileURL else { expectNavigation(web.load(URLRequest(url: url))); return }
         // Set before the load, not on didFinish: a PDF never reports a title, and the row
         // must not sit there as "New Tab" for as long as the file takes to render. A page still on
         // screen keeps its own name until the file replaces it: it may stay (unsaved changes, or

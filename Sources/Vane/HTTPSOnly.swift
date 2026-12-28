@@ -386,6 +386,8 @@ import VaneCore
         if typed {
             // A site that has shown a page on https since Vane started is down, not only on http.
             guard commits[profileID]?[canonical(host)] == nil else { return nil }
+            // One that never answered would keep you waiting as long again on http.
+            guard enabled || e.code != NSURLErrorTimedOut else { return nil }
         } else {
             guard let at = attempts[profileID]?[canonical(host)], now.timeIntervalSince(at) < attemptHorizon else { return nil }
         }
