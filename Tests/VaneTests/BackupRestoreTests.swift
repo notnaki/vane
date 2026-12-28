@@ -348,6 +348,16 @@ import VaneCore
         XCTAssertEqual(try BackupRestore(library: target.library).recoverAtLaunch(), .none)
         XCTAssertEqual(try target.library.capture(reason: .manual).files, before.files)
     }
+    func testARecoveryPointCutOffByAQuitIsRemovedAtTheNextLaunch() throws {
+        let target = try fixture(), points = target.root.appendingPathComponent("Recovery/Points")
+        let point = try BackupRecovery(library: target.library).save(target.library.capture(reason: .automatic))
+        let partial = points.appendingPathComponent(".backup-\(UUID().uuidString)")
+        let file = target.root.appendingPathComponent(".backup-\(UUID().uuidString)"), other = target.root.appendingPathComponent(".backup-owner")
+        for url in [partial, file, other] { try Data("part of a library".utf8).write(to: url) }
+        XCTAssertEqual(try BackupRestore(library: target.library).recoverAtLaunch(), .none)
+        for url in [partial, file] { XCTAssertFalse(FileManager.default.fileExists(atPath: url.path)) }
+        for url in [point.url, other] { XCTAssertTrue(FileManager.default.fileExists(atPath: url.path)) }
+    }
     func testCorruptedStagedBytesNeverTouchCurrentLibrary() throws {
         let source = try fixture(), target = try fixture()
         let before = try target.library.capture(reason: .manual)

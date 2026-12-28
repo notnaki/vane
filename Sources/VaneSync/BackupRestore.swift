@@ -107,6 +107,13 @@ package final class BackupRestore {
         where name.hasPrefix("Staging-") || name.hasPrefix("Finished-") {
             try? FileManager.default.removeItem(at: recoveryRoot.appendingPathComponent(name))
         }
+        // Nor what `BackupIO.write` had of a recovery point, or of a restored file, when Vane quit.
+        for folder in [recoveryRoot.appendingPathComponent("Points"), library.directory] {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            where name.hasPrefix(".backup-") && UUID(uuidString: String(name.dropFirst(8))) != nil {
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+            }
+        }
         guard FileManager.default.fileExists(atPath: pending.path) else { return .none }
         try BackupIO.directory(recoveryRoot); try BackupIO.directory(pending)
         var journal = try readJournal()
