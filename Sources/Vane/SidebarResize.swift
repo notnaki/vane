@@ -368,7 +368,7 @@ struct SidebarHandle: View {
             .accessibilityValue("\(Int(presentedWidth)) points")
             .accessibilityHint("Drag to resize the sidebar. Double-click to reset it.")
             // Adjustable, as `SplitDivider` is: it was a button that did nothing when pressed.
-            .accessibilityAdjustableAction { step($0 == .increment ? 20 : -20) }
+            .accessibilityAdjustableAction { step($0 == .increment ? 20 : -20, announced: false) }
             .accessibilityAction(named: "Widen Sidebar") { step(20) }
             .accessibilityAction(named: "Narrow Sidebar") { step(-20) }
             .accessibilityAction(named: "Reset Sidebar Width") {
@@ -379,7 +379,8 @@ struct SidebarHandle: View {
             .offset(x: presentedWidth - Self.hitTestWidth)
     }
 
-    private func step(_ delta: CGFloat) {
+    /// `announced`: VoiceOver says an adjusted control's new value by itself.
+    private func step(_ delta: CGFloat, announced: Bool = true) {
         _ = (store.window as? VaneWindow)?.cancelSidebarResize()
         let proposed = presentedWidth + delta
         let next = store.window?.contentView.map {
@@ -389,6 +390,6 @@ struct SidebarHandle: View {
             sidebar.width = next
         }
         sidebar.save()
-        axAnnounce("Sidebar \(Int(sidebar.width)) points wide.")
+        if announced { axAnnounce("Sidebar \(Int(sidebar.width)) points wide.") }
     }
 }

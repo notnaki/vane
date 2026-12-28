@@ -254,6 +254,7 @@ import Foundation
         let admitted = generation
         if busy { await withCheckedContinuation { completionWaiters.append($0) } }
         guard !removalInProgress, generation == admitted else { return }
+        lastError = nil
         guard canEnable else { lastError = "This Vane build is not provisioned for iCloud. Use an iCloud-enabled signed build."; return }
         do {
             if try await checkPendingRemoval() { return }
@@ -744,6 +745,7 @@ import Foundation
         let token = generation
         if busy { await withCheckedContinuation { completionWaiters.append($0) } }
         guard !removalInProgress, generation == token else { return }
+        lastError = nil
         do {
             if try await checkPendingRemoval() { return }
             guard generation == token else { return }

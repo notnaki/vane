@@ -134,8 +134,8 @@ import AppKit
     /// VoiceOver would otherwise read the position as a bare number of seconds.
     private func describePosition() {
         guard NSWorkspace.shared.isVoiceOverEnabled else { return }
-        seek.setAccessibilityValueDescription(Duration.seconds(seek.doubleValue - seek.minValue)
-            .formatted(.units(width: .wide)))
+        let elapsed = seek.doubleValue - seek.minValue
+        seek.setAccessibilityValueDescription(elapsed < 1e9 ? Duration.seconds(elapsed).formatted(.units(width: .wide)) : nil)
     }
 
     func updateVisibility(pointer: NSPoint) {

@@ -231,9 +231,10 @@ struct ChromeMenuTypeahead {
             guard text.unicodeScalars.allSatisfy({
                 !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value)
             }) else { return false }
+            let before = selection.index
             selection.select(typeahead.match(text, at: event.timestamp,
-                                              titles: items.map(\.title), current: selection.index))
-            announceSelection()
+                                              titles: items.map(\.title), current: before))
+            if selection.index != before { announceSelection() }
         }
         return true
     }
