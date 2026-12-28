@@ -117,16 +117,18 @@ import XCTest
         let first = try XCTUnwrap(URL(string: site + "1")), second = try XCTUnwrap(URL(string: site + "2"))
         let tab = Tab(.init(id: UUID(), spaceID: Local.space, url: first, title: "Local"))
         let web = tab.webView
-        try await wait("the first page") { !web.isLoading && web.backForwardList.currentItem?.url == first }
-        web.load(URLRequest(url: second))
-        try await wait("the second page") { !web.isLoading && web.backForwardList.currentItem?.url == second }
-        web.perform(NSSelectorFromString("_killWebContentProcessAndResetState"))
-        try await wait("its process is gone") { tab.recoverWhenShown && web.url == nil }
-        // Shown again: iOS puts the new process to sleep where nobody sees its page.
+        // Shown, but for the moment its process dies: iOS puts it to sleep where nobody sees its page.
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 500))
         window.isHidden = false
         window.addSubview(web)
         defer { web.removeFromSuperview(); window.isHidden = true }
+        try await wait("the first page") { !web.isLoading && web.backForwardList.currentItem?.url == first }
+        web.load(URLRequest(url: second))
+        try await wait("the second page") { !web.isLoading && web.backForwardList.currentItem?.url == second }
+        web.removeFromSuperview()
+        web.perform(NSSelectorFromString("_killWebContentProcessAndResetState"))
+        try await wait("its process is gone") { tab.recoverWhenShown && web.url == nil }
+        window.addSubview(web)
         tab.recover()
         try await wait("the page is back") { !web.isLoading && web.url == second }
         XCTAssertEqual(web.backForwardList.backList.map { $0.url }, [first])
