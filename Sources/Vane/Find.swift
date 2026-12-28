@@ -487,7 +487,8 @@ private struct FindBarBody: View {
         // Not while you are writing on the page: a search would take the caret from there, for
         // words you may not be after. Return finds them.
         .onAppear {
-            session.stepping = !session.query.isEmpty && tab.editableFocused
+            // ⌘G opened the bar with a search of its own (`advance`): that stays set.
+            if !session.query.isEmpty, tab.editableFocused { session.stepping = true }
             text = session.query
             ready = true
         }

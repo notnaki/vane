@@ -625,8 +625,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 
 /// The same as the item fires: nil over a website's dialog, a new window when none is left.
 @MainActor private func spaceTarget() -> TabStore? {
-    guard let main = Windows.main else { return Windows.openIfNone() }
-    return Windows.commandTarget === main ? spaceStore() : nil
+    guard Windows.main != nil else { return Windows.openIfNone() }
+    return Windows.commandTarget.flatMap { $0.isPrivate ? nil : $0 }
 }
 
 @MainActor private final class SpaceTicks: NSObject, NSMenuDelegate {
