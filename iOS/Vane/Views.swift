@@ -1078,6 +1078,7 @@ struct SearchSheet: View {
     @State private var picked: Match?
     @State private var field: UITextField?
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.scenePhase) private var phase
     private var text: String { browser.query }
 
     var body: some View {
@@ -1250,6 +1251,8 @@ struct SearchSheet: View {
         let today = folders.filter(\.today)
         let recent = space?.isIncognito == true ? [] : browser.recentPages(6)
         VStack(alignment: .leading, spacing: 8) {
+            // Read, so that this is asked again when you come back with something copied in another app.
+            let _ = phase
             if UIPasteboard.general.hasStrings || UIPasteboard.general.hasURLs {
                 // The system's paste button reads the clipboard without the paste prompt; it goes straight there.
                 PasteButton(payloadType: Pasted.self) { pasted in
