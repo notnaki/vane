@@ -49,7 +49,8 @@ package struct FavouritePreviewContext: Hashable, Sendable {
     package var entryURL: URL {
         if service == .github {
             var components = URLComponents(string: "https://github.com/pulls")!
-            components.queryItems = [URLQueryItem(name: "q", value: "is:open is:pr involves:@me sort:updated-desc")]
+            // `involves:` leaves out a review you were asked for, as in a pull request folder.
+            components.queryItems = [URLQueryItem(name: "q", value: "is:open is:pr (involves:@me OR review-requested:@me) sort:updated-desc")]
             return components.url!
         }
         if service == .calendar {

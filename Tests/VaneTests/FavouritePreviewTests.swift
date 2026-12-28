@@ -27,6 +27,21 @@ import WebKit
         XCTAssertTrue(snapshot.items.isEmpty)
     }
 
+    func testGitHubListsTheReviewsYouAreAskedForToo() async throws {
+        let context = try XCTUnwrap(FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://github.com/")!))
+        let script = DOMFavouritePreviewAdapter(service: .github).script + ".state"
+        let page = #"<meta name="user-login" content="ada"><div class="blankslate">No results matched your search.</div>"#
+        let older = URL(string: "https://github.com/pulls?q=is:open+is:pr+involves:@me")!
+        for (address, state) in [(context.entryURL, "empty"), (older, "unknown")] {
+            let web = WKWebView(frame: .zero)
+            web.loadHTMLString(page, baseURL: address)
+            try await compatibilityWait { !web.isLoading && web.url == address }
+            let found = try await web.evaluateJavaScript(script) as? String
+            XCTAssertEqual(found, state, address.absoluteString)
+        }
+        XCTAssertTrue(context.entryURL.query()?.contains("review-requested:@me") == true)
+    }
+
     func testCacheIsolatedByProfileAccountAndRouteAndExpires() throws {
         let a = try XCTUnwrap(FavouritePreviewContext(profileID: UUID(), url: URL(string: "https://mail.google.com/mail/u/0/")!))
         let b = try XCTUnwrap(FavouritePreviewContext(profileID: UUID(), url: a.siteURL))
