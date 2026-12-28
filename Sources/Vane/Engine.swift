@@ -2820,6 +2820,8 @@ package struct TitleReveal: Equatable, Sendable {
         let failed = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
             ?? requested ?? URL(string: address)
         guard let failed else { return }
+        // Only the address that was typed: a rule may have led the load to another one.
+        let typed = typed && failed.host == requested?.host
         // An https attempt we made ourselves that never connected. The honest page is the
         // https-only interstitial, which offers a way through; "the secure connection
         // failed" offers none.

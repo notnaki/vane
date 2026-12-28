@@ -1023,7 +1023,7 @@ final class TrafficLightRest: NSView {
     package static var fullScreenTab: Tab? {
         guard let page = NSApp.keyWindow?.firstResponder as? WKWebView,
               WebHost.fullScreenPicture(of: page) != nil else { return nil }
-        return TabStore.all.lazy.flatMap(\.tabs).first { $0.existingWeb === page } ?? WebsitePopupWindow.tab(showing: page)
+        return TabStore.all.lazy.flatMap(\.everyTab).first { $0.existingWeb === page } ?? WebsitePopupWindow.tab(showing: page)
     }
 
     /// A command that needs a window when there is none. Nil over a website's own popup,

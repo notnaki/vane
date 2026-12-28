@@ -160,9 +160,27 @@ enum StatusBar {
 
     /// An address reads from the left, also one with Hebrew or Arabic letters in it.
     nonisolated static func leftToRight(_ address: String) -> String { "\u{200E}" + address }
-    /// Where `display`'s text gives way in a narrow pane: never at the end of the host.
-    nonisolated static func cut(_ shown: String) -> Text.TruncationMode {
-        shown.hasPrefix("…") || shown.hasPrefix("http://…") ? .head : .tail
+    /// `display`'s text up to the end of the host, and the path after it.
+    nonisolated static func parts(_ raw: String) -> (host: String, path: String) {
+        let shown = display(raw)
+        guard URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines))?.host != nil else { return ("", shown) }
+        let start = shown.range(of: "://")?.upperBound
+        let host = shown[(shown.hasPrefix("http://") ? start : nil) ?? shown.startIndex...]
+        let end = host.firstIndex { "/?#".contains($0) } ?? shown.endIndex
+        return (String(shown[..<end]), String(shown[end...]))
+    }
+}
+
+/// A link's address in a narrow pane: the path gives way first, then the start of the host, never its end.
+struct LinkAddress: View {
+    let url: String
+    var body: some View {
+        let (host, path) = StatusBar.parts(url)
+        HStack(spacing: 0) {
+            if !host.isEmpty { Text(StatusBar.leftToRight(host)).truncationMode(.head).layoutPriority(1) }
+            if !path.isEmpty { Text(StatusBar.leftToRight(path)).truncationMode(.tail) }
+        }
+        .lineLimit(1)
     }
 }
 
@@ -207,11 +225,12 @@ struct StatusBarView: View {
                         Text(fullSplit ? "Cannot open " : "Open ")
                             .foregroundStyle(BarInk.text).fixedSize()
                     }
-                    let address = suffix == nil ? StatusBar.display(shown.url) : StatusBar.readable(shown.url)
-                    Text(StatusBar.leftToRight(address))
+                    Group {
+                        if suffix == nil { LinkAddress(url: shown.url) }
+                        else { Text(StatusBar.leftToRight(StatusBar.readable(shown.url))).lineLimit(1).truncationMode(.middle) }
+                    }
                         .fontWeight(suffix == nil ? .regular : .semibold)
                         .foregroundStyle(suffix == nil || Look.mac ? BarInk.text : .white)
-                        .lineLimit(1).truncationMode(suffix == nil ? StatusBar.cut(address) : .middle)
                     if let suffix {
                         Text(suffix + (fullSplit ? " (4 panes maximum)" : ""))
                             .foregroundStyle(BarInk.text).fixedSize()
