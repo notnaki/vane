@@ -221,6 +221,9 @@ extension Reader {
         "ul", "ol", "li", "figure", "figcaption", "img", "a", "em", "strong",
         "b", "i", "br", "hr", "sup", "sub", "dl", "dt", "dd",
         "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption",
+        // Formulas: a fraction or a power written out as plain letters says something else.
+        "math", "mrow", "mi", "mn", "mo", "ms", "mtext", "mspace", "mstyle", "mpadded", "mfrac", "msqrt", "mroot",
+        "msub", "msup", "msubsup", "munder", "mover", "munderover", "mmultiscripts", "mprescripts", "mtable", "mtr", "mtd",
     ]
 
     /// Enough for element content and for a double-quoted attribute value.
@@ -296,7 +299,7 @@ extension Reader {
         }
     }
 
-    /// How a list is numbered and a table's cells spread, the only other attributes kept.
+    /// How a list is numbered, a table's cells spread and a formula is set, the only other attributes kept.
     private static func layout(_ n: Node) -> String {
         var out = ""
         for key in ["start", "value", "colspan", "rowspan"] {
@@ -304,6 +307,9 @@ extension Reader {
         }
         if n.a?["reversed"] != nil { out += " reversed" }
         if let type = n.a?["type"], ["a", "A", "i", "I"].contains(type) { out += " type=\"\(type)\"" }
+        for key in ["display", "mathvariant", "linethickness", "stretchy"] {
+            if let value = n.a?[key] { out += " \(key)=\"\(esc(value))\"" }
+        }
         return out
     }
 
@@ -426,13 +432,14 @@ extension Reader {
       function T(e) { return e && e.tagName ? e.tagName.toUpperCase() : ''; }
       var DROP = {SCRIPT:1,STYLE:1,NOSCRIPT:1,IFRAME:1,FORM:1,BUTTON:1,INPUT:1,SELECT:1,
                   TEXTAREA:1,SVG:1,CANVAS:1,VIDEO:1,AUDIO:1,NAV:1,ASIDE:1,FOOTER:1,HEADER:1,
-                  OBJECT:1,EMBED:1,TEMPLATE:1,LABEL:1};
+                  OBJECT:1,EMBED:1,TEMPLATE:1,LABEL:1,ANNOTATION:1,'ANNOTATION-XML':1};
       var KEEP = {P:1,H1:1,H2:1,H3:1,H4:1,H5:1,H6:1,BLOCKQUOTE:1,PRE:1,CODE:1,UL:1,OL:1,LI:1,
                   FIGURE:1,FIGCAPTION:1,IMG:1,A:1,EM:1,STRONG:1,B:1,I:1,BR:1,HR:1,SUP:1,SUB:1,
                   DL:1,DT:1,DD:1,TABLE:1,THEAD:1,TBODY:1,TFOOT:1,TR:1,TH:1,TD:1,CAPTION:1};
 
       // A numbered list split by a picture goes on from 4, a countdown counts down, and a
       // heading over two columns stays over both.
+      var MATH = /^(MATH|MROW|MI|MN|MO|MS|MTEXT|MSPACE|MSTYLE|MPADDED|MFRAC|MSQRT|MROOT|MSUB|MSUP|MSUBSUP|MUNDER|MOVER|MUNDEROVER|MMULTISCRIPTS|MPRESCRIPTS|MTABLE|MTR|MTD)$/;
       var LAYOUT = {OL:['start','reversed','type'],LI:['value'],TD:['colspan','rowspan'],TH:['colspan','rowspan']};
 
       function txt(e) { return (e.textContent || '').replace(/\s+/g, ' ').trim(); }
@@ -582,8 +589,8 @@ extension Reader {
         // Layout tables retain prose without pretending their grid is article data.
         var table = /^(TABLE|THEAD|TBODY|TFOOT|TR|TH|TD)$/.test(tag) && n.closest('table');
         var data = table && table.querySelector('th,caption');
-        // An empty cell still holds its column.
-        var cell = data && (tag === 'TH' || tag === 'TD');
+        // An empty cell still holds its column, and an empty part of a formula its place in it.
+        var math = MATH.test(tag), cell = math || (data && (tag === 'TH' || tag === 'TD'));
         var name = n.getAttribute('id') || (tag === 'A' && n.getAttribute('name'));
         var place = name && places.has(name) && roots.indexOf(n) < 0 ? { e: '', a: { id: name } } : null;
         if (!cell && (code ? !kids.length : kids.every(blank))) { return place; }
@@ -593,9 +600,9 @@ extension Reader {
           return href ? { e: 'a', a: { href: n.href }, c: kids } : { e: '', c: kids };
         }
         if (table && !data) { return { e: tag === 'TD' ? 'p' : '', c: kids }; }
-        if (KEEP[tag]) {
+        if (KEEP[tag] || math) {
           var a;
-          (LAYOUT[tag] || []).forEach(function (k) {
+          (math ? ['display', 'mathvariant', 'linethickness', 'stretchy'] : LAYOUT[tag] || []).forEach(function (k) {
             var v = n.getAttribute(k), number = parseInt(v, 10);
             if (v !== null) { (a = a || {})[k] = number === number ? String(number) : v; }
           });

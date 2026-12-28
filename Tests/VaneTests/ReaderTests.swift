@@ -210,6 +210,13 @@ import XCTest
         let text = Reader.plainText(result.nodes)
         XCTAssertTrue(text.contains("START") && text.contains("LETTER") && text.contains("END"), text)
     }
+    func testFormulasKeepTheirShapeAndLoseTheirSource() async throws {
+        let formula = "<math display='inline'><semantics><mfrac><mn>1</mn><msup><mi>d</mi><mn>2</mn></msup></mfrac><annotation encoding='application/x-tex'>\\frac{1}{d^2}</annotation></semantics></math>"
+        let result = try await extraction("<article><p>The variance is \(formula) here. \(prose)</p><p>\(prose)</p></article>")
+        let html = Reader.render(result.nodes, base: nil)
+        XCTAssertTrue(html.contains("<math display=\"inline\"><mfrac><mn>1</mn><msup><mi>d</mi><mn>2</mn></msup></mfrac></math>"), html)
+        XCTAssertFalse(html.contains("frac{"), "the TeX it was written in")
+    }
     /// BBC News, DER SPIEGEL, NBC News and WIRED as they are today: pictures and adverts cut the text in pieces.
     func testAnArticleInPiecesIsReadFromTheFirstToTheLast() async throws {
         func piece(_ inner: String) -> String { "<div class='row'><div><div><div class='rich-text'>\(inner)</div></div></div></div>" }
