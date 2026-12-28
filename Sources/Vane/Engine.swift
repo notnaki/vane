@@ -3322,7 +3322,12 @@ package struct TitleReveal: Equatable, Sendable {
         // otherwise hand Vane any file it can read (a database, an archive) by name.
         if save, navigationResponse.response.url?.isFileURL == true { decisionHandler(.cancel); return }
         if save, let url = navigationResponse.response.url, HTTPSOnly.blocksDownload(url, profileID: profileID) {
-            decisionHandler(.cancel); return
+            decisionHandler(.cancel)
+            let name = navigationResponse.response.suggestedFilename
+            AutoDownloads.gate(self, web: w) { [weak self, weak w] allowed in
+                if allowed, let self { Downloads.manager(for: profileID).block(url, named: name, from: w) }
+            }
+            return
         }
         if navigationResponse.isForMainFrame, !save {
             navigationState.receiveDocumentResponse(navigationResponse.response, navigation: responseNavigation)

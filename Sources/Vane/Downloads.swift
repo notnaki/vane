@@ -857,6 +857,18 @@ import VaneCore
         return item
     }
 
+    /// One HTTPS-Only stops as its answer comes, before it is a download: a frame's, where no
+    /// page can say so. The list does, as Chrome's does, and Retry asks for it over https.
+    @discardableResult
+    func block(_ url: URL, named name: String?, from web: WKWebView?) -> Item? {
+        guard !invalidated else { return nil }
+        let name = FileName.safe(name ?? url.lastPathComponent)
+        let item = add(Record(name: name.isEmpty ? url.host() ?? "Download" : name, source: url, state: "failed",
+                              reason: "HTTPS-Only blocked this download: the site sends it without HTTPS.", sourceMethod: "GET"))
+        item.sourceWeb = web
+        return item
+    }
+
     /// Why an answer with this status is no file, or nil if it is one: what comes with an
     /// error is the site's own page about it, and saving that as "report.pdf" hides the error.
     package nonisolated static func refusal(status: Int) -> String? {
