@@ -203,8 +203,9 @@ import vane
         }
         // Many sign-in steps mask the emailed or texted code as a password field without the
         // autocomplete token, and checkouts mask a card's security code: never a saved
-        // password's field, nor one to save from.
+        // password's field, nor one to save from. Nor is a box for a single character.
         function oneTimeCode(el) {
+          if (el.maxLength === 1) return true;
           if (hasRole(el, 'one-time-code') || /(^|\\s)cc-/i.test(el.autocomplete || '')) return true;
           if (hasRole(el, 'current-password') || hasRole(el, 'new-password')) return false;
           // otpCode and cardCVV are words too.
