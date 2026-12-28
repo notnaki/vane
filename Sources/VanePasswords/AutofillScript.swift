@@ -166,11 +166,19 @@ import vane
           el.dispatchEvent(new window.Event('input', { bubbles: true, composed: true }));
           el.dispatchEvent(new window.Event('change', { bubbles: true, composed: true }));
         }
-        function shown(el) {
+        // The page's own overflow scrolls or clips at the window, not at the box that sets it:
+        // under html, body { height: 100% } that box ends where the first screen does.
+        function clips(el, style) {
+          return /(hidden|clip|scroll|auto)/.test(style.overflow + style.overflowX + style.overflowY) && el.localName !== 'html' &&
+            (el.localName !== 'body' || el.ownerDocument.defaultView.getComputedStyle(el.parentElement).overflow !== 'visible');
+        }
+        // `scrolled` also takes a field scrolled up or down out of sight: a sign-up's password
+        // is, once its button is reached. Never one that no scrolling brings back.
+        function shown(el, scrolled) {
           if (!attachedDocument()) return false;
           var view = el.ownerDocument.defaultView;
           if (!accessibleWindow(view)) return false;
-          var r = el.getBoundingClientRect(), style = view.getComputedStyle(el);
+          var r = el.getBoundingClientRect(), box = r, style = view.getComputedStyle(el);
           for (var parent = el; parent; parent = composedParent(parent)) {
             var tree = parent.getRootNode();
             if (tree.host && tree.host.shadowRoot !== tree) return false;
@@ -178,12 +186,15 @@ import vane
             if (parent.hidden || parent.inert || parent.getAttribute('aria-hidden') === 'true' ||
                 ps.display === 'none' || ps.visibility !== 'visible' || Number(ps.opacity) === 0 ||
                 ps.contentVisibility === 'hidden' || ps.clipPath !== 'none') return false;
-            if (parent !== el && /(hidden|clip|scroll|auto)/.test(ps.overflow + ps.overflowX + ps.overflowY)) {
-              var pr = parent.getBoundingClientRect();
-              if (r.right <= pr.left || r.left >= pr.right || r.bottom <= pr.top || r.top >= pr.bottom) return false;
+            if (parent !== el && clips(parent, ps)) {
+              var pr = parent.getBoundingClientRect(), scrolls = scrolled && /scroll|auto/.test(ps.overflowY);
+              if (box.right <= pr.left || box.left >= pr.right) return false;
+              if (scrolls ? box.bottom + parent.scrollTop <= pr.top : box.bottom <= pr.top || box.top >= pr.bottom) return false;
+              if (scrolls) box = pr;
             }
           }
-          if (r.right <= 0 || r.bottom <= 0 || r.left >= window.innerWidth || r.top >= window.innerHeight) return false;
+          if (box.right <= 0 || box.left >= window.innerWidth) return false;
+          if (scrolled ? box.bottom + window.scrollY <= 0 : box.bottom <= 0 || box.top >= window.innerHeight) return false;
           return el.isConnected && r.width > 0 && r.height > 0 && el.getClientRects().length > 0 &&
             style.visibility === 'visible' && !el.closest('[inert],[aria-hidden="true"]');
         }
@@ -339,18 +350,20 @@ import vane
         }
         function named(el) { return el.name + ' ' + el.id + ' ' + (el.getAttribute('aria-label') || ''); }
         // A trap for robots or another step's field can sit hidden next to the real one.
-        function shownFirst(list, test) {
-          return list.find(function (el) { return test(el) && shown(el); }) || list.find(test);
+        function shownFirst(list, test, scrolled) {
+          return list.find(function (el) { return test(el) && shown(el, scrolled); }) || list.find(test);
         }
         // Prefer semantic autocomplete attributes, then the nearest preceding username.
         // Never use a registration/reset password as an existing sign-in password.
-        function pair(root, capture) {
+        // `scrolled` is for what is being sent: a list and a fill take only what is on screen.
+        function pair(root, capture, scrolled) {
           if (!safeRoot(root)) return null;
           var inputs = inputsFor(root);
           if (!capture) inputs = inputs.filter(usableInput);
           var passwords = inputs.filter(function (el) {
             return (el.type === 'password' || (capture && revealed(el))) && !el.disabled &&
-              !oneTimeCode(el) && shown(el) && (capture || passwordPurpose(el) !== 'new');
+              !oneTimeCode(el) && (capture || passwordPurpose(el) !== 'new') &&
+              (shown(el) || (scrolled && !!el.value && shown(el, true)));
           });
           var explicit = passwords.filter(function (el) { return passwordPurpose(el) === (capture ? 'new' : 'current'); });
           if (!capture && !explicit.length && inputs.some(function (el) { return el.type === 'password' && passwordPurpose(el) === 'new'; })) return null;
@@ -377,7 +390,7 @@ import vane
           if (!capture && !pw && inputs.some(function (el) { return hasRole(el, 'new-password'); })) return null;
           if (pw && root === document) {
             var scope = rootFor(pw);
-            if (scope !== document) return pair(scope, capture);
+            if (scope !== document) return pair(scope, capture, scrolled);
             inputs = inputs.filter(function (el) { return rootFor(el) === document; });
           }
           var user, before = pw ? inputs.slice(0, inputs.indexOf(pw)).reverse() : inputs;
@@ -389,9 +402,9 @@ import vane
           }
           var guess = false;
           if (!user && pw) {
-            user = shownFirst(before, usernameInput);
+            user = shownFirst(before, usernameInput, scrolled);
             // A phone number beside a password can also be the thing being changed.
-            if (!user) { user = shownFirst(before, phoneOrNumberInput); guess = !!user; }
+            if (!user) { user = shownFirst(before, phoneOrNumberInput, scrolled); guess = !!user; }
           }
           if (!pw && !user) {
             user = shownFirst(inputs, function (el) {
@@ -665,7 +678,7 @@ import vane
           // cleared, hidden or encrypted them since.
           var pressed = formless && formless.form === form && Date.now() - formless.at < 10000 ? formless : null;
           if (pressed) { formless = null; offerCaptured(pressed); }
-          else offer(pair(form, true));
+          else offer(pair(form, true, true));
         });
         // A failed sign-in can leave the page in place. An edited field starts a new attempt.
         credentialListener('input', function (e) {
@@ -696,8 +709,8 @@ import vane
         // button counts too: its page may sign in from the click and never submit the form.
         var formless = null;
         function activateFormless(el) {
-          var p = pair(rootFor(el), true);
-          if (!p || !p.pass || !p.pass.value || !shown(p.pass)) return;
+          var p = pair(rootFor(el), true, true);
+          if (!p || !p.pass || !p.pass.value) return;
           formless = { form: p.pass.form, pass: p.pass, token: token(p), account: p.user ? p.user.value : carriedAccount(p),
             guess: p.guess, password: p.pass.value, current: p.current, at: Date.now() };
           watch();
@@ -706,7 +719,7 @@ import vane
           var a = formless;
           if (!a) return;
           if (Date.now() - a.at > 30000) { formless = null; return; }
-          if (a.pass.isConnected && shown(a.pass)) return;
+          if (a.pass.isConnected && shown(a.pass, true)) return;
           formless = null;
           // A password still on screen is a retry, an error or a re-render: not a success.
           if (passwords.some(function (el) { return el !== a.pass && el.isConnected && shown(el); })) return;
@@ -718,7 +731,7 @@ import vane
         var notSignIn = /\\b(show|hide|reveal|cancel|close|back|forgot|reset|instead|sms|text me)\\b/i;
         var signsIn = /\\b(sign ?in|log ?in|continue|next|submit)\\b/i;
         function signInControl(button) {
-          var p = pair(rootFor(button), true), pass = p && p.pass;
+          var p = pair(rootFor(button), true, true), pass = p && p.pass;
           if (!pass || button === pass) return false;
           if (button.hasAttribute('aria-pressed')) return false;
           var label = [button.getAttribute('aria-label'), button.getAttribute('title'),
@@ -755,9 +768,9 @@ import vane
         listen(window, 'pagehide', function () {
           if (formless && Date.now() - formless.at < 10000) offerCaptured(formless);
           else if (!submittedAttempt && activated && activated.form && Date.now() - activated.at < 10000)
-            offer(pair(activated.form, true));
+            offer(pair(activated.form, true, true));
           else if (submittedAttempt && replacesSubmitted(submittedAttempt.retry))
-            offer(pair(submittedAttempt.retry, true));
+            offer(pair(submittedAttempt.retry, true, true));
           formless = null;
           pauseDiscovery();
         });

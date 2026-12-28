@@ -465,6 +465,23 @@ import XCTest
         }
     }
 
+    /// A sign-up long enough that its password is out of sight by the time its button is reached,
+    /// on the page and in a dialog that scrolls inside a rounded, clipped box.
+    func testAPasswordScrolledOutOfSightIsStillOffered() async throws {
+        let fields = "<input autocomplete=username value=ada><input id=password type=password autocomplete=new-password value=fresh><div style='height:3000px'></div><button id=join>Sign up</button>"
+        for (html, offered) in [
+            ("<form id=login>\(fields)</form>", true),
+            ("<style>html,body{height:100%} body{overflow-x:hidden}</style><form id=login>\(fields)</form>", true),
+            ("<div style='height:400px;overflow:hidden'><div style='height:400px;overflow:auto'><form id=login>\(fields)</form></div></div>", true),
+            ("<form id=login style='position:absolute;top:-5000px'>\(fields)</form>", false)] {
+            let (web, capture) = try await fixture(html)
+            _ = try await js(web, "join.scrollIntoView(); (f=>{f.addEventListener('submit',e=>e.preventDefault());f.requestSubmit()})(login)")
+            if offered { try await wait { capture.messages.contains { $0["password"] != nil } } }
+            else { try await Task.sleep(for: .milliseconds(150)) }
+            XCTAssertEqual(capture.messages.compactMap { $0["password"] as? String }, offered ? ["fresh"] : [], html)
+        }
+    }
+
     func testSlottedControlCannotBypassItsShadowFormAction() async throws {
         let (web, _) = try await fixture("<form id=login><div id=host><input id=password type=password></div></form>")
         _ = try await js(web, "var root=host.attachShadow({mode:'open'}); var inner=document.createElement('form'); inner.action='https://other.example.test'; inner.append(document.createElement('slot')); root.append(inner); password.focus()")
