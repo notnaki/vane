@@ -219,6 +219,11 @@ import vane
             !/captcha|verification|confirm|search|code|pin/i.test(el.name + ' ' + el.id) &&
             (roles.some(function (r) { return r.startsWith('tel'); }) || /phone|mobile|member|customer|(^|[^a-z])(uid|uname|usr)([^a-z]|$)/i.test(el.name + ' ' + el.id));
         }
+        function plainTextInput(el) {
+          return !el.disabled && !el.readOnly && !revealed(el) && !oneTimeCode(el) &&
+            /^(on|off|)$/i.test((el.autocomplete || '').trim()) &&
+            !/captcha|verification|confirm|search|code|pin/i.test(el.name + ' ' + el.id);
+        }
         // Bound each scan; exhausting a budget refuses discovery rather than pairing
         // controls from a partial tree. No prototype patches in the page's world, with one
         // narrow exception: Autofill.shadowHint wraps attachShadow, which no isolated-world
@@ -321,9 +326,26 @@ import vane
             });
           } catch (_) { return false; }
         }
+        // Some sites mark their sign-in's own password as a new one, only to stop autofill. A
+        // form whose id, name or action says it signs in, with that one password in it, is
+        // believed over the mark, unless the form or the field also speaks of a new password.
+        function signInForm(el) {
+          var form = el.form;
+          if (!isForm(form) || clobbered(form)) return false;
+          var controls = Array.from(formElements.call(form));
+          if (controls.filter(function (f) { return f === el || (f.localName === 'input' && (f.type === 'password' || wasShown.has(f))); }).length !== 1) return false;
+          // Without the action's host: every form on login.example.com would sign in.
+          var says = ['id', 'name', 'action'].map(function (name) {
+            return (elementGetAttribute.call(form, name) || '').trim().replace(/^(https?:)?[/][/][^/?#]*/i, '');
+          }).join(' ').replace(/([a-z])([A-Z])/g, '$1 $2');
+          // An action's query can name the page to return to, so only its path can say sign in.
+          return /(^|[^a-z])(log|sign)[-_ ]?(in|on)([^a-z]|$)/i.test(says.replace(/[?#].*/, '')) &&
+            !/regist|sign[-_ ]?up|join|enrol|create|new|set[-_ ]?(up|pass|pwd)|reset|forgot|change|update|expire|recover|invit|activat/i.test(says) &&
+            !/new|confirm|repeat|create/i.test(named(el));
+        }
         function passwordPurpose(el) {
           if (hasRole(el, 'current-password')) return 'current';
-          if (hasRole(el, 'new-password')) return 'new';
+          if (hasRole(el, 'new-password')) return signInForm(el) ? 'current' : 'new';
           var name = el.name + ' ' + el.id + ' ' + (el.getAttribute('aria-label') || '');
           if (/current|old|existing/i.test(name)) return 'current';
           if (/new.?pass|confirm|repeat|create.?pass/i.test(name)) return 'new';
@@ -392,6 +414,14 @@ import vane
             user = shownFirst(before, usernameInput);
             // A phone number beside a password can also be the thing being changed.
             if (!user) { user = shownFirst(before, phoneOrNumberInput); guess = !!user; }
+            // In a form that only signs in, a lone text field before the password is the name.
+            // Counted with read-only ones, so filling and saving agree on the same field.
+            if (!user && signInForm(pw)) {
+              var texts = inputsFor(root).filter(function (el) {
+                return ['text', 'email', 'tel'].includes(el.type) && el !== pw && composedOrder(el, pw) < 0 && shown(el);
+              });
+              if (texts.length === 1 && before.includes(texts[0]) && plainTextInput(texts[0])) user = texts[0];
+            }
           }
           if (!pw && !user) {
             user = shownFirst(inputs, function (el) {

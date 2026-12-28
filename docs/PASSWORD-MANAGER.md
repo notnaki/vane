@@ -102,7 +102,10 @@ chooser. Unrelated text, duplicate IDs and references across shadow roots or fra
 not establish an account association. The browser still requires account selection and
 never submits or treats a submission as verified authentication.
 
-Saved credentials never fill new-password fields. Multiple unlabelled passwords are
+Saved credentials never fill new-password fields. The one exception is a sign-in form that
+marks its only password that way to stop autofill: when the form's id, name or action path
+says it signs in, and neither the form nor the field speaks of a new password, it is treated
+as a sign-in. In any such form, a lone text field before the password is the account name. Multiple unlabelled passwords are
 ambiguous and are not guessed at. Hidden, offscreen, clipped, disabled, read-only and
 one-time-code fields are excluded from writing. A hidden/read-only username can be an
 identity hint, but is never written. Form actions and submit-button overrides must stay
