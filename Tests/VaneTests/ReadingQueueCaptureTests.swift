@@ -105,6 +105,29 @@ actor CountingReadingImages: ReadingQueueImageLoading {
             stack += node.c ?? []
         }
     }
+    func testALinkThatLeadsNowhereDoesNotKeepAnArticleFromBeingSaved() async throws {
+        TestEnvironment.prepare(); NSApplication.shared.setActivationPolicy(.prohibited)
+        let server = try CompatibilityServer(); defer { server.stop() }
+        server.pages["/links"] = "<title>Links</title><article><p>" + String(repeating: "Readable live article words. ", count: 100) + """
+            </p><p><a href="http://">Forgotten</a>, <a href="https://name:word@docs.test/">signed in</a> and <a href="https://docs.test/">whole</a>.</p></article>
+            """
+        try await compatibilityWait { server.port != nil }
+        let url = try server.url("/links"), store = TabStore(profileID: ProfileManager.defaultID)
+        store.newTab(url); let tab = try XCTUnwrap(store.active)
+        defer { store.tabs.forEach { $0.tearDown() }; TabStore.all.removeAll { $0 === store } }
+        try await compatibilityWait { !tab.web.isLoading && tab.web.url == url }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try ReadingQueueStore(profileID: tab.profileID, directory: root)
+        let saved = try await ReadingQueueCapture.capture(tab: tab, in: store, repository: repository, images: CountingReadingImages())
+        var links: [String] = [], stack = saved.nodes
+        while let node = stack.popLast() {
+            if let link = node.a?["href"] { links.append(link) }
+            stack += node.c ?? []
+        }
+        XCTAssertEqual(links, ["https://docs.test/"])
+        XCTAssertTrue(ReadingArticleCodec.plainText(saved).contains("Forgotten, signed in and whole."))
+    }
     func testSameURLDocumentChangeCancelsPublication() async throws {
         TestEnvironment.prepare()
         NSApplication.shared.setActivationPolicy(.prohibited)

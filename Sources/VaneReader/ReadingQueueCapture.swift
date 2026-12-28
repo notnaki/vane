@@ -87,7 +87,7 @@ import vane
                     return [.init(e: "img", a: ["src": local, "alt": String((node.a?["alt"] ?? "").prefix(4_096))])]
                 }
                 if tag == "a" {
-                    guard let href = Reader.resolve(node.a?["href"] ?? "", base: url) else { return children }
+                    guard let href = Reader.resolve(node.a?["href"] ?? "", base: url), ReadingArticleCodec.isLink(href) else { return children }
                     return [.init(e: tag, a: ["href": href], c: children)]
                 }
                 return [.init(e: tag, c: children, r: node.a)]

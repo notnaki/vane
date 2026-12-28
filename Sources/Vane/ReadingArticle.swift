@@ -87,6 +87,10 @@ package enum ReadingArticleCodec {
               url.host?.isEmpty == false, url.user == nil, url.password == nil else { return nil }
         return url
     }
+    /// What a saved link may lead to. A copy with any other link is refused whole.
+    package static func isLink(_ value: String) -> Bool {
+        webURL(value) != nil || (value.utf8.count <= 16_384 && URL(string: value)?.scheme == "mailto" && !value.contains("\n"))
+    }
     static func resourceName(_ value: String) -> Bool {
         let parts = value.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 2, ["png", "jpg"].contains(String(parts[1])),
@@ -150,7 +154,7 @@ package enum ReadingArticleCodec {
                 if tag == "img", key == "src" { guard images.contains(value) else { throw ReadingQueueFailure.invalid("A saved image is missing.") }; referenced.insert(value) }
                 else if tag == "img", key == "alt" { continue }
                 else if tag == "a", key == "href" {
-                    guard webURL(value) != nil || (URL(string: value)?.scheme == "mailto" && !value.contains("\n")) else { throw ReadingQueueFailure.invalid("Invalid article link.") }
+                    guard isLink(value) else { throw ReadingQueueFailure.invalid("Invalid article link.") }
                 } else { throw ReadingQueueFailure.invalid("Unsupported saved article attribute.") }
             }
             if tag == "img" { guard node.a?["src"] != nil, node.c?.isEmpty != false else { throw ReadingQueueFailure.invalid("Invalid image node.") } }
