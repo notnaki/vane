@@ -61,6 +61,8 @@ import WebKit
     /// The window and page exist before any `application(_:open:)` can arrive.
     func applicationWillFinishLaunching(_ note: Notification) {
         NSApp.mainMenu = menu()
+        // Misspelled words are underlined, as in Vane (WebKitStartup).
+        UserDefaults.standard.register(defaults: ["WebContinuousSpellCheckingEnabled": true])
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = true
         // Without this the user agent names no browser, and sites call it unsupported.
