@@ -236,7 +236,7 @@ import vane
     /// A Notifications answer changed (or every answer was reset).
     package static func permissionChanged() {
         answers.removeAll()
-        for tab in TabStore.all.flatMap(\.everyTab) where tab.existingWeb != nil { push(tab) }
+        for tab in LeavePrompt.everyPage where tab.existingWeb != nil { push(tab) }
     }
 
     private static func push(_ tab: Tab) {
@@ -306,8 +306,9 @@ import vane
         }
     }
 
+    /// In a window of tabs or a site's own pop-up window.
     private static func tab(_ id: UUID) -> Tab? {
-        TabStore.all.lazy.flatMap(\.everyTab).first { $0.id == id && !$0.tornDown }
+        LeavePrompt.everyPage.first { $0.id == id && !$0.tornDown }
     }
 
     /// The page's messages. Every one is checked here: the shim's own checks are a courtesy.
@@ -531,11 +532,16 @@ import vane
         guard let tab = tab(tabID), let document, let origin else { return }
         let key = key(document, page)
         if shown[tabID]?[key] == identifier { shown[tabID]?[key] = nil }
-        if !dismissed, let store = TabStore.all.first(where: { $0.everyTab.contains { $0 === tab } }),
-           Windows.reveal(tab, in: store), let window = store.window {
-            if window.isMiniaturized { window.deminiaturize(nil) }
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate()
+        if !dismissed {
+            if let store = TabStore.all.first(where: { $0.everyTab.contains { $0 === tab } }) {
+                if Windows.reveal(tab, in: store), let window = store.window {
+                    if window.isMiniaturized { window.deminiaturize(nil) }
+                    window.makeKeyAndOrderFront(nil)
+                    NSApp.activate()
+                }
+            } else {
+                _ = LeavePrompt.bringForward(tab)
+            }
         }
         // Only into the same site: another site's page could hook `Symbol.for` and listen.
         // The shim ignores it unless `document` is the one still loaded.
