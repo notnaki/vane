@@ -57,5 +57,6 @@ package struct PerformanceSettingsCard: View {
         } catch {
             status = "Could not export: \(error.localizedDescription)"
         }
+        axAnnounce(status)
     }
 }
