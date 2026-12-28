@@ -20,7 +20,7 @@ final class WiderParsersTests: XCTestCase {
     /// uBlock Origin and AdGuard lists write `$xhr`, `$frame` and `$css`; those rules were dropped.
     func testFilterListShortTypeNamesConvert() throws {
         let rule = try XCTUnwrap(Blocker.rule(for: "||ads.example^$xhr,frame,css,3p"))
-        XCTAssertEqual(rule.trigger.resourceType, ["raw", "document", "style-sheet"])
+        XCTAssertEqual(rule.trigger.resourceType, ["fetch", "child-document", "style-sheet"])
         XCTAssertEqual(rule.trigger.loadType, ["third-party"])
     }
 
@@ -31,8 +31,7 @@ final class WiderParsersTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(Blocker.rule(for: "-ad-manager/$~stylesheet,~image")).trigger.resourceType,
                        BlockRule.allButThePage.filter { $0 != "style-sheet" && $0 != "image" })
         let all = try XCTUnwrap(Blocker.rule(for: "||trap.example^$all"))
-        XCTAssertEqual(all.trigger.resourceType, ["top-document"] + BlockRule.allButThePage)
-        XCTAssertNil(all.trigger.loadContext)
+        XCTAssertEqual(all.trigger.resourceType, ["top-document", "popup"] + BlockRule.allButThePage)
         XCTAssertEqual(Blocker.convert("/ads.js$~3p\n/ads.js$first-party,badfilter").rules, 0)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -44,10 +43,11 @@ final class WiderParsersTests: XCTestCase {
 
     /// Words such as `/banner-ads/` are in the addresses of articles too; only what a page loads is blocked.
     @MainActor func testUntypedPathRulesLeavePagesAlone() async throws {
-        for line in ["/banner-ads/*", "||news.example/ads/", "-ad-unit.$domain=news.example", "/ads.$~third-party"] {
+        for line in ["/banner-ads/*", "||news.example/ads/", "-ad-unit.$domain=news.example", "/ads.$~third-party",
+                     "||ads.example^$third-party", "/banner-ads/*$third-party"] {
             XCTAssertEqual(try XCTUnwrap(Blocker.rule(for: line), line).trigger.resourceType, BlockRule.allButThePage, line)
         }
-        for line in ["||ads.example^", "||ads.example", "/banner-ads/*$third-party", "@@/banner-ads/*"] {
+        for line in ["||ads.example^", "||ads.example", "@@/banner-ads/*"] {
             XCTAssertNil(try XCTUnwrap(Blocker.rule(for: line), line).trigger.resourceType, line)
         }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -60,15 +60,29 @@ final class WiderParsersTests: XCTestCase {
 
     /// A rule for embedded pages alone must not stop the same address opened as a page.
     @MainActor func testFrameRulesLeavePagesAlone() async throws {
-        let rule = try XCTUnwrap(Blocker.rule(for: "||widgets.example^$frame"))
-        XCTAssertEqual(rule.trigger.resourceType, ["document"])
-        XCTAssertEqual(rule.trigger.loadContext, ["child-frame"])
-        XCTAssertNil(try XCTUnwrap(Blocker.rule(for: "||widgets.example^$frame,script")).trigger.loadContext)
+        XCTAssertEqual(try XCTUnwrap(Blocker.rule(for: "||widgets.example^$frame")).trigger.resourceType, ["child-document"])
+        XCTAssertEqual(try XCTUnwrap(Blocker.rule(for: "||widgets.example^$script,subdocument")).trigger.resourceType, ["script", "child-document"])
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try XCTUnwrap(WKContentRuleListStore(url: root))
         let lists = try await Blocker.compileRuleLists(Blocker.convert("||widgets.example^$frame").json, store: store)
         XCTAssertEqual(lists.count, 1)
+    }
+
+    /// EasyPrivacy has `*$ping,third-party` and `||soundcloud.com^$ping`: a rule for pings alone
+    /// must leave the requests a site works with.
+    @MainActor func testRequestKindsStayApart() async throws {
+        let kinds: [(line: String, types: [String])] = [
+            ("*$ping,third-party", ["ping"]), ("||music.example^$websocket", ["websocket"]), ("||music.example^$other", ["other"]),
+            ("||music.example^$xmlhttprequest", ["fetch"]), ("||music.example/log$ping,xhr", ["ping", "fetch", "other"]),
+        ]
+        for kind in kinds { XCTAssertEqual(try XCTUnwrap(Blocker.rule(for: kind.line), kind.line).trigger.resourceType, kind.types, kind.line) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try XCTUnwrap(WKContentRuleListStore(url: root))
+        let lists = try await Blocker.compileRuleLists(Blocker.convert(kinds.map { $0.line }.joined(separator: "\n")).json, store: store)
+        XCTAssertEqual(lists.count, 1, "WebKit knows every type")
     }
 }
