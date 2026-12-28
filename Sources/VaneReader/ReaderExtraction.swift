@@ -450,7 +450,23 @@ extension Reader {
       // A layout class can mention sidebars while containing the page's actual main.
       // Semantic main's ancestors are layout, not furniture; its sidebars still drop.
       var semanticMain = document.querySelector('main,[role="main"]');
-      function bad(e) { return FURNITURE.test(sig(e)) && !(semanticMain && e.contains(semanticMain)); }
+      // Nor is what holds most of the story, whatever the site calls it: `tag-newsletter` on an
+      // article, `beside-sidebar` or `image-modal` around its text.
+      var story = semanticMain || document.querySelector('article'), total, verdicts = new WeakMap();
+      function prose(e) {
+        return Array.from(e.querySelectorAll('p')).reduce(function (sum, p) {
+          return hidden(p) || p.closest('nav,aside,footer,form,dialog,[class*="comment" i],[id*="comment" i]') ? sum : sum + txt(p).length;
+        }, 0);
+      }
+      function bad(e) {
+        if (!FURNITURE.test(sig(e)) || (semanticMain && e.contains(semanticMain))) { return false; }
+        if (!story || !story.contains(e)) { return true; }
+        if (!verdicts.has(e)) {
+          total = total === undefined ? prose(story) : total;
+          verdicts.set(e, prose(e) <= total / 2);
+        }
+        return verdicts.get(e);
+      }
       var visibility = new WeakMap();
       function hidden(e) {
         if (!e || e === document.documentElement) { return false; }

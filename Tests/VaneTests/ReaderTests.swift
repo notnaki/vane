@@ -189,6 +189,16 @@ import XCTest
         let text = Reader.plainText(result.nodes)
         XCTAssertTrue(text.contains("FIRST") && text.contains("SECOND") && text.contains("THIRD"), text)
     }
+    /// Substack, Ghost's `tag-newsletter`, France 24 and Business Insider as they are today.
+    func testAStoryInABoxNamedLikeFurnitureStays() async throws {
+        for box in ["article class='newsletter-post post'", "div class='content__beside-sidebar'", "div class='image-modal'"] {
+            let name = box.prefix { $0 != " " }
+            let result = try await extraction("<main><\(box)><p>STORY \(prose)</p><p>\(prose)</p></\(name)><div class='related'><p>OTHER \(prose)</p></div><div id='comments'><p>COMMENT \(prose)\(prose)\(prose)</p></div></main>")
+            let text = Reader.plainText(result.nodes)
+            XCTAssertTrue(text.contains("STORY"), box)
+            XCTAssertFalse(text.contains("OTHER") || text.contains("COMMENT"), box)
+        }
+    }
     func testNavigationDuringReaderEntryDoesNotReplaceDestination() async throws {
         TestEnvironment.prepare(); WebKitStartup.prepare()
         let tab = Tab(isPrivate: true)
