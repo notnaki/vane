@@ -89,6 +89,7 @@ struct LockedFolderPage: View {
         .clipped()
         .accessibilityElement(children: .contain)
         .onChange(of: folder.id) { control.cancel() }
+        .onChange(of: control.failed) { if control.failed { axAnnounce("Couldn’t unlock. Please try again.") } }
         .onDisappear {
             control.cancel(leavingPage: true)
             store.cancelFolderUnlock()
