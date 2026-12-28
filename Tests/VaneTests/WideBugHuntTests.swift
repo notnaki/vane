@@ -494,11 +494,13 @@ import VaneCore
     }
 
     func testADeviceOnTheNetworkIsAnAddress() throws {
-        for (typed, expected) in [("raspberrypi:8123/lovelace", "http://raspberrypi:8123/lovelace"), ("nas:5000", "http://nas:5000")] {
+        for (typed, expected) in [("raspberrypi:8123/lovelace", "http://raspberrypi:8123/lovelace"), ("nas:5000", "http://nas:5000"),
+                                  ("baidu。com", "https://baidu.com")] {
             XCTAssertEqual(Search.url(for: typed)?.absoluteString, expected)
         }
         XCTAssertFalse(AddressText.looksLikeHost("16:9"))
         XCTAssertFalse(AddressText.looksLikeHost("nas"))
+        XCTAssertFalse(AddressText.looksLikeHost("你好。世界"), "a sentence")
         XCTAssertNil(HTTPSOnly.upgrade(try XCTUnwrap(URL(string: "http://nas/")), profileID: UUID()))
         XCTAssertNotNil(HTTPSOnly.upgrade(try XCTUnwrap(URL(string: "http://0x08080808/")), profileID: UUID()))
         for (given, expected) in [("localhost:3000", "http://localhost:3000"), ("192.168.1.10:8080", "http://192.168.1.10:8080"), ("x.com", "https://x.com"),
