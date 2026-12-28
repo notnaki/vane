@@ -22,7 +22,14 @@ import XCTest
         TestEnvironment.prepare()
         _ = NSApplication.shared
         profile = UUID()
-        tab = fakeDevicesTab()
+        let configuration = Tab.configuration(profileID: profile)
+        let preferences = configuration.preferences
+        // Test-only WebKit preferences select fake capture devices.
+        XCTAssertTrue(preferences.responds(to: NSSelectorFromString("_setMockCaptureDevicesEnabled:")))
+        preferences.setValue(true, forKey: "mockCaptureDevicesEnabled")
+        preferences.setValue(false, forKey: "getUserMediaRequiresFocus")
+        preferences.setValue(true, forKey: "mockCaptureDevicesPromptEnabled")
+        tab = Tab(popup: configuration, isPrivate: false, profileID: profile)
         locationProvider = try PermissionLocationProvider(web: tab.web)
         // XCTest has no foreground app window. Disable only this test view's
         // occlusion check so native geolocation requests reach the real delegate.
@@ -53,17 +60,6 @@ import XCTest
         window?.close()
         server?.stop()
         tab = nil; window = nil; server = nil
-    }
-
-    private func fakeDevicesTab() -> Tab {
-        let configuration = Tab.configuration(profileID: profile)
-        let preferences = configuration.preferences
-        // Test-only WebKit preferences select fake capture devices.
-        XCTAssertTrue(preferences.responds(to: NSSelectorFromString("_setMockCaptureDevicesEnabled:")))
-        preferences.setValue(true, forKey: "mockCaptureDevicesEnabled")
-        preferences.setValue(false, forKey: "getUserMediaRequiresFocus")
-        preferences.setValue(true, forKey: "mockCaptureDevicesPromptEnabled")
-        return Tab(popup: configuration, isPrivate: false, profileID: profile)
     }
 
     private var mediaScript: String {
@@ -248,35 +244,6 @@ import XCTest
         XCTAssertEqual(track, "live:false")
         XCTAssertEqual(tab.web.microphoneCaptureState, .active)
         XCTAssertTrue(DevicesHooks.inUse(tab.id), "a page that records is not unloaded in the background")
-    }
-
-    /// WebKit mutes every other page's capture as one starts; a call in another tab goes on.
-    func testACallKeepsItsMicrophoneWhenAnotherTabStartsToRecord() async throws {
-        let page = "<script>\(mediaScript)</script>"
-        try await load(page)
-        let scope = try XCTUnwrap(SitePermissions.scope(for: tab))
-        SitePermissions.remember(scope: scope, type: .camera, allow: true)
-        SitePermissions.remember(scope: scope, type: .microphone, allow: true)
-        try await evaluate("request()")
-        try await granted()
-        try await evaluate("""
-        window.back = 0;
-        for (const track of window.stream.getTracks()) track.onunmute = () => window.back++;
-        void 0
-        """)
-
-        let other = fakeDevicesTab()
-        defer { other.tearDown() }
-        other.web.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
-        tab.web.addSubview(other.web)
-        other.go(try server.url("/media"))
-        try await compatibilityWait { other.web.title == "Permission fixture" && !other.web.isLoading }
-        _ = try await other.web.evaluateJavaScript("request(); 0")
-        try await compatibilityWait { try await other.web.evaluateJavaScript("window.result") as? String == "granted" }
-        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("window.back") as? Int == 2 }
-        try await compatibilityWait { self.tab.web.microphoneCaptureState == .active && self.tab.web.cameraCaptureState == .active }
-        XCTAssertEqual(other.web.microphoneCaptureState, .active, "The call does not take it back from the other tab")
-        XCTAssertEqual(other.web.cameraCaptureState, .active)
     }
 
     /// Only SPI tells that a page is given a window or the screen (`Tab.capturing`), and nothing

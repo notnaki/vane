@@ -817,8 +817,7 @@ package struct TitleReveal: Equatable, Sendable {
             && (web.value(forKey: "_displayCaptureState") as? Int ?? 0) != 0
     }
     private static let displayCaptureState = NSSelectorFromString("_displayCaptureState")
-    /// What the page last had, other pages' use of the devices aside. See `mediaCaptureStateDidChange`.
-    var ownCapture: (microphone: WKMediaCaptureState, camera: WKMediaCaptureState) = (.none, .none)
+    private static let displayCaptureState = NSSelectorFromString("_displayCaptureState")
     /// In use until now, as a tab that stopped playing.
     private func captureChanged(in web: WKWebView) {
         if existingWeb === web, !tornDown, !capturing { lastQuiet = .now }
