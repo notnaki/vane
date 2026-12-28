@@ -162,6 +162,9 @@ type=button or role=button control, or a link that runs a script and says it sig
 captured by a trusted press of a control after a filled password, or Enter in it, and
 offered only if the page hides within 10 seconds or
 the password field goes away (within 30 seconds) with no other password left on screen.
+Where that page goes straight on to another site within the same 30 seconds, Vane has held
+the login in memory since the press and offers it there; typing again, or another button,
+drops it, and so does a button for another account ("Continue with Google").
 Show/hide toggles (`aria-pressed`, or labelled show, hide, reveal), Cancel, Close, Back,
 "forgot", "reset" and "use SMS instead" controls, controls before the password and
 unlabelled controls inside the field's own wrapper never capture; one labelled sign in,

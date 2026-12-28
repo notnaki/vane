@@ -708,6 +708,13 @@ package struct TitleReveal: Equatable, Sendable {
     private var passwordSubmission: (request: UUID, origin: PasswordOrigin, expires: Date)?
     /// It and its offer are followed to the page the sign-in lands on, not dropped at another origin.
     private var followedSubmission: FollowedSubmission?
+    /// A login whose sign-in button was pressed on a page that has sent nothing yet, and may never
+    /// say so: `request` is its `followedSubmission`. See `offerPressedLogin`.
+    private struct PressedLogin {
+        let request: UUID, origin: PasswordOrigin, at: Date
+        let account: String, password: String, current: String?, step: String, signIn: Bool
+    }
+    private var pressedLogin: PressedLogin?
     /// A cross-origin frame that owns a login (a sign-in widget in an iframe), keyed by the
     /// isolated script's target for it. Its origin is WebKit's, from the frame's
     /// `WKFrameInfo`, and is the only origin its credentials are read, filled or saved for.
@@ -1764,7 +1771,7 @@ package struct TitleReveal: Equatable, Sendable {
         passwordReadTask?.cancel(); passwordSaveReadTask?.cancel()
         passwordReadRequest = UUID(); passwordSaveReadRequest = UUID()
         passwordSubmission = nil
-        followedSubmission = nil
+        followedSubmission = nil; pressedLogin = nil
         forgetPasswordFrames()
         viewSourceTask?.cancel(); viewSourceRequest = UUID()
         readingDocumentGeneration = UUID()
@@ -2908,6 +2915,7 @@ package struct TitleReveal: Equatable, Sendable {
         validatePasswordSubmissionNavigation(to: w.url)
         forgetPasswordFrames()
         if let offer = pendingSave, offer.pageOrigin != secureOrigin { pendingSave = nil; passwordSaveProblem = nil }
+        offerPressedLogin()
         if let step = passwordStep, step.awaitingNavigation, step.origin == secureOrigin, step.expires > .now {
             passwordStep?.awaitingNavigation = false
         } else { passwordStep = nil }
@@ -3659,13 +3667,20 @@ package struct TitleReveal: Equatable, Sendable {
             }
             return
         }
-        guard let password = body["password"] as? String, !password.isEmpty else { return }
+        // A press is held, and null takes it back: another try, or another button.
+        let pressed = body["pressed"] as? [String: Any], login = pressed ?? body
+        if pressed == nil, body["pressed"] != nil {
+            if let held = pressedLogin, held.request == followedSubmission?.request { followedSubmission = nil }
+            pressedLogin = nil
+            return
+        }
+        guard let password = login["password"] as? String, !password.isEmpty else { return }
         let host = credential.origin.host
         // A private window is a window that leaves nothing behind, and an offer the user
         // says yes to on autopilot leaves the most personal thing there is.
         guard !isPrivate, !Passwords.isNeverSaved(host: host, profileID: profileID) else { return }
-        var account = (body["account"] as? String) ?? ""
-        var step = "", guessed = body["guess"] as? Bool == true && !account.isEmpty
+        var account = (login["account"] as? String) ?? ""
+        var step = "", guessed = login["guess"] as? Bool == true && !account.isEmpty
         if account.isEmpty || guessed, subframe == nil, body["mainDocument"] as? Bool == true, let sent = passwordStep,
            sent.origin == secureOrigin, sent.expires > .now {
             // Still awaiting its navigation, it came from the document on screen: the step before
@@ -3677,6 +3692,16 @@ package struct TitleReveal: Equatable, Sendable {
         // A field that only looks like the name, such as a phone number: a saved login with this
         // password is what the form is about, whatever else it holds.
         if guessed { step = account; account = "" }
+        if pressed != nil {
+            // A second click while the first one's navigation runs changes nothing.
+            guard subframe == nil, body["mainDocument"] as? Bool == true,
+                  !(pressedLogin?.password == password && followedSubmission?.bound == true) else { return }
+            let follow = FollowedSubmission(request: UUID(), origin: credential.origin)
+            followedSubmission = follow
+            pressedLogin = PressedLogin(request: follow.request, origin: credential.origin, at: .now, account: account, password: password,
+                                        current: login["current"] as? String, step: step, signIn: login["signIn"] as? Bool == true)
+            return
+        }
         // Already stored and unchanged — nothing to ask about. Only the account being
         // submitted is decrypted (without a name, this site's logins), and only to answer that.
         offerSubmittedPassword(origin: credential.origin, account: account, password: password,
@@ -3724,7 +3749,13 @@ package struct TitleReveal: Equatable, Sendable {
         let page = web, profile = profileID, reader = passwordReader, document = committedDocument
         passwordSaveReadRequest = request
         passwordSubmission = (request, pageOrigin, .now.addingTimeInterval(300))
-        followedSubmission = pageOrigin == origin ? FollowedSubmission(request: request, origin: origin) : nil
+        // Held since its button was pressed, its navigation may be on the way or there already.
+        let own = pressedLogin.flatMap {
+            $0.origin == origin && $0.password == password && $0.request == followedSubmission?.request ? followedSubmission : nil
+        }
+        pressedLogin = nil
+        followedSubmission = own?.following(request)
+            ?? (pageOrigin == origin ? FollowedSubmission(request: request, origin: origin) : nil)
         passwordSaveReadTask = Task { [weak self, weak page] in
             let outcome: Result<(String, String?, Passwords.Revision?), Error>
             do { outcome = .success(try await reader.submitted(origin: origin, account: account, step: step,
@@ -3768,6 +3799,17 @@ package struct TitleReveal: Equatable, Sendable {
             }
             if following { self.followedSubmission?.offer = self.pendingSave?.id }
         }
+    }
+
+    /// A sign-in with no form to send (accounts.example.com's own script, say) that went straight on
+    /// to another site: the page it was typed on could not say so any more. Still offered for that
+    /// one, on the page it led to.
+    private func offerPressedLogin() {
+        defer { pressedLogin = nil }
+        guard let login = pressedLogin, login.request == followedSubmission?.request, login.at.timeIntervalSinceNow > -30,
+              let here = secureOrigin, here != login.origin else { return }
+        offerSubmittedPassword(origin: login.origin, account: login.account, password: login.password, attempt: nil,
+                               page: here, replacing: login.current, step: login.step, signIn: login.signIn)
     }
 
     /// The submission's own navigation moved to `url`: it and its offer move

@@ -675,16 +675,19 @@ import vane
           offerCaptured({ token: token(p), account: p.user ? p.user.value : carriedAccount(p), guess: p.guess,
             password: p.pass.value, current: p.current, sets: p.sets });
         }
-        function offerCaptured(c) {
-          var signature = c.token + '\\n' + c.account + '\\n' + c.password;
-          if (lastOffered === signature) return;
-          lastOffered = signature;
-          lastOfferID = documentID + ':' + (++attemptSerial);
-          var m = { account: c.account, password: c.password, attempt: lastOfferID, mainDocument: window === topWindow };
+        function loginOf(c) {
+          var m = { account: c.account, password: c.password };
           if (c.current) m.current = c.current;
           if (c.guess) m.guess = true;
           if (!c.sets) m.signIn = true;
-          send(m);
+          return m;
+        }
+        function signatureOf(c) { return c.token + '\\n' + c.account + '\\n' + c.password; }
+        function offerCaptured(c) {
+          if (lastOffered === signatureOf(c)) return;
+          lastOffered = signatureOf(c);
+          lastOfferID = documentID + ':' + (++attemptSerial);
+          send(Object.assign(loginOf(c), { attempt: lastOfferID, mainDocument: window === topWindow }));
         }
         credentialListener('submit', function (e) {
           if (!e.isTrusted) return;
@@ -712,7 +715,7 @@ import vane
           var edited = pairFor(eventField(e), true);
           if (edited) lastOffered = null;
           // Typing again after a script-driven attempt replaces what that attempt captured.
-          if (edited && formless && edited.pass === formless.pass) formless = null;
+          if (edited && formless && edited.pass === formless.pass) dropFormless();
           if (!submittedAttempt || !pairFor(eventField(e), true)) { return; }
           var form = eventField(e).form;
           if (form === submittedAttempt.form) { submittedAttempt = null; return; }
@@ -729,11 +732,19 @@ import vane
         // no other password left on screen (the widget swapped to its next step). A form's own
         // button counts too: its page may sign in from the click and never submit the form.
         var formless = null;
-        function activateFormless(el) {
+        // What pagehide says is lost where the page goes on to another site, by then another
+        // process's. Vane is told at the press, and counts it only if the page then goes there.
+        function dropFormless() {
+          if (formless && formless.held) send({ pressed: null });
+          formless = null;
+        }
+        function activateFormless(el, otherWay) {
           var p = pair(rootFor(el), true, true);
           if (!p || !p.pass || !p.pass.value) return;
           formless = { form: p.pass.form, pass: p.pass, token: token(p), account: p.user ? p.user.value : carriedAccount(p),
             guess: p.guess, password: p.pass.value, current: p.current, sets: p.sets, at: Date.now() };
+          formless.held = window === topWindow && !frameCopy && !otherWay && lastOffered !== signatureOf(formless);
+          if (formless.held) send({ pressed: loginOf(formless), mainDocument: true });
           watch();
         }
         function settleFormless() {
@@ -741,9 +752,9 @@ import vane
           if (!a) return;
           if (Date.now() - a.at > 30000) { formless = null; return; }
           if (a.pass.isConnected && shown(a.pass, true)) return;
-          formless = null;
           // A password still on screen is a retry, an error or a re-render: not a success.
-          if (passwords.some(function (el) { return el !== a.pass && el.isConnected && shown(el); })) return;
+          if (passwords.some(function (el) { return el !== a.pass && el.isConnected && shown(el); })) { dropFormless(); return; }
+          formless = null;
           offerCaptured(a);
         }
         // Buttons beside a password that are not its sign-in: a show/hide eye, Cancel or
@@ -751,6 +762,8 @@ import vane
         // Settings, a wrong one offers to save a password nobody signed in with.
         var notSignIn = /\\b(show|hide|reveal|cancel|close|back|forgot|reset|instead|sms|text me)\\b/i;
         var signsIn = /\\b(sign ?in|log ?in|continue|next|submit)\\b/i;
+        // "Continue with Google" leaves for another site without the password beside it.
+        var otherWay = /\\b(google|apple|facebook|microsoft|github|linkedin|sso|saml|passkey)\\b/i;
         function labelOf(button) {
           return [button.getAttribute('aria-label'), button.getAttribute('title'),
             button.textContent, button.localName === 'input' ? button.value : ''].join(' ');
@@ -783,9 +796,9 @@ import vane
           // ASP.NET and DotNetNuke sign in from a link, whose script sends the form with no submit event.
           var link = !button && origin.closest && origin.closest('a[href^="javascript:"],a[href="#"],a:not([href])');
           if (link && signsIn.test(labelOf(link))) button = link;
-          if (button && signInControl(button)) activateFormless(button);
+          if (button && signInControl(button)) activateFormless(button, otherWay.test(labelOf(button)));
           // Going elsewhere with the password still there: that sign-in did not happen.
-          else if (formless && origin.closest && origin.closest('a[href],button,[role="button"]')) { settleFormless(); formless = null; }
+          else if (formless && origin.closest && origin.closest('a[href],button,[role="button"]')) { settleFormless(); dropFormless(); }
           // Google's Next belongs to no form, so its username step is never submitted.
           if (button && !(button.form && button.type === 'submit')) {
             var label = labelOf(button), step = signsIn.test(label) && !notSignIn.test(label) && pair(rootFor(button), true);

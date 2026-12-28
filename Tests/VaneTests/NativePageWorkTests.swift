@@ -223,6 +223,32 @@ private final class PasswordReadGate: @unchecked Sendable {
         XCTAssertNil(tab.pendingSave)
     }
 
+    /// A sign-in that sends no form and goes straight on to another site, as Google's does: Vane
+    /// hears of the button alone. Taken back, or followed by a page of the user's own choice, it
+    /// never happened.
+    func testAPressedSignInIsOfferedOnceItsPageGoesOnToAnotherSite() async throws {
+        var reader = Passwords.Reader()
+        reader.matches = { _, _ in [] }
+        reader.password = { _, _, _ in nil }
+        reader.revision = { _, _, _ in nil }
+        for (after, offered) in [("", true), ("taken back", false), ("a link", false)] {
+            let tab = try await loadedTab(reader: reader)
+            defer { tab.tearDown() }
+            let press = "window.webkit.messageHandlers.vanepw.postMessage({mainDocument:true,pressed:{account:'ada',password:'typed',signIn:true}});"
+            let back = after == "taken back" ? "window.webkit.messageHandlers.vanepw.postMessage({pressed:null});" : ""
+            _ = try await script(tab.web, press + back + " 0")
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertNil(tab.pendingSave, "nothing is offered before the page goes on")
+            if after == "a link" { tab.allowCertificateNavigation(to: URL(string: "https://app.invalid/"), byUser: true, link: true) }
+            try await show("https://app.invalid/", in: tab)
+            let deadline = Date.now.addingTimeInterval(offered ? 3 : 0.2)
+            while tab.pendingSave == nil, Date.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(tab.pendingSave?.origin, offered ? PasswordOrigin(host: "worker.invalid") : nil, after)
+            XCTAssertEqual(tab.pendingSave?.page?.host, offered ? "app.invalid" : nil, after)
+            XCTAssertEqual(tab.pendingSave?.account, offered ? "ada" : nil, after)
+        }
+    }
+
     func testAPopUpThatClosesItselfLeavesItsOfferWithItsOpener() async throws {
         let gate = PasswordReadGate()
         var reader = Passwords.Reader()
