@@ -153,7 +153,7 @@ import WebKit
         // Back where it was, with its back and forward list: a reopened tab, one put away under
         // memory pressure, or one from before a relaunch. Otherwise its address, fresh.
         // A script's window is loaded by WebKit, or by the script.
-        if let state = restoreState ?? Self.savedState(id) { web.interactionState = state }
+        if let state = restoreState ?? Self.savedState(id) { returning = true; web.interactionState = state }
         // Also when that list has no page in it, as an earlier version saved for one that never opened.
         if popup == nil, web.backForwardList.currentItem == nil { web.load(URLRequest(url: url)) }
         restoreState = nil
@@ -307,7 +307,7 @@ import WebKit
         // Asked for here, so its questions ask even after a Cancel.
         typed = webView.url ?? url; guessed = false
         if webView.url != nil { webView.reload() }
-        else if let page = webView.backForwardList.currentItem { webView.go(to: page) }
+        else if let page = webView.backForwardList.currentItem { returning = true; webView.go(to: page) }
         else { webView.load(URLRequest(url: url)) }
     }
 
@@ -338,6 +338,8 @@ import WebKit
     var isFullscreen: Bool { view.map { $0.fullscreenState != .notInFullscreen } ?? false }
     func leaveFullscreen() { if isFullscreen { view?.closeAllMediaPresentations {} } }
 
+    /// The page is loading again because iOS ended it or put it away, not because you asked.
+    @ObservationIgnored var returning = false
     /// Set when the web content process died while the tab was out of view.
     @ObservationIgnored var recoverWhenShown = false
     @ObservationIgnored private var lastRecovery = Date.distantPast
@@ -934,8 +936,10 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     /// A scanned code: an address opens, anything else (a Wi-Fi network, a contact) waits in the field to be read first.
     func scanned(_ code: String) {
         let search = destination(for: code) == engine.url(for: code.trimmingCharacters(in: .whitespacesAndNewlines))
-        if search, Self.otherApp(code) == nil { query = code } else { go(typed: code) }
+        if search, Self.otherApp(code) == nil { query = code; unsent = code } else { go(typed: code) }
     }
+    /// What a code said, which goes to no search engine for its completions while it stands as it is.
+    @ObservationIgnored private(set) var unsent: String?
 
     /// Text from the address field: a URL if it looks like one, otherwise a search.
     func destination(for text: String) -> URL? {

@@ -208,6 +208,23 @@ final class AppLinkTests: XCTestCase {
         XCTAssertTrue(delegate.tapped, "A frame's load says nothing about the page's")
     }
 
+    /// The answer to a form, an order say, that iOS ended: the form is not sent again.
+    @MainActor func testAFormsPageComesBackByItsAddress() {
+        let delegate = PageDelegate(), web = WKWebView()
+        let tab = Tab(.init(id: UUID(), spaceID: Local.space, url: URL(string: "https://example.com/file.zip")!, title: ""))
+        delegate.tab = tab
+        let again = FakeAction(.formResubmitted, user: false)
+        _ = Unmanaged.passRetained(again)
+        for returning in [true, false] {
+            tab.returning = returning
+            var answer: WKNavigationActionPolicy?
+            delegate.webView(web, decidePolicyFor: again, preferences: WKWebpagePreferences()) { policy, _ in answer = policy }
+            XCTAssertEqual(answer, .cancel)
+            XCTAssertEqual(web.isLoading, returning, "by its address; one not on screen asks nothing")
+            web.stopLoading()
+        }
+    }
+
     /// ⌘-click and a mouse's wheel click leave the page where it is. A script's own click doesn't count.
     @MainActor func testACommandClickOpensATabOfItsOwn() {
         let delegate = PageDelegate(), web = WKWebView(), before = PopupOpener.shared.openInNewTab

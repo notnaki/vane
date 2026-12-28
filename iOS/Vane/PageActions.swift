@@ -233,15 +233,19 @@ enum SitePrefs {
             portalChain = false
         }
         // Any load but that try, and where it is sent on to, ends it.
-        if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action), !Self.sameSite(url, upgrade?.to) { upgrade = nil }
+        if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action), url != upgrade?.to { upgrade = nil }
         if action.targetFrame?.isMainFrame != false, url.scheme?.lowercased() == "http",
            let host = url.host()?.lowercased(), !insecureAllowed(host) {
             decisionHandler(.cancel, preferences)
+            // A frame's link to a new window gets a tab, as its https links do: it may not take the page it sits in along.
+            if action.targetFrame == nil, !action.sourceFrame.isMainFrame, action.request.httpMethod ?? "GET" == "GET" {
+                return PopupOpener.shared.openInNewTab(url, true)
+            }
             // A page that takes itself from https back to http is asked about, or the two would go round for good.
             let from = webView.backForwardList.currentItem?.url
             let sentBack = !tapped && from?.scheme?.lowercased() == "https" && Self.related(host, from?.host())
-            // Nor on a network still waiting for its login: every https load fails there.
-            if !sentBack, !CaptivePortal.active, let next = Self.upgrade(action.request, after: upgrade) {
+            // Nor on a network still waiting for its login: every https load fails there. Going back is no new page.
+            if !sentBack, action.navigationType != .backForward, !CaptivePortal.active, let next = Self.upgrade(action.request, after: upgrade) {
                 upgrade = next
                 // The load below no longer carries the tap that asked for it.
                 if tapped { tab?.typed = next.to; tab?.guessed = false }
@@ -268,10 +272,35 @@ enum SitePrefs {
                 : desktop == false && UIDevice.current.userInterfaceIdiom == .pad ? Tab.padUserAgent : nil
             if webView.customUserAgent != agent { webView.customUserAgent = agent }
         }
+        if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action), Self.sendsFormAgain(action) {
+            return sendFormAgain(action, in: webView) { decisionHandler($0 ? Self.allowHere : .cancel, preferences) }
+        }
         guard action.shouldPerformDownload else { return decisionHandler(Self.allowHere, preferences) }
         // The name it saves under (the link's download attribute, the server's Content-Disposition)
         // is only known once the download starts: the question waits for it (see `didBecome`).
         decisionHandler(questions.wouldAsk(tapped: Self.tappedDownload(action)) ? .download : .cancel, preferences)
+    }
+    /// As on the Mac (`NavigationState`): iOS 27 reports a form's page loaded again as a reload.
+    private static func sendsFormAgain(_ action: WKNavigationAction) -> Bool {
+        action.navigationType == .formResubmitted
+            || action.navigationType == .reload && !["GET", "HEAD"].contains(action.request.httpMethod?.uppercased() ?? "GET")
+    }
+    /// A form's page loaded again sends the form again, an order twice: only once you say so. One iOS
+    /// ended or put away comes back by its address, with no question.
+    private func sendFormAgain(_ action: WKNavigationAction, in webView: WKWebView, then answer: @escaping @MainActor (Bool) -> Void) {
+        if tab?.returning == true {
+            answer(false)
+            if let url = action.request.url { webView.load(URLRequest(url: url)) }
+            return
+        }
+        guard webView.window != nil, questions.mayAsk(tapped: tapped) else { return answer(false) }
+        let ask = UIAlertController(title: "Send this form again?",
+                                    message: "This page was created by submitting a form. Continuing will send the form again and may repeat a purchase or another action.",
+                                    preferredStyle: .alert)
+        let done = Once { [weak self] yes in self?.questions.answered(yes: yes); answer(yes) }
+        ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { done(false) } })
+        ask.addAction(UIAlertAction(title: "Send Again", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
+        Self.show(ask, done)
     }
     private static func tappedDownload(_ action: WKNavigationAction) -> Bool {
         action.navigationType == .linkActivated && userInitiated(action)
@@ -359,9 +388,10 @@ enum SitePrefs {
         let attachment = ((response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased().hasPrefix("attachment")
         guard attachment || !response.canShowMIMEType else { return decisionHandler(.allow) }
         // Sites download through a hidden frame too; that one goes by where the file comes from.
-        let main = response.isForMainFrame
+        let main = response.isForMainFrame, asked = main ? tapped : frameTapped
+        if !main { frameTapped = false }   // one tap, one question: a page can hold many frames ready
         confirmDownload(Downloads.suggested(response.response.suggestedFilename),
-                        from: (main ? webView.url : response.response.url)?.host(), tapped: main ? tapped : frameTapped) { decisionHandler($0 ? .download : .cancel) }
+                        from: (main ? webView.url : response.response.url)?.host(), tapped: asked) { decisionHandler($0 ? .download : .cancel) }
     }
     /// A link's download asks once WebKit names the file, so the question shows the name it saves under.
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -569,7 +599,7 @@ enum SitePrefs {
         questions.committed()
         tab?.typed = nil; tab?.guessed = false; upgrade = nil
         portalChain = false
-        tab?.recoverWhenShown = false
+        tab?.recoverWhenShown = false; tab?.returning = false
         // A new page starts with the bar out, whatever the last one's scroll left it at.
         tab?.collapsed = false
         // Its url already names a load asked for since this one started; the list has this page,

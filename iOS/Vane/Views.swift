@@ -1160,7 +1160,7 @@ struct SearchSheet: View {
         }
         // A new keystroke cancels the last one's wait, so a fast typist's middle letters never leave the phone.
         .task(id: text) {
-            guard SearchEngine.suggests, space?.isIncognito != true, !idle, SearchEngine.mayAsk(text) else { completions = []; return }
+            guard SearchEngine.suggests, space?.isIncognito != true, !idle, text != browser.unsent, SearchEngine.mayAsk(text) else { completions = []; return }
             try? await Task.sleep(for: .milliseconds(150))
             // Switched to Incognito (or suggestions off) during the wait: nothing leaves.
             guard !Task.isCancelled, SearchEngine.suggests, browser.spaceID != SpaceRow.incognito.id else { return }
