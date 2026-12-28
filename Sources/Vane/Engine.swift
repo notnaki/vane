@@ -3640,7 +3640,8 @@ package struct TitleReveal: Equatable, Sendable {
             // The page a sign-in led to asks for the password again: the site refused the one sent.
             // Not where its field goes by another name that is no password's: a masked code.
             let field = body["field"] as? String ?? ""
-            if subframe == nil, body["named"] as? Bool == true || field.isEmpty || field == sentPasswordField, !provisional, body["mainDocument"] as? Bool == true,
+            let again = body["named"] as? Bool == true || field.isEmpty || field.hasPrefix("#") || field == sentPasswordField
+            if again, subframe == nil, !provisional, body["mainDocument"] as? Bool == true,
                (body["target"] as? String)?.contains(":password:") == true, let offer = pendingSave, offer.update,
                offer.signedInFrom != nil, offer.signedInFrom == previousDocument, offer.origin == secureOrigin {
                 pendingSave?.refused = true
@@ -3750,9 +3751,9 @@ package struct TitleReveal: Equatable, Sendable {
         // password is what the form is about, whatever else it holds.
         if guessed { step = account; account = "" }
         // A masked field that nothing calls a password, on a page after a sign-in, is its code,
-        // unless it goes by the name the password's had.
+        // unless it goes by the name the password's had or the site has asked for that again.
         let field = login["field"] as? String ?? ""
-        let unnamed = login["named"] as? Bool != true && (field.isEmpty || field != sentPasswordField)
+        let unnamed = login["named"] as? Bool != true && (field.isEmpty || field != sentPasswordField) && pendingSave?.refused != true
         if pressed != nil {
             // A second click while the first one's navigation runs changes nothing.
             let code = unnamed

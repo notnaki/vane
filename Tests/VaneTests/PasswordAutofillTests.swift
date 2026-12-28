@@ -1236,6 +1236,20 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         expectEqual(sent?["lone"] as? Bool, true, "but a name asked for on the page before is a better one")
     }
 
+    /// What tells the password asked for again from a masked code: all that names the field, its label too.
+    func testAPasswordStepSaysWhetherItsFieldIsCalledAPassword() async throws {
+        for (field, named) in [("<input class=pw type=password name=password>", true), ("<label>Password <input class=pw type=password></label>", true),
+                               ("<input class=pw type=password placeholder=Password>", true), ("<input class=pw type=password placeholder='One-time password'>", false),
+                               ("<input class=pw type=password name=code>", false), ("<input class=pw type=password>", false)] {
+            let (web, capture) = try await fixture("<form>\(field)</form>")
+            _ = try await js(web, "document.querySelector('.pw').value = 'typed'; document.forms[0].onsubmit=e=>e.preventDefault(); document.forms[0].requestSubmit()")
+            try await wait { capture.messages.contains { $0["password"] != nil } }
+            let sent = capture.messages.last { $0["password"] != nil }
+            expectEqual(sent?["named"] as? Bool, named, field)
+            expectEqual((sent?["field"] as? String)?.isEmpty, false, field)
+        }
+    }
+
     /// With another text field beside it, which one is the name is not guessed at.
     func testASignInFormWithSeveralTextFieldsFillsOnlyThePassword() async throws {
         for other in ["<input id=other name=school value=CORP readonly>", "<input id=other name=domain value=CORP>"] {
