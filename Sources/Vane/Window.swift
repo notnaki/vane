@@ -3143,8 +3143,10 @@ extension TabStore {
                     entry.state = row.state?.base64EncodedString()
                     return entry
                 } }
-                guard let data = encode(entries, splits: splits, spaces: spaces, selected: selected, frames: frames) else { return false }
-                return RecoverySnapshots.write(data, to: destination, valid: readable)
+                guard let data = encode(entries, splits: splits, spaces: spaces, selected: selected, frames: frames),
+                      RecoverySnapshots.write(data, to: destination, valid: readable) else { return false }
+                written.insert(destination)
+                return true
             }
             if background {
                 if !SessionPersistence.shared.enqueue(file: destination, write) { succeeded = false }
@@ -3153,6 +3155,9 @@ extension TabStore {
         }
         return succeeded
     }
+
+    /// The session files this run has written. On the persistence lane only.
+    nonisolated(unsafe) private static var written = Set<URL>()
 
     /// Returns false when there was nothing to restore, so the caller opens a fresh window.
     @discardableResult
@@ -3166,9 +3171,13 @@ extension TabStore {
             for profile in profiles where !closed.contains(profile.id) { if restore(profile: profile) { restored = true } }
             return restored || closed.contains(manager.active.id) && restore(profile: manager.active)
         }
-        guard let loaded = load(file(profile.id)) else { return false }
+        let source = file(profile.id)
+        // The run that crashed left this file: its pages open fresh. One this run has written since
+        // (its window was closed, and is opened again) is as good as after a quit.
+        let crashed = Crash.didCrashLastLaunch && !SessionPersistence.shared.sync { written.contains(source) }
+        guard let loaded = load(source) else { return false }
         let snapshot = loaded.snapshot
-        let recoveringFile = loaded.recoveringFile
+        let recoveringFile = loaded.recoveringFile || crashed
         let wasRestoring = restoring
         restoring = true
         defer { restoring = wasRestoring }
@@ -3204,7 +3213,7 @@ extension TabStore {
                                      session: identified ? normalizedEntries(entries) : nil,
                                      selected: selected.indices.contains(i) ? selected[i] : nil,
                                      frame: snapshot.frames.indices.contains(i) ? snapshot.frames[i] : nil,
-                                     restoringLegacySession: !identified, recoveringSession: recoveringFile || Crash.didCrashLastLaunch)
+                                     restoringLegacySession: !identified, recoveringSession: recoveringFile)
             // After the window exists, because a split is named by its panes' urls and the
             // tabs that carry them are made by `TabStore.init`.
             store.applySplits(saved.indices.contains(i) ? saved[i] : [])

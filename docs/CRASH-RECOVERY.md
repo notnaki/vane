@@ -11,6 +11,8 @@ the window snapshot. Background tabs remain unloaded until selected, including
 pages restored from Spaces. Recovery opens each saved URL with a fresh GET and
 discards opaque interaction state, so it never replays a saved POST submission.
 Tabs saved with an old recovery pause follow the same behavior on restart.
+This covers what the interrupted run saved. A window or Space that the new run has
+saved itself comes back with its history and scroll position, as after a clean quit.
 
 WebKit content-process termination during browsing still shows the native paused
 view for active tabs, background tabs, and split panes. It retires the dead view

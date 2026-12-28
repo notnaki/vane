@@ -33,11 +33,24 @@ import XCTest
         source.tearDown()
 
         let realWrite = Crash.write
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
         if unclean {
+            let space = UUID(), profile = UUID()
+            XCTAssertTrue(Suspension.SpaceState.save(["form": saved], space: space, profileID: profile, in: folder))
+            await Suspension.SpaceState.invalidateCache()   // the next launch reads the file
             Crash.write = { true }
             try Data().write(to: Store.directory.appendingPathComponent("running"))
             XCTAssertTrue(Crash.begin())
             XCTAssertTrue(Crash.didCrashLastLaunch)
+            let healthy = saved
+            saved = try XCTUnwrap(Suspension.SpaceState.load(space: space, profileID: profile, in: folder)["form"])
+            XCTAssertTrue(saved.needsRecovery, "The run that crashed saved it")
+            XCTAssertTrue(Suspension.SpaceState.save(["form": healthy], space: space, profileID: profile, in: folder))
+            let again = try XCTUnwrap(Suspension.SpaceState.load(space: space, profileID: profile, in: folder)["form"])
+            XCTAssertFalse(again.needsRecovery, "This run saved it, and is well")
+            XCTAssertEqual(again.state, healthy.state)
         }
         defer {
             if unclean {
@@ -237,6 +250,14 @@ import XCTest
         XCTAssertFalse(tab.web.canGoBack, "Healthy sidecar metadata must not replay fallback interaction state")
         XCTAssertTrue(store.tabs.allSatisfy { !$0.needsRecovery })
         XCTAssertTrue(store.tabs.filter { $0.id != store.current }.allSatisfy { $0.existingWeb == nil && $0.snapshot.state == nil })
+        guard unclean else { return }
+        // Its window is closed and opened again: this run's own save keeps the Back list and scroll position.
+        store.newBlankTab(focus: false).park(url: home, Parked(title: "Later", state: Data([1, 2, 3])))
+        store.window?.close()
+        XCTAssertFalse(TabStore.all.contains { $0 === store })
+        XCTAssertTrue(Session.restore(profile: profile))
+        let reopened = try XCTUnwrap(TabStore.all.first { !before.contains(ObjectIdentifier($0)) && $0.profileID == profile.id })
+        XCTAssertEqual(reopened.tabs.first { $0.title == "Later" }?.snapshot.state, Data([1, 2, 3]))
     }
 
     func testSidecarFallbackPauseSurvivesSavingOrRemovingAnotherSpace() throws {

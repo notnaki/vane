@@ -1976,7 +1976,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// `freezesName` false for a row in a live folder: see `Pins.inLiveFolders`.
     package func restore(url: URL, home: URL?, parked: Parked, freezesName: Bool = true) {
         var parked = parked
-        if Crash.didCrashLastLaunch || parked.needsRecovery {
+        if parked.needsRecovery {
             // Restart/fallback recovery opens the saved URL when shown. Discard opaque
             // history before clearing the pause so neither selection nor the next save
             // can replay a POST from the interrupted page.
@@ -2007,8 +2007,8 @@ package struct TitleReveal: Equatable, Sendable {
     func open(_ url: URL, parked p: Parked?) {
         // Vane's own saved state: an internal page has nothing to recover or replay.
         if let page = VanePage(url) { routeVanePage(page, parked: p != nil && Prefs.suspendTabs); return }
-        if Crash.didCrashLastLaunch || p?.needsRecovery == true {
-            restore(url: url, home: homeURL, parked: p ?? Parked())
+        if let p, p.needsRecovery {
+            restore(url: url, home: homeURL, parked: p)
         } else if let p, Prefs.suspendTabs { park(url: url, p) } else { go(url) }
     }
 

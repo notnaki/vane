@@ -675,7 +675,15 @@ package struct KeepLoadedRule: Codable, Equatable, Sendable {
                 cache[file] = disk.merging(cache[file] ?? [:], uniquingKeysWith: { _, newer in newer })
                 loaded.insert(file)
             }
-            return cache[file]?[space.uuidString] ?? [:]
+            let rows = cache[file]?[space.uuidString] ?? [:]
+            // The run that crashed left these: they open fresh. What this run has written since is
+            // as good as after a quit. See docs/CRASH-RECOVERY.md.
+            guard Crash.didCrashLastLaunch, (cacheVersions[file]?[space.uuidString] ?? 0) == 0 else { return rows }
+            return rows.mapValues { row in
+                var row = row
+                row.needsRecovery = true
+                return row
+            }
         }
 
         /// Accepted into the ordered queue; flushPersistence reports durable completion.
