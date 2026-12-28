@@ -5,7 +5,7 @@ import AppKit
 package enum CleanLink {
     private static let trackingNames: Set<String> = [
         "fbclid", "gclid", "dclid", "msclkid", "gbraid", "wbraid", "twclid", "ttclid",
-        "yclid", "srsltid", "igshid", "mc_cid", "mc_eid", "_ga", "_gl",
+        "yclid", "srsltid", "igshid", "igsh", "mc_cid", "mc_eid", "_ga", "_gl",
     ]
 
     static func string(for url: URL) -> String {
