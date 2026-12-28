@@ -1709,6 +1709,12 @@ private extension Tab {
         tab.extensionParent = parent
     }
 
+    /// Through the site's own level: WebKit would put 0, which is Chrome's default zoom, on the page itself.
+    package func setZoomFactor(_ zoomFactor: Double, for context: WKWebExtensionContext) async throws {
+        guard accessible, let tab else { return }
+        Zoom.set(zoomFactor, on: tab)
+    }
+
     // Everything WebKit can read straight off the web view (zoom, loading, snapshots,
     // back/forward, reload) is deliberately left unimplemented — the protocol's documented
     // defaults already do it against `webView(for:)`.
