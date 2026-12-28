@@ -793,7 +793,7 @@ package struct PasswordChoice: Equatable {
     /// else, so neither fills until the list has been up for the arm delay or walked with ↑↓.
     var openedAt = ContinuousClock.now
     var walked = false
-    func armed(now: ContinuousClock.Instant = .now) -> Bool {
-        walked || now - openedAt >= SitePermissionPrompt.armDelay
+    @MainActor func armed(now: ContinuousClock.Instant = .now) -> Bool {
+        walked || now - SitePermissionPrompt.waits(from: openedAt) >= SitePermissionPrompt.armDelay
     }
 }

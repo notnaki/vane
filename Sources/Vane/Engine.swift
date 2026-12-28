@@ -1259,6 +1259,7 @@ package struct TitleReveal: Equatable, Sendable {
                     if w.fullscreenState == .inFullscreen {
                         FullscreenNotice.show(pageURL: self.currentURL, over: w)
                     } else { FullscreenNotice.hide(over: w) }
+                    if w.fullscreenState == .notInFullscreen { SitePermissionPrompt.uncoveredAt = .now }
                 }
             },
             web.observe(\.hasOnlySecureContent, options: [.new]) { [weak self] w, _ in

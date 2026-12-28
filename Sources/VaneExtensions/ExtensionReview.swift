@@ -217,7 +217,9 @@ extension ExtensionConsent {
             alert.informativeText = signer + "\n\n" + alert.informativeText
         }
         alert.accessory = AnyView(ExtensionReviewList(warning: warning(for: review), sections: sections(for: review)))
-        alert.addButton(withTitle: review.installing ? "Install Extension" : review.updating ? "Update Extension" : "Allow and Enable").keyEquivalent = ""
+        let allow = alert.addButton(withTitle: review.installing ? "Install Extension" : review.updating ? "Update Extension" : "Allow and Enable")
+        allow.keyEquivalent = ""
+        SitePermissionPrompt.hold(allow)
         // A button holds one key equivalent: Escape denies, as macOS cancel buttons do.
         // Nothing answers Return, so the key can never grant access.
         alert.addButton(withTitle: review.installing ? "Cancel" : "Don’t Allow").keyEquivalent = "\u{1b}"

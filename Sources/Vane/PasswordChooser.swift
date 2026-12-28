@@ -526,7 +526,7 @@ struct PasswordOfferCard: View {
                 .help("Never save passwords for \(offer.host)")
                 .accessibilityLabel("Never save passwords for \(offer.host)")
             Button(reviewing ? (offer.update ? "Update" : "Save") : "Review…") {
-                guard ContinuousClock.now - armedAt >= SitePermissionPrompt.armDelay else { return }
+                guard ContinuousClock.now - SitePermissionPrompt.waits(from: armedAt) >= SitePermissionPrompt.armDelay else { return }
                 armedAt = .now
                 if !reviewing {
                     draftAccount = offer.account

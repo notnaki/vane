@@ -71,9 +71,11 @@ import XCTest
         let labels = try labels(sheet)
         XCTAssertTrue(labels.contains("dialog.example says"))
         XCTAssertTrue(labels.contains("Delete revision?"))
+        SitePermissionPrompt.uncoveredAt = nil
         try press("OK", in: sheet)
         let accepted = try await result.value
         XCTAssertEqual(accepted, "true")
+        XCTAssertNotNil(SitePermissionPrompt.uncoveredAt, "a question the dialog was over waits again")
 
         (sheet, result) = try await open("confirm('Delete revision?')")
         try press("Cancel", in: sheet)

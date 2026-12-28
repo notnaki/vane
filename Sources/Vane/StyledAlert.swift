@@ -10,6 +10,7 @@ import SwiftUI
 /// ponytail: button titles and keys are read once, when the alert is shown — every caller
 /// configures before presenting. Only `isEnabled` follows changes while visible.
 @MainActor package final class StyledAlert {
+    @MainActor
     package final class Button: ObservableObject {
         package var title: String
         /// "\r" is the default button, "\u{1b}" the cancel one, "" neither — as on NSButton.
@@ -408,3 +409,8 @@ extension View {
                    in: .rect(cornerRadius: 8))
     }
 }
+
+/// A button of an alert, macOS's or Vane's own.
+@MainActor package protocol AlertButton: AnyObject, Sendable { var isEnabled: Bool { get set } }
+extension NSButton: AlertButton {}
+extension StyledAlert.Button: AlertButton {}

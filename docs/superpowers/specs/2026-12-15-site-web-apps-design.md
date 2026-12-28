@@ -208,6 +208,7 @@ living inside Vane.
   is the default, it goes there, which is the user's own setting. "Open in Vane" in the menu
   targets Vane by bundle id. OAuth-style popups (`window.open`) load in a
   child window inside the app, so sign-in flows that bounce through another domain still work.
+  Each needs a click or key in the page, which counts for five seconds while the page waits for its server.
 - Downloads go to ~/Downloads. Site permission prompts (camera, mic, location) are plain alerts
   remembered per app.
 - Menu: App ▸ About / Quit / "Open in Vane" (opens the current URL in Vane).

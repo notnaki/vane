@@ -576,7 +576,7 @@ extension ExtensionDebugger {
         alert.informativeText = "It could read, click, type in and take pictures of tabs you are not looking at, "
             + "several at once. Their rows in the sidebar show it. You can change this in Extensions."
         alert.addButton(withTitle: "Don't Allow")
-        alert.addButton(withTitle: "Allow")
+        SitePermissionPrompt.hold(alert.addButton(withTitle: "Allow"))
         return alert
     }
     /// Extensions (by host) whose question is on screen: one question at a time each.
