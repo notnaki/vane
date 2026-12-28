@@ -564,7 +564,10 @@ enum SitePrefs {
         // Its url already names a load asked for since this one started; the list has this page,
         // also after a redirect.
         let url = webView.url == address ? webView.url : webView.backForwardList.currentItem?.url ?? webView.url
-        if let url { tab?.commit(url, title: webView.title) }
+        guard let url else { return }
+        tab?.commit(url, title: webView.title)
+        // Before the page draws, or its text changes size under your eyes once the last advert is in.
+        SitePrefs.applyZoom(tab?.zoom ?? SitePrefs.zoom(url), to: webView)
     }
     /// The page's web content process went away (memory pressure, a crash): the tab on screen
     /// reloads now; one out of view reloads when it's next shown, rather than staying blank.
