@@ -1135,7 +1135,11 @@ private struct ExtensionTabOptions: View {
                             option("Dissolve its groups when it is done",
                                    detail: "A group whose tabs it has not controlled for a while goes; its tabs stay as ordinary tabs.",
                                    isOn: Binding(get: { _ = changed; return ExtensionTabGroups.dissolves(owner) },
-                                                 set: { value in Motion.list { UserDefaults.vane.set(value, forKey: ExtensionTabGroups.dissolvesKey + "." + owner); changed += 1 } }))
+                                                 set: { value in
+                                                     Motion.list { UserDefaults.vane.set(value, forKey: ExtensionTabGroups.dissolvesKey + "." + owner); changed += 1 }
+                                                     // The sweep for groups left idle meanwhile passed them over.
+                                                     if value { host.sweepIdleGroups(of: context) }
+                                                 }))
                             if dissolving { dissolveAfter }
                         }
                     }
