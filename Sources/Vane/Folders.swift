@@ -1180,10 +1180,13 @@ extension TabStore {
     /// A Space being deleted takes its folders with it; the key would otherwise sit in the
     /// defaults for the life of the profile, waiting for a Space id that will never come back.
     package static func forgetShape(space: UUID, profileID: UUID) {
-        for kind in [TabKind.pinned, .today] {
-            UserDefaults.vaneState.removeObject(forKey: shapeKey(kind, space: space,
-                                                            profileID: profileID))
-        }
+        for key in spaceKeys(space, profileID: profileID) { UserDefaults.vaneState.removeObject(forKey: key) }
+    }
+
+    /// Everything the defaults hold about how a Space's tabs are arranged.
+    package nonisolated static func spaceKeys(_ space: UUID, profileID: UUID) -> [String] {
+        [shapeKey(.pinned, space: space, profileID: profileID), shapeKey(.today, space: space, profileID: profileID),
+         splitsKey(space: space, profileID: profileID)]
     }
 
     /// Whether a window whose own Pinned section is empty is allowed to clear the saved
@@ -1215,13 +1218,14 @@ extension TabStore {
         return try? JSONDecoder().decode(Pins.self, from: data)
     }
 
-    /// Both sections' folders, written down beside the urls they arrange. Today's key is a
+    /// Both sections' folders, and the splits, written down beside the urls they arrange. Today's key is a
     /// second one of exactly the same shape, so a Space saved before Today had folders comes
     /// back with none — see `savedShape`.
     func saveShape() {
         guard !isPrivate, !isLittle else { return }
         saveShape(.pinned, \.pins)
         saveShape(.today, \.todayShape)
+        if let id = currentSpaceID { TabStore.saveSplits(splits, of: tabs, space: id, profileID: profileID) }
     }
 
     /// The shape as it goes to disk: the same folders, with every tab named by the page it

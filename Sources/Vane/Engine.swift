@@ -4892,6 +4892,7 @@ package struct Stash {
             return (url: url, tab: t)
         }
         adoptTodayShape(tabs: restoredToday)
+        if let space { restoreSplits(in: space.id) }
         // Favourites and pinned rows come back parked and stay parked. An explicit URL
         // selects its matching tab; otherwise focus lands on the first Today tab.
         current = requestedURL.flatMap { requested in
@@ -6402,6 +6403,7 @@ package struct Stash {
                            space: id, profileID: profileID, ownsSection: true)
         TabStore.saveShape(stash.todayShape, from: stash.tabs, kind: .today,
                            space: id, profileID: profileID, ownsSection: true)
+        TabStore.saveSplits(stash.splits, of: stash.tabs, space: id, profileID: profileID)
         let selected = stash.tabs.first { $0.id == stash.current }?.pinnedURL
         Spaces.rememberTab(selected.flatMap {
             TabAddress.restorable($0) ? $0.absoluteString : nil
@@ -6496,6 +6498,7 @@ package struct Stash {
                            space: id, profileID: profileID, ownsSection: true)
         TabStore.saveShape(stash.todayShape, from: stash.tabs, kind: .today,
                            space: id, profileID: profileID, ownsSection: true)
+        TabStore.saveSplits(stash.splits, of: stash.tabs, space: id, profileID: profileID)
         let selected = stash.tabs.first { $0.id == stash.current }?.pinnedURL
         Spaces.rememberTab(selected.flatMap {
             TabAddress.restorable($0) ? $0.absoluteString : nil
@@ -6735,7 +6738,8 @@ package struct Stash {
                 restorePins(urls: space.pinnedTabURLs ?? [], parked: parked, reusing: open)
                 let restored = restore(space.tabURLs, as: .today, parked: parked, reusing: open)
                 let ids = Set(tabs.map(\.id))
-                splits += left?.splits.filter { $0.tabs.allSatisfy(ids.contains) } ?? []
+                if let left { splits += left.splits.filter { $0.tabs.allSatisfy(ids.contains) } }
+                else { restoreSplits(in: space.id) }
                 adoptTodayShape(tabs: zip(space.tabURLs, restored).map { (url: $0, tab: $1) })
                 // Arc lands on the tab this Space was left on; `Spaces.landing` is the ladder down
                 // to the first Today tab, the first pinned row, and finally an empty pill.

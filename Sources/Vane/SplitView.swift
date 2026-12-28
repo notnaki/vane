@@ -516,7 +516,9 @@ package struct Split: Equatable, Sendable {
     /// the blank tab ⌃⇧= just made, never navigated — is left out rather than taking the
     /// whole split with it; a split of one is not a split, and that one is written down as
     /// the plain tab it will come back as.
-    var savedSplits: [Split.Saved] {
+    var savedSplits: [Split.Saved] { TabStore.saved(splits, of: tabs) }
+
+    private static func saved(_ splits: [Split], of tabs: [Tab]) -> [Split.Saved] {
         splits.compactMap { split in
             // Kept as (pane index, url) pairs rather than urls alone: dropping a blank pane
             // shifts every pane after it, and `active` is an index into the panes.
@@ -541,9 +543,35 @@ package struct Split: Equatable, Sendable {
     func applySplits(_ saved: [Split.Saved]) {
         // A restored window may inherit live splits; replace them with its saved layout.
         splits.removeAll()
+        addSplits(saved, among: tabs)
+    }
+
+    /// The session file has the splits of the Space each window was showing and no other. These
+    /// go with the Space, for when it is opened from disk: named by url, as its tabs are new.
+    package nonisolated static func splitsKey(space: UUID, profileID: UUID) -> String {
+        ProfileManager.defaultsKey("splits.\(space.uuidString)", profileID)
+    }
+
+    /// One with a favourite in it is not the Space's to keep: see `switchSpace`.
+    static func saveSplits(_ splits: [Split], of tabs: [Tab], space: UUID, profileID: UUID) {
+        let mine = tabs.filter { $0.kind != .favourite }, ids = Set(mine.map(\.id))
+        var saved = TabStore.saved(splits.filter { $0.tabs.allSatisfy(ids.contains) }, of: mine)
+        for i in saved.indices { saved[i].ids = nil }
+        let key = splitsKey(space: space, profileID: profileID)
+        if saved.isEmpty { UserDefaults.vaneState.removeObject(forKey: key) }
+        else { UserDefaults.vaneState.set(try? JSONEncoder().encode(saved), forKey: key) }
+    }
+
+    func restoreSplits(in space: UUID) {
+        guard let data = UserDefaults.vane.data(forKey: TabStore.splitsKey(space: space, profileID: profileID)),
+              let saved = try? JSONDecoder().decode([Split.Saved].self, from: data) else { return }
+        addSplits(saved, among: tabs.filter { $0.kind != .favourite })
+    }
+
+    private func addSplits(_ saved: [Split.Saved], among rows: [Tab]) {
         var taken: Set<Tab.ID> = []
         for entry in saved {
-            let candidates = tabs.compactMap { tab in
+            let candidates = rows.compactMap { tab in
                 tab.currentURL.map { (id: tab.id, url: $0.absoluteString) }
             }
             let ids: [Tab.ID]
