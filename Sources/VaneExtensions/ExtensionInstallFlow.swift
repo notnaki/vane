@@ -253,7 +253,7 @@ extension ExtensionHost {
     }
 
     package func remove(folder path: String) throws {
-        let runtimeID = runtimeID(of: path)
+        let runtimeID = runtimeID(of: path), page = baseURL(of: path)?.host
         cancelOperation(path)
         try deactivate(path)
         if let record = records[path] {
@@ -277,6 +277,7 @@ extension ExtensionHost {
             safariSchemeIDs = safariSchemeIDs.filter { $0 != id && !$0.hasPrefix(id + ".") }
         }
         contextIdentifiers = identities
+        if let page { ExtensionTabGroups.forgetChoices(for: page) }
         folders[path] = nil
         failures[path] = nil
         limitations[path] = nil

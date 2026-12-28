@@ -176,7 +176,10 @@ import XCTest
         try FileManager.default.removeItem(at: folder.appendingPathComponent("manifest.json"))
         do { _ = try await host.refresh(folder.path) { _ in true }; XCTFail("Missing manifest must fail") }
         catch { }
+        let choice = ExtensionDebuggerAPI.backgroundKey + "." + (context.baseURL.host ?? "")
+        UserDefaults.vane.set(true, forKey: choice)
         try host.remove(folder: folder.path)
+        XCTAssertNil(UserDefaults.vane.object(forKey: choice))
         XCTAssertTrue(host.entries.isEmpty)
         XCTAssertTrue(host.pins.isEmpty)
         XCTAssertNil(ExtensionConsent.saved(for: folder, profileID: profile))
