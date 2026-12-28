@@ -1171,6 +1171,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
     func testTheVisibleOrPhoneFieldIsTheAccountName() async throws {
         for fields in ["<input class=name name=login><input name=email style='display:none'>",
                        "<input class=name type=tel name=mobile>", "<input class=name name=customerNumber>",
+                       "<input class=name type=email name=mail autocomplete='email webauthn'>",
                        "<input type=hidden name=username autocomplete=username><input class=name type=tel name=mobile>"] {
             let (web, capture) = try await fixture("<form>\(fields)<input id=password type=password></form>")
             expectTrue(try await fill(web), fields)

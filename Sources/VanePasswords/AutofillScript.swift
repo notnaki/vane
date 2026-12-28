@@ -212,8 +212,12 @@ import vane
           return /(^|[^a-z])(otp|totp|hotp|2fa|mfa|cvv|cvc)([^a-z]|$)|one.?time|security.?code/i.test(name);
         }
         function hasRole(el, role) { return (el.autocomplete || '').toLowerCase().split(/\\s+/).includes(role); }
+        // What the field holds: webauthn only adds passkeys to its list.
+        function rolesOf(el) {
+          return el.autocomplete.toLowerCase().split(/\\s+/).filter(function (r) { return r && r !== 'webauthn'; });
+        }
         function usernameInput(el) {
-          var roles = el.autocomplete.toLowerCase().split(/\\s+/).filter(Boolean);
+          var roles = rolesOf(el);
           // A password shown as text can be named user[password]: never an account name.
           return ['text', 'email', 'tel'].includes(el.type) && !revealed(el) &&
             (!roles.length || roles.every(function (r) { return r === 'on' || r === 'off' || r === 'username' || r === 'email' || r.startsWith('section-'); })) &&
@@ -224,7 +228,7 @@ import vane
         // Sign-ins by phone, member or customer number, where nothing is named like a username.
         // Without it every account of such a site is saved nameless, each over the last.
         function phoneOrNumberInput(el) {
-          var roles = el.autocomplete.toLowerCase().split(/\\s+/).filter(Boolean);
+          var roles = rolesOf(el);
           return ['text', 'tel'].includes(el.type) && !revealed(el) && !oneTimeCode(el) &&
             roles.every(function (r) { return r === 'on' || r === 'off' || r === 'tel' || r === 'tel-national' || r.startsWith('section-'); }) &&
             !/captcha|verification|confirm|search|code|pin/i.test(el.name + ' ' + el.id) &&
