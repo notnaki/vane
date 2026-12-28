@@ -197,16 +197,21 @@ import WebKit
 
     /// Extension frame components are independently NaN when omitted. Never pass
     /// such a partial rectangle into AppKit or use it in coordinate conversion.
-    package static func normalizedFrame(_ requested: CGRect, fallback: CGRect, screen: NSScreen?) -> CGRect {
+    /// A popup with no place asked for goes to the middle of the screen; a browser window
+    /// (`keepsPlace`) stays where it opened, by its top-left corner.
+    package static func normalizedFrame(_ requested: CGRect, fallback: CGRect, screen: NSScreen?,
+                                        keepsPlace: Bool = false) -> CGRect {
         let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
         var frame = fallback
         frame.size.width = requested.width.isFinite && requested.width > 0 ? requested.width : frame.width
         frame.size.height = requested.height.isFinite && requested.height > 0 ? requested.height : frame.height
         frame.size.width = min(visible.width, max(100, frame.width))
         frame.size.height = min(visible.height, max(100, frame.height))
-        frame.origin.x = requested.minX.isFinite ? requested.minX : visible.midX - frame.width / 2
+        frame.origin.x = requested.minX.isFinite ? requested.minX
+            : keepsPlace ? fallback.minX : visible.midX - frame.width / 2
         // WebKit has already turned the extension's `top` into AppKit's upward coordinates.
-        frame.origin.y = requested.maxY.isFinite ? requested.maxY - frame.height : visible.midY - frame.height / 2
+        frame.origin.y = requested.maxY.isFinite ? requested.maxY - frame.height
+            : keepsPlace ? fallback.maxY - frame.height : visible.midY - frame.height / 2
         return contained(frame, in: visible)
     }
 

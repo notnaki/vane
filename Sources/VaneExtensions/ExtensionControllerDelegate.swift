@@ -178,7 +178,7 @@ extension ExtensionHost: WKWebExtensionControllerDelegate {
         }
         if !configuration.frame.isNull, let window = store.window {
             window.setFrame(ExtensionWindowPresentation.normalizedFrame(configuration.frame, fallback: window.frame,
-                                                                        screen: window.screen ?? NSScreen.main),
+                                                                        screen: window.screen ?? NSScreen.main, keepsPlace: true),
                             display: true)
         }
         sync()
