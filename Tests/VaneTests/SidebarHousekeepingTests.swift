@@ -340,6 +340,24 @@ private typealias Tab = vane.Tab   // not SwiftUI.Tab
         XCTAssertTrue(peer.splits.isEmpty)
     }
 
+    func testAClosedLittleVanePageIsWhatTheLibraryFilterFinds() {
+        TestEnvironment.prepare()
+        let profile = UUID()
+        let archive = Archive.shared(for: profile)
+        let store = LittleArc.floatingStore(nil, profileID: profile)
+        let tab = store.active ?? store.newBlankTab()
+        defer {
+            tab.tearDown()
+            TabStore.all.removeAll { $0 === store }
+            archive.clear()
+            Store.forget(profile)
+        }
+        tab.park(url: URL(string: "https://little.test/page")!, Parked(title: "Little"))
+        store.addToArchive(tab, space: nil)
+        XCTAssertEqual(archive.entries.map(\.url), ["https://little.test/page"])
+        XCTAssertEqual(archive.entries.map(\.isLittleArc), [true])
+    }
+
     func testDeletedSpaceArchivesRestorableTodayAndPinnedURLsInOnePublication() {
         TestEnvironment.prepare()
         let profile = UUID()

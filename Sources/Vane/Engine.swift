@@ -5525,13 +5525,7 @@ package struct Stash {
         // alive behind the one it is showing, and a day-old tab in one is a day old.
         let stashed = space(stashing: id)
         guard let tab = everyTab.first(where: { $0.id == id }) else { return }
-        if tab.kind == .today, !isPrivate, let u = tab.currentURL,
-           TabAddress.restorable(u) {
-            // The Space it was in and whether it was a Little Arc go down with it, so the
-            // Library can put it back where it came from and filter on where it came from.
-            Archive.shared(for: profileID).add(url: u, title: TidyTitles.title(for: tab),
-                                               space: stashed ?? currentSpaceID, littleArc: isLittle)
-        }
+        addToArchive(tab, space: stashed ?? currentSpaceID)
         // `close` works on the strip, and a stashed tab is not on it.
         if let stashed {
             SharedTabs.remove(id, from: self)
@@ -5539,6 +5533,13 @@ package struct Stash {
             writeStash(stashed)
         }
         else { close(id, asPane: asPane) }
+    }
+
+    /// The Space it was in and whether it was a Little Arc go down with it, so the Library can
+    /// put it back where it came from and filter on where it came from.
+    func addToArchive(_ tab: Tab, space: UUID?) {
+        guard tab.kind == .today, !isPrivate, let u = tab.currentURL, TabAddress.restorable(u) else { return }
+        Archive.shared(for: profileID).add(url: u, title: TidyTitles.title(for: tab), space: space, littleArc: isLittle)
     }
 
     /// A row in the Library's Archived Tabs list, clicked: open it again and take it out of
