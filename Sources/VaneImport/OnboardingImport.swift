@@ -520,6 +520,13 @@ struct OnboardingImportView: View {
                 waitingForSettings = false
                 Task { await flow.scan() }
             }
+            .onChange(of: flow.phase) {
+                switch flow.phase {
+                case .review, .failed: axAnnounce(flow.status)
+                case .complete: axAnnounce(flow.result)
+                case .idle, .scanning, .importing: break
+                }
+            }
     }
 }
 
