@@ -552,6 +552,8 @@ import WebKit
         // in, and only closes the thing it is in once there is nothing left to stop.
         if event.keyCode == 53, mods.isEmpty {
             if Keybindings.composing(in: session.window) { return false }
+            // The page gives the pointer back on its own Escape.
+            if session.store.active?.holdsPointer == true { return false }
             // What floats over the page goes first: the saved logins, then the command bar
             // and Find, whose own fields take Escape while they hold the keyboard.
             if PasswordChooser.dismiss(in: session.window) { return true }
