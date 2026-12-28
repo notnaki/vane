@@ -837,6 +837,13 @@ import WebKit
         return child
     }
 
+    /// A link or script that names a window already open, or focuses one, after a click or key.
+    @objc(_focusWebView:)
+    func focusWebView(_ w: WKWebView) {
+        guard ProcessInfo.processInfo.systemUptime - lastInput < 5 else { return }
+        w.window?.makeKeyAndOrderFront(nil)
+    }
+
     func webViewDidClose(_ w: WKWebView) {
         if let popup = popups.first(where: { $0.value === w })?.key { popup.close() }
     }

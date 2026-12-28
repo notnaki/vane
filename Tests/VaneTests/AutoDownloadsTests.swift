@@ -47,6 +47,19 @@ import VaneCore
         XCTAssertEqual(plain, true, "one that never had to wait goes on at once")
     }
 
+    /// A page already open that a link names comes forward, but not from a click that asked to stay.
+    func testAClickForALinkOfItsOwnBringsNoOtherPageForward() throws {
+        func press(_ type: NSEvent.EventType, _ modifiers: NSEvent.ModifierFlags) throws -> Bool {
+            AutoDownloads.note(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: modifiers,
+                timestamp: AutoDownloads.lastInput, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            return AutoDownloads.lastInputOpensElsewhere
+        }
+        XCTAssertTrue(try press(.leftMouseDown, .command))
+        XCTAssertFalse(try press(.leftMouseDown, []))
+        XCTAssertTrue(try press(.otherMouseDown, []))
+        XCTAssertFalse(try press(.leftMouseDown, .capsLock))
+    }
+
     func testOnlyInputToThePagesOwnWindowWhileItIsShowingCounts() {
         let here = ObjectIdentifier(NSObject.self), there = ObjectIdentifier(NSString.self)
         XCTAssertEqual(AutoDownloads.input(5, to: here, page: here, hidden: false, previous: 2), 5)

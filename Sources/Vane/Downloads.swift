@@ -1403,6 +1403,9 @@ extension Downloads {
     /// by that click's `mousedown`, `mouseup` and `click`, so neither a pop-up nor a download
     /// gets two goes out of one press.
     static var lastInput: TimeInterval = 0
+    /// It asked for a link behind this page, or in a tab, split or Peek of its own: a middle
+    /// click, or one with ⌘, ⇧ or ⌥ held.
+    private(set) static var lastInputOpensElsewhere = false
     /// The window `lastInput` went to.
     private static weak var lastInputWindow: NSWindow?
     /// Called from every window that hosts a page (browser, Peek, pop-up, call popout), so
@@ -1411,6 +1414,8 @@ extension Downloads {
         if [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown].contains(event.type) {
             lastInput = event.timestamp
             lastInputWindow = event.window
+            lastInputOpensElsewhere = event.type == .otherMouseDown
+                || event.type == .leftMouseDown && !event.modifierFlags.isDisjoint(with: [.command, .shift, .option])
         }
     }
 

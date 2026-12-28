@@ -4117,6 +4117,16 @@ package struct TitleReveal: Equatable, Sendable {
         }
     }
 
+    /// A link or `window.open` that names a page already open (`target="docs"`), and a page that
+    /// focuses a window it opened: WebKit loads it there and asks for it to be shown. It asks
+    /// only for a page on screen in the window in use; a click or key there must be behind it.
+    @objc(_focusWebView:)
+    func focusWebView(_ w: WKWebView) {
+        guard w === existingWeb, !tornDown, !suspended, !AutoDownloads.lastInputOpensElsewhere,
+              LeavePrompt.everyPage.contains(where: { $0 !== self && $0.hasRecentUserInput }) else { return }
+        _ = LeavePrompt.bringForward(self)
+    }
+
     /// `window.close()`, which a page may only call on a window a script opened — so this
     /// arrives for a popup and for nothing else. Arc dismisses it, and so does this: an
     /// OAuth popup that has handed its credential back and closed itself must not be left
