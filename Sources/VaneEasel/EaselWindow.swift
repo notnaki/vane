@@ -818,13 +818,13 @@ private struct EaselItemEditor: View {
                 EaselCrop(data: data) { item.image = $0 }
             }
             if item.kind == .note {
-                TextEditor(text: $item.text).font(.body).frame(height: 220)
+                TextEditor(text: $item.text).font(.body).frame(height: 220).accessibilityLabel("Note")
                 Picker("Color", selection: $item.color) {
                     ForEach(["yellow", "pink", "blue", "green"], id: \.self) { color in Text(color.capitalized).tag(color) }
                 }.pickerStyle(.segmented)
             } else {
                 TextField("Title", text: $item.text)
-                if item.kind == .link || !item.source.isEmpty { TextField("https://…", text: $item.source) }
+                if item.kind == .link || !item.source.isEmpty { TextField("https://…", text: $item.source).accessibilityLabel("Address") }
             }
             if invalid { Text(Self.invalidText).foregroundStyle(.red).font(.callout) }
             if saveFailed { Text(Self.failedText).foregroundStyle(.red).font(.callout) }
@@ -998,6 +998,7 @@ private struct EaselLibraryCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 Spacer(minLength: 0)
                 Image(systemName: "scribble.variable").font(.system(size: 22, weight: .bold)).foregroundStyle(.pink)
+                    .accessibilityHidden(true)
                 Text(board.title.isEmpty ? "Untitled Easel" : board.title)
                     .font(.system(size: 19, weight: .bold)).lineLimit(profileName == nil ? 4 : 3)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -1030,7 +1031,7 @@ private struct EaselLibraryCard: View {
                     .onHover { menuHovered = $0 }
                     .padding(14)
                     .vaneTooltip("Easel actions")
-                    .accessibilityLabel("Actions for \(board.title)")
+                    .accessibilityLabel("Actions for \(board.title.isEmpty ? "Untitled Easel" : board.title)")
             }
             .onHover { hovering = $0 }
             .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: menuHovered)
