@@ -12,6 +12,17 @@ import XCTest
         return toasts
     }
 
+    /// The pill's margins at the page's corner match, and it clears the download box.
+    func testPillKeepsEvenDistancesFromThePagesCorner() throws {
+        let page = CGRect(x: 10, y: 10, width: 900, height: 600)
+        let resting = ToastBounds.corner(of: page, sidebarWidth: 240, downloadsVisible: false)
+        XCTAssertEqual(resting.minX + Look.inset - page.minX, 16)
+        XCTAssertEqual(page.maxY - resting.maxY, 16)
+        let box = try XCTUnwrap(DownloadFeedbackBounds.destination(page: page, bucket: nil, chrome: false))
+        let raised = ToastBounds.corner(of: page, sidebarWidth: 240, downloadsVisible: true)
+        XCTAssertEqual(box.minY - raised.maxY, Look.inset)
+    }
+
     func testReplacedToastCannotRunItsOldActionOrHoldHover() throws {
         let toasts = toasts()
         var oldActions = 0
