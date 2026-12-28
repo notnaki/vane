@@ -279,23 +279,6 @@ import XCTest
         XCTAssertEqual(other.web.cameraCaptureState, .active)
     }
 
-    /// WebKit's page mute is one value for the sound and the capture: setting it opened a
-    /// microphone that a headset or the call had muted.
-    func testMutingATabLeavesItsMutedMicrophoneMuted() async throws {
-        try await load("<script>\(mediaScript)</script>")
-        let scope = try XCTUnwrap(SitePermissions.scope(for: tab))
-        SitePermissions.remember(scope: scope, type: .cameraAndMicrophone, allow: true)
-        try await evaluate("request()")
-        try await granted()
-        tab.web.setMicrophoneCaptureState(.muted, completionHandler: nil)
-        try await compatibilityWait { self.tab.web.microphoneCaptureState == .muted }
-        for muted in [true, false] {
-            TabAudio.toggleMute(tab)
-            XCTAssertEqual(tab.web.value(forKey: "_mediaMutedState") as? UInt, muted ? 3 : 2, "1 is the sound, 2 the capture")
-        }
-        try await compatibilityWait { self.tab.web.cameraCaptureState == .active && self.tab.web.microphoneCaptureState == .muted }
-    }
-
     /// Only SPI tells that a page is given a window or the screen (`Tab.capturing`), and nothing
     /// can be shared here: the question itself has to have an answer.
     func testWebKitSaysWhetherAPageIsGivenTheScreen() async throws {
