@@ -1093,12 +1093,14 @@ import vane
                   } catch (error) { console.error(error); }
                 };
                 const sources = [[navigation.onCommitted, committed], [navigation.onBeforeNavigate, started], [navigation.onErrorOccurred, failed],
-                  [api.tabs.onUpdated, updated], [api.tabs.onRemoved, removed]].filter(([source]) => source);
+                  [api.tabs.onUpdated, updated], [api.tabs.onRemoved, removed]].filter(([source]) => source)
+                  // WebKit's own, not the ones below that ask how each page came about.
+                  .map(([source, handler]) => ({handler, add: source.addListener.bind(source), remove: source.removeListener.bind(source)}));
                 const changes = listeners => Object.freeze({
                   addListener(listener, filter) {
                     if (typeof listener !== 'function') throw new TypeError('Listener must be a function');
                     if (!history.size && !fragments.size) {
-                      for (const [source, handler] of sources) source.addListener(handler);
+                      for (const {add, handler} of sources) add(handler);
                       // Workers can start after a tab committed. Never overwrite a newer commit.
                       const token = ++subscription;
                       if (api.tabs.query) {
@@ -1115,7 +1117,7 @@ import vane
                   },
                   removeListener(listener) {
                     if (listeners.delete(listener) && !history.size && !fragments.size) {
-                      for (const [source, handler] of sources) source.removeListener(handler);
+                      for (const {remove, handler} of sources) remove(handler);
                       ++subscription; documents.clear(); navigating.clear();
                     }
                   },
