@@ -26,6 +26,7 @@ import SwiftUI
         guard let window else { return nil }
         return live.first { $0.window === window }?.tab
     }
+    static func tab(showing page: WKWebView) -> Tab? { live.first { $0.tab.existingWeb === page }?.tab }
 
     /// The window of tabs, Little Vane or Peek a pop-up came from, while it is up.
     static func opener(of window: NSWindow?) -> NSWindow? {

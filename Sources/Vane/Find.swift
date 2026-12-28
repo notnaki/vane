@@ -484,7 +484,10 @@ private struct FindBarBody: View {
         .barColorScheme()
         // ⌘F over a bar that is already up re-searches what is in it, so the query the
         // session remembers is what the field opens with — selected, ready to be replaced.
+        // Not while you are writing on the page: a search would take the caret from there, for
+        // words you may not be after. Return finds them.
         .onAppear {
+            session.stepping = !session.query.isEmpty && tab.editableFocused
             text = session.query
             ready = true
         }

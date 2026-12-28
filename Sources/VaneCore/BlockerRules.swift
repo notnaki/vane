@@ -385,6 +385,10 @@ extension BlockerRuleConverting {
         }
         guard let filter = urlFilter(body, matchCase: trigger.urlFilterIsCaseSensitive == true) else { return nil }
         trigger.urlFilter = filter
+        // `sendBeacon` is a `$ping` too, but `other` to WebKit, beside workers and event streams. A
+        // rule for one address can take those; one for a whole site, or every site, must not.
+        if let types = trigger.resourceType, types.contains("ping"), !types.contains("other"),
+           body.contains(/(^|[^\/:])\/\w/) { trigger.resourceType = types + ["other"] }
         // An untyped rule is about what a page loads: `/banner-ads/` must not keep an article with
         // that in its address from opening. One for a whole site still does, as in uBlock Origin,
         // but not `$third-party`: a page being opened never is, and a window opened to it is one.
@@ -602,8 +606,7 @@ extension BlockerRuleConverting {
             types.removeAll { excluded.contains($0) }
             guard !types.isEmpty else { return false }
         }
-        // `sendBeacon` is `other` to WebKit, beside workers and event streams. A rule for requests
-        // of both kinds means the address, so it can take those; `$ping` alone must not.
+        // A rule for requests of both kinds means the address, so it can take beacons as well (see `rule`).
         if types.contains("fetch"), types.contains("ping"), !types.contains("other") { types.append("other") }
         if !types.isEmpty { trigger.resourceType = types }
         return true

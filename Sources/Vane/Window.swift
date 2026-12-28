@@ -1012,7 +1012,19 @@ final class TrafficLightRest: NSView {
 
     /// `main` for the menu's own commands: like `current`, nil over a website's dialog,
     /// whose opener ⌘D, ⌃⇥ or ⇧⌘K must not touch.
-    package static var commandTarget: TabStore? { overWebsitePopup ? nil : main }
+    package static var commandTarget: TabStore? {
+        guard !overWebsitePopup else { return nil }
+        // Not only `main`: another window may stand in front of the one a full-screen video is from.
+        if let store = current, !store.isLittle, !store.isParked { return store }
+        return main
+    }
+
+    /// The tab whose page fills the key window's screen, which its own window may have left since.
+    package static var fullScreenTab: Tab? {
+        guard let page = NSApp.keyWindow?.firstResponder as? WKWebView,
+              WebHost.fullScreenPicture(of: page) != nil else { return nil }
+        return TabStore.all.lazy.flatMap(\.tabs).first { $0.existingWeb === page } ?? WebsitePopupWindow.tab(showing: page)
+    }
 
     /// A command that needs a window when there is none. Nil over a website's own popup,
     /// where `current` is nil on purpose.

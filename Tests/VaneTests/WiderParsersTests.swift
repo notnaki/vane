@@ -74,7 +74,7 @@ final class WiderParsersTests: XCTestCase {
     /// must leave the requests a site works with.
     @MainActor func testRequestKindsStayApart() async throws {
         let kinds: [(line: String, types: [String])] = [
-            ("*$ping,third-party", ["ping"]), ("||music.example^$websocket", ["websocket"]), ("||music.example^$other", ["other"]),
+            ("*$ping,third-party", ["ping"]), ("/api/ad-track$ping", ["ping", "other"]), ("|https://music.example^$ping", ["ping"]), ("||music.example^$websocket", ["websocket"]), ("||music.example^$other", ["other"]),
             ("||music.example^$xmlhttprequest", ["fetch"]), ("||music.example/log$ping,xhr", ["ping", "fetch", "other"]),
         ]
         for kind in kinds { XCTAssertEqual(try XCTUnwrap(Blocker.rule(for: kind.line), kind.line).trigger.resourceType, kind.types, kind.line) }

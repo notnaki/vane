@@ -579,9 +579,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     Library.open(section, in: Windows.current ?? Windows.openIfNone())
 }
 
-/// The page Back, Forward and Zoom act on: a website pop-up's own, like Reload's.
+/// The page Back, Forward and Zoom act on: a website pop-up's own, like Reload's, or the one in full screen.
 @MainActor private func navigationTab() -> Tab? {
-    WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active
+    Windows.fullScreenTab ?? WebsitePopupWindow.tab(in: NSApp.keyWindow) ?? Windows.current?.active
 }
 
 /// ⇧⌘L, which is a toggle in Arc: the keystroke that opened the Library closes it again.
