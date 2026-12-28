@@ -107,6 +107,28 @@ import XCTest
                        "pages that keep sending each other back to http are a loop")
     }
 
+    func testANameTypedWithoutASchemeIsOfferedHTTPWhenHTTPSDoesNotAnswer() {
+        func typed(_ text: String) -> URL? {
+            Search.url(for: text).map { HTTPSOnly.typed(text, target: $0, profileID: normal, now: now) }
+        }
+        func offered(_ url: URL) -> URL? { HTTPSOnly.downgradeOffer(after: timeout, url: url, profileID: normal, now: now) }
+        XCTAssertEqual(typed("https://probe.example/path"), https)
+        XCTAssertNil(offered(https), "https was asked for by name")
+        XCTAssertEqual(typed("probe.example/path"), https)
+        XCTAssertEqual(offered(https), http)
+        _ = typed("github.com")
+        XCTAssertNil(offered(URL(string: "https://github.com")!), "it asked for https only")
+        if let search = typed("two words"), let host = search.host {
+            XCTAssertNil(offered(URL(string: "https://\(host)/")!), "the search engine was not typed")
+        }
+        HTTPSOnly.enabled = false
+        XCTAssertEqual(offered(https), http)
+        XCTAssertNil(offered(https), "tried once, not round and round")
+        HTTPSOnly.enabled = true
+        HTTPSOnly.allow(host: "probe.example", profileID: normal)
+        XCTAssertEqual(typed("probe.example/path"), http, "already agreed to")
+    }
+
     func testUpgradeAttemptsStayWithinTheirBrowsingSession() {
         for (source, destination) in isolationPairs {
             HTTPSOnly.forgetLoopState()

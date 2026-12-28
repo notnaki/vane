@@ -2078,7 +2078,7 @@ package struct TitleReveal: Equatable, Sendable {
     func go(_ input: String) {
         guard let target = Search.url(for: input) else { return }
         editing = false
-        go(target)
+        go(HTTPSOnly.typed(input, target: target, profileID: profileID))
     }
 
     /// Only ever over https — filling a saved password into a plaintext page hands it to
@@ -2822,6 +2822,8 @@ package struct TitleReveal: Equatable, Sendable {
         }
         leaveAgreed = true   // the page let the failed navigation go already
         if let http {
+            // With the mode off nobody asked to be stopped: a typed name is tried on http, as in other browsers.
+            guard HTTPSOnly.enabled else { expectNavigation(w.load(URLRequest(url: http))); return }
             let sentinel = HTTPSOnly.sentinel(for: http)!
             navigationState.simulated = w.loadSimulatedRequest(URLRequest(url: http),
                                    responseHTML: HTTPSOnly.interstitial(for: http, sentinel: sentinel, in: w))
