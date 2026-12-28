@@ -169,6 +169,26 @@ import VaneCore
         XCTAssertEqual(other.remoteRecentlyClosedTabs.map(\.url.absoluteString), closed.dropFirst().map(\.url))
     }
 
+    /// Two bookmarks that trade addresses elsewhere, or move up one each, are still all there.
+    func testBookmarksThatTakeEachOthersAddressStayTwo() async throws {
+        for moved in [["two", "one"], ["two", "three"]] {
+            let (_, _, manager, adapter) = try fixture()
+            let pid = manager.profiles[0].id, store = adapter.localStore(for: pid)
+            func page(_ id: String, _ path: String) throws -> ICloudItem {
+                ICloudItem(category: .bookmarks, id: id, profileID: pid, parentID: nil, fields: [
+                    "url": try JSONEncoder().encode("https://moved.example/\(path)"), "title": try JSONEncoder().encode(id),
+                    "at": try JSONEncoder().encode(1_700_000_000.5), "kind": try JSONEncoder().encode("page")])
+            }
+            try await adapter.apply([page("A", "one"), page("B", "two")], deleted: [], enabled: [.bookmarks])
+            let baseline = Dictionary(uniqueKeysWithValues: try await adapter.capture([.bookmarks]).map { ($0.key, $0) })
+            try await ICloudApplyContext.$baseline.withValue(baseline) {
+                try await adapter.apply([page("A", moved[0]), page("B", moved[1])], deleted: [], enabled: [.bookmarks])
+            }
+            XCTAssertEqual(Dictionary(uniqueKeysWithValues: store.managedBookmarks().map { ($0.title, $0.url) }),
+                           ["A": "https://moved.example/\(moved[0])", "B": "https://moved.example/\(moved[1])"])
+        }
+    }
+
     func testOtherDeviceTabsNeverChangeLocalSession() async throws {
         let (dir, _, manager, adapter) = try fixture("other")
         let id = manager.profiles[0].id

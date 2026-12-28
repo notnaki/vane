@@ -20,6 +20,9 @@ public enum ICloudApplyContext {
     /// The ids this same apply deletes, after it has written what is live. A bookmark or folder
     /// made again elsewhere must not take the identity of the one it replaces.
     @TaskLocal public static var deletedIDs: Set<String> = []
+    /// The bookmarks this same apply gives another address, and which: one that has not had its turn
+    /// yet is no duplicate of the bookmark that takes the address it still holds.
+    @TaskLocal public static var movedBookmarks: [String: String] = [:]
     /// Capture reads identities and writes nothing: no save first, no layout or sync
     /// identity given to what lacks one, no other Mac's rows, no network. Fields may come
     /// back empty; only `ICloudItem.key` counts. For the read of a just-restored library

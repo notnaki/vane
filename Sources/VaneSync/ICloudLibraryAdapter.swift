@@ -545,6 +545,11 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         }
         folderPlaces = [:]
         let deletedIDs = Set(deleted.map(\.id))
+        let movedBookmarks = Dictionary(admitted.compactMap { item -> (String, String)? in
+            guard item.category == .bookmarks, let url = item.fields["url"],
+                  let before = ICloudApplyContext.baseline[item.key]?.fields["url"], before != url else { return nil }
+            return (try? JSONDecoder().decode(String.self, from: url)).map { (item.id, $0) }
+        }, uniquingKeysWith: { first, _ in first })
         // In one pass: every tab ever closed on any Mac is a deletion, and each came by itself
         // through all the rows of the others, on the main thread, at every sync.
         remoteItems.removeAll {
@@ -612,7 +617,9 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                     // a database transaction that changes nothing.
                     if ICloudApplyContext.baseline[item.key] == item { continue }
                     try await ICloudApplyContext.$deletedIDs.withValue(deletedIDs) {
-                        try await localStore(for: pid).applyICloud(item, deleting: false, namespace: accountNamespace ?? "")
+                        try await ICloudApplyContext.$movedBookmarks.withValue(movedBookmarks) {
+                            try await localStore(for: pid).applyICloud(item, deleting: false, namespace: accountNamespace ?? "")
+                        }
                     }
                 case .favourites:
                     try applyFavourite(item, deleting: false)

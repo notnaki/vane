@@ -66,7 +66,7 @@ extension StoreConnection {
                             return result.append(.unsyncable(category: .history, id: self.text(row, 0), profileID: profile))
                         }
                         do {
-                            let fields: [String: Any] = ["url": self.text(row, 1), "title": self.text(row, 2), "at": try self.iCloudTimestamp(row, 3), "kind": "page", "folderID": sqlite3_column_type(row, 4) == SQLITE_NULL ? NSNull() : self.text(row, 4)]
+                            let fields: [String: Any] = ["url": Self.address(self.text(row, 1), of: self.text(row, 0)), "title": self.text(row, 2), "at": try self.iCloudTimestamp(row, 3), "kind": "page", "folderID": sqlite3_column_type(row, 4) == SQLITE_NULL ? NSNull() : self.text(row, 4)]
                             let encoded = try fields.mapValues { try JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed, .sortedKeys]) }
                             result.append(ICloudItem(category: category, id: self.text(row, 0), profileID: profile, parentID: nil, fields: encoded))
                         } catch { serializationError = error }
@@ -85,6 +85,11 @@ extension StoreConnection {
             return true
         }) else { throw serializationError ?? CocoaError(.fileWriteUnknown) }
         return result
+    }
+
+    /// A bookmark's address, also while it stands aside for another that takes it.
+    private static func address(_ stored: String, of id: String) -> String {
+        stored.hasSuffix(" " + id) ? String(stored.dropLast(id.count + 1)) : stored
     }
 
     func applyICloudBody(_ source: ICloudItem, deleting: Bool, namespace: String) throws {
@@ -118,7 +123,7 @@ extension StoreConnection {
             var serializationError: Error?
             guard run("SELECT url,title,at,\(folder) FROM \(table) WHERE sync_id = ?", [item.id], { row in
                 do {
-                    let object: [String: Any] = ["url": self.text(row, 0), "title": self.text(row, 1), "at": try self.iCloudTimestamp(row, 2), "folderID": sqlite3_column_type(row, 3) == SQLITE_NULL ? NSNull() : self.text(row, 3)]
+                    let object: [String: Any] = ["url": Self.address(self.text(row, 0), of: item.id), "title": self.text(row, 1), "at": try self.iCloudTimestamp(row, 2), "folderID": sqlite3_column_type(row, 3) == SQLITE_NULL ? NSNull() : self.text(row, 3)]
                     previous = try object.mapValues { try JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed]) }
                 } catch { serializationError = error }
             }) else { throw CocoaError(.fileReadCorruptFile) }
@@ -194,6 +199,11 @@ extension StoreConnection {
                 if let old = collision, old != item.id, ICloudApplyContext.deletedIDs.contains(old) {
                     // Deleted elsewhere and bookmarked again: not a duplicate, which would go with it.
                     guard self.run("DELETE FROM bookmarks WHERE sync_id = ?", [old]) else { return false }
+                    collision = nil
+                }
+                if let old = collision, old != item.id, let next = ICloudApplyContext.movedBookmarks[old], next != url {
+                    // It moves on in this same apply: until its turn it stands aside, see `address`.
+                    guard self.run("UPDATE bookmarks SET url = url || ' ' || sync_id WHERE sync_id = ?", [old]) else { return false }
                     collision = nil
                 }
                 if let collision, !collision.isEmpty {

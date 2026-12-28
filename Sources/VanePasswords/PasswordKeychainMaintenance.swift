@@ -14,13 +14,15 @@ extension Passwords {
                                  keychain: IntegrationTokens.Keychain = .system) -> Bool {
         return serialized {
             defer { invalidate() }
+            // First: were what this Mac last saw of iCloud left and its own copies gone, sync would
+            // read those as deleted and take them from every other Mac.
+            let mirrors = deletePasswordMirrors(dataDir: dataDir, keychain: keychain)
             guard deleteOwnedInternetPasswords(profileID: nil, dataDir: dataDir, keychain: keychain),
                   settlePendingInternetPasswords(profileID: nil, dataDir: dataDir, keychain: keychain, finish: false).complete
             else { return false }
             secretDidChange()
             let integrations = IntegrationTokens.deleteEverything(dataDir: dataDir, keychain: keychain)
             let ai = AIKeys.deleteEverything(namespace: dataDir.map { UserDefaults.suiteName(forDataDir: $0) }, delete: keychain.delete)
-            let mirrors = deletePasswordMirrors(dataDir: dataDir, keychain: keychain)
             return integrations && ai && mirrors
         }
     }
@@ -42,7 +44,8 @@ extension Passwords {
         guard status == errSecSuccess, let items = output as? [[String: Any]] else { return false }
         let prefix = "io.github.notnaki.vane.icloud-secrets.v1."
         var fenced = false
-        for item in items {
+        func isBaseline(_ item: [String: Any]) -> Bool { (item[kSecAttrService as String] as? String)?.contains(".baseline.") == true }
+        for item in items.filter({ isBaseline($0) }) + items.filter({ !isBaseline($0) }) {
             guard let service = item[kSecAttrService as String] as? String, service.hasPrefix(prefix) else { continue }
             let parts = service.dropFirst(prefix.count).split(separator: ".", maxSplits: 2)
             guard parts.count >= 2, parts.last != "reset-control" else { continue }

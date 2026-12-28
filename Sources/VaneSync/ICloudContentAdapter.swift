@@ -24,6 +24,8 @@ import Darwin
     /// which it reported as `ICloudItem.unsyncable`. Apply leaves them alone: no copy from
     /// iCloud overwrites or deletes the only full version.
     private var unsyncableBoards = Set<String>()
+    /// The boards and saved articles the last capture left on this Mac, each too large or for want of `documentRoom`.
+    private(set) var keptHere = 0
     /// What boards and saved articles may take up in iCloud together. The journal holds two copies
     /// of each in one file, which may not pass 512 MB: past that, nothing at all would sync.
     var documentRoom = 96 * 1024 * 1024
@@ -311,6 +313,7 @@ import Darwin
         try await Task.detached(priority: .utility) { try Self.validate(snapshot) }.value
         guard profiles == Set(profileIDs().filter { $0 != Profile.incognito.id }) else { throw ReadingQueueFailure.staleCapture }
         if enabled.contains(.easels), !identitiesOnly { unsyncableBoards = oversized }
+        if !identitiesOnly { keptHere = snapshot.filter { $0.isUnsyncable }.count }
         return snapshot
     }
 
@@ -507,6 +510,13 @@ import Darwin
             for index in objects.indices where objects[index].kind == .image && objects[index].image == nil {
                 let id = objects[index].id
                 objects[index].image = here?.items.first { $0.id == id }?.image
+            }
+            // Such a record can still hold the picture that nothing in it names. One of each is a pair.
+            let missing = objects.indices.filter { objects[$0].kind == .image && objects[$0].image == nil }
+            let named = Set(portable.imageDigests.values).union([portable.itemsDigest])
+            let spare = item.fields.filter { $0.key.hasPrefix("asset.") && !named.contains(String($0.key.dropFirst(6))) && $0.value.first != UInt8(ascii: "[") }
+            if missing.count == 1, spare.count == 1, let picture = spare.first {
+                objects[missing[0]].image = try asset(String(picture.key.dropFirst(6)), from: item)
             }
             objects.removeAll { $0.kind == .image && $0.image == nil }
             let board = EaselBoard(version: portable.version, id: id, title: portable.title, modified: portable.modified, items: objects)

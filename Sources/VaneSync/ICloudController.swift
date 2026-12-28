@@ -720,11 +720,13 @@ import Foundation
             let pendingExtensions = enabled.contains(.extensionSyncData)
                 ? adapters.compactMap { $0 as? ICloudExtensionStorageAdapter }.reduce(0) { $0 + $1.pendingExtensionCount } : 0
             let kept = await journal.kept, local = library?.profiles.profiles.filter { kept.contains($0.id) }.map(\.name) ?? []
+            let large = adapters.compactMap { $0 as? ICloudContentAdapter }.reduce(0) { $0 + $1.keptHere }
             if pendingExtensions > 0 || !whole { settled = nil } else if !idle { settled = (await journal.revision, enabled, .now) }
             if let unsent = result.unsent { throw unsent }
             lastSuccess = .now; defaults.set(lastSuccess, forKey: "icloud.lastSuccess")
             status = pendingExtensions > 0
                 ? "Library synced; data for \(pendingExtensions) extension(s) awaits local activation"
+                : large > 0 ? "Up to date. \(large) saved article(s) or Easel(s) do not fit in iCloud, so they stay on this Mac only."
                 : local.isEmpty ? "Your selected data is up to date"
                 : "Up to date. \(local.joined(separator: ", ")) was deleted on another device, so it stays on this Mac only."
         } catch is CancellationError {
