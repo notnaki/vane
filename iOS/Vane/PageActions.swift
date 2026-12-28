@@ -550,6 +550,11 @@ enum SitePrefs {
 @MainActor @Observable final class Downloads {
     static let shared = Downloads()
     static let folder = URL.documentsDirectory.appending(path: "Downloads")
+    /// What has arrived of a file so far, each in a folder of its own: a file cut short never
+    /// looks like a whole one in the Files app.
+    static let partial = FileManager.default.temporaryDirectory.appending(path: "Downloads")
+    /// Those of a Vane that was closed meanwhile can't go on.
+    private init() { try? FileManager.default.removeItem(at: Self.partial) }
     struct Item: Identifiable {
         let id = UUID()
         var name: String
@@ -622,10 +627,25 @@ enum SitePrefs {
 
     fileprivate func finished(_ download: WKDownload) {
         // A server that won't go on answers too, and WebKit takes that answer for the file.
-        if let was = running[ObjectIdentifier(download)], Self.size(was.file) < was.had { return failed(download, resumeData: nil) }
+        let was = running[ObjectIdentifier(download)]
+        if let was, Self.size(was.file) < was.had { return failed(download, resumeData: nil) }
+        if let file = was?.file {
+            guard let saved = Self.keep(file) else { return failed(download, resumeData: nil) }
+            update(download) { $0.name = saved.lastPathComponent; $0.file = saved }
+        }
         if isCurrent(download) { UINotificationFeedbackGenerator().notificationOccurred(.success) }
         update(download) { $0.progress = 1 }
         end(download)
+    }
+    /// Whole now: into Downloads, under a name nothing there has yet.
+    private static func keep(_ file: URL) -> URL? {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (stem, ext) = FileName.parts(file.lastPathComponent)
+        var saved = folder.appending(path: stem + ext), n = 2
+        while FileManager.default.fileExists(atPath: saved.path) { saved = folder.appending(path: "\(stem) \(n)\(ext)"); n += 1 }
+        guard (try? FileManager.default.moveItem(at: file, to: saved)) != nil else { return nil }
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        return saved
     }
     fileprivate func failed(_ download: WKDownload, resumeData: Data?) {
         // Failed before there was a name to ask about: a link you tapped says so and offers
@@ -641,8 +661,8 @@ enum SitePrefs {
         let resumeData = resumeData == nil ? nil : was.data ?? resumeData
         // Only a plain request can be asked again; a page's own blob: is gone with the page.
         let again = was.request?.httpMethod ?? "GET" == "GET" && ["http", "https"].contains(was.request?.url?.scheme?.lowercased() ?? "")
-        // Can't be continued, so what arrived is no use, and a retry wants its name.
-        if resumeData == nil, let file = was.file { try? FileManager.default.removeItem(at: file) }
+        // Can't be continued, so what arrived is no use.
+        if resumeData == nil, let file = was.file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         update(download) { item in
             item.failed = true; item.file = nil
             guard resumeData != nil || again else { return }
@@ -681,16 +701,15 @@ enum SitePrefs {
             // Broken off while the question was up: nothing more comes of this one, only its Retry.
             if broke { failed(download, resumeData: nil); return nil }
         }
-        try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         let (stem, ext) = FileName.parts(name)
-        var file = Self.folder.appending(path: stem + ext), n = 2
-        // One still starting has no file on disk yet: two "report.pdf" at once must not share one.
-        while FileManager.default.fileExists(atPath: file.path) || running.values.contains(where: { $0.file == file }) {
-            file = Self.folder.appending(path: "\(stem) \(n)\(ext)"); n += 1
+        let file = Self.partial.appending(path: UUID().uuidString).appending(path: stem + ext)
+        // Without its folder WebKit would drop the download and never say so.
+        guard (try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil else {
+            failed(download, resumeData: nil); return nil
         }
         running[ObjectIdentifier(download)]?.file = file
         running[ObjectIdentifier(download)]?.approved = name
-        update(download) { $0.name = file.lastPathComponent; $0.file = file }
+        update(download) { $0.name = file.lastPathComponent }
         return file
     }
     /// Finished or failed: stop watching it.

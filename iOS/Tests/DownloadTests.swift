@@ -57,6 +57,10 @@ import XCTest
     private func saved(_ stem: String) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: Downloads.folder.path)) ?? []).filter { $0.hasPrefix(stem) }
     }
+    /// What has arrived of one that isn't whole yet.
+    private func partial(_ stem: String) -> [String] {
+        (FileManager.default.subpaths(atPath: Downloads.partial.path) ?? []).map { ($0 as NSString).lastPathComponent }.filter { $0.hasPrefix(stem) }
+    }
     /// A page to download from, once WebKit's network process is up for its store: a slow Mac can
     /// take so long to start it that WebKit kills it, and a download caught in that breaks off
     /// with nothing received, or never leaves. A killed one answers too, but without the cookie.
@@ -86,7 +90,8 @@ import XCTest
         web = nil
         for kept in kept {
             try await wait("broke off") { downloads.current?.failed == true }
-            XCTAssertEqual(saved(stem), kept ? ["\(stem).bin"] : [])
+            XCTAssertEqual(partial(stem), kept ? ["\(stem).bin"] : [])
+            XCTAssertEqual(saved(stem), [], "a file cut short is not among the saved ones")
             let broken = downloads.current?.id
             try XCTUnwrap(downloads.current?.retry)()
             busy()
@@ -94,6 +99,7 @@ import XCTest
         }
         try await wait("saved") { downloads.current.map { $0.progress >= 1 && $0.file != nil } == true }
         XCTAssertEqual(saved(stem), ["\(stem).bin"])
+        XCTAssertEqual(partial(stem), [])
         let file = try XCTUnwrap(downloads.current?.file)
         try await wait("all of it") { (try? Data(contentsOf: file)) == server.body }
         try? FileManager.default.removeItem(at: file)
