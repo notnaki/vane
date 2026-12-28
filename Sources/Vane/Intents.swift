@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import VaneCore
 
 /// Shortcuts, Siri and Spotlight actions. Each one opens Vane and goes through the same
 /// routes as the menus: ⌘T, a tab in the front window, Little Vane, the Spaces menu.
@@ -124,9 +125,7 @@ struct SpaceQuery: EntityStringQuery {
 
     /// The answer to "Which Space?": names containing it, case- and accent-insensitive.
     nonisolated static func matching(_ string: String, in spaces: [SpaceEntity]) -> [SpaceEntity] {
-        let query = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return spaces }
-        return spaces.filter { $0.name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        spaces.filter { TextMatch.hasWords(of: string, in: [$0.name]) }
     }
 }
 

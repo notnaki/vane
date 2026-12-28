@@ -105,6 +105,20 @@ enum StatusBar {
         return Hover(url: raw, target: destination)
     }
 
+    /// "wiki/T%C3%BCrkiye" as "wiki/Türkiye", as Chrome and Safari show it. Only letters: a space,
+    /// a slash or an invisible character stays escaped, so no address can pass for another.
+    nonisolated static func readable(_ address: String) -> String {
+        address.replacing(/(?:%[89A-Fa-f][0-9A-Fa-f])+/) { run -> String in
+            let escaped = String(run.output)
+            guard let text = escaped.removingPercentEncoding else { return escaped }
+            return text.unicodeScalars.map { scalar -> String in
+                let isLetter = scalar.properties.isAlphabetic || scalar.properties.canonicalCombiningClass != .notReordered
+                return isLetter && !scalar.properties.isDefaultIgnorableCodePoint ? String(scalar)
+                    : String(scalar).utf8.map { String(format: "%%%02X", $0) }.joined()
+            }.joined()
+        }
+    }
+
     /// What the capsule shows for a url. The `https://` every link has is dropped, the way
     /// Chrome and Arc drop it; `http://` stays, because a plain-http link is worth seeing.
     /// A bare `/` path goes too. Anything longer than `max` never elides the end of the host —
@@ -117,6 +131,7 @@ enum StatusBar {
         if s.hasSuffix("/"), s.filter({ $0 == "/" }).count == (s.hasPrefix("http://") ? 3 : 1) {
             s = String(s.dropLast())
         }
+        s = readable(s)
         guard s.count > max, max >= 8 else { return s }
         guard URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines))?.host != nil else {
             let head = (max - 1) * 3 / 5
@@ -181,7 +196,7 @@ struct StatusBarView: View {
                         Text(fullSplit ? "Cannot open " : "Open ")
                             .foregroundStyle(BarInk.text).fixedSize()
                     }
-                    Text(suffix == nil ? StatusBar.display(shown.url) : shown.url)
+                    Text(suffix == nil ? StatusBar.display(shown.url) : StatusBar.readable(shown.url))
                         .fontWeight(suffix == nil ? .regular : .semibold)
                         .foregroundStyle(suffix == nil || Look.mac ? BarInk.text : .white)
                         .lineLimit(1).truncationMode(.middle)

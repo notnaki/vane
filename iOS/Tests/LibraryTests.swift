@@ -588,6 +588,7 @@ import WebKit
         XCTAssertEqual(browser.suggestions(for: "tides harbour-11").map(\.url), [page(11)])
         XCTAssertEqual(browser.suggestions(for: "tides quay"), [])
         XCTAssertEqual(browser.suggestions(for: " "), [])
+        XCTAssertTrue(Browser.has(Browser.words("KADIN turkiye instagram"), page(1), "Türkiye'de kadın · Instagram"), "case and accents aside, in any region")
     }
 
     /// Eight newer pages of a site do not push its front page off the list.

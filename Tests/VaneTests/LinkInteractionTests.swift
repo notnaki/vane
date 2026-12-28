@@ -173,6 +173,9 @@ final class LinkInteractionTests: XCTestCase {
         XCTAssertTrue(path.hasSuffix("/file.pdf"), path)
         XCTAssertEqual(StatusBar.display("https://example.com/"), "example.com")
         XCTAssertEqual(StatusBar.display("http://example.com/a"), "http://example.com/a")
+        XCTAssertEqual(StatusBar.display("https://tr.wikipedia.org/wiki/T%C3%BCrkiye%20Tarihi"), "tr.wikipedia.org/wiki/Türkiye%20Tarihi")
+        XCTAssertEqual(StatusBar.display("https://example.com/%E2%80%AEa%2Fb%FC%C3%A7"), "example.com/%E2%80%AEa%2Fb%FC%C3%A7",
+                       "what reorders text, a slash and another encoding stay as they are")
         let script = "javascript:" + String(repeating: "void(0);", count: 20)
         XCTAssertEqual(StatusBar.display(script).count, Look.statusMaxChars, "Hostless urls keep head and tail")
     }

@@ -20,6 +20,8 @@ import XCTest
         let a = Passwords.Login(host: "a.example", account: "zoe")
         let b = Passwords.Login(host: "b.example", account: "ada")
         XCTAssertEqual(PasswordsPane.groups([a, b], query: "", sort: .username).map(\.host), ["b.example", "a.example"])
+        let c = Passwords.Login(host: "c.example", account: "İrem")
+        XCTAssertEqual(PasswordsPane.groups([a, b, c], query: "irem").map(\.host), ["c.example"])
         XCTAssertEqual(PasswordsPane.groups([a, b], query: "", sort: .recent, used: [b.id: .now]).map(\.host), ["b.example", "a.example"])
         XCTAssertEqual(PasswordsPane.groups([b, a], query: "", sort: .recent).map(\.host), ["a.example", "b.example"])
     }

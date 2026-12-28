@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import VaneCore
 
 /// Reads and cancellable scans own a connection away from the input actor.
 package actor LocalSuggestionReader {
@@ -207,7 +208,7 @@ package actor LocalSuggestionReader {
              pattern: like, limit: q.isEmpty ? limit : -1, folderID: folderID,
              until: { limit >= 0 && out.count >= limit }) {
             let url = text($0, 1), title = text($0, 2)
-            guard q.isEmpty || SearchMatch.hasWords(of: query, in: [url, title]) else { return }
+            guard q.isEmpty || TextMatch.hasWords(of: query, in: [url, title]) else { return }
             let folder = sqlite3_column_type($0, 4) == SQLITE_NULL ? nil : text($0, 4)
             out.append(Bookmark(id: sqlite3_column_int64($0, 0), url: url, title: title,
                                 at: Date(timeIntervalSince1970: sqlite3_column_double($0, 3)),
