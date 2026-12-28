@@ -40,19 +40,27 @@ extension PageCapture {
             web.createPDF(configuration: configuration) { continuation.resume(with: $0) }
         }
         try Task.checkCancellation()
-        guard let document = PDFDocument(data: data), document.pageCount == 1,
-              let page = document.page(at: 0),
+        // WebKit starts another PDF page every 14,400 points, the most one may be tall.
+        guard let document = PDFDocument(data: data) else { throw Failure.rendering }
+        let pages: [PDFPage] = (0..<document.pageCount).compactMap { document.page(at: $0) }
+        let boxes: [CGRect] = pages.map { $0.bounds(for: .mediaBox) }
+        let width = boxes.map { $0.width }.max() ?? 0, height = boxes.reduce(CGFloat(0)) { $0 + $1.height }
+        guard width > 0, height > 0,
               let cg = CGContext(data: nil, width: Int(ceil(size.width * scale)), height: Int(ceil(size.height * scale)),
                 bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw Failure.rendering }
         cg.scaleBy(x: scale, y: scale)
         cg.setFillColor(NSColor.white.cgColor)
         cg.fill(CGRect(origin: .zero, size: size))
-        let box = page.bounds(for: .mediaBox)
-        guard box.width > 0, box.height > 0 else { throw Failure.rendering }
-        cg.scaleBy(x: size.width / box.width, y: size.height / box.height)
-        cg.translateBy(x: -box.minX, y: -box.minY)
-        page.draw(with: .mediaBox, to: cg)
+        cg.scaleBy(x: size.width / width, y: size.height / height)
+        cg.translateBy(x: 0, y: height)
+        for (page, box) in zip(pages, boxes) {
+            cg.translateBy(x: 0, y: -box.height)
+            cg.saveGState()
+            cg.translateBy(x: -box.minX, y: -box.minY)
+            page.draw(with: .mediaBox, to: cg)
+            cg.restoreGState()
+        }
         guard let pixels = cg.makeImage() else { throw Failure.rendering }
         let bitmap = NSBitmapImageRep(cgImage: pixels)
         bitmap.size = size
