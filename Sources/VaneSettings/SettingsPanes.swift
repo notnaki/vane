@@ -798,13 +798,23 @@ struct SearchPane: View {
     @AppStorage("searchSuggestions") private var suggestions = false
     // Neither list is @Published, so the views mirror them and refresh on every mutation.
     @State private var engines = Search.all
-    @State private var newName = ""
-    @State private var newTemplate = ""
+    @State private var newName: String
+    @State private var newTemplate: String
     @State private var bangs = Bangs.custom
-    @State private var newBang = ""
-    @State private var newBangURL = ""
+    @State private var newBang: String
+    @State private var newBangURL: String
     /// The sentence `Bangs.add` came back with when it refused.
     @State private var bangError: String?
+    private let selection: SettingsSelection
+
+    init(selection: SettingsSelection) {
+        self.selection = selection
+        let draft: [String] = selection.drafts["search"] ?? ["", "", "", ""]
+        _newName = State(initialValue: draft[0])
+        _newTemplate = State(initialValue: draft[1])
+        _newBang = State(initialValue: draft[2])
+        _newBangURL = State(initialValue: draft[3])
+    }
 
     private var engineIsValid: Bool {
         !newName.trimmingCharacters(in: .whitespaces).isEmpty
@@ -898,6 +908,7 @@ struct SearchPane: View {
         // otherwise be missing from the picker, which then shows no engine at all. This pane is
         // in a tab, not the Settings window, so it follows the saved list itself.
         .onReceive(SiteChanges.shared.$revision) { _ in engines = Search.all }
+        .onChange(of: [newName, newTemplate, newBang, newBangURL]) { _, draft in selection.drafts["search"] = draft }
     }
 
     private func addEngine() {
@@ -1297,7 +1308,7 @@ struct PrivacyPane: View {
                 Footnote("Ads and trackers are blocked on device.")
             }
 
-            BlockerSettingsSection(profileID: profile.id)
+            BlockerSettingsSection(profileID: profile.id, selection: selection)
 
             SettingsSection("Locked Folders") {
                 SettingsCard {

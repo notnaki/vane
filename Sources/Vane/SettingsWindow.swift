@@ -188,6 +188,10 @@ package enum LinkTarget {
     /// A dialog Privacy and Security opens on arrival (vane://settings/clearBrowserData).
     package enum PrivacyRequest: Sendable { case clearData, websiteData }
     @Published package var privacyRequest: PrivacyRequest?
+    /// The half-filled add rows, by form: a pane is built anew when it comes back, and what was
+    /// typed there comes back with it. Never a password or a key. Not published: only a pane's
+    /// first body reads it.
+    package var drafts: [String: [String]] = [:]
     package weak var toolbar: NSToolbar?
     package init() {}
 }

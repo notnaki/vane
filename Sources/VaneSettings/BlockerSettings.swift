@@ -8,11 +8,16 @@ import VaneSettingsKit
 /// Filter sources are shared, but the site exceptions shown here belong to this profile.
 package struct BlockerSettingsSection: View {
     let profileID: UUID
-    package init(profileID: UUID) { self.profileID = profileID }
+    private let selection: SettingsSelection
+    package init(profileID: UUID, selection: SettingsSelection) {
+        self.profileID = profileID
+        self.selection = selection
+        _url = State(initialValue: selection.drafts["filterList"]?.first ?? "")
+    }
     @ObservedObject private var subscriptions = FilterSubscriptions.shared
     @ObservedObject private var localSources = LocalFilterSources.shared
     @ObservedObject private var status = BlockerStatus.shared
-    @State private var url = ""
+    @State private var url: String
     @State private var error: String?
     @State private var adding = false
     /// What Hide cookie banners was just set to, until the list is in or out.
@@ -139,6 +144,7 @@ package struct BlockerSettingsSection: View {
         .animation(Motion.reduced ? nil : Look.quick, value: subscriptions.items)
         .animation(Motion.reduced ? nil : Look.quick, value: localSources.items)
         .onChange(of: error) { if let error { axAnnounce(error) } }
+        .onChange(of: url) { selection.drafts["filterList"] = [url] }
         .task { await localSources.load() }
         .animation(Motion.reduced ? nil : Look.quick, value: status.revision)
     }
@@ -193,7 +199,8 @@ package struct BlockerSettingsSection: View {
         adding = true; error = nil
         Task {
             defer { adding = false }
-            do { try await subscriptions.add(candidate); url = "" }
+            // The draft too: the pane may be gone by now, and its own change with it.
+            do { try await subscriptions.add(candidate); url = ""; selection.drafts["filterList"] = nil }
             catch { self.error = error.localizedDescription }
         }
     }

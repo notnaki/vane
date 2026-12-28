@@ -29,7 +29,7 @@ extension SettingsHooks {
                   pane: { _ in AnyView(PreviewsPane()) }),
         ]
 
-        searchPane = { AnyView(SearchPane()) }
+        searchPane = { AnyView(SearchPane(selection: $0)) }
         privacyPane = { AnyView(PrivacyPane(selection: $0)) }
         showWebsiteData = { WebsiteDataWindow.show(host: $0, tab: $1) }
         closePrivateWebsiteData = { WebsiteDataWindow.closePrivate() }
