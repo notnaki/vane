@@ -53,6 +53,20 @@ import VaneCore
         try await target.adapter.apply([conflict], deleted: [], enabled: [.easels])
         XCTAssertEqual(target.easel.boards.count, 3, "Journal conflict UUID must become a second board")
     }
+    func testWhatIsNewPastTheRoomForDocumentsStaysHere() async throws {
+        let source = try fixture()
+        _ = try await source.easel.createAsync(title: "Synced")
+        let synced = try await source.adapter.capture([.easels])
+        _ = try await source.easel.createAsync(title: "New")
+        try await source.queue.publish(.init(article: makeReadingArticle(text: "new"), images: [:]))
+        source.adapter.documentRoom = 0
+        let baseline = Dictionary(uniqueKeysWithValues: synced.map { ($0.key, $0) })
+        let items = try await ICloudPreferencesAdapter.$extensionBaseline.withValue(baseline) {
+            try await source.adapter.capture([.easels, .offlineArticles])
+        }
+        XCTAssertEqual(items.count, 3, "All of them are here, so none reads as deleted")
+        XCTAssertEqual(items.filter { !$0.isUnsyncable }, synced)
+    }
     func testCancelledDeletionCannotRemoveSavedBoard() async throws {
         let target = try fixture()
         let board = try await target.easel.createAsync(title: "Keep")

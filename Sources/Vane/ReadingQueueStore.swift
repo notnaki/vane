@@ -303,22 +303,22 @@ private struct ReadingQueueScan: Sendable {
         return candidate
     }
     /// Capture an entire admitted inventory while holding the queue's publication gate.
-    /// Damaged entries make the category fail rather than appear deleted remotely.
-    package func iCloudSnapshot(includeOffline: Bool = true) async throws -> [ReadingQueueCandidate] {
+    /// Damaged entries make the category fail rather than appear deleted remotely. An article not
+    /// in `known` whose pictures do not fit in `room` bytes comes without them.
+    package func iCloudSnapshot(includeOffline: Bool = true, known: Set<UUID> = [], room: Int = .max) async throws -> [ReadingQueueCandidate] {
         try await acquire(); defer { release() }
         guard damaged.isEmpty else { throw ReadingQueueFailure.storage("Repair damaged saved articles before syncing this category.") }
         let saved = articles, directory = directory, profile = profileID
         let result = try await Task.detached(priority: .utility) {
-            var result: [ReadingQueueCandidate] = [], total = 0
+            var result: [ReadingQueueCandidate] = [], room = room
             for article in saved {
                 try Task.checkCancellation()
-                if !includeOffline || article.hasOfflineContent == false {
+                let pictures = known.contains(article.id) ? 0 : article.resources.reduce(0) { $0 + $1.byteCount }
+                if !includeOffline || article.hasOfflineContent == false || pictures > max(room, 0) {
                     result.append(.init(article: article, images: [:])); continue
                 }
-                let candidate = try ReadingQueueFiles.load(ReadingQueueFiles.articleURL(profileID: profile, articleID: article.id, in: directory), profileID: profile, articleID: article.id)
-                total += try ReadingArticleCodec.encode(candidate.article).count + candidate.images.values.reduce(0) { $0 + $1.count }
-                guard total <= ICloudLimits.cycleBytes else { throw ICloudFailure.limitExceeded }
-                result.append(candidate)
+                room -= pictures
+                result.append(try ReadingQueueFiles.load(ReadingQueueFiles.articleURL(profileID: profile, articleID: article.id, in: directory), profileID: profile, articleID: article.id))
             }
             return result
         }.value
