@@ -82,6 +82,8 @@
 	<string>A website you're visiting wants to use your microphone.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Vane saves images you choose to your photo library.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>A website you're visiting wants to turn your speech into text.</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>NSUserActivityTypeBrowsingWeb</string>
