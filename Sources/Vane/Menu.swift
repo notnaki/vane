@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import VaneCore
 import WebKit
 
@@ -74,6 +75,8 @@ import WebKit
         let pdf = web.responds(to: itself) ? tab.navigationState.suggestedFilename(for: url) : nil
         let panel = NSSavePanel()
         panel.nameFieldStringValue = name(title: TidyTitles.title(for: tab), host: url.host, pdf: pdf)
+        // Keeps the extension on a name typed over the whole of the offered one.
+        panel.allowedContentTypes = [pdf == nil ? .webArchive : .pdf]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         // Pages reload and move on behind the panel, and half a PDF is no PDF.
