@@ -265,7 +265,10 @@ package struct ThemeEditor: View {
                 Motion.animate(Look.quick) { edit { Spaces.setPalette(list, on: &$0, harmony: harmony) } }
             }
             step("plus", "Add a colour", enabled: colors.count < Spaces.maxThemeColors) {
-                let primary = palette.first ?? ThemeColor(hex: "#808080")!
+                // Without a theme the Space wears its profile's colour, so that one is added: a
+                // grey has no hue, and its dot would stay grey wherever it was dragged.
+                let owner = ProfileManager.shared.profiles.first { $0.id == space.profileID } ?? store.profile
+                let primary = palette.first ?? ThemeColor(hex: owner.colorHex) ?? ThemeColor(hex: "#808080")!
                 if palette.isEmpty || wheel == nil { wheel = ThemeWheel(primary) }
                 placed = [:]
                 hueOffsets = ThemeWheel.offsets(count: colors.count + 1, harmony: harmony)
