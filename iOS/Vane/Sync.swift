@@ -6,6 +6,11 @@ import UIKit
     private(set) var status = "iCloud sync is off"
     private(set) var busy = false
     private(set) var lastSuccess: Date?
+    /// Why nothing has synced since Vane opened, once a try has ended without success.
+    var problem: String? {
+        guard enabled, !busy, lastSuccess == nil, status != "Waiting to sync", status != "Downloading from iCloud…" else { return nil }
+        return status
+    }
     let available: Bool
     var enabled: Bool {
         didSet {
