@@ -4512,6 +4512,7 @@ package struct Stash {
             if oldValue != current { remark([oldValue, current].compactMap { $0 }) }
             if oldValue != current {
                 Habits.selected(self, tab: current)
+                Peek.followSelection(of: self)
                 cancelFolderUnlock()
                 // Ask on Page answers about the tab that asked; the bar follows the new one.
                 if findOpen { findSession.ask.reset(); findFollowsSelection(from: oldValue) }

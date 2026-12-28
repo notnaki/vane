@@ -375,6 +375,18 @@ import WebKit
         session.store.leaving(session.store.tabs) { if live === session { close() } }
     }
 
+    /// `parent` shows another tab or Space: a link from Mail, ⌃⇥, ⌃2, a tab picked in the Peek's
+    /// own command bar. A Peek belongs to the page its link was on, and would hide that one.
+    ///
+    /// On the next turn: a Space switch, or a pane leaving its split, sets `current` on the way.
+    static func followSelection(of parent: TabStore) {
+        guard let session = live, session.parent === parent else { return }
+        Task {
+            guard live === session, !parent.onScreenTabs.contains(where: { $0.id == session.source }) else { return }
+            dismiss()
+        }
+    }
+
     /// Runs `go`, which closes any Peek over `parent`, once that Peek's page may go.
     static func leaves(_ parent: TabStore, _ go: @escaping @MainActor () -> Void) {
         guard let live, live.parent === parent else { return go() }
