@@ -889,7 +889,7 @@ extension ArcImport {
             guard !login.value.isEmpty else { out.skipped += 1; continue }
             guard let password = SafeStorage.decrypt(login.value, key: key), !password.isEmpty
             else { out.locked += 1; continue }
-            out.logins.append((origin, login.account, password))
+            out.logins.append((origin.imported, login.account, password))
         }
         let cookies = ChromiumCookies.open(.init(version: vault.cookieVersion ?? -1, rows: vault.cookies), key: key)
         out.cookies = cookies.cookies

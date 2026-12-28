@@ -60,6 +60,13 @@ package struct PasswordOrigin: Hashable, Sendable {
 }
 
 extension PasswordOrigin {
+    /// Where an imported login is saved. Vane fills on https pages only, so one that another
+    /// app still keeps under a public site's old http address belongs to its https address, as
+    /// Chrome moves it there on a visit (`HttpPasswordStoreMigrator`).
+    package var imported: PasswordOrigin {
+        scheme == "http" && isDefaultPort && !HTTPSOnly.isLocal(host) ? PasswordOrigin(host: host) : self
+    }
+
     /// Where the GitHub integration token lived before it had its own Keychain service
     /// (`IntegrationTokens.legacyOrigin`, in VanePasswords). Never a web password origin.
     package static let gitHubIntegrationLegacy = PasswordOrigin(host: "api.github.com")

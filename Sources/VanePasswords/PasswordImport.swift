@@ -150,7 +150,10 @@ extension PasswordImport {
         let parsed = try parse(text, checkCancellation: checkCancellation)
         var imported = 0, skipped = parsed.skipped, failed = 0
         var saved = existing()
-        for entry in parsed.entries {
+        // A login the file has for the https address itself comes before one for its http address.
+        let moved = parsed.entries.filter { $0.origin != $0.origin.imported }
+            .map { Entry(origin: $0.origin.imported, account: $0.account, password: $0.password) }
+        for entry in parsed.entries.filter({ $0.origin == $0.origin.imported }) + moved {
             try checkCancellation()
             let key = entry.origin.key(account: entry.account)
             guard !saved.contains(key) else { skipped += 1; continue }

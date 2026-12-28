@@ -192,6 +192,17 @@ import SQLite3
         XCTAssertEqual([entry.host, entry.account, entry.password], ["a.invalid", "jürgen", "a;b\"c,d"])
     }
 
+    func testPasswordsUnderAnOldHTTPAddressAreSavedForTheHTTPSOne() throws {
+        let file = try directory().appendingPathComponent("passwords.csv")
+        try Export.write("url,username,password\nhttp://a.invalid/in,ada,old\nhttps://a.invalid,ada,new\nhttp://b.invalid,bob,1\nhttp://192.168.1.1,admin,2", to: file)
+        var saved: [String] = []
+        let result = try PasswordImport.importFile(file) { entry in
+            saved.append(entry.origin.url.absoluteString + " " + entry.password); return true
+        }
+        XCTAssertEqual(saved, ["https://a.invalid new", "http://192.168.1.1 2", "https://b.invalid 1"])
+        XCTAssertEqual(result.skipped, 1)
+    }
+
     func testPasswordUsernameWinsOverAnEarlierEmailColumn() throws {
         let csv = Export.csv([["url", "email", "username", "password"], ["https://a.invalid", "ada@mail.invalid", "ada", "1"],
                               ["https://b.invalid", "bob@mail.invalid", "", "2"], ["https://c.invalid", "", "", "3"]])
