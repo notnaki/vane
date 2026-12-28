@@ -3436,6 +3436,7 @@ private struct FavoriteTile: View {
 
     var body: some View {
         let selected = marks.selected
+        let renaming = store.renamingTab == tab.id
         surface()
             .overlay(alignment: side == .after ? .trailing : .leading) {
                 DropLine(on: side != nil, axis: .horizontal)
@@ -3485,7 +3486,7 @@ private struct FavoriteTile: View {
             .simultaneousGesture(TapGesture(count: 2).onEnded { store.renamingTab = tab.id })
             // One element per favourite, the way a tab reads: the title is the label, the
             // state is the value, and unpin/close are actions rather than hidden gestures.
-            .accessibilityElement(children: .ignore)
+            .rowElement(renaming: renaming)
             .accessibilityLabel(TidyTitles.title(for: tab))
             // Its position moves with every tab opened or closed, which the tile itself
             // does not hear. See `TabRow`.
@@ -4144,7 +4145,7 @@ private struct PanePill: View {
                     preview: tab, in: store)
         // No menu of its own: right-clicking anywhere on the row is the split's menu, whose
         // Tab Options hold each pane's, as in Arc.
-        .accessibilityElement(children: .ignore)
+        .rowElement(renaming: renaming)
         .accessibilityLabel(TidyTitles.title(for: tab))
         .accessibilityValue(axValue)
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
@@ -4153,6 +4154,7 @@ private struct PanePill: View {
         .accessibilityAction(named: "Rename Tab") { store.renamingTab = tab.id }
     }
 
+    private var renaming: Bool { store.renamingTab == tab.id }
     private var axValue: String {
         let place = "Pane \(index + 1) of \(of)" + (active ? ", showing" : "")
         return ([place] + pageState(tab, in: store)).joined(separator: ", ")
@@ -5299,6 +5301,7 @@ private struct FolderRow: View {
         return store.accessibleTabs.filter { ids.contains($0.id.uuidString) }   // drops locked subfolders' tabs
     }
     private var receiving: Bool { isEnabled && dragging.active && zone == .inside }
+    private var renaming: Bool { store.renamingFolder == folder.id }
     /// An extension's status, for VoiceOver: the sidebar shows it only on the icon.
     static func status(_ folder: Folder) -> String {
         switch folder.extensionStatus {
@@ -5332,7 +5335,7 @@ private struct FolderRow: View {
                 .environment(\.nativeSidebarNavigationRow, nil)
                 .environment(\.bufferedSidebarFocus, nil)
         }
-        .accessibilityElement(children: .ignore)
+        .rowElement(renaming: renaming)
         .accessibilityLabel(folder.shownName + Self.status(folder))
         .accessibilityValue(state)
         .accessibilityAddTraits(.isButton)
@@ -6811,7 +6814,7 @@ private struct TabRowContent: View {
         // One element per tab, the way a tab in Safari reads: the title is the label, the
         // state is the value, and the close button becomes an action rather than a second
         // element the user has to find and then guess the meaning of.
-        .accessibilityElement(children: .ignore)
+        .rowElement(renaming: renamingThis)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected || ticked ? [.isButton, .isSelected] : .isButton)
         .accessibilityHint("Activate to show this tab. Rename and other commands are in Actions.")
