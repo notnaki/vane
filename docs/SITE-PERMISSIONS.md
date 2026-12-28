@@ -76,7 +76,7 @@ The main frame receives a random document token at document start in a separate
 `WKContentWorld`. The page cannot replace that token from its own JavaScript world.
 Vane records the tab generation and requesting window synchronously in WebKit’s
 delegate callback before scheduling work. It reads the token in the requesting main
-frame, checks its initial URL, and validates the token before using a remembered answer
+frame and validates it before using a remembered answer
 and after the user answers a popover. The captured generation is checked before and after
 asynchronous evaluation. A tab generation invalidates outstanding requests on provisional navigation,
 commit, release, and WebContent process termination. The frame may survive a

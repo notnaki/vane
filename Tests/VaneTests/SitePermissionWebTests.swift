@@ -128,6 +128,18 @@ import XCTest
         XCTAssertNil(SitePermissions.activePrompt(in: window))
     }
 
+    /// `<a href="#" onclick="locate()">`, or a page that goes to its next step in the click that asks.
+    func testAPageThatChangesItsAddressAsItAsksIsStillAsked() async throws {
+        try await load("<p>Location request</p>")
+        let asking = try XCTUnwrap(recorder.mainFrame)
+        try await evaluate("history.pushState(null, '', '/media#')")
+        decision = try legacyLocation(frame: asking)
+        try await compatibilityWait { SitePermissions.activePrompt(in: self.window) != nil }
+        try answer(.alertThirdButtonReturn)
+        let denied = await decision!.value
+        XCTAssertEqual(denied, .deny)
+    }
+
     func testLegacyLocationEmbeddedRequestCannotReuseSavedTopLevelAllow() async throws {
         let child = try server.url("/location-child", host: "localhost")
         server.pages["/location-child"] = "<p>Embedded location requester</p>"
