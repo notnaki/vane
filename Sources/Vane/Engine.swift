@@ -815,6 +815,8 @@ package struct TitleReveal: Equatable, Sendable {
             && (web.value(forKey: "_displayCaptureState") as? Int ?? 0) != 0
     }
     private static let displayCaptureState = NSSelectorFromString("_displayCaptureState")
+    /// What the page last had, other pages' use of the devices aside. See `mediaCaptureStateDidChange`.
+    var ownCapture: (microphone: WKMediaCaptureState, camera: WKMediaCaptureState) = (.none, .none)
     @Published var callPoppedOut = false
     var meetCallRead = UUID()
     /// The frame of this page that last said it holds a video, and so the frame ⌥⌘P and
