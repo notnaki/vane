@@ -360,7 +360,8 @@ import vane
           return el.type === 'text' && wasShown.has(el) && (!!passwordPurpose(el) || namedPassword(el));
         }
         function namedPassword(el) {
-          return /pass|pwd|senha|contrase|kennwort|parol|sifre|şifre|wachtwoord|hasl|heslo|jelsz|пароль|密码|密碼/i.test(named(el));
+          // Escaped: one wide letter doubles what the whole script takes in every page.
+          return /pass|pwd|senha|contrase|kennwort|parol|sifre|\\u015fifre|wachtwoord|hasl|heslo|jelsz|\\u043f\\u0430\\u0440\\u043e\\u043b\\u044c|\\u5bc6\\u7801|\\u5bc6\\u78bc/i.test(named(el));
         }
         function named(el) { return el.name + ' ' + el.id + ' ' + (el.getAttribute('aria-label') || ''); }
         // A trap for robots or another step's field can sit hidden next to the real one.
