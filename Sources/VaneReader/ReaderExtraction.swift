@@ -431,7 +431,7 @@ extension Reader {
       // Not `paywall`: search engines ask for that class on the article's own paragraphs, see `withheld`.
       var FURNITURE = /(^|[\s_-])(comments?|related|sidebar|share|social|newsletter|subscribe|popup|modal|cookie|breadcrumb|advert(?:isement)?|ads?|recirc|promo|sponsor|navigation|menu)(?=$|[\s_-])/i;
       // Never the story, however long.
-      var OTHERS = /(^|[\s_-])(comments?|related|recirc)(?=$|[\s_-])/i;
+      var OTHERS = /(^|[\s_-])(comments?|related|recirc|advert(?:isement)?)(?=$|[\s_-])/i;
       var GOOD = /article|body|content|entry|hentry|h-entry|main|page|post|text|blog|story|prose/i;
       // XHTML (and SVG inside HTML) report lowercase tagName; every check below is uppercase.
       function T(e) { return e && e.tagName ? e.tagName.toUpperCase() : ''; }
@@ -494,8 +494,10 @@ extension Reader {
         if (barrier === undefined) {
           barrier = Array.from(document.querySelectorAll('[class*="paywall" i],[id*="paywall" i],[class*="barrier" i],[id*="barrier" i]')).some(function (b) {
             var r = b.getBoundingClientRect(), style = getComputedStyle(b);
+            // One that scrolls with the page counts wherever the reader has scrolled to.
+            var height = style.position === 'fixed' ? Math.min(r.bottom, innerHeight) - Math.max(r.top, 0) : r.height;
             return !hidden(b) && /fixed|absolute|sticky/.test(style.position) && parseFloat(style.opacity) >= 0.2 && r.height > 0
-              && Math.min(r.bottom, innerHeight) - Math.max(r.top, 0) >= innerHeight / 2
+              && height >= innerHeight / 2
               && Math.min(r.right, innerWidth) - Math.max(r.left, 0) >= innerWidth / 2;
           });
         }

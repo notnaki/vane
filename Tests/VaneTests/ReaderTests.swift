@@ -193,7 +193,9 @@ import XCTest
         XCTAssertTrue(Reader.plainText(read.nodes).contains("SECOND"))
         // Those a site keeps from you are not shown here either.
         for (box, over) in [("style='height:60px;overflow:hidden'", ""), ("style='filter:blur(8px)'", ""),
-                            ("", "<div class='paywall-modal' style='position:fixed;inset:0'>Subscribe</div>")] {
+                            ("", "<div class='paywall-modal' style='position:fixed;inset:0'>Subscribe</div>"),
+                            // Further down than what is on screen when Reader opens.
+                            ("", "<div class='paywall-overlay' style='position:absolute;top:3000px;height:2000px;left:0;right:0'>Subscribe</div>")] {
             let kept = try await extraction("<article><div class='body'><p>FIRST \(prose)</p><p>\(prose)</p><div class='paywall' \(box)><p>SECOND \(prose)</p><p>\(prose)</p></div></div></article>\(over)")
             let text = Reader.plainText(kept.nodes)
             XCTAssertTrue(text.contains("FIRST") && !text.contains("SECOND") && !text.contains("Subscribe"), box + over)

@@ -130,9 +130,12 @@ import vane
         case "startup.installed":
             let known = state(owner: owner, profileID: profileID).installed
             let previous = extras.replacedVersions.removeValue(forKey: ObjectIdentifier(context)) ?? earlier()
+            let restored = extras.restored.contains(ObjectIdentifier(context))
             change { state in
                 state.installed = true
-                if state.menus.isEmpty, state.alarms.isEmpty { state.version = version }   // else "startup.restore" does
+                // What "startup.restore" does, which only a worker with menus or alarms asks for.
+                if !restored, state.version != version { state.menus = []; state.alarms = [:] }
+                state.version = version
             }
             guard known, arguments["reason"] as? String == "install" else { return arguments }
             return previous.map { ["reason": "update", "previousVersion": $0] as [String: Any] } ?? NSNull()
