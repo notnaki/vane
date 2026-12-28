@@ -523,7 +523,7 @@ import VaneSettingsKit
         if host == nil && focusSearch { searchFocused = true }
     }
 
-    private func say(_ text: String) { feedback = text; feedbackID = UUID() }
+    private func say(_ text: String) { feedback = text; feedbackID = UUID(); axAnnounce(text) }
 
     private func fail(_ why: String) { problem = why; axAnnounce(why) }
 
@@ -574,7 +574,6 @@ import VaneSettingsKit
     private func copyPassword(_ login: Passwords.Login) {
         if let shown = secrets.revealed[login.id] {
             copy(shown, secret: true)
-            axAnnounce("Password copied.")
             return
         }
         let scope = profileID, context = secrets.secretContext
@@ -583,7 +582,6 @@ import VaneSettingsKit
             guard ok else { fail("Authentication was not completed. Try again and use your Mac login password if Touch ID is unavailable."); return }
             guard let plain = readPassword(login, profileID: scope) else { return }
             copy(plain, secret: true)
-            axAnnounce("Password copied.")
         }
     }
 
@@ -860,7 +858,9 @@ struct PasswordAddForm: View {
     private func moveSite(_ delta: Int) -> KeyPress.Result {
         let hosts = groups.map(\.host)
         guard !hosts.isEmpty else { return .ignored }
-        selected = PasswordsPane.move(selected, in: hosts, by: delta)
+        let next = PasswordsPane.move(selected, in: hosts, by: delta)
+        selected = next
+        if let next { axAnnounce(next) }
         return .handled
     }
 }
