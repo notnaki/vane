@@ -119,6 +119,20 @@ import VaneCore
         XCTAssertEqual(store.bookmarkFolders().map(\.id), ["F"])
     }
 
+    func testABookmarkDeletedHereComesBackWithTheBackupRestoredElsewhere() async throws {
+        let (_, _, manager, adapter) = try fixture()
+        let store = adapter.localStore(for: manager.profiles[0].id)
+        _ = store.addBookmarks([(URL(string: "https://restored.example")!, "Restored")])
+        let saved = try await adapter.capture([.bookmarks])
+        try await adapter.apply([], deleted: saved, enabled: [.bookmarks])
+        XCTAssertTrue(store.managedBookmarks().isEmpty)
+        try await ICloudApplyContext.$baselineIsComplete.withValue(true) {
+            try await adapter.apply(saved, deleted: [], enabled: [.bookmarks])
+        }
+        let after = try await adapter.capture([.bookmarks])
+        XCTAssertEqual(after.map(\.id), saved.map(\.id))
+    }
+
     func testOtherDeviceTabsNeverChangeLocalSession() async throws {
         let (dir, _, manager, adapter) = try fixture("other")
         let id = manager.profiles[0].id

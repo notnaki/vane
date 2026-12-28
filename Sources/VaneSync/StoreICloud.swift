@@ -96,7 +96,13 @@ extension StoreConnection {
             guard run("SELECT canonical,deleted FROM \(aliasTable) WHERE alias = ?", [item.id], { row in
                 canonical = self.text(row, 0); retired = sqlite3_column_int64(row, 1) != 0
             }) else { throw CocoaError(.fileReadCorruptFile) }
-            if retired && !deleting { return }
+            if retired && !deleting {
+                // In a sync the journal knows: one deleted and still live was brought back, by a
+                // backup restored elsewhere or as the page's new bookmark there.
+                guard ICloudApplyContext.baselineIsComplete else { return }
+                guard run("DELETE FROM \(aliasTable) WHERE alias=?", [item.id]) else { throw CocoaError(.fileWriteUnknown) }
+                canonical = nil
+            }
             if let canonical, deleting, canonical != item.id {
                 // A journal retires losing duplicate identities separately. Their
                 // tombstones must never delete the deterministic surviving bookmark.
