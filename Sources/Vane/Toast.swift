@@ -253,6 +253,15 @@ import SwiftUI
 struct ToastBounds: PreferenceKey {
     package enum Target: Hashable { case page, sidebar, library, sidebarCovered }
     static let defaultValue: [Target: Anchor<CGRect>] = [:]
+    /// The page's bottom-left corner, 16pt in from the card on both sides, or a gap above
+    /// the download box while that is there. The host adds `Look.inset` on each side itself.
+    static func corner(of page: CGRect, sidebarWidth: CGFloat, downloadsVisible: Bool) -> CGRect {
+        let box = DownloadFeedbackBounds.destination(page: page, bucket: nil, chrome: false)
+        let bottom = downloadsVisible ? (box?.minY ?? page.maxY) - Look.inset : page.maxY - 16
+        return CGRect(x: page.minX + 16 - Look.inset, y: page.minY,
+                      width: min(sidebarWidth, max(0, page.width - 32 + 2 * Look.inset)),
+                      height: max(0, bottom - page.minY))
+    }
     static func reduce(value: inout [Target: Anchor<CGRect>],
                        nextValue: () -> [Target: Anchor<CGRect>]) {
         value.merge(nextValue(), uniquingKeysWith: { _, new in new })
@@ -315,12 +324,8 @@ private struct ToastSlot: View {
                 : sidebarVisible ? bounds[.sidebar] : bounds[.page]
             if let anchor {
                 let slot = geometry[anchor]
-                // Match download feedback's 16pt page inset, with a gap above its
-                // 40pt landing control while that transient feedback is visible.
-                let target = chrome ? slot : CGRect(
-                    x: slot.minX + 16 - Look.inset, y: slot.minY,
-                    width: min(sidebarWidth, max(0, slot.width - 32 + 2 * Look.inset)),
-                    height: max(0, slot.height - 16 - (downloadsVisible ? 40 + Look.inset : 0)))
+                let target = chrome ? slot : ToastBounds.corner(
+                    of: slot, sidebarWidth: sidebarWidth, downloadsVisible: downloadsVisible)
                 let covered = store.palette != nil ||
                     (!store.libraryOpen && sidebarVisible && bounds[.sidebarCovered] != nil)
                 ToastHost(alignment: chrome ? .center : .leading)

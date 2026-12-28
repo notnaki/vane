@@ -705,8 +705,7 @@ private struct BrowserWindowContent: View {
                         layout: PageResizeLayout(librarySection: store.libraryOpen ? library.section : nil,
                             spaces: spaceCount, isPrivate: store.isPrivate,
                             enabled: store.libraryGesture.progress == nil && !store.spaceGesture.swiping,
-                            libraryNavigationEnabled: !store.spaceGesture.swiping)))
-                    .anchorPreference(key: ToastBounds.self, value: .bounds) { [.page: $0] },
+                            libraryNavigationEnabled: !store.spaceGesture.swiping))),
                 sidebar: sidebarSurface, panel: LibraryPanel())
             edgeStrip
             // On the seam, over the card: the sidebar's own trailing edge is what Arc's
@@ -988,7 +987,11 @@ private struct BrowserPaletteOverlayContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var batterySaver = BatterySaver.shared
     @ObservedObject private var sidebar = SidebarWidth.shared
+    @ScreenPref(BrowserPageFrame.hiddenKey) private var hidesWindowBorder = false
+    @ScreenPref(BrowserPageFrame.thicknessKey) private var borderThickness = Double(Look.cardGap)
     private var sidebarWidth: CGFloat { SidebarWidth.inWindow(store) }
+    /// This overlay covers the window, so the page's corner is in by the gap around the card.
+    private var pageGap: CGFloat { BrowserPageFrame.gap(hidden: hidesWindowBorder, thickness: borderThickness) }
 
     var body: some View {
         ZStack {
@@ -1009,9 +1012,9 @@ private struct BrowserPaletteOverlayContent: View {
                 // ToastPresentation covers the ordinary host while search is open.
                 ToastHost(stickyOnly: true)
                     .frame(width: sidebarWidth)
-                    .padding(.leading, store.sidebarShown || store.sidebarPeeking ? 0 : 16 - Look.inset)
+                    .padding(.leading, store.sidebarShown || store.sidebarPeeking ? 0 : pageGap + 16 - Look.inset)
                     .padding(.bottom, store.sidebarShown || store.sidebarPeeking
-                             ? Look.footer + Look.footerInset + 2 * Look.inset : 16)
+                             ? Look.footer + Look.footerInset + 2 * Look.inset : pageGap + 16)
             }
         }
         .accessibilityElement(children: .contain)
@@ -1171,6 +1174,8 @@ struct WebCard: View {
         }
         // The visible card, not its outer gaps: the download box keeps equal insets from it.
         .modifier(DownloadFeedbackAnchor(target: .page))
+        // The same for the pill in its corner.
+        .anchorPreference(key: ToastBounds.self, value: .bounds) { [.page: $0] }
         // No inset on the leading edge while the sidebar is docked — its own padding
         // already leaves the gap, and doubling it reads as a misaligned card. The Library's
         // column stands in the same place and leaves the same gap.
