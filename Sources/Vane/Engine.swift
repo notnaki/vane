@@ -4163,22 +4163,14 @@ package struct TitleReveal: Equatable, Sendable {
         }
     }
 
-    /// A link or `window.open` that names a page already open (`target="docs"`), and a page that
-    /// focuses a window it opened: WebKit loads it there and asks for it to be shown. It asks
-    /// only for a page on screen in the window in use; a click or key there must be behind it.
-    @objc(_focusWebView:)
-    func focusWebView(_ w: WKWebView) {
-        guard w === existingWeb, !tornDown, !suspended, !AutoDownloads.lastInputOpensElsewhere,
-              LeavePrompt.everyPage.contains(where: { $0 !== self && $0.hasRecentUserInput }) else { return }
-        _ = LeavePrompt.bringForward(self)
-    }
-
     /// `requestPointerLock()`: games, 3D editors and remote desktops read the mouse without its
     /// pointer. WebKit asks after a click, for the page with the keyboard, and gives the pointer
     /// back on Esc or when that page loses the keyboard. Without this method it always refuses.
     @objc(_webViewDidRequestPointerLock:completionHandler:)
     func didRequestPointerLock(_ w: WKWebView, completionHandler: @escaping @MainActor (Bool) -> Void) {
-        guard w === existingWeb, !tornDown, !suspended else { completionHandler(false); return }
+        // WebKit lets a page that gave the pointer back take it again with no click, and doesn't
+        // look whether another window, a sheet or another app has the keyboard, and so Esc.
+        guard w === existingWeb, !tornDown, !suspended, Self.hasKeyboard(w) else { completionHandler(false); return }
         holdsPointer = true
         // Once a page: an editor takes it for each drag. Full screen has a notice of its own.
         if pointerNoticed != committedDocument, w.fullscreenState == .notInFullscreen {
@@ -4186,6 +4178,10 @@ package struct TitleReveal: Equatable, Sendable {
             FullscreenNotice.show(pageURL: currentURL, over: w, pointer: true)
         }
         completionHandler(true)
+    }
+
+    static var hasKeyboard: @MainActor (WKWebView) -> Bool = {
+        NSApp.isActive && $0.window?.isKeyWindow == true && $0.window?.attachedSheet == nil
     }
 
     @objc(_webViewDidLosePointerLock:)

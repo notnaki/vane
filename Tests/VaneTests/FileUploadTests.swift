@@ -56,6 +56,9 @@ import XCTest
         }
         XCTAssertTrue(offers("heic", ["image/*"]))
         XCTAssertFalse(offers("pdf", ["image/*"]))
+        XCTAssertTrue(offers("jfif", ["image/jpeg"]), "a kind macOS doesn't know")
+        XCTAssertTrue(offers("mkv", ["video/*"]))
+        XCTAssertFalse(offers("mkv", ["image/*"]))
         XCTAssertTrue(offers("heic", ["image/jpeg"], known: ["jpg", "heic"]))
         XCTAssertTrue(offers("csv", [], [".csv"]))
         XCTAssertTrue(offers("fig", [], [".fig"]), "a kind only its extension tells")

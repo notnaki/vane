@@ -104,8 +104,12 @@ import WebKit
     /// The files the page's `accept` names; the panel greys out the rest, as in Safari. Empty is
     /// every file: also where the page names a kind macOS doesn't know, since the user may have one.
     nonisolated static func types(accepting mimeTypes: [String], extensions: [String], known: [String]) -> [UTType] {
-        let families: [String: UTType] = ["image/*": .image, "video/*": .movie, "audio/*": .audio, "text/*": .text]
-        var types: [UTType] = []
+        // `text/*` is left out: macOS doesn't know most kinds of source code for text.
+        let families: [String: UTType] = ["image/*": .image, "video/*": .movie, "audio/*": .audio]
+        // Files it can't tell the kind of, by the name a page has for them.
+        let unknown = ["image/*": ["jfif", "apng"], "image/jpeg": ["jfif"], "image/png": ["apng"],
+                       "video/*": ["mkv", "vob"], "audio/*": ["mka", "weba"], "audio/webm": ["weba"]]
+        var types = mimeTypes.flatMap { unknown[$0] ?? [] }.compactMap { UTType(filenameExtension: $0) }
         for name in mimeTypes {
             guard let type = families[name] ?? UTType(mimeType: name), !type.isDynamic else { return [] }
             types.append(type)

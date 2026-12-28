@@ -589,6 +589,7 @@ import VaneCore
 
     package static func declared(_ value: Any?) -> [URL] {
         guard let entries = value as? NSArray else { return [] }
+        var room = LiveFavicon.maxHrefLength   // for all the icons written into the page together
         let declarations = entries.prefix(32).compactMap { raw -> Declaration? in
             guard let native = raw as? NSDictionary, native.count <= 4 else { return nil }
             var entry: [String: String] = [:]
@@ -600,7 +601,8 @@ import VaneCore
             }
             guard let href = entry["href"] else { return nil }
             let embedded = isEmbedded(href)
-            guard embedded || href.utf8.count <= 8192, let url = URL(page: href),
+            if embedded { room -= href.utf8.count }
+            guard embedded ? room >= 0 : href.utf8.count <= 8192, let url = URL(page: href),
                   embedded || ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
             var type = entry["type"] ?? ""
             if embedded, type.isEmpty { type = String(href.dropFirst(5).prefix { $0 != ";" && $0 != "," }) }

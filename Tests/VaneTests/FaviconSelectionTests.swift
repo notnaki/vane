@@ -66,6 +66,12 @@ import XCTest
         XCTAssertEqual(urls.map(\.absoluteString), ["https://icons.example/brand.png"])
     }
 
+    func testIconsWrittenIntoThePageShareOneLimit() {
+        let icon = "data:image/png;base64," + String(repeating: "A", count: LiveFavicon.maxHrefLength / 2)
+        let urls = Favicons.declared((0..<32).map { ["href": icon + "\($0)", "rel": "icon"] })
+        XCTAssertEqual(urls.count, 1)
+    }
+
     /// `<link rel=icon href="data:image/svg+xml,<svg …>🎯</svg>">`, how many small sites give
     /// themselves an icon.
     func testAnIconWrittenIntoThePageIsDrawnWhole() async throws {

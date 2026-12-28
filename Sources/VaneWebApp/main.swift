@@ -38,6 +38,7 @@ import WebKit
     var lastInput: TimeInterval = 0
     weak var lastInputWindow: NSWindow?
     var spentInput: TimeInterval = 0
+    var focusedInput: TimeInterval = 0
     /// When Open Link, Open Link in New Window or the like was last chosen in a page's menu.
     var menuOpensAt: TimeInterval = -5
     /// Who a download question is about: a site in a page, and whether it is the page's own.
@@ -853,10 +854,13 @@ import WebKit
         return child
     }
 
-    /// A link or script that names a window already open, or focuses one, after a click or key.
+    /// A link or script that names a window already open, or focuses one: once for each click or
+    /// key in the page in use.
     @objc(_focusWebView:)
     func focusWebView(_ w: WKWebView) {
-        guard ProcessInfo.processInfo.systemUptime - lastInput < 5 else { return }
+        guard ProcessInfo.processInfo.systemUptime - lastInput < 5, lastInput != focusedInput,
+              let key = NSApp.keyWindow, key === lastInputWindow, key.attachedSheet == nil else { return }
+        focusedInput = lastInput
         w.window?.makeKeyAndOrderFront(nil)
     }
 
@@ -864,6 +868,7 @@ import WebKit
     /// this (Vane's Tab.didRequestPointerLock). Esc gives the pointer back.
     @objc(_webViewDidRequestPointerLock:completionHandler:)
     func didRequestPointerLock(_ w: WKWebView, completionHandler: @escaping @MainActor (Bool) -> Void) {
+        guard NSApp.isActive, w.window?.isKeyWindow == true, w.window?.attachedSheet == nil else { completionHandler(false); return }
         if pointerNoticed != w.url, w.fullscreenState == .notInFullscreen, let window = w.window {
             pointerNoticed = w.url
             showNotice("Pointer hidden · Press Esc to show it", in: window.frame)
