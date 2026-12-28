@@ -274,7 +274,8 @@ import Darwin
                 let blocking = Blocking(enabled: defaults.object(forKey: ProfileManager.defaultsKey("blockerEnabled", profile)) as? Bool ?? true)
                 try append([try Self.item(blocking, category: .contentBlocking, id: "settings/" + profile.uuidString.lowercased(), profile: profile)])
                 for host in Set(try stringList(ProfileManager.defaultsKey("blockerSiteExceptions", profile))).sorted() {
-                    guard Self.validHost(host) else { throw ICloudFailure.invalid("A blocker site exception needs recovery.") }
+                    // An IPv6 address does not pass (`http://[::1]:3000`): it stays on this Mac, rather than stop every sync.
+                    guard Self.validHost(host) else { continue }
                     try append([try Self.item(SiteException(host: host), category: .contentBlocking,
                         id: "exception/" + profile.uuidString.lowercased() + "/" + ICloudIdentity.digest(host), profile: profile)])
                 }

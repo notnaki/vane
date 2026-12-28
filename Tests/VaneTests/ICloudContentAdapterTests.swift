@@ -280,6 +280,13 @@ import VaneCore
         XCTAssertEqual(Set(target.defaults.stringArray(forKey: key) ?? []), ["local.example", "remote.example"])
     }
 
+    func testBlockerOffForAnIPv6AddressDoesNotStopSync() async throws {
+        let source = try fixture()
+        source.defaults.set(["::1", "site.example"], forKey: ProfileManager.defaultsKey("blockerSiteExceptions", ProfileManager.defaultID))
+        let items = try await source.adapter.capture([.contentBlocking])
+        XCTAssertEqual(items.filter { $0.id.hasPrefix("exception/") }.count, 1)
+    }
+
     func testLateLocalEaselEditKeepsOriginalAndRemoteConflictCopy() async throws {
         let source = try fixture()
         let board = try await source.easel.createAsync(title: "Baseline")
