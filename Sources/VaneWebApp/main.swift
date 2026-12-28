@@ -70,6 +70,10 @@ import WebKit
             ?? "\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).0"
         config.applicationNameForUserAgent = "Version/\(safari) Safari/605.1.15"
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        // Off on a Mac unless asked for: videos have no Picture in Picture button (Engine.configuration).
+        if config.preferences.responds(to: NSSelectorFromString("_setAllowsPictureInPictureMediaPlayback:")) {
+            config.preferences.setValue(true, forKey: "allowsPictureInPictureMediaPlayback")
+        }
         offerBadge(in: config)
         web = page(config)
         web.navigationDelegate = self
