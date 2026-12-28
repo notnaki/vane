@@ -379,6 +379,20 @@ import WebKit
         axAnnounce("Opened the link in \(prompt.name ?? "another app").")
     }
 
+    /// An address for another app, typed in the bar: no page asked, so there is nobody to ask
+    /// about. A tab can only cancel it. False for one that a tab does open: any page, and the
+    /// site that was given these links.
+    static func openTyped(_ url: URL, profileID: UUID, isPrivate: Bool) -> Bool {
+        guard isExternal(url.scheme), isPrivate || DevicesHooks.linkAddress(url, profileID) == nil else { return false }
+        if let app = handler(for: url) {
+            NSWorkspace.shared.open(url)
+            axAnnounce("Opened the link in \(name(of: app) ?? "another app").")
+        } else {
+            Toasts.show(title(app: nil, scheme: url.scheme ?? ""), kind: .error)
+        }
+        return true
+    }
+
     static func dismiss(for tab: Tab) {
         for store in TabStore.all where store.externalApp?.tabID == tab.id {
             store.externalApp = nil
