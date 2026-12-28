@@ -164,6 +164,8 @@ enum SitePrefs {
     private var declined: Set<String> = []
     /// The page load under way began with a tap (or in the address bar), so a download it turns into asks even after a Cancel.
     private(set) var tapped = false
+    /// The same for the last load in a frame: many sites download through a hidden one.
+    private(set) var frameTapped = false
     /// Another app only opens once you say so, as in Safari's "Open in …?". A tap always gets
     /// the question, even after a Cancel; a page sending itself there (a script, a redirect)
     /// asks only until you cancel once. A frame that nobody activated never does. "Tapped" is a
@@ -223,6 +225,8 @@ enum SitePrefs {
             if vouched { tab?.typed = nil }
             tapped = vouched || Self.tapped(action)
             if tapped { declined = [] }
+        } else if action.targetFrame?.isMainFrame == false, !Self.isRedirect(action) {
+            frameTapped = Self.tapped(action)
         }
         // Only the portal check and its redirects skip the question: anything else this tab loads ends the chain.
         if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action), url.host()?.lowercased() != CaptivePortal.probe.host() {
@@ -357,7 +361,7 @@ enum SitePrefs {
         // Sites download through a hidden frame too; that one goes by where the file comes from.
         let main = response.isForMainFrame
         confirmDownload(Downloads.suggested(response.response.suggestedFilename),
-                        from: (main ? webView.url : response.response.url)?.host(), tapped: main && tapped) { decisionHandler($0 ? .download : .cancel) }
+                        from: (main ? webView.url : response.response.url)?.host(), tapped: main ? tapped : frameTapped) { decisionHandler($0 ? .download : .cancel) }
     }
     /// A link's download asks once WebKit names the file, so the question shows the name it saves under.
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {

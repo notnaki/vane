@@ -197,6 +197,15 @@ final class AppLinkTests: XCTestCase {
         XCTAssertFalse(delegate.tapped)
         decide(button)
         XCTAssertTrue(delegate.tapped, "A page's Download button that works by script is a tap too")
+        let frame = FakeFrame()
+        _ = Unmanaged.passRetained(frame)
+        for (user, redirect, expected) in [(true, false, true), (false, true, true), (false, false, false)] {
+            let action = FakeAction(.other, user: user, redirect: redirect, frame: frame)
+            _ = Unmanaged.passRetained(action)
+            decide(action)
+            XCTAssertEqual(delegate.frameTapped, expected, "as is one that uses a hidden frame")
+        }
+        XCTAssertTrue(delegate.tapped, "A frame's load says nothing about the page's")
     }
 
     /// ⌘-click and a mouse's wheel click leave the page where it is. A script's own click doesn't count.
@@ -238,17 +247,22 @@ final class AppLinkTests: XCTestCase {
     }
 }
 
-/// A main-frame navigation as WebKit would report it.
+/// A frame inside a page.
+private final class FakeFrame: WKFrameInfo {
+    override var isMainFrame: Bool { false }
+}
+
+/// A navigation as WebKit would report it, of the main frame unless it names another.
 private final class FakeAction: WKNavigationAction {
-    private let type: WKNavigationType, user: Bool, redirected: Bool, keys: UIKeyModifierFlags, button: UIEvent.ButtonMask
-    init(_ type: WKNavigationType, user: Bool, redirect: Bool = false, keys: UIKeyModifierFlags = [], button: UIEvent.ButtonMask = []) {
-        self.type = type; self.user = user; redirected = redirect; self.keys = keys; self.button = button; super.init()
+    private let type: WKNavigationType, user: Bool, redirected: Bool, keys: UIKeyModifierFlags, button: UIEvent.ButtonMask, frame: WKFrameInfo?
+    init(_ type: WKNavigationType, user: Bool, redirect: Bool = false, keys: UIKeyModifierFlags = [], button: UIEvent.ButtonMask = [], frame: WKFrameInfo? = nil) {
+        self.type = type; self.user = user; redirected = redirect; self.keys = keys; self.button = button; self.frame = frame; super.init()
     }
     override var modifierFlags: UIKeyModifierFlags { keys }
     override var buttonNumber: UIEvent.ButtonMask { button }
     override var navigationType: WKNavigationType { type }
     override var request: URLRequest { URLRequest(url: URL(string: "https://example.com/file.zip")!) }
-    override var targetFrame: WKFrameInfo? { nil }
+    override var targetFrame: WKFrameInfo? { frame }
     override var shouldPerformDownload: Bool { false }
     @objc(_isUserInitiated) func isUserInitiated() -> Bool { user }
     @objc(_isRedirect) func isRedirect() -> Bool { redirected }
