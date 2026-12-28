@@ -100,12 +100,12 @@ import WebKit
             MainActor.assumeIsolated {
                 // Not in a sheet or alert: an answer there is no click on the page.
                 // The page's own window, which in element full screen is WebKit's, not ours.
-                guard let window = event.window, window === self.web.window
-                        || self.popups.values.contains(where: { $0.window === window }) else { return }
+                guard let window = event.window,
+                      let page = self.pages.first(where: { $0.window === window }) else { return }
                 self.lastInput = event.timestamp
                 self.lastInputWindow = window
                 // A menu's shortcut, ⌘Q say, is no work on the page.
-                if window === self.web.window, !event.modifierFlags.contains(.command) { self.touched = true }
+                if !event.modifierFlags.contains(.command) { self.touched.insert(ObjectIdentifier(page)) }
             }
             return event
         }
@@ -272,11 +272,12 @@ import WebKit
         guard let closing = note.object as? NSWindow else { return }
         if closing === window {
             closed = true
-            touched = false
+            touched.remove(ObjectIdentifier(web))
             // A call would go on with nobody there to see it. The Dock opens the start page anyway.
             if web.cameraCaptureState != .none || web.microphoneCaptureState != .none { web.loadHTMLString("", baseURL: nil) }
             else { web.pauseAllMediaPlayback(completionHandler: nil) }
         } else if let child = popups.removeValue(forKey: closing) {
+            touched.remove(ObjectIdentifier(child))
             shown[ObjectIdentifier(child)] = nil
             downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(child) }
             lastCrashReload[ObjectIdentifier(child)] = nil
@@ -290,39 +291,46 @@ import WebKit
     }
 
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
-        guard touched else { return mayStopDownloads() ? .terminateNow : .terminateCancel }
+        let asked = pages.filter { touched.contains(ObjectIdentifier($0)) }
+        guard !asked.isEmpty else { return mayStopDownloads() ? .terminateNow : .terminateCancel }
         Task { @MainActor in
-            let leave = await self.mayLeave()
-            NSApp.reply(toApplicationShouldTerminate: leave ? self.mayStopDownloads() : false)
+            for page in asked {
+                guard await self.mayLeave(page) else { return NSApp.reply(toApplicationShouldTerminate: false) }
+            }
+            NSApp.reply(toApplicationShouldTerminate: self.mayStopDownloads())
         }
         return .terminateLater
     }
 
-    /// Closing the main window gives up its page: the Dock opens the start page again.
+    /// Closing a window gives up its page, the main one's too: the Dock opens the start page again.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard sender === window, touched else { return true }
+        guard let page = sender === window ? web : popups[sender],
+              touched.contains(ObjectIdentifier(page)) else { return true }
         Task { @MainActor in
-            if await self.mayLeave() { self.window.close() }
+            if await self.mayLeave(page) { sender.close() }
         }
         return false
     }
 
     // MARK: Unsaved work
 
-    /// The user clicked or typed in the main window's page: only then can it have unsaved work.
-    var touched = false
+    /// The main window's page and the pop-ups'.
+    var pages: [WKWebView] { [web!] + popups.values }
+    /// The pages the user clicked or typed in: only those can have unsaved work.
+    var touched: Set<ObjectIdentifier> = []
     var askingToLeave = false
-    /// Who waits to hear whether the page objects, and which question that was.
+    /// The page asked whether it objects, who waits to hear, and which question that was.
+    weak var leaving: WKWebView?
     var leaveWaiting: CheckedContinuation<Bool, Never>?
     var leaveQuestion = 0
 
-    /// Whether the main window's page may go: it has no unsaved work, or the user says so.
-    func mayLeave() async -> Bool {
+    /// Whether a window's page may go: it has no unsaved work, or the user says so.
+    func mayLeave(_ page: WKWebView) async -> Bool {
         guard !askingToLeave else { return false }
         askingToLeave = true
         defer { askingToLeave = false }
-        guard await pageObjects() else { return true }
-        showWindow()
+        guard await pageObjects(page) else { return true }
+        if page === web { showWindow() } else { page.window?.makeKeyAndOrderFront(nil) }
         return askToLeave()
     }
 
@@ -340,14 +348,15 @@ import WebKit
     /// Whether the page has a `beforeunload` handler that objects. As in Vane's tabs (LeavePrompt):
     /// `_tryClose` runs the handlers and the page stays. It has objected (`beforeUnload`) by the time
     /// it answers the question behind that, or it won't. A page that hangs gets a second.
-    func pageObjects() async -> Bool {
+    func pageObjects(_ page: WKWebView) async -> Bool {
         let selector = NSSelectorFromString("_tryClose")
-        guard let page = web, page.responds(to: selector), let method = page.method(for: selector) else { return false }
+        guard page.responds(to: selector), let method = page.method(for: selector) else { return false }
         typealias TryClose = @convention(c) (WKWebView, Selector) -> Bool
         leaveQuestion += 1
         let question = leaveQuestion
         return await withCheckedContinuation { (waiting: CheckedContinuation<Bool, Never>) in
             leaveWaiting = waiting
+            leaving = page
             if unsafeBitCast(method, to: TryClose.self)(page, selector) {   // no handler
                 heard(false, question)
                 return
@@ -370,12 +379,12 @@ import WebKit
     @objc(_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:)
     func beforeUnload(_ w: WKWebView, message: String, frame: WKFrameInfo,
                       completionHandler: @escaping @MainActor (Bool) -> Void) {
-        if w === web, leaveWaiting != nil {
+        if w === leaving, leaveWaiting != nil {
             completionHandler(false)
             heard(true, leaveQuestion)
             return
         }
-        guard w === web, touched else { completionHandler(true); return }
+        guard touched.contains(ObjectIdentifier(w)) else { completionHandler(true); return }
         // Going on by itself while the user is still being asked: it stays.
         let leave = !askingToLeave && askToLeave()
         completionHandler(leave)
@@ -583,7 +592,8 @@ import WebKit
     /// A new page in a window gets no click made on the one before it.
     func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) {
         if lastInputWindow === w.window { spentInput = lastInput; menuOpensAt = -5 }
-        if w === web { touched = false; ownLink = nil }
+        touched.remove(ObjectIdentifier(w))
+        if w === web { ownLink = nil }
         downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(w) }
         if w === web, w.url.map({ WebAppRules.inScope($0, scope: scope) }) != true { NSApp.dockTile.badgeLabel = nil }
         show(w.url, in: w)
