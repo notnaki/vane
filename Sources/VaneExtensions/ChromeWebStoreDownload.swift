@@ -10,7 +10,7 @@ extension ChromeWebStore {
     private func storeURL(_ response: String) -> URL {
         var components = URLComponents(string: "https://clients2.google.com/service/update2/crx")!
         components.queryItems = [URLQueryItem(name: "response", value: response),
-            URLQueryItem(name: "prodversion", value: "150.0.0.0"),
+            URLQueryItem(name: "prodversion", value: Settings.chromeVersion),
             URLQueryItem(name: "acceptformat", value: "crx3"),
             URLQueryItem(name: "x", value: "id=\(id)&installsource=ondemand&uc")]
         return components.url!
