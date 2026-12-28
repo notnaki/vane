@@ -83,6 +83,22 @@ final class EaselWorkerGate: @unchecked Sendable {
         XCTAssertEqual(store.board(board.id)?.title, "Original"); XCTAssertNil(store.error)
         XCTAssertFalse(store.canUndo(board.id)); XCTAssertTrue(store.canRedo(board.id))
     }
+    func testAFailedSaveIsOverOnceTheDiskTakesOneAgain() async throws {
+        TestEnvironment.prepare()
+        let store = EaselStore(profileID: UUID(), directory: try root(), background: true)
+        let board = try await store.createAsync(title: "Kept")
+        try FileManager.default.removeItem(at: store.directory)
+        try Data().write(to: store.directory)
+        do { try await store.mutateAsync(board.id) { $0.title = "Refused" }; XCTFail("The save did not fail") } catch {}
+        do { try await store.flush(); XCTFail("Flush hid the save failure") } catch {}
+        try FileManager.default.removeItem(at: store.directory)
+        // As on quitting, when no new edit is let in.
+        XCTAssertTrue(AppLifecycle.shared.beginPersistenceExit())
+        defer { AppLifecycle.shared.endPersistenceExit() }
+        try await store.flush()
+        XCTAssertNil(store.error)
+        XCTAssertEqual(EaselStore(profileID: store.profileID, directory: store.directory).boards.map(\.title), ["Kept"])
+    }
     func testRefusedEditLeavesNothingUnsaved() async throws {
         let store = EaselStore(profileID: UUID(), directory: try root(), background: true)
         var board = try await store.createAsync(title: "Full")
