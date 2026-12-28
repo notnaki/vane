@@ -25,7 +25,7 @@ package enum AIProvider: String, CaseIterable, Codable, Sendable {
         switch self {
         case .apple, .custom, .chatGPT: ""
         case .groq: "openai/gpt-oss-20b"
-        case .openAI: "gpt-4.1-mini"
+        case .openAI: "gpt-6-luna"
         case .openRouter: "openrouter/free"
         }
     }

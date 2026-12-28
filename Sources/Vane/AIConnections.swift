@@ -40,6 +40,19 @@ package struct AIConnection: Identifiable, Codable, Equatable, Sendable {
         baseURL = provider.baseURL
         model = provider.defaultModel
     }
+    package init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        provider = try values.decode(AIProvider.self, forKey: .provider)
+        baseURL = try values.decode(String.self, forKey: .baseURL)
+        model = try values.decode(String.self, forKey: .model)
+        registration = try values.decodeIfPresent(ChatGPTRegistration.self, forKey: .registration)
+        legacyCredentialAccount = try values.decodeIfPresent(String.self, forKey: .legacyCredentialAccount)
+        credentialUsesEndpointScope = try values.decodeIfPresent(Bool.self, forKey: .credentialUsesEndpointScope)
+        // The first default, which OpenAI switches off on 14 January 2027 in favour of this one.
+        if provider == .openAI, model == "gpt-4.1-mini" { model = provider.defaultModel }
+    }
     package var credentialEndpointScope: String {
         let base = provider == .custom ? baseURL : provider.baseURL
         return provider.rawValue + "|" + (CloudAI.endpoint(base)?.absoluteString ?? "")
