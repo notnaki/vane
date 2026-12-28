@@ -183,6 +183,7 @@ without a new document (a single-page app's route), or more than 40 elements cha
 prints `<title> — <url>` and the trimmed snapshot instead of a long diff. `scroll` always
 prints its new position and what is now on screen. An action's own answer (`select`'s
 values, `scroll`'s position, `upload`'s file names) comes on the first line.
+A page that closes itself, as a sign-in's pop-up does, ends the wait with `the tab closed`.
 
 Something only you can answer ends the wait with a note: a page's `alert()`, `confirm()`
 or `prompt()` (answer it with `dialog`), or `waiting on you: …` for a camera, microphone,
@@ -202,7 +203,8 @@ A tab already showing that url, in the profile the new tab would open in (the `-
 else the front window's), is reused (and brought forward unless `--background`);
 `--new` always opens another. With `--space` and `--background` the window stays in the Space
 it shows, and `vane close` closes the page there too. `--json` always answers `tab` and `text`, with `title` and
-`url` once the page answered.
+`url` once the page answered. The address of a file downloads it, as in a browser: the tab closes,
+and `open` says so and names the download.
 
 ### Native UI never strands an agent
 

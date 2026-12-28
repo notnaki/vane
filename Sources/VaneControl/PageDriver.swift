@@ -865,14 +865,16 @@ import VaneTools
             if let web = tab.existingWeb { unwatch(web) }
             throw error
         }
-        guard let web = tab.existingWeb else { return value }
+        guard let web = tab.existingWeb else { return tab.tornDown ? ["text": "the tab closed"] as [String: Any] : value }
         var out: [String: Any] = [:], text: String
         if let value, !(value is NSNull) { out["result"] = value }
         if let note = try await settle(web, tab, navigates: navigates) {
             text = note
         } else if let after = await capture(tab, r) {
             let changes = before.map { ControlChanges.diff(before: $0.rows, after: after.rows) } ?? []
-            let navigated = navigates || (before != nil && before?.document != after.document)
+            let navigated = before.map { $0.document != after.document } ?? navigates
+            // The address was a file's, or answered with nothing: the page never left.
+            if navigates, !navigated, before?.url == after.url, !web.isLoading { try await fileStarted(web, tab, since: downloads) }
             if web.isLoading, let before, before.document == after.document, navigates || tab.currentURL != web.url {
                 // The wait ran out first: the address is the new page's, but all that shows is still the old one.
                 text = "still loading; the page before is showing until then (`vane browse wait` waits for the new one)"
@@ -889,6 +891,7 @@ import VaneTools
         } else {
             text = "ok (the page didn't answer in time; `vane browse snapshot -i` looks again)"
         }
+        if tab.tornDown { text = "the tab closed" }
         // A tab with no page yet was only restored, as when the user switches Space meanwhile.
         let opened = ControlMethods.everyTab().filter { !tabs.contains($0.tab.id) && $0.tab.existingWeb != nil }
             .map { "opened \(ControlMethods.label(tab: $0.tab))" }
@@ -924,6 +927,13 @@ import VaneTools
         return notes
     }
 
+    /// Waits a moment for the row of a download that a load without a page turned into.
+    private static func fileStarted(_ web: WKWebView, _ tab: Tab, since known: Set<UUID>) async throws {
+        for _ in 0..<20 where !Downloads.manager(for: tab.profileID).items.contains(where: { $0.sourceWeb === web && !known.contains($0.id) }) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     /// `vane open`: the tab's id and, once it has loaded, its interactive snapshot. Always
     /// the same shape: `tab` and `text`, with `title` and `url` once the page answered.
     static func opened(_ tab: Tab, _ r: ControlRequest, loading: Bool = true) async throws -> Any {
@@ -932,7 +942,16 @@ import VaneTools
         AgentControlActivity.shared.mark(tab, acting: false)
         let id = ControlMethods.label(tab: tab)
         guard !r.bool("noSnapshot"), let web = tab.existingWeb else { return ["tab": id, "text": id] }
-        if let note = try await settle(web, tab, navigates: loading) { return ["tab": id, "text": id + "\n" + note] }
+        let downloads = Set(Downloads.manager(for: tab.profileID).items.map(\.id))
+        let note = try await settle(web, tab, navigates: loading)
+        if tab.tornDown || web.url == nil {
+            // A file's address: the tab gets no page, and closes by itself.
+            try await fileStarted(web, tab, since: downloads)
+            let notes = await notes(tab, web, downloads: downloads, selector: nil)
+            let lines: [String] = [id, tab.tornDown ? "the tab closed" : note ?? "no page came from that address"] + notes
+            return ["tab": id, "text": lines.joined(separator: "\n"), "notes": notes] as [String: Any]
+        }
+        if let note { return ["tab": id, "text": id + "\n" + note] }
         guard let after = await capture(tab, r) else { return ["tab": id, "text": id] }
         let rest = web.isLoading ? "\nstill loading; `vane browse wait` waits for the rest" : ""
         return ["tab": id, "text": id + "\n" + after.heading + "\n" + after.tree + rest,
@@ -978,14 +997,14 @@ import VaneTools
         } else {
             var last: Int?, quiet = Date.now
             while !web.isLoading, Date.now < start + 1.5 {
-                if let note = waiting(tab) ?? left(web) { return note }
+                if let note = waiting(tab) ?? left(web, tab) { return note }
                 let now = try? await js(web, "return V.mutations()", timeout: 0.5, appear: 0) as? Int
                 if now != last { last = now; quiet = .now } else if Date.now >= quiet + 0.15 { break }
                 try await Task.sleep(for: .milliseconds(30))
             }
         }
         while Date.now < start + 10 {
-            if let note = waiting(tab) ?? left(web) { return note }
+            if let note = waiting(tab) ?? left(web, tab) { return note }
             if !web.isLoading, (try? await js(web, "return document.readyState", timeout: 0.5, appear: 0)) as? String == "complete" {
                 return nil
             }
@@ -995,9 +1014,13 @@ import VaneTools
     }
 
     /// An action that took the tab off the web (a link to an extension's page): the agent is
-    /// told, and shown nothing of it.
-    private static func left(_ web: WKWebView) -> String? {
-        isOnWeb(web) ? nil : "the tab left the web; only http and https pages can be driven"
+    /// told, and shown nothing of it. Nor does a page that closed itself, as a sign-in's
+    /// pop-up does, answer any more.
+    private static func left(_ web: WKWebView, _ tab: Tab) -> String? {
+        guard tab.existingWeb === web else {
+            return tab.tornDown ? "the tab closed" : "the tab's page was unloaded; `vane activate` it first"
+        }
+        return isOnWeb(web) ? nil : "the tab left the web; only http and https pages can be driven"
     }
 
     /// Reader's extraction, given up after 5 s (it has no timeout of its own) or at Stop.
