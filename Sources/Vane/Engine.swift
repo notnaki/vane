@@ -3158,7 +3158,7 @@ package struct TitleReveal: Equatable, Sendable {
         if navigationAction.shouldPerformDownload, navigationAction.targetFrame != nil {
             guard let url = navigationAction.request.url, !url.isFileURL else { decisionHandler(.cancel); return }
             guard HTTPSOnly.blocksDownload(url, profileID: profileID) else {
-                AutoDownloads.gate(self, web: w) { [weak self, weak w] allowed in
+                AutoDownloads.gate(self, web: w, decision: navigationAction) { [weak self, weak w] allowed in
                     decisionHandler(allowed ? .download : .cancel)
                     if !allowed, let self, let w { dismissDownloadTabIfBlank(w) }
                 }
@@ -3303,7 +3303,7 @@ package struct TitleReveal: Equatable, Sendable {
             navigationState.receiveDocumentResponse(navigationResponse.response, navigation: responseNavigation)
         }
         guard save else { decisionHandler(.allow); return }
-        AutoDownloads.gate(self, web: w) { [weak self, weak w] allowed in
+        AutoDownloads.gate(self, web: w, decision: navigationResponse) { [weak self, weak w] allowed in
             decisionHandler(allowed ? .download : .cancel)
             // A pop-up opened only for the file has nothing to show without it, either.
             if !allowed, let self, let w, navigationResponse.isForMainFrame { dismissDownloadTabIfBlank(w) }
@@ -3313,17 +3313,19 @@ package struct TitleReveal: Equatable, Sendable {
     package func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         guard w === existingWeb, !tornDown, !suspended else { Task { _ = await download.cancel() }; return }
         TidyHooks.rememberDownload(download, w.title)   // the page title only exists here
+        AutoDownloads.pass(from: navigationAction, to: download)
         Downloads.manager(for: profileID).attach(download, from: w)
         httpsUpgraded = []   // https answered, with a file
-        if navigationAction.targetFrame?.isMainFrame == true { dismissDownloadTabIfBlank(w) }
+        if navigationAction.targetFrame?.isMainFrame == true { dismissDownloadTab(w, after: download) }
     }
 
     package func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         guard w === existingWeb, !tornDown, !suspended else { Task { _ = await download.cancel() }; return }
         TidyHooks.rememberDownload(download, w.title)   // the page title only exists here
+        AutoDownloads.pass(from: navigationResponse, to: download)
         Downloads.manager(for: profileID).attach(download, from: w)
         httpsUpgraded = []
-        if navigationResponse.isForMainFrame { TabShareHooks.responseAbandoned(self); dismissDownloadTabIfBlank(w) }
+        if navigationResponse.isForMainFrame { TabShareHooks.responseAbandoned(self); dismissDownloadTab(w, after: download) }
     }
 
     /// WebKit delivers native context-menu downloads through this delegate selector
@@ -3361,6 +3363,13 @@ package struct TitleReveal: Equatable, Sendable {
     func savePDF(_ w: WKWebView, data: Data, suggestedFilename: String, mimeType: String, originatingURL: URL?) {
         guard w === existingWeb, !tornDown, !suspended else { return }
         DownloadsHooks.savePDF(Downloads.manager(for: profileID), data, suggestedFilename, originatingURL, w)
+    }
+
+    /// Not while the download waits for its answer: the question may be on this pop-up's window.
+    private func dismissDownloadTab(_ w: WKWebView, after download: WKDownload) {
+        AutoDownloads.whenAnswered(download) { [weak self, weak w] _ in
+            if let self, let w { dismissDownloadTabIfBlank(w) }
+        }
     }
 
     /// A new tab whose first navigation became a download has no document to keep.

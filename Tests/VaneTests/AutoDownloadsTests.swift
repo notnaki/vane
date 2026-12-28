@@ -24,6 +24,28 @@ import XCTest
         XCTAssertEqual(AutoDownloads.decide(&s, input: 3, document: s!.document), .allow, "allowed pages download freely")
     }
 
+    /// WebKit drops a page's open decision when the page goes on to its next file.
+    func testFilesStartedDuringTheQuestionGoAheadAndWaitForTheAnswer() {
+        for answer in [true, false] {
+            let tab = Tab(isPrivate: true, profileID: UUID()), web = WKWebView()
+            tab.autoDownloads = AutoDownloads.State(input: AutoDownloads.lastInput, document: tab.readingDocumentGeneration, count: 1, asking: true)
+            var told: [Bool] = [], later: [Bool] = []
+            for _ in 0..<3 {
+                let decision = NSObject(), download = NSObject()
+                AutoDownloads.gate(tab, web: web, decision: decision) { told.append($0) }
+                AutoDownloads.pass(from: decision, to: download)
+                AutoDownloads.whenAnswered(download) { later.append($0) }
+            }
+            XCTAssertEqual(told, [true, true, true])
+            XCTAssertEqual(later, [], "none has a place on disk yet")
+            AutoDownloads.settle(tab.id, answer)
+            XCTAssertEqual(later, [answer, answer, answer])
+        }
+        var plain: Bool?
+        AutoDownloads.whenAnswered(NSObject()) { plain = $0 }
+        XCTAssertEqual(plain, true, "one that never had to wait goes on at once")
+    }
+
     func testOnlyInputToThePagesOwnWindowWhileItIsShowingCounts() {
         let here = ObjectIdentifier(NSObject.self), there = ObjectIdentifier(NSString.self)
         XCTAssertEqual(AutoDownloads.input(5, to: here, page: here, hidden: false, previous: 2), 5)
