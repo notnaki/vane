@@ -137,12 +137,43 @@ import VaneCore
         let board = try await source.easel.createAsync()
         _ = try await source.easel.mutateAsync(board.id) { $0.items = [.init(kind: .image, image: png)] }
         var items = try await source.adapter.capture([.easels])
-        let key = try XCTUnwrap(items[0].fields.keys.first { $0.hasPrefix("asset.") })
-        items[0].fields[key] = Data("damaged".utf8)
-        do { try await target.adapter.apply(items, deleted: [], enabled: [.easels]); XCTFail("Must reject digest mismatch") } catch {}
+        let whole = items[0]
+        for key in whole.fields.keys where key.hasPrefix("asset.") {
+            items[0].fields[key] = Data("damaged".utf8)
+            do { try await target.adapter.apply(items, deleted: [], enabled: [.easels]); XCTFail("Must reject digest mismatch") } catch {}
+            items[0] = whole
+        }
         XCTAssertTrue(target.easel.boards.isEmpty)
-        items[0].fields[key] = nil
+        let objects = try JSONDecoder().decode(String.self, from: XCTUnwrap(whole.fields["itemsDigest"]))
+        items[0].fields["asset." + objects] = nil
         do { try await target.adapter.apply(items, deleted: [], enabled: [.easels]); XCTFail("Must reject missing asset") } catch {}
+    }
+    /// One Mac added a picture and then edited, the other added one before that: Vane 0.3.1 sends
+    /// the first's objects with the second's list of pictures.
+    func testABoardAnOlderVersionMergedIsReadAndPutRightWhereItsPictureIs() async throws {
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+        let source = try fixture(), other = try fixture()
+        let board = try await source.easel.createAsync(title: "Sketch")
+        _ = try await source.easel.mutateAsync(board.id) { $0.items = [.init(kind: .note, text: "Note"), .init(kind: .image, image: png)] }
+        let captured = try await source.adapter.capture([.easels])
+        let whole = try XCTUnwrap(captured.first)
+        var mixed = whole
+        mixed.fields["imageDigests"] = Data(#"{"\#(UUID().uuidString.lowercased())":"\#(String(repeating: "a", count: 64))"}"#.utf8)
+        try await other.adapter.apply([mixed], deleted: [], enabled: [.easels])
+        XCTAssertEqual(other.easel.board(board.id)?.items.map(\.text), ["Note"], "What is whole in it is shown")
+        try await ICloudApplyContext.$baseline.withValue([whole.key: whole]) {
+            try await source.adapter.apply([mixed], deleted: [], enabled: [.easels])
+        }
+        XCTAssertEqual(source.easel.board(board.id)?.items.last?.image, png, "The picture stays where it is")
+        XCTAssertEqual(source.easel.boards.count, 1)
+        let again = try await ICloudPreferencesAdapter.$extensionBaseline.withValue([mixed.key: mixed]) {
+            try await source.adapter.capture([.easels])
+        }
+        XCTAssertEqual(again.first?.fields["imageDigests"], whole.fields["imageDigests"], "And goes back to iCloud from there")
+        let kept = try await ICloudPreferencesAdapter.$extensionBaseline.withValue([mixed.key: mixed]) {
+            try await other.adapter.capture([.easels])
+        }
+        XCTAssertEqual(kept, [mixed], "Not a change of the Mac without it")
     }
     func testIncomingBoostScriptAlwaysRequiresLocalConsent() async throws {
         let source = try fixture(), target = try fixture()

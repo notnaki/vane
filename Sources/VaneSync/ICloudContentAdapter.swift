@@ -486,16 +486,27 @@ import Darwin
         case board(UUID, EaselBoard), metadata(UUID, UUID, Metadata), offline(UUID, UUID, [ReadingArticle.Node], [ReadingArticle.Resource], Int, [String: Data])
         case boost(UUID, String, SiteBoost), settings(UUID, Blocking), exception(UUID, String), filter(UUID, Filter, String), subscription(UUID, Subscription, String)
     }
-    private nonisolated static func prepare(_ item: ICloudItem) throws -> Change {
+    /// `here`: this Mac's own copy of the board the item holds.
+    private nonisolated static func prepare(_ item: ICloudItem, beside here: EaselBoard? = nil) throws -> Change {
         switch item.category {
         case .easels:
             let (profile, id) = try identity(item), portable = try decoded(Board.self, item: item)
             var objects = try assetJSON([EaselItem].self, digest: portable.itemsDigest, item: item, limit: ICloudLimits.assetBytes)
-            guard Set(portable.imageDigests.keys).isSubset(of: Set(objects.map { $0.id.uuidString.lowercased() })) else { throw ICloudFailure.invalid("An Easel asset has no owning object.") }
             for index in objects.indices {
                 guard objects[index].image == nil else { throw ICloudFailure.invalid("Easel bytes must be immutable assets.") }
-                if let digest = portable.imageDigests[objects[index].id.uuidString.lowercased()] { objects[index].image = try asset(digest, from: item) }
+                if let digest = portable.imageDigests[objects[index].id.uuidString.lowercased()], item.fields["asset." + digest] != nil {
+                    objects[index].image = try asset(digest, from: item)
+                }
             }
+            // Vane 0.3.1 and earlier merge a board changed on two Macs part by part: one's objects
+            // with the other's list of pictures. The Mac with those pictures puts them back in, for
+            // every device; the others show the rest until then, and the other board is in its own
+            // copy (`ICloudJournal.conflictCopy`). Refused, such a board stopped all syncing for good.
+            for index in objects.indices where objects[index].kind == .image && objects[index].image == nil {
+                let id = objects[index].id
+                objects[index].image = here?.items.first { $0.id == id }?.image
+            }
+            objects.removeAll { $0.kind == .image && $0.image == nil }
             let board = EaselBoard(version: portable.version, id: id, title: portable.title, modified: portable.modified, items: objects)
             try EaselStore.validate(board)
             return .board(profile, board)
@@ -586,10 +597,15 @@ import Darwin
         let admitted = items.filter { enabled.contains($0.category) }
         let removed = deleted.filter { enabled.contains($0.category) }
         guard !admitted.isEmpty || !removed.isEmpty else { return }
+        let profiles = Set(profileIDs())
+        let here: [String: EaselBoard] = admitted.reduce(into: [:]) { boards, item in
+            guard item.category == .easels, let (profile, id) = try? Self.identity(item), profiles.contains(profile) else { return }
+            boards[item.key] = easelStore(profile).board(id)
+        }
         // Preflight the complete remote batch before the first local mutation.
         let changes = try await Task.detached(priority: .utility) {
             try Self.validate(admitted)
-            return try admitted.map(Self.prepare)
+            return try admitted.map { try Self.prepare($0, beside: here[$0.key]) }
         }.value
         let baseline = ICloudApplyContext.baseline
         for (incoming, change) in zip(admitted, changes) {
