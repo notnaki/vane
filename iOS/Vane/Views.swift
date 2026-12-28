@@ -182,6 +182,7 @@ struct RootView: View {
             // Another page, or the tabs, now fill the screen: VoiceOver starts there, not where the old one's focus was.
             // Under the search sheet (its Incognito switch changes the page too) it stays in the sheet.
             if browser.editing == nil, !raised { UIAccessibility.post(notification: .screenChanged, argument: nil) }
+            Task { focusPage() }
         }
         // The sheet is down, and what was hidden under it is back.
         .onChange(of: raised) { if !raised { UIAccessibility.post(notification: .screenChanged, argument: nil) } }
@@ -203,7 +204,10 @@ struct RootView: View {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             closes += 1
             let close = closes
-            Task { withAnimation(Look.keyboard) { raised = false } completion: { if browser.editing == nil, close == closes { searching = false } } }
+            Task {
+                withAnimation(Look.keyboard) { raised = false } completion: { if browser.editing == nil, close == closes { searching = false } }
+                focusPage()
+            }
         }
         .blur(radius: Frost.shared.sheets > 0 ? 18 : 0)
         .animation(.easeOut(duration: 0.3), value: Frost.shared.sheets > 0)
@@ -247,11 +251,24 @@ struct RootView: View {
         withAnimation(Look.keyboard) { raised = true }
     }
 
-    private func search() {
-        // Not over a link that just came in from another app, an open menu, or any sheet or dialog.
-        let presenting = UIApplication.shared.connectedScenes.contains {
+    /// As in Safari on an iPad with a keyboard: the space bar and arrows scroll the page you just came to,
+    /// and its own field takes what you type, with no click on the page first. WebKit brings up no
+    /// on-screen keyboard for this. A turn after the change: the search field has let go, and the page is in.
+    private func focusPage() {
+        guard UIDevice.current.userInterfaceIdiom == .pad, browser.editing == nil, !presenting,
+              let tab = browser.selected, tab.reading == nil else { return }
+        tab.webView.becomeFirstResponder()
+    }
+
+    /// Any sheet or dialog is up.
+    private var presenting: Bool {
+        UIApplication.shared.connectedScenes.contains {
             ($0 as? UIWindowScene)?.keyWindow?.rootViewController?.presentedViewController != nil
         }
+    }
+
+    private func search() {
+        // Not over a link that just came in from another app, an open menu, or any sheet or dialog.
         guard browser.editing == nil, !menu, !presenting, browser.selected?.isFullscreen != true,
               Date.now.timeIntervalSince(browser.externalOpen ?? .distantPast) > 3 else { return }
         browser.editing = .newTab
