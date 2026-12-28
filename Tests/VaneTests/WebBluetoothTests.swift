@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import WebKit
 import XCTest
 @testable import vane
@@ -130,6 +131,18 @@ import XCTest
                        "SecurityError: requestDevice() called with a filter containing a blocklisted manufacturer data.")
         XCTAssertEqual(parse(["filters": [["manufacturerData": [["companyIdentifier": 0x4C, "dataPrefix": "EAA=", "mask": "8AA="]]]]]), "ok",
                        "10 00 under f0 00 can never be 02 15")
+    }
+
+    func testBluetoothGoingOffRefreshesTheOpenChooser() {
+        let radio = FakeBluetooth()
+        WebBluetooth.backendForTesting = radio
+        defer { WebBluetooth.backendForTesting = FakeBluetooth() }
+        _ = WebBluetooth.backend
+        var refreshes = 0
+        let chooser = WebBluetooth.Scan.shared.objectWillChange.sink { refreshes += 1 }
+        defer { chooser.cancel() }
+        radio.onEvent?(.availability(false))
+        XCTAssertEqual(refreshes, 1)
     }
 
     func testUUIDsAreCanonicalAndTheBlocklistSortsReadsFromWrites() {

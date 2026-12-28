@@ -757,6 +757,8 @@ import vane
                 session.push(["type": "value", "handle": handle, "data": data.base64EncodedString()])
             }
         case .availability(let value):
+            // The open chooser's text says whether Bluetooth is on and allowed.
+            Scan.shared.objectWillChange.send()
             for session in sessions.values { session.push(["type": "availability", "value": value]) }
         }
     }
