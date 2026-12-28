@@ -678,12 +678,19 @@ import WebKit
         let e = error as NSError
         // Replaced by another load, turned into a download, or handled elsewhere.
         if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled { return }
-        if e.domain == "WebKitErrorDomain", [102, 204].contains(e.code) { return }
+        if e.domain == "WebKitErrorDomain", [102, 204].contains(e.code) {
+            if w === web { ownLink = nil }
+            return
+        }
         guard let url = e.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         if w === web, ownLink != nil {
             ownLink = nil
-            if !WebAppRules.staysInApp(url, scope: scope, page: shown[ObjectIdentifier(w)]) { NSWorkspace.shared.open(url); return }
+            if !WebAppRules.staysInApp(url, scope: scope, page: shown[ObjectIdentifier(w)]) {
+                spentInput = lastInput
+                NSWorkspace.shared.open(url)
+                return
+            }
         }
         func escape(_ text: String) -> String {
             text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
