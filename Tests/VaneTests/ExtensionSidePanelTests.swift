@@ -39,6 +39,7 @@ import XCTest
         try JSONSerialization.data(withJSONObject: manifest).write(to: folder.appendingPathComponent("manifest.json"))
         let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: folder))
         if own { context.baseURL = URL(string: "webkit-extension://options.test/")! }
+        addTeardownBlock { @MainActor in withExtendedLifetime(context) {} }   // the page holds it weakly; its host keeps it
         let configuration = WKWebViewConfiguration()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
         let web = WKWebView(frame: .zero, configuration: configuration)
