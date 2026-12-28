@@ -291,7 +291,8 @@ package enum Feeds {
     // MARK: Dates
 
     package static func date(_ raw: String) -> Date? {
-        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Joined up: Science breaks its dates over three lines.
+        var s = raw.filter { !$0.isWhitespace }
         let iso = ISO8601DateFormatter()
         if let d = iso.date(from: s) { return d }
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -299,11 +300,12 @@ package enum Feeds {
         // `dc:date` and Atom allow a bare day (W3CDTF): midnight UTC, as the feed gave no time.
         iso.formatOptions = [.withFullDate]
         if s.count == 10, let d = iso.date(from: s) { return d }
+        s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         // `yy`, not `yyyy`: RFC 822 dates may carry a two-digit year ("02 Dec 24"); `yy` reads both.
         for format in ["EEE, dd MMM yy HH:mm:ss zzz", "dd MMM yy HH:mm:ss zzz",
-                       "EEE, dd MMM yy HH:mm zzz", "EEE, dd MMM yy HH:mm:ss Z"] {
+                       "EEE, dd MMM yy HH:mm zzz", "EEE, dd MMM yy HH:mm:ss Z", "yyyy-MM-dd'T'HH:mmXXXXX"] {
             f.dateFormat = format
             if let d = f.date(from: s) { return d }
         }
