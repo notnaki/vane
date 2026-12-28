@@ -43,6 +43,21 @@ import VaneCore
         await secondQueue.waitUntilReady(); XCTAssertEqual(secondQueue.articles.count, 1)
         XCTAssertEqual(archive.files.filter { $0.name.hasPrefix("ReadingQueue/") }.count, 3)
     }
+    /// The same page saved on two Macs before they synced, and a look at the folder in the Finder.
+    func testTwoCopiesOfAPageAndAFinderFileDoNotStopABackup() async throws {
+        let f = try fixture(), article = makeReadingArticle(), twin = makeReadingArticle()
+        XCTAssertEqual(article.sourceURL, twin.sourceURL)
+        let queue = try ReadingQueueStore(profileID: article.profileID, directory: f.root)
+        try await queue.publish(.init(article: article, images: [:]))
+        try await queue.mergeICloudArticle(twin.id) { _ in .init(article: twin, images: [:]) }
+        let folder = ReadingQueueFiles.articleURL(profileID: article.profileID, articleID: article.id, in: f.root)
+        for place in [folder, folder.deletingLastPathComponent(), folder.deletingLastPathComponent().deletingLastPathComponent()] {
+            try Data("finder".utf8).write(to: place.appendingPathComponent(".DS_Store"))
+        }
+        let archive = try f.library.capture(reason: .manual)
+        XCTAssertEqual(try f.library.validate(archive).readingQueue, 2)
+        XCTAssertFalse(archive.files.contains { $0.name.contains(".DS_Store") })
+    }
     func testPreQueueRestoreRemovesArticlesAndInterruptedRestoreRollsBackRawBytes() async throws {
         let source = try fixture(), target = try fixture()
         let incoming = try source.library.capture(reason: .manual)

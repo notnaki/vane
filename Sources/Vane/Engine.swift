@@ -817,7 +817,6 @@ package struct TitleReveal: Equatable, Sendable {
             && (web.value(forKey: "_displayCaptureState") as? Int ?? 0) != 0
     }
     private static let displayCaptureState = NSSelectorFromString("_displayCaptureState")
-    private static let displayCaptureState = NSSelectorFromString("_displayCaptureState")
     /// In use until now, as a tab that stopped playing.
     private func captureChanged(in web: WKWebView) {
         if existingWeb === web, !tornDown, !capturing { lastQuiet = .now }
@@ -5026,7 +5025,9 @@ package struct Stash {
         // them — so its tabs come up in the order the folders draw them.
         restorePins(urls: pinned, parked: parked)
         let kept = Set(favourites + pinned)
-        let rest = urls.filter { !kept.contains($0) }
+        // The Space's own tabs all come back; only an address asked for gives way to its row.
+        let own = Set(space?.tabURLs ?? [])
+        let rest = urls.filter { own.contains($0) || !kept.contains($0) }
         // Today is a shape too — its folders are where a tidy puts its groups — so the tabs
         // are collected on the way past and handed the shape the Space was left in.
         let restoredToday = rest.map { url in

@@ -79,6 +79,24 @@ import XCTest
         XCTAssertEqual(names(), ["read"])
     }
 
+    /// A Today tab on the page a pinned row stands for is a tab of its own.
+    func testATodayTabOnAPinnedPageComesBackWithItsSpace() throws {
+        TestEnvironment.prepare()
+        let profile = ProfileManager.shared.create(name: "Templates test \(UUID())")
+        let both = URL(string: "https://example.test/both")!, other = URL(string: "https://example.test/other")!
+        let space = Space(name: "Source", profileID: profile.id, tabURLs: [both, other], pinnedTabURLs: [both])
+        XCTAssertTrue(ProfileManager.shared.saveSpaces([space], for: profile.id))
+        let store = TabStore(profileID: profile.id, space: space)
+        defer {
+            let owned = store.everyTab
+            TabStore.all.removeAll { $0 === store }
+            SharedTabs.release(owned)
+            _ = ProfileManager.shared.delete(profile.id)
+        }
+        XCTAssertEqual(store.tabs.filter { $0.kind == .pinned }.map(\.currentURL), [both])
+        XCTAssertEqual(store.tabs.filter { $0.kind == .today }.map(\.currentURL), [both, other])
+    }
+
     /// Only the Space on screen has its splits in the session file; the others keep their own.
     func testASplitComesBackWithItsSpaceFromDisk() throws {
         let store = store()
