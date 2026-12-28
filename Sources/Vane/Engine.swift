@@ -846,7 +846,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// WebKit's `hasOnlySecureContent` and whether `serverTrust` evaluates — the pill's
     /// insecure glyph. Both start true and are only ever set by a live page.
     @Published var secureContent = true
-    @Published var certificateTrusted = true
+    @Published package var certificateTrusted = true
     /// Developer Mode — the bar above the page and the outline round it. Decided by
     /// `DeveloperMode.apply` from where the tab is; never set by hand.
     @Published package var developer = false
