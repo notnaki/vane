@@ -6,8 +6,9 @@ struct ThemeEditor: View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var draft: SpaceRow
-    /// The Space as the editor opened it, so Done writes only what was changed here.
-    private let original: SpaceRow
+    /// The Space as the editor opened it, so Done writes only what was changed here. State: the view behind
+    /// hands this one the live draft as its Space at every change.
+    @State private var original: SpaceRow
     @State private var slot = 0
     @State private var emoji = ""
     /// The line the Space's name takes in the preview.
@@ -18,7 +19,7 @@ struct ThemeEditor: View {
         // The colour the Space already shows: Vane's own when it has none.
         if space.palette.isEmpty { space.colors = [SpaceRow.plainHex] }
         _draft = State(initialValue: space)
-        original = space
+        _original = State(initialValue: space)
     }
 
     var body: some View {

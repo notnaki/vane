@@ -475,6 +475,15 @@ struct Article: Hashable, Identifiable {
     var title: String, site: String, blocks: [Block]
     /// Arabic, Hebrew, Persian: set from the right, as the page is.
     var rtl = false
+    /// ponytail: 230 words a minute, an adult's usual pace. Counted as each language has them: Chinese,
+    /// Japanese and Thai put no spaces between theirs.
+    var minutes: Int {
+        var words = 0
+        for text in blocks.map(\.text) {
+            text.enumerateSubstrings(in: text.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in words += 1 }
+        }
+        return max(1, words / 230)
+    }
     /// Picks the element whose paragraphs hold the most text, then reads its headings and
     /// paragraphs in order. ponytail: a cut-down Readability; port the Mac's Reader scoring
     /// if real articles come out wrong.
@@ -1086,8 +1095,10 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
 
     private func watch(_ tab: Tab) {
         tab.onDownloadOnly = { [weak self, weak tab] in
-            guard let self, let tab else { return }
+            guard let self, let tab, self.tabs.contains(where: { $0 === tab }) else { return }
             withAnimation(.smooth(duration: 0.3)) { self.close(tab) }
+            // As on the Mac: a sign-in's window, or a tab opened onto a file, is nothing to go back to.
+            self.closed.removeAll { $0.saved.id == tab.id }
         }
         tab.onPull = { [weak self, weak tab] choice in
             guard let self, let tab else { return }

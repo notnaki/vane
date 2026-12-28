@@ -900,31 +900,37 @@ struct TabSwitcher: View {
             let lines = type.isAccessibilitySize && geo.size.height > 320 ? 2 : 1
             let height = min(geo.size.height - (lines == 1 ? 70 : 54 + 2 * titleLine), width * 1.85)
             let archived = browser.archived.contains { $0.spaceID == browser.spaceID }
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .center, spacing: 14) {
-                    if archived {
-                        Button(action: openArchive) {
-                            VStack(spacing: 6) {
-                                Image(systemName: "archivebox").font(.system(size: 18, weight: .medium)).accessibilityHidden(true)
-                                Text("Archive").font(.caption2.weight(.medium))
+            ScrollViewReader { cards in
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .center, spacing: 14) {
+                        if archived {
+                            Button(action: openArchive) {
+                                VStack(spacing: 6) {
+                                    Image(systemName: "archivebox").font(.system(size: 18, weight: .medium)).accessibilityHidden(true)
+                                    Text("Archive").font(.caption2.weight(.medium))
+                                }
+                                .room(width: 64, height: 88).glassEffect(.clear.interactive(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
-                            .room(width: 64, height: 88).glassEffect(.clear.interactive(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                        ForEach(tabs) { tab in
+                            TabCard(tab: tab, width: width, height: height, lines: lines)
+                                .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .top).combined(with: .opacity)))
+                        }
                     }
-                    ForEach(tabs) { tab in
-                        TabCard(tab: tab, width: width, height: height, lines: lines)
-                            .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .top).combined(with: .opacity)))
-                    }
+                    .scrollTargetLayout()
+                    .frame(maxHeight: .infinity)
                 }
-                .scrollTargetLayout()
-                .frame(maxHeight: .infinity)
+                .scrollIndicators(.hidden)
+                .scrollTargetBehavior(.viewAligned)
+                .contentMargins(.horizontal, (geo.size.width - width) / 2, for: .scrollContent)
+                .defaultScrollAnchor(.trailing)
+                .scrollClipDisabled()
+                // At the page you were on, as in Safari: an older one's card could be many swipes from the newest.
+                .onChange(of: browser.spaceID, initial: true) {
+                    if let last = tabs.max(by: { $0.active < $1.active }) { cards.scrollTo(last.id, anchor: .center) }
+                }
             }
-            .scrollIndicators(.hidden)
-            .scrollTargetBehavior(.viewAligned)
-            .contentMargins(.horizontal, (geo.size.width - width) / 2, for: .scrollContent)
-            .defaultScrollAnchor(.trailing)
-            .scrollClipDisabled()
         }
         .padding(.top, 8)
     }
@@ -1078,6 +1084,7 @@ struct SearchSheet: View {
     @State private var picked: Match?
     @State private var field: UITextField?
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.scenePhase) private var phase
     private var text: String { browser.query }
 
     var body: some View {
@@ -1167,7 +1174,8 @@ struct SearchSheet: View {
         .background { Button("Close") { if !composing { browser.editing = nil } }.keyboardShortcut(.cancelAction).hidden() }
         .onAppear(perform: begin)
         .onChange(of: browser.editing) { begin() }
-        .onChange(of: browser.externalOpen) { scanning = false }
+        // A widget's New Search with this one already open starts over too; a link has closed it by now.
+        .onChange(of: browser.externalOpen) { scanning = false; begin() }
         .onChange(of: text) { picked = nil }
         // Taking focus puts the caret at the end, undoing the select-all set before it: select the
         // address again once the field has focus, or typing a new one tacked it onto the old.
@@ -1250,6 +1258,8 @@ struct SearchSheet: View {
         let today = folders.filter(\.today)
         let recent = space?.isIncognito == true ? [] : browser.recentPages(6)
         VStack(alignment: .leading, spacing: 8) {
+            // Read, so that this is asked again when you come back with something copied in another app.
+            let _ = phase
             if UIPasteboard.general.hasStrings || UIPasteboard.general.hasURLs {
                 // The system's paste button reads the clipboard without the paste prompt; it goes straight there.
                 PasteButton(payloadType: Pasted.self) { pasted in
@@ -1582,9 +1592,7 @@ struct ReaderView: View {
     @AccessibilityFocusState private var onTitle: Bool
     @Environment(\.dynamicTypeSize) private var type
     var body: some View {
-        let words = article.blocks.reduce(0) { $0 + $1.text.split(whereSeparator: \.isWhitespace).count }
-        // ponytail: 230 words a minute, an adult's usual pace.
-        let length = Text("\(max(1, words / 230)) min read")
+        let length = Text("\(article.minutes) min read")
         ScrollView {
             // Lazy: an article can run to thousands of blocks. Selection is per block either way.
             LazyVStack(alignment: .leading, spacing: 16 * size) {
