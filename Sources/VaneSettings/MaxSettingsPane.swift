@@ -38,7 +38,7 @@ struct MaxPane: View {
                             .font(.system(size: 18, weight: .medium))
                             .foregroundStyle(MaxBanner.coral)
                             .frame(width: 28, height: 28)
-                            .background(MaxBanner.blue, in: .rect(cornerRadius: 7))
+                            .background(MaxBanner.blue, in: .rect(cornerRadius: 7)).accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Enable Max").font(.system(size: 13, weight: .semibold))
                             Text(enabled ? "Choose the AI features you want below." : "AI is off. Instant Links, link previews, and asking from the address bar still work.")

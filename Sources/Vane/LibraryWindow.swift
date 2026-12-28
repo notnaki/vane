@@ -2315,6 +2315,7 @@ private struct SpaceCard: View {
         HStack(spacing: Look.captionGap * 3) {
             SpaceIcon(space.icon ?? "cloud").font(Look.caption)
                 .foregroundStyle(Look.inkSecondary)
+                .accessibilityHidden(true)
             Text(space.name).font(Look.small).lineLimit(1)
                 .foregroundStyle(space.id == store.currentSpaceID ? Look.inkPrimary : Look.inkSecondary)
                 // The name is what the card is for; the profile chip truncates first.

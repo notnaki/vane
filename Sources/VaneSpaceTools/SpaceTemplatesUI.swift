@@ -239,7 +239,7 @@ struct WorkspaceContentsPreview: View {
                         Label(folder.name, systemImage: folder.requiresAuthentication == true ? "lock" : "folder")
                             .font(.callout.weight(.medium))
                     } else if let page = layout.tabs.first(where: { $0.id.uuidString == entry.tab }), accessible(entry.id) {
-                        Image(systemName: page.kind == .pinned ? "pin" : "globe").foregroundStyle(.secondary)
+                        Image(systemName: page.kind == .pinned ? "pin" : "globe").foregroundStyle(.secondary).accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(title(page)).lineLimit(1)
                             Text(SpaceLayout.templateURL(page.url)?.absoluteString ?? "Local document (excluded)")

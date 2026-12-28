@@ -106,6 +106,7 @@ struct AskPanel: View {
                     Image(systemName: "sparkles")
                 }
                 .font(Look.caption).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
                 field
                 askButton
                     .frame(width: Look.findCountWidth + 2 * Look.control + 2 * Look.inset, alignment: .trailing)

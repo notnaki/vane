@@ -90,7 +90,7 @@ struct EaselWorkspace: View {
         .overlay(alignment: .bottom) {
             if let error = repository.error {
                 HStack {
-                    Image(systemName: "exclamationmark.triangle")
+                    Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
                     Text(error).font(.callout)
                     Button("Retry") { repository.reload() }
                 }.padding().background(.regularMaterial, in: .rect(cornerRadius: 10)).padding()
@@ -707,7 +707,7 @@ struct EaselCard: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: textAlignment(centered: false)).padding(18)
         case .link:
             VStack(alignment: .leading, spacing: 12) {
-                Image(systemName: "link").font(.title2)
+                Image(systemName: "link").font(.title2).accessibilityHidden(true)
                 Text(item.text.isEmpty ? item.source : item.text).font(.headline).lineLimit(3)
                 Text(item.source).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 Spacer(minLength: 0)
@@ -897,7 +897,7 @@ private struct EaselLibraryContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(Look.inkTertiary)
+                Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(Look.inkTertiary).accessibilityHidden(true)
                 TextField("Search Easels…", text: $library.query).textFieldStyle(.plain)
                     .font(Look.libraryControlText.font).focused($searchFocused)
             }.padding(.horizontal, 14).frame(height: Look.libraryField)

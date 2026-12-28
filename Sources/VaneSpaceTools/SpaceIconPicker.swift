@@ -70,7 +70,7 @@ struct SpaceIconPicker: View {
 
     private var search: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Look.inkSecondary)
+            Image(systemName: "magnifyingglass").foregroundStyle(Look.inkSecondary).accessibilityHidden(true)
             TextField("Search emoji", text: $query)
                 .textFieldStyle(.plain).font(Look.text).focused($searchFocused)
                 .accessibilityLabel("Search emoji")

@@ -36,7 +36,7 @@ package struct WebsiteDataSheet: View {
                 icon: "externaldrive")
             HStack(spacing: Look.cardInset) {
                 HStack(spacing: Look.inset) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(Look.inkSecondary)
+                    Image(systemName: "magnifyingglass").foregroundStyle(Look.inkSecondary).accessibilityHidden(true)
                     TextField("Search sites", text: $model.query)
                         .textFieldStyle(.plain).focused($searchFocused).accessibilityLabel("Search stored website data")
                         .disabled(model.isBusy)

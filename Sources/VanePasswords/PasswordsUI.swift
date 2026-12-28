@@ -346,7 +346,7 @@ import VaneSettingsKit
         } else if groups.isEmpty && neverShown.isEmpty {
             VStack(spacing: Look.inset) {
                 Image(systemName: searching ? "magnifyingglass" : "key.fill")
-                    .font(.system(size: 28)).foregroundStyle(Look.inkSecondary)
+                    .font(.system(size: 28)).foregroundStyle(Look.inkSecondary).accessibilityHidden(true)
                 Text(searching ? "No passwords found" : "Your passwords in one place")
                     .font(Look.heading)
                 quiet(searching ? "Try another website or username."
@@ -821,7 +821,7 @@ struct PasswordAddForm: View {
                                                 .lineLimit(1).truncationMode(.middle)
                                         }
                                         Spacer()
-                                        Image(systemName: "chevron.right").foregroundStyle(Look.inkTertiary)
+                                        Image(systemName: "chevron.right").foregroundStyle(Look.inkTertiary).accessibilityHidden(true)
                                     }
                                     .padding(Look.cardInset).frame(maxWidth: .infinity, alignment: .leading)
                                     .background(selected == group.host ? chromeTheme.accentSelected : .clear)

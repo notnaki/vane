@@ -103,7 +103,7 @@ struct CaptureActionMenu: View {
         Button { perform(item.action) } label: {
             HStack(spacing: 12) {
                 Image(systemName: item.icon).font(.system(size: 15, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.6)).frame(width: 20)
+                    .foregroundStyle(.white.opacity(0.6)).frame(width: 20).accessibilityHidden(true)
                 Text(item.title).font(.system(size: 14, weight: .medium)).lineLimit(1)
                 Spacer(minLength: 0)
             }

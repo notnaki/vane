@@ -194,7 +194,7 @@ struct ExtensionManagementView: View {
                 if let importError {
                     Divider()
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
                         Text(importError).font(.callout).textSelection(.enabled)
                         Spacer(minLength: 8)
                         Button { self.importError = nil } label: { Image(systemName: "xmark") }
@@ -426,7 +426,7 @@ struct ExtensionManagementView: View {
             Divider()
             if entries.isEmpty {
                 VStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").font(.title2).foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass").font(.title2).foregroundStyle(.secondary).accessibilityHidden(true)
                     Text("No matching extensions").font(.headline)
                     Text("Try another search or filter.").font(.callout).foregroundStyle(.secondary)
                     Button("Clear Search & Filters") { query = ""; filter = .all; searchFocused = true }

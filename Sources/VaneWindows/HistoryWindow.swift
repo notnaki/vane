@@ -221,7 +221,7 @@ private struct HistoryView: View {
     private var header: some View {
         HStack(spacing: Look.inset) {
             HStack(spacing: Look.inset - 2) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                 TextField("Search history", text: $query)
                     .textFieldStyle(.plain)
                     .font(Look.text)

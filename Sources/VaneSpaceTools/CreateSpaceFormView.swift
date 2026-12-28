@@ -29,6 +29,7 @@ struct CreateSpaceFormView: View {
                 .font(.system(size: 40, weight: .regular))
                 .foregroundStyle(Look.inkSecondary)
                 .padding(.bottom, Look.inset)
+                .accessibilityHidden(true)
             Text("Create a Space").font(Look.dialogTitle)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -39,14 +40,14 @@ struct CreateSpaceFormView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, Look.inset * 2)
             field {
-                Image(systemName: "plus.square.dashed").frame(width: Look.tileIcon)
+                Image(systemName: "plus.square.dashed").frame(width: Look.tileIcon).accessibilityHidden(true)
                 TextField("Space name…", text: $name)
                     .textFieldStyle(.plain)
                     .focused($naming)
                     .onSubmit(create)
             }
             field {
-                Image(systemName: "person.crop.square").frame(width: Look.tileIcon)
+                Image(systemName: "person.crop.square").frame(width: Look.tileIcon).accessibilityHidden(true)
                 Text("Profile")
                 Spacer(minLength: 0)
                 Menu {
@@ -59,7 +60,7 @@ struct CreateSpaceFormView: View {
                 .menuStyle(.borderlessButton).tint(Look.inkSecondary)
             }
             field {
-                Image(systemName: "paintbrush").frame(width: Look.tileIcon)
+                Image(systemName: "paintbrush").frame(width: Look.tileIcon).accessibilityHidden(true)
                 Button(colorHex == nil ? "Choose a Theme" : "Theme") { theming.toggle() }
                     .buttonStyle(.plain)
                     .accessibilityValue(colorHex.flatMap { ThemeColor(hex: $0)?.spokenName } ?? "")
