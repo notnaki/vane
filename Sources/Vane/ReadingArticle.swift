@@ -186,9 +186,12 @@ package enum ReadingArticleCodec {
         return parts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
     static func matches(_ article: ReadingArticle, query: String) -> Bool {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty || [article.title, article.sourceURL, article.byline, plainText(article)].contains {
-            $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        // Each word somewhere, in any order, as `Library.matches` has it.
+        let words = query.split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return true }
+        let fields = [article.title, article.sourceURL, article.byline, plainText(article)]
+        return words.allSatisfy { word in
+            fields.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
         }
     }
 }

@@ -14,7 +14,7 @@ import XCTest
             (URL(string: "https://fixture.invalid/c")!, "C café")]), 3)
         let mark = try XCTUnwrap(store.managedBookmarks().first)
         XCTAssertTrue(store.moveBookmarks([mark.id], to: folder.id))
-        for query in ["", "guide", "%", "_", "CAFÉ", "no match"] {
+        for query in ["", "guide", "%", "_", "CAFÉ", "no match", "guide 100%"] {
             for folderID in [nil, folder.id] {
                 let results = await store.managedBookmarksAsync(matching: query, folderID: folderID)
                 XCTAssertEqual(results, store.managedBookmarks(matching: query, folderID: folderID))
@@ -24,6 +24,8 @@ import XCTest
         }
         let percent = await store.managedBookmarksAsync(matching: "%")
         XCTAssertEqual(percent.map(\.title), ["A 100% guide"])
+        let reordered = await store.managedBookmarksAsync(matching: "guide 100% fixture")
+        XCTAssertEqual(reordered.map(\.title), ["A 100% guide"], "each word, in any order, in the title or the address")
         let underscore = await store.managedBookmarksAsync(matching: "_")
         XCTAssertEqual(underscore.map(\.title), ["B under_score"])
         let filed = await store.managedBookmarksAsync(folderID: folder.id)

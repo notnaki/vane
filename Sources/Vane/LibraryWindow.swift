@@ -254,13 +254,11 @@ package enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
 
 extension Library {
     /// Live search, ignoring case and accents so "cafe" finds "Café". Substring rather than
-    /// fuzzy — the Library lists things the user has actually seen, and they type the word
-    /// they remember. The fields are whatever the row shows: a title and an address, a
+    /// fuzzy — the Library lists things the user has actually seen, and they type the words
+    /// they remember, in any order. The fields are whatever the row shows: a title and an address, a
     /// filename and where it came from.
     package nonisolated static func matches(_ fields: [String], _ query: String) -> Bool {
-        let q = SearchMatch.fold(query.trimmingCharacters(in: .whitespaces))
-        guard !q.isEmpty else { return true }
-        return fields.contains { SearchMatch.fold($0).contains(q) }
+        SearchMatch.hasWords(of: query, in: fields)
     }
 
     /// The Downloads Filter menu's one toggle. A Bool rather than the status enum, which is
