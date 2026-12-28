@@ -1026,7 +1026,7 @@ extension BrowserImport {
         try guardReadable(file)
         do { return try snapshot(file, flags: SQLITE_OPEN_READONLY, read) }
         catch let failure as Failure where failure.kind == .busy && copying {
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("import-" + UUID().uuidString)
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Vane-import-" + UUID().uuidString)   // see Updater.removeLeftovers
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             defer { try? FileManager.default.removeItem(at: folder) }
             // Written to, for the browser's unfinished transactions to be undone in it.

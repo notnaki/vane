@@ -1098,12 +1098,13 @@ extension Release {
     private var retainedZip: (tag: String, file: URL)?
 
     /// What a quit left of an update: a half download, an unpacked release, a ZIP kept for a
-    /// Retry that never came, each up to the size of Vane. macOS does not empty a sandboxed
-    /// app's own temporary folder. Only old ones: another copy of Vane may be using a new one.
+    /// Retry that never came, each up to the size of Vane. And what a crash left of an import
+    /// (`BrowserImport.snapshot`). macOS does not empty a sandboxed app's own temporary folder.
+    /// Only old ones: another copy of Vane may be using a new one.
     nonisolated static func removeLeftovers(in folder: URL = FileManager.default.temporaryDirectory, now: Date = Date()) {
         let fm = FileManager.default
         for item in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        where item.lastPathComponent.hasPrefix("Vane-update-") || item.lastPathComponent.hasPrefix("Vane-new-") {
+        where ["Vane-update-", "Vane-new-", "Vane-import-"].contains(where: { item.lastPathComponent.hasPrefix($0) }) {
             guard let changed = (try? item.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
                   now.timeIntervalSince(changed) > Release.assetDownloadTimeout else { continue }
             try? fm.removeItem(at: item)
