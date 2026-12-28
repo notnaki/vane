@@ -17,7 +17,7 @@ import Foundation
     }()
     static func quiesceIfRunning() { activeInstance?.revoke(); activeInstance?.stopped = true }
     static func suspendIfRunning() async { await activeInstance?.suspend() }
-    static func finishIfRunning() async -> Bool { await activeInstance?.flushAndStop() ?? true }
+    static func finishIfRunning() async { await activeInstance?.flushAndStop() }
     static func resumeIfRunning() { activeInstance?.start() }
     static func requestSyncIfRunning() {
         guard let controller = activeInstance, controller.masterEnabled, !controller.stopped else { return }
@@ -874,17 +874,19 @@ import Foundation
         revoke(); masterEnabled = false; saveSwitches()
         status = "Your backup was restored. Review your iCloud categories before merging this library."
     }
-    func flushAndStop() async -> Bool {
+    /// Nothing is lost when this fails: the library is saved, and the next sync finds the same
+    /// edits. So it says nothing at a quit, which would ask whether to lose unsaved changes.
+    func flushAndStop() async {
         await suspend()
         polling?.cancel(); polling = nil
         if let wake { NotificationCenter.default.removeObserver(wake); self.wake = nil }
         started = false
         // After a partial Erase Everything the library is half gone: capturing it would record
-        // its losses as deletions for the next launch to upload. Nothing to flush is not a failure.
+        // its losses as deletions for the next launch to upload.
         // Before this launch's first sync reached the account, only history is known in full, and
         // what was cleared of it leaves the journal. That sync finds the other edits later.
         let enabled = accountBound ? enabledCategories : enabledCategories.intersection([.history])
-        guard masterEnabled, !enabled.isEmpty, !Self.halted else { return true }
+        guard masterEnabled, !enabled.isEmpty, !Self.halted else { return }
         do {
             try await applyRestoreSnapshot()
             let journal = try await prepareJournal()
@@ -895,8 +897,7 @@ import Foundation
             }
             try await journal.capture(items, enabled: enabled.filter { !$0.isSecret })
             try await journal.checkpoint()
-            return true
-        } catch { lastError = error.localizedDescription; return false }
+        } catch { lastError = error.localizedDescription }
     }
 }
 

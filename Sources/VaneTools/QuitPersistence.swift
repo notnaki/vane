@@ -23,7 +23,7 @@ import vane
         if !(await PasswordsHooks.finishPendingDeletionForQuit(passwordDeleteFailures)) { succeeded = false }
         if !(await AppIcon.flushPersistence()) { succeeded = false }
         await PerformanceLog.shared.saveNow()
-        if !(await SyncHooks.finishICloud()) { succeeded = false }
+        await SyncHooks.finishICloud()
         await UpdaterHooks.markHealthyLaunch()
         if succeeded && !discarding {
             if !(await Crash.markCleanAsync()) { succeeded = false }

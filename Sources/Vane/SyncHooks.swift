@@ -8,7 +8,7 @@ import SwiftUI
     package static var setICloudHalted: (Bool) -> Void = { _ in }
     package static var quiesceICloud: () -> Void = {}
     package static var suspendICloud: () async -> Void = {}
-    package static var finishICloud: () async -> Bool = { true }
+    package static var finishICloud: () async -> Void = {}
     package static var requestSync: () -> Void = {}
     package static var resumeICloud: () -> Void = {}
     package static var iCloudPane: () -> AnyView = { AnyView(EmptyView()) }
