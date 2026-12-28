@@ -128,12 +128,13 @@ package enum BackupIO: ICloudRemovalStorage {
         // ponytail: a disk pulled out mid-write still loses the old copy.
         if existed, let room = try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey, .fileSizeKey]),
            let free = room.volumeAvailableCapacity, free + (room.fileSize ?? 0) < data.count { throw CocoaError(.fileWriteOutOfSpace) }
-        let fd = open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw posixError() }
-        // The create mode only applies to a new file; an overwritten one keeps its own.
-        guard fchmod(fd, 0o600) == 0 else { let error = posixError(); close(fd); throw error }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         do {
+            // The create mode only applies to a new file; an overwritten one keeps its own. Another
+            // person's file can be written to and not made private: refused before it is emptied.
+            guard fchmod(fd, 0o600) == 0, ftruncate(fd, 0) == 0 else { throw posixError() }
             try handle.write(contentsOf: data)
             guard fsync(fd) == 0 else { throw posixError() }
             try handle.close()
