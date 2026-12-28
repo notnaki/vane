@@ -3730,7 +3730,7 @@ package struct TitleReveal: Equatable, Sendable {
             if !sent.awaitingNavigation, !sent.guess { account = sent.account; guessed = false }
             // Both guesses: the only field of its page is the better one, unless this one holds an
             // address, which may be another person's than the one that page was sent.
-            else if !lone, account.isEmpty || !sent.awaitingNavigation && !account.contains("@") { step = sent.account; account = ""; guessed = false }
+            else if account.isEmpty || !lone && !sent.awaitingNavigation && !account.contains("@") { step = sent.account; account = ""; guessed = false }
         }
         // A field that only looks like the name, such as a phone number: a saved login with this
         // password is what the form is about, whatever else it holds.
