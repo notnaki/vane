@@ -290,7 +290,8 @@ enum SitePrefs {
     private func sendFormAgain(_ action: WKNavigationAction, in webView: WKWebView, then answer: @escaping @MainActor (Bool) -> Void) {
         guard tab?.returning != true, webView.window != nil, questions.mayAsk(tapped: tapped) else {
             answer(false)
-            if tab?.returning == true || !questions.showing, let url = action.request.url { webView.load(URLRequest(url: url)) }
+            // Not a page that reloads itself: what it shows, a receipt say, stays.
+            if let url = action.request.url, tab?.returning == true || !questions.showing && url != webView.url { webView.load(URLRequest(url: url)) }
             return
         }
         let ask = UIAlertController(title: "Send this form again?",
