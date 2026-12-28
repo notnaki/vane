@@ -3165,17 +3165,10 @@ package struct TitleReveal: Equatable, Sendable {
                 return
             }
             decisionHandler(.cancel)
-            let secure = HTTPSOnly.downloadRequest(url, profileID: profileID)
             AutoDownloads.gate(self, web: w) { [weak self, weak w] allowed in
                 guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended else { return }
                 guard allowed else { return dismissDownloadTabIfBlank(w) }
-                w.startDownload(using: secure) { [weak self, weak w] download in
-                    guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended else {
-                        download.cancel { _ in }; return
-                    }
-                    TidyHooks.rememberDownload(download, w.title)
-                    Downloads.manager(for: self.profileID).attach(download, from: w)
-                }
+                downloadSecurely(url, from: w)
             }
             return
         }
@@ -3338,13 +3331,29 @@ package struct TitleReveal: Equatable, Sendable {
     @objc(_webView:contextMenuDidCreateDownload:)
     func contextMenuDidCreateDownload(_ w: WKWebView, download: WKDownload) {
         guard w === existingWeb, !tornDown, !suspended,
-              let url = download.originalRequest?.url, !url.isFileURL,   // never copy a local file out
-              !HTTPSOnly.blocksDownload(url, profileID: profileID) else {
+              let url = download.originalRequest?.url, !url.isFileURL else {   // never copy a local file out
             download.cancel { _ in }
+            return
+        }
+        // WebKit shows an https page's `http:` picture over https, but downloads it as it is written.
+        guard !HTTPSOnly.blocksDownload(url, profileID: profileID) else {
+            download.cancel { _ in }
+            downloadSecurely(url, from: w)
             return
         }
         TidyHooks.rememberDownload(download, w.title)
         Downloads.manager(for: profileID).attach(download, from: w)
+    }
+
+    /// A cleartext download HTTPS-Only stands in the way of, fetched over https instead.
+    private func downloadSecurely(_ url: URL, from w: WKWebView) {
+        w.startDownload(using: HTTPSOnly.downloadRequest(url, profileID: profileID)) { [weak self, weak w] download in
+            guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended else {
+                download.cancel { _ in }; return
+            }
+            TidyHooks.rememberDownload(download, w.title)
+            Downloads.manager(for: self.profileID).attach(download, from: w)
+        }
     }
 
     /// The save button of WebKit's PDF viewer, which hands over the document and does nothing else.
