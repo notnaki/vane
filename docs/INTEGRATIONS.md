@@ -318,7 +318,7 @@ shows its title, screenshot and description. Search results and shared links on 
 sites preview without Shift. With Max on, a two-sentence summary follows.
 Battery Saver pauses link previews.
 
-With **Tidy Tab Titles** on, right-click a pinned tab and choose
+With Max and **Tidy Tab Titles** on, right-click a pinned tab and choose
 **Regenerate Title** for a fresh name. It replaces a manual rename too; if it fails, the
 current name stays.
 
