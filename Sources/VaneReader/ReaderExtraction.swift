@@ -561,7 +561,8 @@ extension Reader {
           return v && inline(n.previousSibling) && inline(n.nextSibling) ? { x: ' ' } : null;
         }
         if (n.nodeType !== 1) { return null; }
-        var tag = T(n);
+        var tag = T(n), enlarged = tag === 'BUTTON' && n.closest('figure') && n.querySelector('img');
+        if (enlarged) { n = enlarged; tag = 'IMG'; }  // a picture to click for a larger one
         if (DROP[tag] || hidden(n)) { return null; }
         if (tag === 'IMG') {
           // `src` holds a data: placeholder until a lazy image is scrolled to.

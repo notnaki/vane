@@ -210,6 +210,10 @@ import XCTest
         let text = Reader.plainText(result.nodes)
         XCTAssertTrue(text.contains("START") && text.contains("LETTER") && text.contains("END"), text)
     }
+    func testAPictureInAButtonThatEnlargesItStays() async throws {
+        let result = try await extraction("<article><p>\(prose)</p><figure><button aria-label='Expand'>+<img src='/lime.jpg'></button></figure><p>\(prose)</p></article>")
+        XCTAssertTrue(Reader.render(result.nodes, base: nil).contains("https://reader.test/lime.jpg"))
+    }
     func testFormulasKeepTheirShapeAndLoseTheirSource() async throws {
         let formula = "<math display='inline'><semantics><mfrac><mn>1</mn><msup><mi>d</mi><mn>2</mn></msup></mfrac><annotation encoding='application/x-tex'>\\frac{1}{d^2}</annotation></semantics></math>"
         let result = try await extraction("<article><p>The variance is \(formula) here. \(prose)</p><p>\(prose)</p></article>")
