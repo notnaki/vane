@@ -900,31 +900,37 @@ struct TabSwitcher: View {
             let lines = type.isAccessibilitySize && geo.size.height > 320 ? 2 : 1
             let height = min(geo.size.height - (lines == 1 ? 70 : 54 + 2 * titleLine), width * 1.85)
             let archived = browser.archived.contains { $0.spaceID == browser.spaceID }
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .center, spacing: 14) {
-                    if archived {
-                        Button(action: openArchive) {
-                            VStack(spacing: 6) {
-                                Image(systemName: "archivebox").font(.system(size: 18, weight: .medium)).accessibilityHidden(true)
-                                Text("Archive").font(.caption2.weight(.medium))
+            ScrollViewReader { cards in
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .center, spacing: 14) {
+                        if archived {
+                            Button(action: openArchive) {
+                                VStack(spacing: 6) {
+                                    Image(systemName: "archivebox").font(.system(size: 18, weight: .medium)).accessibilityHidden(true)
+                                    Text("Archive").font(.caption2.weight(.medium))
+                                }
+                                .room(width: 64, height: 88).glassEffect(.clear.interactive(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             }
-                            .room(width: 64, height: 88).glassEffect(.clear.interactive(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                        ForEach(tabs) { tab in
+                            TabCard(tab: tab, width: width, height: height, lines: lines)
+                                .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .top).combined(with: .opacity)))
+                        }
                     }
-                    ForEach(tabs) { tab in
-                        TabCard(tab: tab, width: width, height: height, lines: lines)
-                            .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .top).combined(with: .opacity)))
-                    }
+                    .scrollTargetLayout()
+                    .frame(maxHeight: .infinity)
                 }
-                .scrollTargetLayout()
-                .frame(maxHeight: .infinity)
+                .scrollIndicators(.hidden)
+                .scrollTargetBehavior(.viewAligned)
+                .contentMargins(.horizontal, (geo.size.width - width) / 2, for: .scrollContent)
+                .defaultScrollAnchor(.trailing)
+                .scrollClipDisabled()
+                // At the page you were on, as in Safari: an older one's card could be many swipes from the newest.
+                .onChange(of: browser.spaceID, initial: true) {
+                    if let last = tabs.max(by: { $0.active < $1.active }) { cards.scrollTo(last.id, anchor: .center) }
+                }
             }
-            .scrollIndicators(.hidden)
-            .scrollTargetBehavior(.viewAligned)
-            .contentMargins(.horizontal, (geo.size.width - width) / 2, for: .scrollContent)
-            .defaultScrollAnchor(.trailing)
-            .scrollClipDisabled()
         }
         .padding(.top, 8)
     }
