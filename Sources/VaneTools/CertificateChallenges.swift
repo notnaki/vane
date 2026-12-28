@@ -151,6 +151,13 @@ import vane
             return (.cancelAuthenticationChallenge, nil)
         }
 
+        // A Wi-Fi network that wants a login first answers with its own certificate. No page fails
+        // here, so its login page is looked for now, and takes the question's place.
+        if let url = tab.certificateNavigationURL {
+            tab.openPortal(after: URLError(.serverCertificateUntrusted, userInfo: [NSURLErrorFailingURLErrorKey: url]),
+                           in: web, shown: web.url?.host)
+        }
+
         guard await ask(host: scope.display, fault: fault, hints: h,
                         fingerprint: fp, tab: tab, web: web, memory: memory) else {
             return (.cancelAuthenticationChallenge, nil)

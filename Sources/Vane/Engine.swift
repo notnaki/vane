@@ -2810,16 +2810,7 @@ package struct TitleReveal: Equatable, Sendable {
         // https-only interstitial, which offers a way through; "the secure connection
         // failed" offers none.
         let http = HTTPSOnly.downgradeOffer(after: error, url: failed, profileID: profileID)
-        // A Wi-Fi network that wants a login first: this tab opens its login page. The check
-        // takes up to 5 s; if by then you've gone elsewhere (another site), the tab is left alone.
-        let shown = (http ?? failed).host
-        CaptivePortal.check(after: error) { [weak self, weak w] portal in
-            guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended,
-                  w.url?.host == shown else { return false }
-            self.portalChain = true
-            w.load(URLRequest(url: portal))
-            return true
-        }
+        openPortal(after: error, in: w, shown: (http ?? failed).host)
         leaveAgreed = true   // the page let the failed navigation go already
         if let http {
             // With the mode off nobody asked to be stopped: a typed name is tried on http, as in other browsers.
@@ -2835,6 +2826,19 @@ package struct TitleReveal: Equatable, Sendable {
         navigationState.simulated = w.loadSimulatedRequest(URLRequest(url: failed),
                                responseHTML: ErrorPage.html(for: error, url: failed))
         expectNavigation(navigationState.simulated)
+    }
+
+    /// A Wi-Fi network that wants a login first: this tab opens its login page. The check
+    /// takes up to 5 s; if by then you've gone elsewhere (another site), the tab is left alone.
+    package func openPortal(after error: Error, in w: WKWebView, shown: String?) {
+        CaptivePortal.check(after: error) { [weak self, weak w] portal in
+            guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended,
+                  w.url?.host == shown else { return false }
+            self.portalChain = true
+            self.leaveAgreed = true   // the page let the failed navigation go already
+            w.load(URLRequest(url: portal))
+            return true
+        }
     }
 
     package func webView(_ w: WKWebView, respondTo challenge: URLAuthenticationChallenge) async
