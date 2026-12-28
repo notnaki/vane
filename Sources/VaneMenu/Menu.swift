@@ -472,8 +472,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         }
     }
     let search = [
-        item(.commandPalette) { Windows.current?.openPalette(.all) },
-        item(.searchTabs) { Windows.current?.openPalette(.tabs) },
+        item(.commandPalette) { openCommandBar(.all) },
+        item(.searchTabs) { openCommandBar(.tabs) },
     ]
     // Split View. Arc keeps these in the Tabs menu, and their enabled state is what says
     // whether there is a split to act on at all. `Windows.commandTarget` throughout, never
@@ -509,8 +509,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 
 // MARK: - File
 
-/// ⌘T and ⌘L. With no window they open one, which already has its bar up if its Space is
-/// empty: asking for the bar again would close it.
+/// ⌘T, ⌘L, Search… and Search Tabs…. With no window they open one, which already has its bar
+/// up if its Space is empty: asking for the bar again would close it.
 @MainActor private func openCommandBar(_ mode: PaletteMode?) {
     let existing = Windows.current
     guard let store = existing ?? Windows.openIfNone(), existing != nil || store.palette == nil else { return }
