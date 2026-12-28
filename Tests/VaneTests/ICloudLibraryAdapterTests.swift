@@ -133,6 +133,24 @@ import VaneCore
         XCTAssertEqual(after.map(\.id), saved.map(\.id))
     }
 
+    /// Two rows under one identity stopped every later sync of everything on that Mac.
+    func testAnAddressChangedElsewhereToOneBookmarkedHereLeavesOneRow() async throws {
+        for edited in ["A", "C"] {
+            let (_, _, manager, adapter) = try fixture()
+            let pid = manager.profiles[0].id, store = adapter.localStore(for: pid)
+            func page(_ id: String, _ path: String) throws -> ICloudItem {
+                ICloudItem(category: .bookmarks, id: id, profileID: pid, parentID: nil, fields: [
+                    "url": try JSONEncoder().encode("https://moved.example/\(path)"), "title": try JSONEncoder().encode(path),
+                    "at": try JSONEncoder().encode(1_700_000_000.5), "kind": try JSONEncoder().encode("page")])
+            }
+            try await adapter.apply([page(edited, "old"), page("B", "new")], deleted: [], enabled: [.bookmarks])
+            try await adapter.apply([page(edited, "new")], deleted: [], enabled: [.bookmarks])
+            XCTAssertEqual(store.managedBookmarks().map(\.url), ["https://moved.example/new"])
+            let after = try await adapter.capture([.bookmarks])
+            XCTAssertEqual(after.map(\.id), [min(edited, "B")])
+        }
+    }
+
     func testOtherDeviceTabsNeverChangeLocalSession() async throws {
         let (dir, _, manager, adapter) = try fixture("other")
         let id = manager.profiles[0].id

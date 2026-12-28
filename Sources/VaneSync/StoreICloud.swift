@@ -202,7 +202,10 @@ extension StoreConnection {
                         guard self.run("INSERT INTO \(aliasTable)(alias,canonical,deleted) VALUES(?,?,0) ON CONFLICT(alias) DO UPDATE SET canonical=excluded.canonical", [alias,surviving]) else { return false }
                     }
                     guard self.run("UPDATE \(aliasTable) SET canonical=? WHERE canonical IN (?,?)", [surviving,collision,item.id]) else { return false }
-                    return self.run("UPDATE bookmarks SET title=?,at=?,folder_id=?,sync_id=? WHERE url=?", [title, at, folder.map { (self.folderAliases[$0] ?? $0) as Any } ?? NSNull(), min(collision, item.id), url])
+                    // Its address was changed elsewhere to one that is bookmarked here: the row with
+                    // the old address goes, or two rows have one identity and no sync works again.
+                    return self.run("DELETE FROM bookmarks WHERE sync_id=? AND url<>?", [item.id, url])
+                        && self.run("UPDATE bookmarks SET title=?,at=?,folder_id=?,sync_id=? WHERE url=?", [title, at, folder.map { (self.folderAliases[$0] ?? $0) as Any } ?? NSNull(), surviving, url])
                 }
             }
             var rowID: Int64?
