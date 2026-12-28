@@ -760,7 +760,8 @@ import WebKit
             <!doctype html><html><head><meta charset="utf-8"><title>\(escape(url.host ?? ""))</title>
             <style>:root { color-scheme: light dark } body { font: 15px -apple-system; text-align: center; margin: 30vh 2em 0 }</style>
             </head><body><p>\(escape(url.host ?? "This page")) couldn’t be opened.</p><p>\(escape(e.localizedDescription))</p>
-            <p><a href="\(escape(url.absoluteString))" onclick="location.reload(); return false">Try Again</a></p></body></html>
+            <p><a href="\(escape(url.absoluteString))" onclick="location.reload(); return false">Try Again</a></p>
+            <script>addEventListener("online", () => location.reload())</script></body></html>
             """)
     }
 
