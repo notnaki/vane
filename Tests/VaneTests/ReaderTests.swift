@@ -199,6 +199,11 @@ import XCTest
             XCTAssertFalse(text.contains("OTHER") || text.contains("COMMENT"), box)
         }
     }
+    func testAHeadingLinkedToByItsWordsStays() async throws {
+        let result = try await extraction("<article><p>\(prose)</p><h2 id='social-media-plan'>Plan</h2><p>\(prose)</p><h3 class='related'>Related</h3></article>")
+        let text = Reader.plainText(result.nodes)
+        XCTAssertTrue(text.contains("Plan") && !text.contains("Related"), text)
+    }
     /// BBC News, DER SPIEGEL, NBC News and WIRED as they are today: pictures and adverts cut the text in pieces.
     func testAnArticleInPiecesIsReadFromTheFirstToTheLast() async throws {
         func piece(_ inner: String) -> String { "<div class='row'><div><div><div class='rich-text'>\(inner)</div></div></div></div>" }

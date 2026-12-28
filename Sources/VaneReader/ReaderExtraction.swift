@@ -459,7 +459,8 @@ extension Reader {
         }, 0);
       }
       function bad(e) {
-        if (!FURNITURE.test(sig(e)) || (semanticMain && e.contains(semanticMain))) { return false; }
+        // A heading's id is its own words, for links to it: `cookie-attributes`, `form-navigation`.
+        if (!FURNITURE.test(/^H[1-6]$/.test(T(e)) ? e.className : sig(e)) || (semanticMain && e.contains(semanticMain))) { return false; }
         if (!story || !story.contains(e)) { return true; }
         if (!verdicts.has(e)) {
           total = total === undefined ? prose(story) : total;
