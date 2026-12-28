@@ -418,11 +418,11 @@ struct SpaceDrop: DropDelegate {
 
     // The same, for a native dot (`NativeSpaceDotView`): nothing here reads the drop itself.
     func validate() -> Bool {
-        // A tab may not cross profiles: its page belongs to this profile's cookie jar and its
-        // history, and `Spaces.move` only ever writes into a Space this store owns. Refused
-        // here rather than in `performDrop` so the dot never lights up as somewhere to drop.
-        if let tab = Dragging.shared.tab {
-            return space.profileID == store.profileID && space.id != store.currentSpaceID && store.tabs.contains { $0.id == tab }
+        // What the Move to Space menu offers, another profile's Spaces too. Refused here rather
+        // than in `performDrop` so the dot never lights up as somewhere to drop.
+        if let id = Dragging.shared.tab {
+            guard space.id != store.currentSpaceID, let tab = store.tabs.first(where: { $0.id == id }) else { return false }
+            return Spaces.accepts(space, tab, from: store)
         }
         // The dragged dot itself accepts the drop: it already stands where it will land.
         return SpaceDragging.shared.id != nil

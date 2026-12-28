@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import vane
 
@@ -47,5 +48,22 @@ final class SpaceDotDragTests: XCTestCase {
         XCTAssertEqual(SpaceDragging.arranged(spaces, by: nil).map(\.id), [a, b, c])
         // A Space the preview doesn't know stays at the end.
         XCTAssertEqual(SpaceDragging.arranged(spaces, by: [b, a]).map(\.id), [b, a, c])
+    }
+
+    /// Every Space Move to Space lists takes the drop, another profile's too.
+    @MainActor func testATabCanBeDroppedOnAnotherProfilesSpace() {
+        TestEnvironment.prepare()
+        let store = TabStore(profileID: ProfileManager.defaultID)
+        let tab = store.newBlankTab(focus: false)
+        tab.park(url: URL(string: "https://example.test/")!, Parked(title: "Example"))
+        defer {
+            Dragging.shared.tab = nil
+            let owned = store.tabs; TabStore.all.removeAll { $0 === store }; SharedTabs.release(owned)
+        }
+        let drop = SpaceDrop(store: store, space: Space(name: "Elsewhere", profileID: UUID()), strip: [], over: .constant(false))
+        Dragging.shared.tab = tab.id
+        XCTAssertTrue(drop.validate())
+        Dragging.shared.tab = UUID()
+        XCTAssertFalse(drop.validate(), "A tab of another window")
     }
 }
