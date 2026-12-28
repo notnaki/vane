@@ -136,6 +136,20 @@ package enum Popup {
 // MARK: - Where the popup lands
 
 extension Tab {
+    /// `popup.focus()`, and a link or `window.open` that names a window already open: WebKit leaves
+    /// bringing the page forward to the browser. Only for the page the user is in, about one it
+    /// opened or was opened by. ⌘ asks for a tab behind.
+    @objc(_focusWebView:)
+    func focusWebView(_ w: WKWebView) {
+        guard w === existingWeb, !tornDown, !suspended, !isPictureInPictureWindow,
+              !NSEvent.modifierFlags.contains(.command),
+              let front = NSApp.keyWindow?.firstResponder as? WKWebView,
+              let asking = LeavePrompt.everyPage.first(where: { $0.existingWeb === front }),
+              asking === extensionParent || asking.extensionParent === self,
+              asking.hasRecentUserInput, !asking.isPictureInPictureWindow else { return }
+        _ = LeavePrompt.bringForward(self)
+    }
+
     /// Where the page put its pop-up (`left` and `top` count from the main display's top left
     /// corner), if the user lets the site manage windows. Any other site's opens in the middle
     /// of its opener's display, so a page can't put one over something.
