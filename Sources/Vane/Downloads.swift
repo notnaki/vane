@@ -56,6 +56,7 @@ import VaneCore
             manager.resumer = nil
         }
         cache[id] = nil
+        keepAwake()
         try? FileManager.default.removeItem(at: listURL(for: id, in: dir))
         SnapshotPersistence.removeUnreadableCopies(of: listURL(for: id, in: dir))
         try? FileManager.default.removeItem(at: resumeDir(for: id, in: dir))
@@ -501,6 +502,20 @@ import VaneCore
         let waiters = changeWaiters.values
         changeWaiters = [:]
         for waiter in waiters { waiter.timer.cancel(); waiter.waiter.resume() }
+        Self.keepAwake()
+    }
+
+    /// Held while anything downloads, as in Chrome: a Mac left alone would go to sleep, which
+    /// breaks the connection off, and not every server can go on from there.
+    private(set) static var awake: (any NSObjectProtocol)?
+    private static func keepAwake() {
+        let running = cache.values.contains { $0.items.contains { $0.status == .running } }
+        if running, awake == nil {
+            awake = ProcessInfo.processInfo.beginActivity(options: .idleSystemSleepDisabled, reason: "Download in progress")
+        } else if !running, let held = awake {
+            awake = nil
+            ProcessInfo.processInfo.endActivity(held)
+        }
     }
 
     /// Returns at the next save (or other change an extension can see), or after `limit`.
