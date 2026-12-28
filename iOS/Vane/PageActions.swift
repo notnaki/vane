@@ -667,8 +667,10 @@ enum SitePrefs {
         else if let request = was.request { web.startDownload(using: request, completionHandler: started) }
     }
 
-    fileprivate func destination(_ download: WKDownload, suggestedFilename: String) async -> URL? {
+    fileprivate func destination(_ download: WKDownload, response: URLResponse, suggestedFilename: String) async -> URL? {
         if let file = running[ObjectIdentifier(download)]?.file { return file }
+        // What comes with an error is the site's own page about it, not the file: as on the Mac.
+        if let status = (response as? HTTPURLResponse)?.statusCode, status >= 400 { failed(download, resumeData: nil); return nil }
         let last = Self.suggested(suggestedFilename)
         let name = running[ObjectIdentifier(download)]?.approved ?? (last.isEmpty ? "Download" : last)
         if let ask = asks.removeValue(forKey: ObjectIdentifier(download)) {
@@ -708,7 +710,7 @@ private final class DownloadDelegate: NSObject, WKDownloadDelegate {
     weak var downloads: Downloads?
     init(_ downloads: Downloads) { self.downloads = downloads }
     @MainActor func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        await downloads?.destination(download, suggestedFilename: suggestedFilename)
+        await downloads?.destination(download, response: response, suggestedFilename: suggestedFilename)
     }
     @MainActor func downloadDidFinish(_ download: WKDownload) {
         downloads?.finished(download)

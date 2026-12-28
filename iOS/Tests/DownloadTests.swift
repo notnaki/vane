@@ -7,14 +7,15 @@ import XCTest
 @MainActor final class DownloadTests: XCTestCase {
     /// Sends one file, breaking off halfway the first `cuts` times. With `tag` it can be asked
     /// for the rest, unless it `refuses`. `renames`: it suggests another name from the second request on.
+    /// `gone`: it has only an error page.
     private final class Server: @unchecked Sendable {
         let body = Data((0..<400_000).map { UInt8(truncatingIfNeeded: $0 / 7) })
-        let listener: NWListener, tag: Bool, refuses: Bool, renames: Bool
+        let listener: NWListener, tag: Bool, refuses: Bool, renames: Bool, gone: Bool
         private let queue = DispatchQueue(label: "download-test")
         private var cuts: Int, ranges = 0, asked = 0
         var continued: Int { queue.sync { ranges } }
-        init(cuts: Int, tag: Bool, refuses: Bool = false, renames: Bool = false) throws {
-            self.cuts = cuts; self.tag = tag; self.refuses = refuses; self.renames = renames
+        init(cuts: Int, tag: Bool, refuses: Bool = false, renames: Bool = false, gone: Bool = false) throws {
+            self.cuts = cuts; self.tag = tag; self.refuses = refuses; self.renames = renames; self.gone = gone
             listener = try NWListener(using: .tcp, on: .any)
             listener.newConnectionHandler = { [weak self] connection in
                 guard let self else { return }
@@ -30,6 +31,10 @@ import XCTest
                 .flatMap { Int($0.dropFirst(13).prefix(while: \.isNumber)) } ?? 0
             if from > 0 { ranges += 1 }
             asked += 1
+            if gone {
+                connection.send(content: Data("HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngone".utf8), contentContext: .finalMessage, completion: .contentProcessed { _ in })
+                return
+            }
             guard from == 0 || !refuses, from < body.count else {
                 connection.send(content: Data("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), contentContext: .finalMessage, completion: .contentProcessed { _ in })
                 return
@@ -153,6 +158,23 @@ import XCTest
         XCTAssertEqual(downloads.current?.name, "report.pdf")
         XCTAssertNotNil(downloads.current?.retry)
         downloads.current = nil
+    }
+
+    /// The page a site sends with an error is not the file.
+    func testAnErrorPageIsNotSavedAsTheFile() async throws {
+        let server = try Server(cuts: 0, tag: false, gone: true), stem = UUID().uuidString, downloads = Downloads.shared
+        try await wait("the server") { server.listener.port ?? 0 != 0 }
+        let web = try await page()
+        downloads.current = nil
+        web.startDownload(using: URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.listener.port!.rawValue)/\(stem).pdf")))) { download in
+            downloads.start(download, store: .nonPersistent(), tapped: true) { _ in XCTFail("nothing to ask about"); return false }
+        }
+        try await wait("shown as failed") { downloads.current?.failed == true }
+        XCTAssertEqual(downloads.current?.name, "\(stem).pdf")
+        XCTAssertNotNil(downloads.current?.retry)
+        XCTAssertEqual(saved(stem), [])
+        downloads.current = nil
+        server.listener.cancel()
     }
 
     /// Its last progress is heard a turn after it ended, and mustn't put the pill back to "Downloading…".
