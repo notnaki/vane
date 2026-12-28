@@ -865,6 +865,15 @@ import WebKit
             else { spentInput = lastInput; NSWorkspace.shared.open(url) }
             return nil
         }
+        // `window.open(…, "noopener")` is how many sites follow their outgoing links: the window can
+        // tell the page nothing, so it is no sign-in, and another site's page belongs in the browser.
+        if action.navigationType == .other, let url = action.request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+           action.responds(to: NSSelectorFromString("_hasOpener")), !says("_hasOpener", action),
+           !WebAppRules.staysInApp(url, scope: scope, page: w === web ? shown[ObjectIdentifier(w)] : nil) {
+            spentInput = lastInput
+            NSWorkspace.shared.open(url)
+            return nil
+        }
         let child = page(config)
         child.navigationDelegate = self
         child.uiDelegate = self
