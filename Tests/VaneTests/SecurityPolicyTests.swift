@@ -260,6 +260,9 @@ import XCTest
         let created = ExtensionWindowPresentation.normalizedFrame(CGRect(x: 1e10, y: .nan, width: .nan, height: .nan),
                                                                   fallback: current, screen: nil)
         XCTAssertTrue([created.minX, created.minY, created.width, created.height].allSatisfy(\.isFinite))
+        let placed = CGRect(x: 900, y: 550, width: 300, height: 200)
+        XCTAssertEqual(ExtensionWindowPresentation.normalizedFrame(placed, fallback: current, screen: nil), placed,
+                       "WebKit has turned the extension's top edge into AppKit's coordinates")
     }
 
     /// A server's realm can't pass for instructions: one line, 40 characters at most.

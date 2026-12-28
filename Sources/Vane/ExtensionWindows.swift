@@ -205,8 +205,8 @@ import WebKit
         frame.size.width = min(visible.width, max(100, frame.width))
         frame.size.height = min(visible.height, max(100, frame.height))
         frame.origin.x = requested.minX.isFinite ? requested.minX : visible.midX - frame.width / 2
-        let screenTop = screen?.frame.maxY ?? visible.maxY
-        frame.origin.y = requested.minY.isFinite ? screenTop - requested.minY - frame.height : visible.midY - frame.height / 2
+        // WebKit has already turned the extension's `top` into AppKit's upward coordinates.
+        frame.origin.y = requested.maxY.isFinite ? requested.maxY - frame.height : visible.midY - frame.height / 2
         return contained(frame, in: visible)
     }
 
