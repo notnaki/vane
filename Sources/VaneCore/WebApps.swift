@@ -88,13 +88,17 @@ public enum WebAppRules {
         return out
     }
 
-    /// A link to where this site signs in (accounts.google.com, login.example.com), or to any
-    /// site that is asked to sign the user in to this one (OAuth, SAML). It stays in the app,
-    /// which has a login of its own; the site's other hosts open in the browser.
-    public static func signsIn(_ url: URL, scope: URL) -> Bool {
+    /// A link to where this site signs in (accounts.google.com, login.example.com). It stays in
+    /// the app, which has a login of its own; the site's other hosts open in the browser.
+    /// `redirected`: a server sent the page on to `url`. Then so does any site that is asked to
+    /// sign the user in (OAuth, SAML) or to send them back here.
+    public static func signsIn(_ url: URL, scope: URL, redirected: Bool = false) -> Bool {
         guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
-        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        if query.contains(where: { ["client_id", "SAMLRequest"].contains($0.name) }) { return true }
+        if redirected {
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            if query.contains(where: { ["client_id", "SAMLRequest"].contains($0.name) }) { return true }
+            if let back = scope.host?.lowercased(), url.absoluteString.lowercased().contains(back) { return true }
+        }
         guard ["accounts", "login", "signin", "auth", "sso", "appleid", "idmsa"].contains(host.prefix { $0 != "." })
         else { return false }
         return cookieMatches(host, domains: cookieDomains(scopeHost: scope.host ?? ""))

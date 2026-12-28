@@ -47,7 +47,7 @@ import WebKit
     /// A link for a new window, loading in the main one because it is the app's own address.
     /// Many sites send their outgoing links through one (youtube.com/redirect): should it end
     /// at another site, it is the browser's after all.
-    var newWindowLink: URL?
+    var ownLink: URL?
 
     override init() {
         let info = Bundle.main.infoDictionary ?? [:]
@@ -393,7 +393,8 @@ import WebKit
         if action.targetFrame?.isMainFrame == true {
             loadIsOwn[ObjectIdentifier(w)] = isOwn(action.sourceFrame, in: w)
             // Some other load, or one on its way to where the site signs in.
-            if w === web, (redirected ? WebAppRules.signsIn(url, scope: scope) : url != newWindowLink) { newWindowLink = nil }
+            if w === web, redirected ? WebAppRules.signsIn(url, scope: scope, redirected: true) : url != ownLink { ownLink = nil }
+            if w === web, !redirected, action.navigationType == .linkActivated, WebAppRules.inScope(url, scope: scope) { ownLink = url }
         }
         // Popups are sign-in hops; they may go anywhere. The app's own window stays in scope.
         guard w === web, action.targetFrame?.isMainFrame == true,
@@ -412,10 +413,10 @@ import WebKit
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         guard WebAppRules.downloads(response.response, canShow: response.canShowMIMEType) else {
             // Only now: until it answers, it may be a file, which the app saves itself.
-            if w === web, response.isForMainFrame, newWindowLink != nil, let url = response.response.url,
+            if w === web, response.isForMainFrame, ownLink != nil, let url = response.response.url,
                ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                !WebAppRules.staysInApp(url, scope: scope, page: shown[ObjectIdentifier(w)]) {
-                newWindowLink = nil
+                ownLink = nil
                 decisionHandler(.cancel)
                 NSWorkspace.shared.open(url)
             } else { decisionHandler(.allow) }
@@ -510,7 +511,7 @@ import WebKit
     /// A new page in a window gets no click made on the one before it.
     func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) {
         if lastInputWindow === w.window { spentInput = lastInput }
-        if w === web { touched = false; newWindowLink = nil }
+        if w === web { touched = false; ownLink = nil }
         downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(w) }
         if w === web, w.url.map({ WebAppRules.inScope($0, scope: scope) }) != true { NSApp.dockTile.badgeLabel = nil }
         show(w.url, in: w)
@@ -641,6 +642,10 @@ import WebKit
         if e.domain == "WebKitErrorDomain", [102, 204].contains(e.code) { return }
         guard let url = e.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+        if w === web, ownLink != nil {
+            ownLink = nil
+            if !WebAppRules.staysInApp(url, scope: scope, page: shown[ObjectIdentifier(w)]) { NSWorkspace.shared.open(url); return }
+        }
         func escape(_ text: String) -> String {
             text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
                 .replacingOccurrences(of: "\"", with: "&quot;")
@@ -745,7 +750,7 @@ import WebKit
            ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
             // A pop-up's own site is no reason to replace the page in the main window.
             if WebAppRules.staysInApp(url, scope: scope, page: w === web ? shown[ObjectIdentifier(w)] : nil) {
-                newWindowLink = url
+                ownLink = url
                 web.load(action.request)
                 showWindow()   // clicked in a pop-up, it may be behind that, or closed
             }
