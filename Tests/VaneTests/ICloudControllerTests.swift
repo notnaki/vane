@@ -355,6 +355,25 @@ import VaneCore
         XCTAssertEqual(adapter.name, "Work")
         XCTAssertFalse(defaults.bool(forKey: ProfileManager.madeAgain))
     }
+    /// Launched offline and quit: what other devices sent is not known yet, and not deleted here.
+    func testQuittingBeforeTheAccountIsReachedDeletesNothingElsewhere() async throws {
+        let (directory, defaults) = try fixture()
+        let synced = ICloudController(directory: directory, defaults: defaults, transport: ControllerCloud(), adapters: [FavouriteAdapter()], recovery: {})
+        synced.setEnabled(true, for: .favourites)
+        await synced.setMasterEnabled(true)
+        XCTAssertNil(synced.lastError)
+        let transport = ControllerCloud(), adapter = FavouriteAdapter()
+        transport.offline = true; adapter.isHere = false
+        let next = ICloudController(directory: directory, defaults: defaults, transport: transport, adapters: [adapter], recovery: {})
+        await next.syncNow()
+        XCTAssertNotNil(next.lastError)
+        let finished = await next.flushAndStop()
+        XCTAssertTrue(finished)
+        let journal = try ICloudJournal(directory: directory, deviceID: XCTUnwrap(defaults.string(forKey: "icloud.deviceID")))
+        let deleted = await journal.deleted(enabled: [.favourites]), kept = await journal.items(enabled: [.favourites])
+        XCTAssertTrue(deleted.isEmpty)
+        XCTAssertEqual(kept.count, 1)
+    }
     func testRevocationCancelsInFlightAdapterWork() async throws {
         let (directory, defaults) = try fixture()
         let adapter = ControllerAdapter()
@@ -391,7 +410,12 @@ import VaneCore
         replaceControls(pendingCategories)
         pendingRemoval = false; pendingCategories = []
     }
-    func account() async throws -> String { calls += 1; return accountName }
+    var offline = false
+    func account() async throws -> String {
+        calls += 1
+        if offline { throw ICloudFailure.unavailable("No connection") }
+        return accountName
+    }
     func exchange(pending: [ICloudRecord], enabled: Set<ICloudCategory>, state: Data?, epochs: [ICloudCategory: String],
                   persistState: @escaping @Sendable (Data) async throws -> Void) async throws -> ICloudExchange {
         calls += 1; self.enabled = enabled

@@ -53,6 +53,9 @@ import Foundation
     private var generation: UInt64 = 0
     private var stopped = false
     private var started = false
+    /// Whether a sync of this launch has told the adapters whose data theirs is. Until then they
+    /// know nothing of what other devices sent, and a capture would record it all as deleted here.
+    private var accountBound = false
     private var polling: Task<Void, Never>?
     private var activeSync: Task<Void, Never>?
     private var activeAdmission: ICloudAdmission?
@@ -601,6 +604,7 @@ import Foundation
                 try await adapter.bindAccount(account)
                 guard admitted(token) else { return }
             }
+            accountBound = true
             // A Mac new to this account, or to a category, only takes in what is there, then sends
             // in a second round: its fresh install's defaults must not replace years of use elsewhere.
             let joining = await journal.joining(enabled), new = !(await journal.joined)
@@ -759,6 +763,7 @@ import Foundation
             guard generation == token else { return }
             let account = try await transport.rebindAccount()
             guard generation == token else { return }
+            accountBound = false
             // Quarantine the previous account's extension cache before the journal commits
             // the switch: if this stops halfway, the journal still names the old account and
             // a retry repeats it, rather than adopting an unbound cache for the new one.
@@ -873,16 +878,19 @@ import Foundation
         started = false
         // After a partial Erase Everything the library is half gone: capturing it would record
         // its losses as deletions for the next launch to upload. Nothing to flush is not a failure.
-        guard masterEnabled, !Self.halted else { return true }
+        // Before this launch's first sync reached the account, only history is known in full, and
+        // what was cleared of it leaves the journal. That sync finds the other edits later.
+        let enabled = accountBound ? enabledCategories : enabledCategories.intersection([.history])
+        guard masterEnabled, !enabled.isEmpty, !Self.halted else { return true }
         do {
             try await applyRestoreSnapshot()
             let journal = try await prepareJournal()
             var items: [ICloudItem] = []
             for adapter in adapters {
-                let categories = enabledCategories.intersection(adapter.categories)
+                let categories = enabled.intersection(adapter.categories)
                 if !categories.isEmpty { items += try await captureAdapter(adapter, categories, journal: journal) }
             }
-            try await journal.capture(items, enabled: enabledCategories.filter { !$0.isSecret })
+            try await journal.capture(items, enabled: enabled.filter { !$0.isSecret })
             try await journal.checkpoint()
             return true
         } catch { lastError = error.localizedDescription; return false }
