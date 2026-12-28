@@ -1118,7 +1118,7 @@ struct SearchSheet: View {
             .fullScreenCover(isPresented: $scanning) {
                 QRScanner { code in
                     scanning = false
-                    browser.go(typed: code)
+                    browser.scanned(code)
                 }
                 .ignoresSafeArea()
                 .overlay(alignment: .topTrailing) {

@@ -931,6 +931,12 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         if let url, url == Self.guess(text) { selected?.guessed = true }
     }
 
+    /// A scanned code: an address opens, anything else (a Wi-Fi network, a contact) waits in the field to be read first.
+    func scanned(_ code: String) {
+        let search = destination(for: code) == engine.url(for: code.trimmingCharacters(in: .whitespacesAndNewlines))
+        if search, Self.otherApp(code) == nil { query = code } else { go(typed: code) }
+    }
+
     /// Text from the address field: a URL if it looks like one, otherwise a search.
     func destination(for text: String) -> URL? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1291,6 +1297,8 @@ enum SearchEngine: String, CaseIterable, Identifiable {
               // phrase. A path has spaces too: `nas:/My Files`.
               !word.dropLast().contains(":")
                 || (word.endIndex != q.endIndex && !q.contains("/") && !q.contains("\\")),
+              // A scanned Wi-Fi code: not a phrase, though the network's name may have a space in it.
+              !q.lowercased().hasPrefix("wifi:"),
               !AddressText.looksLikeHost(q), Browser.otherApp(q) == nil else { return false }
         // A single word with a dot (a host, a file name) stays here.
         return q.contains(" ") || !q.contains(".")

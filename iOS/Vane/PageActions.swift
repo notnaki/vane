@@ -827,7 +827,7 @@ struct DownloadPill: View {
     }
 }
 
-/// Points the camera at a QR code; a link opens, anything else is searched.
+/// Points the camera at a QR code (see `Browser.scanned`).
 struct QRScanner: UIViewControllerRepresentable {
     /// Not `isAvailable`, which is false until you have allowed the camera once: the button asks.
     static var available: Bool {
