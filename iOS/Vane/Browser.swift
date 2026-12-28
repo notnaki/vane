@@ -481,6 +481,22 @@ struct Article: Hashable, Identifiable {
     let best = null, score = 0;
     for (const [node, length] of candidates) if (length > score) { best = node; score = length; }
     if (!best) return null;
+    // Pictures, adverts and section boxes cut many articles into pieces, each the parent of its own
+    // paragraphs: then the smallest box with nearly all of them, in <article> or, without one, <main>.
+    // Not on a front page, a list of other articles.
+    const articles = document.querySelectorAll('article'), within = best.closest('article');
+    const scope = within || (articles.length > 1 ? null : document.querySelector('main,[role=main]') || articles[0]);
+    if (scope && location.pathname !== '/') {
+      const inside = [...scope.querySelectorAll('p')].filter(p => {
+        const beside = p.closest('a,nav,aside,footer,form,[role=navigation],#comments,.comments');
+        return !beside || beside.contains(scope);
+      }).map(p => [p, p.innerText.trim().length]);
+      const text = box => inside.reduce((sum, [p, length]) => sum + (box.contains(p) ? length : 0), 0);
+      const all = text(scope);
+      if (text(best) < all * (within ? 0.8 : 0.7)) {
+        for (let box = scope; box; box = [...box.children].find(child => text(child) >= all * 0.9)) best = box;
+      }
+    }
     const blocks = [];
     let whole = null;  // the last text taken: a quote's or a list item's paragraphs are in it already
     for (const node of best.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre')) {

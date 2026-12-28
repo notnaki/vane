@@ -26,4 +26,19 @@ final class TranslateTests: XCTestCase {
         XCTAssertEqual(blocks.compactMap { $0["text"] as? String },
                        ["The longest paragraph of them all.", "Quote\n\nMore", "Item", "Parent", "Child", "Area codes", "A", "Folded", "F"])
     }
+
+    /// BBC, The Verge and Wikipedia box each paragraph or section: Reader showed the longest box only.
+    @MainActor func testReaderReadsAnArticleInPieces() async throws {
+        let web = WKWebView()
+        web.loadHTMLString("""
+            <main><div><h2>One</h2><section><p>First part of it.</p></section><div>Advert</div>
+            <section><p>Second part, the longest.</p></section><section><p>Third part of it.</p></section></div>
+            <aside><p>Something else to read, which is longer than all of it put together, as they often are.</p></aside></main>
+            """, baseURL: URL(string: "https://example.com/story"))
+        for _ in 0..<400 where web.isLoading { try await Task.sleep(for: .milliseconds(25)) }
+        let article = try await web.callAsyncJavaScript(Article.script, contentWorld: .world(name: "vane-reader")) as? [String: Any]
+        let blocks = article?["blocks"] as? [[String: Any]] ?? []
+        XCTAssertEqual(blocks.compactMap { $0["text"] as? String },
+                       ["One", "First part of it.", "Second part, the longest.", "Third part of it."])
+    }
 }
