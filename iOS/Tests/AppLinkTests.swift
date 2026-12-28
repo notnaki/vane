@@ -168,8 +168,9 @@ final class AppLinkTests: XCTestCase {
     @MainActor func testADownloadRemembersTheTapThatLedToIt() {
         let delegate = PageDelegate(), web = WKWebView()
         let link = FakeAction(.linkActivated, user: true), script = FakeAction(.other, user: false), redirect = FakeAction(.other, user: false, redirect: true)
+        let button = FakeAction(.other, user: true)
         // WebKit's classes can't be freed when made by hand.
-        for action in [link, script, redirect] { _ = Unmanaged.passRetained(action) }
+        for action in [link, script, redirect, button] { _ = Unmanaged.passRetained(action) }
         func decide(_ action: WKNavigationAction) {
             delegate.webView(web, decidePolicyFor: action, preferences: WKWebpagePreferences()) { _, _ in }
         }
@@ -179,6 +180,8 @@ final class AppLinkTests: XCTestCase {
         XCTAssertTrue(delegate.tapped, "A redirect is still the tapped load")
         decide(script)
         XCTAssertFalse(delegate.tapped)
+        decide(button)
+        XCTAssertTrue(delegate.tapped, "A page's Download button that works by script is a tap too")
     }
 
     /// ⌘-click and a mouse's wheel click leave the page where it is. A script's own click doesn't count.

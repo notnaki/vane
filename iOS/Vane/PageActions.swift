@@ -167,7 +167,7 @@ enum SitePrefs {
     /// Another app only opens once you say so, as in Safari's "Open in …?". A tap always gets
     /// the question, even after a Cancel; a page sending itself there (a script, a redirect)
     /// asks only until you cancel once. A frame that nobody activated never does. "Tapped" is a
-    /// link or form navigation the user started (`userInitiated`), wherever the server sends it
+    /// link, form or button the user pressed (`userInitiated`), wherever the server sends it
     /// on to: a script's `a.click()` is a link navigation too, but counts as the page's own.
     nonisolated static func appLink(tapped: Bool, fromMainFrame: Bool, toMainFrame: Bool) -> AppLink {
         tapped || toMainFrame ? .ask : .cancel
@@ -194,7 +194,8 @@ enum SitePrefs {
         return a.host(percentEncoded: false)?.lowercased() == b.host(percentEncoded: false)?.lowercased() && port(a) == port(b)
     }
     static func tapped(_ action: WKNavigationAction) -> Bool {
-        [.linkActivated, .formSubmitted].contains(action.navigationType) && userInitiated(action)
+        // `.other`: a button whose script goes there (`location.href = …`). WebKit carries your tap along with it.
+        [.linkActivated, .formSubmitted, .other].contains(action.navigationType) && userInitiated(action)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
