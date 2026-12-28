@@ -1190,6 +1190,41 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         }
     }
 
+    /// SmartClass, a school system: the sign-in's own password is marked as a new one (to stop
+    /// autofill), and its user name field has a name of its own.
+    func testASignInFormThatMarksItsPasswordAsNewStillFills() async throws {
+        let (web, capture) = try await fixture("""
+            <form id=simsLoginForm action='index.php?op=makeLogin' method=post>
+            <input type=hidden name=simsapp><input id=aid name=aid autocomplete=off placeholder=Kullanıcı>
+            <input id=pwd name=pwd type=password autocomplete=new-password><button id=eye type=button aria-label=Şifre></button>
+            <button type=submit>Giriş</button><input type=hidden name=op value=login></form>
+            """)
+        _ = try await js(web, "pwd.focus()")
+        try await wait { capture.messages.contains { $0["focus"] as? Bool == true } }
+        expectFalse(capture.messages.contains { $0["generate"] != nil }, "no new password is offered to sign in with")
+        expectTrue(try await fill(web))
+        expectEqual(try await js(web, "aid.value + ' ' + pwd.value") as? String, "ada fixture-secret")
+        _ = try await js(web, "document.forms[0].requestSubmit()")
+        try await wait { capture.messages.contains { $0["password"] != nil } }
+        let sent = capture.messages.last { $0["password"] != nil }
+        expectEqual(sent?["account"] as? String, "ada")
+        expectTrue(sent?["guess"] == nil)
+    }
+
+    func testANewPasswordStaysNewUnlessItsFormOnlySignsIn() async throws {
+        let field = "<input name=email><input class=pw name=pwd type=password autocomplete=new-password>"
+        for form in ["<form>\(field)</form>", "<form id=signupForm action='/login'>\(field)</form>",
+                     "<form action='/login/register'>\(field)</form>", "<form id=blogIndex>\(field)</form>",
+                     "<form id=loginForm>\(field)<input type=password autocomplete=new-password></form>",
+                     "<form id=loginForm><input name=email><input class=pw name=newPassword type=password autocomplete=new-password></form>"] {
+            let (web, capture) = try await fixture(form)
+            _ = try await js(web, "document.querySelector('.pw').focus()")
+            try await wait { capture.messages.contains { $0["generate"] as? Bool == true } }
+            expectFalse(try await fill(web), form)
+            expectEqual(try await js(web, "document.querySelector('.pw').value") as? String, "", form)
+        }
+    }
+
     /// "Change your mobile number", with the password to confirm it.
     func testAPhoneNumberAlreadyTypedStaysBesideAPickedLogin() async throws {
         let (web, capture) = try await fixture("<form><input id=phone type=tel name=mobile value=5550100><input id=password type=password></form>")
