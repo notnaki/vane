@@ -829,6 +829,8 @@ import vane
           var active = deepActive(document);
           return !!active && (active === p.user || active === p.pass);
         }
+        // A page can show or keep Ada@Example.com as ada@example.com: the same account.
+        function sameAccount(a, b) { return a.trim().toLowerCase() === b.trim().toLowerCase(); }
         function fill(account, password, automatic, target, continuation, focused) {
           if (relaxed()) return false;
           var p = targetPair();
@@ -838,7 +840,7 @@ import vane
           // A login saved without a name contradicts none: whatever name is there stays.
           var identity = pair(rootFor(p.pass || p.user), true);
           if (identity && identity.user && identity.user !== p.user) {
-            if (account && identity.user.value && identity.user.value !== account) return false;
+            if (account && identity.user.value && !sameAccount(identity.user.value, account)) return false;
             if (!usableInput(identity.user)) p.user = null;
           }
           if (!p.pass && !p.user) return false;
@@ -851,7 +853,7 @@ import vane
               return el && hasRole(el, 'off');
           })) return false;
           var carried = p.pass && !p.user && !(identity && identity.user && identity.user.value) ? carriedAccount(p) : '';
-          if (carried && account && carried !== account) return false;
+          if (carried && account && !sameAccount(carried, account)) return false;
           if (continuation && (!p.pass || p.user || carried)) return false;
           if (automatic && !p.pass && !hasRole(p.user, 'username') &&
               !/user|login|account/i.test(p.user.name + ' ' + p.user.id)) return false;
@@ -864,12 +866,12 @@ import vane
           if (p.pass) {
             if (!liveDocument() || !focusedFrame() || (focused && !holdsFocus(p)) || !safeRoot(root) || !usableInput(p.pass) || passwordPurpose(p.pass) === 'new' ||
                 rootFor(p.pass) !== root || token(targetPair()) !== expectedTarget ||
-                (account && p.user && p.user.value !== account)) return false;
+                (account && p.user && !sameAccount(p.user.value, account))) return false;
             var current = pairFor(p.pass), currentIdentity = pair(root, true);
             if (!current || token(current) !== expectedTarget) return false;
             var hint = currentIdentity && currentIdentity.user;
-            if (account && !kept && hint && hint.value && hint.value !== account) return false;
-            if (account && !kept && current.user && (!hint || usableInput(hint)) && current.user.value !== account) return false;
+            if (account && !kept && hint && hint.value && !sameAccount(hint.value, account)) return false;
+            if (account && !kept && current.user && (!hint || usableInput(hint)) && !sameAccount(current.user.value, account)) return false;
             if (!current.user) selectedAccounts.set(p.pass, account);
             setValue(p.pass, password);
           }

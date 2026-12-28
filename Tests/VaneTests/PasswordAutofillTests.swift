@@ -306,6 +306,15 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         expectEqual(try await js(web, "newPassword.value") as? String, "")
     }
 
+    /// A site that shows, or turns what is typed into, small letters: still the same account.
+    func testAnAccountInOtherCaseStillFills() async throws {
+        for user in ["readonly value=ada", "oninput='this.value=this.value.toLowerCase()'"] {
+            let (web, _) = try await fixture("<form><input id=user autocomplete=username \(user)><input id=password type=password></form>")
+            expectTrue(try await fill(web, account: "Ada"), user)
+            expectEqual(try await js(web, "user.value + ' ' + password.value") as? String, "ada fixture-secret", user)
+        }
+    }
+
     func testFillRefusesADocumentFromAnotherOrigin() async throws {
         let (web, _) = try await fixture("<form><input autocomplete=username><input id=password type=password></form>")
         let other = PasswordOrigin(host: "other.example.test")
