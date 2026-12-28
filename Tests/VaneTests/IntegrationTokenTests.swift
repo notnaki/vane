@@ -462,8 +462,9 @@ final class IntegrationTokenTests: XCTestCase {
     func testPrivacyLeftoversEraseRemovesPasswordMirrorsUsingFakeKeychainOnly() {
         let keychain = TokenKeychain()
         let prefix = "io.github.notnaki.vane.icloud-secrets.v1.fixture."
-        let removed = ["passwords", "passwords.payloads", "passwords.revisions", "passwords.baseline.device"]
-        let kept = ["aiKeys.payloads", "passwords-other", "unrelated"]
+        // With the API keys' baseline here, the keys missing after an erase would read as deleted.
+        let removed = ["passwords", "passwords.payloads", "passwords.revisions", "passwords.baseline.device", "aiKeys.baseline.device"]
+        let kept = ["aiKeys.payloads", "passwords-other", "unrelated", "passwords.reset-control"]
         for service in removed + kept {
             keychain.items.append([
                 kSecClass as String: kSecClassGenericPassword,
@@ -503,6 +504,8 @@ final class IntegrationTokenTests: XCTestCase {
                        Set(kept.map { prefix + $0 }))
         XCTAssertEqual(mirrorReads, 1)
         XCTAssertEqual(mirrorDeletes, removed.count)
+        // The other Macs are told that the copies in iCloud went.
+        XCTAssertEqual(keychain.items.filter { $0[kSecAttrService as String] as? String == prefix + "passwords.reset-control" }.count, 2)
     }
 
     func testDefaultInstanceErasePreservesEveryIsolatedInstance() {
