@@ -24,7 +24,7 @@ package enum CleanLink {
     }
 
     /// Share a URL, not a string, so the system offers link-specific services.
-    static func shareURL(for url: URL) -> URL {
+    package static func shareURL(for url: URL) -> URL {
         URL(string: string(for: url)) ?? url
     }
 

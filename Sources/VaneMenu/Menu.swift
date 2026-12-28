@@ -551,9 +551,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 /// from `NSSharingService.sharingServices(forItems:)` — that call is deprecated, and the
 /// picker is the one macOS keeps up to date with whatever the user has enabled.
 @MainActor private func sharePage() {
-    guard let url = Windows.current?.active?.currentURL,
+    guard let url = navigationTab()?.currentURL,
           let view = NSApp.keyWindow?.contentView else { return }
-    let picker = NSSharingServicePicker(items: [url])
+    let picker = NSSharingServicePicker(items: [CleanLink.shareURL(for: url)])
     picker.show(relativeTo: .zero, of: view, preferredEdge: .minY)
 }
 
