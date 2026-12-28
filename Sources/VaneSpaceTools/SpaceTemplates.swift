@@ -79,13 +79,18 @@ package struct WorkspaceTemplate: Codable, Equatable, Identifiable {
         var tint: Double?
         var colors: [String]?
         var grain: Double?
+        /// The exact colours, which `colors` rounds; absent in a template saved before they were kept.
+        var themePalette: [ThemeColor]?
+        var themeHarmony: ThemeHarmony?
         init(_ space: Space) {
             colorHex = space.colorHex; icon = space.icon; appearance = space.appearance
             tint = space.tint; colors = space.colors; grain = space.grain
+            themePalette = space.themePalette; themeHarmony = space.themeHarmony
         }
         func apply(to space: inout Space) {
             space.colorHex = colorHex; space.icon = icon; space.appearance = appearance
             space.tint = tint; space.colors = colors; space.grain = grain
+            space.themePalette = themePalette; space.themeHarmony = themeHarmony
         }
     }
     package var id = UUID()
