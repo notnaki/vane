@@ -340,6 +340,7 @@ struct ExtensionDebuggerBanner: View {
                 // A narrow pane shortens the name; Stop keeps its size.
                 .padding(.bottom, Look.inset).padding(.horizontal, Look.inset)
                 .accessibilityElement(children: .contain)
+                .onAppear { axAnnounce("\(name) is controlling this tab") }
                 .id(ObjectIdentifier(session))
                 .transition(.opacity)
             }
