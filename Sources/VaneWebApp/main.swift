@@ -114,6 +114,7 @@ import WebKit
         NotificationCenter.default.addObserver(forName: NSMenu.willSendActionNotification, object: nil, queue: nil) { note in
             nonisolated(unsafe) let item = note.userInfo?["MenuItem"] as? NSMenuItem
             MainActor.assumeIsolated {
+                self.resendRefused = false
                 guard let id = item?.identifier?.rawValue, id == "WKMenuItemIdentifierOpenLink" || id.hasSuffix("InNewWindow") else { return }
                 self.menuOpensAt = ProcessInfo.processInfo.systemUptime
             }
@@ -210,6 +211,7 @@ import WebKit
         window.makeKeyAndOrderFront(nil)
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
             self?.printRefused = false
+            self?.resendRefused = false
             return event
         }
         // The login goes in before the first load, so the page opens signed in. Opens that
@@ -428,6 +430,19 @@ import WebKit
             }
             if w === web, !redirected, action.navigationType == .linkActivated, WebAppRules.inScope(url, scope: scope),
                isClicked(action, in: w) { ownLink = url }
+        }
+        // Reload, or Back, on what a form brought: WebKit leaves it to us to ask before it sends the
+        // form again. As in Vane's tabs (NavigationState.needsResubmissionConsent).
+        if !redirected, action.navigationType == .formResubmitted
+            || [.reload, .backForward].contains(action.navigationType)
+            && !["GET", "HEAD"].contains(action.request.httpMethod?.uppercased() ?? "GET") {
+            guard !resendRefused else { decisionHandler(.cancel); return }
+            ask("Send this form again?", "This page was created by submitting a form. Continuing will send the form again and may repeat a purchase or another action.",
+                refuse: "Cancel", allow: "Send Again", in: w.window) { [self] yes in
+                resendRefused = !yes
+                decisionHandler(yes ? .allow : .cancel)
+            }
+            return
         }
         // Popups are sign-in hops; they may go anywhere. The app's own window stays in scope.
         guard w === web, action.targetFrame?.isMainFrame == true,
@@ -751,6 +766,9 @@ import WebKit
     /// A page's print panel closed: until the next click, key press or page load its `print()`
     /// is ignored, so a page printing in a loop cannot hold the app.
     var printRefused = false
+
+    /// The same for "Send this form again?", which a page could otherwise put up in a loop.
+    var resendRefused = false
 
     /// A page's own `window.print()` (a site's Print button). WebKit has no public delegate
     /// call for it, and without one it does nothing. As in Vane's tabs (PageDialogs.swift).
