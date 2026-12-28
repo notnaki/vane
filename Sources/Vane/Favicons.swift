@@ -530,7 +530,13 @@ import VaneCore
     }
 
     /// Network work lives in VaneMedia (`FaviconWork`): cookieless, size-capped, https-sticky.
-    nonisolated static func fetch(_ url: URL, session: URLSession) async -> Data? { await MediaHooks.faviconFetch(url, session) }
+    nonisolated static func fetch(_ url: URL, session: URLSession) async -> Data? {
+        if isEmbedded(url.absoluteString) { return (try? Data(contentsOf: url)).flatMap { $0.count <= maxBytes ? $0 : nil } }
+        return await MediaHooks.faviconFetch(url, session)
+    }
+
+    /// An icon written into the page itself, as a `data:` address.
+    nonisolated static func isEmbedded(_ href: String) -> Bool { href.prefix(11).lowercased() == "data:image/" }
 
     /// A favicon never follows an HTTPS response down to plain HTTP.
     nonisolated static func redirect(from source: URL?, to request: URLRequest) -> URLRequest? {
@@ -588,12 +594,17 @@ import VaneCore
             var entry: [String: String] = [:]
             for key in ["href", "rel", "sizes", "type"] {
                 guard let value = native[key] else { continue }
-                guard let text = value as? NSString, text.length <= 8192 else { return nil }
+                guard let text = value as? NSString,
+                      text.length <= (key == "href" ? LiveFavicon.maxHrefLength : 8192) else { return nil }
                 entry[key] = String(text)
             }
-            guard let href = entry["href"], href.utf8.count <= 8192, let url = URL(page: href),
-                  ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
-            return Declaration(url: url, rel: entry["rel"] ?? "icon", sizes: entry["sizes"] ?? "", type: entry["type"] ?? "")
+            guard let href = entry["href"] else { return nil }
+            let embedded = isEmbedded(href)
+            guard embedded || href.utf8.count <= 8192, let url = URL(page: href),
+                  embedded || ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+            var type = entry["type"] ?? ""
+            if embedded, type.isEmpty { type = String(href.dropFirst(5).prefix { $0 != ";" && $0 != "," }) }
+            return Declaration(url: url, rel: entry["rel"] ?? "icon", sizes: entry["sizes"] ?? "", type: type)
         }
         return ordered(declarations)
     }

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import vane
 
@@ -63,5 +64,19 @@ import XCTest
             ["href": "https://icons.example/brand.png", "rel": "apple-touch-icon", "sizes": "180x180"]
         ])
         XCTAssertEqual(urls.map(\.absoluteString), ["https://icons.example/brand.png"])
+    }
+
+    /// `<link rel=icon href="data:image/svg+xml,<svg …>🎯</svg>">`, how many small sites give
+    /// themselves an icon.
+    func testAnIconWrittenIntoThePageIsDrawnWhole() async throws {
+        let svg = "<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22>"
+            + "<text y=%22.9em%22 font-size=%2290%22>%F0%9F%8E%AF</text></svg>"
+        let urls = Favicons.declared([["href": "data:image/svg+xml," + svg, "rel": "icon"], ["href": "data:,", "rel": "icon"]])
+        XCTAssertEqual(urls.count, 1)
+        let data = await Favicons.fetch(try XCTUnwrap(urls.first), session: .shared)
+        let image = try XCTUnwrap(Favicons.image(from: try XCTUnwrap(data)))
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil)))
+        let middle = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 3, y: bitmap.pixelsHigh / 2))
+        XCTAssertGreaterThan(middle.alphaComponent, 0.5, "Drawn above the top edge")
     }
 }

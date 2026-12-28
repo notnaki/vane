@@ -87,9 +87,8 @@ enum LiveFavicon {
     static func data(for url: URL, page: URL, session: URLSession) async -> Data? {
         switch url.scheme?.lowercased() {
         case "data":
-            guard url.absoluteString.lowercased().hasPrefix("data:image/"),
-                  let data = try? Data(contentsOf: url), data.count <= Favicons.maxBytes else { return nil }
-            return data
+            guard Favicons.isEmbedded(url.absoluteString) else { return nil }
+            return await Favicons.fetch(url, session: session)
         case "http", "https":
             guard !HTTPSOnly.reachesLocal(url, from: page.host()) else { return nil }
             return await Favicons.fetch(url, session: session)
