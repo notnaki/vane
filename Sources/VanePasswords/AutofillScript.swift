@@ -220,7 +220,7 @@ import vane
             (roles.some(function (r) { return r.startsWith('tel'); }) || /phone|mobile|member|customer|(^|[^a-z])(uid|uname|usr)([^a-z]|$)/i.test(el.name + ' ' + el.id));
         }
         function plainTextInput(el) {
-          return ['text', 'email', 'tel'].includes(el.type) && !el.disabled && !revealed(el) && !oneTimeCode(el) &&
+          return !el.disabled && !el.readOnly && !revealed(el) && !oneTimeCode(el) &&
             /^(on|off|)$/i.test((el.autocomplete || '').trim()) &&
             !/captcha|verification|confirm|search|code|pin/i.test(el.name + ' ' + el.id);
         }
@@ -336,9 +336,10 @@ import vane
           if (controls.filter(function (f) { return f === el || (f.localName === 'input' && (f.type === 'password' || wasShown.has(f))); }).length !== 1) return false;
           var says = ['id', 'name', 'action'].map(function (name) { return elementGetAttribute.call(form, name) || ''; })
             .join(' ').replace(/([a-z])([A-Z])/g, '$1 $2');
-          return /(^|[^a-z])(log|sign)[-_ ]?(in|on)([^a-z]|$)/i.test(says) &&
-            !/regist|sign[-_ ]?up|join|create|new|reset|forgot|change|recover|invit|activat|setup/i.test(says) &&
-            !/new.?pass|confirm|repeat|create.?pass/i.test(named(el));
+          // An action's query can name the page to return to, so only its path can say sign in.
+          return /(^|[^a-z])(log|sign)[-_ ]?(in|on)([^a-z]|$)/i.test(says.replace(/[?#].*/, '')) &&
+            !/regist|sign[-_ ]?up|join|enrol|create|new|set[-_ ]?(up|pass|pwd)|reset|forgot|change|update|expire|recover|invit|activat/i.test(says) &&
+            !/new|confirm|repeat|create/i.test(named(el));
         }
         function passwordPurpose(el) {
           if (hasRole(el, 'current-password')) return 'current';
@@ -411,8 +412,14 @@ import vane
             user = shownFirst(before, usernameInput);
             // A phone number beside a password can also be the thing being changed.
             if (!user) { user = shownFirst(before, phoneOrNumberInput); guess = !!user; }
-            // In a form that only signs in, the text field before the password is the name.
-            if (!user && signInForm(pw)) user = before.find(function (el) { return plainTextInput(el) && shown(el); });
+            // In a form that only signs in, a lone text field before the password is the name.
+            // Counted with read-only ones, so filling and saving agree on the same field.
+            if (!user && signInForm(pw)) {
+              var texts = inputsFor(root).filter(function (el) {
+                return ['text', 'email', 'tel'].includes(el.type) && el !== pw && composedOrder(el, pw) < 0 && shown(el);
+              });
+              if (texts.length === 1 && before.includes(texts[0]) && plainTextInput(texts[0])) user = texts[0];
+            }
           }
           if (!pw && !user) {
             user = shownFirst(inputs, function (el) {

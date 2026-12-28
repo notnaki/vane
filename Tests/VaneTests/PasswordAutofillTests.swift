@@ -1211,10 +1211,22 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         expectTrue(sent?["guess"] == nil)
     }
 
+    /// With another text field beside it, which one is the name is not guessed at.
+    func testASignInFormWithSeveralTextFieldsFillsOnlyThePassword() async throws {
+        for other in ["<input id=other name=school value=CORP readonly>", "<input id=other name=domain value=CORP>"] {
+            let (web, _) = try await fixture("<form id=loginForm action='/login'><input id=aid name=aid>\(other)<input id=pwd name=pwd type=password></form>")
+            expectTrue(try await fill(web), other)
+            expectEqual(try await js(web, "[aid.value,other.value,pwd.value].join('|')") as? String, "|CORP|fixture-secret", other)
+        }
+    }
+
     func testANewPasswordStaysNewUnlessItsFormOnlySignsIn() async throws {
         let field = "<input name=email><input class=pw name=pwd type=password autocomplete=new-password>"
         for form in ["<form>\(field)</form>", "<form id=signupForm action='/login'>\(field)</form>",
                      "<form action='/login/register'>\(field)</form>", "<form id=blogIndex>\(field)</form>",
+                     "<form action='/users?return_to=/login'>\(field)</form>", "<form action='/login/update-password'>\(field)</form>",
+                     "<form action='/login/set-password'>\(field)</form>",
+                     "<form id=loginForm><input name=email><input class=pw name=pwd_new type=password autocomplete=new-password></form>",
                      "<form id=loginForm>\(field)<input type=password autocomplete=new-password></form>",
                      "<form id=loginForm><input name=email><input class=pw name=newPassword type=password autocomplete=new-password></form>"] {
             let (web, capture) = try await fixture(form)
