@@ -20,6 +20,11 @@ final class CleanLinkTests: XCTestCase {
         XCTAssertEqual(CleanLink.string(for: url), "https://example.com/")
     }
 
+    func testLeavesOutWhoANewsletterWasSentTo() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.com/post?mkt_tok=a&_hsenc=b&hsCtaTracking=c&vero_id=d&oly_enc_id=e&page=2"))
+        XCTAssertEqual(CleanLink.string(for: url), "https://example.com/post?page=2")
+    }
+
     func testPreservesRawEncodingOrderRepeatedAndEmptyValues() throws {
         let url = try XCTUnwrap(URL(string: "https://example.com/a%2Fb?q=a+b&q=a%20b&flag&empty=&redirect=https%3A%2F%2Fother.test%2F%3Futm_source%3Dkeep&utm_medium=email#utm_source=keep"))
         XCTAssertEqual(CleanLink.string(for: url), "https://example.com/a%2Fb?q=a+b&q=a%20b&flag&empty=&redirect=https%3A%2F%2Fother.test%2F%3Futm_source%3Dkeep#utm_source=keep")
