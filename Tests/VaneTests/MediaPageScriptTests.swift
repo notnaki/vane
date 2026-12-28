@@ -41,6 +41,29 @@ import XCTest
         try await compatibilityWait { MediaState.shared.info(for: tab.id)?.playing != true }
     }
 
+    /// The sound of a call has no player on the page: closing the card must not silence it for good.
+    func testClosingThePlayerLeavesACallHeard() async throws {
+        let tab = try await page("<audio id=a></audio>")
+        _ = try await tab.web.evaluateJavaScript("""
+            var a = document.getElementById('a'), stopped = false;
+            Object.defineProperty(a, 'paused', { get: () => stopped });
+            Object.defineProperty(a, 'duration', { value: Infinity });
+            Object.defineProperty(a, 'ended', { value: false });
+            a.pause = () => { stopped = true; a.dispatchEvent(new Event('pause')); };
+            a.srcObject = new MediaStream();
+            a.dispatchEvent(new Event('play')); true
+            """)
+        try await compatibilityWait { MediaState.shared.info(for: tab.id)?.playing == true }
+        XCTAssertEqual(MediaState.shared.info(for: tab.id)?.live, true)
+        var closed: Bool?
+        MediaState.shared.dismiss(tab) { closed = $0 }
+        try await compatibilityWait { closed != nil }
+        XCTAssertEqual(closed, true)
+        XCTAssertTrue(MediaState.shared.isDismissed(tab.id))
+        let stopped = try await tab.web.evaluateJavaScript("stopped") as? Bool
+        XCTAssertEqual(stopped, false)
+    }
+
     func testMutingASleepingTabLeavesItAsleep() {
         TestEnvironment.prepare()
         let tab = Tab(isPrivate: true, profileID: UUID())
