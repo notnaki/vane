@@ -129,6 +129,7 @@ package struct SettingsSection<Content: View>: View {
             // Caption-sized, the way Arc heads "Your Data and Settings" (11pt, 109 on 27).
             Text(title).font(Look.caption).foregroundStyle(Look.inkSecondary)
                 .padding(.horizontal, Look.cardInset)
+                .accessibilityAddTraits(.isHeader)
             content
         }
     }
