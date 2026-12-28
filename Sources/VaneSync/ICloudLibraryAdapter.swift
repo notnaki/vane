@@ -216,9 +216,11 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         guard !profiles.sandboxed, profiles.spaces(for: ProfileManager.defaultID).count == 1 else { return nil }
         return Spaces.emptyPlaceholder(in: ProfileManager.defaultID).flatMap(mark)
     }
-    /// Its id and name: renamed, it is the person's own.
+    /// Its id, name and look: with another one, it is the person's own.
     private func mark(_ id: UUID) -> String? {
-        profiles.spaces(for: ProfileManager.defaultID).first { $0.id == id }.map { $0.id.uuidString + " " + $0.name }
+        profiles.spaces(for: ProfileManager.defaultID).first { $0.id == id }.map {
+            ([$0.id.uuidString, $0.name, $0.icon ?? "", $0.appearance ?? ""] + ($0.colors ?? [$0.colorHex ?? ""])).joined(separator: " ")
+        }
     }
     /// iCloud had Spaces for the profile: the empty one goes, or every new Mac would add one more to them all.
     func dropFirstSpace(_ mark: String) {
@@ -543,7 +545,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         })
         // Once, not per item: a scan of the whole baseline for every row of a profile this
         // Mac deleted made a large batch quadratic.
-        let syncedProfiles = Self.profileIDs(in: ICloudApplyContext.baseline)
+        // Not told by what another Mac has open: that is here for a profile lost with its list too.
+        let syncedProfiles = Self.profileIDs(in: ICloudApplyContext.baseline.filter { !ICloudController.deviceOwned.contains($0.value.category) })
         // Bookmarks and visits wait on their database. They go before those: from the first Space,
         // folder or pin written here to `reconcileLiveLibrary` nothing may suspend, or a window
         // saving in between writes its old sidebar back over the new one, for every Mac.

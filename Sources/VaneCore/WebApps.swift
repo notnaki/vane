@@ -90,18 +90,27 @@ public enum WebAppRules {
 
     /// A link to where this site signs in (accounts.google.com, login.example.com). It stays in
     /// the app, which has a login of its own; the site's other hosts open in the browser.
-    /// `redirected`: a server sent the page on to `url`. Then so does any site that is asked to
-    /// sign the user in (OAuth, SAML) or to send them back here.
-    public static func signsIn(_ url: URL, scope: URL, redirected: Bool = false) -> Bool {
+    /// `link`: the app's own link, whose server sent the page on to `url`. Then so does any site
+    /// that is asked to sign the user in (OAuth, SAML) or to send them back here.
+    public static func signsIn(_ url: URL, scope: URL, redirectedFrom link: URL? = nil) -> Bool {
         guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
-        if redirected {
+        if let link, let home = scope.host?.lowercased(), !names(link, host, besides: home) {
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-            if query.contains(where: { ["client_id", "SAMLRequest"].contains($0.name) }) { return true }
-            if let back = scope.host?.lowercased(), url.absoluteString.lowercased().contains(back) { return true }
+            if query.contains(where: {
+                ["client_id", "SAMLRequest"].contains($0.name) || $0.value.flatMap { URL(string: $0) }?.host?.lowercased() == home
+            }) { return true }
         }
         guard ["accounts", "login", "signin", "auth", "sso", "appleid", "idmsa"].contains(host.prefix { $0 != "." })
         else { return false }
         return cookieMatches(host, domains: cookieDomains(scopeHost: scope.host ?? ""))
+    }
+
+    /// Whether a link itself says where it goes on to (`/redirect?q=https://…`), which whoever
+    /// wrote it chose, not the app's site.
+    private static func names(_ link: URL, _ host: String, besides home: String) -> Bool {
+        var text = link.absoluteString.lowercased()
+        for _ in 0..<2 { text = text.removingPercentEncoding ?? text }
+        return text.contains(host) || text.replacingOccurrences(of: "//" + home, with: "").contains("//")
     }
 
     /// A link the app follows itself: into its scope, or to where the site signs in. On a page

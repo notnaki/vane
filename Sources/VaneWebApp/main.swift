@@ -393,7 +393,8 @@ import WebKit
         if action.targetFrame?.isMainFrame == true {
             loadIsOwn[ObjectIdentifier(w)] = isOwn(action.sourceFrame, in: w)
             // Some other load, or one on its way to where the site signs in.
-            if w === web, redirected ? WebAppRules.signsIn(url, scope: scope, redirected: true) : url != ownLink { ownLink = nil }
+            if w === web, let link = ownLink, redirected ? WebAppRules.signsIn(url, scope: scope, redirectedFrom: link)
+                : url != link || [.reload, .backForward].contains(action.navigationType) { ownLink = nil }
             if w === web, !redirected, action.navigationType == .linkActivated, WebAppRules.inScope(url, scope: scope) { ownLink = url }
         }
         // Popups are sign-in hops; they may go anywhere. The app's own window stays in scope.

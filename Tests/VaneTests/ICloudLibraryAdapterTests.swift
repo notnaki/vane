@@ -101,6 +101,21 @@ import VaneCore
         XCTAssertEqual(local.remoteTabs.first?.deviceID, "other")
     }
 
+    /// A profile lost with its list comes back, also while another Mac has a tab open in it.
+    func testAnotherMacsOpenTabDoesNotKeepALostProfileAway() async throws {
+        let (dir, _, manager, other) = try fixture("other")
+        let work = manager.create(name: "Work")
+        let bytes = try XCTUnwrap(Session.encode([[.init(id: UUID().uuidString, url: "https://remote.example", title: "Remote")]]))
+        try bytes.write(to: ProfileManager.sessionURL(for: work.id, in: dir))
+        let items = try await other.capture([.profiles, .openTabs])
+        let tab = try XCTUnwrap(items.first { $0.category == .openTabs })
+        let (_, _, localManager, local) = try fixture("local")
+        try await ICloudApplyContext.$baseline.withValue([tab.key: tab]) {
+            try await local.apply(items, deleted: [], enabled: [.profiles, .openTabs])
+        }
+        XCTAssertEqual(localManager.profiles.first { $0.id == work.id }?.name, "Work")
+    }
+
     func testFavouriteSharedAcrossWindowsIsOneOpenTabRecord() async throws {
         let (dir, _, manager, adapter) = try fixture()
         let favourite = Session.Entry(id: UUID().uuidString, url: "https://favourite.example", title: "Favourite", kind: .favourite)

@@ -145,8 +145,14 @@ final class WebAppRulesTests: XCTestCase {
         for (link, stays) in [("https://github.com/login/oauth/authorize?client_id=x&state=y", true),
                               ("https://idp.example/sso?SAMLRequest=x", true), ("http://idp.example/sso?SAMLRequest=x", false),
                               ("https://cas.example/login?service=https%3A%2F%2Flinear.app%2Fback", true),
-                              ("https://github.com/login?ref=client_id", false), ("https://github.blog/", false)] {
-            XCTAssertEqual(WebAppRules.signsIn(u(link), scope: u("https://linear.app/"), redirected: true), stays, link)
+                              ("https://github.com/login?ref=client_id", false), ("https://github.blog/", false),
+                              ("https://notlinear.app/", false), ("https://idp.example/?ref=notlinear.app", false)] {
+            XCTAssertEqual(WebAppRules.signsIn(u(link), scope: u("https://linear.app/"), redirectedFrom: u("https://linear.app/login/github")), stays, link)
+        }
+        for (from, stays) in [("https://linear.app/login?next=https%3A%2F%2Flinear.app%2Fhome", true),
+                              ("https://linear.app/go?to=https%3A%2F%2Fsite.example%2F%3Fclient_id%3D1", false),
+                              ("https://linear.app/go?to=site.example", false), ("https://linear.app/go?to=https%253A%252F%252Fother.example", false)] {
+            XCTAssertEqual(WebAppRules.signsIn(u("https://site.example/?client_id=1"), scope: u("https://linear.app/"), redirectedFrom: u(from)), stays, from)
         }
     }
 

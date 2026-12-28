@@ -91,6 +91,20 @@ import VaneCore
         XCTAssertNil(second.values[password], "one deleted since still goes")
     }
 
+    /// The same, from a version before seals: only the empty keychain tells.
+    func testAnEmptyKeychainAfterAnEarlierVersionDeletesNothingElsewhere() async throws {
+        let store = MemorySecretKeychain(), first = MemoryLocalSecrets(), second = MemoryLocalSecrets()
+        first.values[password] = Data("fixture".utf8)
+        let a = bridge(store, first), b = bridge(store, second)
+        try await a.sync(enabled: [.passwords], generationIsCurrent: { true })
+        first.values = [:]
+        first.keychain = "new"
+        try await a.sync(enabled: [.passwords], generationIsCurrent: { true })
+        try await b.sync(enabled: [.passwords], generationIsCurrent: { true })
+        XCTAssertEqual(first.values, [password: Data("fixture".utf8)])
+        XCTAssertEqual(second.values, first.values)
+    }
+
     func testDisabledCategoriesAndTestNamespacesNeverReadOrWriteEachOther() async throws {
         let store = MemorySecretKeychain(), first = MemoryLocalSecrets(), second = MemoryLocalSecrets()
         first.values[password] = Data("password".utf8)

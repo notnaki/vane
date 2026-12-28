@@ -321,6 +321,12 @@ public actor ICloudJournal {
         try save(next)
     }
 
+    /// The list of profiles was made again: one it does not have is missing, not deleted.
+    public func noteLost(besides listed: Set<UUID>) throws {
+        let known = Set((state.ancestorInventory ?? []).map(\.profileID)).union(state.baseline.values.compactMap(\.profileID))
+        try noteLost(Dictionary(uniqueKeysWithValues: known.subtracting(listed).map { ($0, Set(ICloudCategory.allCases)) }))
+    }
+
     /// The first exchange of each category after a backup restore, once its records are
     /// merged: the backup wins over whatever iCloud holds from before the restore, received
     /// just now or earlier. Each restored identity still present here (`local`, captured

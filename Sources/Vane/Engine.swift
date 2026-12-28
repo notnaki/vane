@@ -1267,7 +1267,7 @@ package struct TitleReveal: Equatable, Sendable {
                         self.lastQuiet = .now
                         (w.superview as? WebHost)?.fullScreenEnded(w)
                         // A call whose tab was left meanwhile has no window now. Once WebKit is done here.
-                        Task { @MainActor in CallPopout.presentationChanged(self) }
+                        if !CallPopout.holds(w) { Task { @MainActor in CallPopout.presentationChanged(self) } }
                     }
                 }
             },

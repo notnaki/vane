@@ -233,8 +233,9 @@ extension ICloudSecretsLocalStore {
                 try check(permit, generationIsCurrent)
                 if baselines.keychain != keychain?.id {
                     // macOS replaced the login keychain: what is missing went with the old one and
-                    // was not deleted, so iCloud's copies come back. No id: an earlier version's.
-                    if baselines.keychain != nil || keychain?.replaced == true { baselines = Baselines(epoch: epoch) }
+                    // was not deleted, so iCloud's copies come back. No id: an earlier version's,
+                    // and one from before seals leaves only the empty keychain to tell by.
+                    if baselines.keychain != nil || keychain?.replaced == true || snapshot.isEmpty { baselines = Baselines(epoch: epoch) }
                     baselines.keychain = keychain?.id
                 }
                 for identity in Set(snapshot.keys).union(versions.map(\.identity)).union(baselines.values.keys) {

@@ -285,6 +285,9 @@ import Foundation
         }
         let anew: [(String, Set<ICloudCategory>)] = [(Self.settingsReset, Self.inSettings), (ProfileManager.madeAgain, [.profiles])]
         for (key, categories) in anew where defaults.bool(forKey: key) {
+            if key == ProfileManager.madeAgain, let library {
+                try await journal.noteLost(besides: Set(library.profiles.profiles.map(\.id)))
+            }
             try await journal.forget(categories)
             defaults.removeObject(forKey: key)
         }
