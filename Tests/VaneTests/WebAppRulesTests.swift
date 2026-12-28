@@ -158,6 +158,10 @@ final class WebAppRulesTests: XCTestCase {
         for (link, scope) in [("https://login.linear.app/", "https://linear.app/"), ("https://accounts.google.com/x", "https://www.youtube.com/")] {
             XCTAssertNil(WebAppRules.ownLink(u(link), sentTo: u("https://idp.example/?SAMLRequest=1"), scope: u(scope)), link)
         }
+        // The sign-in host's own steps, and one of its links that signs in at another site.
+        let start = u("https://accounts.google.com/a")
+        XCTAssertEqual(WebAppRules.ownLink(start, sentTo: u("https://accounts.google.com/b"), scope: u("https://mail.google.com/")), start)
+        XCTAssertFalse(WebAppRules.signsIn(u("https://accounts.google.com/o/saml2/initsso?idpid=1&spid=2"), scope: u("https://mail.google.com/")))
         // The app's own host has the sign-in's in it, and its link the way back.
         let gist = u("https://gist.github.com/"), signIn = u("https://github.com/login/oauth/authorize?client_id=1")
         XCTAssertNil(WebAppRules.ownLink(u("https://gist.github.com/auth?to=https://www.github.com/x"), sentTo: signIn, scope: gist))

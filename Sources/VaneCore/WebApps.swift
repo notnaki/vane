@@ -102,8 +102,9 @@ public enum WebAppRules {
                     || cookieMatches($0.value.flatMap { URL(string: $0) }?.host ?? "", domains: site)
             }) { return true }
         }
-        guard ["accounts", "login", "signin", "auth", "sso", "appleid", "idmsa"].contains(host.prefix { $0 != "." })
-        else { return false }
+        // A company's tile for another site (Slack in Gmail's app list) signs in there, not here.
+        guard ["accounts", "login", "signin", "auth", "sso", "appleid", "idmsa"].contains(host.prefix { $0 != "." }),
+              !url.path.hasSuffix("/initsso") else { return false }
         return cookieMatches(host, domains: cookieDomains(scopeHost: scope.host ?? ""))
     }
 
@@ -124,9 +125,10 @@ public enum WebAppRules {
     }
 
     /// The app's own `link` once a server sent it on to `url`: nil on its way to where the site
-    /// signs in. Once it is at another site, that address instead, so nothing counts as a sign-in.
+    /// signs in, unless it began there. Once it is at another site, that address instead, so
+    /// nothing counts as a sign-in.
     public static func ownLink(_ link: URL, sentTo url: URL, scope: URL) -> URL? {
-        if signsIn(url, scope: scope, redirectedFrom: link) { return nil }
+        if signsIn(url, scope: scope, redirectedFrom: link) { return signsIn(link, scope: scope) && signsIn(url, scope: scope) ? link : nil }
         return cookieMatches(url.host ?? "", domains: [registrableDomain(scope.host?.lowercased() ?? "")]) ? link : url
     }
 
