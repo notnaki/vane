@@ -68,6 +68,14 @@ import vane
               let space = store.currentSpace else { throw WorkspaceError.changed }
         return (space, store.workspaceLayout())
     }
+    /// A title its page writes again by itself (an unread count, a timer) is not a change to the setup.
+    private func unchanged(_ current: SpaceLayout, since reviewed: SpaceLayout) -> Bool {
+        var current = current
+        for i in current.tabs.indices where reviewed.tabs.indices.contains(i) {
+            current.tabs[i].title = reviewed.tabs[i].title
+        }
+        return current == reviewed
+    }
     func cancel() { cancelled = true; generation = UUID(); busy = false }
 
     private func authenticate(_ layout: SpaceLayout, then done: @escaping @MainActor () throws -> Void) {
@@ -104,7 +112,7 @@ import vane
         authenticate(reviewed) { [weak self] in
             guard let self else { return }
             let (space, current) = try source()
-            guard current == reviewed else { throw WorkspaceError.changed }
+            guard unchanged(current, since: reviewed) else { throw WorkspaceError.changed }
             let template = try library.save(name: name, space: space, layout: current, unlocked: unlocked)
             reload(); selection = template.id; saving = false; notice = "Template saved."
         }
@@ -120,7 +128,7 @@ import vane
         authenticate(reviewed) { [weak self] in
             guard let self else { return }
             let (space, current) = try source()
-            guard current == reviewed else { throw WorkspaceError.changed }
+            guard unchanged(current, since: reviewed) else { throw WorkspaceError.changed }
             try library.update(selection, space: space, layout: current, unlocked: unlocked)
             reload(); saving = false; notice = "Template updated."
         }
