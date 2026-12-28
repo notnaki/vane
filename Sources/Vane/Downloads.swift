@@ -745,7 +745,11 @@ import VaneCore
         guard acceptsRetryOrigin(download), let url = request.url else { decisionHandler(.cancel); return }
         let policy = Self.redirectPolicy(for: url, profileID: profileID)
         if policy == .allow, let item = item(for: download) { item.transfer = url; save() }
-        if policy == .cancel { refuse(download, "HTTPS-Only blocked this download: the site sent it on to an address without HTTPS.") }
+        if policy == .cancel {
+            DownloadAnswer.wait(download) { [self] yes in
+                if yes { refuse(download, "HTTPS-Only blocked this download: the site sent it on to an address without HTTPS.") }
+            }
+        }
         decisionHandler(policy)
     }
 

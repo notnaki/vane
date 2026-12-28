@@ -505,7 +505,7 @@ struct Article: Hashable, Identifiable {
       // Only inside the article: a page wrapper with a generic class like sidebar must not hide it all.
       const skip = node.closest('nav,aside,footer,form,figure figcaption,#toc,.toc,.vector-toc,[role=navigation],.navbox,.reflist,.mw-editsection,.infobox,.hatnote,.sidebar,.metadata');
       if (skip && best.contains(skip)) continue;
-      if (whole?.contains(node) || (node.tagName === 'P' && !shown(node))) continue;
+      if (whole?.contains(node) || (node.tagName !== 'LI' && !shown(node))) continue;
       // An item with a list of its own: its words here, that list's items after it.
       const lists = node.tagName === 'LI' ? [...node.querySelectorAll('ul,ol')].filter(l => l.parentElement.closest('li') === node) : [];
       if (lists.length && [...node.querySelectorAll('p')].some(p => p.closest('li') === node)) continue;

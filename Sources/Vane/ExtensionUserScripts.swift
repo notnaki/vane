@@ -53,10 +53,24 @@ import WebKit
     }
 
     package func save(_ path: String, scripts: [[String: Any]], worlds: [[String: Any]]) throws {
+        try store(path, scripts: scripts, worlds: worlds)
+        apply()
+    }
+
+    /// An update from iCloud drops the scripts the extension registered, as any other does: it
+    /// registers them again. Also in a profile that is not open.
+    package static func updated(_ path: String, profileID: UUID) throws {
+        let running = ExtensionHost.running(for: profileID)?.userScripts
+        let own = running ?? ExtensionUserScripts(profileID: profileID), kept = own.saved(path)
+        guard !kept.scripts.isEmpty else { return }
+        try own.store(path, scripts: [], worlds: kept.worlds)
+        running?.apply()
+    }
+
+    private func store(_ path: String, scripts: [[String: Any]], worlds: [[String: Any]]) throws {
         var all = UserDefaults.vane.dictionary(forKey: storeKey) ?? [:]
         all[path] = try JSONSerialization.data(withJSONObject: ["scripts": scripts, "worlds": worlds], options: [.sortedKeys])
         UserDefaults.vane.set(all, forKey: storeKey)
-        apply()
     }
 
     package static func world(runtimeID: String, script: [String: Any]) -> WKContentWorld {

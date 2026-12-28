@@ -188,6 +188,9 @@ import XCTest
         let result = try await extraction("<article><div class='body__inner-container'><p>FIRST \(prose)</p><p class='paywall'>SECOND \(prose)</p><p class='paywall'>THIRD \(prose)</p></div></article>")
         let text = Reader.plainText(result.nodes)
         XCTAssertTrue(text.contains("FIRST") && text.contains("SECOND") && text.contains("THIRD"), text)
+        // Also under a cookie notice that stops the page scrolling, and beside a wall nobody sees.
+        let read = try await extraction("<style>html{overflow:hidden;height:100%}</style><main><div class='article-content has-ads'><p>FIRST \(prose)</p><p class='paywall'>SECOND \(prose)</p></div></main><div class='paywall-overlay' style='position:fixed;inset:0;opacity:0'>Subscribe</div>")
+        XCTAssertTrue(Reader.plainText(read.nodes).contains("SECOND"))
         // Those a site keeps from you are not shown here either.
         for (box, over) in [("style='height:60px;overflow:hidden'", ""), ("style='filter:blur(8px)'", ""),
                             ("", "<div class='paywall-modal' style='position:fixed;inset:0'>Subscribe</div>")] {

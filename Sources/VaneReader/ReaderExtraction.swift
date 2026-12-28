@@ -431,7 +431,7 @@ extension Reader {
       // Not `paywall`: search engines ask for that class on the article's own paragraphs, see `withheld`.
       var FURNITURE = /(^|[\s_-])(comments?|related|sidebar|share|social|newsletter|subscribe|popup|modal|cookie|breadcrumb|advert(?:isement)?|ads?|recirc|promo|sponsor|navigation|menu)(?=$|[\s_-])/i;
       // Never the story, however long.
-      var OTHERS = /(^|[\s_-])(comments?|related|recirc|advert(?:isement)?|ads?)(?=$|[\s_-])/i;
+      var OTHERS = /(^|[\s_-])(comments?|related|recirc)(?=$|[\s_-])/i;
       var GOOD = /article|body|content|entry|hentry|h-entry|main|page|post|text|blog|story|prose/i;
       // XHTML (and SVG inside HTML) report lowercase tagName; every check below is uppercase.
       function T(e) { return e && e.tagName ? e.tagName.toUpperCase() : ''; }
@@ -485,19 +485,23 @@ extension Reader {
       // Text for subscribers that the site keeps from this reader: a box over the page, or it is
       // cut off, blurred or see-through. What a page does not show, Reader does not either.
       var walls = new WeakMap(), barrier;
+      var paywalled = !!document.querySelector('body [class*="paywall" i],body [id*="paywall" i]');
       function withheld(e) {
+        if (!paywalled) { return false; }
         var box = e.closest('body [class*="paywall" i],body [id*="paywall" i]');
         if (!box || !/(^|[\s_-])paywall(?=$|[\s_-])/i.test(sig(box)) || (semanticMain && box.contains(semanticMain))) { return false; }
         if (walls.has(box)) { return walls.get(box); }
         if (barrier === undefined) {
           barrier = Array.from(document.querySelectorAll('[class*="paywall" i],[id*="paywall" i],[class*="barrier" i],[id*="barrier" i]')).some(function (b) {
-            var r = b.getBoundingClientRect();
-            return !hidden(b) && /fixed|absolute|sticky/.test(getComputedStyle(b).position) && r.height > 0
-              && r.height >= innerHeight / 2 && r.width >= innerWidth / 2;
+            var r = b.getBoundingClientRect(), style = getComputedStyle(b);
+            return !hidden(b) && /fixed|absolute|sticky/.test(style.position) && parseFloat(style.opacity) >= 0.2 && r.height > 0
+              && Math.min(r.bottom, innerHeight) - Math.max(r.top, 0) >= innerHeight / 2
+              && Math.min(r.right, innerWidth) - Math.max(r.left, 0) >= innerWidth / 2;
           });
         }
         var value = barrier;
-        for (var b = box; b && !value; b = b.parentElement) {
+        // Not the page: a cookie notice cuts that off too, to stop it scrolling.
+        for (var b = box; b !== document.body && !value; b = b.parentElement) {
           var style = getComputedStyle(b);
           value = parseFloat(style.opacity) < 0.2 || /blur/.test(style.filter)
             || (/hidden|clip/.test(style.overflowY) && b.scrollHeight > b.clientHeight + 40);

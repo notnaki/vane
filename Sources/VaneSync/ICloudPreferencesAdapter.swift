@@ -694,13 +694,8 @@ import WebKit
         }
         if updatesOwners {
             try ExtensionHost.reloadICloudInstallations(profileID: profile)
-            let host = ExtensionHost.running(for: profile)
-            // The user scripts it registered go with the old version, as in any other update.
-            if let host, existing?.value.version != record.version {
-                let kept = host.userScripts.saved(path)
-                if !kept.scripts.isEmpty { try host.userScripts.save(path, scripts: [], worlds: kept.worlds) }
-            }
-            if staysOn { host?.begin(path) }
+            if existing?.value.version != record.version { try ExtensionUserScripts.updated(path, profileID: profile) }
+            if staysOn { ExtensionHost.running(for: profile)?.begin(path) }
         }
     }
 

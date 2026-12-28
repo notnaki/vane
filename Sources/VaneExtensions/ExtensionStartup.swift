@@ -84,7 +84,13 @@ import vane
 
     static func answer(_ operation: String, _ arguments: [String: Any], extras: ExtensionExtrasState,
                        for context: WKWebExtensionContext, profileID: UUID) throws -> Any {
-        let owner = context.uniqueIdentifier, now = Date.now.chromeTime
+        let owner = context.uniqueIdentifier, now = Date.now.chromeTime, version = context.webExtension.version ?? ""
+        /// The version that ran here last, if it was another one: the update came through iCloud, or
+        /// while the extension was off.
+        func earlier() -> String? {
+            let last = state(owner: owner, profileID: profileID).version
+            return last.isEmpty || last == version ? nil : last
+        }
         func change(_ body: (inout State) -> Void) { update(owner: owner, profileID: profileID, body) }
         switch operation {
         case "startup.awake":
@@ -93,15 +99,17 @@ import vane
             extras.restored.remove(ObjectIdentifier(context))
             return NSNull()
         case "startup.installed":
-            guard arguments["reason"] as? String == "install" else { change { $0.installed = true }; return arguments }
             let known = state(owner: owner, profileID: profileID).installed
-            change { $0.installed = true }
-            let previous = extras.replacedVersions.removeValue(forKey: ObjectIdentifier(context))
-            guard known else { return arguments }
+            let previous = extras.replacedVersions.removeValue(forKey: ObjectIdentifier(context)) ?? earlier()
+            change { state in
+                state.installed = true
+                if state.menus.isEmpty, state.alarms.isEmpty { state.version = version }   // else "startup.restore" does
+            }
+            guard known, arguments["reason"] as? String == "install" else { return arguments }
             return previous.map { ["reason": "update", "previousVersion": $0] as [String: Any] } ?? NSNull()
         case "startup.restore":
             guard extras.restored.insert(ObjectIdentifier(context)).inserted else { return NSNull() }
-            let version = context.webExtension.version ?? ""
+            if extras.replacedVersions[ObjectIdentifier(context)] == nil { extras.replacedVersions[ObjectIdentifier(context)] = earlier() }
             // An update from a folder can keep its version.
             let updated = extras.replacedVersions[ObjectIdentifier(context)] != nil
             change { state in
