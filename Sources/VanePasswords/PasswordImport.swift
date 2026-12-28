@@ -12,7 +12,8 @@ package enum CSV {
 
     /// Validate the whole document before a caller saves any credentials. Errors identify
     /// structure only, never field contents (even a malformed header may contain a secret).
-    package static func parse(_ input: String, checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws -> [[String]] {
+    package static func parse(_ input: String, separator: Unicode.Scalar = ",",
+                              checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws -> [[String]] {
         // Unicode scalars, not Characters: a comma or quote followed by a combining mark or a
         // zero-width joiner is one Character, and the separator would vanish into the field.
         let text = Array((input.hasPrefix("\u{FEFF}") ? String(input.dropFirst()) : input).unicodeScalars)
@@ -28,7 +29,7 @@ package enum CSV {
                     if i + 1 < text.count, text[i + 1] == "\"" { field.append("\""); i += 1 }
                     else { quoted = false; closed = true }
                 } else { field.append(c) }
-            } else if c == "," {
+            } else if c == separator {
                 finishField()
             } else if Character(c).isNewline {
                 if c == "\r", i + 1 < text.count, text[i + 1] == "\n" { i += 1 }
@@ -73,7 +74,10 @@ extension PasswordImport {
 
     /// Returns the usable entries plus the count of rows dropped (no password, or no host).
     package static func parse(_ text: String, checkCancellation: () throws -> Void = { try Task.checkCancellation() }) throws -> (entries: [Entry], skipped: Int) {
-        let rows = try CSV.parse(text, checkCancellation: checkCancellation)
+        // Excel and Numbers save a CSV with semicolons where the comma is the decimal sign.
+        let top = text.prefix { !$0.isNewline }
+        let rows = try CSV.parse(text, separator: top.contains(";") && !top.contains(",") ? ";" : ",",
+                                 checkCancellation: checkCancellation)
         guard let header = rows.first else { throw Failure("the file is empty") }
         let cols = header.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
         func index(_ names: [String]) -> Int? { cols.firstIndex { names.contains($0) } }

@@ -186,6 +186,12 @@ import SQLite3
         }
     }
 
+    func testPasswordFileSavedByExcelWithSemicolons() throws {
+        let csv = "\u{FEFF}Title;URL;Username;Password\r\nShop;https://a.invalid;jürgen;\"a;b\"\"c,d\"\r\n"
+        let entry = try XCTUnwrap(PasswordImport.parse(csv).entries.first)
+        XCTAssertEqual([entry.host, entry.account, entry.password], ["a.invalid", "jürgen", "a;b\"c,d"])
+    }
+
     func testPasswordUsernameWinsOverAnEarlierEmailColumn() throws {
         let csv = Export.csv([["url", "email", "username", "password"], ["https://a.invalid", "ada@mail.invalid", "ada", "1"],
                               ["https://b.invalid", "bob@mail.invalid", "", "2"], ["https://c.invalid", "", "", "3"]])
