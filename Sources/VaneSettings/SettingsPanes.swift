@@ -572,7 +572,9 @@ struct ProfilesPane: View {
     private var searchCard: some View {
         SettingsCard {
             SettingsRow("Search engine", icon: "magnifyingglass", tint: .blue) {
-                Picker("Search engine", selection: $engineID) {
+                // The engine searches use, also while the saved one is missing here. Saved only when
+                // chosen: iCloud would carry a default written by a look at this pane as a choice.
+                Picker("Search engine", selection: Binding(get: { _ = engineID; return Search.current.id }, set: { engineID = $0 })) {
                     ForEach(Search.all) { Text($0.name).tag($0.id) }
                 }
                 .labelsHidden().frame(width: 145, alignment: .trailing)
@@ -653,7 +655,6 @@ struct ProfilesPane: View {
         askWhereToSave = DownloadLocation.askEveryTime(for: profile.id)
         screenshotsInMedia = EaselHooks.screenshotsOn()
         archiveAfter = Prefs.archiveAfter
-        engineID = Search.current.id
     }
 
     /// "1 Space", not "1 Spaces".
@@ -814,7 +815,7 @@ struct SearchPane: View {
         Pane {
             SettingsCard {
                 SettingsRow("Search engine", icon: "magnifyingglass", tint: .blue) {
-                    Picker("Search engine", selection: $engineID) {
+                    Picker("Search engine", selection: Binding(get: { _ = engineID; return Search.current.id }, set: { engineID = $0 })) {
                         ForEach(engines) { Text($0.name).tag($0.id) }
                     }
                     .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
@@ -830,7 +831,6 @@ struct SearchPane: View {
                         Button {
                             Search.remove(engine)
                             engines = Search.all
-                            engineID = Search.current.id
                         } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                             .accessibilityLabel("Remove the engine \(engine.name)")
