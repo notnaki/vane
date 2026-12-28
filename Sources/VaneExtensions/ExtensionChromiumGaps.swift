@@ -72,6 +72,11 @@ import vane
           const areas = [storage.local, storage.sync, storage.session].filter(Boolean);
           for (const area of areas) {
             exposeMethods(area, ['get', 'set', 'remove', 'clear', 'getBytesInUse', 'getKeys']);
+            // Asked to remove no keys, WebKit removes none but tells every listener that all of them went.
+            const {remove, set} = area;
+            if (typeof remove === 'function' && typeof set === 'function' && Object.isExtensible(area))
+              Object.defineProperty(area, 'remove', {configurable: true, enumerable: true, writable: true, value: (keys, ...rest) =>
+                Array.isArray(keys) && !keys.length ? set.call(area, {}, ...rest) : remove.call(area, keys, ...rest)});
             if (area.getKeys !== undefined || typeof area.get !== 'function' || !Object.isExtensible(area)) continue;
             Object.defineProperty(area, 'getKeys', {configurable: true, enumerable: true, value: callback => {
               if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Expected a callback');

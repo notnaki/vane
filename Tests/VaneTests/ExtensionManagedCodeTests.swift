@@ -133,9 +133,15 @@ import XCTest
             await area.set({first: 1, second: false});
             const before = await area.getKeys();
             await area.remove('first');
-            return [before.sort(), await area.getKeys()];
+            const left = await area.getKeys(), heard = [];
+            // Removing nothing changes nothing, so the next change is the first one heard.
+            browser.storage.onChanged.addListener(changes => heard.push(...Object.keys(changes).filter(key => key !== 'first')));
+            await area.remove([]);
+            await area.set({third: 1});
+            for (let i = 0; i < 500 && !heard.includes('third'); i++) await new Promise(done => setTimeout(done, 10));
+            return [before.sort(), left, heard];
             """, arguments: [:], in: nil, contentWorld: .page)
-        XCTAssertEqual(result as? [[String]], [["first", "second"], ["second"]])
+        XCTAssertEqual(result as? [[String]], [["first", "second"], ["second"], ["third"]])
     }
 
     func testSourceEditsDoNotApplyOnRestore() async throws {
