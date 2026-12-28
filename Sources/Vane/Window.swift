@@ -3113,13 +3113,14 @@ extension TabStore {
                 // currentURL, not web.url: a suspended tab has no live page and would
                 // otherwise drop out of its own session.
                 // A pin or favourite on a page that can't come back (a local file, an
-                // extension's page) comes back at its home: the row itself must not go.
+                // extension's page) comes back at its home: the row itself must not go. Nor can
+                // such a page be the home: a backup refuses it, and the next launch can't open it.
                 let pages: [URL?] = [tab.currentURL, tab.stays ? tab.homeURL : nil]
                 guard let u = pages.lazy.compactMap({ $0 }).first(where: { TabAddress.restorable($0) }) else { return nil }
                 let snap = u == tab.currentURL ? tab.snapshot
                     : Parked(title: TabStore.homeTitle(known: tab.history.title(for: u), url: u))
                 return (Entry(id: tab.id.uuidString, url: u.absoluteString, title: snap.title,
-                              kind: tab.kind, home: tab.homeURL?.absoluteString, customName: tab.workspaceName,
+                              kind: tab.kind, home: TabStore.pinURL(tab.homeURL), customName: tab.workspaceName,
                               needsRecovery: tab.needsRecovery ? true : nil, lastUsed: tab.lastUsed), snap.state)
             }
             byProfile[store.profileID, default: []]

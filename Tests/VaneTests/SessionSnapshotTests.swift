@@ -140,13 +140,20 @@ import XCTest
         pin.park(url: blank, Parked())
         let today = store.newBlankTab(focus: false)
         today.park(url: blank, Parked())
+        // Pinned at a local file, then a link in it followed: the file can't be its home later.
+        let wandered = store.newBlankTab(focus: false, as: .pinned)
+        wandered.park(url: URL(string: "file:///tmp/pinned.pdf")!, Parked())
+        wandered.park(url: home, Parked(title: "Home"))
+        XCTAssertEqual(wandered.homeURL?.isFileURL, true)
 
         XCTAssertTrue(Session.enqueueSave())
         let flushed = await Session.flushPersistence()
         XCTAssertTrue(flushed)
         let rows = try XCTUnwrap(Session.load(ProfileManager.sessionURL(for: profile, in: Store.directory))).snapshot.windows.flatMap { $0 }
-        XCTAssertEqual(rows.map(\.id), [pin.id.uuidString])
-        XCTAssertEqual(rows.map(\.url), [home.absoluteString])
+        XCTAssertEqual(rows.map(\.id), [pin.id.uuidString, wandered.id.uuidString])
+        XCTAssertEqual(rows.map(\.url), [home.absoluteString, home.absoluteString])
+        let homes: [String?] = [home.absoluteString, nil]
+        XCTAssertEqual(rows.map(\.home), homes)
         XCTAssertNil(rows.first?.state)
     }
 
