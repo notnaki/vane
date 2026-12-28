@@ -92,7 +92,9 @@ struct SpaceTemplatesSheet: View {
                         }
                     } else {
                         ContentUnavailableView("No setup selected", systemImage: "rectangle.stack",
-                            description: Text("Save your current Space, or choose a template on the left."))
+                            description: Text(model.request.creatingSpace
+                                ? "Choose a template on the left. To make one, use Save Space as Template… in a Space’s menu."
+                                : "Save your current Space, or choose a template on the left."))
                             .frame(maxWidth: .infinity, minHeight: 280)
                     }
                 }
