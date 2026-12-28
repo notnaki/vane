@@ -30,6 +30,16 @@ import SwiftUI
         set { UserDefaults.vane.set(newValue, forKey: "restoreSession") }
     }
 
+    /// Vane quits by itself for an update, so what was open comes back once whatever the
+    /// setting above says, as in Chrome. The quit writes it, the next launch takes it.
+    package static var restoresAfterUpdate: Bool {
+        get { UserDefaults.vane.bool(forKey: "restoresAfterUpdate") }
+        set {
+            if newValue { UserDefaults.vane.set(true, forKey: "restoresAfterUpdate") }
+            else { UserDefaults.vane.removeObject(forKey: "restoresAfterUpdate") }
+        }
+    }
+
     /// Settings › Advanced: what a launch after an unclean exit does. "continue" reopens the
     /// saved windows without asking, loading fresh pages when shown; "fresh" opens
     /// one empty window; "ask" is the old alert, for whoever wants to be asked.

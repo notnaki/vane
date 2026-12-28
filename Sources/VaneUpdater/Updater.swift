@@ -1326,10 +1326,12 @@ extension Release {
     func relaunchForQuit() async -> Bool {
         guard let target = relaunchTarget else { return true }
         relaunchTarget = nil
+        Prefs.restoresAfterUpdate = true
         do {
             try await Self.launchAfterExit(target)
             return true
         } catch {
+            Prefs.restoresAfterUpdate = false
             NSLog("[vane] relaunch helper failed: %@", error.localizedDescription)
             Toasts.stick("Update installed — quit and reopen Vane", id: toastID)
             return false
