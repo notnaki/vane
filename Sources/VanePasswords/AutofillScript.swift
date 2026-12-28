@@ -381,15 +381,18 @@ import vane
         function revealed(el) {
           return el.type === 'text' && wasShown.has(el) && (!!passwordPurpose(el) || namedPassword(el));
         }
-        function namedPassword(el) {
+        function namedPassword(el) { return saysPassword(named(el)); }
+        function saysPassword(text) {
           // Escaped: one wide letter doubles what the whole script takes in every page.
-          return /pass|pwd|senha|contrase|kennwort|parol|sifre|\\u015fifre|wachtwoord|hasl|heslo|jelsz|\\u043f\\u0430\\u0440\\u043e\\u043b\\u044c|\\u5bc6\\u7801|\\u5bc6\\u78bc/i.test(named(el));
+          return /pass|pwd|senha|contrase|kennwort|parol|sifre|\\u015fifre|wachtwoord|hasl|heslo|jelsz|\\u043f\\u0430\\u0440\\u043e\\u043b\\u044c|\\u5bc6\\u7801|\\u5bc6\\u78bc/i.test(text);
         }
         function named(el) { return el.name + ' ' + el.id + ' ' + (el.getAttribute('aria-label') || ''); }
-        // Whether anything calls it a password, and what else it goes by: tells the code after a
-        // sign-in from the password asked for again.
+        // Whether anything calls it a password, its label too, and what else it goes by: tells the
+        // code after a sign-in from the password asked for again. One with no name is itself alone.
         function askedFor(p) {
-          return { named: !!p.user || !!passwordPurpose(p.pass) || namedPassword(p.pass), field: named(p.pass).trim() };
+          var says = Array.from(p.pass.labels || []).map(function (label) { return label.textContent; }).join(' ') + ' ' + p.pass.placeholder;
+          return { named: !!p.user || !!passwordPurpose(p.pass) || namedPassword(p.pass) || (saysPassword(says) && !/code|one.?time/i.test(says)),
+            field: named(p.pass).trim() || '#' + fieldID(p.pass) };
         }
         // A trap for robots or another step's field can sit hidden next to the real one.
         function shownFirst(list, test, scrolled) {
@@ -788,7 +791,7 @@ import vane
           var p = pair(rootFor(el), true, true);
           if (!p || !p.pass || !p.pass.value) return;
           if (otherWay) dropFormless();
-          formless = { form: p.pass.form, pass: p.pass, scrolled: !shown(p.pass), token: token(p), asked: askedFor(p),
+          formless = { form: p.pass.form, pass: p.pass, scrolled: !shown(p.pass), y: window.scrollY, token: token(p), asked: askedFor(p),
             account: p.user ? p.user.value : carriedAccount(p),
             guess: p.guess, lone: p.lone, password: p.pass.value, current: p.current, sets: p.sets, at: Date.now() };
           formless.held = window === topWindow && !frameCopy && !otherWay && lastOffered !== signatureOf(formless);
@@ -799,8 +802,8 @@ import vane
           var a = formless;
           if (!a) return;
           if (Date.now() - a.at > 30000) { dropFormless(); return; }
-          // A sheet that slid away below is gone, unless its field was out of sight at the press.
-          if (a.pass.isConnected && shown(a.pass, a.scrolled)) return;
+          // A sheet that slid away below is gone; a field out of sight at the press, or scrolled away since, is not.
+          if (a.pass.isConnected && shown(a.pass, a.scrolled || a.y !== window.scrollY)) return;
           // A password still on screen is a retry, an error or a re-render: not a success.
           if (passwords.some(function (el) { return el !== a.pass && el.isConnected && shown(el); })) { dropFormless(); return; }
           formless = null;

@@ -359,14 +359,14 @@ private final class PasswordReadGate: @unchecked Sendable {
         reader.matches = { _, _ in [] }
         reader.password = { _, _, _ in "saved" }
         reader.revision = { _, _, _ in nil }
-        for (field, again) in [("code", false), ("pin", true)] {
+        for (sent, field, again) in [("pin", "code", false), ("pin", "pin", true), ("#3", "#1", true)] {
             let tab = try await loadedTab(reader: reader)
             defer { tab.tearDown() }
             func post(_ body: String) async throws {
                 _ = try await script(tab.web, "window.webkit.messageHandlers.vanepw.postMessage({mainDocument:true,named:false,\(body)}); 0")
                 try await Task.sleep(for: .milliseconds(150))
             }
-            try await post("account:'ada',password:'changed',attempt:'one',signIn:true,field:'pin'")
+            try await post("account:'ada',password:'changed',attempt:'one',signIn:true,field:'\(sent)'")
             XCTAssertEqual(tab.pendingSave?.password, "changed")
             try await show("https://worker.invalid/next", in: tab)
             try await post("ready:true,target:'a:password:b',field:'\(field)'")
