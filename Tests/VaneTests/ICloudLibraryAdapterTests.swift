@@ -294,6 +294,31 @@ import VaneCore
         }
     }
 
+    func testAPageDeletedOnAnotherMacIsNoClosedTabHere() async throws {
+        let (_, _, manager, adapter) = try fixture()
+        let pid = manager.profiles[0].id
+        let store = adapter.localStore(for: pid)
+        let pages = [URL(string: "https://gone.example/")!, URL(string: "https://kept.example/")!]
+        defer { ClosedTabs.forget(profileID: pid) }
+        for page in pages {
+            XCTAssertTrue(store.record(page, title: ""))
+            let tab = Tab(url: nil, isPrivate: false, profileID: pid)
+            tab.restore(url: page, home: nil, parked: Parked())
+            ClosedTabs.push(tab)
+            tab.tearDown()
+        }
+        let visits = try await store.captureICloud([.history], profile: pid)
+        func address(_ item: ICloudItem) -> String? { item.fields["url"].flatMap { try? JSONDecoder().decode(String.self, from: $0) } }
+        let gone = try XCTUnwrap(visits.first { address($0) == pages[0].absoluteString })
+        // What the other Mac sends names the visit, not the page.
+        let deletion = ICloudItem(category: .history, id: gone.id, profileID: pid, parentID: nil, fields: [:])
+        try await ICloudApplyContext.$baseline.withValue([gone.key: gone]) {
+            try await store.applyICloud(deletion, deleting: true)
+        }
+        XCTAssertEqual(store.history().map(\.url), [pages[1].absoluteString])
+        XCTAssertEqual(ClosedTabs.stack.filter { $0.profileID == pid }.map(\.url), [pages[1]])
+    }
+
     /// One Mac files a bookmark while another deletes the folder: it was in no list but All.
     func testABookmarkWhoseFolderIsGoneIsUnfiled() async throws {
         let (_, _, manager, adapter) = try fixture()

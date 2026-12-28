@@ -1765,7 +1765,15 @@ extension Store {
             _ = await flushPendingWrites()
             throw error
         }
-        if item.category == .history { NotificationCenter.default.post(name: Self.historyChanged, object: self) }
+        if item.category == .history {
+            NotificationCenter.default.post(name: Self.historyChanged, object: self)
+            // Deleted on another Mac: as after a delete on this one, no icon or closed tab keeps naming the page.
+            if deleting, let profileID,
+               let page = baseline[item.key]?.fields["url"].flatMap({ try? JSONDecoder().decode(String.self, from: $0) }),
+               connection.historyPage(page) == nil {
+                HistoryWindow.forgetTraces(profileID, pages: [page], sites: sitesGone(from: [page]))
+            }
+        }
         if item.category == .bookmarks {
             if let profileID { BookmarkManager.refresh(profileID: profileID) }
             NotificationCenter.default.post(name: Self.bookmarksChanged, object: self)
