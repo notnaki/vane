@@ -5,6 +5,15 @@ import WebKit
 extension PageCapture {
     /// PDF rendering includes the document outside the viewport without moving the live page.
     package static func fullPage(in web: WKWebView) async throws -> NSImage {
+        // A lazy picture nobody has scrolled to has not been loaded, and would be a blank space.
+        // Asked for now, before measuring, and waited for a little.
+        _ = try? await web.callAsyncJavaScript("""
+            const waiting = [...document.querySelectorAll('img[loading="lazy" i]')]
+                .filter(image => !image.complete && image.getClientRects().length);
+            for (const image of waiting) image.loading = 'eager';
+            await Promise.race([Promise.allSettled(waiting.map(image => image.decode())),
+                                new Promise(done => setTimeout(done, 3000))]);
+            """, contentWorld: .defaultClient)
         let dimensions: [Double] = try await withCheckedThrowingContinuation { continuation in
             web.evaluateJavaScript("""
             (() => {
