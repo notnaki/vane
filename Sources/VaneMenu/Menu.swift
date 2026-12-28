@@ -98,6 +98,15 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     NSMenuItem(title: title, action: action, keyEquivalent: "")
 }
 
+/// Chrome's and Arc's ⇧⌘V, beside Safari's ⌥⇧⌘V, which is the one the menu shows.
+@MainActor private func pasteAndMatchStyleAsInChrome() -> NSMenuItem {
+    let twin = Standard.item("Paste and Match Style")
+    twin.keyEquivalentModifierMask = [.command, .shift]
+    twin.isHidden = true
+    twin.allowsKeyEquivalentWhenHidden = true
+    return twin
+}
+
 /// The window ⌘M would put in the Dock right now, or nil when there is none. The key window
 /// when it can go in the Dock, the window behind it when a Peek — borderless, key, and a
 /// child of that window — is in front, and the frontmost browser window when there is no key
@@ -795,6 +804,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         Standard.item("Copy"),
         Standard.item("Paste"),
         Standard.item("Paste and Match Style"),
+        pasteAndMatchStyleAsInChrome(),
         standard("Delete", #selector(NSText.delete(_:))),
         Standard.item("Select All"),
         .separator(),
