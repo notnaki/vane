@@ -107,26 +107,24 @@ import XCTest
                        "pages that keep sending each other back to http are a loop")
     }
 
-    func testANameTypedWithoutASchemeIsOfferedHTTPWhenHTTPSDoesNotAnswer() {
-        func typed(_ text: String) -> URL? {
-            Search.url(for: text).map { HTTPSOnly.typed(text, target: $0, profileID: normal, now: now) }
+    func testANameTypedWithoutASchemeIsOfferedHTTPWhenHTTPSDoesNotAnswer() throws {
+        func typed(_ text: String) throws -> (url: URL, upgraded: Bool) {
+            HTTPSOnly.typed(text, target: try XCTUnwrap(Search.url(for: text)), profileID: normal)
         }
-        func offered(_ url: URL) -> URL? { HTTPSOnly.downgradeOffer(after: timeout, url: url, profileID: normal, now: now) }
-        XCTAssertEqual(typed("https://probe.example/path"), https)
-        XCTAssertNil(offered(https), "https was asked for by name")
-        XCTAssertEqual(typed("probe.example/path"), https)
-        XCTAssertEqual(offered(https), http)
-        _ = typed("github.com")
-        XCTAssertNil(offered(URL(string: "https://github.com")!), "it asked for https only")
-        if let search = typed("two words"), let host = search.host {
-            XCTAssertNil(offered(URL(string: "https://\(host)/")!), "the search engine was not typed")
-        }
-        HTTPSOnly.enabled = false
-        XCTAssertEqual(offered(https), http)
-        XCTAssertNil(offered(https), "tried once, not round and round")
-        HTTPSOnly.enabled = true
+        func offered(typed: Bool) -> URL? { HTTPSOnly.downgradeOffer(after: timeout, url: https, typed: typed, profileID: normal, now: now) }
+        let name = try typed("probe.example/path")
+        XCTAssertEqual(name.url, https)
+        XCTAssertTrue(name.upgraded)
+        XCTAssertFalse(try typed("https://probe.example/path").upgraded, "https was asked for by name")
+        XCTAssertFalse(try typed("github.com").upgraded, "it asked for https only")
+        XCTAssertFalse(try typed("two words").upgraded, "the search engine was not typed")
+        XCTAssertEqual(offered(typed: true), http)
+        XCTAssertNil(offered(typed: false), "another load of the site was never upgraded")
         HTTPSOnly.allow(host: "probe.example", profileID: normal)
-        XCTAssertEqual(typed("probe.example/path"), http, "already agreed to")
+        XCTAssertEqual(try typed("probe.example/path").url, http, "already agreed to")
+        HTTPSOnly.forget(host: "probe.example", profileID: normal)
+        HTTPSOnly.noteCommitted(https, profileID: normal, now: now)
+        XCTAssertNil(offered(typed: true), "it has a page on https")
     }
 
     func testUpgradeAttemptsStayWithinTheirBrowsingSession() {

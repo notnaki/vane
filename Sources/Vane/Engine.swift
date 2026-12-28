@@ -1525,6 +1525,8 @@ package struct TitleReveal: Equatable, Sendable {
     var leaving: LeaveRequest?
     /// The load Stop ended, until its failure arrives or something else is asked for.
     private weak var stoppedLoad: WKNavigation?
+    /// The load of a typed name that Vane, not the user, chose https for, until the site answers.
+    private weak var typedUpgrade: WKNavigation?
     /// What armed `provisional`: the url Vane asked for, or the main-frame action allowed.
     private var provisionalTarget: URL?
     /// Whether the main-frame action last allowed was a plain GET, safe to ask for again.
@@ -2078,7 +2080,10 @@ package struct TitleReveal: Equatable, Sendable {
     func go(_ input: String) {
         guard let target = Search.url(for: input) else { return }
         editing = false
-        go(HTTPSOnly.typed(input, target: target, profileID: profileID))
+        let typed = HTTPSOnly.typed(input, target: target, profileID: profileID)
+        let before = navigationState.active
+        go(typed.url)
+        typedUpgrade = typed.upgraded && navigationState.active !== before ? navigationState.active : nil
     }
 
     /// Only ever over https — filling a saved password into a plaintext page hands it to
@@ -2762,7 +2767,7 @@ package struct TitleReveal: Equatable, Sendable {
         if continueWithoutWorker(after: error, navigation: navigation, in: w) { return }
         continuedWithoutWorker = false
         failedForm = provisionalForm
-        show(error, in: w, requested: provisionalTarget)
+        show(error, in: w, requested: provisionalTarget, typed: navigation === typedUpgrade)
     }
 
     /// Under memory pressure WebKit stops a site's service worker the moment its last page
@@ -2784,6 +2789,7 @@ package struct TitleReveal: Equatable, Sendable {
 
     package func webView(_ w: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
         guard ownsNavigation(navigation, in: w) else { return }
+        typedUpgrade = nil
         certificateNavigation = navigation
         certificateDestinationURL = w.url
         provisionalForm = nil   // the site has it
@@ -2794,7 +2800,8 @@ package struct TitleReveal: Equatable, Sendable {
     /// loadSimulatedRequest, not loadHTMLString: it leaves the failed url in the address bar
     /// and in `location`, so the page's own Try Again button retries the right thing.
     /// `requested`: what was being loaded, for an error that names no URL.
-    func show(_ error: Error, in w: WKWebView, requested: URL? = nil) {
+    /// `typed`: it was what `typedUpgrade` loads.
+    func show(_ error: Error, in w: WKWebView, requested: URL? = nil, typed: Bool = false) {
         guard w === existingWeb, !tornDown, !suspended else { return }
         guard ErrorPage.shouldShow(error) else {
             // Nothing to draw and nothing coming: the navigation was cancelled — by a
@@ -2809,12 +2816,12 @@ package struct TitleReveal: Equatable, Sendable {
         // An https attempt we made ourselves that never connected. The honest page is the
         // https-only interstitial, which offers a way through; "the secure connection
         // failed" offers none.
-        let http = HTTPSOnly.downgradeOffer(after: error, url: failed, profileID: profileID)
+        let http = HTTPSOnly.downgradeOffer(after: error, url: failed, typed: typed, profileID: profileID)
         openPortal(after: error, in: w, shown: (http ?? failed).host)
         leaveAgreed = true   // the page let the failed navigation go already
         if let http {
             // With the mode off nobody asked to be stopped: a typed name is tried on http, as in other browsers.
-            guard HTTPSOnly.enabled else { expectNavigation(w.load(URLRequest(url: http))); return }
+            if typed, !HTTPSOnly.enabled { expectNavigation(w.load(URLRequest(url: http))); return }
             let sentinel = HTTPSOnly.sentinel(for: http)!
             navigationState.simulated = w.loadSimulatedRequest(URLRequest(url: http),
                                    responseHTML: HTTPSOnly.interstitial(for: http, sentinel: sentinel, in: w))
@@ -2830,10 +2837,11 @@ package struct TitleReveal: Equatable, Sendable {
 
     /// A Wi-Fi network that wants a login first: this tab opens its login page. The check
     /// takes up to 5 s; if by then you've gone elsewhere (another site), the tab is left alone.
-    package func openPortal(after error: Error, in w: WKWebView, shown: String?) {
+    /// `certificate`: the load whose certificate is being asked about, which Go Back ends.
+    package func openPortal(after error: Error, in w: WKWebView, shown: String?, certificate: URL? = nil) {
         CaptivePortal.check(after: error) { [weak self, weak w] portal in
             guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended,
-                  w.url?.host == shown else { return false }
+                  w.url?.host == shown, certificate == nil || self.certificateNavigationURL == certificate else { return false }
             self.portalChain = true
             self.leaveAgreed = true   // the page let the failed navigation go already
             w.load(URLRequest(url: portal))

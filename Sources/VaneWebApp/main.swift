@@ -872,7 +872,7 @@ import WebKit
         if action.navigationType == .other, let url = action.request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
            action.responds(to: NSSelectorFromString("_hasOpener")), !says("_hasOpener", action),
            !WebAppRules.staysInApp(url, scope: scope, page: w === web ? shown[ObjectIdentifier(w)] : nil),
-           !WebAppRules.signsIn(url, scope: scope, redirectedFrom: scope) {
+           !WebAppRules.signsIn(url, scope: scope), !WebAppRules.asksToSignIn(url) {
             spentInput = lastInput
             NSWorkspace.shared.open(url)
             return nil

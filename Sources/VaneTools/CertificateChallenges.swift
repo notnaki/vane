@@ -155,7 +155,7 @@ import vane
         // here, so its login page is looked for now, and takes the question's place.
         if let url = tab.certificateNavigationURL {
             tab.openPortal(after: URLError(.serverCertificateUntrusted, userInfo: [NSURLErrorFailingURLErrorKey: url]),
-                           in: web, shown: web.url?.host)
+                           in: web, shown: web.url?.host, certificate: url)
         }
 
         guard await ask(host: scope.display, fault: fault, hints: h,
