@@ -789,7 +789,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         },
         validated(item(.savePageAs) { savePageAs() }) { navigationTab()?.currentURL != nil },
         validated(item(.printPage) { printPage() }) { navigationTab()?.existingWeb != nil },
-        onPage(item(.sharePage) { sharePage() }),
+        validated(item(.sharePage) { sharePage() }) { navigationTab()?.currentURL != nil },
         validated(item(.addToDock) { AddToDock.addToDock(Windows.current?.active) }) {
             AddToDock.canAdd(Windows.current?.active)
         },

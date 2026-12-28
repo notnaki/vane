@@ -158,9 +158,13 @@ import Darwin
         guard let known, known.fields != item.fields, let mine = try? prepare(item), let shared = try? prepare(known) else { return item }
         switch (mine, shared) {
         case (.board(_, let a), .board(_, let b)) where a == b: return known
-        case (.offline(_, _, let a, let c, let e, _), .offline(_, _, let b, let d, let f, _)) where a == b && c == d && e == f: return known
+        case (.offline(_, _, let a, let c, let e, _), .offline(_, _, let b, let d, let f, _)) where plain(a) == plain(b) && c == d && e == f: return known
         default: return item
         }
+    }
+    /// An article as Vane 0.3.1 and earlier hand it on: without `r`, which they do not know.
+    private nonisolated static func plain(_ nodes: [ReadingArticle.Node]) -> [ReadingArticle.Node] {
+        nodes.map { .init(x: $0.x, e: $0.e, a: $0.a, c: $0.c.map { plain($0) }) }
     }
     private nonisolated static func boardItem(_ board: EaselBoard, profile: UUID) throws -> ICloudItem {
         try EaselStore.validate(board)
@@ -642,11 +646,14 @@ import Darwin
                     try Self.decoded(Metadata.self, item: merged).update(&candidate.article)
                     return candidate
                 }
-            case .offline(let profile, let id, _, _, _, _):
+            case .offline(let profile, let id, let sent, let files, let absent, _):
                 try ensureProfile(profile)
                 let store = try readingStore(profile)
                 try await store.mergeICloudArticle(id) { existing in
                     if baseline[incoming.key] != nil, existing == nil || existing?.article.hasOfflineContent == false { return nil }
+                    // Only `r` is gone, on the way through a Mac with an earlier version: the full copy stays.
+                    if let here = existing?.article, here.hasOfflineContent != false, files == here.resources, absent == here.missingImages,
+                       sent == Self.plain(here.nodes) { return nil }
                     var candidate = existing ?? .init(article: Self.placeholder(profile: profile, id: id), images: [:])
                     let current = Self.settled(try Self.offlineItem(candidate), as: baseline[incoming.key])
                     // The nodes and resource manifest are one validated document. Keep

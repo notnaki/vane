@@ -50,8 +50,6 @@ package struct AIConnection: Identifiable, Codable, Equatable, Sendable {
         registration = try values.decodeIfPresent(ChatGPTRegistration.self, forKey: .registration)
         legacyCredentialAccount = try values.decodeIfPresent(String.self, forKey: .legacyCredentialAccount)
         credentialUsesEndpointScope = try values.decodeIfPresent(Bool.self, forKey: .credentialUsesEndpointScope)
-        // The first default, which OpenAI switches off on 14 January 2027 in favour of this one.
-        if provider == .openAI, model == "gpt-4.1-mini" { model = provider.defaultModel }
     }
     package var credentialEndpointScope: String {
         let base = provider == .custom ? baseURL : provider.baseURL
@@ -64,7 +62,11 @@ package struct AIConnection: Identifiable, Codable, Equatable, Sendable {
     package var credentialAccount: String {
         credentialUsesEndpointScope == true ? endpointCredentialAccount : legacyCredentialAccount ?? "connection:" + id.uuidString
     }
-    package var configuration: CloudAI.Configuration { .init(provider: provider, baseURL: baseURL, model: model) }
+    package var configuration: CloudAI.Configuration {
+        // The first default, which OpenAI switches off on 14 January 2027. What is saved stays: it
+        // syncs, and a Mac on an older Vane cannot use the new one well.
+        .init(provider: provider, baseURL: baseURL, model: provider == .openAI && model == "gpt-4.1-mini" ? provider.defaultModel : model)
+    }
 }
 
 package struct AIConnections: Codable, Equatable, Sendable {

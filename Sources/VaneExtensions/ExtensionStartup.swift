@@ -153,7 +153,7 @@ import vane
             let state = state(owner: owner, profileID: profileID)
             // The menus are still there after a sleep.
             let menus = last == nil ? state.menus : []
-            return ["menus": menus.compactMap { try? JSONSerialization.jsonObject(with: Data($0.item.utf8)) },
+            return ["again": last != nil, "menus": menus.compactMap { try? JSONSerialization.jsonObject(with: Data($0.item.utf8)) },
                     "alarms": state.alarms.sorted { $0.key < $1.key }.compactMap { name, alarm -> [String: Any]? in
                         // One due while Vane was closed, or the Mac asleep, fires now.
                         alarm.due.map { ["name": name, "when": max($0, now), "period": alarm.period ?? NSNull()] }
@@ -291,7 +291,8 @@ import vane
             for (const {name, when, period} of kept.alarms) {
               // One that has only just begun a new round ran a moment ago: WebKit's own, late, may be what started this worker.
               const next = times.get(name) - Date.now() - period * 60000;
-              const ran = period && when <= Date.now() && next > -5000 && next < 1000;
+              // So may a single one that WebKit no longer has, after a sleep.
+              const ran = period ? when <= Date.now() && next > -5000 && next < 1000 : kept.again && !times.has(name);
               if (!ran && !(times.get(name) <= when + 1000)) makeAlarm(name, {when, ...(period ? {periodInMinutes: period} : {})});
             }
           }).catch(error => console.error(error)).finally(() => { restoring = false; });

@@ -200,8 +200,8 @@ by name, reset one row, or **Reset All**. System Reduce Motion always wins.
 
 **Settings → Advanced → Performance → Battery Saver** can be **Off**, **Automatic** (below
 20% while unplugged), or **Always On**. When active, idle tabs sleep after five minutes,
-link previews pause, and sidebar motion is reduced. Active, pinned, playing, private, and
-unsaved tabs stay awake, as do sites in **Keep these sites loaded**. A small lightning
+link previews pause, and sidebar motion is reduced. Active, playing, private, and unsaved
+tabs and the pinned tabs of the Space you are in stay awake, as do sites in **Keep these sites loaded**. A small lightning
 popup shows when Battery Saver turns on or off.
 
 Idle tabs also sleep after five minutes, with the same protections, while open pages use
