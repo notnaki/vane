@@ -511,13 +511,6 @@ import Darwin
                 let id = objects[index].id
                 objects[index].image = here?.items.first { $0.id == id }?.image
             }
-            // Such a record can still hold the picture that nothing in it names. One of each is a pair.
-            let missing = objects.indices.filter { objects[$0].kind == .image && objects[$0].image == nil }
-            let named = Set(portable.imageDigests.values).union([portable.itemsDigest])
-            let spare = item.fields.filter { $0.key.hasPrefix("asset.") && !named.contains(String($0.key.dropFirst(6))) && $0.value.first != UInt8(ascii: "[") }
-            if missing.count == 1, spare.count == 1, let picture = spare.first {
-                objects[missing[0]].image = try asset(String(picture.key.dropFirst(6)), from: item)
-            }
             objects.removeAll { $0.kind == .image && $0.image == nil }
             let board = EaselBoard(version: portable.version, id: id, title: portable.title, modified: portable.modified, items: objects)
             try EaselStore.validate(board)

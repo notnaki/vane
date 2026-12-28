@@ -748,7 +748,7 @@ import vane
           formless = { form: p.pass.form, pass: p.pass, token: token(p), account: p.user ? p.user.value : carriedAccount(p),
             guess: p.guess, password: p.pass.value, current: p.current, sets: p.sets, at: Date.now() };
           formless.held = window === topWindow && !frameCopy && !otherWay && lastOffered !== signatureOf(formless);
-          if (formless.held) send({ pressed: Object.assign(loginOf(formless), { named: !!passwordPurpose(p.pass) || namedPassword(p.pass) }), mainDocument: true });
+          if (formless.held) send({ pressed: Object.assign(loginOf(formless), { named: !!p.user || !!passwordPurpose(p.pass) || namedPassword(p.pass) }), mainDocument: true });
           watch();
         }
         function settleFormless() {

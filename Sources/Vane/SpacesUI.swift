@@ -1004,9 +1004,11 @@ package struct SpacePreviewList: View, Equatable {
                 line.pages = [page(tab, pr: row.pr)]
             }
         } else {
-            line.title = (savedPanes[row.id] ?? [row]).map { title(for: $0) }.joined(separator: "\n")
-            line.address = Self.pageURL(for: row, saved: saved, tab: nil)
-            line.developer = line.address.map { DeveloperMode.wants($0, profile: space.profileID) } ?? false
+            line.title = (savedPanes[row.id] ?? [row]).map { pane in
+                let page = Self.pageURL(for: pane, saved: saved, tab: nil)
+                let developer = page.map { DeveloperMode.wants($0, profile: space.profileID) } ?? false
+                return "\(title(for: pane)) \(page?.absoluteString ?? "") \(developer)"
+            }.joined(separator: "\n")
             line.pr = row.pr
             line.subtitle = row.pr?.subtitle
         }

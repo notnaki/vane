@@ -249,6 +249,23 @@ private final class PasswordReadGate: @unchecked Sendable {
         }
     }
 
+    func testACodeAfterASavedSignInIsNotOfferedAsAPassword() async throws {
+        var reader = Passwords.Reader()
+        reader.matches = { _, _ in [] }
+        reader.password = { _, _, _ in "saved" }
+        reader.revision = { _, _, _ in nil }
+        let tab = try await loadedTab(reader: reader)
+        defer { tab.tearDown() }
+        tab.offerSubmittedPassword(origin: PasswordOrigin(host: "worker.invalid"), account: "ada", password: "saved", attempt: "one")
+        try await show("https://worker.invalid/code", in: tab)
+        XCTAssertNil(tab.pendingSave, "nothing changed")
+        _ = try await script(tab.web, "window.webkit.messageHandlers.vanepw.postMessage({mainDocument:true,pressed:{account:'',password:'123456',named:false}}); 0")
+        try await Task.sleep(for: .milliseconds(100))
+        try await show("https://app.invalid/", in: tab)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(tab.pendingSave)
+    }
+
     func testAPopUpThatClosesItselfLeavesItsOfferWithItsOpener() async throws {
         let gate = PasswordReadGate()
         var reader = Passwords.Reader()

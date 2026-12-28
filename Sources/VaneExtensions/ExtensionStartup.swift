@@ -290,7 +290,8 @@ import vane
             const times = new Map((await listAlarms()).map(alarm => [alarm.name, alarm.scheduledTime]));
             for (const {name, when, period} of kept.alarms) {
               // One that has only just begun a new round ran a moment ago: WebKit's own, late, may be what started this worker.
-              const ran = period && times.get(name) > Date.now() + period * 60000 - 5000;
+              const next = times.get(name) - Date.now() - period * 60000;
+              const ran = period && when <= Date.now() && next > -5000 && next < 1000;
               if (!ran && !(times.get(name) <= when + 1000)) makeAlarm(name, {when, ...(period ? {periodInMinutes: period} : {})});
             }
           }).catch(error => console.error(error)).finally(() => { restoring = false; });

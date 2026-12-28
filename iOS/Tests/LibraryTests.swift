@@ -600,6 +600,10 @@ import WebKit
         XCTAssertEqual(browser.matches(for: "side").map(\.url), Array(pages.prefix(8)), "only a name that starts with it")
         XCTAssertEqual(browser.matches(for: "news").map(\.url), Array(pages.prefix(8)))
         XCTAssertEqual(browser.matches(for: "ex").map(\.url), Array(pages.prefix(8)), "not the ending of its address")
+        let market = pages.prefix(9) + [URL(string: "https://www.pazar.com.tr/")!]
+        browser.syncedHistory = { market.enumerated().map { Visit(url: $1, title: "Common news", at: Date(timeIntervalSince1970: Double(100 - $0))) } }
+        XCTAssertEqual(browser.matches(for: "com").map(\.url), Array(pages.prefix(8)))
+        XCTAssertEqual(browser.matches(for: "pazar").map(\.url), [market[9]])
         let list = URL(string: "https://notes.example/9")!
         browser.syncedHistory = { ((0..<9).map { Visit(url: story($0), title: "What to know and do", at: Date(timeIntervalSince1970: Double(100 - $0))) })
             + [Visit(url: list, title: "To do list", at: Date(timeIntervalSince1970: 1))] }

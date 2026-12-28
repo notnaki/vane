@@ -980,9 +980,10 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
             if words.count > 1 { return Self.has(phrase, visit.url, visit.title) }
             guard visit.url.path().count < 2, visit.url.query() == nil else { return false }
             let host = "." + URL.shownHost(visit.url.host()?.lowercased() ?? "")
-            // Not its ending: "co" is not the name of every .com site.
+            // Not its ending: "co" is not the name of every .com or .com.tr site.
             guard let at = host.range(of: "." + name)?.lowerBound else { return false }
-            return at == host.startIndex || at < host.lastIndex(of: ".")!
+            let ending = host.firstRange(of: /\.((com?|org|net|gov|edu|ac)\.[a-z]{2}|[^.]*)$/)!.lowerBound
+            return at == host.startIndex || at < ending
         }) else { return found }
         return [first] + found.filter { $0.url != first.url }.prefix(7)
     }

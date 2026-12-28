@@ -3759,10 +3759,11 @@ package struct TitleReveal: Equatable, Sendable {
         if guessed { step = account; account = "" }
         if pressed != nil {
             // A second click while the first one's navigation runs changes nothing. Nor does a masked field
-            // that nothing calls a password, after a sign-in whose offer still waits: that is its code.
+            // that nothing calls a password, on a page after a sign-in: that is its code.
+            let code = login["named"] as? Bool != true
+                && (pendingSave?.origin == credential.origin || pressedLogin == nil && followedSubmission?.origin == credential.origin)
             guard subframe == nil, body["mainDocument"] as? Bool == true, Passwords.offersSaving(profileID: profileID),
-                  !(pressedLogin?.password == password && followedSubmission?.bound == true),
-                  login["named"] as? Bool == true || pendingSave?.origin != credential.origin else { return }
+                  !(pressedLogin?.password == password && followedSubmission?.bound == true), !code else { return }
             let follow = FollowedSubmission(request: UUID(), origin: credential.origin)
             followedSubmission = follow
             pressedLogin = PressedLogin(request: follow.request, origin: credential.origin, at: .now, account: account, password: password,

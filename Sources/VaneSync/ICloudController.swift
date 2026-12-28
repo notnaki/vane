@@ -720,7 +720,8 @@ import Foundation
             let pendingExtensions = enabled.contains(.extensionSyncData)
                 ? adapters.compactMap { $0 as? ICloudExtensionStorageAdapter }.reduce(0) { $0 + $1.pendingExtensionCount } : 0
             let kept = await journal.kept, local = library?.profiles.profiles.filter { kept.contains($0.id) }.map(\.name) ?? []
-            let large = adapters.compactMap { $0 as? ICloudContentAdapter }.reduce(0) { $0 + $1.keptHere }
+            let large = enabled.isDisjoint(with: [.easels, .offlineArticles]) ? 0
+                : adapters.compactMap { $0 as? ICloudContentAdapter }.reduce(0) { $0 + $1.keptHere }
             if pendingExtensions > 0 || !whole { settled = nil } else if !idle { settled = (await journal.revision, enabled, .now) }
             if let unsent = result.unsent { throw unsent }
             lastSuccess = .now; defaults.set(lastSuccess, forKey: "icloud.lastSuccess")

@@ -16,14 +16,14 @@ extension Passwords {
             defer { invalidate() }
             // First: were what this Mac last saw of iCloud left and its own copies gone, sync would
             // read those as deleted and take them from every other Mac.
-            let mirrors = deletePasswordMirrors(dataDir: dataDir, keychain: keychain)
-            guard deleteOwnedInternetPasswords(profileID: nil, dataDir: dataDir, keychain: keychain),
+            guard deletePasswordMirrors(dataDir: dataDir, keychain: keychain),
+                  deleteOwnedInternetPasswords(profileID: nil, dataDir: dataDir, keychain: keychain),
                   settlePendingInternetPasswords(profileID: nil, dataDir: dataDir, keychain: keychain, finish: false).complete
             else { return false }
             secretDidChange()
             let integrations = IntegrationTokens.deleteEverything(dataDir: dataDir, keychain: keychain)
             let ai = AIKeys.deleteEverything(namespace: dataDir.map { UserDefaults.suiteName(forDataDir: $0) }, delete: keychain.delete)
-            return integrations && ai && mirrors
+            return integrations && ai
         }
     }
 
