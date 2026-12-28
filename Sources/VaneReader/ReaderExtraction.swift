@@ -23,8 +23,11 @@ extension Reader {
     }
 
     package static func enter(_ tab: vane.Tab) {
-        guard tab.easelID == nil, !isOn(tab), let web = tab.existingWeb,
-              let source = web.url, !web.isLoading, entering[tab.id] == nil else { return }
+        guard !isOn(tab), entering[tab.id] == nil else { return }
+        guard tab.easelID == nil, let web = tab.existingWeb, let source = web.url, !web.isLoading else {
+            NSSound.beep()              // still loading, or no page at all: the shortcut was heard
+            return
+        }
         let id = tab.id, token = UUID()
         let generation = tab.readingDocumentGeneration
         entering[id] = token
