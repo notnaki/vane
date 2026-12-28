@@ -165,7 +165,7 @@ enum StatusBar {
         let shown = display(raw)
         guard URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines))?.host != nil else { return ("", shown) }
         let start = shown.range(of: "://")?.upperBound
-        let host = shown[(shown.hasPrefix("http://") ? start : nil) ?? shown.startIndex...]
+        let host = shown[((shown.hasPrefix("http://") ? start : nil) ?? shown.startIndex)...]
         let end = host.firstIndex { "/?#".contains($0) } ?? shown.endIndex
         return (String(shown[..<end]), String(shown[end...]))
     }
