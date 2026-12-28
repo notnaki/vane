@@ -1069,7 +1069,7 @@ import WebKit
     private var front: WKWebView { NSApp.keyWindow.flatMap { popups[$0] } ?? web }
     @objc func zoomIn(_ sender: Any?) { zoom(to: min(front.pageZoom + 0.1, 3)) }
     @objc func zoomOut(_ sender: Any?) { zoom(to: max(front.pageZoom - 0.1, 0.5)) }
-    @objc func actualSize(_ sender: Any?) { zoom(to: 1) }
+    @objc func actualSize(_ sender: Any?) { zoom(to: 1); front.magnification = 1 }
     /// The main window opens at the size it was left at, as a site does in Vane.
     private func zoom(to level: CGFloat) {
         front.pageZoom = level
