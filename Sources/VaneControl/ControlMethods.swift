@@ -100,8 +100,11 @@ import VaneLiveFolders
                 return nil
             }
             let space = try named ?? ControlMethods.space(named: target)
-            guard let store = try storeShowing(space) else { throw ControlError.refused("no window can show \(space.name)") }
+            // As the Spaces menu does: a Space of another profile moves the front window there.
+            guard let store = try storeShowing(space) ?? front(little: false) else { throw ControlError.refused("no window can show \(space.name)") }
+            let window = store.window
             store.switchTo(space: space)
+            window?.makeKeyAndOrderFront(nil)
             return nil
         },
         Method(name: "tabs.move", summary: "tab, space | folder | pin | unpin", .acts) { request in
