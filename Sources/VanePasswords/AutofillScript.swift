@@ -234,6 +234,13 @@ import vane
             !/captcha|verification|confirm|search|code|pin/i.test(el.name + ' ' + el.id) &&
             (roles.some(function (r) { return r.startsWith('tel'); }) || /phone|mobile|member|customer|(^|[^a-z])(uid|uname|usr)([^a-z]|$)/i.test(el.name + ' ' + el.id));
         }
+        // A form that names its account in its own language, or not at all: Steam's ids are
+        // generated. The text field before the password is then the account, as a guess.
+        function unnamedInput(el) {
+          return ['text', 'email', 'tel'].includes(el.type) && !el.readOnly && !el.disabled && !revealed(el) && !oneTimeCode(el) &&
+            rolesOf(el).every(function (r) { return r === 'on' || r === 'off' || r === 'email' || r.startsWith('section-'); }) &&
+            !/captcha|verification|confirm|search|code|pin|(first|last|full|display|nick|company).?name/i.test(named(el));
+        }
         // Bound each scan; exhausting a budget refuses discovery rather than pairing
         // controls from a partial tree. No prototype patches in the page's world, with one
         // narrow exception: Autofill.shadowHint wraps attachShadow, which no isolated-world
@@ -409,6 +416,10 @@ import vane
             user = shownFirst(before, usernameInput, scrolled);
             // A phone number beside a password can also be the thing being changed.
             if (!user) { user = shownFirst(before, phoneOrNumberInput, scrolled); guess = !!user; }
+            if (!user && root !== document) {
+              user = before.find(function (el) { return unnamedInput(el) && shown(el, scrolled); });
+              guess = !!user;
+            }
           }
           if (!pw && !user) {
             user = shownFirst(inputs, function (el) {

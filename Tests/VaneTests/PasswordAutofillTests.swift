@@ -1172,6 +1172,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         for fields in ["<input class=name name=login><input name=email style='display:none'>",
                        "<input class=name type=tel name=mobile>", "<input class=name name=customerNumber>",
                        "<input class=name type=email name=mail autocomplete='email webauthn'>",
+                       "<input class=name id=':r1:'>", "<input class=name name=kullanici><input type=checkbox>",
                        "<input type=hidden name=username autocomplete=username><input class=name type=tel name=mobile>"] {
             let (web, capture) = try await fixture("<form>\(fields)<input id=password type=password></form>")
             expectTrue(try await fill(web), fields)
@@ -1281,9 +1282,9 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
     }
 
     func testSemanticNonUsernameFieldIsNeverUsedAsAccount() async throws {
-        let (web, _) = try await fixture("<form><input id=name autocomplete=given-name><input id=password type=password></form>")
+        let (web, _) = try await fixture("<form><input name=display_name><input id=name autocomplete=given-name><input id=password type=password></form>")
         expectTrue(try await fill(web))
-        expectEqual(try await js(web, "document.getElementById('name').value") as? String, "")
+        expectEqual(try await js(web, "document.getElementById('name').value + document.forms[0].display_name.value") as? String, "")
     }
 
     func testCurrentPasswordAutocompleteOnTextFieldDoesNotReceiveSecret() async throws {

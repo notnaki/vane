@@ -72,7 +72,9 @@ and origin are rechecked after any prompt, before the secret is read. **Settings
 and applies to the whole app; turning it off asks for the same authentication.
 
 Detection prefers `autocomplete=username`, `current-password`, and `new-password`, then
-conservative field names and email fields. New fields and visibility/type changes are
+conservative field names and email fields. In a form where nothing is named like an
+account, the text field before the password is taken for it, as a guess: what is already
+typed there stays when a login fills. New fields and visibility/type changes are
 rediscovered after a short coalesced delay. Username-first flows retain an account only
 within the same form replacement or one same-origin navigation, for up to two minutes.
 A first step with no form counts too, by Enter or a button labelled next, continue or sign in.
