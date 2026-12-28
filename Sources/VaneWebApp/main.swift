@@ -411,6 +411,14 @@ import WebKit
             return
         }
         let redirected = says("_isRedirect", action)
+        // ⌘-click or the middle button (4): beside the page, so in the browser; the app has no tabs.
+        if action.navigationType == .linkActivated, !redirected, ["http", "https"].contains(scheme),
+           action.modifierFlags.contains(.command) || action.buttonNumber == 4, isClicked(action, in: w) {
+            spentInput = lastInput
+            decisionHandler(.cancel)
+            NSWorkspace.shared.open(url)
+            return
+        }
         if action.targetFrame?.isMainFrame == true {
             loadIsOwn[ObjectIdentifier(w)] = isOwn(action.sourceFrame, in: w)
             // Some other load, or one on its way to where the site signs in.
