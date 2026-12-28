@@ -821,8 +821,11 @@ package enum Command: String, CaseIterable, Codable, Sendable {
     package static func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown else { return false }
         let placed = tabAlias(keyCode: event.keyCode, flags: event.modifierFlags)
-        // An accent key has no character of its own.
-        guard let chord = Keybinding(event: event) ?? placed,
+        var typed = Keybinding(event: event)
+        // An accent key has no character of its own, and some layouts ("Canadian French – PC")
+        // make it a plain [ or ] with ⌘, in spite of ⇧.
+        if let placed, typed == nil || typed?.key == "[" || typed?.key == "]" { typed = placed }
+        guard let chord = typed,
               let plain = Keybinding(event: event, plain: true) ?? placed else { return false }
         let b = recorded(chord, plain: plain)
         guard runs(modal: NSApp.modalWindow != nil, sheet: sheetIsUp) else { return false }

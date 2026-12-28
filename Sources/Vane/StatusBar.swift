@@ -108,11 +108,15 @@ enum StatusBar {
     /// "wiki/T%C3%BCrkiye" as "wiki/Türkiye", as Chrome and Safari show it. Only letters: a space,
     /// a slash or an invisible character stays escaped, so no address can pass for another.
     nonisolated static func readable(_ address: String) -> String {
-        address.replacing(/(?:%[89A-Fa-f][0-9A-Fa-f])+/) { run -> String in
+        // Nobody reads an address this long, and a `data:` one can be megabytes.
+        guard address.utf8.count <= 4096 else { return address }
+        return address.replacing(/(?:%[89A-Fa-f][0-9A-Fa-f])+/) { run -> String in
             let escaped = String(run.output)
             guard let text = escaped.removingPercentEncoding else { return escaped }
             return text.unicodeScalars.map { scalar -> String in
-                let isLetter = scalar.properties.isAlphabetic || scalar.properties.canonicalCombiningClass != .notReordered
+                // Thai writes some marks that are neither letters nor of a combining class.
+                let isLetter = scalar.properties.isAlphabetic || scalar.properties.generalCategory == .nonspacingMark
+                    || scalar.properties.canonicalCombiningClass != .notReordered
                 return isLetter && !scalar.properties.isDefaultIgnorableCodePoint ? String(scalar)
                     : String(scalar).utf8.map { String(format: "%%%02X", $0) }.joined()
             }.joined()
@@ -152,6 +156,13 @@ enum StatusBar {
         }
         let head = budget / 2
         return scheme + authority + String(path.prefix(head)) + "…" + String(path.suffix(budget - head))
+    }
+
+    /// An address reads from the left, also one with Hebrew or Arabic letters in it.
+    nonisolated static func leftToRight(_ address: String) -> String { "\u{200E}" + address }
+    /// Where `display`'s text gives way in a narrow pane: never at the end of the host.
+    nonisolated static func cut(_ shown: String) -> Text.TruncationMode {
+        shown.hasPrefix("…") || shown.hasPrefix("http://…") ? .head : .tail
     }
 }
 
@@ -196,10 +207,11 @@ struct StatusBarView: View {
                         Text(fullSplit ? "Cannot open " : "Open ")
                             .foregroundStyle(BarInk.text).fixedSize()
                     }
-                    Text(suffix == nil ? StatusBar.display(shown.url) : StatusBar.readable(shown.url))
+                    let address = suffix == nil ? StatusBar.display(shown.url) : StatusBar.readable(shown.url)
+                    Text(StatusBar.leftToRight(address))
                         .fontWeight(suffix == nil ? .regular : .semibold)
                         .foregroundStyle(suffix == nil || Look.mac ? BarInk.text : .white)
-                        .lineLimit(1).truncationMode(.middle)
+                        .lineLimit(1).truncationMode(suffix == nil ? StatusBar.cut(address) : .middle)
                     if let suffix {
                         Text(suffix + (fullSplit ? " (4 panes maximum)" : ""))
                             .foregroundStyle(BarInk.text).fixedSize()

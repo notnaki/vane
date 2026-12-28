@@ -924,7 +924,9 @@ extension PasswordsPane {
         return Dictionary(grouping: hits, by: \.host)
             .map { (host: $0.key, logins: $0.value.sorted { a, b in
                 if sort == .recent, used[a.id] != used[b.id] { return (used[a.id] ?? .distantPast) > (used[b.id] ?? .distantPast) }
-                return (a.account, a.origin.url.absoluteString) < (b.account, b.origin.url.absoluteString)
+                // As names are listed: raw text put every capital and "ç" out of place.
+                let order = a.account.localizedStandardCompare(b.account)
+                return order == .orderedSame ? a.origin.url.absoluteString < b.origin.url.absoluteString : order == .orderedAscending
             }) }
             .sorted { a, b in
                 if sort == .recent {
@@ -933,7 +935,6 @@ extension PasswordsPane {
                     if first != second { return first > second }
                 }
                 if sort == .username {
-                    // As names are listed: raw text put every capital and "ç" out of place.
                     let order = (a.logins.first?.account ?? "").localizedStandardCompare(b.logins.first?.account ?? "")
                     if order != .orderedSame { return order == .orderedAscending }
                 }

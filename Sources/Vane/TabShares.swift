@@ -422,10 +422,11 @@ private struct TabShareBarTitle: View {
     let isRequester: Bool
 
     var body: some View {
-        Text(isSource ? source.hoveredLink.map { StatusBar.display($0.url) } ?? "Sharing this tab to \(site)"
+        let link = isSource ? source.hoveredLink.map { StatusBar.display($0.url) } : nil
+        Text(link.map(StatusBar.leftToRight) ?? (isSource ? "Sharing this tab to \(site)"
              : isRequester ? "Sharing “\(source.title)” with this tab"
-             : "Sharing “\(source.title)” to \(site)")
-            .font(Look.caption).lineLimit(1).truncationMode(.middle)
+             : "Sharing “\(source.title)” to \(site)"))
+            .font(Look.caption).lineLimit(1).truncationMode(link.map(StatusBar.cut) ?? .middle)
     }
 }
 
