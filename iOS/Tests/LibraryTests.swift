@@ -158,6 +158,12 @@ import WebKit
         let half: [unichar] = [0x61, 0xD83D]
         library.addVisit(URL(string: "https://example.com/half")!, title: NSString(characters: half, length: 2) as String, profile: profile)
         XCTAssertFalse(library.syncedHistory.contains { $0.url.path() == "/mine" }, "own visits are already in local history")
+        // A text file has no title, and a Mac says so.
+        let file = "https://example.com/\(UUID()).txt"
+        try await library.apply([ICloudItem(category: .history, id: "mac|\(UUID())", profileID: profile, parentID: nil, fields: [
+            "url": try JSONEncoder().encode(file), "title": try JSONEncoder().encode(""), "at": try JSONEncoder().encode(1.0),
+        ])], deleted: [], enabled: library.categories)
+        XCTAssertEqual(library.syncedHistory.first { $0.url.absoluteString == file }?.title, file)
         browser.close(tab)
     }
 

@@ -320,7 +320,8 @@ struct RemoteTab: Codable, Equatable, Identifiable {
     }
     private func visit(_ item: ICloudItem) -> Visit? {
         guard let raw = value(item, "url", String.self), let url = URL(string: raw), let at = value(item, "at", Double.self) else { return nil }
-        return Visit(url: url, title: value(item, "title", String.self) ?? raw, at: Date(timeIntervalSince1970: at))
+        // A Mac keeps a page with no name, a text file say, under an empty one.
+        return Visit(url: url, title: value(item, "title", String.self).flatMap { $0.isEmpty ? nil : $0 } ?? raw, at: Date(timeIntervalSince1970: at))
     }
 
     /// Other devices' open tabs, by device name.
