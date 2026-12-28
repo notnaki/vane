@@ -202,6 +202,16 @@ import VaneCore
         let saved = target.boosts.get(origin: origin, profile: profile)
         XCTAssertEqual(saved.css, boost.css); XCTAssertTrue(saved.cssEnabled, "Changed CSS applies.")
     }
+    /// CSS cleared on one Mac, and on another its script, empty until then, written: the merged
+    /// Boost says that its CSS is empty, and has no asset for it.
+    func testABoostWhoseEmptyTextLostItsAssetIsRead() async throws {
+        let source = try fixture(), target = try fixture(), origin = "https://example.com"
+        source.boosts.set(SiteBoost(css: "", script: "x()"), origin: origin, profile: ProfileManager.defaultID)
+        var items = try await source.adapter.capture([.boosts])
+        items[0].fields["asset." + ReadingArticleCodec.digest(Data())] = nil
+        try await target.adapter.apply(items, deleted: [], enabled: [.boosts])
+        XCTAssertEqual(target.boosts.get(origin: origin, profile: ProfileManager.defaultID).script, "x()")
+    }
     func testBoostLookSyncsWhileStayingReadableByOlderReleases() async throws {
         let source = try fixture(), target = try fixture()
         var boost = SiteBoost(); boost.font = "Futura"; boost.contrast = 1.2; boost.textCase = "uppercase"

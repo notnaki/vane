@@ -96,9 +96,11 @@ import Darwin
         return digest
     }
     private nonisolated static func asset(_ digest: String, from item: ICloudItem) throws -> Data {
+        // Empty text may have lost its asset: a Boost's CSS cleared on one Mac, and on another its
+        // script, empty until then, written.
+        let bytes = item.fields["asset." + digest] ?? Data()
         guard digest.count == 64, digest.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
-              let bytes = item.fields["asset." + digest], bytes.count <= ICloudLimits.assetBytes,
-              ReadingArticleCodec.digest(bytes) == digest else {
+              bytes.count <= ICloudLimits.assetBytes, ReadingArticleCodec.digest(bytes) == digest else {
             throw ICloudFailure.invalid("A synced saved-content asset is missing or damaged. The local copy was kept.")
         }
         return bytes
