@@ -208,6 +208,11 @@ enum BluetoothEvent: Sendable {
         scanning = true
         Task {
             guard let central = await ready(), scanning else { return }
+            // One that is connected here already, for another tab, is silent on the air: listed as it is known, as in Chrome.
+            for (id, peripheral) in peripherals where peripheral.state == .connected {
+                onEvent?(.found(BluetoothAdvertisement(id: id, name: peripheral.name,
+                                                       services: (peripheral.services ?? []).map { BluetoothUUID.from($0.uuid) })))
+            }
             central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
         }
     }
