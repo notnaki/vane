@@ -213,6 +213,16 @@ import VaneCore
         XCTAssertEqual(local.remoteTabs.first?.deviceID, "other")
     }
 
+    func testADamagedTabListOfAClosedProfileDoesNotStopSync() async throws {
+        let (dir, _, manager, adapter) = try fixture()
+        let file = ProfileManager.sessionURL(for: manager.create(name: "Work").id, in: dir)
+        let bytes = try XCTUnwrap(Session.encode([[.init(id: UUID().uuidString, url: "https://work.example", title: "Work")]]))
+        try Data(bytes.prefix(20)).write(to: file)
+        try bytes.write(to: file.appendingPathExtension("previous"))
+        let items = try await adapter.capture([.openTabs])
+        XCTAssertEqual(items.map(\.profileID), [manager.profiles.last?.id])
+    }
+
     /// A profile lost with its list comes back, also while another Mac has a tab open in it.
     func testAnotherMacsOpenTabDoesNotKeepALostProfileAway() async throws {
         let (dir, _, manager, other) = try fixture("other")

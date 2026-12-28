@@ -425,7 +425,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                 let spaces = try committedSpaces(for: pid)
                 let file = ProfileManager.sessionURL(for: pid, in: directory)
                 if FileManager.default.fileExists(atPath: file.path) {
-                    guard let loaded = Session.load(file), !loaded.recoveringFile else { throw CocoaError(.fileReadCorruptFile) }
+                    // The list saved before a damaged one will do, or nothing at all would sync until the profile is opened.
+                    guard let loaded = Session.load(file) else { throw CocoaError(.fileReadCorruptFile) }
                     // Favourites (and a Space shown in two windows) are one tab listed in
                     // every window that shows it. It is one record, from the first window.
                     var published = Set<String>()
