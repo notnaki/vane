@@ -366,7 +366,9 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
             if destination == .split { return openDestination != nil && canOpenSplit?() == true }
             return openDestination != nil
         }
-        return true
+        // WebKit's own answer, which AppKit no longer asks for with this here: it ticks Check
+        // Spelling While Typing and greys Cut with nothing selected.
+        return validateUserInterfaceItem(item)
     }
 
     @objc func openLink(_ sender: NSMenuItem) {

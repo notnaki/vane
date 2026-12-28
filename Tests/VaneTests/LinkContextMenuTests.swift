@@ -47,6 +47,13 @@ import XCTest
         XCTAssertEqual(opened.count, 5, "A split that filled while the menu was open must not open another tab")
     }
 
+    /// Edit ▸ Speech ▸ Stop Speaking and the Spelling and Substitutions ticks are WebKit's to say.
+    func testTheEditMenuGetsWebKitsAnswer() {
+        let (view, _, _) = fixture()
+        let stop = NSMenuItem(title: "", action: NSSelectorFromString("stopSpeaking:"), keyEquivalent: "")
+        XCTAssertFalse(view.validateMenuItem(stop), "Nothing is being spoken")
+    }
+
     /// WebKit's own item searches in Safari; Vane's hands the selected text to `searchText`.
     func testSearchItemSearchesTheSelectionInVane() async throws {
         let (view, menu, event) = fixture()
