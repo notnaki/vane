@@ -392,7 +392,9 @@ package enum Feeds {
                 case "description": current?.summary = value
                 case "link" where !value.isEmpty: current?.link = resolve(value)
                 case "guid": current?.guid = value
-                case "pubDate", "published", "updated", "dc:date":
+                // When it came out, not when it was last touched: WordPress writes `updated` first.
+                case "pubDate" where !value.isEmpty, "published" where !value.isEmpty: current?.date = value
+                case "updated", "dc:date":
                     if current?.date == nil { current?.date = value }
                 default: break
                 }

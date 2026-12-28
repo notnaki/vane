@@ -101,6 +101,8 @@ extension Feeds {
                relative?.entries.map(\.url) == ["https://ex.com/blog/posts/r.html"])
         assert("a bare W3CDTF day is a date, so a dc:date feed still sorts newest first",
                date("2024-12-02") == date("2024-12-02T00:00:00Z") && date("2024-12-02T10:00:00") == nil)
+        let edited = parse(xml("<feed><title>E</title><entry><title>e</title><link href=\"https://ex.com/e\"/><updated>2026-12-23T00:00:00Z</updated><published>2026-12-18T00:00:00Z</published></entry></feed>"))
+        assert("an edited post keeps the day it came out", edited?.entries.first?.date == date("2026-12-18"))
         let jobs = parse(xml("<rss version=\"2.0\"><channel><title>J</title><item><title>Post</title><link>https://ex.com/j</link><author><name>Ada</name><title>Engineer</title></author></item></channel></rss>"))
         assert("a post keeps its own title beside its author's", jobs?.entries.map(\.title) == ["Post"])
         assert("a page that is not a feed parses to nothing", parse(xml("<html><body>hi</body></html>")) == nil)
