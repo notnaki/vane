@@ -1168,7 +1168,8 @@ struct SearchSheet: View {
         .background { Button("Close") { if !composing { browser.editing = nil } }.keyboardShortcut(.cancelAction).hidden() }
         .onAppear(perform: begin)
         .onChange(of: browser.editing) { begin() }
-        .onChange(of: browser.externalOpen) { scanning = false }
+        // A widget's New Search with this one already open starts over too; a link has closed it by now.
+        .onChange(of: browser.externalOpen) { scanning = false; begin() }
         .onChange(of: text) { picked = nil }
         // Taking focus puts the caret at the end, undoing the select-all set before it: select the
         // address again once the field has focus, or typing a new one tacked it onto the old.
