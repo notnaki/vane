@@ -1201,7 +1201,17 @@ import vane
                       const add = [...enable].filter(id => !active.has(id));
                       const remove = [...disable].filter(id => active.has(id) && !enable.has(id));
                       if (!add.length && !remove.length) return;
-                      await trackUpdate(update({enableRulesetIds: add, disableRulesetIds: remove}));
+                      // WebKit saves only the lists an update names, and once any is saved a relaunch turns on
+                      // no others: the ones the manifest turns on would stay off. So name those that are on too,
+                      // unless that passes WebKit's limit of 50, which counts them twice.
+                      const on = resources.filter(({id, enabled}) => enabled && active.has(id) && !remove.includes(id)).map(({id}) => id);
+                      const kept = active.size - remove.length + add.length + on.length > 50 ? [] : on;
+                      try { await trackUpdate(update({enableRulesetIds: [...add, ...kept], disableRulesetIds: remove})); }
+                      catch (error) {
+                        // A failed update turns off every list it named.
+                        if (kept.length) await update({enableRulesetIds: kept}).catch(() => {});
+                        throw error;
+                      }
                     });
                     pending = result.catch(() => {});
                     return answer(result, callback);

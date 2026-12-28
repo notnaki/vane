@@ -96,7 +96,7 @@ import XCTest
         } catch is CancellationError {}
     }
 
-    func testStaticRulesetUpdatesAreIdempotentInWebKit() async throws {
+    private func writeRulesets() throws {
         try write(permissions: ["declarativeNetRequest"])
         let url = folder.appendingPathComponent("manifest.json")
         var manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
@@ -109,6 +109,24 @@ import XCTest
             let rule = #"[{"id":1,"action":{"type":"block"},"condition":{"urlFilter":"||\#(id).example.test^","resourceTypes":["script"]}}]"#
             try Data(rule.utf8).write(to: folder.appendingPathComponent(id + ".json"))
         }
+    }
+
+    func testRulesetsTheManifestTurnsOnStayOnAfterARelaunchWhenAnotherIsAdded() async throws {
+        try writeRulesets()
+        let (_, context) = try await install()
+        let read = "return (await browser.declarativeNetRequest.getEnabledRulesets()).sort();"
+        let added = try await options(context).callAsyncJavaScript(
+            "await browser.declarativeNetRequest.updateEnabledRulesets({enableRulesetIds: ['extra']}); " + read,
+            arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(added as? [String], ["base", "extra"])
+        let host = try await restored()
+        let relaunched = try await options(try XCTUnwrap(host.installed.first))
+            .callAsyncJavaScript(read, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(relaunched as? [String], ["base", "extra"])
+    }
+
+    func testStaticRulesetUpdatesAreIdempotentInWebKit() async throws {
+        try writeRulesets()
         let (host, context) = try await install()
         let state = try XCTUnwrap(ExtensionHost.initialRuleState(controller: host.controller, context: context))
         XCTAssertNotNil(ExtensionHost.compiledRuleHash(state))
