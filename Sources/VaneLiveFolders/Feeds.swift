@@ -324,6 +324,8 @@ package enum Feeds {
         private var current: Raw?
         private var text = ""
         private var depth = 0
+        /// How deep the entry being read sits: only its own elements count.
+        private var entryDepth = 0
         /// The address relative links count from, one per open element (`xml:base`).
         var bases: [URL?] = [nil]
         /// Inside an Atom entry's `<source>`: the feed it was copied from, not the entry.
@@ -347,7 +349,7 @@ package enum Feeds {
             bases.append(attributes["xml:base"].flatMap { URL(string: $0, relativeTo: base)?.absoluteURL } ?? base)
             if inSource || titleDepth.map({ depth > $0 }) == true { return }
             switch name {
-            case "item", "entry": current = Raw()
+            case "item", "entry": current = Raw(); entryDepth = depth
             case "source" where current != nil: inSource = true
             case "link" where attributes["href"] != nil:
                 // Atom: the alternate link (or a rel-less one) is the page.
@@ -384,6 +386,8 @@ package enum Feeds {
             if current != nil {
                 switch name {
                 case "item", "entry": raws.append(current!); current = nil
+                // Google's blog puts each author's job in a `<title>` inside `<author>`.
+                case _ where depth != entryDepth: break
                 case "title": current?.title = value
                 case "description": current?.summary = value
                 case "link" where !value.isEmpty: current?.link = resolve(value)
