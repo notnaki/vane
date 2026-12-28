@@ -954,11 +954,11 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         return AddressText.looksLikeHost(text) ? URL(page: "https://" + text) : nil
     }
     /// Typed text by its words. The keyboard's own suggestions leave a space after theirs.
-    static func words(_ text: String) -> [Substring] { text.split(whereSeparator: \.isWhitespace) }
+    static func words(_ text: String) -> [Substring] { TextMatch.fold(text).split(whereSeparator: \.isWhitespace) }
     /// Whether a page's address or title has each of the words, in any order.
     static func has(_ words: [Substring], _ url: URL, _ title: String) -> Bool {
-        let address = url.absoluteString
-        return words.allSatisfy { address.localizedCaseInsensitiveContains($0) || title.localizedCaseInsensitiveContains($0) }
+        let address = TextMatch.fold(url.absoluteString), title = TextMatch.fold(title)
+        return words.allSatisfy { address.contains($0) || title.contains($0) }
     }
     func suggestions(for text: String, limit: Int = 8) -> [Visit] {
         let words = Self.words(text)
@@ -978,7 +978,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     /// site you read every day was never offered itself.
     func matches(for text: String) -> [Visit] {
         let found = suggestions(for: text), words = Self.words(text)
-        guard found.count == 8, let name = words.first?.lowercased() else { return found }
+        guard found.count == 8, let name = words.first.map({ String($0) }) else { return found }
         let phrase = [Substring(words.joined(separator: " "))]
         guard let first = allHistory.first(where: { visit in
             if words.count > 1 { return Self.has(phrase, visit.url, visit.title) }

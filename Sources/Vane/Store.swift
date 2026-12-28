@@ -767,7 +767,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
             guard matchesFolder else { continue }
             let matchesUnfiled: Bool = !unfiledOnly || row.folderID == nil
             guard matchesUnfiled else { continue }
-            guard SearchMatch.hasWords(of: query, in: [row.url, row.title]) else { continue }
+            guard TextMatch.hasWords(of: query, in: [row.url, row.title]) else { continue }
             matching.append(row)
         }
         let ordered: [Bookmark] = matching.sorted { (left: Bookmark, right: Bookmark) -> Bool in

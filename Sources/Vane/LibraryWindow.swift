@@ -3,6 +3,7 @@ import Combine
 import SwiftUI
 import ImageIO
 import UniformTypeIdentifiers
+import VaneCore
 
 /// Arc's Library: everything that has left the window but is not gone — media, downloads,
 /// every Space's pages, and archived tabs. It replaces the *sidebar*, not the window: an
@@ -258,7 +259,7 @@ extension Library {
     /// they remember, in any order. The fields are whatever the row shows: a title and an address, a
     /// filename and where it came from.
     package nonisolated static func matches(_ fields: [String], _ query: String) -> Bool {
-        SearchMatch.hasWords(of: query, in: fields)
+        TextMatch.hasWords(of: query, in: fields)
     }
 
     /// The Downloads Filter menu's one toggle. A Bool rather than the status enum, which is
