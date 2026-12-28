@@ -41,7 +41,7 @@ struct MaxPane: View {
                             .background(MaxBanner.blue, in: .rect(cornerRadius: 7)).accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Enable Max").font(.system(size: 13, weight: .semibold))
-                            Text(enabled ? "Choose the AI features you want below." : "AI is off. Instant Links, link previews, and asking from the address bar still work.")
+                            Text(enabled ? "Choose the AI features you want below." : "AI is off. Ask on Page and summaries need it. Everything else still works, with simpler names and groups.")
                                 .contentTransition(.opacity)
                                 .font(.system(size: 11)).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -55,8 +55,10 @@ struct MaxPane: View {
                 }
 
                 SettingsCard {
+                    // The three Tidy features work by plain rules without a model, so their switches
+                    // always answer: greyed out, there was no way to stop them with AI off.
                     MaxFeatureRow(title: "Tidy Tabs", detail: "Group your open tabs into folders by topic. Choose Tidy Tabs in the sidebar when it appears.",
-                                  image: "TidyTabs", isOn: $tabs, disabled: unavailable(.tabGroups)) {
+                                  image: "TidyTabs", isOn: $tabs) {
                         Toggle("Review groups before tidying", isOn: $review)
                             .toggleStyle(.checkbox).font(.system(size: 11))
                         Text("Turn off to apply groups immediately. You can undo afterward.")
@@ -67,9 +69,9 @@ struct MaxPane: View {
                     MaxFeatureRow(title: "Link Previews", detail: "Hold Shift while hovering over a link to preview it. Search results and shared links on supported sites preview automatically. Max adds a summary when an AI connection is available.",
                                   image: "LinkPreviews", isOn: $previews)
                     MaxFeatureRow(title: "Tidy Downloads", detail: "Give new downloads clearer, more useful filenames, so they’re easier to find later.",
-                                  image: "TidyDownloads", isOn: $downloads, disabled: unavailable(.downloads))
+                                  image: "TidyDownloads", isOn: $downloads)
                     MaxFeatureRow(title: "Tidy Tab Titles", detail: "Keep favourite and pinned tab titles short and easy to scan in your sidebar.",
-                                  image: "TidyTitles", isOn: $titles, disabled: unavailable(.tabTitles))
+                                  image: "TidyTitles", isOn: $titles)
                     MaxFeatureRow(title: "Ask on Page", detail: "When Find has no match, ask about the page instead. Also in the command bar.",
                                   image: "", symbol: "sparkles", isOn: $ask, disabled: unavailable(.askOnPage))
                     // Opens the assistant's own site, so it needs no AI connection and works with Max off.
