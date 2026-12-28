@@ -51,7 +51,7 @@ package enum TabActions {
         guard let store = TabStore.all.first(where: { $0.window === window }),
               store.palette == nil, store.renamingTab == nil, store.renamingFolder == nil,
               !store.findOpen, !store.libraryOpen, !(window?.firstResponder is NSText),
-              let tab = store.active, tab.loading, !Keybindings.composing(in: window) else { return false }
+              let tab = store.active, tab.loading, !tab.holdsPointer, !Keybindings.composing(in: window) else { return false }
         tab.stop()
         axAnnounce("Stopped loading.")
         return true

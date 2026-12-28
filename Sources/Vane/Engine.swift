@@ -462,6 +462,8 @@ package struct TitleReveal: Equatable, Sendable {
     package var readingDocumentGeneration = UUID()
     /// The document on screen and the one before it. A load that ends as a download changes neither.
     var committedDocument = UUID(), previousDocument: UUID?
+    /// Whether the page has the pointer, and the last document that said so on screen.
+    var holdsPointer = false, pointerNoticed: UUID?
     var autoDownloads: AutoDownloads.State?
     /// Runs when a new main-frame document commits. Fragment links and pushState don't
     /// commit, so a page that rewrites its own address keeps its Ask on Page conversation.
@@ -1821,6 +1823,7 @@ package struct TitleReveal: Equatable, Sendable {
         // The page that said it was in PiP is going; a waking tab restores without a commit
         // to clear it, and a stale flag keeps it out of the media tray and off auto-unload.
         pictureInPicture = false
+        holdsPointer = false
         NativePiPHostBridge.unregister(id)
         TabShareHooks.released(self)
         guard let old = existingWeb else { return }
@@ -4125,6 +4128,26 @@ package struct TitleReveal: Equatable, Sendable {
         guard w === existingWeb, !tornDown, !suspended, !AutoDownloads.lastInputOpensElsewhere,
               LeavePrompt.everyPage.contains(where: { $0 !== self && $0.hasRecentUserInput }) else { return }
         _ = LeavePrompt.bringForward(self)
+    }
+
+    /// `requestPointerLock()`: games, 3D editors and remote desktops read the mouse without its
+    /// pointer. WebKit asks after a click, for the page with the keyboard, and gives the pointer
+    /// back on Esc or when that page loses the keyboard. Without this method it always refuses.
+    @objc(_webViewDidRequestPointerLock:completionHandler:)
+    func didRequestPointerLock(_ w: WKWebView, completionHandler: @escaping @MainActor (Bool) -> Void) {
+        guard w === existingWeb, !tornDown, !suspended else { completionHandler(false); return }
+        holdsPointer = true
+        // Once a page: an editor takes it for each drag. Full screen has a notice of its own.
+        if pointerNoticed != committedDocument, w.fullscreenState == .notInFullscreen {
+            pointerNoticed = committedDocument
+            FullscreenNotice.show(pageURL: currentURL, over: w, pointer: true)
+        }
+        completionHandler(true)
+    }
+
+    @objc(_webViewDidLosePointerLock:)
+    func didLosePointerLock(_ w: WKWebView) {
+        if w === existingWeb { holdsPointer = false }
     }
 
     /// `window.close()`, which a page may only call on a window a script opened — so this
