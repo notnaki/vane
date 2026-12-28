@@ -13,11 +13,12 @@ extension TabStore {
     /// `cleared`: a page already asked, with nothing unsaved.
     package func archiveIdleToday(now: Date, after: TimeInterval, cleared: Tab.ID? = nil) {
         SharedTabs.flush()
-        let unlocked = unlockedFolders
         let shapes = [pins, todayShape] + stashes.values.flatMap { [$0.pins, $0.todayShape] }
         var owned = Set<String>(), blocked = Set<String>()
         for shape in shapes {
-            let locked = Pins.TraversalIndex(shape.entries).lockedRows(in: shape.entries, unlocked: unlocked)
+            // A locked folder's tabs stay in it, open or not: their clocks ran while it was locked,
+            // so opening it would empty it into the Library.
+            let locked = Pins.TraversalIndex(shape.entries).lockedRows(in: shape.entries, unlocked: [])
             // Match lockedFolders(for:): the first owning shape decides protection.
             let rows = Set(shape.entries.map(\.id))
             blocked.formUnion(locked.subtracting(owned))
