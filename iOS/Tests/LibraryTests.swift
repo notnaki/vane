@@ -588,6 +588,17 @@ import WebKit
         XCTAssertEqual(browser.suggestions(for: " "), [])
     }
 
+    /// Eight newer pages of a site do not push its front page off the list.
+    func testTypingASitesNameListsItsFrontPageFirst() {
+        let browser = Browser()
+        let story = { (n: Int) in URL(string: "https://www.quayside.example/story/\(n)")! }
+        let pages = (0..<9).map(story) + [URL(string: "https://www.quayside.example/")!]
+        browser.syncedHistory = { pages.enumerated().map { Visit(url: $1, title: "News", at: Date(timeIntervalSince1970: Double(100 - $0))) } }
+        XCTAssertEqual(browser.matches(for: "Quay").map(\.url), [pages[9]] + pages.prefix(7))
+        XCTAssertEqual(browser.matches(for: "side").map(\.url), Array(pages.prefix(8)), "only a name that starts with it")
+        XCTAssertEqual(browser.matches(for: "news").map(\.url), Array(pages.prefix(8)))
+    }
+
     /// An address nothing answered at is not a page you visited.
     func testAnAddressThatNeverOpenedIsNotHistory() async throws {
         let browser = Browser()

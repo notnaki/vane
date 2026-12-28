@@ -1182,7 +1182,7 @@ struct SearchSheet: View {
     private enum Match: Hashable { case typed, phrase(String), visit(Visit) }
     private var phrases: [String] { completions.filter { $0.caseInsensitiveCompare(text) != .orderedSame } }
     private var rows: [Match] {
-        let words = phrases.map { Match.phrase($0) }, visits = browser.suggestions(for: text).map { Match.visit($0) }
+        let words = phrases.map { Match.phrase($0) }, visits = browser.matches(for: text).map { Match.visit($0) }
         return (blank ? [] : [Match.typed]) + words + visits
     }
     private var blank: Bool { text.allSatisfy(\.isWhitespace) }
@@ -1309,7 +1309,7 @@ struct SearchSheet: View {
                 .accessibilityAction(named: "Use \(phrase)") { browser.query = phrase + " "; selection = nil }
                 .id(Match.phrase(phrase))
             }
-            ForEach(browser.suggestions(for: text), id: \.self) { visit in
+            ForEach(browser.matches(for: text), id: \.self) { visit in
                 Row(title: visit.title, detail: host(visit.url), selected: picked == .visit(visit), icon: AnyView(SiteIcon(url: visit.url, size: 18))) { open(.visit(visit)) }
                 .id(Match.visit(visit))
             }

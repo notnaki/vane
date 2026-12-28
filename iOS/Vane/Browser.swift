@@ -959,6 +959,17 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         }
         return found
     }
+    /// What the search sheet lists. The front page of the site you are typing leads when newer pages
+    /// have filled the list: without it, a site you read every day was never offered itself.
+    func matches(for text: String) -> [Visit] {
+        let found = suggestions(for: text), words = Self.words(text)
+        guard found.count == 8, words.count == 1, let name = words.first?.lowercased(),
+              let site = allHistory.first(where: { visit in
+                  visit.url.path().count < 2 && visit.url.query() == nil
+                      && ("." + URL.shownHost(visit.url.host()?.lowercased() ?? "")).contains("." + name)
+              }) else { return found }
+        return [site] + found.filter { $0.url != site.url }.prefix(7)
+    }
     /// The pages visited last, newest first, each once.
     func recentPages(_ limit: Int) -> [Visit] {
         var seen = Set<URL>(), found: [Visit] = []
