@@ -387,6 +387,15 @@ import VaneCore
         XCTAssertEqual(chord(["ф", "Ф", "a", "A"], plain: "t"), "t", "an event made by hand")
     }
 
+    /// The keys with [ and ] on a US keyboard are ğ and ü on a Turkish one.
+    func testShiftCommandBracketsAreFoundByTheirPlace() {
+        XCTAssertEqual(Keybindings.tabAlias(keyCode: 33, flags: [.command, .shift, .capsLock]), Keybindings.aliases[.previousTab])
+        XCTAssertEqual(Keybindings.tabAlias(keyCode: 30, flags: [.command, .shift]), Keybindings.aliases[.nextTab])
+        XCTAssertNil(Keybindings.tabAlias(keyCode: 33, flags: .command), "⌘Ğ is Back, by the menu")
+        XCTAssertNil(Keybindings.tabAlias(keyCode: 33, flags: [.command, .shift, .option]))
+        XCTAssertNil(Keybindings.tabAlias(keyCode: 34, flags: [.command, .shift]))
+    }
+
     func testAShortcutRecordedAsARussianLetterStillWorks() throws {
         let saved = Keybindings.defaults, cached = Keybindings.cached
         defer { Keybindings.defaults = saved; Keybindings.cached = cached }

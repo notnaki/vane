@@ -289,7 +289,7 @@ extension Keybindings {
              alias(Keybinding("t", .command), fieldEditor: false, pageEditable: false) == nil),
             // The standard chords Arc's own keys had spent elsewhere, answered as second
             // chords. ⇧⌘[ sends "{", ⇧⌘] sends "}" and ⌘= is ⌘+ without the shift — on a
-            // layout that sends those glyphs, which is the ceiling noted on `aliases`.
+            // layout that sends those glyphs; `tabAlias` has the others.
             ("⇧⌘[ and ⇧⌘] walk the tabs on a layout that sends { and }",
              alias(Keybinding("{", .command), fieldEditor: false, pageEditable: false) == .previousTab
                 && alias(Keybinding("}", .command), fieldEditor: false,
