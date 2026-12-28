@@ -184,6 +184,33 @@ final class ICloudPreferencesAdapterTests: XCTestCase {
         }
     }
 
+    /// The copy another Mac sent arrives off; adding the extension from the Web Store here too
+    /// left two rows with one identity, which stops every sync.
+    @MainActor func testAStoreInstallationBesideItsSyncedCopyIsOneItem() async throws {
+        try await fixture { root, defaults, profile in
+            let source = try ChromeWebStore(input: String(repeating: "c", count: 32))
+            let folder = root.appendingPathComponent("code")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let store = ExtensionCodeStore(profileID: profile, directory: root)
+            let none = ExtensionAccess(permissions: [], sites: [])
+            func record(_ version: String, store webStore: ChromeWebStore?) throws -> ExtensionCodeStore.Record {
+                try Data(#"{"manifest_version":3,"name":"Twice","version":"\#(version)"}"#.utf8).write(to: folder.appendingPathComponent("manifest.json"))
+                var record = ExtensionCodeStore.Record(identity: UUID().uuidString, revision: try store.stage(folder).revision, sourcePath: folder.path,
+                    name: "Twice", version: version, summary: "", required: none, optional: none, compatibility: [], store: webStore)
+                if webStore == nil { record.iCloudStoreID = source.id }
+                return record
+            }
+            try store.save(["/icloud-extension/copy": record("1", store: nil), source.key: record("2", store: source)])
+            let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] })
+            let rows = try await adapter.capture([.extensions])
+            XCTAssertEqual(rows.count, 1)
+            let sent = try XCTUnwrap(rows.first).decode(ICloudPreferencesAdapter.ExtensionPackage.self)
+            XCTAssertTrue(String(decoding: try XCTUnwrap(sent.resources["manifest.json"]), as: UTF8.self).contains(#""version":"2""#))
+            try await adapter.apply([], deleted: rows, enabled: [.extensions])
+            XCTAssertTrue(try store.records().isEmpty)
+        }
+    }
+
     @MainActor func testDamagedAndTraversalPackagesAreRejectedBeforeInstallation() async throws {
         try await fixture { root, defaults, profile in
             let adapter = ICloudPreferencesAdapter(directory: root, defaults: defaults, profileIDs: { [profile] })

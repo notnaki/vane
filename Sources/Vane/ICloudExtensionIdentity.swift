@@ -15,6 +15,20 @@ package enum ICloudExtensionIdentity {
     }
 }
 
+extension ExtensionCodeStore {
+    /// The installations as iCloud sees them, one for each identity: an extension added from the
+    /// Web Store here stands for the copy another Mac sent too. Two rows with one identity would
+    /// stop every sync.
+    package func portableRecords() throws -> [String: Record] {
+        let all = try records()
+        let own = Set(all.values.compactMap { $0.store?.id })
+        return all.filter { entry in
+            guard entry.value.store == nil, let id = entry.value.iCloudStoreID else { return true }
+            return !own.contains(id)
+        }
+    }
+}
+
 package struct ICloudExtensionNamespace: Codable, Hashable, Sendable {
     package var profileID: UUID
     package var extensionID: String

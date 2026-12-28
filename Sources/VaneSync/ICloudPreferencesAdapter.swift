@@ -497,7 +497,7 @@ import WebKit
         defer { builtExtensionItems.withLock { $0 = complete ? seen : $0.merging(seen) { $1 } } }
         for profile in profiles where profile != Profile.incognito.id {
             let store = ExtensionCodeStore(profileID: profile, directory: directory)
-            for record in try store.records().values.sorted(by: { $0.identity < $1.identity }) {
+            for record in try store.portableRecords().values.sorted(by: { $0.identity < $1.identity }) {
                 try Task.checkCancellation()
                 let safari = record.safari.map { [$0.appBundleID, $0.extensionBundleID, $0.teamID, $0.signatureHash] } ?? []
                 let key = ([directory.standardizedFileURL.path, profile.uuidString, cloudIdentity(record, profile: profile),
@@ -536,7 +536,7 @@ import WebKit
     nonisolated private static func readExtensionSnapshot(directory: URL, profile: UUID,
                                                          itemID: String) throws -> ExtensionSnapshot {
         let store = ExtensionCodeStore(profileID: profile, directory: directory)
-        guard let entry = try store.records().first(where: {
+        guard let entry = try store.portableRecords().first(where: {
             Self.itemID(cloudIdentity($0.value, profile: profile), profile: profile) == itemID
         }) else { return ExtensionSnapshot() }
         let item = try extensionItem(entry.value, profile: profile, store: store)
@@ -698,8 +698,7 @@ import WebKit
         let store = ExtensionCodeStore(profileID: profile, directory: directory)
         var records = try store.records()
         // Only the revision the snapshot read: a large install during the await stays.
-        guard let existing = records.first(where: { Self.itemID(Self.cloudIdentity($0.value, profile: profile), profile: profile) == itemID }),
-              existing.key == local.key, existing.value.revision == local.record?.revision else { return }
+        guard let existing = records.first(where: { $0.key == local.key && $0.value.revision == local.record?.revision }) else { return }
         if updatesOwners { try ExtensionHost.prepareICloudImport(profileID: profile, identity: existing.value.identity) }
         records.removeValue(forKey: existing.key)
         try checkProfile(profile)
@@ -707,5 +706,7 @@ import WebKit
         ExtensionConsent.remove(for: URL(fileURLWithPath: existing.key), profileID: profile, in: defaults)
         ExtensionHost.retireICloudPath(existing.key, replacingWith: nil, identity: existing.value.identity, profile: profile, defaults: defaults)
         if updatesOwners { try ExtensionHost.reloadICloudInstallations(profileID: profile) }
+        // The copy another Mac sent, still beside the Web Store one just removed.
+        try await removePackage(itemID, profile: profile)
     }
 }
