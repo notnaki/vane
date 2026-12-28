@@ -974,7 +974,10 @@ import vane
         session.panel = nil
         withExtendedLifetime(guardian) {}
         guard response == .OK else { return nil }
-        return (panel as? NSOpenPanel)?.urls ?? panel.url.map { [$0] }
+        let urls = (panel as? NSOpenPanel)?.urls ?? panel.url.map { [$0] }
+        // AppKit may leave the sheet up past this point, and a question about what was picked needs the window free.
+        panel.orderOut(nil)
+        return urls
     }
 
     /// The panel itself refuses a blocked location, with Chrome's explanation, and stays open.
