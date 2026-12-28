@@ -1547,7 +1547,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// The http load tried after that one failed, and the https address it stands in for.
     private var plainTry: (load: WKNavigation?, from: URL)?
     /// The address of the error page after both, whose Try Again asks for both again.
-    private var bothFailed: URL?
+    var bothFailed: URL?
     /// What armed `provisional`: the url Vane asked for, or the main-frame action allowed.
     private var provisionalTarget: URL?
     /// Whether the main-frame action last allowed was a plain GET, safe to ask for again.
@@ -2863,7 +2863,7 @@ package struct TitleReveal: Equatable, Sendable {
             expectNavigation(navigationState.simulated)
             return
         }
-        bothFailed = first
+        bothFailed = first ?? (typed && failed == bothFailed ? failed : nil)
         // Exclude this exact simulated navigation, even if another load replaces it.
         navigationState.simulated = w.loadSimulatedRequest(URLRequest(url: failed),
                                responseHTML: ErrorPage.html(for: error, url: failed))

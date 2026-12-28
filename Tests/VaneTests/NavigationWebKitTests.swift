@@ -184,6 +184,11 @@ import XCTest
         _ = try await tab.web.evaluateJavaScript("setTimeout(() => location.reload()); 0")
         try await compatibilityWait { asked.contains(http) }
         try await compatibilityWait { self.tab.displayingNavigationError && !self.tab.loading && self.tab.web.url == typed }
+        XCTAssertEqual(tab.bothFailed, typed, "the next Try Again asks for both as well")
+        tab.go(try XCTUnwrap(URL(string: "http://localhost:2/")))
+        XCTAssertEqual(tab.bothFailed, typed, "the error page stands until another page comes")
+        tab.go(typed)
+        XCTAssertNil(tab.bothFailed, "https was asked for by name")
     }
 
     /// Under memory pressure WebKit stops a site's service worker as soon as its last page

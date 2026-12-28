@@ -185,6 +185,8 @@ extension Tab {
         // without assigning the old interactionState (which may contain a POST).
         if needsRecovery { navigate(to: url); return }
         httpsUpgraded = []
+        // Asked for by its address, not by Try Again. Another site may never take the page's place.
+        if url.host.map(HTTPSOnly.canonical) == bothFailed?.host.map(HTTPSOnly.canonical) { bothFailed = nil }
         // A board, or any page over an extension's, takes the page's place without a navigation,
         // which is where a page is asked. A file gives the tab its name and icon before that.
         let agreed: @MainActor (Bool) -> Void = { [weak self] leave in
