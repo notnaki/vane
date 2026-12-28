@@ -565,10 +565,13 @@ package struct Split: Equatable, Sendable {
         else { UserDefaults.vaneState.set(try? JSONEncoder().encode(saved), forKey: key) }
     }
 
+    static func savedSplits(in space: UUID, profileID: UUID) -> [Split.Saved] {
+        UserDefaults.vane.data(forKey: splitsKey(space: space, profileID: profileID))
+            .flatMap { try? JSONDecoder().decode([Split.Saved].self, from: $0) } ?? []
+    }
+
     func restoreSplits(in space: UUID) {
-        guard let data = UserDefaults.vane.data(forKey: TabStore.splitsKey(space: space, profileID: profileID)),
-              let saved = try? JSONDecoder().decode([Split.Saved].self, from: data) else { return }
-        addSplits(saved, among: tabs.filter { $0.kind != .favourite })
+        addSplits(TabStore.savedSplits(in: space, profileID: profileID), among: tabs.filter { $0.kind != .favourite })
     }
 
     private func addSplits(_ saved: [Split.Saved], among rows: [Tab]) {

@@ -95,7 +95,10 @@ import XCTest
         store.dropStashes()             // as after a relaunch
         XCTAssertEqual(store.splits, [])
         let saved = try XCTUnwrap(ProfileManager.shared.spaces(for: store.profileID).first { $0.id == home.id })
+        let sliding = SpacePreviewList(space: saved, liveTabs: nil)
+        XCTAssertEqual(sliding.savedPanes.values.map(\.count), [2])
         store.switchTo(space: saved)
+        XCTAssertEqual(sliding.rows.today.count, 2, "one row for the split while it slides in, as when it has landed")
         let split = try XCTUnwrap(store.splits.first)
         XCTAssertTrue(split.vertical)
         XCTAssertEqual(split.tabs.compactMap { id in

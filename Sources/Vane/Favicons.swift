@@ -143,12 +143,12 @@ import VaneCore
         UserDefaults.vane.set(true, forKey: done)
     }
 
-    /// The file names a profile's pinned and favourite rows keep their icons under.
-    /// ponytail: open windows only (their stores and stashed Spaces); a Space no window has
-    /// loaded this session loses its rows' files and refetches them on the next visit.
+    /// The file names a profile's pinned and favourite rows keep their icons under, in the
+    /// open windows and in Spaces none of them has loaded yet.
     package static func kept(for profileID: UUID) -> Set<String> {
         let homes = TabStore.all.filter { $0.profileID == profileID }.flatMap(\.everyTab)
             .filter { $0.stays && !$0.isPrivate }.compactMap(\.homeURL)
+            + ProfileManager.shared.spaces(for: profileID).flatMap { $0.pinnedTabURLs ?? [] } + Spaces.favourites(for: profileID)
         return Set(homes.flatMap { [pageKey(for: $0), key(for: $0)].compactMap { $0 } })
     }
 

@@ -599,6 +599,11 @@ import WebKit
         XCTAssertEqual(browser.matches(for: "Quay").map(\.url), [pages[9]] + pages.prefix(7))
         XCTAssertEqual(browser.matches(for: "side").map(\.url), Array(pages.prefix(8)), "only a name that starts with it")
         XCTAssertEqual(browser.matches(for: "news").map(\.url), Array(pages.prefix(8)))
+        XCTAssertEqual(browser.matches(for: "ex").map(\.url), Array(pages.prefix(8)), "not the ending of its address")
+        let list = URL(string: "https://notes.example/9")!
+        browser.syncedHistory = { ((0..<9).map { Visit(url: story($0), title: "What to know and do", at: Date(timeIntervalSince1970: Double(100 - $0))) })
+            + [Visit(url: list, title: "To do list", at: Date(timeIntervalSince1970: 1))] }
+        XCTAssertEqual(browser.matches(for: "to do").first?.url, list, "the words together come before newer pages that have them apart")
     }
 
     /// An address nothing answered at is not a page you visited.

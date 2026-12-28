@@ -959,16 +959,22 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         }
         return found
     }
-    /// What the search sheet lists. The front page of the site you are typing leads when newer pages
-    /// have filled the list: without it, a site you read every day was never offered itself.
+    /// What the search sheet lists. When newer pages have filled the list, what was typed as it stands leads:
+    /// a page with those words together, or the front page of the site you are typing. Without it, a
+    /// site you read every day was never offered itself.
     func matches(for text: String) -> [Visit] {
         let found = suggestions(for: text), words = Self.words(text)
-        guard found.count == 8, words.count == 1, let name = words.first?.lowercased(),
-              let site = allHistory.first(where: { visit in
-                  visit.url.path().count < 2 && visit.url.query() == nil
-                      && ("." + URL.shownHost(visit.url.host()?.lowercased() ?? "")).contains("." + name)
-              }) else { return found }
-        return [site] + found.filter { $0.url != site.url }.prefix(7)
+        guard found.count == 8, let name = words.first?.lowercased() else { return found }
+        let phrase = [Substring(words.joined(separator: " "))]
+        guard let first = allHistory.first(where: { visit in
+            if words.count > 1 { return Self.has(phrase, visit.url, visit.title) }
+            guard visit.url.path().count < 2, visit.url.query() == nil else { return false }
+            let host = "." + URL.shownHost(visit.url.host()?.lowercased() ?? "")
+            // Not its ending: "co" is not the name of every .com site.
+            guard let at = host.range(of: "." + name)?.lowerBound else { return false }
+            return at == host.startIndex || at < host.lastIndex(of: ".")!
+        }) else { return found }
+        return [first] + found.filter { $0.url != first.url }.prefix(7)
     }
     /// The pages visited last, newest first, each once.
     func recentPages(_ limit: Int) -> [Visit] {
@@ -996,7 +1002,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         // Not to the second: a version before this one dated them when they were published, a moment later.
         history.removeAll { visit in times[visit.url]?.contains { abs($0.at.timeIntervalSince(visit.at)) < 15 } == true }
         saveHistory()
-        forgetClosed(Set(times.keys).subtracting(history.map(\.url)))
+        forgetClosed(Set(times.keys).subtracting(allHistory.map(\.url)))
     }
 
     /// The tab on screen becomes the favourite's or pin's own, so tapping that link returns to it.
