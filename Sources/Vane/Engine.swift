@@ -232,12 +232,40 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
             DispatchQueue.main.async { menu.cancelTrackingWithoutAnimation() }
             return
         }
+        for item in menu.items where item.target !== self && Self.opensPage.contains(item.identifier?.rawValue ?? "") {
+            guard let action = item.action else { continue }
+            nativeOpen = (item.target, action)
+            item.target = self
+            item.action = #selector(openChosen(_:))
+            if navigationOwner?.linkOpensInFloatingWindow != true {
+                item.title = item.title.replacingOccurrences(of: "New Window", with: "New Tab")
+            }
+        }
         if activeMenu !== menu {
             originalItems = menu.items.map { ($0, $0.title) }
             pageContextMenu = nil
         }
         activeMenu = menu
         update(menu)
+    }
+
+    /// WebKit's items that open a page. It asks for that page as it does for a script's
+    /// pop-up, with no click behind it, so the item chosen vouches for the next one.
+    private static let opensPage: Set<String> = ["WKMenuItemIdentifierOpenImageInNewWindow", "WKMenuItemIdentifierOpenMediaInNewWindow",
+                                                 "WKMenuItemIdentifierOpenFrameInNewWindow", "WKMenuItemIdentifierOpenLinkInNewWindow"]
+    private var nativeOpen: (target: AnyObject?, action: Selector)?
+    private var chosenUntil: TimeInterval = 0
+
+    @objc private func openChosen(_ sender: NSMenuItem) {
+        guard let nativeOpen else { return }
+        chosenUntil = ProcessInfo.processInfo.systemUptime + 5
+        NSApp.sendAction(nativeOpen.action, to: nativeOpen.target, from: sender)
+    }
+
+    /// Whether the page WebKit is asking for was chosen in the menu. True once for each choice.
+    func takeChosenPage() -> Bool {
+        defer { chosenUntil = 0 }
+        return ProcessInfo.processInfo.systemUptime < chosenUntil
     }
 
     package override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
@@ -4004,6 +4032,7 @@ package struct TitleReveal: Equatable, Sendable {
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard w === existingWeb, !tornDown, !suspended,
               !AppLifecycle.shared.persistenceExitInProgress else { return nil }
+        let chosen = (w as? LinkContextWebView)?.takeChosenPage() == true
         if let ask = DocumentPictureInPicture.ask(action.request.url) {
             return DocumentPictureInPicture.answer(ask, cfg, from: action.sourceFrame, gesture: hadInput(in: w) && Popup.userInitiated(action), opener: self)
         }
@@ -4013,7 +4042,7 @@ package struct TitleReveal: Equatable, Sendable {
         // `decidePolicyFor` — a popup opened with no url and navigated afterwards arrives
         // here first — and a new tab for a scheme no tab can load is worse than no tab.
         if let url = action.request.url, ExternalApps.isExternal(url.scheme) {
-            let activated = Popup.readsGesture ? hadInput(in: w) && Popup.userInitiated(action) : nil
+            let activated = Popup.readsGesture ? chosen || hadInput(in: w) && Popup.userInitiated(action) : nil
             ExternalApps.offer(url, from: action.sourceFrame, tab: self,
                                userInitiated: action.navigationType == .linkActivated || activated == true, activated: activated)
             return nil
@@ -4024,7 +4053,7 @@ package struct TitleReveal: Equatable, Sendable {
         let spot = popupSpot(windowFeatures, from: action.sourceFrame)
         // Counts only after input to this page. One that places its window waits for the displays
         // first, when WebKit has forgotten the click.
-        var gesture = Popup.firstForInput(hadInput(in: w) && Popup.userInitiated(action) || spot != nil && hasRecentUserInput,
+        var gesture = chosen || Popup.firstForInput(hadInput(in: w) && Popup.userInitiated(action) || spot != nil && hasRecentUserInput,
                                           input: AutoDownloads.lastInput, last: &popupInput)
         let realGesture = gesture
         if !gesture {
@@ -4041,7 +4070,7 @@ package struct TitleReveal: Equatable, Sendable {
         // A site's Allow lets it open without a click, not take the keyboard: one that opens
         // while you type in the address bar or a sheet must not catch the rest of it.
         Popup.quiet = !realGesture
-        Popup.linkClick = action.navigationType == .linkActivated
+        Popup.linkClick = chosen || action.navigationType == .linkActivated
         let background = action.modifierFlags.contains(.command)
         Popup.spot = background ? nil : spot
         defer { Popup.quiet = false; Popup.linkClick = false; Popup.spot = nil }

@@ -73,6 +73,29 @@ import XCTest
         XCTAssertEqual(searched, "Gr\u{FC}\u{DF}e & world")
     }
 
+    private final class NativeMenu: NSObject {
+        var chosen: [NSMenuItem] = []
+        @objc func choose(_ item: NSMenuItem) { chosen.append(item) }
+    }
+
+    /// WebKit opens the picture with no click behind it, which the pop-up blocker would refuse.
+    func testAPictureOpenedFromTheMenuCountsAsTheUsersOwnOnce() throws {
+        let (view, menu, event) = fixture()
+        let native = NativeMenu()
+        let item = menu.addItem(withTitle: "Open Image in New Window", action: #selector(NativeMenu.choose(_:)), keyEquivalent: "")
+        item.identifier = .init("WKMenuItemIdentifierOpenImageInNewWindow")
+        item.target = native
+        view.willOpenMenu(menu, with: event)
+        view.willOpenMenu(menu, with: event)
+        XCTAssertTrue(menu.items.contains(item))
+        XCTAssertEqual(item.title, "Open Image in New Tab")
+        XCTAssertFalse(view.takeChosenPage())
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        XCTAssertEqual(native.chosen, [item])
+        XCTAssertTrue(view.takeChosenPage())
+        XCTAssertFalse(view.takeChosenPage())
+    }
+
     func testSaveActionUsesCapturedURLWithoutNavigating() throws {
         let (view, menu, event) = fixture()
         let clicked = URL(string: "https://example.test/report.pdf")!
