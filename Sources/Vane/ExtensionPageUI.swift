@@ -57,6 +57,7 @@ import VaneCore
     private func observeClose(_ name: NSNotification.Name, object: AnyObject) {
         observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                SitePermissionPrompt.uncoveredAt = .now // a question under it starts its wait again
                 guard let self else { return }
                 self.invalidate()
                 self.didClose(self)
