@@ -1,6 +1,7 @@
 import WebKit
 import XCTest
 @testable import vane
+@testable import VaneTranslation
 
 /// The page half of Translate Page. The Translation session itself needs a language on the Mac.
 @MainActor final class PageTranslationTests: XCTestCase {
@@ -84,6 +85,14 @@ import XCTest
         XCTAssertEqual(more?.first, 5000)
         XCTAssertEqual(more?.texts.count, 200)
         XCTAssertEqual(more?.texts.last, "uno 5199")
+    }
+
+    func testAPageInALanguageTheUserReadsIsNotOffered() {
+        let text = "Bugün hava çok güzeldi, arkadaşlarımla birlikte parkta uzun bir yürüyüş yaptık."
+        let english = Locale.Language(identifier: "en-US"), turkish = Locale.Language(identifier: "tr-TR")
+        XCTAssertNil(PageTranslation.offerLanguage(lang: "tr", sample: text, read: [english, turkish]))
+        let offered = PageTranslation.offerLanguage(lang: "tr", sample: text, read: [english])
+        XCTAssertEqual(offered?.languageCode?.identifier, "tr")
     }
 
     func testAWaitNobodyWantsAnyMoreEnds() async throws {

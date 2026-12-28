@@ -996,9 +996,18 @@ final class TrafficLightRest: NSView {
         while let here = window {
             if WebsitePopupWindow.owns(here) { return nil }
             if let store = TabStore.all.first(where: { $0.window === here }) { return store }
-            window = here.sheetParent ?? here.parent
+            window = behind(here)
         }
         return main
+    }
+
+    /// The window `window` belongs to: the one it hangs off, or for a page in full screen, which
+    /// WebKit shows in a window of its own, the one it was taken from.
+    private static func behind(_ window: NSWindow) -> NSWindow? {
+        if let parent = window.sheetParent ?? window.parent { return parent }
+        guard let page = window.firstResponder as? WKWebView,
+              let home = WebHost.fullScreenPicture(of: page)?.window, home !== window else { return nil }
+        return home
     }
 
     /// `main` for the menu's own commands: like `current`, nil over a website's dialog,
@@ -1015,7 +1024,7 @@ final class TrafficLightRest: NSView {
         var window = NSApp.keyWindow
         while let here = window {
             if WebsitePopupWindow.owns(here) { return true }
-            window = here.sheetParent ?? here.parent
+            window = behind(here)
         }
         return false
     }

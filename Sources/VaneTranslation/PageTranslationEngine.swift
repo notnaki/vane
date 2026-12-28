@@ -158,7 +158,7 @@ import vane
     // MARK: - The offer
 
     /// After a page finishes loading: offer once per load when its text is in a language
-    /// other than the user's, the pair is supported, and the site is not on the never list
+    /// the user does not read, the pair is supported, and the site is not on the never list
     /// or already answered in this tab — where Translate was the answer, translate instead.
     /// Never in private windows, on internal or blank pages, or on an Easel.
     static func offerTranslation(_ tab: Tab) {
@@ -170,14 +170,17 @@ import vane
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               let host = url.host(), !host.isEmpty,
               !neverListed(host, in: neverTranslated(profileID: tab.profileID)) else { return }
+        // Every language in the Mac's own list is one the user reads, as in Safari and Chrome. A
+        // site they had translated all the same goes on being translated.
+        let read: [Locale.Language] = shared.answered[tab.id]?.translate == true ? [preferredLanguage()]
+            : Locale.preferredLanguages.map { Locale.Language(identifier: $0) }
         let generation = tab.readingDocumentGeneration
         // The page's reply and the language check can outlive Close. Keep the tab weak
         // across them so this background offer cannot prolong a closed tab.
         Task { [weak tab] in
             guard let result = try? await web.callAsyncJavaScript(sampleJS, contentWorld: world) as? [String: Any],
                   let sample = result["text"] as? String,
-                  let source = offerLanguage(lang: result["lang"] as? String, sample: sample,
-                                             target: preferredLanguage()),
+                  let source = offerLanguage(lang: result["lang"] as? String, sample: sample, read: read),
                   await LanguageAvailability().status(from: source, to: preferredLanguage()) != .unsupported,
                   let tab, tab.readingDocumentGeneration == generation, tab.existingWeb === web, !isOn(tab),
                   !shared.pending.values.contains(where: { $0.tab === tab })
@@ -198,11 +201,11 @@ import vane
     }
 
     /// The language worth offering a translation from, or nil: too little text to judge,
-    /// or already the user's language. Pure.
-    nonisolated static func offerLanguage(lang: String?, sample: String, target: Locale.Language) -> Locale.Language? {
+    /// or already one the user reads. Pure.
+    nonisolated static func offerLanguage(lang: String?, sample: String, read: [Locale.Language]) -> Locale.Language? {
         guard sample.unicodeScalars.filter(CharacterSet.letters.contains).count >= 40,
               let source = sourceLanguage(lang: lang, sample: [sample]),
-              !sameLanguage(source, target) else { return nil }
+              !read.contains(where: { sameLanguage(source, $0) }) else { return nil }
         return source
     }
 

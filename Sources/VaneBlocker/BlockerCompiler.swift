@@ -21,6 +21,7 @@ import vane
             let wanted = enabled(for: Profile.incognito.id)
                 || ProfileManager.shared.profiles.contains { enabled(for: $0.id) }
             if wanted {
+                if compiled == nil { await restoreLastGood(generation: generation) }
                 do {
                     let fresh = try await build()
                     guard refreshState.isCurrent(generation) else { return }
@@ -42,22 +43,6 @@ import vane
                     // Only then can prior Vane-owned compile results be swept.
                     await sweepCompiledLists(keeping: fresh.base.map { $0.identifier! }, generation: generation)
                 } catch {
-                    // On relaunch, recover the last successful WebKit list even if an
-                    // imported source has since gone missing or become unreadable.
-                    if compiled == nil,
-                       let store = WKContentRuleListStore.default(),
-                       let previous = await restoreLists(savedIdentifiers(UserDefaults.vane.object(forKey: "blockerLastGoodList")), store: store) {
-                        var recovered: [String: [WKContentRuleList]] = [:]
-                        for (key, identifiers) in savedProfileIdentifiers {
-                            if let lists = await restoreLists(identifiers, store: store) { recovered[key] = lists }
-                        }
-                        let snapshot = try? await Task.detached(priority: .utility, operation: {
-                            try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: snapshotURL))
-                        }).value
-                        guard refreshState.finish(.success(previous), generation: generation) else { return }
-                        profileLists = recovered
-                        setScriptletTable(snapshot?.scriptlets ?? "")
-                    }
                     guard refreshState.finish(.failure(error), generation: generation) else { return }
                     let detail = error.localizedDescription
                     BlockerStatus.shared.message = (compiled == nil ? "Content blocking unavailable. " : "Previous working rules active. ") + detail
@@ -82,6 +67,28 @@ import vane
         }
     }
 
+
+    /// The rules the last launch ended with, from WebKit's store. Reading and converting every list
+    /// again takes seconds, and the first pages would load without any until then. They also stay
+    /// when an imported source has since gone missing or become unreadable.
+    private static func restoreLastGood(generation: UInt64) async {
+        guard let store = WKContentRuleListStore.default(),
+              let previous = await restoreLists(savedIdentifiers(UserDefaults.vane.object(forKey: "blockerLastGoodList")), store: store) else { return }
+        var recovered: [String: [WKContentRuleList]] = [:]
+        for (key, identifiers) in savedProfileIdentifiers {
+            if let lists = await restoreLists(identifiers, store: store) { recovered[key] = lists }
+        }
+        guard refreshState.finish(.success(previous), generation: generation) else { return }
+        profileLists = recovered
+        reattachAll()
+        // After the lists: the file holds every rule as well, so it takes longer to read than they do.
+        let snapshot = try? await Task.detached(priority: .utility, operation: {
+            try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: snapshotURL))
+        }).value
+        guard refreshState.isCurrent(generation), let scriptlets = snapshot?.scriptlets, !scriptlets.isEmpty else { return }
+        setScriptletTable(scriptlets)
+        reattachAll()
+    }
 
     /// Settings' Remove on an imported list. The saved name goes before the file, so a
     /// compile that starts in between never looks for a missing one.
