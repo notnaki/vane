@@ -2173,7 +2173,7 @@ package struct TitleReveal: Equatable, Sendable {
         // While a main-frame load is pending, WebKit's url already names the destination
         // but the outgoing document is still the one on screen.
         guard !isPrivate, !provisional, let origin = secureOrigin else {
-            if announcing { axAnnounce("No saved password for this page.") }
+            if announcing { Toasts.show("No saved password for this page") }
             return
         }
         if let continuation, !permitsPasswordContinuation(continuation, origin: origin, account: accountHint) { return }
@@ -2204,7 +2204,7 @@ package struct TitleReveal: Equatable, Sendable {
             guard hits.count > 1 else {
                 if let one = hits.first {
                     self.fill(one, automatic: automatic, target: target, continuation: continuation)
-                } else if announcing { axAnnounce("No saved password for \(host).") }
+                } else if announcing { Toasts.show("No saved password for \(host)") }
                 return
             }
             if automatic { return }
