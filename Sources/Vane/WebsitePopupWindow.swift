@@ -27,6 +27,12 @@ import SwiftUI
         return live.first { $0.window === window }?.tab
     }
 
+    /// The window of tabs, Little Vane or Peek a pop-up came from, while it is up.
+    static func opener(of window: NSWindow?) -> NSWindow? {
+        guard let window else { return nil }
+        return live.first { $0.window === window }?.origin?.window
+    }
+
     /// Pop-ups a now-locked tab opened (and theirs, which carry the same opener) go with it:
     /// they show its site and sit outside the folder.
     static func close(openedBy locked: Set<Tab.ID>) {

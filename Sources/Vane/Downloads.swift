@@ -668,7 +668,7 @@ import VaneCore
                 from webView: WKWebView? = nil, in window: NSWindow? = nil) {
         guard !invalidated else { download.cancel { _ in }; return }
         pendingDownloads[ObjectIdentifier(download)] = download
-        if let source = webView ?? download.webView { origins[ObjectIdentifier(download)] = Origin(web: source, window: window ?? source.window) }
+        if let source = webView ?? download.webView { origins[ObjectIdentifier(download)] = Origin(web: source, window: DownloadFeedback.host(of: window ?? source.window)) }
         if profileID == Profile.incognito.id {
             privateSources[ObjectIdentifier(download)] = (webView ?? download.webView)?.configuration.websiteDataStore
         }

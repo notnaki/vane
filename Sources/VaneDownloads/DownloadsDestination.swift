@@ -352,7 +352,7 @@ extension Downloads {
                               destinationBookmark: DownloadLocation.bookmark(for: target, profileID: profileID, selectedFile: ask),
                               destinationBookmarkIsFile: ask ? true : nil))
         NotificationCenter.default.post(name: DownloadFeedback.started,
-            object: DownloadFeedback.Start(name: item.name, profileID: profileID, window: web.window))
+            object: DownloadFeedback.Start(name: item.name, profileID: profileID, window: DownloadFeedback.host(of: web.window)))
         InteractionSounds.play(.complete)
     }
 

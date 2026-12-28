@@ -11,6 +11,13 @@ import SwiftUI
 
     struct Origin { weak var window: NSWindow? }
 
+    /// The window that shows a download started in `window`. A Peek and a pop-up draw none, and
+    /// one opened only for the file closes at once: the window they came from has it.
+    package static func host(of window: NSWindow?) -> NSWindow? {
+        let window = WebsitePopupWindow.opener(of: window) ?? window
+        return (window as? PeekWindow)?.parent ?? window
+    }
+
     package final class Start: Identifiable {
         package let id = UUID()
         package let name: String
