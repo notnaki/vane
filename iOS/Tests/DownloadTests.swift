@@ -226,6 +226,12 @@ import XCTest
         downloads.current = nil
     }
 
+    /// Linked, PassKit brings 540 more libraries to every launch (see `wallet`).
+    func testWalletIsLoadedOnlyForAPass() {
+        XCTAssertNil(DownloadPill.wallet(URL(filePath: "/ticket.pdf")))
+        XCTAssertNil(NSClassFromString("PKPass"))
+    }
+
     func testARefusalToGoOnIsNotTheFile() async throws {
         let server = try await download(cuts: 1, tag: true, refuses: true, kept: [true, false])
         XCTAssertEqual(server.continued, 1)
