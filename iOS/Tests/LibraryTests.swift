@@ -158,6 +158,12 @@ import WebKit
         let half: [unichar] = [0x61, 0xD83D]
         library.addVisit(URL(string: "https://example.com/half")!, title: NSString(characters: half, length: 2) as String, profile: profile)
         XCTAssertFalse(library.syncedHistory.contains { $0.url.path() == "/mine" }, "own visits are already in local history")
+        // A text file has no title, and a Mac says so.
+        let file = "https://example.com/\(UUID()).txt"
+        try await library.apply([ICloudItem(category: .history, id: "mac|\(UUID())", profileID: profile, parentID: nil, fields: [
+            "url": try JSONEncoder().encode(file), "title": try JSONEncoder().encode(""), "at": try JSONEncoder().encode(1.0),
+        ])], deleted: [], enabled: library.categories)
+        XCTAssertEqual(library.syncedHistory.first { $0.url.absoluteString == file }?.title, file)
         browser.close(tab)
     }
 
@@ -183,7 +189,9 @@ import WebKit
         try await library.apply([], deleted: [item], enabled: library.categories)
         XCTAssertFalse(browser.history.contains(deleted))
         XCTAssertTrue(browser.history.contains(kept))
+        XCTAssertEqual(browser.closed.map(\.saved.url), [kept.url], "a deleted page is no closed tab to reopen")
         browser.forget(kept)
+        XCTAssertTrue(browser.closed.isEmpty)
         library.clearSyncedHistory()
     }
 
@@ -576,6 +584,31 @@ import WebKit
         XCTAssertEqual(browser.suggestions(for: "harbour-").map(\.url), (0..<8).map(page))
         XCTAssertEqual(browser.suggestions(for: "tides", limit: 200).map(\.url), (0..<12).map(page))
         XCTAssertEqual(browser.suggestions(for: "harbour-11").count, 1)
+        XCTAssertEqual(browser.suggestions(for: "Tides ", limit: 200).count, 12, "the keyboard leaves a space after a word it finishes")
+        XCTAssertEqual(browser.suggestions(for: "tides harbour-11").map(\.url), [page(11)])
+        XCTAssertEqual(browser.suggestions(for: "tides quay"), [])
+        XCTAssertEqual(browser.suggestions(for: " "), [])
+    }
+
+    /// Eight newer pages of a site do not push its front page off the list.
+    func testTypingASitesNameListsItsFrontPageFirst() {
+        let browser = Browser()
+        browser.clearHistory()  // what an earlier run left in this simulator
+        let story = { (n: Int) in URL(string: "https://www.quayside.example/story/\(n)")! }
+        let pages = (0..<9).map(story) + [URL(string: "https://www.quayside.example/")!]
+        browser.syncedHistory = { pages.enumerated().map { Visit(url: $1, title: "News", at: Date(timeIntervalSince1970: Double(100 - $0))) } }
+        XCTAssertEqual(browser.matches(for: "Quay").map(\.url), [pages[9]] + pages.prefix(7))
+        XCTAssertEqual(browser.matches(for: "side").map(\.url), Array(pages.prefix(8)), "only a name that starts with it")
+        XCTAssertEqual(browser.matches(for: "news").map(\.url), Array(pages.prefix(8)))
+        XCTAssertEqual(browser.matches(for: "ex").map(\.url), Array(pages.prefix(8)), "not the ending of its address")
+        let market = pages.prefix(9) + [URL(string: "https://www.pazar.com.tr/")!]
+        browser.syncedHistory = { market.enumerated().map { Visit(url: $1, title: "Common news", at: Date(timeIntervalSince1970: Double(100 - $0))) } }
+        XCTAssertEqual(browser.matches(for: "com").map(\.url), Array(pages.prefix(8)))
+        XCTAssertEqual(browser.matches(for: "pazar").map(\.url), [market[9]])
+        let list = URL(string: "https://notes.example/9")!
+        browser.syncedHistory = { ((0..<9).map { Visit(url: story($0), title: "What to know and do", at: Date(timeIntervalSince1970: Double(100 - $0))) })
+            + [Visit(url: list, title: "To do list", at: Date(timeIntervalSince1970: 1))] }
+        XCTAssertEqual(browser.matches(for: "to do").first?.url, list, "the words together come before newer pages that have them apart")
     }
 
     /// An address nothing answered at is not a page you visited.

@@ -161,11 +161,12 @@ extension BackupWorkerTests {
         let file = source.root.appendingPathComponent("incoming.vanebackup")
         try BackupCodec.write(source.library.capture(reason: .manual), to: file)
         let saveEntered = expectation(description: "accepted write blocked")
+        saveEntered.assertForOverFulfill = false   // the final drain tries the failed write once more
         let releaseSave = DispatchSemaphore(value: 0)
         let easels = EaselStore(profileID: ProfileManager.defaultID, directory: target.root, background: true,
             inspection: { stage in
                 if stage == "save" {
-                    saveEntered.fulfill(); releaseSave.wait()
+                    saveEntered.fulfill(); releaseSave.wait(); releaseSave.signal()
                     throw CocoaError(.fileWriteNoPermission)
                 }
             })

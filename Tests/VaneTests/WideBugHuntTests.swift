@@ -44,14 +44,15 @@ import VaneCore
         let ids = [UUID(), UUID(), UUID()]
         let entries = zip(ids, [kept, kept, gone]).map {
             Session.Entry(id: $0.uuidString, url: $1, title: "Old", kind: .favourite, home: $1)
-        }
+        // Its home was a local file, which neither the row nor the saved list can hold.
+        } + [Session.Entry(id: UUID().uuidString, url: "https://wandered.example/", title: "Old", kind: .favourite)]
         let key = TabStore.defaultsKey(.favourite, profile)
         UserDefaults.vane.set([added, kept, kept], forKey: key)
         defer { UserDefaults.vane.removeObject(forKey: key) }
         let one = open(profile, space, session: entries)
         let grid = one.tabs.filter { $0.kind == .favourite }
-        XCTAssertEqual(grid.compactMap(\.pinnedURL?.absoluteString), [added, kept, kept])
-        XCTAssertEqual(grid.dropFirst().map(\.id), [ids[0], ids[1]], "a saved favourite keeps its own row and state")
+        XCTAssertEqual(grid.compactMap(\.pinnedURL?.absoluteString), [added, kept, kept, "https://wandered.example/"])
+        XCTAssertEqual(grid.dropFirst().prefix(2).map(\.id), [ids[0], ids[1]], "a saved favourite keeps its own row and state")
         let two = open(profile, space, session: entries)
         XCTAssertEqual(two.tabs.filter { $0.kind == .favourite }.map(\.id), grid.map(\.id), "windows share one grid")
     }

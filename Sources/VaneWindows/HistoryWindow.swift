@@ -112,7 +112,7 @@ private struct HistoryView: View {
                         retryingSave = true
                         Task {
                             _ = await store.flushPendingWrites()
-                            updateSaveFailure()
+                            updateSaveFailure(retried: true)
                             retryingSave = false
                         }
                     }.disabled(retryingSave)
@@ -188,8 +188,14 @@ private struct HistoryView: View {
         .vaneMotionPolicy()
     }
 
-    private func updateSaveFailure() {
-        saveFailure = store.hasPendingWrites ? store.lastHistoryError : nil
+    private func updateSaveFailure(retried: Bool = false) {
+        let failure = store.hasPendingWrites ? store.lastHistoryError : nil
+        if let failure, retried || failure != saveFailure {
+            axAnnounce("History changes are waiting to be saved. " + failure)
+        } else if retried, failure == nil {
+            axAnnounce("History changes saved.")
+        }
+        saveFailure = failure
     }
 
     private var filters: some View {
@@ -221,7 +227,7 @@ private struct HistoryView: View {
     private var header: some View {
         HStack(spacing: Look.inset) {
             HStack(spacing: Look.inset - 2) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                 TextField("Search history", text: $query)
                     .textFieldStyle(.plain)
                     .font(Look.text)

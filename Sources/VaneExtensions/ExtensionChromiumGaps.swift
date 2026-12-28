@@ -72,6 +72,11 @@ import vane
           const areas = [storage.local, storage.sync, storage.session].filter(Boolean);
           for (const area of areas) {
             exposeMethods(area, ['get', 'set', 'remove', 'clear', 'getBytesInUse', 'getKeys']);
+            // Asked to remove no keys, WebKit removes none but tells every listener that all of them went.
+            const {remove, set} = area;
+            if (typeof remove === 'function' && typeof set === 'function' && Object.isExtensible(area))
+              Object.defineProperty(area, 'remove', {configurable: true, enumerable: true, writable: true, value: (keys, ...rest) =>
+                Array.isArray(keys) && !keys.length ? set.call(area, {}, ...rest) : remove.call(area, keys, ...rest)});
             if (area.getKeys !== undefined || typeof area.get !== 'function' || !Object.isExtensible(area)) continue;
             Object.defineProperty(area, 'getKeys', {configurable: true, enumerable: true, value: callback => {
               if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Expected a callback');
@@ -984,12 +989,35 @@ import vane
                     Array.isArray(script.js) ? {...script, js: script.js.filter(path => path !== release)} : script)), callback);
                 }});
               }
+              // WebKit puts a style meant for an embedded frame on the page around it (webkit.org/b/262491),
+              // so a script in that frame adds or removes it.
+              // ponytail: an author style, which the frame's own inline `!important` beats, also for `origin: 'USER'`.
+              const inFrames = api.scripting?.executeScript?.bind(api.scripting);
+              const styleFrames = async (call, options, insert) => {
+                const {css, files, target} = options, frameIds = target.frameIds.filter(id => id !== 0);
+                const sheets = files ? await Promise.all(files.map(async file => (await fetch(runtime.getURL(file))).text())) : [String(css)];
+                if (frameIds.length < target.frameIds.length) await call({...options, target: {...target, frameIds: [0]}});
+                await inFrames({target: {...target, frameIds}, args: [sheets, insert], func: (sheets, insert) => {
+                  const kept = globalThis[Symbol.for('vane.frame.styles')] ??= new Map();
+                  for (const css of sheets) {
+                    const known = kept.get(css), others = [...document.adoptedStyleSheets].filter(item => item !== known);
+                    if (insert) {
+                      const sheet = known ?? new CSSStyleSheet();
+                      if (!known) { sheet.replaceSync(css); kept.set(css, sheet); }
+                      others.push(sheet);
+                    } else kept.delete(css);
+                    document.adoptedStyleSheets = others;
+                  }
+                }});
+              };
               for (const key of ['executeScript', 'insertCSS', 'removeCSS']) {
                 if (typeof api.scripting?.[key] !== 'function' || safari && key !== 'executeScript') continue;
                 const call = api.scripting[key].bind(api.scripting);
                 Object.defineProperty(api.scripting, key, {configurable: true, value: (options, ...rest) => {
                   const adjusted = safari ? options : contentFiles(options, ['files']);
-                  if (key !== 'executeScript') return call(adjusted, ...rest);
+                  if (key !== 'executeScript')
+                    return Array.isArray(adjusted?.target?.frameIds) && adjusted.target.frameIds.some(id => id !== 0)
+                      ? answer(styleFrames(call, adjusted, key === 'insertCSS'), rest[0]) : call(adjusted, ...rest);
                   const files = releasing(adjusted, 'files');
                   if (files === adjusted) return call(releasingFunction(adjusted), ...rest);
                   // WebKit answers for every file; Vane's own ends in its name.
@@ -1065,12 +1093,14 @@ import vane
                   } catch (error) { console.error(error); }
                 };
                 const sources = [[navigation.onCommitted, committed], [navigation.onBeforeNavigate, started], [navigation.onErrorOccurred, failed],
-                  [api.tabs.onUpdated, updated], [api.tabs.onRemoved, removed]].filter(([source]) => source);
+                  [api.tabs.onUpdated, updated], [api.tabs.onRemoved, removed]].filter(([source]) => source)
+                  // WebKit's own, not the ones below that ask how each page came about.
+                  .map(([source, handler]) => ({handler, add: source.addListener.bind(source), remove: source.removeListener.bind(source)}));
                 const changes = listeners => Object.freeze({
                   addListener(listener, filter) {
                     if (typeof listener !== 'function') throw new TypeError('Listener must be a function');
                     if (!history.size && !fragments.size) {
-                      for (const [source, handler] of sources) source.addListener(handler);
+                      for (const {add, handler} of sources) add(handler);
                       // Workers can start after a tab committed. Never overwrite a newer commit.
                       const token = ++subscription;
                       if (api.tabs.query) {
@@ -1087,7 +1117,7 @@ import vane
                   },
                   removeListener(listener) {
                     if (listeners.delete(listener) && !history.size && !fragments.size) {
-                      for (const [source, handler] of sources) source.removeListener(handler);
+                      for (const {remove, handler} of sources) remove(handler);
                       ++subscription; documents.clear(); navigating.clear();
                     }
                   },
@@ -1096,6 +1126,33 @@ import vane
                 });
                 define(navigation, 'onHistoryStateUpdated', changes(history));
                 define(navigation, 'onReferenceFragmentUpdated', changes(fragments));
+              }
+              // WebKit leaves out how the page came about, and lets go of a tab's badge on every load:
+              // an extension that gives it back after a reload waits for `transitionType`. Asked as the
+              // page sets off, since `onCommitted` cannot wait: extensions clear the last page's state
+              // there, before the new page's script speaks.
+              // ponytail: a page that commits before the answer counts as a link, as one typed always does.
+              if (!safari && declared.has('webNavigation') && navigation?.onCommitted && navigation.onBeforeNavigate) {
+                const target = navigation.onCommitted, transitions = new Map(), listeners = new WeakMap();
+                owners.push(target, navigation.onBeforeNavigate);
+                let asking = false;
+                const setsOff = ({tabId, frameId}) => {
+                  if (frameId !== 0) return;
+                  transitions.delete(tabId);
+                  ask('tabs.transition', {}, tabId).then(how => transitions.set(tabId, how)).catch(() => {});
+                };
+                for (const key of ['addListener', 'removeListener', 'hasListener']) {
+                  const call = target[key].bind(target);
+                  Object.defineProperty(target, key, {configurable: true, value: (listener, ...args) => {
+                    if (key === 'addListener' && typeof listener === 'function' && !listeners.has(listener)) {
+                      if (!asking) navigation.onBeforeNavigate.addListener(setsOff);
+                      asking = true;
+                      listeners.set(listener, details => listener({transitionType: details.frameId === 0 ? 'link' : 'auto_subframe', transitionQualifiers: [],
+                                                                   ...(details.frameId === 0 ? transitions.get(details.tabId) : {}), ...details}));
+                    }
+                    return call(listeners.get(listener) ?? listener, ...args);
+                  }});
+                }
               }
               if (navigation) define(navigation, 'onTabReplaced', event());
               // WebKit refuses a whole listener filter over one ws:// or wss:// pattern, which
@@ -1146,7 +1203,17 @@ import vane
                       const add = [...enable].filter(id => !active.has(id));
                       const remove = [...disable].filter(id => active.has(id) && !enable.has(id));
                       if (!add.length && !remove.length) return;
-                      await trackUpdate(update({enableRulesetIds: add, disableRulesetIds: remove}));
+                      // WebKit saves only the lists an update names, and once any is saved a relaunch turns on
+                      // no others: the ones the manifest turns on would stay off. So name those that are on too,
+                      // unless that passes WebKit's limit of 50, which counts them twice.
+                      const on = resources.filter(({id, enabled}) => enabled && active.has(id) && !remove.includes(id)).map(({id}) => id);
+                      const kept = active.size - remove.length + add.length + on.length > 50 ? [] : on;
+                      try { await trackUpdate(update({enableRulesetIds: [...add, ...kept], disableRulesetIds: remove})); }
+                      catch (error) {
+                        // A failed update turns off every list it named.
+                        if (kept.length) await update({enableRulesetIds: kept}).catch(() => {});
+                        throw error;
+                      }
                     });
                     pending = result.catch(() => {});
                     return answer(result, callback);
@@ -1269,6 +1336,20 @@ import vane
                     condition?.excludedResourceTypes !== undefined ||
                     !Array.isArray(types) || !types.length || !types.every(type => unmatchedResourceTypes.has(type));
                 };
+                // WebKit ignores `tabIds` and `responseHeaders`, so a rule that names a tab or a kind of
+                // response but no address would act on every page: Zotero's import rules sent each one to
+                // Zotero's own page.
+                // ponytail: one that names an address, or the extension's own requests (tab -1), still goes
+                // through, for that address in every tab.
+                const actsOnEveryPage = rule => {
+                  const {tabIds, responseHeaders, urlFilter, regexFilter, requestDomains, initiatorDomains, domains} = rule?.condition ?? {};
+                  const forTabs = Array.isArray(tabIds) && tabIds.length > 0 && !tabIds.includes(-1);
+                  const forResponses = Array.isArray(responseHeaders) && responseHeaders.length > 0;
+                  if (!forTabs && !forResponses || requestDomains || initiatorDomains || domains) return false;
+                  if (regexFilter === undefined) return /^\|?(https?)?[:/*|]*$/.test(urlFilter ?? '');
+                  try { return ['http://a.test/', 'https://b.example/c?d=1'].every(url => new RegExp(regexFilter).test(url)); }
+                  catch { return false; }
+                };
                 const matchableTypes = rule => {
                   const condition = rule?.condition, types = condition?.resourceTypes;
                   if (condition?.excludedResourceTypes !== undefined || !Array.isArray(types)) return rule;
@@ -1297,7 +1378,7 @@ import vane
                   const update = rules[key].bind(rules);
                   Object.defineProperty(rules, key, {configurable: true, value: (...args) => {
                     if (Array.isArray(args[0]?.addRules)) {
-                      args[0] = {...args[0], addRules: args[0].addRules.filter(canMatch).flatMap(webKitRules)};
+                      args[0] = {...args[0], addRules: args[0].addRules.filter(rule => canMatch(rule) && !actsOnEveryPage(rule)).flatMap(webKitRules)};
                     }
                     if (Array.isArray(args[0]?.removeRuleIds)) args[0] = {...args[0], removeRuleIds: withParts(args[0].removeRuleIds)};
                     return trackUpdate(update(...args));

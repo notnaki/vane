@@ -221,6 +221,7 @@ struct ChromeMenuTypeahead {
             selection.select(selection.index.map {
                 ($0 + (backwards ? -1 : 1) + items.count) % items.count
             } ?? first)
+            announceSelection()
         case 36, 76:
             choose(selection.index ?? 0)
         case 49 where !typeahead.isActive(at: event.timestamp):
@@ -230,10 +231,18 @@ struct ChromeMenuTypeahead {
             guard text.unicodeScalars.allSatisfy({
                 !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value)
             }) else { return false }
+            let before = selection.index
             selection.select(typeahead.match(text, at: event.timestamp,
-                                              titles: items.map(\.title), current: selection.index))
+                                              titles: items.map(\.title), current: before))
+            if selection.index != before { announceSelection() }
         }
         return true
+    }
+
+    /// The highlight is not the keyboard focus, so VoiceOver would not say what Return picks.
+    private func announceSelection() {
+        guard let index = selection.index, items.indices.contains(index) else { return }
+        axAnnounce(items[index].title + (items[index].checked ? ", selected" : ""))
     }
 }
 

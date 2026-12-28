@@ -54,6 +54,14 @@ enum Rename {
     }
 }
 
+extension View {
+    /// A sidebar row reads as one element, so nothing inside it is one: except while its name
+    /// is being edited, when VoiceOver has to reach the field instead of staying on the row.
+    func rowElement(renaming: Bool) -> some View {
+        accessibilityElement(children: renaming ? .contain : .ignore)
+    }
+}
+
 /// The row's title while it is being edited. Sized and inked like the title it replaces, so
 /// the row does not change shape when the field appears.
 struct RenameField: View {

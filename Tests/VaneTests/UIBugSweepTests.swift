@@ -46,6 +46,11 @@ import XCTest
             return (item, act.enabled?() ?? true)
         }
         XCTAssertFalse(try validate("Separate All Tabs").live, "No split is open")
+        let view = try XCTUnwrap(buildMenu().item(withTitle: "View")?.submenu)
+        for command in [Command.reload, .hardReload] {
+            let act = try XCTUnwrap(view.item(withTitle: command.title)?.target as? Act, command.title)
+            XCTAssertEqual(act.enabled?(), false, "An empty tab has no page for \(command.title)")
+        }
         let pin = try validate("Pin Tab")
         XCTAssertTrue(pin.live)
         store.togglePinned(try XCTUnwrap(store.current))

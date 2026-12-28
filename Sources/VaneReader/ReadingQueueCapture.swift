@@ -78,16 +78,19 @@ import vane
             nodes.flatMap { node -> [ReadingArticle.Node] in
                 if let text = node.x { return [.init(x: text)] }
                 let children = normalize(node.c ?? [])
-                guard let tag = node.e, ReadingArticleCodec.tags.contains(tag) else { return children }
+                guard let tag = node.e, Reader.allowed.contains(tag) else { return children }
+                guard ReadingArticleCodec.tags.contains(tag) else {
+                    return [.init(e: tag == "caption" ? "p" : "i", c: children, r: (node.a ?? [:]).merging(["tag": tag]) { $1 })]
+                }
                 if tag == "img" {
                     guard let source = Reader.resolve(node.a?["src"] ?? "", base: url), let local = mapping[source] else { return [] }
                     return [.init(e: "img", a: ["src": local, "alt": String((node.a?["alt"] ?? "").prefix(4_096))])]
                 }
                 if tag == "a" {
-                    guard let href = Reader.resolve(node.a?["href"] ?? "", base: url) else { return children }
+                    guard let href = Reader.resolve(node.a?["href"] ?? "", base: url), ReadingArticleCodec.isLink(href) else { return children }
                     return [.init(e: tag, a: ["href": href], c: children)]
                 }
-                return [.init(e: tag, c: children)]
+                return [.init(e: tag, c: children, r: node.a)]
             }
         }
         var body = normalize(extraction.nodes)

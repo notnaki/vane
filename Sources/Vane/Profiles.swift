@@ -301,7 +301,7 @@ package struct Space: Identifiable, Codable, Equatable {
     /// only knows about one — the footer dot, the toast, the Spaces menu — is untouched.
     package var colors: [String]?
     /// Unclipped Display P3 colours; absent in older backups.
-    var themePalette: [ThemeColor]? = nil
+    package var themePalette: [ThemeColor]? = nil
     /// Preset harmony survives neutral endpoints, where RGB no longer retains hue.
     package var themeHarmony: ThemeHarmony? = nil
     /// How much static noise the ground wears, 0…1. See `Look.grain`.
@@ -688,7 +688,7 @@ package struct Space: Identifiable, Codable, Equatable {
     package static func removeArchivedPreferences(for id: UUID, defaults: UserDefaults = .vane) {
         defaults.removeObject(forKey: defaultsKey("archivedTabs", id))
         let suffix = suffix(id)
-        for base in ["pinShape", "todayShape"] {
+        for base in ["pinShape", "todayShape", "splits"] {
             defaults.removeObject(forKey: defaultsKey(base, id))
             // Include orphaned Space keys, without touching another profile's shapes.
             for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(base + ".") && key.hasSuffix(suffix) {

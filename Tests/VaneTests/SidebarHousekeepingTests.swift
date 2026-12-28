@@ -73,12 +73,28 @@ private typealias Tab = vane.Tab   // not SwiftUI.Tab
         XCTAssertGreaterThan(tabs[0].lastActive, .distantPast)
     }
 
+    func testASplitIsSavedWithThePageItsPinComesBackOn() throws {
+        let (store, tabs) = fixture(count: 2)
+        let pages = try tabs.map { try XCTUnwrap($0.currentURL).absoluteString }
+        store.move(tabs[0].id, to: .pinned)
+        tabs[0].park(url: URL(string: "about:blank")!, Parked())
+        store.splits = [try XCTUnwrap(Split(tabs: tabs.map(\.id)))]
+        XCTAssertEqual(store.savedSplits.first?.urls, pages)
+    }
+
     func testATabFromAnotherWindowIsNotAPane() {
         let (store, tabs) = fixture(count: 2)
         store.current = tabs[0].id
         store.addPane(UUID(), beside: tabs[0].id)
         XCTAssertTrue(store.splits.isEmpty)
         XCTAssertEqual(store.current, tabs[0].id)
+    }
+
+    func testATabWithNothingOnScreenToJoinIsShown() {
+        let (store, tabs) = fixture(count: 2)
+        store.addPane(tabs[1].id)
+        XCTAssertEqual(store.current, tabs[1].id)
+        XCTAssertTrue(store.splits.isEmpty)
     }
 
     func testNextTabFromAnEmptyPageAndNoPrivateFavourites() {
@@ -322,6 +338,24 @@ private typealias Tab = vane.Tab   // not SwiftUI.Tab
         XCTAssertEqual(selected, [tabs[3].id], "A peer must select its surviving split pane without visiting doomed neighbours")
         XCTAssertEqual(peer.tabs.map(\.id), [tabs[3].id])
         XCTAssertTrue(peer.splits.isEmpty)
+    }
+
+    func testAClosedLittleVanePageIsWhatTheLibraryFilterFinds() {
+        TestEnvironment.prepare()
+        let profile = UUID()
+        let archive = Archive.shared(for: profile)
+        let store = LittleArc.floatingStore(nil, profileID: profile)
+        let tab = store.active ?? store.newBlankTab()
+        defer {
+            tab.tearDown()
+            TabStore.all.removeAll { $0 === store }
+            archive.clear()
+            Store.forget(profile)
+        }
+        tab.park(url: URL(string: "https://little.test/page")!, Parked(title: "Little"))
+        store.addToArchive(tab, space: nil)
+        XCTAssertEqual(archive.entries.map(\.url), ["https://little.test/page"])
+        XCTAssertEqual(archive.entries.map(\.isLittleArc), [true])
     }
 
     func testDeletedSpaceArchivesRestorableTodayAndPinnedURLsInOnePublication() {

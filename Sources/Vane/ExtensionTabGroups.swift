@@ -109,6 +109,13 @@ import WebKit
     /// one of its folders' menus or its page in Extensions.
     package static func gathers(_ owner: String) -> Bool { UserDefaults.vane.bool(forKey: gathersKey + "." + owner) }
 
+    /// The switches on `owner`'s page in Extensions, once it is uninstalled.
+    package static func forgetChoices(for owner: String) {
+        for key in [gathersKey, dissolvesKey, dissolveAfterKey, ExtensionDebuggerAPI.backgroundKey] {
+            UserDefaults.vane.removeObject(forKey: key + "." + owner)
+        }
+    }
+
     /// Turns `gather` on or off for `owner`, and rearranges Today in every window to match
     /// now: its groups into one folder named `name`, or that folder emptied out where it stood.
     package static func setGathers(_ on: Bool, owner: String, name: String) {

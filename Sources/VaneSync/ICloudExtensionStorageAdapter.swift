@@ -31,7 +31,7 @@ import vane
             return try await Task.detached(priority: .utility) {
                 try ids.flatMap { profile in
                     let store = ExtensionCodeStore(profileID: profile, directory: directory)
-                    return try store.records().values.map { record in
+                    return try store.portableRecords().values.map { record in
                         ICloudExtensionInstallation(namespace: ICloudExtensionNamespace(profileID: profile,
                             extensionID: ICloudExtensionIdentity.portableID(record, profile: profile)), installationID: record.identity.lowercased())
                     }

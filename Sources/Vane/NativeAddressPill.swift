@@ -431,17 +431,18 @@ struct NativePillEnvironment: Equatable {
         endpoint.focusChanged = { [weak self] focused in self?.setFocused(focused) }
         endpoint.addressValue = axValue
         endpoint.claims = true
-        let actions: [(String, () -> Void)] = [
-            ("Copy Link", { [weak self] in self?.copyLink() }),
-            ("Site Controls", { [weak self] in
-                guard let self, let tab, tab.easelID == nil, !address.isEmpty else { return }
-                siteControls.shown = true
-            }),
-            ("Actual Size", { [weak self] in
-                guard let self, let tab, zoom != nil else { return }
+        // Only those with something to act on: an offered action that does nothing reads as broken.
+        var actions: [(String, () -> Void)] = []
+        if !address.isEmpty { actions.append(("Copy Link", { [weak self] in self?.copyLink() })) }
+        if let tab, tab.easelID == nil, !address.isEmpty {
+            actions.append(("Site Controls", { [weak self] in self?.siteControls.shown = true }))
+        }
+        if zoom != nil {
+            actions.append(("Actual Size", { [weak self] in
+                guard let self, let tab = self.tab, self.zoom != nil else { return }
                 Zoom.reset(tab)
-            }),
-        ]
+            }))
+        }
         endpoint.setAccessibilityCustomActions(actions.map { name, action in
             NSAccessibilityCustomAction(name: name) { [weak endpoint = self.endpoint] in
                 endpoint?.performAccessibilityAction(action) ?? false

@@ -17,7 +17,7 @@ struct PasswordGeneration: Equatable {
 /// apply again.
 package struct FollowedSubmission {
     /// `Tab.passwordSubmission`'s request, and the offer it became once the Keychain answered.
-    let request: UUID
+    private(set) var request: UUID
     var offer: UUID?
     /// Where the password was typed, and when. The page may wait for a code there, then go on.
     let origin: PasswordOrigin
@@ -29,6 +29,13 @@ package struct FollowedSubmission {
 
     package init(request: UUID, offer: UUID? = nil, origin: PasswordOrigin, now: Date = .now) {
         self.request = request; self.offer = offer; self.origin = origin; submitted = now
+    }
+
+    /// The same navigations, for a password only now sent: it was held since its button was pressed.
+    func following(_ request: UUID) -> FollowedSubmission {
+        var next = self
+        next.request = request; next.offer = nil
+        return next
     }
 
     /// Its navigation committed at `url`. Still on the site the password was typed on, the

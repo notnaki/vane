@@ -77,6 +77,16 @@ enum ChromiumSessions {
                 if let t = r.i32() { tabs[t] = nil }
             case 17: // WindowClosed {window, time}
                 if let w = r.i32() { tabs = tabs.filter { $0.value.window != w } }
+            case 24: // TabNavigationPathPruned {tab, index, count}: the entries after them move down.
+                // A tab keeps 50, so each page past that drops the first one.
+                if let t = r.i32(), let from = r.i32(), let count = r.i32(), (0..<4096).contains(from), (1..<4096).contains(count),
+                   let tab = tabs[t] {
+                    let end = from + count
+                    func moved(_ x: Int32) -> Int32 { x < from ? x : x < end ? from - 1 : x - count }
+                    tabs[t]?.selected = tab.selected.map { moved($0) }
+                    tabs[t]?.nav = Dictionary(uniqueKeysWithValues: tab.nav.filter { $0.key < from || $0.key >= end }
+                        .map { (moved($0.key), $0.value) })
+                }
             case 25: // SetTabGroup {tab, pad, high, low, has_group}
                 if let t = r.i32(), payload.count >= 25 {
                     r.o = 8
@@ -177,22 +187,25 @@ enum ChromiumSessions {
         var file = Array("SNSS".utf8) + le(Int32(3))
         func cmd(_ id: UInt8, _ p: [UInt8]) { let n = p.count + 1; file += [UInt8(n & 0xff), UInt8(n >> 8), id] + p }
         func nav(_ tab: Int32, _ i: Int32, _ url: String, _ title: String) { cmd(6, pickle(le(tab) + le(i) + str(url) + str16(title))) }
-        for (t, x) in [(Int32(1), Int32(0)), (2, 1), (3, 2), (4, 3), (5, 4)] { cmd(0, le(Int32(9)) + le(t)); cmd(2, le(t) + le(x)) }
+        for (t, x) in [(Int32(1), Int32(0)), (2, 1), (3, 2), (4, 3), (5, 4), (6, 5)] { cmd(0, le(Int32(9)) + le(t)); cmd(2, le(t) + le(x)) }
         nav(1, 0, "https://pin.com/", "Pin"); cmd(12, le(Int32(1)) + [1, 0, 0, 0])
         nav(2, 0, "https://a.com/", "A"); nav(2, 1, "https://b.com/", "B"); cmd(7, le(Int32(2)) + le(Int32(0)))
         nav(3, 0, "https://g.com/", "G")
         cmd(25, le(Int32(3)) + le(Int32(0)) + le(UInt64(7)) + le(UInt64(8)) + [1, 0, 0, 0, 0, 0, 0, 0])
         cmd(27, pickle(le(UInt64(7)) + le(UInt64(8)) + str16("Work")))
+        for i in Int32(0)..<3 { nav(6, i, "https://long.com/\(i)", "\(i)") }   // back one, after the first was dropped
+        cmd(24, le(Int32(6)) + le(Int32(0)) + le(Int32(1))); nav(6, 2, "https://long.com/3", "3"); cmd(7, le(Int32(6)) + le(Int32(1)))
         nav(4, 0, "chrome://settings/", "Settings")
         nav(5, 0, "https://gone.com/", "Gone"); cmd(16, le(Int32(5)) + le(UInt64(0)))
         cmd(99, [1, 2, 3])
         let parsed = parse(Data(file))
         let bar = parsed.flatMap { sidebar($0, name: "Chrome") }
-        out.append(("chromium sessions: SNSS commands parse, closed tabs drop", parsed?.tabs.count == 4))
+        out.append(("chromium sessions: SNSS commands parse, closed tabs drop", parsed?.tabs.count == 5))
         out.append(("chromium sessions: pinned tab, selected navigation, group folder; chrome:// skipped",
                     bar?.spaces.first?.pinned == [.tab(url: URL(string: "https://pin.com/")!, title: "Pin")]
                     && bar?.spaces.first?.today == [.tab(url: URL(string: "https://a.com/")!, title: "A"),
-                                                     .folder(name: "Work", rows: [.tab(url: URL(string: "https://g.com/")!, title: "G")])]))
+                                                     .folder(name: "Work", rows: [.tab(url: URL(string: "https://g.com/")!, title: "G")]),
+                                                     .tab(url: URL(string: "https://long.com/2")!, title: "2")]))
         out.append(("chromium sessions: a file without the SNSS magic is refused", parse(Data("nope".utf8)) == nil))
         // SkColor 0xFFFF0000 as Chrome writes it: a signed 32-bit int.
         let red = theme(preferences: ["browser": ["theme": ["user_color": -65536, "color_scheme2": 2]]])

@@ -158,8 +158,8 @@ import VaneCore
                   url = await toData(await (await fetch(url)).blob());
                 }
                 const args = {url, ...(reported ? {reported} : {})};
-                for (const key of ['filename', 'saveAs', 'conflictAction', 'method', 'body']) if (options?.[key] !== undefined) args[key] = options[key];
-                if (options?.headers !== undefined) args.headers = [...options.headers].map(header => [String(header?.name), String(header?.value)]);
+                for (const key of ['filename', 'saveAs', 'conflictAction', 'method', 'body']) if (options?.[key] != null) args[key] = options[key];
+                if (options?.headers != null) args.headers = [...options.headers].map(header => [String(header?.name), String(header?.value)]);
                 return call('download', args);
               })(), callback);
             },

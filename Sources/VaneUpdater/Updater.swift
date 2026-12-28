@@ -295,6 +295,15 @@ extension Release {
         return false
     }
 
+    /// No room for the download, the unpacked release or the new copy: worth a retry, once
+    /// the person knows what to do first.
+    nonisolated static func isFullDisk(_ error: Error) -> Bool {
+        causes(of: error).contains {
+            $0.domain == NSPOSIXErrorDomain && $0.code == Int(ENOSPC)
+                || $0.domain == NSCocoaErrorDomain && $0.code == NSFileWriteOutOfSpaceError
+        }
+    }
+
     /// An error and what it wraps, outermost first.
     private nonisolated static func causes(of error: Error) -> [NSError] {
         var out = [error as NSError]
@@ -682,6 +691,7 @@ extension Release {
         case failed(String?)
         /// The same decision about this tag, because Vane may not write to the folder it is in.
         case blocked(String)
+        case diskFull               // as `.failed(nil)`, and says what to do before the retry
         case downloadFailed(ConnectionIssue) // keeps the pending release for an explicit retry
     }
 
@@ -706,7 +716,7 @@ extension Release {
         case let .available(offered):           return offered != tag
         case let .failed(refused):              return manual || refused != tag
         case let .blocked(refused):             return manual || refused != tag
-        case .downloadFailed:                   return true
+        case .diskFull, .downloadFailed:        return true
         }
     }
 
@@ -1031,7 +1041,7 @@ extension Release {
         if let issue = ConnectionIssue(error) {
             set(.downloadFailed(issue))
         } else {
-            fail()
+            fail(full: Release.isFullDisk(error))
         }
     }
 
@@ -1064,7 +1074,7 @@ extension Release {
         download = nil
         set(.installing)
         Task.detached(priority: .userInitiated) {
-            let (ok, permanent, blocked) = Self.unpackAndSwap(zip: zip, target: target, tag: tag)
+            let (ok, permanent, blocked, full) = Self.unpackAndSwap(zip: zip, target: target, tag: tag)
             // A verified zip that failed only for want of luck is kept for Retry, so pressing
             // it does not fetch the whole release again. Anything else is gone already.
             let kept = FileManager.default.fileExists(atPath: zip.path)
@@ -1076,7 +1086,7 @@ extension Release {
                 // is the problem (no Vane in the zip, signed by somebody else, refused by
                 // Gatekeeper), or this Mac will not let Vane write there. A failed extraction
                 // or a busy transaction is bad luck the next check may retry.
-                guard ok else { return Updater.shared.fail(permanent ? tag : nil, blocked: blocked) }
+                guard ok else { return Updater.shared.fail(permanent ? tag : nil, blocked: blocked, full: full) }
                 Updater.shared.pending = nil
                 Updater.shared.installed = target
                 Updater.shared.set(.ready)
@@ -1088,12 +1098,15 @@ extension Release {
     private var retainedZip: (tag: String, file: URL)?
 
     /// What a quit left of an update: a half download, an unpacked release, a ZIP kept for a
-    /// Retry that never came, each up to the size of Vane. macOS does not empty a sandboxed
-    /// app's own temporary folder. Only old ones: another copy of Vane may be using a new one.
+    /// Retry that never came, each up to the size of Vane. And what a crash left of an import
+    /// (`BrowserImport.snapshot`). macOS does not empty a sandboxed app's own temporary folder.
+    /// Only old ones: another copy of Vane may be using a new one.
     nonisolated static func removeLeftovers(in folder: URL = FileManager.default.temporaryDirectory, now: Date = Date()) {
         let fm = FileManager.default
         for item in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        where item.lastPathComponent.hasPrefix("Vane-update-") || item.lastPathComponent.hasPrefix("Vane-new-") {
+        where ["Vane-update-", "Vane-new-", "Vane-import-"].contains(where: { item.lastPathComponent.hasPrefix($0) })
+            // An import's, as nightlies of December 2026 named it.
+            || item.lastPathComponent.hasPrefix("import-") && UUID(uuidString: String(item.lastPathComponent.dropFirst(7))) != nil {
             guard let changed = (try? item.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
                   now.timeIntervalSince(changed) > Release.assetDownloadTimeout else { continue }
             try? fm.removeItem(at: item)
@@ -1130,13 +1143,14 @@ extension Release {
     /// will not let Vane write to (`Release.isPermanentInstallFailure`) — so the caller stops
     /// offering the tag on its own. Every other way out is a transient one (a failed
     /// extraction, a busy transaction), and the next check is welcome to try the same tag.
-    /// `blocked` is the last of those permanent ones, the destination.
+    /// `blocked` is the last of those permanent ones, the destination; `full` is a transient
+    /// one, a disk with no room.
     ///
     /// The zip is deleted on every path but one: a bundle that verified and then failed to
     /// install for a transient reason, which leaves it for Retry to install without
     /// downloading it again. It is unpacked and verified again then, like any other.
     nonisolated static func unpackAndSwap(zip: URL, target: URL, tag: String)
-        -> (ok: Bool, permanent: Bool, blocked: Bool) {
+        -> (ok: Bool, permanent: Bool, blocked: Bool, full: Bool) {
         let fm = FileManager.default
         let staged = fm.temporaryDirectory.appendingPathComponent("Vane-new-\(UUID().uuidString)")
         var keepZip = false
@@ -1146,26 +1160,26 @@ extension Release {
         } catch {
             NSLog("[vane] update: archive rejected: %@", String(describing: error))
             // Malformed or interrupted archives retain the existing retry policy.
-            return (false, false, false)
+            return (false, false, false, Release.isFullDisk(error))
         }
         let incoming = staged.appendingPathComponent(target.lastPathComponent)
         guard fm.fileExists(atPath: incoming.path) else {
             NSLog("[vane] update: the release has no %@ in it", target.lastPathComponent)
-            return (false, true, false)
+            return (false, true, false, false)
         }
         guard verified(incoming) else {
             NSLog("[vane] update: the download is not signed by %@ — refusing it", Release.teamID)
-            return (false, true, false)
+            return (false, true, false, false)
         }
 
         do {
             try UpdateInstaller.install(source: incoming, target: target, tag: tag, keepPrevious: false)
-            return (true, false, false)
+            return (true, false, false, false)
         } catch {
             NSLog("[vane] update: bundle replacement failed: %@", String(describing: error))
             let permanent = Release.isPermanentInstallFailure(error)
             keepZip = !permanent
-            return (false, permanent, Release.isBlockedInstall(error))
+            return (false, permanent, Release.isBlockedInstall(error), !permanent && Release.isFullDisk(error))
         }
     }
 
@@ -1263,10 +1277,10 @@ extension Release {
     /// `refused` is the tag this copy has decided against and must never be offered again;
     /// nil for a failure that was only bad luck — a dropped download, a zip that would not
     /// unpack — which the next check is welcome to try again.
-    private func fail(_ refused: String? = nil, blocked: Bool = false) {
+    private func fail(_ refused: String? = nil, blocked: Bool = false, full: Bool = false) {
         working = false
         download = nil
-        set(blocked ? refused.map(Phase.blocked) ?? .failed(nil) : .failed(refused))
+        set(full ? .diskFull : blocked ? refused.map(Phase.blocked) ?? .failed(nil) : .failed(refused))
     }
 
     /// Relaunch into the copy that was just put in place, then go.
@@ -1326,10 +1340,12 @@ extension Release {
     func relaunchForQuit() async -> Bool {
         guard let target = relaunchTarget else { return true }
         relaunchTarget = nil
+        Prefs.restoresAfterUpdate = true
         do {
             try await Self.launchAfterExit(target)
             return true
         } catch {
+            Prefs.restoresAfterUpdate = false
             NSLog("[vane] relaunch helper failed: %@", error.localizedDescription)
             Toasts.stick("Update installed — quit and reopen Vane", id: toastID)
             return false
@@ -1357,7 +1373,7 @@ extension Release {
     nonisolated static func status(for phase: Phase) -> String? {
         switch phase {
         case .available, .ready: return nil
-        case .downloading, .installing, .failed, .blocked, .downloadFailed: return text(for: phase)
+        case .downloading, .installing, .failed, .blocked, .diskFull, .downloadFailed: return text(for: phase)
         }
     }
 
@@ -1380,6 +1396,7 @@ extension Release {
         case .failed:               return "Update failed"
         case .blocked:              return "Vane can’t change the folder it’s in. Ask an administrator to update it, "
                                         + "or move Vane to the Applications folder in your home folder."
+        case .diskFull:             return "There isn’t enough free space on this Mac. Make some room, then try again."
         case .downloadFailed(let issue): return issue.downloadMessage
         }
     }
@@ -1394,7 +1411,7 @@ extension Release {
             return nil                                  // nothing to press while it works
         case .ready:
             return ("Restart and Update", { Updater.shared.restart() })
-        case .failed(nil), .downloadFailed:
+        case .failed(nil), .diskFull, .downloadFailed:
             return ("Retry", { Updater.shared.startDownload() })
         case .failed, .blocked:
             return ("Releases", { NSWorkspace.shared.open(Updater.releasesPage) })

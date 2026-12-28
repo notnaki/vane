@@ -62,12 +62,13 @@ extension EaselSession {
         }
     }
     package func paste(from clipboard: NSPasteboard = .general) {
-        // Finder copies a file with its icon, which NSImage would take for the picture.
+        // Finder copies a file with its icon, which NSImage would take for the picture. A file
+        // that is no picture goes in as its name.
         let files = clipboard.readObjects(forClasses: [NSURL.self], options: [
             .urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: NSImage.imageTypes]) as? [URL] ?? []
         if !files.isEmpty {
             for file in files { addPicture(file) }
-        } else if let image = NSImage(pasteboard: clipboard) {
+        } else if clipboard.types?.contains(.fileURL) != true, let image = NSImage(pasteboard: clipboard) {
             perform { add(try EaselWindow.imageItem(image)) }
         } else if let text = clipboard.string(forType: .string) {
             let url = EaselItem.webURL(text.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -135,32 +136,42 @@ extension EaselWindow {
     package static func imageItem(_ image: NSImage, title: String = "Image", source: String = "") throws -> EaselItem {
         guard image.size.width > 0, image.size.height > 0,
               image.size.width.isFinite, image.size.height.isFinite,
-              image.size.width * image.size.height <= 32_000_000 else { throw EaselStore.Failure.tooLarge }
+              image.size.width * image.size.height <= 64_000_000 else { throw EaselStore.Failure.tooLarge }
         // Canvas size is independent of stored resolution. Re-rasterizing through
         // lockFocus made pixels depend on the host display and silently shrank captures.
         guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              pixels.width <= 16_000, pixels.height <= 16_000,
-              pixels.width * pixels.height <= 32_000_000,
               let data = encoded(pixels) else { throw EaselStore.Failure.tooLarge }
         let width = min(520, max(120, image.size.width))
         let height = min(1600, max(100, width * image.size.height / image.size.width + 44))
         return EaselItem(kind: .image, text: title, source: source, image: data, width: width, height: height)
     }
 
-    /// PNG keeps every pixel. A photo too large for that is kept as a JPEG rather than refused.
+    /// PNG keeps every pixel. A photo too large for that is kept as a JPEG, and one over the
+    /// store's own limits (a whole long page, a 48-megapixel photo) smaller, rather than refused.
     static func encoded(_ pixels: CGImage) -> Data? {
-        if let png = NSBitmapImageRep(cgImage: pixels).representation(using: .png, properties: [:]),
+        let width = Double(pixels.width), height = Double(pixels.height)
+        var scale = min(1, 16_000 / max(width, height), (32_000_000 / (width * height)).squareRoot())
+        if let kept = scale == 1 ? pixels : flattened(pixels, by: scale),
+           let png = NSBitmapImageRep(cgImage: kept).representation(using: .png, properties: [:]),
            png.count <= EaselStore.imageLimit { return png }
-        // On white, as the card shows it: a JPEG has no transparency.
+        while scale > 0.05, let flat = flattened(pixels, by: scale) {
+            if let jpeg = NSBitmapImageRep(cgImage: flat).representation(using: .jpeg, properties: [.compressionFactor: 0.8]),
+               jpeg.count <= EaselStore.imageLimit { return jpeg }
+            scale *= 0.7
+        }
+        return nil
+    }
+
+    /// On white, as the card shows it: a JPEG has no transparency.
+    private static func flattened(_ pixels: CGImage, by scale: Double) -> CGImage? {
+        let bounds = CGRect(x: 0, y: 0, width: max(1, (Double(pixels.width) * scale).rounded(.down)),
+                            height: max(1, (Double(pixels.height) * scale).rounded(.down)))
         guard let space = CGColorSpace(name: CGColorSpace.displayP3),
-              let context = CGContext(data: nil, width: pixels.width, height: pixels.height, bitsPerComponent: 8,
+              let context = CGContext(data: nil, width: Int(bounds.width), height: Int(bounds.height), bitsPerComponent: 8,
                                       bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-        let bounds = CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height)
+        context.interpolationQuality = .high
         context.setFillColor(CGColor(gray: 1, alpha: 1)); context.fill(bounds)
         context.draw(pixels, in: bounds)
-        guard let flat = context.makeImage(),
-              let jpeg = NSBitmapImageRep(cgImage: flat).representation(using: .jpeg, properties: [.compressionFactor: 0.8]),
-              jpeg.count <= EaselStore.imageLimit else { return nil }
-        return jpeg
+        return context.makeImage()
     }
 }

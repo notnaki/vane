@@ -117,6 +117,20 @@ import VaneCore
         }
     }
 
+    /// The files of `sites` (`key(for:)`) alone. Every other icon stays, in the rows too.
+    @discardableResult
+    static func forget(sites: Set<String>, of profileID: UUID) -> Task<Void, Never> {
+        guard !sites.isEmpty else { return Task {} }
+        let directory = ProfileManager.faviconDir(for: profileID, in: Store.directory), keeping = kept(for: profileID)
+        return Task.detached(priority: .utility) {
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+            // A page's own icon is its host's name, "@" and a digest.
+            for name in files where !keeping.contains(name) && sites.contains(String(name.prefix(while: { $0 != "@" }))) {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            }
+        }
+    }
+
     /// #1074 changed which declared icon wins (GitHub's bare octocat over its touch tile).
     /// A parked pinned row reads its own file and never refetches, so it kept the old pick
     /// beside loaded tabs showing the new one. Clear every profile's cache once, at launch.
@@ -129,12 +143,12 @@ import VaneCore
         UserDefaults.vane.set(true, forKey: done)
     }
 
-    /// The file names a profile's pinned and favourite rows keep their icons under.
-    /// ponytail: open windows only (their stores and stashed Spaces); a Space no window has
-    /// loaded this session loses its rows' files and refetches them on the next visit.
+    /// The file names a profile's pinned and favourite rows keep their icons under, in the
+    /// open windows and in Spaces none of them has loaded yet.
     package static func kept(for profileID: UUID) -> Set<String> {
         let homes = TabStore.all.filter { $0.profileID == profileID }.flatMap(\.everyTab)
             .filter { $0.stays && !$0.isPrivate }.compactMap(\.homeURL)
+            + ProfileManager.shared.spaces(for: profileID).flatMap { $0.pinnedTabURLs ?? [] } + Spaces.favourites(for: profileID)
         return Set(homes.flatMap { [pageKey(for: $0), key(for: $0)].compactMap { $0 } })
     }
 
@@ -516,7 +530,13 @@ import VaneCore
     }
 
     /// Network work lives in VaneMedia (`FaviconWork`): cookieless, size-capped, https-sticky.
-    nonisolated static func fetch(_ url: URL, session: URLSession) async -> Data? { await MediaHooks.faviconFetch(url, session) }
+    nonisolated static func fetch(_ url: URL, session: URLSession) async -> Data? {
+        if isEmbedded(url.absoluteString) { return (try? Data(contentsOf: url)).flatMap { $0.count <= maxBytes ? $0 : nil } }
+        return await MediaHooks.faviconFetch(url, session)
+    }
+
+    /// An icon written into the page itself, as a `data:` address.
+    nonisolated static func isEmbedded(_ href: String) -> Bool { href.prefix(11).lowercased() == "data:image/" }
 
     /// A favicon never follows an HTTPS response down to plain HTTP.
     nonisolated static func redirect(from source: URL?, to request: URLRequest) -> URLRequest? {
@@ -569,17 +589,24 @@ import VaneCore
 
     package static func declared(_ value: Any?) -> [URL] {
         guard let entries = value as? NSArray else { return [] }
+        var room = LiveFavicon.maxHrefLength   // for all the icons written into the page together
         let declarations = entries.prefix(32).compactMap { raw -> Declaration? in
             guard let native = raw as? NSDictionary, native.count <= 4 else { return nil }
             var entry: [String: String] = [:]
             for key in ["href", "rel", "sizes", "type"] {
                 guard let value = native[key] else { continue }
-                guard let text = value as? NSString, text.length <= 8192 else { return nil }
+                guard let text = value as? NSString,
+                      text.length <= (key == "href" ? LiveFavicon.maxHrefLength : 8192) else { return nil }
                 entry[key] = String(text)
             }
-            guard let href = entry["href"], href.utf8.count <= 8192, let url = URL(page: href),
-                  ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
-            return Declaration(url: url, rel: entry["rel"] ?? "icon", sizes: entry["sizes"] ?? "", type: entry["type"] ?? "")
+            guard let href = entry["href"] else { return nil }
+            let embedded = isEmbedded(href)
+            guard href.utf8.count <= (embedded ? room : 8192), let url = URL(page: href),
+                  embedded || ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+            if embedded { room -= href.utf8.count }
+            var type = entry["type"] ?? ""
+            if embedded, type.isEmpty { type = String(href.dropFirst(5).prefix { $0 != ";" && $0 != "," }) }
+            return Declaration(url: url, rel: entry["rel"] ?? "icon", sizes: entry["sizes"] ?? "", type: type)
         }
         return ordered(declarations)
     }

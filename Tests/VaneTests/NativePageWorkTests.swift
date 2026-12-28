@@ -223,6 +223,49 @@ private final class PasswordReadGate: @unchecked Sendable {
         XCTAssertNil(tab.pendingSave)
     }
 
+    /// A sign-in that sends no form and goes straight on to another site, as Google's does: Vane
+    /// hears of the button alone. Taken back, or followed by a page of the user's own choice, it
+    /// never happened.
+    func testAPressedSignInIsOfferedOnceItsPageGoesOnToAnotherSite() async throws {
+        var reader = Passwords.Reader()
+        reader.matches = { _, _ in [] }
+        reader.password = { _, _, _ in nil }
+        reader.revision = { _, _, _ in nil }
+        for (after, offered) in [("", true), ("taken back", false), ("a link", false)] {
+            let tab = try await loadedTab(reader: reader)
+            defer { tab.tearDown() }
+            let press = "window.webkit.messageHandlers.vanepw.postMessage({mainDocument:true,pressed:{account:'ada',password:'typed',signIn:true}});"
+            let back = after == "taken back" ? "window.webkit.messageHandlers.vanepw.postMessage({pressed:null});" : ""
+            _ = try await script(tab.web, press + back + " 0")
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertNil(tab.pendingSave, "nothing is offered before the page goes on")
+            if after == "a link" { tab.allowCertificateNavigation(to: URL(string: "https://app.invalid/"), byUser: true, link: true) }
+            try await show("https://app.invalid/", in: tab)
+            let deadline = Date.now.addingTimeInterval(offered ? 3 : 0.2)
+            while tab.pendingSave == nil, Date.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(tab.pendingSave?.origin, offered ? PasswordOrigin(host: "worker.invalid") : nil, after)
+            XCTAssertEqual(tab.pendingSave?.page?.host, offered ? "app.invalid" : nil, after)
+            XCTAssertEqual(tab.pendingSave?.account, offered ? "ada" : nil, after)
+        }
+    }
+
+    func testACodeAfterASavedSignInIsNotOfferedAsAPassword() async throws {
+        var reader = Passwords.Reader()
+        reader.matches = { _, _ in [] }
+        reader.password = { _, _, _ in "saved" }
+        reader.revision = { _, _, _ in nil }
+        let tab = try await loadedTab(reader: reader)
+        defer { tab.tearDown() }
+        tab.offerSubmittedPassword(origin: PasswordOrigin(host: "worker.invalid"), account: "ada", password: "saved", attempt: "one")
+        try await show("https://worker.invalid/code", in: tab)
+        XCTAssertNil(tab.pendingSave, "nothing changed")
+        _ = try await script(tab.web, "window.webkit.messageHandlers.vanepw.postMessage({mainDocument:true,pressed:{account:'',password:'123456',named:false,signIn:true}}); 0")
+        try await Task.sleep(for: .milliseconds(100))
+        try await show("https://app.invalid/", in: tab)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(tab.pendingSave)
+    }
+
     func testAPopUpThatClosesItselfLeavesItsOfferWithItsOpener() async throws {
         let gate = PasswordReadGate()
         var reader = Passwords.Reader()
@@ -283,6 +326,57 @@ private final class PasswordReadGate: @unchecked Sendable {
         gate.release.signal()
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertNil(tab.pendingSave)
+    }
+
+    /// "Wrong password", with the form again: the saved one is not offered away. A changed
+    /// password whose site then asks to sign in with it is.
+    func testASignInThatIsAskedForAgainDoesNotOfferToReplaceTheSavedPassword() async throws {
+        var reader = Passwords.Reader()
+        reader.matches = { _, _ in [] }
+        reader.password = { _, _, _ in "saved" }
+        reader.revision = { _, _, _ in nil }
+        for signIn in [true, false] {
+            let tab = try await loadedTab(reader: reader)
+            defer { tab.tearDown() }
+            tab.offerSubmittedPassword(origin: .init(host: "worker.invalid"), account: "ada", password: "mistyped",
+                                       attempt: "one", signIn: signIn)
+            let deadline = Date.now.addingTimeInterval(3)
+            while tab.pendingSave == nil, Date.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(tab.pendingSave?.update, true)
+            XCTAssertEqual(tab.pendingSave?.refused, false)
+            try await show("https://worker.invalid/login", in: tab)
+            _ = try await script(tab.web, "window.webkit.messageHandlers.vanepw.postMessage({ready:true,mainDocument:true,target:'a:password:b'}); 0")
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(tab.pendingSave?.refused, signIn)
+            XCTAssertEqual(tab.pendingSave?.account, "ada", "still who a try without a name is for")
+        }
+    }
+
+    /// A masked code asked for after the sign-in is neither the password asked for again nor a new
+    /// one. A field of the password's own name, such as a bank's PIN, is.
+    func testACodeAfterASignInLeavesTheOfferToUpdateAlone() async throws {
+        var reader = Passwords.Reader()
+        reader.matches = { _, _ in [] }
+        reader.password = { _, _, _ in "saved" }
+        reader.revision = { _, _, _ in nil }
+        for (sent, field, again) in [("pin", "code", false), ("pin", "pin", true), ("#", "#", true), ("pin", "#", false)] {
+            let tab = try await loadedTab(reader: reader)
+            defer { tab.tearDown() }
+            func post(_ body: String) async throws {
+                _ = try await script(tab.web, "window.webkit.messageHandlers.vanepw.postMessage({mainDocument:true,named:false,\(body)}); 0")
+                try await Task.sleep(for: .milliseconds(150))
+            }
+            try await post("account:'ada',password:'changed',attempt:'one',signIn:true,field:'\(sent)'")
+            XCTAssertEqual(tab.pendingSave?.password, "changed")
+            try await show("https://worker.invalid/next", in: tab)
+            try await post("ready:true,target:'a:password:b',field:'\(field)'")
+            XCTAssertEqual(tab.pendingSave?.refused, again, field)
+            try await post("account:'',password:'123456',attempt:'two',signIn:true,field:'\(field)'")
+            XCTAssertEqual(tab.pendingSave?.password, again ? "123456" : "changed", field)
+            // A form that sets a new one is no code, whatever it is called.
+            try await post("account:'ada',password:'654321',attempt:'three',field:'New PIN'")
+            XCTAssertEqual(tab.pendingSave?.password, "654321", field)
+        }
     }
 
     func testNewerSubmissionWinsWhileOldReadWaits() async throws {

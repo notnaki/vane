@@ -5,7 +5,7 @@ import AppKit
 package enum CleanLink {
     private static let trackingNames: Set<String> = [
         "fbclid", "gclid", "dclid", "msclkid", "gbraid", "wbraid", "twclid", "ttclid",
-        "yclid", "srsltid", "igshid", "mc_cid", "mc_eid", "_ga", "_gl",
+        "yclid", "srsltid", "igshid", "igsh", "mc_cid", "mc_eid", "_ga", "_gl",
     ]
 
     static func string(for url: URL) -> String {
@@ -24,7 +24,7 @@ package enum CleanLink {
     }
 
     /// Share a URL, not a string, so the system offers link-specific services.
-    static func shareURL(for url: URL) -> URL {
+    package static func shareURL(for url: URL) -> URL {
         URL(string: string(for: url)) ?? url
     }
 

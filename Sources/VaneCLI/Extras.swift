@@ -116,6 +116,8 @@ enum Extras {
         func throwInJS(_ message: String) {
             JSContext.current()?.exception = JSValue(newErrorFromMessage: message, in: JSContext.current())
         }
+        // What a call couldn't reach Vane with: the script ends with exit code 2, as a command would.
+        var away: String?
         let run: @convention(block) (JSValue, JSValue) -> Any? = { words, flags in
             let args = (words.toArray() ?? []).map { "\($0)" }, options = (flags.toArray() ?? []).map { "\($0)" }
             do {
@@ -135,7 +137,7 @@ enum Extras {
                 case .image, .pdf, .movie: return try CLI.render(reply["result"], as: call.output)
                 default: return reply["result"]
                 }
-            } catch CLI.Failure.refused(let m) { throwInJS(m) } catch CLI.Failure.unreachable(let m) { throwInJS(m) } catch {
+            } catch CLI.Failure.refused(let m) { throwInJS(m) } catch CLI.Failure.unreachable(let m) { away = m; throwInJS(m) } catch {
                 throwInJS(error.localizedDescription)
             }
             return nil
@@ -148,7 +150,9 @@ enum Extras {
                     return nil
                 }
                 return reply["result"]
-            } catch { throwInJS("\(error)") }
+            } catch CLI.Failure.refused(let m) { throwInJS(m) } catch CLI.Failure.unreachable(let m) { away = m; throwInJS(m) } catch {
+                throwInJS(error.localizedDescription)
+            }
             return nil
         }
         let sleep: @convention(block) (Double) -> Void = { Thread.sleep(forTimeInterval: Swift.max(0, $0) / 1000) }
@@ -157,7 +161,9 @@ enum Extras {
         let done: @convention(block) (JSValue) -> Void = { value in
             outcome = .success(value.isUndefined ? nil : value.isString ? value.toString() : value.toObject())
         }
-        let fail: @convention(block) (String) -> Void = { outcome = .failure(.refused($0)) }
+        let fail: @convention(block) (String) -> Void = { message in
+            outcome = .failure(away.map { message.contains($0) } == true ? .unreachable(message) : .refused(message))
+        }
         for (name, block) in [("__run", run), ("__call", call), ("__sleep", sleep), ("__print", print),
                               ("__done", done), ("__fail", fail)] as [(String, Any)] {
             context.setObject(block, forKeyedSubscript: name as NSString)

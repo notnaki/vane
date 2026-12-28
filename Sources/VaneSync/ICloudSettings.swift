@@ -44,7 +44,7 @@ struct ICloudSettings: View {
                 Footnote("With sync enabled, deletions and changes made on other Macs also apply on this Mac. Deleting a profile removes its passwords and website data here too. Changes to locked folders and their contents also sync, without another confirmation on this Mac.")
                 SettingsRow(controller.status, icon: "arrow.triangle.2.circlepath", tint: .blue) {
                     if controller.busy { ProgressView().controlSize(.small) }
-                    Button("Sync Now") { Task { await controller.syncEverything() } }
+                    Button("Sync Now") { announcing { await controller.syncEverything() } }
                         .disabled(controller.busy || !controller.masterEnabled || controller.needsAccountConsent)
                 }
                 if let date = controller.lastSuccess {
@@ -66,7 +66,7 @@ struct ICloudSettings: View {
                 }
                 if controller.pendingRemoval {
                     SettingsRow("Previous iCloud removal is unfinished", icon: "exclamationmark.arrow.triangle.2.circlepath", tint: .orange) {
-                        Button("Finish Removal") { Task { await controller.resumeCloudRemoval() } }
+                        Button("Finish Removal") { announcing { await controller.resumeCloudRemoval() } }
                             .disabled(controller.busy || !controller.canEnable)
                     }
                     Footnote("The confirmed request and old cloud namespaces are kept until deletion succeeds. Use the original Apple Account and a provisioned build to retry. Sync stays off; your local copies remain.")
@@ -106,7 +106,7 @@ struct ICloudSettings: View {
                         SettingsCard {
                             SettingsRow(conflict.identity.origin ?? "AI provider key", icon: "key.fill", tint: .orange) {
                                 Button("Keep This Mac’s Copy") {
-                                    Task { await controller.resolveSecretConflict(conflict, choosing: .keepThisMac) }
+                                    announcing { await controller.resolveSecretConflict(conflict, choosing: .keepThisMac) }
                                 }
                                 .disabled(controller.busy || !controller.masterEnabled || !controller.enabledCategories.contains(conflict.category))
                             }
@@ -166,6 +166,11 @@ struct ICloudSettings: View {
                     choose: { conflict, choice in await controller.resolveSecretConflict(conflict, choosing: choice) })
             }
         }
+    }
+
+    /// How it ended shows only as a changed row and a red line, which VoiceOver does not read.
+    private func announcing(_ work: @escaping @MainActor () async -> Void) {
+        Task { @MainActor in await work(); axAnnounce(controller.lastError ?? controller.status) }
     }
 
     private func present(_ item: Review) { Motion.animate(Look.quick) { review = item } }
@@ -260,8 +265,8 @@ struct ICloudSettings: View {
                     review = nil
                     switch item {
                     case .selectAll: controller.selectAll()
-                    case .enable: Task { await controller.setMasterEnabled(true) }
-                    case .account: Task { await controller.mergeWithCurrentAccount() }
+                    case .enable: announcing { await controller.setMasterEnabled(true) }
+                    case .account: announcing { await controller.mergeWithCurrentAccount() }
                     case .remove: break
                     }
                 }
@@ -298,7 +303,7 @@ private struct ICloudRemovalReview: View {
                 Button("Remove Selected Cloud Data", role: .destructive) {
                     let confirmed = selected
                     dismiss()
-                    Task { await controller.removeCloudData(confirmed) }
+                    Task { await controller.removeCloudData(confirmed); axAnnounce(controller.lastError ?? controller.status) }
                 }.disabled(selected.isEmpty || controller.busy)
             }
         }.padding(24).frame(width: 500).vaneMotionPolicy()

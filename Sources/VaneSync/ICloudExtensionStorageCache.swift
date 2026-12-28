@@ -129,8 +129,12 @@ actor ICloudExtensionStorageCache {
             next.retiredNamespaces.remove(installation.namespace)
             var entry = next.entries[key] ?? Entry(namespace: installation.namespace)
             if let oldInstallation = entry.installationID, oldInstallation != installation.installationID {
+                // Installed anew: what the last installation held belongs to this one too, and is
+                // not deleted on the other Macs.
                 entry.nativeBaseline = nil
-                entry.values = entry.pending.compactMapValues(\.value)
+                for (key, value) in entry.values where entry.pending[key] == nil {
+                    entry.pending[key] = .init(key: key, value: value, expected: .unknown)
+                }
                 entry.pending = entry.pending.mapValues { .init(key: $0.key, value: $0.value, expected: .unknown) }
             }
             entry.installationID = installation.installationID

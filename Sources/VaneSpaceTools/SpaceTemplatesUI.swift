@@ -92,7 +92,9 @@ struct SpaceTemplatesSheet: View {
                         }
                     } else {
                         ContentUnavailableView("No setup selected", systemImage: "rectangle.stack",
-                            description: Text("Save your current Space, or choose a template on the left."))
+                            description: Text(model.request.creatingSpace
+                                ? "Choose a template on the left. To make one, use Save Space as Template… in a Space’s menu."
+                                : "Save your current Space, or choose a template on the left."))
                             .frame(maxWidth: .infinity, minHeight: 280)
                     }
                 }
@@ -239,7 +241,7 @@ struct WorkspaceContentsPreview: View {
                         Label(folder.name, systemImage: folder.requiresAuthentication == true ? "lock" : "folder")
                             .font(.callout.weight(.medium))
                     } else if let page = layout.tabs.first(where: { $0.id.uuidString == entry.tab }), accessible(entry.id) {
-                        Image(systemName: page.kind == .pinned ? "pin" : "globe").foregroundStyle(.secondary)
+                        Image(systemName: page.kind == .pinned ? "pin" : "globe").foregroundStyle(.secondary).accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(title(page)).lineLimit(1)
                             Text(SpaceLayout.templateURL(page.url)?.absoluteString ?? "Local document (excluded)")

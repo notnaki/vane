@@ -155,6 +155,14 @@ extension ExtensionHost {
             return tab.suspended
         case "tabs.movedInDocument":
             return try named().extensionMovedInDocument
+        case "tabs.transition":
+            let arrival = try named().extensionArrival
+            let type = switch arrival {
+            case .reload: "reload"
+            case .formSubmitted, .formResubmitted: "form_submit"
+            default: "link"
+            }
+            return ["transitionType": type, "transitionQualifiers": (arrival == .backForward ? ["forward_back"] : []) as [String]] as [String: Any]
         case "tabs.splitToken":
             return try tabGroups.resolve(shim, for: context).tab.id.uuidString
         case "tabs.createSplit":

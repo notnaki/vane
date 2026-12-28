@@ -12,6 +12,18 @@ import XCTest
         next.connections[0].model = "other"
         XCTAssertEqual(state.features(differingFrom: next), [.askOnPage])
     }
+    func testASavedConnectionLeavesTheModelOpenAISwitchesOff() throws {
+        let old = #"{"id":"00000000-0000-0000-0000-000000000002","name":"Mine","provider":"openAI","baseURL":"https://api.openai.com/v1","model":"gpt-4.1-mini"}"#
+        let saved = try JSONDecoder().decode(AIConnection.self, from: Data(old.utf8))
+        XCTAssertEqual(saved.model, "gpt-4.1-mini", "what is saved syncs to Macs on an older Vane")
+        XCTAssertEqual(saved.configuration.model, AIProvider.openAI.defaultModel)
+        XCTAssertEqual(try JSONDecoder().decode(AIConnection.self, from: JSONEncoder().encode(saved)), saved)
+        let custom = try JSONDecoder().decode(AIConnection.self, from: Data(old.replacingOccurrences(of: "openAI", with: "custom").utf8))
+        XCTAssertEqual(custom.configuration.model, "gpt-4.1-mini", "Another provider's model is its own")
+        let body = try XCTUnwrap(CloudAI.request(saved.configuration, key: "fixture", prompt: "fixture", tokens: 256)?.httpBody)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(json["reasoning_effort"] as? String, "none")
+    }
     func testStateFollowsStoredBytesAfterMemoisation() {
         TestEnvironment.prepare()
         let key = AIConnections.preferenceKey

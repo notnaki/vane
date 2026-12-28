@@ -55,6 +55,33 @@ import XCTest
         XCTAssertTrue(store.tabs.isEmpty)
     }
 
+    /// `vane open --space S --background`, and closing that page again.
+    func testAPageOpenedInAHiddenSpaceLeavesTheWindowWhereItIs() async throws {
+        let (store, hidden, tab, url, _) = try await fixture()
+        let fresh = Space(name: "Fresh", profileID: store.profileID)
+        let cold = Space(name: "Cold", profileID: store.profileID, tabURLs: [url], pinnedTabURLs: [], colorHex: "#224466")
+        let all = ProfileManager.shared.spaces(for: store.profileID) + [fresh, cold]
+        XCTAssertTrue(ProfileManager.shared.saveSpaces(all, for: store.profileID))
+        func saved(_ id: UUID) -> [URL] { ProfileManager.shared.spaces(for: store.profileID).first { $0.id == id }?.tabURLs ?? [] }
+        let shown = store.currentSpaceID, page = URL(string: "https://127.0.0.1:2/opened")!
+        defer { ClosedTabs.forget(profileID: store.profileID) }
+
+        let opened = try XCTUnwrap(store.openHidden(page, in: hidden))
+        XCTAssertEqual(store.currentSpaceID, shown)
+        XCTAssertTrue(store.tabs.isEmpty)
+        XCTAssertEqual(store.stashes[hidden.id]?.tabs.map(\.id), [tab.id, opened.id])
+        XCTAssertEqual(saved(hidden.id), [url, page])
+
+        XCTAssertTrue(store.closeHidden(opened.id))
+        XCTAssertEqual(store.stashes[hidden.id]?.tabs.map(\.id), [tab.id])
+        XCTAssertEqual(saved(hidden.id), [url])
+
+        XCTAssertNotNil(store.openHidden(page, in: fresh), "An empty Space needs no visit first")
+        XCTAssertEqual(saved(fresh.id), [page])
+        XCTAssertNil(store.openHidden(page, in: cold), "Its tabs are only on disk")
+        XCTAssertEqual(saved(cold.id), [url])
+    }
+
     /// Relaunch trusts a closed profile's session row over the Space's saved list, and dropped
     /// a tab moved in since.
     func testATabMovedToAClosedProfileOutlivesItsOldSessionRow() async throws {

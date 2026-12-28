@@ -30,6 +30,32 @@ import XCTest
         XCTAssertNil(PageCapture.captureScale(for: .init(width: CGFloat.infinity, height: 100), backing: 2))
     }
 
+    private final class Pictures: NSObject, WKURLSchemeHandler {
+        var asked = 0
+        func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+            asked += 1
+            let gif = Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")!
+            task.didReceive(URLResponse(url: task.request.url!, mimeType: "image/gif",
+                                        expectedContentLength: gif.count, textEncodingName: nil))
+            task.didReceive(gif)
+            task.didFinish()
+        }
+        func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+    }
+
+    func testAWholePageHasThePicturesNobodyScrolledTo() async throws {
+        TestEnvironment.prepare()
+        let pictures = Pictures(), configuration = WKWebViewConfiguration()
+        configuration.setURLSchemeHandler(pictures, forURLScheme: "capture-test")
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 300), configuration: configuration)
+        web.loadHTMLString("<!doctype html><body><div style='height:6000px'></div><img loading=lazy src='capture-test://page/far.gif'>",
+                           baseURL: nil)
+        try await compatibilityWait { !web.isLoading }
+        XCTAssertEqual(pictures.asked, 0)
+        _ = try await PageCapture.fullPage(in: web)
+        XCTAssertEqual(pictures.asked, 1)
+    }
+
     private func visiblePage(isPrivate: Bool = true) async throws -> (TabStore, Tab, NSWindow) {
         TestEnvironment.prepare()
         // XCTest pumps WebKit completions for these direct API/responder regressions.

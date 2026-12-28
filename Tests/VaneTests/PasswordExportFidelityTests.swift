@@ -99,7 +99,7 @@ import Security
             XCTAssertEqual(result.failed, 0)
         }
         for entry in entries {
-            XCTAssertEqual(Passwords.password(origin: entry.origin, account: entry.account, profileID: target), entry.password)
+            XCTAssertEqual(Passwords.password(origin: entry.origin.imported, account: entry.account, profileID: target), entry.password)
         }
         XCTAssertTrue(Passwords.save(origin: entries[0].origin, account: entries[0].account, password: "existing-newer", profileID: target))
         let refused = try PasswordImport.importFile(file) { entry in

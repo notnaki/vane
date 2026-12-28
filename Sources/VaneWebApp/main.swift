@@ -4,7 +4,8 @@ import WebKit
 // The host every site web app runs: one window, one page, no browser chrome. Vane copies this
 // bundle to ~/Applications/<Name>.app and writes the site into its Info.plist (see
 // WebAppRules and the WebAppInstaller service). Compiled by make-app.sh with
-// Sources/VaneCore/WebApps.swift; it must stay small and never import Vane's modules.
+// Sources/VaneCore/WebApps.swift, FileName.swift and DownloadAnswer.swift; it must stay small
+// and never import Vane's modules.
 //
 // ponytail: no find-in-page, no URL field, no notifications in v1. See the design doc.
 
@@ -37,6 +38,7 @@ import WebKit
     var lastInput: TimeInterval = 0
     weak var lastInputWindow: NSWindow?
     var spentInput: TimeInterval = 0
+    var focusedInput: TimeInterval = 0
     /// When Open Link, Open Link in New Window or the like was last chosen in a page's menu.
     var menuOpensAt: TimeInterval = -5
     /// Who a download question is about: a site in a page, and whether it is the page's own.
@@ -399,7 +401,9 @@ import WebKit
         if action.shouldPerformDownload {
             let origin = action.sourceFrame.securityOrigin
             let host = origin.host.isEmpty ? WebAppRules.hostLabel(shown[ObjectIdentifier(w)]) : origin.host.lowercased()
-            gateDownload(w, own: isOwn(action.sourceFrame, in: w), host: host) { decisionHandler($0 ? .download : .cancel) }
+            DownloadAnswer.gate(action, done: { decisionHandler($0 ? .download : .cancel) }) {
+                gateDownload(w, own: isOwn(action.sourceFrame, in: w), host: host, done: $0)
+            }
             return
         }
         let redirected = says("_isRedirect", action)
@@ -445,7 +449,9 @@ import WebKit
         // From the page's own site in a hidden frame: the usual way for a page to save a file.
         let own = response.isForMainFrame && loadIsOwn[ObjectIdentifier(w)] != false
             || host == WebAppRules.hostLabel(shown[ObjectIdentifier(w)])
-        gateDownload(w, own: own, host: host) { decisionHandler($0 ? .download : .cancel) }
+        DownloadAnswer.gate(response, done: { decisionHandler($0 ? .download : .cancel) }) {
+            gateDownload(w, own: own, host: host, done: $0)
+        }
     }
 
     /// mailto:, zoommtg: … belong to other apps, and no page here can load one. Only a link or a
@@ -557,13 +563,20 @@ import WebKit
     }
 
     func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        download.delegate = self
-        closeIfBlankPopup(w)
+        begin(download, after: navigationAction, in: w)
     }
 
     func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        begin(download, after: navigationResponse, in: w)
+    }
+
+    func begin(_ download: WKDownload, after decision: AnyObject, in w: WKWebView) {
         download.delegate = self
-        closeIfBlankPopup(w)
+        DownloadAnswer.pass(from: decision, to: download)
+        // Not before the answer: the question may be on this pop-up's window.
+        DownloadAnswer.wait(download) { [weak self, weak w] _ in
+            if let self, let w { closeIfBlankPopup(w) }
+        }
     }
 
     /// Download Image and the like in the page's own menu: nothing navigates, so WebKit hands
@@ -599,6 +612,11 @@ import WebKit
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String) async -> URL? {
+        // One of several a page started may still wait for "Allow … to download files?".
+        let allowed: Bool = await withCheckedContinuation { answered in
+            DownloadAnswer.wait(download) { answered.resume(returning: $0) }
+        }
+        guard allowed, download.delegate != nil else { return nil }     // or it failed meanwhile
         let target = destination(for: suggestedFilename)
         // The site's error page, not the file. As in Vane's tabs (Downloads.refusal).
         if let status = (response as? HTTPURLResponse)?.statusCode, status >= 400 {
@@ -648,8 +666,12 @@ import WebKit
         let file = downloads.removeValue(forKey: ObjectIdentifier(download))
         // WebKit writes under the real name, and nothing here can resume it.
         if let file { try? FileManager.default.removeItem(at: file) }
+        download.delegate = nil
         guard (error as NSError).code != NSURLErrorCancelled else { return }
-        couldNotDownload(file, error.localizedDescription)
+        // Nothing before the answer it waits for, nor after a no.
+        DownloadAnswer.wait(download) { [weak self] yes in
+            if yes { self?.couldNotDownload(file, error.localizedDescription) }
+        }
     }
 
     func couldNotDownload(_ file: URL?, _ reason: String) {
@@ -821,6 +843,16 @@ import WebKit
         shown[ObjectIdentifier(child)] = url(of: action.sourceFrame.securityOrigin)
         watch(child)
         return child
+    }
+
+    /// A link or script that names a window already open, or focuses one: once for each click or
+    /// key in the page in use.
+    @objc(_focusWebView:)
+    func focusWebView(_ w: WKWebView) {
+        guard ProcessInfo.processInfo.systemUptime - lastInput < 5, lastInput != focusedInput,
+              let key = NSApp.keyWindow, key === lastInputWindow, key.attachedSheet == nil else { return }
+        focusedInput = lastInput
+        w.window?.makeKeyAndOrderFront(nil)
     }
 
     func webViewDidClose(_ w: WKWebView) {

@@ -269,7 +269,7 @@ instead: allow that only where you mean to do it. Change either answer in **Site
 ## AI connections and feature routing
 
 AI features are off until you turn them on in onboarding or **Settings → Max**. Apple's
-on-device model is always available and needs no account.
+on-device model needs no account, on a Mac where Apple Intelligence is on.
 
 **Add a connection** with **Add** in **Settings → Max**: ChatGPT, Groq, OpenAI, OpenRouter, or any
 OpenAI-compatible HTTPS API. Then choose a connection for each feature: **Tab titles**,
@@ -294,7 +294,7 @@ Vane server.
 | Tab titles, Tab grouping | Page titles and hostnames |
 | Download names | Filename, page title, source host and path (no query or fragment) |
 | Page summaries | The page title and an extract of its text |
-| Ask on Page | Your question, the last two exchanges, and the page title and text: the article, or what the page shows when there isn't one |
+| Ask on Page | Your question, the last two exchanges, and the page title and text: the article, or what the page shows when there isn't one, or the text of a PDF |
 
 Private windows never use cloud AI; Ask on Page there works only with Apple on device.
 Assistant websites such as ChatGPT or Claude are separate and receive what you send them,
@@ -318,7 +318,7 @@ shows its title, screenshot and description. Search results and shared links on 
 sites preview without Shift. With Max on, a two-sentence summary follows.
 Battery Saver pauses link previews.
 
-With **Tidy Tab Titles** on, right-click a pinned tab and choose
+With Max and **Tidy Tab Titles** on, right-click a pinned tab and choose
 **Regenerate Title** for a fresh name. It replaces a manual rename too; if it fails, the
 current name stays.
 
@@ -364,7 +364,7 @@ Space's menu or the Pinned section's menu, then one of:
   every five minutes, when you unfold the folder, or with **Refresh Now**, and show up to
   200 rows.
 - **Feed…**: paste an RSS or Atom feed, or any page that links to one, like a blog, a
-  YouTube channel or a subreddit. The folder shows the newest 25 posts and refreshes at
+  news site or a YouTube channel. The folder shows the newest 25 posts and refreshes at
   most every 15 minutes. Feeds are fetched without cookies or sign-in.
 
 A row you take out stays out. Feed and Issues folders need this version of Vane. An older
@@ -482,7 +482,7 @@ The extension's tabs sit next to Elements and Console.
   `webRequest.onAuthRequired` listener (`webRequestAuthProvider`), as VPN extensions do; it hears the page's full address only on sites the extension has access to. The proxy is in place before the first page of a launch and while the extension updates. Pages wait until a PAC script has been read, and links open in Vane rather than in a site's Dock app while an extension's proxy is on. Site icons, link previews, search suggestions, feeds and other fetches Vane makes for the profile use the proxy too; where it needs a sign-in, only once a page has signed in. GitHub Live Folders, AI, updates, Chrome Web Store downloads, the Wi-Fi sign-in check and filter lists don't use it. Private windows belong to no profile, so they keep macOS's proxy settings. A new `contentSettings` rule applies to the next request, not to a camera
   already on. `system.storage.ejectDevice` always fails, and `accessibilityFeatures` is
   missing.
-- **Embedded frames** can't use the camera, microphone, location or notifications.
+- **Embedded frames** can't use location or notifications, nor, from another site, the camera or microphone.
 - **Web notifications** come from open pages only. A page can use `new Notification` or
   `registration.showNotification`, but notifications from inside a service worker,
   `notificationclick` and Push (`PushManager`) aren't available, so a closed site

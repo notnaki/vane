@@ -173,6 +173,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
     private func web(_ url: URL?) -> Bool { url.map { ["http", "https"].contains($0.scheme?.lowercased() ?? "") } ?? false }
     /// An open or closed tab's address. Leaves out one too long for a link.
     private func sendable(_ address: String) -> Bool { URL(string: address).map { web($0) && !$0.isTooLongToKeep } ?? false }
+    /// A `sendable` address as another device gets it.
+    private func handed(_ address: String) -> URL { let url = URL(string: address)!; return url.withoutSignIn ?? url }
     private func read<T: Decodable>(_ type: T.Type, at file: URL, missing: T) throws -> T {
         do { return try JSONDecoder().decode(type, from: Data(contentsOf: file)) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return missing }
@@ -434,7 +436,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                             guard try canPublish(row, in: candidates) else { continue }
                             let tab = ICloudRemoteTab(id: "\(deviceID)|\(pid)|\(row.id ?? stable("\(window)|\(index)|\(row.url)"))", deviceID: deviceID, deviceName: deviceName, profileID: pid,
                                 spaceID: spaceID,
-                                url: URL(string: row.url)!, title: row.title ?? "", position: index, at: nil)
+                                url: handed(row.url), title: row.title ?? "", position: index, at: nil)
                             guard published.insert(tab.id).inserted else { continue }
                             out.append(ICloudItem(category: .openTabs, id: tab.id, profileID: pid, parentID: tab.spaceID?.uuidString, fields: try fields(tab)))
                         }
@@ -443,7 +445,10 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             }
             if enabled.contains(.recentlyClosedTabs), let bytes = defaults.data(forKey: ProfileManager.defaultsKey("archivedTabs", pid)) {
                 for (index, row) in try JSONDecoder().decode([Archive.Entry].self, from: bytes).enumerated() where sendable(row.url) {
-                    let tab = ICloudRemoteTab(id: "\(deviceID)|\(pid)|\(stable(row.url))", deviceID: deviceID, deviceName: deviceName, profileID: pid, spaceID: row.space, url: URL(string: row.url)!, title: row.title, position: index, at: row.at)
+                    let tab = ICloudRemoteTab(id: "\(deviceID)|\(pid)|\(stable(row.url))", deviceID: deviceID, deviceName: deviceName, profileID: pid, spaceID: row.space, url: handed(row.url), title: row.title,
+                        // The newest first, by a number that stays the row's own: its place in the list
+                        // moves with every tab closed after it, and each time all of them were sent again.
+                        position: Int(exactly: -row.at.timeIntervalSince1970.rounded()) ?? index, at: row.at)
                     out.append(ICloudItem(category: .recentlyClosedTabs, id: tab.id, profileID: pid, parentID: row.space?.uuidString, fields: try fields(tab)))
                 }
             }
@@ -451,7 +456,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                 for row in try Downloads.committedICloudHistory(profileID: pid, directory: directory) where ["done", "missing"].contains(row.state) && row.completed != nil {
                     guard row.source == nil || web(row.source) else { continue }
                     let record = ICloudRemoteDownload(id: "\(deviceID)|\(pid)|\(row.id)", deviceID: deviceID, deviceName: deviceName,
-                        profileID: pid, source: row.source?.isTooLongToKeep == false ? row.source : nil, name: URL(fileURLWithPath: row.name).lastPathComponent,
+                        profileID: pid, source: row.source?.isTooLongToKeep == false ? row.source?.withoutSignIn : nil, name: URL(fileURLWithPath: row.name).lastPathComponent,
                         size: max(0, row.total), completed: row.completed!)
                     out.append(ICloudItem(category: .downloadHistory, id: record.id, profileID: pid, parentID: nil, fields: try fields(record)))
                 }
@@ -541,12 +546,25 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             }
         }
         folderPlaces = [:]
-        let ordered = Self.parentsFirst(admitted.sorted {
-            if priority($0) != priority($1) { return priority($0) < priority($1) }
-            let left = $0.fields["position"].flatMap { try? JSONDecoder().decode(Int.self, from: $0) } ?? 0
-            let right = $1.fields["position"].flatMap { try? JSONDecoder().decode(Int.self, from: $0) } ?? 0
-            return left == right ? $0.id < $1.id : left < right
-        })
+        let deletedIDs = Set(deleted.map(\.id))
+        let movedBookmarks = Dictionary(admitted.compactMap { item -> (String, String)? in
+            guard item.category == .bookmarks, let url = item.fields["url"],
+                  let before = ICloudApplyContext.baseline[item.key]?.fields["url"], before != url else { return nil }
+            return (try? JSONDecoder().decode(String.self, from: url)).map { (item.id, $0) }
+        }, uniquingKeysWith: { first, _ in first })
+        // In one pass: every tab ever closed on any Mac is a deletion, and each came by itself
+        // through all the rows of the others, on the main thread, at every sync.
+        remoteItems.removeAll {
+            [.openTabs, .recentlyClosedTabs, .downloadHistory].contains($0.category) && enabled.contains($0.category) && deletedIDs.contains($0.id)
+        }
+        // Each place read once, not at every comparison.
+        let placed = admitted.map { item in
+            (item: item, priority: priority(item), place: item.fields["position"].flatMap { try? JSONDecoder().decode(Int.self, from: $0) } ?? 0)
+        }
+        let ordered = Self.parentsFirst(placed.sorted {
+            if $0.priority != $1.priority { return $0.priority < $1.priority }
+            return $0.place == $1.place ? $0.item.id < $1.item.id : $0.place < $1.place
+        }.map { $0.item })
         // Once, not per item: a scan of the whole baseline for every row of a profile this
         // Mac deleted made a large batch quadratic.
         // Not told by another Mac's rows: they are here for a profile lost with its list too.
@@ -600,7 +618,11 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                     // Every sync applies every record; one this Mac already holds exactly would be
                     // a database transaction that changes nothing.
                     if ICloudApplyContext.baseline[item.key] == item { continue }
-                    try await localStore(for: pid).applyICloud(item, deleting: false, namespace: accountNamespace ?? "")
+                    try await ICloudApplyContext.$deletedIDs.withValue(deletedIDs) {
+                        try await ICloudApplyContext.$movedBookmarks.withValue(movedBookmarks) {
+                            try await localStore(for: pid).applyICloud(item, deleting: false, namespace: accountNamespace ?? "")
+                        }
+                    }
                 case .favourites:
                     try applyFavourite(item, deleting: false)
                 case .pinnedTabs, .sidebarFolders:
@@ -614,6 +636,8 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                     guard template.profileID == pid, template.id == id else { throw CocoaError(.fileReadCorruptFile) }
                     try library.mergeICloudTemplate(template, id: id, profile: pid)
                 case .openTabs, .recentlyClosedTabs, .downloadHistory:
+                    // Likewise. Another Mac has up to two thousand closed tabs.
+                    if ICloudApplyContext.baseline[item.key] == item { continue }
                     try applyRemote(item)
                 default: break
                 }
@@ -634,9 +658,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
                 case .spaceTemplates:
                     guard let id = UUID(uuidString: item.id) else { throw CocoaError(.fileReadCorruptFile) }
                     try WorkspaceTemplates(manager: profiles).mergeICloudTemplate(nil, id: id, profile: pid)
-                case .openTabs, .recentlyClosedTabs, .downloadHistory:
-                    remoteItems.removeAll { $0.key == item.key }
-                default: break
+                default: break   // Other Macs' rows went above.
                 }
             }
         }
@@ -647,7 +669,9 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             guard profiles.saveSpaceOrder(spaceOrder) else { throw CocoaError(.fileWriteUnknown) }
         }
         try ICloudApplyContext.check()
-        try saveRemote(); try publishRemote()
+        if remoteItems != checkpoint.disk.items || deletedProfiles != checkpoint.disk.deletedProfiles || deletedSpaces != checkpoint.disk.deletedSpaces {
+            try saveRemote(); try publishRemote()
+        }
         remoteCommitted = true
         guard !profiles.sandboxed else { return }
         reconcileLiveLibrary(enabled)
@@ -1122,9 +1146,9 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
         guard owner != deviceID else { return }
         guard let pid = item.profileID, item.id.hasPrefix("\(owner)|\(pid)|") else { throw CocoaError(.fileReadCorruptFile) }
         var incoming = item
-        if let previous = remoteItems.first(where: { $0.key == item.key }) {
-            incoming.fields = previous.fields.merging(item.fields) { _, new in new }
-        }
+        // The id names the device and profile too. Comparing keys would build both for every row.
+        let index = remoteItems.firstIndex { $0.id == item.id && $0.category == item.category }
+        if let index { incoming.fields = remoteItems[index].fields.merging(item.fields) { _, new in new } }
         if item.category == .downloadHistory {
             let row = try incoming.decode(ICloudRemoteDownload.self)
             guard row.id == item.id, row.profileID == item.profileID, row.size >= 0, row.completed.timeIntervalSinceReferenceDate.isFinite,
@@ -1143,8 +1167,7 @@ struct ICloudRemoteDownload: Codable, Equatable, Identifiable, Sendable {
             }
             incoming.fields = try fields(row)
         }
-        remoteItems.removeAll { $0.key == item.key }
-        remoteItems.append(incoming)
+        if let index { remoteItems[index] = incoming } else { remoteItems.append(incoming) }
     }
     private func decodedRemoteLists() throws -> (tabs: [ICloudRemoteTab], recentlyClosed: [ICloudRemoteTab], downloads: [ICloudRemoteDownload]) {
         let tabs = try remoteItems.filter { $0.category == .openTabs }.map { try $0.decode(ICloudRemoteTab.self) }.sorted { ($0.deviceName, $0.position, $0.id) < ($1.deviceName, $1.position, $1.id) }

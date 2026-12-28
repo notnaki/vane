@@ -77,10 +77,12 @@ import WebKit
 /// The handful of preferences that exist so far. ponytail: UserDefaults directly, no
 /// settings window and no observable settings object until there is a screen to put it on.
 @MainActor package enum Settings {
+    /// The Chrome that Vane says it is, to sites and to the Chrome Web Store alike.
+    nonisolated package static let chromeVersion = "151.0.0.0"
     package static let userAgents: [(name: String, value: String)] = [
         ("Safari (default)", safariUA),
         ("Chrome", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-            + "(KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"),
+            + "(KHTML, like Gecko) Chrome/\(chromeVersion) Safari/537.36"),
         ("Firefox", "Mozilla/5.0 (Macintosh; Intel Mac OS X 14.0; rv:135.0) Gecko/20100101 Firefox/135.0"),
         ("Safari — iPhone", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) "
             + "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"),

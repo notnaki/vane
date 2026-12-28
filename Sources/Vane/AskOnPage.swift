@@ -1,3 +1,4 @@
+import PDFKit
 import SwiftUI
 import WebKit
 
@@ -72,16 +73,43 @@ import WebKit
         return true
     }
 
-    /// The article where there is one, else everything the page shows.
+    /// The article where there is one, else everything the page shows, a PDF's text included.
     static func text(of web: WKWebView) async -> String {
         let article = await ReaderHooks.extract(web)
         let read = article.map { $0.title + "\n\n" + Reader.plainText($0.nodes) } ?? ""
         let text = read.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !Reader.isEnough(words: article?.words ?? 0) else { return text }
         // The model is given less than this of it (`AppleAI.inputBudget`).
-        let js = "return (document.title + '\\n\\n' + (document.body?.innerText ?? '')).slice(0, 20000)"
-        let shown = (try? await web.callAsyncJavaScript(js, contentWorld: .vane)) as? String ?? ""
+        let js = "const t = document.body?.innerText ?? ''; return t.trim() && (document.title + '\\n\\n' + t).slice(0, \(textLimit))"
+        var shown = (try? await web.callAsyncJavaScript(js, contentWorld: .vane)) as? String ?? ""
+        if shown.isEmpty { shown = await pdfText(of: web) ?? "" }
         return shown.count > text.count ? shown : text
+    }
+    private nonisolated static let textLimit = 20_000
+
+    /// WebKit draws a PDF without putting its words in the page, so they come from the file.
+    /// ponytail: the first 50 pages, no OCR; a scan or one that needs its password has no text here.
+    private static func pdfText(of web: WKWebView) async -> String? {
+        let itself = NSSelectorFromString("_getMainResourceDataWithCompletionHandler:")   // as `PageSaving`
+        guard web.responds(to: itself) else { return nil }
+        let bytes: Data? = await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
+            let reply: @convention(block) (NSData?, NSError?) -> Void = { data, _ in
+                continuation.resume(returning: data.map { $0 as Data })
+            }
+            web.perform(itself, with: unsafeBitCast(reply, to: AnyObject.self))
+        }
+        guard let bytes else { return nil }
+        return await Task.detached(priority: .userInitiated) { () -> String? in Self.pdfText(bytes) }.value
+    }
+
+    nonisolated static func pdfText(_ bytes: Data) -> String? {
+        guard bytes.prefix(1_024).range(of: Data("%PDF-".utf8)) != nil,
+              let document = PDFDocument(data: bytes), !document.isLocked else { return nil }
+        var text = ""
+        for index in 0..<min(document.pageCount, 50) where text.count < textLimit {
+            text += (document.page(at: index)?.string ?? "") + "\n"
+        }
+        return String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(textLimit))
     }
 
     private func update(_ change: (inout Turn) -> Void) {

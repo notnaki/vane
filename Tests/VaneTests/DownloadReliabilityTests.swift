@@ -116,6 +116,38 @@ import XCTest
         }
     }
 
+    func testTheMacIsKeptAwakeOnlyWhileSomethingDownloads() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let others = Downloads.cache.values.contains { $0.items.contains { $0.status == .running } }
+        let id = UUID(), manager = Downloads(profileID: id, directory: root, sandboxed: true)
+        Downloads.cache[id] = manager
+        defer { Downloads.cache[id] = nil }
+        let row = manager.add(.init(name: "big.iso", state: "running"))
+        manager.save()
+        XCTAssertNotNil(Downloads.awake)
+        manager.cancel(row)
+        XCTAssertEqual(Downloads.awake != nil, others)
+    }
+
+    func testAfterACrashOnlyAFileCutShortIsRemoved() throws {
+        for (total, owned, kept) in [(Int64(100), true, false), (100, false, true), (3, true, true), (0, true, true)] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let file = root.appendingPathComponent("report.pdf")
+            try Data([1, 2, 3]).write(to: file)
+            var record = Downloads.Record(name: "report.pdf", destination: file,
+                source: URL(string: "https://example.invalid/file"), total: total, received: 3, state: "running", sourceMethod: "GET")
+            record.partialIdentity = owned ? Downloads.FileIdentity.at(file) : nil
+            try JSONEncoder().encode([record]).write(to: Downloads.listURL(for: ProfileManager.defaultID, in: root))
+            let row = try XCTUnwrap(Downloads(directory: root, sandboxed: true).items.first)
+            XCTAssertEqual(row.status, .failed)
+            XCTAssertEqual(FileManager.default.fileExists(atPath: file.path), kept, "total \(total), ours \(owned)")
+        }
+    }
+
     func testCancellingPausedRowPreservesReplacementFile() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

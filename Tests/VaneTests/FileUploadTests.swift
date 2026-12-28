@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 import XCTest
 @testable import vane
@@ -45,6 +46,28 @@ import XCTest
         _ = try await tab.web.evaluateJavaScript("document.getElementById('file').click()")
         try await wait { self.window.attachedSheet != nil }
         return try XCTUnwrap(window.attachedSheet as? NSOpenPanel)
+    }
+
+    func testThePanelOffersTheFilesThePageAccepts() {
+        func offers(_ file: String, _ mimeTypes: [String], _ extensions: [String] = [], known: [String] = []) -> Bool {
+            let types = FileUploads.types(accepting: mimeTypes, extensions: extensions, known: known)
+            guard let type = UTType(filenameExtension: file) else { return false }
+            return types.isEmpty || types.contains { type.conforms(to: $0) }
+        }
+        XCTAssertTrue(offers("heic", ["image/*"]))
+        XCTAssertFalse(offers("pdf", ["image/*"]))
+        XCTAssertTrue(offers("jfif", ["image/jpeg"]), "a kind macOS doesn't know")
+        XCTAssertTrue(offers("mkv", ["video/*"]))
+        XCTAssertFalse(offers("mkv", ["image/*"]))
+        XCTAssertTrue(offers("heic", ["image/jpeg"], known: ["jpg", "heic"]))
+        XCTAssertTrue(offers("csv", [], [".csv"]))
+        XCTAssertTrue(offers("fig", [], [".fig"]), "a kind only its extension tells")
+        XCTAssertFalse(offers("png", [], [".csv"]))
+        XCTAssertTrue(offers("png", []))
+        XCTAssertTrue(offers("png", ["*/*"], [".csv"]))
+        XCTAssertTrue(offers("png", [], [".*"]))
+        XCTAssertTrue(offers("srt", ["text/plain"]), "macOS doesn't know most text for text")
+        XCTAssertTrue(offers("fig", ["application/x-figma-file"], [".pdf"]), "macOS can't tell which files these are")
     }
 
     func testNavigationDismissesOldDocumentPicker() async throws {

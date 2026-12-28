@@ -184,6 +184,14 @@ import WebKit
         }
     }
 
+    /// Whether `forget(profile:)` has anything to forget.
+    package static func remembersAny(profile profileID: UUID) -> Bool {
+        let memories = memories.objectEnumerator()?.allObjects as? [Memory] ?? []
+        return clientSession.remembersAny(profileID: profileID)
+            || memories.contains { $0.exceptions.contains { scope(from: $0)?.profileID == profileID } }
+            || defaults.dictionaryRepresentation().keys.contains { scope(from: $0)?.profileID == profileID }
+    }
+
     package static func forgetAll() {
         clientSession.forgetAll()
         for k in defaults.dictionaryRepresentation().keys

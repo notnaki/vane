@@ -147,10 +147,23 @@ package enum FaviconWork {
         return head.hasPrefix("<") && head.range(of: "<svg", options: .caseInsensitive) != nil
     }
 
+    /// AppKit's SVG reader does not know `em`, and the usual emoji icon, `<text y=".9em"
+    /// font-size="90">`, would sit above the top edge.
+    private nonisolated static func withoutEms(_ data: Data) -> Data {
+        guard data.count <= 4096, var text = String(data: data, encoding: .utf8),
+              let size = text.range(of: #"(?<=font-size=["'])[0-9.]+"#, options: .regularExpression)
+                .flatMap({ Double(text[$0]) }) else { return data }
+        while let found = text.range(of: #"\by=["'][0-9.]+em"#, options: .regularExpression) {
+            let y = text[found]
+            text.replaceSubrange(found, with: y.prefix(3) + String((Double(y.dropFirst(3).dropLast(2)) ?? 0) * size))
+        }
+        return Data(text.utf8)
+    }
+
     /// ImageIO does not decode SVG. AppKit's SVG representation is a vector.
     private nonisolated static func vector(from data: Data) -> NSImage? {
         guard looksLikeSVG(data), let svgRep = NSImageRep.class(forType: "public.svg-image"),
-              let vector = NSImage(data: data),
+              let vector = NSImage(data: withoutEms(data)),
               vector.representations.allSatisfy({ type(of: $0) == svgRep }),
               vector.size.width.isFinite, vector.size.height.isFinite,
               vector.size.width > 0, vector.size.height > 0,

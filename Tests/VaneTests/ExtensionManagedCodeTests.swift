@@ -96,7 +96,7 @@ import XCTest
         } catch is CancellationError {}
     }
 
-    func testStaticRulesetUpdatesAreIdempotentInWebKit() async throws {
+    private func writeRulesets() throws {
         try write(permissions: ["declarativeNetRequest"])
         let url = folder.appendingPathComponent("manifest.json")
         var manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
@@ -109,6 +109,24 @@ import XCTest
             let rule = #"[{"id":1,"action":{"type":"block"},"condition":{"urlFilter":"||\#(id).example.test^","resourceTypes":["script"]}}]"#
             try Data(rule.utf8).write(to: folder.appendingPathComponent(id + ".json"))
         }
+    }
+
+    func testRulesetsTheManifestTurnsOnStayOnAfterARelaunchWhenAnotherIsAdded() async throws {
+        try writeRulesets()
+        let (_, context) = try await install()
+        let read = "return (await browser.declarativeNetRequest.getEnabledRulesets()).sort();"
+        let added = try await options(context).callAsyncJavaScript(
+            "await browser.declarativeNetRequest.updateEnabledRulesets({enableRulesetIds: ['extra']}); " + read,
+            arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(added as? [String], ["base", "extra"])
+        let host = try await restored()
+        let relaunched = try await options(try XCTUnwrap(host.installed.first))
+            .callAsyncJavaScript(read, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertEqual(relaunched as? [String], ["base", "extra"])
+    }
+
+    func testStaticRulesetUpdatesAreIdempotentInWebKit() async throws {
+        try writeRulesets()
         let (host, context) = try await install()
         let state = try XCTUnwrap(ExtensionHost.initialRuleState(controller: host.controller, context: context))
         XCTAssertNotNil(ExtensionHost.compiledRuleHash(state))
@@ -133,9 +151,15 @@ import XCTest
             await area.set({first: 1, second: false});
             const before = await area.getKeys();
             await area.remove('first');
-            return [before.sort(), await area.getKeys()];
+            const left = await area.getKeys(), heard = [];
+            // Removing nothing changes nothing, so the next change is the first one heard.
+            browser.storage.onChanged.addListener(changes => heard.push(...Object.keys(changes).filter(key => key !== 'first')));
+            await area.remove([]);
+            await area.set({third: 1});
+            for (let i = 0; i < 500 && !heard.includes('third'); i++) await new Promise(done => setTimeout(done, 10));
+            return [before.sort(), left, heard];
             """, arguments: [:], in: nil, contentWorld: .page)
-        XCTAssertEqual(result as? [[String]], [["first", "second"], ["second"]])
+        XCTAssertEqual(result as? [[String]], [["first", "second"], ["second"], ["third"]])
     }
 
     func testSourceEditsDoNotApplyOnRestore() async throws {

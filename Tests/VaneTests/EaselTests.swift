@@ -42,6 +42,19 @@ import SwiftUI
         XCTAssertLessThanOrEqual(bytes.count, EaselStore.imageLimit)
         XCTAssertEqual(NSBitmapImageRep(data: bytes)?.pixelsWide, 2400)
     }
+    func testAWholeLongPageIsKeptSmallerRatherThanRefused() throws {
+        // 1400 points wide and 22,000 long: what Capture Full Page makes at its own limit.
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2000, pixelsHigh: 31_000,
+            bitsPerSample: 8, samplesPerPixel: 3, hasAlpha: false, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 6000, bitsPerPixel: 24))
+        bitmap.size = NSSize(width: 1400, height: 21_700)
+        let image = NSImage(size: bitmap.size); image.addRepresentation(bitmap)
+        let session = EaselSession(repository()); session.create()
+        XCTAssertTrue(session.add(try EaselWindow.imageItem(image)))
+        let kept = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(session.board?.items.first?.image)))
+        XCTAssertLessThanOrEqual(kept.pixelsHigh, 16_000)
+        XCTAssertGreaterThan(kept.pixelsHigh, 15_900)
+        XCTAssertEqual(Double(kept.pixelsWide) / Double(kept.pixelsHigh), 2000.0 / 31_000.0, accuracy: 0.001)
+    }
     func testPastingAFileTakesThePictureNotItsIcon() throws {
         let repository = repository(); let session = EaselSession(repository); session.create()
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
@@ -62,6 +75,16 @@ import SwiftUI
         XCTAssertEqual(pasted.text, file.lastPathComponent)
         XCTAssertEqual(NSBitmapImageRep(data: try XCTUnwrap(pasted.image))?.pixelsWide,
                        NSBitmapImageRep(data: try XCTUnwrap(imageItem().image))?.pixelsWide)
+        // A file that is no picture is its name, not its icon.
+        let report = NSPasteboardItem()
+        report.setString("file:///tmp/report.docx", forType: .fileURL)
+        report.setString("report.docx", forType: .string)
+        report.setData(try XCTUnwrap(icon.tiffRepresentation), forType: .tiff)
+        clipboard.clearContents()
+        XCTAssertTrue(clipboard.writeObjects([report]))
+        session.paste(from: clipboard)
+        XCTAssertEqual(session.board?.items.last?.kind, .note)
+        XCTAssertEqual(session.board?.items.last?.text, "report.docx")
     }
     func testUndoWhileTypingIsTheTextsBeforeItIsTheBoards() throws {
         TestEnvironment.prepare()

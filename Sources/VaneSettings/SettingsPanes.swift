@@ -572,7 +572,9 @@ struct ProfilesPane: View {
     private var searchCard: some View {
         SettingsCard {
             SettingsRow("Search engine", icon: "magnifyingglass", tint: .blue) {
-                Picker("Search engine", selection: $engineID) {
+                // The engine searches use, also while the saved one is missing here. Saved only when
+                // chosen: iCloud would carry a default written by a look at this pane as a choice.
+                Picker("Search engine", selection: Binding(get: { _ = engineID; return Search.current.id }, set: { engineID = $0 })) {
                     ForEach(Search.all) { Text($0.name).tag($0.id) }
                 }
                 .labelsHidden().frame(width: 145, alignment: .trailing)
@@ -653,7 +655,6 @@ struct ProfilesPane: View {
         askWhereToSave = DownloadLocation.askEveryTime(for: profile.id)
         screenshotsInMedia = EaselHooks.screenshotsOn()
         archiveAfter = Prefs.archiveAfter
-        engineID = Search.current.id
     }
 
     /// "1 Space", not "1 Spaces".
@@ -797,13 +798,23 @@ struct SearchPane: View {
     @AppStorage("searchSuggestions") private var suggestions = false
     // Neither list is @Published, so the views mirror them and refresh on every mutation.
     @State private var engines = Search.all
-    @State private var newName = ""
-    @State private var newTemplate = ""
+    @State private var newName: String
+    @State private var newTemplate: String
     @State private var bangs = Bangs.custom
-    @State private var newBang = ""
-    @State private var newBangURL = ""
+    @State private var newBang: String
+    @State private var newBangURL: String
     /// The sentence `Bangs.add` came back with when it refused.
     @State private var bangError: String?
+    private let selection: SettingsSelection
+
+    init(selection: SettingsSelection) {
+        self.selection = selection
+        let draft: [String] = selection.drafts["search"] ?? ["", "", "", ""]
+        _newName = State(initialValue: draft[0])
+        _newTemplate = State(initialValue: draft[1])
+        _newBang = State(initialValue: draft[2])
+        _newBangURL = State(initialValue: draft[3])
+    }
 
     private var engineIsValid: Bool {
         !newName.trimmingCharacters(in: .whitespaces).isEmpty
@@ -814,7 +825,7 @@ struct SearchPane: View {
         Pane {
             SettingsCard {
                 SettingsRow("Search engine", icon: "magnifyingglass", tint: .blue) {
-                    Picker("Search engine", selection: $engineID) {
+                    Picker("Search engine", selection: Binding(get: { _ = engineID; return Search.current.id }, set: { engineID = $0 })) {
                         ForEach(engines) { Text($0.name).tag($0.id) }
                     }
                     .labelsHidden().frame(width: Look.settingsPicker, alignment: .trailing)
@@ -830,7 +841,6 @@ struct SearchPane: View {
                         Button {
                             Search.remove(engine)
                             engines = Search.all
-                            engineID = Search.current.id
                         } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(PageHoverStyle()).foregroundStyle(.secondary)
                             .accessibilityLabel("Remove the engine \(engine.name)")
@@ -898,6 +908,7 @@ struct SearchPane: View {
         // otherwise be missing from the picker, which then shows no engine at all. This pane is
         // in a tab, not the Settings window, so it follows the saved list itself.
         .onReceive(SiteChanges.shared.$revision) { _ in engines = Search.all }
+        .onChange(of: [newName, newTemplate, newBang, newBangURL]) { _, draft in selection.drafts["search"] = draft }
     }
 
     private func addEngine() {
@@ -1167,7 +1178,7 @@ struct AdvancedPane: View {
                             .foregroundStyle(batterySaver.isActive ? Color.green : Color.secondary)
                     }
                     Footnote("Automatic turns on below 20% battery while unplugged. Always On keeps it active on any power source; Off disables it.")
-                    Footnote("While active, eligible idle tabs sleep after five minutes, hover link previews pause, and sidebar motion is reduced. Active pages, pinned tabs, media, private tabs, and unfinished forms stay protected. Sleeping tabs reload when you return.")
+                    Footnote("While active, eligible idle tabs sleep after five minutes, hover link previews pause, and sidebar motion is reduced. Active pages, pinned tabs in the Space you are in, media, private tabs, and unfinished forms stay protected. Sleeping tabs reload when you return.")
                 }
                 SettingsCard {
                     SettingsRow("Predictive loading (Experimental)", icon: "bolt.horizontal", tint: .green) {
@@ -1272,6 +1283,8 @@ struct PrivacyPane: View {
     @State private var grants: [SitePermissions.Grant] = []
     @State private var httpExceptions: [String] = []
     @State private var deviceGrants: [DevicesHooks.Listed] = []
+    @State private var boosted = false
+    @State private var trustedAnyway = false
     @State private var clearing: Profile?
     @State private var managingData: Profile?
 
@@ -1295,7 +1308,7 @@ struct PrivacyPane: View {
                 Footnote("Ads and trackers are blocked on device.")
             }
 
-            BlockerSettingsSection(profileID: profile.id)
+            BlockerSettingsSection(profileID: profile.id, selection: selection)
 
             SettingsSection("Locked Folders") {
                 SettingsCard {
@@ -1371,6 +1384,7 @@ struct PrivacyPane: View {
                                 reload()
                             }
                         }
+                        .disabled(!boosted)
                     }
                     SettingsRow("Certificates you trusted anyway", icon: "checkmark.seal.fill", tint: .red) {
                         Button("Forget Exceptions…") {
@@ -1378,8 +1392,10 @@ struct PrivacyPane: View {
                                        "Forget",
                                        "Those sites will ask again the next time you visit them.") {
                                 CertificateTrust.forget(profile: profile.id)
+                                reload()
                             }
                         }
+                        .disabled(!trustedAnyway)
                     }
                 }
             }
@@ -1430,5 +1446,7 @@ struct PrivacyPane: View {
         grants = SitePermissions.all(profileID: profile.id)
         httpExceptions = HTTPSOnly.exceptions(profileID: profile.id)
         deviceGrants = DevicesHooks.listed(profile.id)
+        boosted = !SiteBoosts.records(profile: profile.id).isEmpty
+        trustedAnyway = CertificateTrust.remembersAny(profile: profile.id)
     }
 }

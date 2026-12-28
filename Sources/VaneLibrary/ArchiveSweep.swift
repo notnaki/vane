@@ -31,14 +31,16 @@ extension TabStore {
         let shown = Suspension.Membership(stores: TabStore.all)
         var seen = Set<Tab.ID>()
         let doomed = everyTab.compactMap { tab -> (tab: Tab, stashed: UUID?)? in
+            let fullScreen: Bool = tab.existingWeb.map { $0.fullscreenState != .notInFullscreen } ?? false
             guard seen.insert(tab.id).inserted, !blocked.contains(tab.id.uuidString),
                   Archive.due(kind: tab.kind,
                     idle: Archive.idle(now: now, lastActive: tab.lastActive, lastQuiet: max(tab.lastQuiet, tab.lastMutedQuiet)),
                     // Only an address an archive entry can hold: a file:// or custom-scheme
                     // tab would go with no entry and no undo (`finishArchivingToday`).
                     after: after, active: tab.id == current || shown.isActive(tab), loaded: TabAddress.restorable(tab.currentURL),
-                    playing: tab.inMeetCall || DocumentPictureInPicture.isOpen(from: tab) || TabAudio.isPlaying(tab)
-                        || DevicesHooks.inUse(tab.id) || tab.existingWeb.map { $0.fullscreenState != .notInFullscreen } ?? false) else { return nil }
+                    playing: tab.inMeetCall || tab.capturing || TabShares.shared.busy(tab.id)
+                        || DocumentPictureInPicture.isOpen(from: tab) || TabAudio.isPlaying(tab)
+                        || DevicesHooks.inUse(tab.id) || fullScreen) else { return nil }
             return (tab, stashedSpaces[tab.id])
         }
         // A page that would ask before it is closed stays: nobody is here to answer.

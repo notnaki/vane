@@ -166,11 +166,19 @@ import vane
           el.dispatchEvent(new window.Event('input', { bubbles: true, composed: true }));
           el.dispatchEvent(new window.Event('change', { bubbles: true, composed: true }));
         }
-        function shown(el) {
+        // The page's own overflow scrolls or clips at the window, not at the box that sets it:
+        // under html, body { height: 100% } that box ends where the first screen does.
+        function clips(el, style) {
+          return /(hidden|clip|scroll|auto)/.test(style.overflow + style.overflowX + style.overflowY) && el.localName !== 'html' &&
+            (el.localName !== 'body' || el.ownerDocument.defaultView.getComputedStyle(el.parentElement).overflow !== 'visible');
+        }
+        // `scrolled` also takes a field scrolled up or down out of sight: a sign-up's password
+        // is, once its button is reached. Never one that no scrolling brings back.
+        function shown(el, scrolled) {
           if (!attachedDocument()) return false;
           var view = el.ownerDocument.defaultView;
           if (!accessibleWindow(view)) return false;
-          var r = el.getBoundingClientRect(), style = view.getComputedStyle(el);
+          var r = el.getBoundingClientRect(), box = r, style = view.getComputedStyle(el);
           for (var parent = el; parent; parent = composedParent(parent)) {
             var tree = parent.getRootNode();
             if (tree.host && tree.host.shadowRoot !== tree) return false;
@@ -178,12 +186,15 @@ import vane
             if (parent.hidden || parent.inert || parent.getAttribute('aria-hidden') === 'true' ||
                 ps.display === 'none' || ps.visibility !== 'visible' || Number(ps.opacity) === 0 ||
                 ps.contentVisibility === 'hidden' || ps.clipPath !== 'none') return false;
-            if (parent !== el && /(hidden|clip|scroll|auto)/.test(ps.overflow + ps.overflowX + ps.overflowY)) {
-              var pr = parent.getBoundingClientRect();
-              if (r.right <= pr.left || r.left >= pr.right || r.bottom <= pr.top || r.top >= pr.bottom) return false;
+            if (parent !== el && clips(parent, ps)) {
+              var pr = parent.getBoundingClientRect(), scrolls = scrolled && /scroll|auto/.test(ps.overflowY);
+              if (box.right <= pr.left || box.left >= pr.right) return false;
+              if (scrolls ? box.bottom + parent.scrollTop <= pr.top : box.bottom <= pr.top || box.top >= pr.bottom) return false;
+              if (scrolls) box = pr;
             }
           }
-          if (r.right <= 0 || r.bottom <= 0 || r.left >= window.innerWidth || r.top >= window.innerHeight) return false;
+          if (box.right <= 0 || box.left >= window.innerWidth) return false;
+          if (scrolled ? box.bottom + window.scrollY <= 0 : box.bottom <= 0 || box.top >= window.innerHeight) return false;
           return el.isConnected && r.width > 0 && r.height > 0 && el.getClientRects().length > 0 &&
             style.visibility === 'visible' && !el.closest('[inert],[aria-hidden="true"]');
         }
@@ -192,17 +203,22 @@ import vane
         }
         // Many sign-in steps mask the emailed or texted code as a password field without the
         // autocomplete token, and checkouts mask a card's security code: never a saved
-        // password's field, nor one to save from.
+        // password's field, nor one to save from. Nor is a box for a single character.
         function oneTimeCode(el) {
+          if (el.maxLength === 1) return true;
           if (hasRole(el, 'one-time-code') || /(^|\\s)cc-/i.test(el.autocomplete || '')) return true;
           if (hasRole(el, 'current-password') || hasRole(el, 'new-password')) return false;
           // otpCode and cardCVV are words too.
           var name = (el.name + ' ' + el.id).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2');
-          return /(^|[^a-z])(otp|totp|hotp|2fa|mfa|cvv|cvc)([^a-z]|$)|one.?time|security.?code/i.test(name);
+          return /(^|[^a-z])(otp|totp|hotp|2fa|mfa|cvv|cvc)([^a-z]|$)|one.?time|security.?code|(sms|verify|verification|auth|authentication|authenticator|two.?factor).?(code|token)/i.test(name);
         }
         function hasRole(el, role) { return (el.autocomplete || '').toLowerCase().split(/\\s+/).includes(role); }
+        // What the field holds: webauthn only adds passkeys to its list.
+        function rolesOf(el) {
+          return el.autocomplete.toLowerCase().split(/\\s+/).filter(function (r) { return r && r !== 'webauthn'; });
+        }
         function usernameInput(el) {
-          var roles = el.autocomplete.toLowerCase().split(/\\s+/).filter(Boolean);
+          var roles = rolesOf(el);
           // A password shown as text can be named user[password]: never an account name.
           return ['text', 'email', 'tel'].includes(el.type) && !revealed(el) &&
             (!roles.length || roles.every(function (r) { return r === 'on' || r === 'off' || r === 'username' || r === 'email' || r.startsWith('section-'); })) &&
@@ -213,11 +229,19 @@ import vane
         // Sign-ins by phone, member or customer number, where nothing is named like a username.
         // Without it every account of such a site is saved nameless, each over the last.
         function phoneOrNumberInput(el) {
-          var roles = el.autocomplete.toLowerCase().split(/\\s+/).filter(Boolean);
+          var roles = rolesOf(el);
           return ['text', 'tel'].includes(el.type) && !revealed(el) && !oneTimeCode(el) &&
             roles.every(function (r) { return r === 'on' || r === 'off' || r === 'tel' || r === 'tel-national' || r.startsWith('section-'); }) &&
             !/captcha|verification|confirm|search|code|pin/i.test(el.name + ' ' + el.id) &&
             (roles.some(function (r) { return r.startsWith('tel'); }) || /phone|mobile|member|customer|(^|[^a-z])(uid|uname|usr)([^a-z]|$)/i.test(el.name + ' ' + el.id));
+        }
+        // A form that names its account in its own language, or not at all: Steam's ids are
+        // generated. The text field before the password is then the account, as a guess. One that
+        // has been a password field, shown as text by the page, never is.
+        function unnamedInput(el) {
+          return ['text', 'email', 'tel'].includes(el.type) && !el.readOnly && !el.disabled && !wasShown.has(el) && !oneTimeCode(el) &&
+            rolesOf(el).every(function (r) { return r === 'on' || r === 'off' || r === 'email' || r.startsWith('section-'); }) &&
+            !/captcha|verification|confirm|search|code|pin|(first|last|full|display|nick|company).?name/i.test(named(el));
         }
         function plainTextInput(el) {
           return !el.disabled && !el.readOnly && !revealed(el) && !oneTimeCode(el) &&
@@ -345,6 +369,8 @@ import vane
         }
         function passwordPurpose(el) {
           if (hasRole(el, 'current-password')) return 'current';
+          // Microsoft's sign-in calls its one password new once it has refused a try.
+          if (el.id === 'passwordEntry' && el.name === 'passwd' && topOrigin === 'https://login.live.com') return 'current';
           if (hasRole(el, 'new-password')) return signInForm(el) ? 'current' : 'new';
           var name = el.name + ' ' + el.id + ' ' + (el.getAttribute('aria-label') || '');
           if (/current|old|existing/i.test(name)) return 'current';
@@ -356,23 +382,34 @@ import vane
         function revealed(el) {
           return el.type === 'text' && wasShown.has(el) && (!!passwordPurpose(el) || namedPassword(el));
         }
-        function namedPassword(el) {
-          return /pass|pwd/i.test(named(el));
+        function namedPassword(el) { return saysPassword(named(el)); }
+        function saysPassword(text) {
+          // Escaped: one wide letter doubles what the whole script takes in every page.
+          return /pass|pwd|senha|contrase|kennwort|parol|sifre|\\u015fifre|wachtwoord|hasl|heslo|jelsz|\\u043f\\u0430\\u0440\\u043e\\u043b\\u044c|\\u5bc6\\u7801|\\u5bc6\\u78bc/i.test(text);
         }
         function named(el) { return el.name + ' ' + el.id + ' ' + (el.getAttribute('aria-label') || ''); }
+        // Whether anything calls it a password, its label too, and what else it goes by: tells the
+        // code after a sign-in from the password asked for again. The label first: ids are often made up anew.
+        function askedFor(p) {
+          var says = (Array.from(p.pass.labels || []).map(function (label) { return label.textContent; }).join(' ') + ' ' + p.pass.placeholder).trim();
+          return { named: !!p.user || !!passwordPurpose(p.pass) || namedPassword(p.pass) || (saysPassword(says) && !/code|one.?time/i.test(says)),
+            field: says || named(p.pass).trim() || '#' };
+        }
         // A trap for robots or another step's field can sit hidden next to the real one.
-        function shownFirst(list, test) {
-          return list.find(function (el) { return test(el) && shown(el); }) || list.find(test);
+        function shownFirst(list, test, scrolled) {
+          return list.find(function (el) { return test(el) && shown(el, scrolled); }) || list.find(test);
         }
         // Prefer semantic autocomplete attributes, then the nearest preceding username.
         // Never use a registration/reset password as an existing sign-in password.
-        function pair(root, capture) {
+        // `scrolled` is for what is being sent: a list and a fill take only what is on screen.
+        function pair(root, capture, scrolled) {
           if (!safeRoot(root)) return null;
           var inputs = inputsFor(root);
           if (!capture) inputs = inputs.filter(usableInput);
           var passwords = inputs.filter(function (el) {
             return (el.type === 'password' || (capture && revealed(el))) && !el.disabled &&
-              !oneTimeCode(el) && shown(el) && (capture || passwordPurpose(el) !== 'new');
+              !oneTimeCode(el) && (capture || passwordPurpose(el) !== 'new') &&
+              (shown(el) || (scrolled && !!el.value && shown(el, true)));
           });
           var explicit = passwords.filter(function (el) { return passwordPurpose(el) === (capture ? 'new' : 'current'); });
           if (!capture && !explicit.length && inputs.some(function (el) { return el.type === 'password' && passwordPurpose(el) === 'new'; })) return null;
@@ -399,7 +436,7 @@ import vane
           if (!capture && !pw && inputs.some(function (el) { return hasRole(el, 'new-password'); })) return null;
           if (pw && root === document) {
             var scope = rootFor(pw);
-            if (scope !== document) return pair(scope, capture);
+            if (scope !== document) return pair(scope, capture, scrolled);
             inputs = inputs.filter(function (el) { return rootFor(el) === document; });
           }
           var user, before = pw ? inputs.slice(0, inputs.indexOf(pw)).reverse() : inputs;
@@ -409,18 +446,27 @@ import vane
             user = inputs.find(function (el) { return hasRole(el, 'username') && !oneTimeCode(el) &&
               (['text', 'email', 'tel'].includes(el.type) || (capture && el.type === 'hidden' && el.value)); });
           }
-          var guess = false;
+          var guess = false, lone = false;
           if (!user && pw) {
-            user = shownFirst(before, usernameInput);
+            user = shownFirst(before, usernameInput, scrolled);
             // A phone number beside a password can also be the thing being changed.
-            if (!user) { user = shownFirst(before, phoneOrNumberInput); guess = !!user; }
-            // In a form that only signs in, a lone text field before the password is the name.
-            // Counted with read-only ones, so filling and saving agree on the same field.
-            if (!user && signInForm(pw)) {
-              var texts = inputsFor(root).filter(function (el) {
-                return ['text', 'email', 'tel'].includes(el.type) && el !== pw && composedOrder(el, pw) < 0 && shown(el);
-              });
-              if (texts.length === 1 && before.includes(texts[0]) && plainTextInput(texts[0])) user = texts[0];
+            if (!user) { user = shownFirst(before, phoneOrNumberInput, scrolled); guess = !!user; }
+            // Nor where the account is known from the step before.
+            if (!user && root !== document && !carriedAccount({ pass: pw }, true)) {
+              // In a form that only signs in, a lone text field before the password is the name.
+              // Counted with read-only ones, so filling and saving agree on the same field.
+              if (signInForm(pw)) {
+                var texts = inputsFor(root).filter(function (el) {
+                  return ['text', 'email', 'tel'].includes(el.type) && el !== pw && composedOrder(el, pw) < 0 && shown(el, scrolled);
+                });
+                if (texts.length === 1 && before.includes(texts[0])) {
+                  if (plainTextInput(texts[0])) { user = texts[0]; lone = true; }
+                  else if (unnamedInput(texts[0])) { user = texts[0]; guess = true; }
+                }
+              } else {
+                user = before.find(function (el) { return unnamedInput(el) && shown(el, scrolled); });
+                guess = !!user;
+              }
             }
           }
           if (!pw && !user) {
@@ -429,7 +475,9 @@ import vane
             });
           }
           if (!pw && !user) return null;
-          var result = { user: user, pass: pw, guess: guess };
+          // `sets`: a sign-up or a change, whose password is chosen here and not asked for.
+          // `lone`: the name, unless a page before this one asked for it.
+          var result = { user: user, pass: pw, guess: guess, lone: lone, sets: capture && (!!explicit.length || passwords.length > 1) };
           if (!user) result.linkedUser = linkedStepUser(result);
           // The one it replaces tells which saved login a change without a name is about.
           var old = capture && pw ? passwords.filter(function (el) { return el.value && el.value !== pw.value; }) : [];
@@ -445,7 +493,7 @@ import vane
             if (usernameStep && (usernameStep.field === p.user || usernameStep.root === root)) usernameStep = null;
             return;
           }
-          usernameStep = { field: p.user, account: p.user.value, root: root,
+          usernameStep = { field: p.user, account: p.user.value, root: root, paired: !!p.pass,
             parent: root.parentNode, before: root.previousSibling, after: root.nextSibling, at: Date.now() };
           watch();
         }
@@ -462,12 +510,13 @@ import vane
           var matches = Array.from(identified).filter(function (el) { return el.id === refs[0]; });
           return matches.length === 1 && matches[0] === user ? user : null;
         }
-        function carriedAccount(p) {
+        // `asked`: a form that had both and is put anew (a wrong password) asks for the name again.
+        function carriedAccount(p, asked) {
           var linked = linkedStepUser(p);
           if (linked) return linked.value;
           if (selectedAccounts.has(p.pass)) return selectedAccounts.get(p.pass);
           var step = usernameStep, root = p.pass.form || p.pass;
-          if (!step || (step.field.isConnected && step.field !== p.pass)) return '';
+          if (!step || (asked && step.paired) || (step.field.isConnected && step.field !== p.pass)) return '';
           if (root === step.root || (!step.root.isConnected && root.parentNode === step.parent &&
               root.previousSibling === step.before && root.nextSibling === step.after)) return step.field === p.pass ? step.account : step.field.value;
           return '';
@@ -580,6 +629,9 @@ import vane
             // Hidden/read-only account identities validate the choice; they are not
             // editable username steps and must never be overwritten.
             m.passwordOnly = !!p && !!p.pass && (!p.user || !usableInput(p.user));
+            // The account may be known from the page before; Vane tells it from a guessed field here.
+            if (m.ready && p && p.pass && (p.guess || p.lone)) { m.passwordOnly = true; m.accountHint = ''; }
+            if (m.ready && p && p.pass) Object.assign(m, askedFor(p));
           }
           if (m.focus) recentContext = context;
           if (m.focus || m.generate) listOpen = true;
@@ -645,6 +697,7 @@ import vane
         // Only while the list is actually up. A scroll handler that posts on every wheel
         // event of every page, forever, is a message per frame for a list that is not there.
         listen(window, 'scroll', credentialListener('scroll', function () {
+          if (formless) formless.scrolled = true;
           if (listOpen) { send({ dismiss: 'scroll' }); }
         }), true);
         // A single-page app changes the form under us without a navigation.
@@ -669,18 +722,23 @@ import vane
             return;
           }
           if (!p.pass.value) return;
-          offerCaptured({ token: token(p), account: p.user ? p.user.value : carriedAccount(p), guess: p.guess,
-            password: p.pass.value, current: p.current });
+          offerCaptured({ token: token(p), asked: askedFor(p), account: p.user ? p.user.value : carriedAccount(p), guess: p.guess, lone: p.lone,
+            password: p.pass.value, current: p.current, sets: p.sets });
         }
-        function offerCaptured(c) {
-          var signature = c.token + '\\n' + c.account + '\\n' + c.password;
-          if (lastOffered === signature) return;
-          lastOffered = signature;
-          lastOfferID = documentID + ':' + (++attemptSerial);
-          var m = { account: c.account, password: c.password, attempt: lastOfferID, mainDocument: window === topWindow };
+        function loginOf(c) {
+          var m = Object.assign({ account: c.account, password: c.password }, c.asked);
           if (c.current) m.current = c.current;
           if (c.guess) m.guess = true;
-          send(m);
+          if (c.lone) m.lone = true;
+          if (!c.sets) m.signIn = true;
+          return m;
+        }
+        function signatureOf(c) { return c.token + '\\n' + c.account + '\\n' + c.password; }
+        function offerCaptured(c) {
+          if (lastOffered === signatureOf(c)) return;
+          lastOffered = signatureOf(c);
+          lastOfferID = documentID + ':' + (++attemptSerial);
+          send(Object.assign(loginOf(c), { attempt: lastOfferID, mainDocument: window === topWindow }));
         }
         credentialListener('submit', function (e) {
           if (!e.isTrusted) return;
@@ -695,7 +753,7 @@ import vane
           // cleared, hidden or encrypted them since.
           var pressed = formless && formless.form === form && Date.now() - formless.at < 10000 ? formless : null;
           if (pressed) { formless = null; offerCaptured(pressed); }
-          else offer(pair(form, true));
+          else offer(pair(form, true, true));
         });
         // A failed sign-in can leave the page in place. An edited field starts a new attempt.
         credentialListener('input', function (e) {
@@ -708,7 +766,7 @@ import vane
           var edited = pairFor(eventField(e), true);
           if (edited) lastOffered = null;
           // Typing again after a script-driven attempt replaces what that attempt captured.
-          if (edited && formless && edited.pass === formless.pass) formless = null;
+          if (edited && formless && edited.pass === formless.pass) dropFormless();
           if (!submittedAttempt || !pairFor(eventField(e), true)) { return; }
           var form = eventField(e).form;
           if (form === submittedAttempt.form) { submittedAttempt = null; return; }
@@ -725,21 +783,32 @@ import vane
         // no other password left on screen (the widget swapped to its next step). A form's own
         // button counts too: its page may sign in from the click and never submit the form.
         var formless = null;
-        function activateFormless(el) {
-          var p = pair(rootFor(el), true);
-          if (!p || !p.pass || !p.pass.value || !shown(p.pass)) return;
-          formless = { form: p.pass.form, pass: p.pass, token: token(p), account: p.user ? p.user.value : carriedAccount(p),
-            guess: p.guess, password: p.pass.value, current: p.current, at: Date.now() };
+        // What pagehide says is lost where the page goes on to another site, by then another
+        // process's. Vane is told at the press, and counts it only if the page then goes there.
+        function dropFormless() {
+          if (formless && formless.held) send({ pressed: null });
+          formless = null;
+        }
+        function activateFormless(el, otherWay) {
+          var p = pair(rootFor(el), true, true);
+          if (!p || !p.pass || !p.pass.value) return;
+          if (otherWay) dropFormless();
+          formless = { form: p.pass.form, pass: p.pass, scrolled: !shown(p.pass), token: token(p), asked: askedFor(p),
+            account: p.user ? p.user.value : carriedAccount(p),
+            guess: p.guess, lone: p.lone, password: p.pass.value, current: p.current, sets: p.sets, at: Date.now() };
+          formless.held = window === topWindow && !frameCopy && !otherWay && lastOffered !== signatureOf(formless);
+          if (formless.held) send({ pressed: loginOf(formless), mainDocument: true });
           watch();
         }
         function settleFormless() {
           var a = formless;
           if (!a) return;
-          if (Date.now() - a.at > 30000) { formless = null; return; }
-          if (a.pass.isConnected && shown(a.pass)) return;
-          formless = null;
+          if (Date.now() - a.at > 30000) { dropFormless(); return; }
+          // A sheet that slid away below is gone; a field out of sight at the press, or scrolled away since, is not.
+          if (a.pass.isConnected && shown(a.pass, a.scrolled)) return;
           // A password still on screen is a retry, an error or a re-render: not a success.
-          if (passwords.some(function (el) { return el !== a.pass && el.isConnected && shown(el); })) return;
+          if (passwords.some(function (el) { return el !== a.pass && el.isConnected && shown(el); })) { dropFormless(); return; }
+          formless = null;
           offerCaptured(a);
         }
         // Buttons beside a password that are not its sign-in: a show/hide eye, Cancel or
@@ -747,12 +816,17 @@ import vane
         // Settings, a wrong one offers to save a password nobody signed in with.
         var notSignIn = /\\b(show|hide|reveal|cancel|close|back|forgot|reset|instead|sms|text me)\\b/i;
         var signsIn = /\\b(sign ?in|log ?in|continue|next|submit)\\b/i;
+        // "Continue with Google" leaves for another site without the password beside it.
+        var otherWay = /\\b(google|apple|facebook|microsoft|github|linkedin|sso|saml|passkey)\\b/i;
+        function labelOf(button) {
+          return [button.getAttribute('aria-label'), button.getAttribute('title'),
+            button.textContent, button.localName === 'input' ? button.value : ''].join(' ');
+        }
         function signInControl(button) {
-          var p = pair(rootFor(button), true), pass = p && p.pass;
+          var p = pair(rootFor(button), true, true), pass = p && p.pass;
           if (!pass || button === pass) return false;
           if (button.hasAttribute('aria-pressed')) return false;
-          var label = [button.getAttribute('aria-label'), button.getAttribute('title'),
-            button.textContent, button.localName === 'input' ? button.value : ''].join(' ');
+          var label = labelOf(button);
           if (notSignIn.test(label)) return false;
           // The field's own wrapper (no other text field in it) holds its eye or clear button,
           // unless the button says it signs in (a password step's arrow, e.g. Apple's).
@@ -773,21 +847,31 @@ import vane
           if (button && button.form && button.type === 'submit') {
             activated = { form: button.form, at: Date.now() };
           } else button = origin.closest && origin.closest('button,[role="button"],input[type="submit"],input[type="button"]');
-          if (button && signInControl(button)) activateFormless(button);
+          // ASP.NET and DotNetNuke sign in from a link, whose script sends the form with no submit event.
+          var link = !button && origin.closest && origin.closest('a[href^="javascript:"],a[href="#"],a:not([href])');
+          if (link && signsIn.test(labelOf(link))) button = link;
+          if (button && signInControl(button)) activateFormless(button, otherWay.test(labelOf(button)));
           // Going elsewhere with the password still there: that sign-in did not happen.
-          else if (formless && origin.closest && origin.closest('a[href],button,[role="button"]')) { settleFormless(); formless = null; }
+          else if (formless && origin.closest && origin.closest('a[href],button,[role="button"]')) { settleFormless(); dropFormless(); }
+          // Google's Next belongs to no form, so its username step is never submitted.
+          if (button && !(button.form && button.type === 'submit')) {
+            var label = labelOf(button), step = signsIn.test(label) && !notSignIn.test(label) && pair(rootFor(button), true);
+            if (step && !step.pass) offer(step);
+          }
         });
         credentialListener('keydown', function (e) {
-          if (!e.isTrusted || e.key !== 'Enter' || !pairFor(eventField(e), true)) return;
-          activated = { form: eventField(e).form, at: Date.now() };
-          activateFormless(eventField(e));
+          var field = eventField(e), p = e.isTrusted && e.key === 'Enter' && pairFor(field, true);
+          if (!p) return;
+          activated = { form: field.form, at: Date.now() };
+          activateFormless(field);
+          if (!p.pass && !field.form) offer(p);
         });
         listen(window, 'pagehide', function () {
           if (formless && Date.now() - formless.at < 10000) offerCaptured(formless);
           else if (!submittedAttempt && activated && activated.form && Date.now() - activated.at < 10000)
-            offer(pair(activated.form, true));
+            offer(pair(activated.form, true, true));
           else if (submittedAttempt && replacesSubmitted(submittedAttempt.retry))
-            offer(pair(submittedAttempt.retry, true));
+            offer(pair(submittedAttempt.retry, true, true));
           formless = null;
           pauseDiscovery();
         });
@@ -821,6 +905,8 @@ import vane
           var active = deepActive(document);
           return !!active && (active === p.user || active === p.pass);
         }
+        // A page can show or keep Ada@Example.com as ada@example.com: the same account.
+        function sameAccount(a, b) { return a.trim().toLowerCase() === b.trim().toLowerCase(); }
         function fill(account, password, automatic, target, continuation, focused) {
           if (relaxed()) return false;
           var p = targetPair();
@@ -830,20 +916,22 @@ import vane
           // A login saved without a name contradicts none: whatever name is there stays.
           var identity = pair(rootFor(p.pass || p.user), true);
           if (identity && identity.user && identity.user !== p.user) {
-            if (account && identity.user.value && identity.user.value !== account) return false;
+            if (account && identity.user.value && !sameAccount(identity.user.value, account)) return false;
             if (!usableInput(identity.user)) p.user = null;
           }
           if (!p.pass && !p.user) return false;
+          // The page before named the account: a field only guessed to be it is something else.
+          var named = continuation && (p.guess || p.lone) && p.pass;
           // A phone number already typed stays, unless the login was picked in its own field.
-          var kept = p.guess && p.user && p.user.value && p.user.value !== account && p.user !== deepActive(document) ? p.user : null;
-          if (kept && (automatic || !p.pass)) return false;
+          var kept = named ? p.user : p.guess && p.user && p.user.value && p.user.value !== account && p.user !== deepActive(document) ? p.user : null;
+          if (kept && !named && (automatic || !p.pass)) return false;
           var root = rootFor(p.pass || p.user), expectedTarget = token(p);
           if (kept) p.user = null;
           if (automatic && [p.user, p.pass, rootFor(p.pass || p.user)].some(function (el) {
               return el && hasRole(el, 'off');
           })) return false;
           var carried = p.pass && !p.user && !(identity && identity.user && identity.user.value) ? carriedAccount(p) : '';
-          if (carried && account && carried !== account) return false;
+          if (carried && account && !sameAccount(carried, account)) return false;
           if (continuation && (!p.pass || p.user || carried)) return false;
           if (automatic && !p.pass && !hasRole(p.user, 'username') &&
               !/user|login|account/i.test(p.user.name + ' ' + p.user.id)) return false;
@@ -856,13 +944,13 @@ import vane
           if (p.pass) {
             if (!liveDocument() || !focusedFrame() || (focused && !holdsFocus(p)) || !safeRoot(root) || !usableInput(p.pass) || passwordPurpose(p.pass) === 'new' ||
                 rootFor(p.pass) !== root || token(targetPair()) !== expectedTarget ||
-                (account && p.user && p.user.value !== account)) return false;
+                (account && p.user && !sameAccount(p.user.value, account))) return false;
             var current = pairFor(p.pass), currentIdentity = pair(root, true);
             if (!current || token(current) !== expectedTarget) return false;
             var hint = currentIdentity && currentIdentity.user;
-            if (account && !kept && hint && hint.value && hint.value !== account) return false;
-            if (account && !kept && current.user && (!hint || usableInput(hint)) && current.user.value !== account) return false;
-            if (!current.user) selectedAccounts.set(p.pass, account);
+            if (account && !kept && hint && hint.value && !sameAccount(hint.value, account)) return false;
+            if (account && !kept && current.user && (!hint || usableInput(hint)) && !sameAccount(current.user.value, account)) return false;
+            if (!current.user || named) selectedAccounts.set(p.pass, account);
             setValue(p.pass, password);
           }
           return true;   // never auto-submit
@@ -873,7 +961,9 @@ import vane
         // One discovery pass after a burst also avoids searching nested additions twice.
         function shownErrors(form) {
           return new Map(deepQuery(form, 'input[aria-invalid="true"],[role="alert"]').filter(function (el) {
-            return shown(el) && (el.localName === 'input' ? (el.type === 'password' || usernameInput(el)) : el.textContent.trim());
+            // Bootstrap, Material UI and Chakra say "Password changed" as an alert too.
+            return shown(el) && (el.localName === 'input' ? (el.type === 'password' || usernameInput(el)) :
+              el.textContent.trim() && !/success/i.test(el.getAttribute('class') + ' ' + el.getAttribute('data-status')));
           }).map(function (el) { return [el, el.localName === 'input' ? '' : el.textContent.trim()]; }));
         }
         function rejectFailedAttempt() {

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import WebKit
 import vane
 
@@ -7,6 +7,10 @@ import vane
 /// all of them with the loaded extension, so at the next launch, or once turned off and on,
 /// the items were gone and the alarms never fired again. Vane notes each as it is made, and
 /// the first worker after a load makes them again.
+///
+/// WebKit counts down to an alarm on a clock that stops while the Mac sleeps, so after a night with
+/// the lid closed each came a night late. Chrome's go by the time of day: one missed while the Mac
+/// slept comes as it wakes, and the others at their time. So they are made again then too.
 ///
 /// WebKit also tells an extension it was just installed whenever it is loaded after launch:
 /// turned back on, or restarted for another user agent. Chrome says so once.
@@ -48,6 +52,31 @@ import vane
     static let most = 500
     static let largest = 16_384
 
+    /// Grows by the time the Mac sleeps, and only by that.
+    static var asleep: TimeInterval { Date.now.timeIntervalSince1970 - ProcessInfo.processInfo.systemUptime }
+    /// So much sleep, in seconds, puts the alarms too far behind.
+    static let behind: TimeInterval = 60
+    private static var wake: (any NSObjectProtocol)?
+
+    static func watchSleep() {
+        guard wake == nil else { return }
+        wake = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { woke() }
+        }
+    }
+
+    /// Starts each worker whose alarms are behind; one still running notices by itself (`script`).
+    private static func woke() {
+        for host in ProfileManager.shared.profiles.compactMap({ ExtensionHost.running(for: $0.id) }) {
+            for context in host.installed {
+                guard let last = host.extras.restored[ObjectIdentifier(context)], asleep - last > behind,
+                      state(owner: context.uniqueIdentifier, profileID: host.profileID).alarms.values.contains(where: { $0.due != nil })
+                else { continue }
+                context.loadBackgroundContent { _ in }
+            }
+        }
+    }
+
     private static var cache: [UUID: [String: State]] = [:]
     private static func states(_ profileID: UUID) -> [String: State] {
         if let hit = cache[profileID] { return hit }
@@ -84,34 +113,49 @@ import vane
 
     static func answer(_ operation: String, _ arguments: [String: Any], extras: ExtensionExtrasState,
                        for context: WKWebExtensionContext, profileID: UUID) throws -> Any {
-        let owner = context.uniqueIdentifier, now = Date.now.chromeTime
+        let owner = context.uniqueIdentifier, now = Date.now.chromeTime, version = context.webExtension.version ?? ""
+        /// The version that ran here last, if it was another one: the update came through iCloud, or
+        /// while the extension was off.
+        func earlier() -> String? {
+            let last = state(owner: owner, profileID: profileID).version
+            return last.isEmpty || last == version ? nil : last
+        }
         func change(_ body: (inout State) -> Void) { update(owner: owner, profileID: profileID, body) }
         switch operation {
         case "startup.awake":
             return NSNull()          // the call itself is what keeps the worker (`ExtensionHost.keepsAwake`)
         case "startup.reloading":
-            extras.restored.remove(ObjectIdentifier(context))
+            extras.restored[ObjectIdentifier(context)] = nil
             return NSNull()
         case "startup.installed":
-            guard arguments["reason"] as? String == "install" else { change { $0.installed = true }; return arguments }
             let known = state(owner: owner, profileID: profileID).installed
-            change { $0.installed = true }
-            let previous = extras.replacedVersions.removeValue(forKey: ObjectIdentifier(context))
-            guard known else { return arguments }
+            let previous = extras.replacedVersions.removeValue(forKey: ObjectIdentifier(context)) ?? earlier()
+            let restored = extras.restored[ObjectIdentifier(context)] != nil
+            change { state in
+                state.installed = true
+                // What "startup.restore" does, which only a worker with menus or alarms asks for.
+                if !restored, state.version != version { state.menus = []; state.alarms = [:] }
+                state.version = version
+            }
+            guard known, arguments["reason"] as? String == "install" else { return arguments }
             return previous.map { ["reason": "update", "previousVersion": $0] as [String: Any] } ?? NSNull()
         case "startup.restore":
-            guard extras.restored.insert(ObjectIdentifier(context)).inserted else { return NSNull() }
-            let version = context.webExtension.version ?? ""
+            let slept = asleep, last = extras.restored[ObjectIdentifier(context)]
+            if let last, slept - last <= behind { return NSNull() }
+            extras.restored[ObjectIdentifier(context)] = slept
+            if last == nil, extras.replacedVersions[ObjectIdentifier(context)] == nil { extras.replacedVersions[ObjectIdentifier(context)] = earlier() }
             // An update from a folder can keep its version.
-            let updated = extras.replacedVersions[ObjectIdentifier(context)] != nil
+            let updated = last == nil && extras.replacedVersions[ObjectIdentifier(context)] != nil
             change { state in
                 // Chrome drops both when the extension is updated, and it makes them again.
                 if updated || state.version != version { state.version = version; state.menus = []; state.alarms = [:] }
             }
             let state = state(owner: owner, profileID: profileID)
-            return ["menus": state.menus.compactMap { try? JSONSerialization.jsonObject(with: Data($0.item.utf8)) },
+            // The menus are still there after a sleep.
+            let menus = last == nil ? state.menus : []
+            return ["again": last != nil, "menus": menus.compactMap { try? JSONSerialization.jsonObject(with: Data($0.item.utf8)) },
                     "alarms": state.alarms.sorted { $0.key < $1.key }.compactMap { name, alarm -> [String: Any]? in
-                        // One due while Vane was closed fires now.
+                        // One due while Vane was closed, or the Mac asleep, fires now.
                         alarm.due.map { ["name": name, "when": max($0, now), "period": alarm.period ?? NSNull()] }
                     }]
         case "startup.menus":
@@ -239,14 +283,28 @@ import vane
         const makeMenu = menus[0]?.create.bind(menus[0]);
         const makeAlarm = api.alarms?.create?.bind(api.alarms), listAlarms = api.alarms?.getAll?.bind(api.alarms);
         if (inWorker && !restoring && (makeMenu || makeAlarm)) {
-          restoring = ask('startup.restore').then(async kept => {
+          const restore = () => ask('startup.restore').then(async kept => {
             if (makeMenu && !early.menus) for (const item of kept?.menus ?? [])
               if (!early.menu.has(String(item.id))) makeMenu(item, () => void runtime.lastError);
             if (!makeAlarm || !kept?.alarms?.length) return;
-            const names = new Set((await listAlarms()).map(alarm => alarm.name));
-            for (const {name, when, period} of kept.alarms)
-              if (!names.has(name)) makeAlarm(name, {when, ...(period ? {periodInMinutes: period} : {})});
+            const times = new Map((await listAlarms()).map(alarm => [alarm.name, alarm.scheduledTime]));
+            for (const {name, when, period} of kept.alarms) {
+              // One that has only just begun a new round ran a moment ago: WebKit's own, late, may be what started this worker.
+              const next = times.get(name) - Date.now() - period * 60000;
+              // So may a single one that WebKit no longer has, after a sleep.
+              const ran = period ? when <= Date.now() && next > -5000 && next < 1000 : kept.again && !times.has(name);
+              if (!ran && !(times.get(name) <= when + 1000)) makeAlarm(name, {when, ...(period ? {periodInMinutes: period} : {})});
+            }
           }).catch(error => console.error(error)).finally(() => { restoring = false; });
+          restoring = restore();
+          // `performance.now` stops while the Mac sleeps, and `Date.now` does not.
+          const asleep = () => Date.now() - performance.now();
+          let last = asleep();
+          if (makeAlarm) setInterval(() => {
+            const now = asleep();
+            if (now - last > 5000) restoring = restore();
+            last = now;
+          }, 10000);
         }
         // Until then an alarm call waits: `alarms.get` must find what is about to come back.
         const settled = run => restoring ? restoring.then(run) : run();

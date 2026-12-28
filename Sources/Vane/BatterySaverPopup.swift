@@ -19,7 +19,7 @@ struct BatterySaverPopup: View {
             } label: {
                 HStack(spacing: 6) {
                     Text("Edit this setting")
-                    Image(systemName: "arrow.up.right")
+                    Image(systemName: "arrow.up.right").accessibilityHidden(true)
                 }
                 .font(.system(size: 12, weight: .semibold))
                 .padding(.horizontal, 10)

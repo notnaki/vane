@@ -48,7 +48,8 @@ package struct BackupLibrary: @unchecked Sendable {
                 PasswordSeal.stampedKey, PasswordSeal.replacedKey, WebApps.recordsKey].contains(key)
     }
     private static func isRememberedSecurityDecision(_ key: String) -> Bool {
-        if ["certException.", "sitePermission.", "externalApp.", "linkHandler.", "serialPort.", "hidDevice.", "usbDevice.", "bluetoothDevice."].contains(where: { key.hasPrefix($0) }) { return true }
+        if ["certException.", "sitePermission.", "externalApp.", "linkHandler.", "serialPort.", "hidDevice.", "usbDevice.", "bluetoothDevice.",
+            ExtensionDebuggerAPI.backgroundKey + "."].contains(where: { key.hasPrefix($0) }) { return true }
         // Turning password authentication off asks for it first; a restored file must not
         // do it without asking. Dropped, so the restore leaves it on (the default).
         if key == PasswordFillGate.requiredKey || key == PasswordsHooks.paneLockRequiredKey { return true }
@@ -410,15 +411,17 @@ package struct BackupLibrary: @unchecked Sendable {
             var sessions: [[Session.Entry]] = [], sessionSpaces: [UUID?] = []
             if let data = files["session\(suffix).json"] {
                 let summary = try Session.validateBackup(data)
-                sessions = summary.windows; sessionSpaces = summary.spaces
-                for id in sessionSpaces.compactMap({ $0 }) where !spaces.contains(where: { $0.id == id }) {
-                    throw BackupError.invalid("A saved window belongs to an unknown Space.")
-                }
-                for entry in sessions.flatMap({ $0 }) {
+                for entry in summary.windows.flatMap({ $0 }) {
                     try check(entry.url)
                     if let home = entry.home { try check(home) }
                     if let state = entry.state, Data(base64Encoded: state) == nil { throw BackupError.invalid("Invalid session state.") }
                 }
+                // A Space deleted in Settings or on another Mac while its profile had no window
+                // leaves its last window here. A launch skips it (`Session.restore`); so does the count.
+                let shown = summary.windows.indices.filter { index in
+                    summary.spaces[index].map { id in spaces.contains { $0.id == id } } ?? true
+                }
+                sessions = shown.map { summary.windows[$0] }; sessionSpaces = shown.map { summary.spaces[$0] }
             }
             let favouriteKey = TabStore.defaultsKey(.favourite, profile.id)
             guard preferences[favouriteKey] == nil || preferences[favouriteKey] is [String] else {

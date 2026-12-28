@@ -609,6 +609,12 @@ package enum Passwords {
                     }
                     account = (known.first(where: { $0.secret == typed }) ?? known.first(where: { $0.secret == current }))?.account ?? step
                 }
+                // Saved as Ada@Example.com, sent as ada@example.com: the same address.
+                if account.contains("@") {
+                    let names = try matches(origin, profileID).map(\.account)
+                    if !names.contains(account),
+                       let same = names.first(where: { $0.caseInsensitiveCompare(account) == .orderedSame }) { account = same }
+                }
                 let saved = try password(origin, account, profileID)
                 try checkServiceCancellation()
                 return (account, saved, try revision(origin, account, profileID))
@@ -755,6 +761,11 @@ package struct PendingSave: Equatable, Identifiable, Sendable {
     /// still for `origin`, the frame's own site; it lasts while the tab stays on this page.
     var page: PasswordOrigin? = nil
     var pageOrigin: PasswordOrigin { page ?? origin }
+    /// The document whose sign-in form sent it; nil for a sign-up or a password change.
+    var signedInFrom: UUID? = nil
+    /// The site asked for the password again, so this one must not replace the saved one. Not
+    /// shown, but a next try that has no name of its own is still for this account.
+    var refused = false
     package init(attempt: String? = nil, revision: Passwords.Revision? = nil, port: Int = 443, host: String,
                  account: String, password: String, update: Bool = false, page: PasswordOrigin? = nil) {
         self.attempt = attempt; self.revision = revision; self.port = port; self.host = host

@@ -83,6 +83,22 @@ final class EaselWorkerGate: @unchecked Sendable {
         XCTAssertEqual(store.board(board.id)?.title, "Original"); XCTAssertNil(store.error)
         XCTAssertFalse(store.canUndo(board.id)); XCTAssertTrue(store.canRedo(board.id))
     }
+    func testAFailedSaveIsOverOnceTheDiskTakesOneAgain() async throws {
+        TestEnvironment.prepare()
+        let store = EaselStore(profileID: UUID(), directory: try root(), background: true)
+        let board = try await store.createAsync(title: "Kept")
+        try FileManager.default.removeItem(at: store.directory)
+        try Data().write(to: store.directory)
+        do { try await store.mutateAsync(board.id) { $0.title = "Refused" }; XCTFail("The save did not fail") } catch {}
+        do { try await store.flush(); XCTFail("Flush hid the save failure") } catch {}
+        try FileManager.default.removeItem(at: store.directory)
+        // As on quitting, when no new edit is let in.
+        XCTAssertTrue(AppLifecycle.shared.beginPersistenceExit())
+        defer { AppLifecycle.shared.endPersistenceExit() }
+        try await store.flush()
+        XCTAssertNil(store.error)
+        XCTAssertEqual(EaselStore(profileID: store.profileID, directory: store.directory).boards.map(\.title), ["Kept"])
+    }
     func testRefusedEditLeavesNothingUnsaved() async throws {
         let store = EaselStore(profileID: UUID(), directory: try root(), background: true)
         var board = try await store.createAsync(title: "Full")
@@ -107,6 +123,23 @@ final class EaselWorkerGate: @unchecked Sendable {
         await session.waitForEdits()
         XCTAssertTrue(returned)
         XCTAssertEqual(store.board(board.id)?.title, "Full"); XCTAssertNotNil(session.message)
+    }
+    func testTheEditorShowsAnEditWhileItIsBeingSaved() async throws {
+        TestEnvironment.prepare()
+        let directory = try root(), profile = UUID(), gate = EaselWorkerGate("save")
+        let board = EaselBoard(items: [EaselItem(kind: .note, text: "Dragged", x: 100)])
+        try JSONEncoder().encode(EaselStore.Archive(boards: [board])).write(to: EaselStore.file(profileID: profile, directory: directory))
+        let store = EaselStore(profileID: profile, directory: directory, background: true, inspection: gate.inspect)
+        await store.waitUntilReady()
+        let session = EaselSession(store); session.selected = board.id
+        XCTAssertTrue(session.edit { $0.items[0].x = 400 })
+        XCTAssertTrue(session.edit { $0.items[0].x += 1 })
+        await gate.waitForEntry()
+        XCTAssertEqual(session.shown?.items[0].x, 401)
+        XCTAssertEqual(store.board(board.id)?.items[0].x, 100)
+        gate.resume(); await session.waitForEdits()
+        XCTAssertEqual(session.shown, store.board(board.id))
+        XCTAssertEqual(store.board(board.id)?.items[0].x, 401)
     }
     func testTypingANameIsOneUndoStep() async throws {
         let store = EaselStore(profileID: UUID(), directory: try root(), background: true)

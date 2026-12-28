@@ -9,9 +9,9 @@ import WebKit
     private(set) var badgeTextColors: [Key: [Int]] = [:]
     private var requests: [Key: AccessRequest] = [:]
     package var updateChecks: [ObjectIdentifier: Date] = [:]
-    /// Loaded contexts whose menu items and alarms have been made again, and the version
-    /// each replaced, when an update loaded it (`ExtensionStartup`).
-    package var restored: Set<ObjectIdentifier> = []
+    /// Loaded contexts whose menu items and alarms have been made again, with how long the Mac had
+    /// slept by then, and the version each replaced, when an update loaded it (`ExtensionStartup`).
+    package var restored: [ObjectIdentifier: TimeInterval] = [:]
     package var replacedVersions: [ObjectIdentifier: String] = [:]
     /// Each extension's `tabs.createSplit` ids, naming the tabs it split. Vane's splits have no
     /// id of their own: the id names the split holding exactly those tabs, so one the user has
@@ -91,7 +91,7 @@ import WebKit
         requests = requests.filter { $0.key.context != id }
         updateChecks[id] = nil
         splitPanes[id] = nil
-        restored.remove(id)
+        restored[id] = nil
         replacedVersions[id] = nil
     }
 }

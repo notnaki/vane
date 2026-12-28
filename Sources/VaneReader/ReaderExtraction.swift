@@ -23,8 +23,11 @@ extension Reader {
     }
 
     package static func enter(_ tab: vane.Tab) {
-        guard tab.easelID == nil, !isOn(tab), let web = tab.existingWeb,
-              let source = web.url, !web.isLoading, entering[tab.id] == nil else { return }
+        guard !isOn(tab), entering[tab.id] == nil else { return }
+        guard tab.easelID == nil, let web = tab.existingWeb, let source = web.url, !web.isLoading else {
+            NSSound.beep()              // still loading, or no page at all: the shortcut was heard
+            return
+        }
         let id = tab.id, token = UUID()
         let generation = tab.readingDocumentGeneration
         entering[id] = token
@@ -221,6 +224,9 @@ extension Reader {
         "ul", "ol", "li", "figure", "figcaption", "img", "a", "em", "strong",
         "b", "i", "br", "hr", "sup", "sub", "dl", "dt", "dd",
         "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption",
+        // Formulas: a fraction or a power written out as plain letters says something else.
+        "math", "mrow", "mi", "mn", "mo", "ms", "mtext", "mspace", "mstyle", "mpadded", "mfrac", "msqrt", "mroot",
+        "msub", "msup", "msubsup", "munder", "mover", "munderover", "mmultiscripts", "mprescripts", "none", "mtable", "mtr", "mtd",
     ]
 
     /// Enough for element content and for a double-quoted attribute value.
@@ -296,7 +302,7 @@ extension Reader {
         }
     }
 
-    /// How a list is numbered and a table's cells spread, the only other attributes kept.
+    /// How a list is numbered, a table's cells spread and a formula is set, the only other attributes kept.
     private static func layout(_ n: Node) -> String {
         var out = ""
         for key in ["start", "value", "colspan", "rowspan"] {
@@ -304,6 +310,9 @@ extension Reader {
         }
         if n.a?["reversed"] != nil { out += " reversed" }
         if let type = n.a?["type"], ["a", "A", "i", "I"].contains(type) { out += " type=\"\(type)\"" }
+        for key in ["display", "mathvariant", "linethickness", "stretchy"] {
+            if let value = n.a?[key] { out += " \(key)=\"\(esc(value))\"" }
+        }
         return out
     }
 
@@ -416,22 +425,26 @@ extension Reader {
         if (json.length > \#(payloadLimit) || encoder.encode(json).length > \#(payloadLimit)) throw new Error('Reader article is too large');
         return json;
       }
-      var BAD = /combx|comment|com-|contact|foot|masthead|outbrain|promo|related|scroll|shoutbox|sidebar|sponsor|shopping|widget|nav|menu|share|social|banner|newsletter|subscribe|popup|modal|cookie|breadcrumb|advert|recirc|teaser|paywall|\bads?\b/i;
+      var BAD = /combx|comment|com-|contact|foot|masthead|outbrain|promo|related|scroll|shoutbox|sidebar|sponsor|shopping|widget|nav|menu|share|social|banner|newsletter|subscribe|popup|modal|cookie|breadcrumb|advert|recirc|teaser|\bads?\b/i;
       // Broad layout words such as scroll/content are scoring signals, not deletion
       // rules. Hard deletion is reserved for clear furniture tokens and semantic tags.
-      var FURNITURE = /(^|[\s_-])(comments?|related|sidebar|share|social|newsletter|subscribe|popup|modal|cookie|breadcrumb|advert(?:isement)?|ads?|recirc|paywall|promo|sponsor|navigation|menu)(?=$|[\s_-])/i;
+      // Not `paywall`: search engines ask for that class on the article's own paragraphs, see `withheld`.
+      var FURNITURE = /(^|[\s_-])(comments?|related|sidebar|share|social|newsletter|subscribe|popup|modal|cookie|breadcrumb|advert(?:isement)?|ads?|recirc|promo|sponsor|navigation|menu)(?=$|[\s_-])/i;
+      // Never the story, however long.
+      var OTHERS = /(^|[\s_-])(comments?|related|recirc|advert(?:isement)?)(?=$|[\s_-])/i;
       var GOOD = /article|body|content|entry|hentry|h-entry|main|page|post|text|blog|story|prose/i;
       // XHTML (and SVG inside HTML) report lowercase tagName; every check below is uppercase.
       function T(e) { return e && e.tagName ? e.tagName.toUpperCase() : ''; }
       var DROP = {SCRIPT:1,STYLE:1,NOSCRIPT:1,IFRAME:1,FORM:1,BUTTON:1,INPUT:1,SELECT:1,
                   TEXTAREA:1,SVG:1,CANVAS:1,VIDEO:1,AUDIO:1,NAV:1,ASIDE:1,FOOTER:1,HEADER:1,
-                  OBJECT:1,EMBED:1,TEMPLATE:1,LABEL:1};
+                  OBJECT:1,EMBED:1,TEMPLATE:1,LABEL:1,ANNOTATION:1,'ANNOTATION-XML':1};
       var KEEP = {P:1,H1:1,H2:1,H3:1,H4:1,H5:1,H6:1,BLOCKQUOTE:1,PRE:1,CODE:1,UL:1,OL:1,LI:1,
                   FIGURE:1,FIGCAPTION:1,IMG:1,A:1,EM:1,STRONG:1,B:1,I:1,BR:1,HR:1,SUP:1,SUB:1,
                   DL:1,DT:1,DD:1,TABLE:1,THEAD:1,TBODY:1,TFOOT:1,TR:1,TH:1,TD:1,CAPTION:1};
 
       // A numbered list split by a picture goes on from 4, a countdown counts down, and a
       // heading over two columns stays over both.
+      var MATH = /^(MATH|MROW|MI|MN|MO|MS|MTEXT|MSPACE|MSTYLE|MPADDED|MFRAC|MSQRT|MROOT|MSUB|MSUP|MSUBSUP|MUNDER|MOVER|MUNDEROVER|MMULTISCRIPTS|MPRESCRIPTS|NONE|MTABLE|MTR|MTD)$/;
       var LAYOUT = {OL:['start','reversed','type'],LI:['value'],TD:['colspan','rowspan'],TH:['colspan','rowspan']};
 
       function txt(e) { return (e.textContent || '').replace(/\s+/g, ' ').trim(); }
@@ -449,7 +462,54 @@ extension Reader {
       // A layout class can mention sidebars while containing the page's actual main.
       // Semantic main's ancestors are layout, not furniture; its sidebars still drop.
       var semanticMain = document.querySelector('main,[role="main"]');
-      function bad(e) { return FURNITURE.test(sig(e)) && !(semanticMain && e.contains(semanticMain)); }
+      // Nor is what holds most of the story, whatever the site calls it: `tag-newsletter` on an
+      // article, `beside-sidebar` or `image-modal` around its text.
+      var story = semanticMain || document.querySelector('article'), total, verdicts = new WeakMap();
+      function prose(e) {
+        return Array.from(e.querySelectorAll('p')).reduce(function (sum, p) {
+          return hidden(p) || withheld(p) || p.closest('nav,aside,footer,form,dialog,[class*="comment" i],[id*="comment" i]') ? sum : sum + txt(p).length;
+        }, 0);
+      }
+      function bad(e) {
+        // A heading's id is its own words, for links to it: `cookie-attributes`, `form-navigation`.
+        var name = /^H[1-6]$/.test(T(e)) ? e.className : sig(e);
+        if (withheld(e)) { return true; }
+        if (!FURNITURE.test(name) || (semanticMain && e.contains(semanticMain))) { return false; }
+        if (!story || !story.contains(e) || OTHERS.test(name)) { return true; }
+        if (!verdicts.has(e)) {
+          total = total === undefined ? prose(story) : total;
+          verdicts.set(e, prose(e) <= total / 2);
+        }
+        return verdicts.get(e);
+      }
+      // Text for subscribers that the site keeps from this reader: a box over the page, or it is
+      // cut off, blurred or see-through. What a page does not show, Reader does not either.
+      var walls = new WeakMap(), barrier;
+      var paywalled = !!document.querySelector('body [class*="paywall" i],body [id*="paywall" i]');
+      function withheld(e) {
+        if (!paywalled) { return false; }
+        var box = e.closest('body [class*="paywall" i],body [id*="paywall" i]');
+        if (!box || !/(^|[\s_-])paywall(?=$|[\s_-])/i.test(sig(box)) || (semanticMain && box.contains(semanticMain))) { return false; }
+        if (walls.has(box)) { return walls.get(box); }
+        if (barrier === undefined) {
+          barrier = Array.from(document.querySelectorAll('[class*="paywall" i],[id*="paywall" i],[class*="barrier" i],[id*="barrier" i]')).some(function (b) {
+            var r = b.getBoundingClientRect(), style = getComputedStyle(b);
+            // One that scrolls with the page counts wherever the reader has scrolled to.
+            var height = style.position === 'fixed' ? Math.min(r.bottom, innerHeight) - Math.max(r.top, 0) : r.height;
+            return !hidden(b) && /fixed|absolute|sticky/.test(style.position) && parseFloat(style.opacity) >= 0.2 && r.height > 0
+              && height >= innerHeight / 2
+              && Math.min(r.right, innerWidth) - Math.max(r.left, 0) >= innerWidth / 2;
+          });
+        }
+        var value = barrier;
+        // Not the page: a cookie notice cuts that off too, to stop it scrolling.
+        for (var b = box; b !== document.body && !value; b = b.parentElement) {
+          var style = getComputedStyle(b);
+          value = parseFloat(style.opacity) < 0.2 || /blur/.test(style.filter)
+            || (/hidden|clip/.test(style.overflowY) && b.scrollHeight > b.clientHeight + 40);
+        }
+        walls.set(box, value); return value;
+      }
       var visibility = new WeakMap();
       function hidden(e) {
         if (!e || e === document.documentElement) { return false; }
@@ -480,9 +540,10 @@ extension Reader {
         if (role === 'navigation' || role === 'complementary' || role === 'banner') { b -= 40; }
         return b;
       }
-      function bump(e, s) {
-        if (!e || e === document.body || e === document.documentElement) { return; }
-        if (!scores.has(e)) { scores.set(e, seed(e)); cands.push(e); }
+      // The page itself only for its own paragraphs: a plain page, or a Project Gutenberg book.
+      function bump(e, s, own) {
+        if (!e || e === document.documentElement || (e === document.body && !own)) { return; }
+        if (!scores.has(e)) { scores.set(e, e === document.body ? 0 : seed(e)); cands.push(e); }
         scores.set(e, scores.get(e) + s);
       }
 
@@ -499,7 +560,7 @@ extension Reader {
         var s = 1 + (t.split(/[,，、]/).length - 1) + Math.min(t.length / 100, 3);
         var p1 = (T(block) === 'TD' || T(block) === 'DIV') ? block : block.parentElement;
         var p2 = p1 && p1.parentElement, p3 = p2 && p2.parentElement;
-        bump(p1, s); bump(p2, s / 2); bump(p3, s / 3);
+        bump(p1, s, true); bump(p2, s / 2); bump(p3, s / 3);
       }
 
       var best = null, bestScore = 0;
@@ -535,7 +596,8 @@ extension Reader {
           return v && inline(n.previousSibling) && inline(n.nextSibling) ? { x: ' ' } : null;
         }
         if (n.nodeType !== 1) { return null; }
-        var tag = T(n);
+        var tag = T(n), enlarged = tag === 'BUTTON' && n.closest('figure') && n.querySelector('img');
+        if (enlarged) { n = enlarged; tag = 'IMG'; }  // a picture to click for a larger one
         if (DROP[tag] || hidden(n)) { return null; }
         if (tag === 'IMG') {
           // `src` holds a data: placeholder until a lazy image is scrolled to.
@@ -563,8 +625,8 @@ extension Reader {
         // Layout tables retain prose without pretending their grid is article data.
         var table = /^(TABLE|THEAD|TBODY|TFOOT|TR|TH|TD)$/.test(tag) && n.closest('table');
         var data = table && table.querySelector('th,caption');
-        // An empty cell still holds its column.
-        var cell = data && (tag === 'TH' || tag === 'TD');
+        // An empty cell still holds its column, and an empty part of a formula its place in it.
+        var math = MATH.test(tag), cell = math || (data && (tag === 'TH' || tag === 'TD'));
         var name = n.getAttribute('id') || (tag === 'A' && n.getAttribute('name'));
         var place = name && places.has(name) && roots.indexOf(n) < 0 ? { e: '', a: { id: name } } : null;
         if (!cell && (code ? !kids.length : kids.every(blank))) { return place; }
@@ -574,10 +636,10 @@ extension Reader {
           return href ? { e: 'a', a: { href: n.href }, c: kids } : { e: '', c: kids };
         }
         if (table && !data) { return { e: tag === 'TD' ? 'p' : '', c: kids }; }
-        if (KEEP[tag]) {
+        if (KEEP[tag] || math) {
           var a;
-          (LAYOUT[tag] || []).forEach(function (k) {
-            var v = n.getAttribute(k), number = parseInt(v, 10);
+          (math ? ['display', 'mathvariant', 'linethickness', 'stretchy'] : LAYOUT[tag] || []).forEach(function (k) {
+            var v = n.getAttribute(k), number = math ? NaN : parseInt(v, 10);
             if (v !== null) { (a = a || {})[k] = number === number ? String(number) : v; }
           });
           return { e: tag.toLowerCase(), a: a, c: kids };
@@ -616,6 +678,34 @@ extension Reader {
           if (sibling === best || (!hidden(sibling) && !furniture(sibling)
               && score >= Math.max(10, bestScore * 0.2))) { roots.push(sibling); }
         }
+      }
+      // An article cut into boxes of one kind by its pictures and adverts, each of them as
+      // deep as `best`: all from the first of them to the last.
+      var articles = document.querySelectorAll('article'), kind = best.classList[0];
+      var article = best.closest('article') || (articles.length === 1 ? articles[0] : null);
+      var parts = kind && article && article.contains(best) ? cands.filter(function (e) {
+        return e === best || (e.classList[0] === kind && T(e) === T(best) && article.contains(e) && density(e) < 0.5);
+      }) : [];
+      if (parts.length > 1) { parts = parts.concat(roots); }
+      var whole = best;
+      while (parts.some(function (e) { return !whole.contains(e); })) { whole = whole.parentElement; }
+      if (parts.length > 1 && parts.indexOf(whole) < 0) {
+        var boxes = Array.from(whole.children).map(function (box) {
+          return { box: box, part: parts.some(function (e) { return box.contains(e); }) };
+        });
+        while (!boxes[0].part) { boxes.shift(); }
+        while (!boxes[boxes.length - 1].part) { boxes.pop(); }
+        roots = boxes.filter(function (b) {
+          return b.part || (!hidden(b.box) && !furniture(b.box) && (!txt(b.box) || density(b.box) < 0.5));
+        }).map(function (b) { return b.box; });
+      }
+      // With a box for each paragraph none of them wins: then the smallest one that holds
+      // most of the article.
+      var most = article ? prose(article) / 2 : 0;
+      if (roots.reduce(function (sum, e) { return sum + txt(e).length; }, 0) < most) {
+        if (!article.contains(best)) { best = article; }
+        while (best !== article && prose(best) <= most) { best = best.parentElement; }
+        roots = [best];
       }
       // A footnote or a table of contents leads to a place in the article: keep the places.
       var here = location.href.split('#')[0], places = new Set();

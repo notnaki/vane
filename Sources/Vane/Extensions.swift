@@ -550,15 +550,21 @@ import VaneCore
     /// the storage its API erases, it holds the blocking rules and page scripts the extension
     /// registered by itself, which would be back, and at work, once it is installed again.
     package static func removeStorageFolder(of controller: WKWebExtensionController, runtimeID: String? = nil) {
+        guard let folder = storageFolder(of: controller, runtimeID: runtimeID) else { return }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// Where that folder is, there or not: WebKit makes an extension's when it first runs. Nil when it does not say.
+    package static func storageFolder(of controller: WKWebExtensionController, runtimeID: String? = nil) -> URL? {
         let configuration = controller.configuration, key = "_storageDirectoryPath"
         guard configuration.isPersistent, configuration.responds(to: Selector((key))),
-              let path = configuration.value(forKey: key) as? String, !path.isEmpty else { return }
+              let path = configuration.value(forKey: key) as? String, !path.isEmpty else { return nil }
         var folder = URL(fileURLWithPath: path, isDirectory: true)
         if let runtimeID {
-            guard !runtimeID.isEmpty, !runtimeID.hasPrefix("."), !runtimeID.contains("/") else { return }
+            guard !runtimeID.isEmpty, !runtimeID.hasPrefix("."), !runtimeID.contains("/") else { return nil }
             folder.appendPathComponent(runtimeID, isDirectory: true)
         }
-        try? FileManager.default.removeItem(at: folder)
+        return folder
     }
 
     // Session storage belongs to the old context in memory. WebKit cannot query
@@ -1174,6 +1180,9 @@ import VaneCore
                 let previous = activeTabs[key].flatMap { tabShims[$0] }
                 activeTabs[key] = current?.id
                 if let current { controller.didActivateTab(adapter(for: current, in: store), previousActiveTab: previous) }
+                // As in Chrome, another tab in front closes the popup that was over the last one.
+                for presentation in Array(actionWindows.values)
+                    where presentation.parentStore === store && presentation.parentTab !== current { presentation.close() }
             }
             var selected = store.selection.ids
             if selected.isEmpty, let current { selected.insert(current.id) }
@@ -1463,6 +1472,7 @@ import VaneCore
                 }
             }
         }
+        SitePermissionPrompt.uncoveredAt = .now // its windows close; a question under one starts its wait again
         for popup in WebsitePopupWindow.live where popup.tab.extensionPageContext === context { popup.window?.close() }
         for key in Array(pageUI.keys) where pageUI[key]?.context === context {
             pageUI.removeValue(forKey: key)?.invalidate()
@@ -1696,6 +1706,23 @@ private extension Tab {
                       && $0.tabs.contains(where: { $0 === parent }) && !$0.isTabLocked(parent.id)
               }) else { return nil }
         return ExtensionHost.host(for: tab.profileID).adapter(for: parent, in: owner)
+    }
+
+    /// WebKit ends every `tabs.update` of a tab that has an opener with this, nil when the call
+    /// named none, and fails a call it cannot make. Chrome keeps the opener then.
+    package func setParentTab(_ parentTab: (any WKWebExtensionTab)?, for context: WKWebExtensionContext) async throws {
+        guard let parentTab else { return }
+        guard accessible, let tab, let parent = (parentTab as? ExtTab)?.tab, parent !== tab,
+              parent.profileID == tab.profileID, parent.isPrivate == tab.isPrivate else {
+            throw ExtensionHost.Failure("This tab cannot have that opener.")
+        }
+        tab.extensionParent = parent
+    }
+
+    /// Through the site's own level: WebKit would put 0, which is Chrome's default zoom, on the page itself.
+    package func setZoomFactor(_ zoomFactor: Double, for context: WKWebExtensionContext) async throws {
+        guard accessible, let tab else { return }
+        Zoom.set(zoomFactor, on: tab)
     }
 
     // Everything WebKit can read straight off the web view (zoom, loading, snapshots,

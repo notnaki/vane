@@ -43,7 +43,7 @@ package struct InlineUnlockButton: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 } else {
-                    Image(systemName: "key.fill").font(.system(size: 13))
+                    Image(systemName: "key.fill").font(.system(size: 13)).accessibilityHidden(true)
                         .task { attached() }
                 }
                 Text(title).font(.system(size: 12, weight: .medium))

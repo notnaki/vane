@@ -238,7 +238,7 @@ import WebKit
         return (fresh ? 1 : step(index: index, count: all, forward: forward), all)
     }
 
-    static func searchable(_ tab: Tab?) -> Bool {
+    package static func searchable(_ tab: Tab?) -> Bool {
         guard let tab else { return false }
         return tab.easelID == nil && tab.vanePage == nil
     }

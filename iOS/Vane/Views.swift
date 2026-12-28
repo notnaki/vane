@@ -1118,7 +1118,7 @@ struct SearchSheet: View {
             .fullScreenCover(isPresented: $scanning) {
                 QRScanner { code in
                     scanning = false
-                    browser.go(typed: code)
+                    browser.scanned(code)
                 }
                 .ignoresSafeArea()
                 .overlay(alignment: .topTrailing) {
@@ -1160,7 +1160,7 @@ struct SearchSheet: View {
         }
         // A new keystroke cancels the last one's wait, so a fast typist's middle letters never leave the phone.
         .task(id: text) {
-            guard SearchEngine.suggests, space?.isIncognito != true, !idle, SearchEngine.mayAsk(text) else { completions = []; return }
+            guard SearchEngine.suggests, space?.isIncognito != true, !idle, text != browser.unsent, SearchEngine.mayAsk(text) else { completions = []; return }
             try? await Task.sleep(for: .milliseconds(150))
             // Switched to Incognito (or suggestions off) during the wait: nothing leaves.
             guard !Task.isCancelled, SearchEngine.suggests, browser.spaceID != SpaceRow.incognito.id else { return }
@@ -1182,7 +1182,7 @@ struct SearchSheet: View {
     private enum Match: Hashable { case typed, phrase(String), visit(Visit) }
     private var phrases: [String] { completions.filter { $0.caseInsensitiveCompare(text) != .orderedSame } }
     private var rows: [Match] {
-        let words = phrases.map { Match.phrase($0) }, visits = browser.suggestions(for: text).map { Match.visit($0) }
+        let words = phrases.map { Match.phrase($0) }, visits = browser.matches(for: text).map { Match.visit($0) }
         return (blank ? [] : [Match.typed]) + words + visits
     }
     private var blank: Bool { text.allSatisfy(\.isWhitespace) }
@@ -1309,7 +1309,7 @@ struct SearchSheet: View {
                 .accessibilityAction(named: "Use \(phrase)") { browser.query = phrase + " "; selection = nil }
                 .id(Match.phrase(phrase))
             }
-            ForEach(browser.suggestions(for: text), id: \.self) { visit in
+            ForEach(browser.matches(for: text), id: \.self) { visit in
                 Row(title: visit.title, detail: host(visit.url), selected: picked == .visit(visit), icon: AnyView(SiteIcon(url: visit.url, size: 18))) { open(.visit(visit)) }
                 .id(Match.visit(visit))
             }
@@ -1365,9 +1365,8 @@ struct ArchiveView: View {
         // Over the list the empty note would run into the footer at the accessibility text sizes: there it is the first row.
         let note = ContentUnavailableView("No archived tabs", systemImage: "archivebox"), inList = type.isAccessibilitySize
         @Bindable var browser = browser
-        let items = browser.archived.filter {
-            $0.spaceID == browser.spaceID && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.url.absoluteString.localizedCaseInsensitiveContains(query))
-        }
+        let words = Browser.words(query)
+        let items = browser.archived.filter { $0.spaceID == browser.spaceID && Browser.has(words, $0.url, $0.title) }
         let calendar = Calendar.current
         let groups: [(String, [Archived])] = [
             ("Today", items.filter { calendar.isDateInToday($0.at) }),
@@ -1866,7 +1865,7 @@ struct HistoryView: View {
     @State private var today = Calendar.current.startOfDay(for: .now)
     var body: some View {
         let _ = today
-        let visits = query.isEmpty ? Array(browser.allHistory.prefix(500)) : browser.suggestions(for: query, limit: 200)
+        let visits = Browser.words(query).isEmpty ? Array(browser.allHistory.prefix(500)) : browser.suggestions(for: query, limit: 200)
         // By day, newest first, as Safari lists it.
         // Only this device's own visits can go one by one; synced ones clear from Settings.
         // With history sync on, a page deleted here would stay on the other devices: Clear History covers those.

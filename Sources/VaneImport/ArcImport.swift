@@ -911,15 +911,21 @@ extension ArcImport {
     ///
     /// `update`, when given, is offered the first Arc row for each login Vane already has:
     /// nil when Vane's password is the same, else whether replacing it succeeded.
+    ///
+    /// A row Arc still has for a site's http address (`PasswordOrigin.imported`) may be years
+    /// old: it only fills a gap, after every row for the https one.
     static func importLogins(_ logins: [(origin: PasswordOrigin, account: String, password: String)],
                              existing: Set<String>, counts: inout Counts,
                              update: ((PasswordOrigin, String, String) -> Bool?)? = nil,
                              save: (PasswordOrigin, String, String) -> Bool) {
         var already = existing
         var offered: Set<String> = []
-        for login in logins {
+        let current = logins.filter { $0.origin == $0.origin.imported }
+        let moved = logins.filter { $0.origin != $0.origin.imported }
+            .map { (origin: $0.origin.imported, account: $0.account, password: $0.password) }
+        for (index, login) in (current + moved).enumerated() {
             let id = login.origin.key(account: login.account)
-            if existing.contains(id), let update, offered.insert(id).inserted {
+            if index < current.count, existing.contains(id), let update, offered.insert(id).inserted {
                 switch update(login.origin, login.account, login.password) {
                 case nil: counts.passwordsAlready += 1
                 case true?: counts.passwordsUpdated += 1

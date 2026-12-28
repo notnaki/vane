@@ -2583,11 +2583,7 @@ private struct PillBody: View {
         }
         .onHover { hovering = $0 }
         .onTapGesture { open() }
-        .addressKeyboardAction(store: store, value: axValue, customActions: [
-            ("Copy Link", copyLink),
-            ("Site Controls", { if tab != nil, tab?.easelID == nil, !address.isEmpty { showingSiteControls = true } }),
-            ("Actual Size", { if let tab, zoom != nil { Zoom.reset(tab) } })
-        ], focusChanged: { pillFocused = $0 }, claims: !plain || tab == nil || (tab === store.active && MainToolbar.shown), action: open)
+        .addressKeyboardAction(store: store, value: axValue, customActions: axActions, focusChanged: { pillFocused = $0 }, claims: !plain || tab == nil || (tab === store.active && MainToolbar.shown), action: open)
         // An auto-hidden Little Vane bar stays up while its field is in use.
         .preference(key: CompactBarEngaged.self, value: pillFocused || showingSiteControls)
         // Arc's "drag a tab to the top of the sidebar" to make it a favourite: the pill is
@@ -2815,6 +2811,17 @@ private struct PillBody: View {
         if site.insecure { s += ", not secure" }
         if let zoom { s += ", zoomed to \(zoom)" }
         return s
+    }
+
+    /// Only those with something to act on: an offered action that does nothing reads as broken.
+    private var axActions: [(String, () -> Void)] {
+        var actions: [(String, () -> Void)] = []
+        if !address.isEmpty { actions.append(("Copy Link", { copyLink() })) }
+        if let tab, tab.easelID == nil, !address.isEmpty {
+            actions.append(("Site Controls", { showingSiteControls = true }))
+        }
+        if let tab, zoom != nil { actions.append(("Actual Size", { Zoom.reset(tab) })) }
+        return actions
     }
 
     /// With a page, the bar opens on its address; with none, on nothing — and what is
@@ -3429,6 +3436,7 @@ private struct FavoriteTile: View {
 
     var body: some View {
         let selected = marks.selected
+        let renaming = store.renamingTab == tab.id
         surface()
             .overlay(alignment: side == .after ? .trailing : .leading) {
                 DropLine(on: side != nil, axis: .horizontal)
@@ -3478,7 +3486,7 @@ private struct FavoriteTile: View {
             .simultaneousGesture(TapGesture(count: 2).onEnded { store.renamingTab = tab.id })
             // One element per favourite, the way a tab reads: the title is the label, the
             // state is the value, and unpin/close are actions rather than hidden gestures.
-            .accessibilityElement(children: .ignore)
+            .rowElement(renaming: renaming)
             .accessibilityLabel(TidyTitles.title(for: tab))
             // Its position moves with every tab opened or closed, which the tile itself
             // does not hear. See `TabRow`.
@@ -3565,6 +3573,12 @@ private struct FavoriteTile: View {
             bits.append("in \(folder.name)")
         }
     }
+    return (bits + pageState(tab, in: store)).joined(separator: ", ")
+}
+
+/// The part of `tabState` that is about the page rather than the row: a split's pane says it too.
+@MainActor private func pageState(_ tab: Tab, in store: TabStore) -> [String] {
+    var bits: [String] = []
     if tab.inMeetCall { bits.append("in a Google Meet call") }
     if TabShares.shared.sharing(tab.id) != nil { bits.append("being shared") }
     if TabAudio.isMuted(tab) { bits.append("muted") } else if tab.audible { bits.append("playing audio") }
@@ -3573,7 +3587,7 @@ private struct FavoriteTile: View {
     if tab.needsRecovery { bits.append("paused after an unexpected stop, select to recover") }
     else if tab.sidebarSleeping { bits.append("sleeping") }
     else { bits.append(tab.loading ? "loading" : "loaded") }
-    return bits.joined(separator: ", ")
+    return bits
 }
 
 // MARK: Drag and drop
@@ -4131,13 +4145,19 @@ private struct PanePill: View {
                     preview: tab, in: store)
         // No menu of its own: right-clicking anywhere on the row is the split's menu, whose
         // Tab Options hold each pane's, as in Arc.
-        .accessibilityElement(children: .ignore)
+        .rowElement(renaming: renaming)
         .accessibilityLabel(TidyTitles.title(for: tab))
-        .accessibilityValue("Pane \(index + 1) of \(of)" + (active ? ", showing" : ""))
+        .accessibilityValue(axValue)
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
         .accessibilityHint("Activate to show this pane. Rename is available in Actions.")
         .accessibilityAction { store.focusPane(tab.id) }
         .accessibilityAction(named: "Rename Tab") { store.renamingTab = tab.id }
+    }
+
+    private var renaming: Bool { store.renamingTab == tab.id }
+    private var axValue: String {
+        let place = "Pane \(index + 1) of \(of)" + (active ? ", showing" : "")
+        return ([place] + pageState(tab, in: store)).joined(separator: ", ")
     }
 }
 
@@ -5281,6 +5301,7 @@ private struct FolderRow: View {
         return store.accessibleTabs.filter { ids.contains($0.id.uuidString) }   // drops locked subfolders' tabs
     }
     private var receiving: Bool { isEnabled && dragging.active && zone == .inside }
+    private var renaming: Bool { store.renamingFolder == folder.id }
     /// An extension's status, for VoiceOver: the sidebar shows it only on the icon.
     static func status(_ folder: Folder) -> String {
         switch folder.extensionStatus {
@@ -5314,7 +5335,7 @@ private struct FolderRow: View {
                 .environment(\.nativeSidebarNavigationRow, nil)
                 .environment(\.bufferedSidebarFocus, nil)
         }
-        .accessibilityElement(children: .ignore)
+        .rowElement(renaming: renaming)
         .accessibilityLabel(folder.shownName + Self.status(folder))
         .accessibilityValue(state)
         .accessibilityAddTraits(.isButton)
@@ -5408,10 +5429,11 @@ private struct FolderRow: View {
     private var state: String {
         let failed = folder.live != nil
             && LiveFoldersState.shared(for: store.profileID).failing.contains(folder.id)
+        let noun = folder.live?.noun ?? "pull request"
         return (folder.live == nil ? "Folder, " : "Live folder, ")
             + "\(counted(store[keyPath: shape].tabs(in: folder.id).count, "tab")), "
             + (locked ? "locked" : (folder.collapsed ? "collapsed" : "expanded"))
-            + (showsArrivals ? ", new pull requests shown below" : "")
+            + (showsArrivals ? ", new \(noun)s shown below" : "")
             + (failed ? ", last refresh failed" : "")
     }
 }
@@ -6792,7 +6814,7 @@ private struct TabRowContent: View {
         // One element per tab, the way a tab in Safari reads: the title is the label, the
         // state is the value, and the close button becomes an action rather than a second
         // element the user has to find and then guess the meaning of.
-        .accessibilityElement(children: .ignore)
+        .rowElement(renaming: renamingThis)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected || ticked ? [.isButton, .isSelected] : .isButton)
         .accessibilityHint("Activate to show this tab. Rename and other commands are in Actions.")
@@ -6891,7 +6913,7 @@ private struct TabRowContent: View {
         // neither do the panes of this tab's own split, which are one row with it.
         let keep = Set(store.split(containing: tab.id)?.tabs ?? [tab.id])
         let others = store.tabs.filter { !keep.contains($0.id) && $0.kind == .today }
-        store.leaving(others) { [store] in store.archiveToday(others.map(\.id)) }
+        store.leaving(others) { [store] in store.announceArchived(store.archiveToday(others.map(\.id))) }
     }
 }
 
@@ -7109,7 +7131,8 @@ private struct SplitItems: View {
             // On the tab you are already looking at there is nothing to split it *with*, so
             // this is the same thing ⌃⇧= does: a new pane, with the bar up over it.
             Button(Command.addSplit.title) {
-                if store.current == tab.id { store.addSplit() } else { store.addPane(tab.id) }
+                if store.current ?? tab.id == tab.id { store.current = tab.id; store.addSplit() }
+                else { store.addPane(tab.id) }
             }
         }
     }

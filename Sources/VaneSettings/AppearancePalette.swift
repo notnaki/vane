@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import vane
 import VaneSettingsKit
@@ -118,7 +119,8 @@ private struct AppearanceColorPopover: View {
                             .contentShape(.rect)
                     }
                     .buttonStyle(PageHoverStyle(outset: 0))
-                    .accessibilityLabel(shade)
+                    .accessibilityLabel(ThemeColor(hex: shade)?.nsColor.accessibilityName ?? shade)
+                    .accessibilityValue(shade)
                     .accessibilityAddTraits(hex == shade ? .isSelected : [])
                 }
             }
@@ -195,7 +197,7 @@ private struct AppearanceColorPopover: View {
         .frame(height: 22)
         .accessibilityElement()
         .accessibilityLabel("Brightness")
-        .accessibilityValue(hsb.b.formatted(.percent))
+        .accessibilityValue(hsb.b.formatted(.percent.precision(.fractionLength(0))))
         .accessibilityAdjustableAction { direction in
             hsb.b = min(1, max(0, hsb.b + (direction == .increment ? 0.05 : -0.05)))
             publish()

@@ -168,9 +168,25 @@ extension ExtensionHost {
                 return false
             }
         }
-        return try await loadCandidate(folder, path: path, installing: folders[path] == nil,
+        let accepted = try await loadCandidate(folder, path: path, installing: folders[path] == nil,
             replacing: folders[path] != nil, enable: !disabled.contains(path), storeSource: checkedSource,
             operationToken: token, automatic: automatic, review: review)
+        if accepted { removeUnusedCopy(of: source) }
+        return accepted
+    }
+
+    /// The copy iCloud sent of an extension that is now here from the store: a second entry for
+    /// it, without its updates, which the other Macs would go back to once the store's is
+    /// removed. iCloud counts the two as one (`portableRecords`), so nothing is deleted there.
+    /// ponytail: a copy that has run here stays, for what it saved, which WebKit keeps under the
+    /// copy's own ID. Taking that over means moving WebKit's folder while neither runs.
+    private func removeUnusedCopy(of source: ChromeWebStore) {
+        for (path, record) in records where record.store == nil && record.iCloudStoreID == source.id {
+            guard !loaded.contains(where: { $0.path == path }), operations[path] == nil, restoring[path] == nil,
+                  let saved = Self.storageFolder(of: controller, runtimeID: record.identity.lowercased()),
+                  !FileManager.default.fileExists(atPath: saved.path) else { continue }
+            try? remove(folder: path)
+        }
     }
 
     /// An update nobody asked for: it says nothing when there is none, and never repairs.
@@ -253,7 +269,7 @@ extension ExtensionHost {
     }
 
     package func remove(folder path: String) throws {
-        let runtimeID = runtimeID(of: path)
+        let runtimeID = runtimeID(of: path), page = baseURL(of: path)?.host
         cancelOperation(path)
         try deactivate(path)
         if let record = records[path] {
@@ -277,6 +293,10 @@ extension ExtensionHost {
             safariSchemeIDs = safariSchemeIDs.filter { $0 != id && !$0.hasPrefix(id + ".") }
         }
         contextIdentifiers = identities
+        if let page {
+            ExtensionTabGroups.forgetChoices(for: page)
+            debugger.used = debugger.used.filter { $0.value.owner != page }
+        }
         folders[path] = nil
         failures[path] = nil
         limitations[path] = nil
@@ -370,7 +390,7 @@ extension ExtensionHost {
         return Set(Set(operations.keys).union(restoring.keys).filter { !disabled.contains($0) }.compactMap { runtimeID(of: $0) })
     }
 
-    func begin(_ path: String) {
+    package func begin(_ path: String) {
         if let owner = runtimeID(of: path) { ExtensionChromeSettings.starting(owner: owner, profileID: profileID) }
         restoring[path] = Task {
             defer { restoring[path] = nil; prunePins(); rebuild() }

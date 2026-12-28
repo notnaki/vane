@@ -1473,6 +1473,7 @@ private struct PaletteSuggestionWatch: View, Equatable {
                     }
                 }
                 .frame(width: Look.rowIcon, height: Look.rowIcon)
+                .accessibilityHidden(true)
                 if let keyword {
                     Button { leaveKeyword() } label: {
                         HStack(spacing: Look.barRowGap * 2) {

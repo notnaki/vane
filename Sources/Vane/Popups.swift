@@ -136,6 +136,22 @@ package enum Popup {
 // MARK: - Where the popup lands
 
 extension Tab {
+    /// `popup.focus()`, and a link or `window.open` that names a window already open: WebKit leaves
+    /// bringing the page forward to the browser. Only for the page the user is in, about one it
+    /// opened, was opened by or was opened with, once for each click or key. ⌘ asks for a tab behind.
+    @objc(_focusWebView:)
+    func focusWebView(_ w: WKWebView) {
+        guard w === existingWeb, !tornDown, !suspended, !isPictureInPictureWindow,
+              !AutoDownloads.lastInputOpensElsewhere,
+              let front = NSApp.keyWindow?.firstResponder as? WKWebView,
+              let asking = LeavePrompt.everyPage.first(where: { $0.existingWeb === front }),
+              asking === extensionParent || asking.extensionParent === self
+                || asking.extensionParent != nil && asking.extensionParent === extensionParent,
+              asking.hasRecentUserInput, !asking.isPictureInPictureWindow,
+              Popup.firstForInput(true, input: AutoDownloads.lastInput, last: &asking.popupInput) else { return }
+        _ = LeavePrompt.bringForward(self)
+    }
+
     /// Where the page put its pop-up (`left` and `top` count from the main display's top left
     /// corner), if the user lets the site manage windows. Any other site's opens in the middle
     /// of its opener's display, so a page can't put one over something.
@@ -202,6 +218,42 @@ extension TabStore {
         writeStash(space)
         axAnnounce("Opened in a background tab.")
         extensions.sync()
+        return true
+    }
+
+    /// A page the `vane` tool opens in the background of a Space no window shows: it joins that
+    /// Space behind this window, and what is on screen stays. Nil when no window keeps the Space
+    /// as it is on disk, unless it is empty, which takes no reading, or when one put away behind
+    /// another profile was left in it: that one's rows are what is written down.
+    package func openHidden(_ url: URL, in space: Space) -> Tab? {
+        guard space.profileID == profileID, sharesTabs,
+              !TabStore.all.contains(where: { $0.sharesTabs && $0.profileID == profileID && $0.currentSpaceID == space.id }) else { return nil }
+        SharedTabs.flush()
+        let saved = fingerprint(of: space.id)
+        func keepers() -> [TabStore] {
+            TabStore.all.filter { $0.profileID == profileID && $0.stashes[space.id]?.fingerprint == saved }
+        }
+        if keepers().isEmpty, stashes[space.id] == nil, space.layout == nil, saved.isEmpty {
+            stashes[space.id] = Stash(tabs: [], pins: Pins(), todayShape: Pins(), splits: [], fingerprint: saved)
+        }
+        let keeping = keepers()
+        guard let owner = keeping.first(where: { $0 === self }) ?? keeping.first else { return nil }
+        let tab = owner.makeBlankTab(as: .today)
+        tab.sharedSpaceID = space.id
+        tab.go(url)
+        for store in keeping { store.stashes[space.id]?.append(tab) }
+        owner.writeStash(space.id)
+        extensions.sync()
+        return tab
+    }
+
+    /// The `vane` tool closing a Today tab in a Space behind this window: as `close` does on the
+    /// strip, it can be reopened.
+    package func closeHidden(_ id: Tab.ID) -> Bool {
+        guard let space = space(stashing: id), !isTabLocked(id),
+              let tab = stashes[space]?.tabs.first(where: { $0.id == id }), !tab.stays else { return false }
+        ClosedTabs.push(tab)
+        closedByScript(id)
         return true
     }
 

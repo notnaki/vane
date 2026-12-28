@@ -174,6 +174,14 @@ import FoundationModels
     /// So: undershoot.
     static let inputBudget = 8_000
 
+    /// `inputBudget` in characters of this text. Chinese, Japanese and Korean ones take about
+    /// three times the tokens (measured: 8,000 are 5,300 to 6,300), past the whole window.
+    static func deviceBudget(for text: String) -> Int {
+        let head = text.prefix(inputBudget)
+        let dense = head.unicodeScalars.count { $0.value >= 0x2E80 && $0.value < 0x1F000 }
+        return inputBudget * max(head.count, 1) / (max(head.count, 1) + 2 * dense)
+    }
+
     /// Cut at the end of a sentence if there is one in the last quarter of the budget, else
     /// at a word boundary. A summary of half a sentence reads worse than a summary of one
     /// paragraph less.
@@ -613,19 +621,27 @@ import FoundationModels
     /// model that read this page, so they are as untrusted as the page. Only the user's own
     /// question goes after the fence, last, per `prompt(_:ask:)`. The page gets whatever of
     /// `inputBudget` the history leaves, cut with `truncate` like a summary's input.
-    static func askPrompt(page: String, question: String, history: [(question: String, answer: String)]) -> String {
+    ///
+    /// `onDevice` fits Apple's model: its smaller window, and an answer that ends before
+    /// `askStream`'s 400 tokens do. Asked for 150 words it stays near 200 tokens; asked for
+    /// nothing it stops in the middle of a sentence.
+    static func askPrompt(page: String, question: String, history: [(question: String, answer: String)],
+                          onDevice: Bool = false) -> String {
+        let budget = onDevice ? deviceBudget(for: page) : inputBudget
+        let turn = askHistoryLimit * budget / inputBudget
         let earlier = history.suffix(askHistoryTurns).map {
-            "Q: " + truncate($0.question, limit: askHistoryLimit) + "\nA: " + truncate($0.answer, limit: askHistoryLimit)
+            "Q: " + truncate($0.question, limit: turn) + "\nA: " + truncate($0.answer, limit: turn)
         }.joined(separator: "\n")
         let tail = earlier.isEmpty ? "" : "\n\nEarlier questions and answers about this page:\n" + earlier
-        let whole = page.trimmingCharacters(in: .whitespacesAndNewlines), room = inputBudget - tail.count
+        let whole = page.trimmingCharacters(in: .whitespacesAndNewlines), room = budget - tail.count
         let body = truncate(whole, limit: room) + tail
         // Without this the model says the page has no answer when the answer is further down.
         let cut = whole.count > room
             ? "The page goes on after this text: if the answer is not in it, say that only the start of the page was read. " : ""
         let q = sanitize(question).split(whereSeparator: \.isNewline).joined(separator: " ")
-        return prompt(body, ask: "Answer the user's question using only the page text above. " + cut + "Question: "
-                      + String(q.prefix(askHistoryLimit)), limit: inputBudget)
+        let length = onDevice ? ", in at most 150 words" : ""
+        return prompt(body, ask: "Answer the user's question using only the page text above" + length + ". " + cut + "Question: "
+                      + String(q.prefix(askHistoryLimit)), limit: budget)
     }
 
     /// A free-form answer, streamed as cumulative snapshots like `summarizeStream`. Empty
@@ -639,7 +655,7 @@ import FoundationModels
         guard ready, payload(page, minimumWords: 1) != nil, let token = admission.admit(.ask)
         else { return AsyncStream { $0.finish() } }
         let tokens = 400
-        let p = askPrompt(page: page, question: question, history: history)
+        let p = askPrompt(page: page, question: question, history: history, onDevice: true)
         let s = session(.ask, cost: p.count + tokens * 4)
         let options = generationOptions(tokens: tokens)
         let (stream, continuation) = AsyncStream<String>.makeStream()

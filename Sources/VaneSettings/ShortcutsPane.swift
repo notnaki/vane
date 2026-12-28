@@ -124,6 +124,7 @@ import VaneSettingsKit
                                         .padding(.vertical, Look.inset + 2)
                                         .background(.windowBackground)
                                         .overlay(alignment: .bottom) { Hairline() }
+                                        .accessibilityAddTraits(.isHeader)
                                 }
                             }
                         }

@@ -66,7 +66,19 @@ import VaneLiveFolders
                 return try await PageDriver.opened(found.tab, request, loading: false)
             }
             let tab: Tab
-            if let store = try storeShowing(space) {
+            if background, let space, showing(space) == nil, let store = Windows.current(in: space.profileID) {
+                // Behind the window: what the person is looking at stays.
+                if let hidden = store.openHidden(url, in: space) {
+                    tab = hidden
+                } else {
+                    // Its tabs are only on disk until a window has shown it once: show it, and go back.
+                    let shown = store.currentSpace, palette = store.palette
+                    store.switchTo(space: space)
+                    tab = store.newBlankTab(focus: false, loading: url)
+                    if let shown { store.switchTo(space: shown) }
+                    if store.palette != palette { store.palette = palette }
+                }
+            } else if let store = try storeShowing(space) {
                 // The command bar an empty window opens with would sit over the new page.
                 if !background, store.palette != nil { store.palette = nil }
                 tab = store.newBlankTab(focus: !background, loading: url)
@@ -81,6 +93,7 @@ import VaneLiveFolders
         },
         Method(name: "tabs.close", summary: "tab", .acts) { request in
             let (tab, store) = try tab(request.require("tab"))
+            if store.closeHidden(tab.id) { return nil }
             try onStrip(tab, store)
             store.close(tab.id)
             // A pinned tab closes as its row's × does: the page goes first, then the pin, and only then the tab.
@@ -100,8 +113,11 @@ import VaneLiveFolders
                 return nil
             }
             let space = try named ?? ControlMethods.space(named: target)
-            guard let store = try storeShowing(space) else { throw ControlError.refused("no window can show \(space.name)") }
+            // As the Spaces menu does: a Space of another profile moves the front window there.
+            guard let store = try storeShowing(space) ?? front(little: false) else { throw ControlError.refused("no window can show \(space.name)") }
+            let window = store.window
             store.switchTo(space: space)
+            window?.makeKeyAndOrderFront(nil)
             return nil
         },
         Method(name: "tabs.move", summary: "tab, space | folder | pin | unpin", .acts) { request in
@@ -399,11 +415,15 @@ import VaneLiveFolders
         return space
     }
 
+    private static func showing(_ space: Space) -> TabStore? {
+        stores().first { $0.currentSpaceID == space.id && $0.window != nil }
+    }
+
     /// The window to put a tab in: the front one, switched to `space` if one is named.
     /// Nil when no window of that profile is open.
     private static func storeShowing(_ space: Space?) throws -> TabStore? {
         guard let space else { return front(little: false) }
-        if let showing = stores().first(where: { $0.currentSpaceID == space.id && $0.window != nil }) { return showing }
+        if let store = showing(space) { return store }
         guard let store = Windows.current(in: space.profileID) else { return nil }
         store.switchTo(space: space)
         return store

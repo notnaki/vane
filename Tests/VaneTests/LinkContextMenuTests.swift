@@ -47,6 +47,32 @@ import XCTest
         XCTAssertEqual(opened.count, 5, "A split that filled while the menu was open must not open another tab")
     }
 
+    /// Edit ▸ Speech ▸ Stop Speaking and the Spelling and Substitutions ticks are WebKit's to say.
+    func testTheEditMenuGetsWebKitsAnswer() {
+        let (view, _, _) = fixture()
+        let stop = NSMenuItem(title: "", action: NSSelectorFromString("stopSpeaking:"), keyEquivalent: "")
+        XCTAssertFalse(view.validateMenuItem(stop), "Nothing is being spoken")
+    }
+
+    /// ⌘Z in one page took back what had been typed in another tab of the window, out of sight.
+    func testUndoStaysInItsOwnPage() async throws {
+        let (left, _, _) = fixture(), (shown, _, _) = fixture()
+        // Never ordered in; the pages only have to share it.
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 300, height: 200), styleMask: .borderless,
+                              backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let undo = NSMenuItem(title: "", action: NSSelectorFromString("undo:"), keyEquivalent: "")
+        for page in [left, shown] { window.contentView?.addSubview(page) }
+        _ = left.loadHTMLString("<textarea id=t></textarea>", baseURL: nil)
+        try await compatibilityWait {
+            (try? await left.evaluateJavaScript("t.focus(); document.execCommand('insertText', false, 'draft')")) as? Bool == true
+        }
+        try await compatibilityWait { left.validateMenuItem(undo) }
+        XCTAssertFalse(shown.validateMenuItem(undo), "Nothing was typed in this one")
+        left.undo(nil)
+        try await compatibilityWait { (try? await left.evaluateJavaScript("t.value")) as? String == "" }
+    }
+
     /// WebKit's own item searches in Safari; Vane's hands the selected text to `searchText`.
     func testSearchItemSearchesTheSelectionInVane() async throws {
         let (view, menu, event) = fixture()
@@ -71,6 +97,29 @@ import XCTest
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertEqual(searched, "Gr\u{FC}\u{DF}e & world")
+    }
+
+    private final class NativeMenu: NSObject {
+        var chosen: [NSMenuItem] = []
+        @objc func choose(_ item: NSMenuItem) { chosen.append(item) }
+    }
+
+    /// WebKit opens the picture with no click behind it, which the pop-up blocker would refuse.
+    func testAPictureOpenedFromTheMenuCountsAsTheUsersOwnOnce() throws {
+        let (view, menu, event) = fixture()
+        let native = NativeMenu()
+        let item = menu.addItem(withTitle: "Open Image in New Window", action: #selector(NativeMenu.choose(_:)), keyEquivalent: "")
+        item.identifier = .init("WKMenuItemIdentifierOpenImageInNewWindow")
+        item.target = native
+        view.willOpenMenu(menu, with: event)
+        view.willOpenMenu(menu, with: event)
+        XCTAssertTrue(menu.items.contains(item))
+        XCTAssertEqual(item.title, "Open Image in New Tab")
+        XCTAssertFalse(view.takeChosenPage())
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        XCTAssertEqual(native.chosen, [item])
+        XCTAssertTrue(view.takeChosenPage())
+        XCTAssertFalse(view.takeChosenPage())
     }
 
     func testSaveActionUsesCapturedURLWithoutNavigating() throws {

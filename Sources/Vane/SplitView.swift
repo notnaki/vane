@@ -350,7 +350,10 @@ package struct Split: Equatable, Sendable {
                  side: Landing.Side = .trailing) {
         let anchor = anchor ?? current
         // A drag can bring a tab from another window: a pane this store does not hold draws nothing.
-        guard let anchor, anchor != id, tabs.contains(where: { $0.id == id }) else { return }
+        guard tabs.contains(where: { $0.id == id }) else { return }
+        // Nothing on screen to stand beside: it is shown by itself.
+        guard let anchor else { current = id; focusPage(); return }
+        guard anchor != id else { return }
         // Still a pane of a split hidden by a locked folder: leaving it would put the locked
         // pane on screen, and staying would leave the tab in two splits.
         guard !splitLocked([id, anchor]) else { return }
@@ -516,15 +519,18 @@ package struct Split: Equatable, Sendable {
     /// the blank tab ⌃⇧= just made, never navigated — is left out rather than taking the
     /// whole split with it; a split of one is not a split, and that one is written down as
     /// the plain tab it will come back as.
-    var savedSplits: [Split.Saved] {
+    var savedSplits: [Split.Saved] { TabStore.saved(splits, of: tabs) }
+
+    private static func saved(_ splits: [Split], of tabs: [Tab]) -> [Split.Saved] {
         splits.compactMap { split in
             // Kept as (pane index, url) pairs rather than urls alone: dropping a blank pane
             // shifts every pane after it, and `active` is an index into the panes.
             let kept: [(pane: Int, url: String)] = split.tabs.enumerated().compactMap { i, id in
                 // Nor is a pane the session leaves out, or the rest would not fit it any more.
-                guard let tab = tabs.first(where: { $0.id == id }), let url = tab.currentURL,
-                      TabAddress.restorable(url) || (tab.stays && TabAddress.restorable(tab.homeURL)) else { return nil }
-                return (i, url.absoluteString)
+                // A pin on a page that can't come back is named by its home, as in the session.
+                guard let tab = tabs.first(where: { $0.id == id }),
+                      let url = pinURL(tab.currentURL) ?? (tab.stays ? pinURL(tab.homeURL) : nil) else { return nil }
+                return (i, url)
             }
             guard kept.count >= 2 else { return nil }
             // The focused pane if it survived, else the first — never whatever tab happens to
@@ -541,9 +547,38 @@ package struct Split: Equatable, Sendable {
     func applySplits(_ saved: [Split.Saved]) {
         // A restored window may inherit live splits; replace them with its saved layout.
         splits.removeAll()
+        addSplits(saved, among: tabs)
+    }
+
+    /// The session file has the splits of the Space each window was showing and no other. These
+    /// go with the Space, for when it is opened from disk: named by url, as its tabs are new.
+    package nonisolated static func splitsKey(space: UUID, profileID: UUID) -> String {
+        ProfileManager.defaultsKey("splits.\(space.uuidString)", profileID)
+    }
+
+    /// One with a favourite in it is not the Space's to keep: see `switchSpace`.
+    static func saveSplits(_ splits: [Split], of tabs: [Tab], space: UUID, profileID: UUID) {
+        let mine = tabs.filter { $0.kind != .favourite }, ids = Set(mine.map(\.id))
+        var saved = TabStore.saved(splits.filter { $0.tabs.allSatisfy(ids.contains) }, of: mine)
+        for i in saved.indices { saved[i].ids = nil }
+        let key = splitsKey(space: space, profileID: profileID)
+        if saved.isEmpty { UserDefaults.vaneState.removeObject(forKey: key) }
+        else { UserDefaults.vaneState.set(try? JSONEncoder().encode(saved), forKey: key) }
+    }
+
+    static func savedSplits(in space: UUID, profileID: UUID) -> [Split.Saved] {
+        UserDefaults.vane.data(forKey: splitsKey(space: space, profileID: profileID))
+            .flatMap { try? JSONDecoder().decode([Split.Saved].self, from: $0) } ?? []
+    }
+
+    func restoreSplits(in space: UUID) {
+        addSplits(TabStore.savedSplits(in: space, profileID: profileID), among: tabs.filter { $0.kind != .favourite })
+    }
+
+    private func addSplits(_ saved: [Split.Saved], among rows: [Tab]) {
         var taken: Set<Tab.ID> = []
         for entry in saved {
-            let candidates = tabs.compactMap { tab in
+            let candidates = rows.compactMap { tab in
                 tab.currentURL.map { (id: tab.id, url: $0.absoluteString) }
             }
             let ids: [Tab.ID]

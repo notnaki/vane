@@ -90,7 +90,7 @@ struct EaselWorkspace: View {
         .overlay(alignment: .bottom) {
             if let error = repository.error {
                 HStack {
-                    Image(systemName: "exclamationmark.triangle")
+                    Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
                     Text(error).font(.callout)
                     Button("Retry") { repository.reload() }
                 }.padding().background(.regularMaterial, in: .rect(cornerRadius: 10)).padding()
@@ -128,7 +128,7 @@ private struct EaselEditor: View {
     @State private var viewport = CGPoint.zero
     @FocusState private var canvasFocused: Bool
     @FocusState private var titleFocused: Bool
-    private var board: EaselBoard { repository.board(boardID) ?? EaselBoard() }
+    private var board: EaselBoard { session.shown ?? EaselBoard() }
     var body: some View {
         ZStack(alignment: .top) {
             ScrollView([.horizontal, .vertical]) {
@@ -208,17 +208,19 @@ private struct EaselEditor: View {
             session.pruneLiveItems()
         }
         .sheet(item: $editing) { item in
-            EaselItemEditor(item: item) { updated in
-                let saved = await session.editPersisted { board in
-                    if let index = board.items.firstIndex(where: { $0.id == updated.id }) {
-                        board.items[index] = EaselItemLayout.merging(updated, from: item, into: board.items[index])
-                    }
-                    else { board.items.append(session.placed(updated, in: board)) }
-                }
+            EaselItemEditor(item: item, draft: { updated in
+                if updated != item { session.edit { put(updated, from: item, on: &$0) } }
+            }) { updated in
+                let saved = await session.editPersisted { put(updated, from: item, on: &$0) }
                 if saved { selected = updated.id }
                 return saved
             }
         }
+    }
+    private func put(_ updated: EaselItem, from original: EaselItem, on board: inout EaselBoard) {
+        if let index = board.items.firstIndex(where: { $0.id == updated.id }) {
+            board.items[index] = EaselItemLayout.merging(updated, from: original, into: board.items[index])
+        } else { board.items.append(session.placed(updated, in: board)) }
     }
     private var toolbar: some View {
         HStack(spacing: 3) {
@@ -705,7 +707,7 @@ struct EaselCard: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: textAlignment(centered: false)).padding(18)
         case .link:
             VStack(alignment: .leading, spacing: 12) {
-                Image(systemName: "link").font(.title2)
+                Image(systemName: "link").font(.title2).accessibilityHidden(true)
                 Text(item.text.isEmpty ? item.source : item.text).font(.headline).lineLimit(3)
                 Text(item.source).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 Spacer(minLength: 0)
@@ -798,6 +800,7 @@ struct EaselStroke: View {
 
 private struct EaselItemEditor: View {
     @State var item: EaselItem
+    let draft: (EaselItem) -> Void
     let save: @MainActor (EaselItem) async -> Bool
     @Environment(\.dismiss) private var dismiss
     private static let invalidText = "Enter a valid http or https address."
@@ -805,6 +808,9 @@ private struct EaselItemEditor: View {
     @State private var invalid = false
     @State private var saveFailed = false
     @State private var saving = false
+    private var hasInvalidSource: Bool {
+        (item.kind == .link || !item.source.isEmpty) && EaselItem.webURL(item.source) == nil
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(item.kind == .note ? "Write a note" : "Edit item").font(.title2.weight(.semibold))
@@ -812,13 +818,13 @@ private struct EaselItemEditor: View {
                 EaselCrop(data: data) { item.image = $0 }
             }
             if item.kind == .note {
-                TextEditor(text: $item.text).font(.body).frame(height: 220)
+                TextEditor(text: $item.text).font(.body).frame(height: 220).accessibilityLabel("Note")
                 Picker("Color", selection: $item.color) {
                     ForEach(["yellow", "pink", "blue", "green"], id: \.self) { color in Text(color.capitalized).tag(color) }
                 }.pickerStyle(.segmented)
             } else {
                 TextField("Title", text: $item.text)
-                if item.kind == .link || !item.source.isEmpty { TextField("https://…", text: $item.source) }
+                if item.kind == .link || !item.source.isEmpty { TextField("https://…", text: $item.source).accessibilityLabel("Address") }
             }
             if invalid { Text(Self.invalidText).foregroundStyle(.red).font(.callout) }
             if saveFailed { Text(Self.failedText).foregroundStyle(.red).font(.callout) }
@@ -828,7 +834,7 @@ private struct EaselItemEditor: View {
                 Button("Save") {
                     item.source = item.source.trimmingCharacters(in: .whitespacesAndNewlines)
                     saveFailed = false
-                    invalid = (item.kind == .link || !item.source.isEmpty) && EaselItem.webURL(item.source) == nil
+                    invalid = hasInvalidSource
                     if invalid { axAnnounce(Self.invalidText); return }
                     saving = true
                     Task { @MainActor in
@@ -838,6 +844,10 @@ private struct EaselItemEditor: View {
                 }.keyboardShortcut(.defaultAction).disabled(saving)
             }
         }.padding(24).frame(width: 430)
+            // Quit closes the sheet: what is written in it goes on the board, as an open text box does.
+            .onReceive(NotificationCenter.default.publisher(for: AppLifecycle.closesSheets)) { _ in
+                if !saving, !hasInvalidSource { draft(item) }
+            }
     }
 }
 
@@ -887,7 +897,7 @@ private struct EaselLibraryContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(Look.inkTertiary)
+                Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(Look.inkTertiary).accessibilityHidden(true)
                 TextField("Search Easels…", text: $library.query).textFieldStyle(.plain)
                     .font(Look.libraryControlText.font).focused($searchFocused)
             }.padding(.horizontal, 14).frame(height: Look.libraryField)
@@ -988,6 +998,7 @@ private struct EaselLibraryCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 Spacer(minLength: 0)
                 Image(systemName: "scribble.variable").font(.system(size: 22, weight: .bold)).foregroundStyle(.pink)
+                    .accessibilityHidden(true)
                 Text(board.title.isEmpty ? "Untitled Easel" : board.title)
                     .font(.system(size: 19, weight: .bold)).lineLimit(profileName == nil ? 4 : 3)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
@@ -1020,7 +1031,7 @@ private struct EaselLibraryCard: View {
                     .onHover { menuHovered = $0 }
                     .padding(14)
                     .vaneTooltip("Easel actions")
-                    .accessibilityLabel("Actions for \(board.title)")
+                    .accessibilityLabel("Actions for \(board.title.isEmpty ? "Untitled Easel" : board.title)")
             }
             .onHover { hovering = $0 }
             .animation(reduceMotion || Motion.reduced ? nil : Look.quick, value: menuHovered)

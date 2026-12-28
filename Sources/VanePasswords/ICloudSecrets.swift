@@ -102,7 +102,7 @@ extension ICloudSecretsLocalStore {
         /// The keychain these were read from (`keychainID`).
         var keychain: String?
     }
-    private struct ResetMarker: Codable, Sendable {
+    struct ResetMarker: Codable, Sendable {
         var schema = 1
         var id: UUID
     }

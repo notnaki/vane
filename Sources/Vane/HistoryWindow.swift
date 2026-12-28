@@ -47,6 +47,12 @@ import SwiftUI
         _ = Favicons.forget(profileID, keeping: keeping)
     }
 
+    /// The same for single pages: `pages` have no visit left, and neither do `sites`.
+    static func forgetTraces(_ profileID: UUID, pages: Set<String>, sites: Set<String>) {
+        ClosedTabs.forget(profileID: profileID, pages: pages)
+        Favicons.forget(sites: sites, of: profileID)
+    }
+
     package static let clearAllText = "Local recovery points are also deleted. Bookmarks, saved passwords and exported backups are not affected."
 
     package static func showWriteFailure(_ store: Store) {

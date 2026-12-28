@@ -27,6 +27,8 @@ extension CloudAI {
             body["reasoning_effort"] = "low"
             body["max_completion_tokens"] = body.removeValue(forKey: "max_tokens")
         }
+        // It thinks first unless told not to, out of the same few tokens as the answer.
+        if config.provider == .openAI && model.hasPrefix("gpt-6-luna") { body["reasoning_effort"] = "none" }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

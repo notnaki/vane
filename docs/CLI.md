@@ -200,7 +200,8 @@ chooser it opened (below). Stop cancels the wait. `--json` carries the same text
 `vane open URL` waits for the load too and prints the tab id, then the page's `snapshot -i`.
 A tab already showing that url, in the profile the new tab would open in (the `--space`'s,
 else the front window's), is reused (and brought forward unless `--background`);
-`--new` always opens another. `--json` always answers `tab` and `text`, with `title` and
+`--new` always opens another. With `--space` and `--background` the window stays in the Space
+it shows, and `vane close` closes the page there too. `--json` always answers `tab` and `text`, with `title` and
 `url` once the page answered.
 
 ### Native UI never strands an agent

@@ -313,6 +313,7 @@ struct ExtensionDebuggerBanner: View {
     let tab: Tab.ID
     @ObservedObject private var batterySaver = BatterySaver.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var activeState
 
     var body: some View {
         let session = debugger.session(on: tab)
@@ -340,6 +341,7 @@ struct ExtensionDebuggerBanner: View {
                 // A narrow pane shortens the name; Stop keeps its size.
                 .padding(.bottom, Look.inset).padding(.horizontal, Look.inset)
                 .accessibilityElement(children: .contain)
+                .onAppear { if activeState != .inactive { axAnnounce("\(name) is controlling this tab") } }
                 .id(ObjectIdentifier(session))
                 .transition(.opacity)
             }

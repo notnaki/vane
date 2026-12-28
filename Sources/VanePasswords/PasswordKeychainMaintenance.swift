@@ -14,14 +14,16 @@ extension Passwords {
                                  keychain: IntegrationTokens.Keychain = .system) -> Bool {
         return serialized {
             defer { invalidate() }
-            guard deleteOwnedInternetPasswords(profileID: nil, dataDir: dataDir, keychain: keychain),
+            // First: were what this Mac last saw of iCloud left and its own copies gone, sync would
+            // read those as deleted and take them from every other Mac.
+            guard deletePasswordMirrors(dataDir: dataDir, keychain: keychain),
+                  deleteOwnedInternetPasswords(profileID: nil, dataDir: dataDir, keychain: keychain),
                   settlePendingInternetPasswords(profileID: nil, dataDir: dataDir, keychain: keychain, finish: false).complete
             else { return false }
             secretDidChange()
             let integrations = IntegrationTokens.deleteEverything(dataDir: dataDir, keychain: keychain)
             let ai = AIKeys.deleteEverything(namespace: dataDir.map { UserDefaults.suiteName(forDataDir: $0) }, delete: keychain.delete)
-            let mirrors = deletePasswordMirrors(dataDir: dataDir, keychain: keychain)
-            return integrations && ai && mirrors
+            return integrations && ai
         }
     }
 
@@ -41,10 +43,30 @@ extension Passwords {
         if status == errSecItemNotFound || status == errSecMissingEntitlement { return true }
         guard status == errSecSuccess, let items = output as? [[String: Any]] else { return false }
         let prefix = "io.github.notnaki.vane.icloud-secrets.v1."
-        for item in items {
+        var fenced = false
+        func isBaseline(_ item: [String: Any]) -> Bool { (item[kSecAttrService as String] as? String)?.contains(".baseline.") == true }
+        for item in items.filter({ isBaseline($0) }) + items.filter({ !isBaseline($0) }) {
             guard let service = item[kSecAttrService as String] as? String, service.hasPrefix(prefix) else { continue }
             let parts = service.dropFirst(prefix.count).split(separator: ".", maxSplits: 2)
-            guard parts.count >= 2, parts[1] == "passwords" else { continue }
+            guard parts.count >= 2, parts.last != "reset-control" else { continue }
+            // What this Mac last saw of synced API keys goes too: the keys missing here would read
+            // as deleted once sync is on again, and go from every other Mac.
+            let baseline = parts.count == 3 && parts[2].hasPrefix("baseline.")
+            guard parts[1] == "passwords" || baseline else { continue }
+            if !baseline, !fenced {
+                // As when iCloud data is removed in Settings (`ICloudSecrets.removeCloudData`): the
+                // other Macs are told, or they would take their logins for synced ever after.
+                let marker = ICloudSecrets.ResetMarker(id: UUID())
+                guard let data = try? JSONEncoder().encode(marker) else { return false }
+                var control: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: "\(prefix)\(parts[0]).passwords.reset-control",
+                    kSecAttrAccount as String: marker.id.uuidString, kSecUseDataProtectionKeychain as String: true,
+                    kSecAttrSynchronizable as String: true, kSecValueData as String: data,
+                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
+                control[kSecAttrAccessGroup as String] = query[kSecAttrAccessGroup as String]
+                guard keychain.add(control as CFDictionary, nil) == errSecSuccess else { return false }
+                fenced = true
+            }
             guard let reference = item[kSecValuePersistentRef as String] as? Data else { return false }
             var deletion: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                 kSecValuePersistentRef as String: reference, kSecUseDataProtectionKeychain as String: true,

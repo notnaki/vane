@@ -14,7 +14,7 @@ import vane
         // Slides on another display, with another tab in the window.
         let fullScreen: Bool = tab.existingWeb.map { $0.fullscreenState != .notInFullscreen } ?? false
         return Suspension.Facts(active: active, pinned: tab.stays, stashed: stashed,
-              isPrivate: tab.isPrivate, playing: tab.inMeetCall || DocumentPictureInPicture.isOpen(from: tab) || DevicesHooks.inUse(tab.id) || TabShares.shared.busy(tab.id)
+              isPrivate: tab.isPrivate, playing: tab.inMeetCall || tab.capturing || DocumentPictureInPicture.isOpen(from: tab) || DevicesHooks.inUse(tab.id) || TabShares.shared.busy(tab.id)
                 || ExtensionDebugger.driven.contains(tab.id) || tab.agentUse != nil || fullScreen,
               loading: tab.loading,
               kept: KeepLoadedRule.matches(tab.currentURL, in: Prefs.keepLoaded), warm: warm, suspended: tab.suspended,

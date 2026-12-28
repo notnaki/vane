@@ -96,6 +96,23 @@ import VaneCore
         XCTAssertEqual(store.history().count, 2, "Repeated drains cannot duplicate a saved visit")
     }
 
+    func testAFailedNavigationIsSavedWithoutAnyoneAskingForARetry() async throws {
+        let every = Store.retryEvery
+        Store.retryEvery = .milliseconds(10)
+        defer { Store.retryEvery = every }
+        let (store, db) = try fixture()
+        sqlite3_busy_timeout(db, 5_000)   // the retries write meanwhile
+        execute("CREATE TRIGGER disk_full BEFORE INSERT ON visits BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END", on: db)
+        XCTAssertFalse(store.recordNavigation(URL(string: "https://example.com/full")!, title: "Full"))
+        XCTAssertTrue(store.recordNavigation(URL(string: "https://example.com/after")!, title: "After"))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(store.hasPendingWrites)
+        execute("DROP TRIGGER disk_full", on: db)
+        let deadline = ContinuousClock.now + .seconds(15)
+        while store.hasPendingWrites, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(store.history().map(\.title), ["After", "Full"])
+    }
+
     func testFailedNavigationTitleRetainsItsOrderBeforeLaterVisitAndClear() async throws {
         let (store, db) = try fixture()
         let url = URL(string: "https://example.com/title-pending")!

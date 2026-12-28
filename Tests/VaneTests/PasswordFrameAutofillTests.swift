@@ -406,14 +406,42 @@ import XCTest
         XCTAssertEqual(capture.last { $0["password"] != nil }?.body["password"] as? String, "typed")
     }
 
+    /// Google's first step: no form, and a Next that is a plain button. The name still carries
+    /// to the password page; another button sends nothing.
+    func testANextButtonOfNoFormSendsTheUsernameStep() async throws {
+        let (listener, port) = try await serve("""
+            <!doctype html><body style='margin:0'><input id=user type=email name=identifier autocomplete='username webauthn'>
+            <button id=other type=button style='display:block;width:120px;height:30px'>Create account</button>
+            <button id=next type=button style='display:block;width:120px;height:30px'>Next</button>
+            <script>var clicks = 0; addEventListener('click', () => clicks++, true)</script></body>
+            """)
+        defer { listener.cancel() }
+        let (web, capture) = try await fixture(port: port)
+        let frame = try frame(capture)
+        _ = try await js(web, "user.value = 'ada'; true", frame: frame)
+        for (index, id) in ["other", "next"].enumerated() {
+            let center = try await js(web, """
+                (() => { const r = \(id).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })()
+                """, frame: frame)
+            let point = try XCTUnwrap(center as? [Double])
+            try click(web, at: CGPoint(x: 100 + point[0], y: 200 + point[1]))
+            try await wait { try await self.js(web, "clicks", frame: frame) as? Int == index + 1 }
+        }
+        try await wait { capture.messages.contains { $0.body["usernameStep"] != nil } }
+        XCTAssertEqual(capture.messages.compactMap { $0.body["usernameStep"] as? String }, ["ada"])
+    }
+
     /// A form's own button: its page encrypts the password before the form is sent, or signs
     /// in from the click and never sends the form.
     func testFormButtonOffersWhatWasTypedWhenItWasPressed() async throws {
-        for handler in ["password.value='0123456789abcdef'", "event.preventDefault(); login.remove()"] {
+        // The last is ASP.NET's: a link whose script takes the form from there.
+        for (control, handler) in [("button", "password.value='0123456789abcdef'"), ("button", "event.preventDefault(); login.remove()"),
+                                   ("a href='javascript:void(0)'", "login.remove()")] {
+            let tag = String(control.prefix(while: { $0 != " " }))
             let (listener, port) = try await serve("""
                 <!doctype html><body style='margin:0'><form id=login onsubmit='event.preventDefault()'>
                 <input id=user autocomplete=username><input id=password type=password>
-                <button id=signin style='display:block;width:120px;height:30px'>Sign In</button></form>
+                <\(control) id=signin style='display:block;width:120px;height:30px'>Sign In</\(tag)></form>
                 <script>signin.onclick = event => { \(handler) }</script></body>
                 """)
             defer { listener.cancel() }

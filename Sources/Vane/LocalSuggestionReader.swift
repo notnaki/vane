@@ -152,7 +152,7 @@ package actor LocalSuggestionReader {
 
     private nonisolated static func rows(_ db: OpaquePointer, sql: String, pattern: String,
                                         limit: Int, interval: DateInterval? = nil,
-                                        folderID: String? = nil,
+                                        folderID: String? = nil, wordPattern: String? = nil,
                                         until done: () -> Bool = { false },
                                         _ row: (OpaquePointer) -> Void) {
         var statement: OpaquePointer?
@@ -167,6 +167,7 @@ package actor LocalSuggestionReader {
         } else if let folderID {
             sqlite3_bind_text(statement, 3, folderID, -1, transient)
         }
+        if let wordPattern { sqlite3_bind_text(statement, 5, wordPattern, -1, transient) }
         while !done(), sqlite3_step(statement) == SQLITE_ROW {
             guard !Task.isCancelled else { return }
             row(statement)
@@ -179,13 +180,18 @@ package actor LocalSuggestionReader {
         (url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\'
          OR octet_length(url) <> length(url) OR octet_length(title) <> length(title))
         """
+    /// The same for a ranked search, where a page may have the words in another order (`?5`).
+    private nonisolated static func rankedCandidates(_ match: SearchMatch) -> String {
+        match.wordPattern == nil ? candidates : "(\(candidates) OR url LIKE ?5 ESCAPE '\\' OR title LIKE ?5 ESCAPE '\\')"
+    }
 
     nonisolated static func readBookmarks(_ db: OpaquePointer?, query: String, folderID: String?,
                                          unfiledOnly: Bool, limit: Int) -> [Bookmark] {
         guard let db, !Task.isCancelled else { return [] }
         // Folded the way palette history search folds, so "cafe" finds "Café". LIKE only
-        // folds ASCII case: non-ASCII rows are candidates too, and the fold decides.
-        let q = SearchMatch.fold(query.trimmingCharacters(in: .whitespaces))
+        // folds ASCII case: non-ASCII rows are candidates too, and the fold decides. Of several
+        // words LIKE looks for the longest: they may be in any order.
+        let q = SearchMatch.fold(query).split(whereSeparator: \.isWhitespace).max { $0.count < $1.count } ?? ""
         let like = "%" + q.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "%", with: "\\%")
             .replacingOccurrences(of: "_", with: "\\_") + "%"
@@ -201,7 +207,7 @@ package actor LocalSuggestionReader {
              pattern: like, limit: q.isEmpty ? limit : -1, folderID: folderID,
              until: { limit >= 0 && out.count >= limit }) {
             let url = text($0, 1), title = text($0, 2)
-            guard q.isEmpty || SearchMatch.fold(url).contains(q) || SearchMatch.fold(title).contains(q) else { return }
+            guard q.isEmpty || SearchMatch.hasWords(of: query, in: [url, title]) else { return }
             let folder = sqlite3_column_type($0, 4) == SQLITE_NULL ? nil : text($0, 4)
             out.append(Bookmark(id: sqlite3_column_int64($0, 0), url: url, title: title,
                                 at: Date(timeIntervalSince1970: sqlite3_column_double($0, 3)),
@@ -221,6 +227,7 @@ package actor LocalSuggestionReader {
             let last: Double
         }
         var hits: [Hit] = []
+        let candidates = rankedCandidates(match)
         ranked(db, query: query, engine: engine) {
             rows(db, sql: """
                 WITH scored AS MATERIALIZED (
@@ -228,7 +235,7 @@ package actor LocalSuggestionReader {
                     FROM bookmarks WHERE \(candidates))
                 SELECT url, title, score, 0, at FROM scored WHERE score >= 0
                 ORDER BY score DESC, at DESC, url LIMIT ?2
-                """, pattern: match.candidatePattern, limit: limit) {
+                """, pattern: match.candidatePattern, limit: limit, wordPattern: match.wordPattern) {
                     hits.append(Hit(suggestion: Suggestion(url: text($0, 0), title: text($0, 1), bookmarked: true),
                                     score: Int(sqlite3_column_int($0, 2)), hits: 0,
                                     last: sqlite3_column_double($0, 4)))
@@ -260,7 +267,7 @@ package actor LocalSuggestionReader {
                     ), score, hits, last, bookmarked
                 FROM pages
                 ORDER BY score DESC, bookmarked DESC, hits DESC, last DESC, url LIMIT ?2
-                """, pattern: match.candidatePattern, limit: limit) {
+                """, pattern: match.candidatePattern, limit: limit, wordPattern: match.wordPattern) {
                     hits.append(Hit(suggestion: Suggestion(url: text($0, 0), title: text($0, 1),
                                                        bookmarked: sqlite3_column_int($0, 5) != 0),
                                     score: Int(sqlite3_column_int($0, 2)), hits: Int(sqlite3_column_int($0, 3)),
@@ -300,6 +307,7 @@ package actor LocalSuggestionReader {
             rows(db, sql: "SELECT id, url, title, at FROM visits WHERE 1 \(dates) ORDER BY at DESC, id DESC LIMIT ?2",
                  pattern: "%", limit: limit, interval: interval, collect)
         } else {
+            let candidates = rankedCandidates(match)
             ranked(db, query: query) {
                 rows(db, sql: """
                     WITH scored AS MATERIALIZED (
@@ -311,7 +319,8 @@ package actor LocalSuggestionReader {
                     SELECT visits.id, visits.url, visits.title, visits.at
                     FROM best JOIN visits ON visits.id = best.id
                     ORDER BY best.score DESC, best.at DESC, best.id DESC
-                    """, pattern: match.candidatePattern, limit: limit, interval: interval, collect)
+                    """, pattern: match.candidatePattern, limit: limit, interval: interval,
+                     wordPattern: match.wordPattern, collect)
             }
         }
         return Task.isCancelled ? [] : visits

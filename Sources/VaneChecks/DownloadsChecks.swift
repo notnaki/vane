@@ -65,8 +65,18 @@ import Darwin
                    Downloads(profileID: ProfileManager.defaultID, directory: replaceRoot, sandboxed: true)
                        .items.first?.replacesFile == old)
             let reserved = replacing.writing
-            assert("a Save panel on a file another download replaces gets no stand-in",
-                   panelReplacement(for: old, reserved: reserved) == nil)
+            if let second = panelReplacement(for: old) {
+                try? Data("second".utf8).write(to: second)
+                let aside = replace(old, with: second, reserved: reserved) == nil
+                    ? keepAside(second, near: old, or: root, reserved: reserved) : nil
+                assert("a second Replace of the same file ends beside it while the first still writes",
+                       aside.map { $0 != old && (try? Data(contentsOf: $0)) == Data("second".utf8) } == true
+                           && (try? Data(contentsOf: old)) == Data("a".utf8))
+                if let aside { try? fm.removeItem(at: aside) }
+                try? fm.removeItem(at: second.deletingLastPathComponent())
+            } else {
+                assert("a second Replace of the same file gets its own stand-in", false)
+            }
             assert("an extension's overwrite of a file another download replaces takes a free name",
                    extensionDestination(["report.pdf"], in: dl, overwrite: true, reserved: reserved)
                        .map { $0.file.lastPathComponent != "report.pdf" && $0.replaces == nil } == true)

@@ -183,6 +183,80 @@ import XCTest
         let text = Reader.plainText(result.nodes)
         XCTAssertTrue(text.contains("GUIDE")); XCTAssertTrue(text.contains("EXAMPLE")); XCTAssertFalse(text.contains("SIDEBAR"))
     }
+    /// WIRED and The New Yorker as they are today: all but the first paragraphs have the class.
+    func testParagraphsMarkedForSearchEnginesAsPaidStay() async throws {
+        let result = try await extraction("<article><div class='body__inner-container'><p>FIRST \(prose)</p><p class='paywall'>SECOND \(prose)</p><p class='paywall'>THIRD \(prose)</p></div></article>")
+        let text = Reader.plainText(result.nodes)
+        XCTAssertTrue(text.contains("FIRST") && text.contains("SECOND") && text.contains("THIRD"), text)
+        // Also under a cookie notice that stops the page scrolling, and beside a wall nobody sees.
+        let read = try await extraction("<style>html{overflow:hidden;height:100%}</style><main><div class='article-content has-ads'><p>FIRST \(prose)</p><p class='paywall'>SECOND \(prose)</p></div></main><div class='paywall-overlay' style='position:fixed;inset:0;opacity:0'>Subscribe</div>")
+        XCTAssertTrue(Reader.plainText(read.nodes).contains("SECOND"))
+        // Those a site keeps from you are not shown here either.
+        for (box, over) in [("style='height:60px;overflow:hidden'", ""), ("style='filter:blur(8px)'", ""),
+                            ("", "<div class='paywall-modal' style='position:fixed;inset:0'>Subscribe</div>"),
+                            // Further down than what is on screen when Reader opens.
+                            ("", "<div class='paywall-overlay' style='position:absolute;top:3000px;height:2000px;left:0;right:0'>Subscribe</div>")] {
+            let kept = try await extraction("<article><div class='body'><p>FIRST \(prose)</p><p>\(prose)</p><div class='paywall' \(box)><p>SECOND \(prose)</p><p>\(prose)</p></div></div></article>\(over)")
+            let text = Reader.plainText(kept.nodes)
+            XCTAssertTrue(text.contains("FIRST") && !text.contains("SECOND") && !text.contains("Subscribe"), box + over)
+        }
+    }
+    func testOtherStoriesNeverStandInForTheStory() async throws {
+        let teasers = (0..<10).map { "<article-teaser><p>TEASER \($0) \(prose)</p></article-teaser>" }.joined()
+        let story = try await extraction("<main><div class='story'><p>STORY \(prose)</p><p>\(prose)</p></div><section class='related'>\(teasers)</section></main>")
+        let text = Reader.plainText(story.nodes)
+        XCTAssertTrue(text.contains("STORY") && !text.contains("TEASER"), text)
+        let parts = try await extraction("<main><section><div class='container'><p>STORY \(prose)</p><p>\(prose)</p><p>\(prose)</p></div></section><section><div class='container'><p>JOIN \(prose)</p></div></section></main>")
+        XCTAssertFalse(Reader.plainText(parts.nodes).contains("JOIN"))
+    }
+    /// Substack, Ghost's `tag-newsletter`, France 24 and Business Insider as they are today.
+    func testAStoryInABoxNamedLikeFurnitureStays() async throws {
+        for box in ["article class='newsletter-post post'", "div class='content__beside-sidebar'", "div class='image-modal'"] {
+            let name = box.prefix { $0 != " " }
+            let result = try await extraction("<main><\(box)><p>STORY \(prose)</p><p>\(prose)</p></\(name)><div class='related'><p>OTHER \(prose)</p></div><div id='comments'><p>COMMENT \(prose)\(prose)\(prose)</p></div></main>")
+            let text = Reader.plainText(result.nodes)
+            XCTAssertTrue(text.contains("STORY"), box)
+            XCTAssertFalse(text.contains("OTHER") || text.contains("COMMENT"), box)
+        }
+    }
+    func testAHeadingLinkedToByItsWordsStays() async throws {
+        let result = try await extraction("<article><p>\(prose)</p><h2 id='social-media-plan'>Plan</h2><p>\(prose)</p><h3 class='related'>Related</h3></article>")
+        let text = Reader.plainText(result.nodes)
+        XCTAssertTrue(text.contains("Plan") && !text.contains("Related"), text)
+    }
+    /// A Project Gutenberg book: its paragraphs stand in the page itself, its letters in boxes.
+    func testAPageWithNoBoxAroundItsTextIsReadWhole() async throws {
+        let result = try await extraction("<p>START \(prose)</p><p>\(prose)</p><div class='letter'><p>LETTER \(prose)</p></div><p>END \(prose)</p>")
+        let text = Reader.plainText(result.nodes)
+        XCTAssertTrue(text.contains("START") && text.contains("LETTER") && text.contains("END"), text)
+    }
+    func testAPictureInAButtonThatEnlargesItStays() async throws {
+        let result = try await extraction("<article><p>\(prose)</p><figure><button aria-label='Expand'>+<img src='/lime.jpg'></button></figure><p>\(prose)</p></article>")
+        XCTAssertTrue(Reader.render(result.nodes, base: nil).contains("https://reader.test/lime.jpg"))
+    }
+    func testFormulasKeepTheirShapeAndLoseTheirSource() async throws {
+        let formula = "<math display='inline'><semantics><mfrac><mn>1</mn><msup><mi>d</mi><mn>2</mn></msup></mfrac><annotation encoding='application/x-tex'>\\frac{1}{d^2}</annotation></semantics></math>"
+        let result = try await extraction("<article><p>The variance is \(formula) here. \(prose)</p><p>\(prose)</p></article>")
+        let html = Reader.render(result.nodes, base: nil)
+        XCTAssertTrue(html.contains("<math display=\"inline\"><mfrac><mn>1</mn><msup><mi>d</mi><mn>2</mn></msup></mfrac></math>"), html)
+        XCTAssertFalse(html.contains("frac{"), "the TeX it was written in")
+    }
+    /// BBC News, DER SPIEGEL, NBC News and WIRED as they are today: pictures and adverts cut the text in pieces.
+    func testAnArticleInPiecesIsReadFromTheFirstToTheLast() async throws {
+        func piece(_ inner: String) -> String { "<div class='row'><div><div><div class='rich-text'>\(inner)</div></div></div></div>" }
+        let result = try await extraction("<main><article><h1>Headline</h1>\(piece("<p>FIRST \(prose)</p>"))<div class='row'><figure><img src='/a.jpg'><figcaption>CAPTION</figcaption></figure></div><div class='newsletter-signup'><p>SIGNUP \(prose)</p></div>\(piece("<p>SECOND \(prose)</p><p>\(prose)</p><p>\(prose)</p>"))<h2>MIDDLE</h2>\(piece("<p>LAST words of the story, short ones.</p>"))<div class='row'><p>AFTER \(prose)</p></div></article></main>")
+        let text = Reader.plainText(result.nodes)
+        for word in ["FIRST", "CAPTION", "SECOND", "MIDDLE", "LAST"] { XCTAssertTrue(text.contains(word), word) }
+        XCTAssertFalse(text.contains("SIGNUP") || text.contains("AFTER"), text)
+        // The opening and the ending in boxes of another kind.
+        let framed = try await extraction("<article><div><div><div class='intro'><p>OPENING \(prose)</p></div><div class='body-text'><p>\(prose)</p></div><figure><img src='/a.jpg'></figure><div class='body-text'><p>\(prose)</p></div><div class='outro'><p>ENDING \(prose)</p></div></div></div></article>")
+        let whole = Reader.plainText(framed.nodes)
+        XCTAssertTrue(whole.contains("OPENING") && whole.contains("ENDING"), whole)
+        // TIME: so many boxes around each paragraph that no box above them gets its votes.
+        let boxed = (0..<12).map { "<div class='a\($0)'><div><div><div><p>Part \($0). \(prose)</p></div></div></div></div>" }.joined()
+        let deep = try await extraction("<main><article>\(boxed)</article></main>")
+        XCTAssertTrue((0..<12).allSatisfy { Reader.plainText(deep.nodes).contains("Part \($0).") })
+    }
     func testNavigationDuringReaderEntryDoesNotReplaceDestination() async throws {
         TestEnvironment.prepare(); WebKitStartup.prepare()
         let tab = Tab(isPrivate: true)

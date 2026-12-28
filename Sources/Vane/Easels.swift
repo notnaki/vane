@@ -275,6 +275,11 @@ nonisolated enum EaselIntentContext {
             if let pending = tail { await pending.value }
             if generation == asked { break }
         }
+        if unsaved, readable {
+            try? await EaselIntentContext.$admittedIntent.withValue(true) {
+                try await ordered(mutation: false) { [self] in try await saveAgain() }
+            }
+        }
         if let error, unsaved || !readable {
             if allowUnreadableOriginal && !readable && !hasMutationIntent { return }
             throw NSError(domain: "Vane.Easels", code: 1, userInfo: [NSLocalizedDescriptionKey: error])
@@ -351,6 +356,7 @@ nonisolated enum EaselIntentContext {
         let earlier = intents.values.filter { $0.mutation && $0.order < cutoff }.map(\.task)
         for task in earlier { await task.value }
         return try await ordered(mutation: false) { [self] in
+            try? await saveAgain()
             if let error, unsaved || !readable { throw NSError(domain: "Vane.Easels", code: 1, userInfo: [NSLocalizedDescriptionKey: error]) }
             guard let board = board(id) else { throw Failure.missing }
             return board
@@ -456,6 +462,11 @@ nonisolated enum EaselIntentContext {
             try await commitAsync(boards + [board], changed: [])
             return board
         }
+    }
+    /// After a failed write. The change was taken back and its failure told, so once the disk takes
+    /// a write again nothing is unsaved: iCloud, backups and quitting do not wait for the next edit.
+    private func saveAgain() async throws {
+        if unsaved, readable { try await commitAsync(boards, changed: []) }
     }
     private func commitAsync(_ candidate: [EaselBoard], changed: [EaselBoard], admission: ICloudAdmission? = nil) async throws {
         guard !invalidated else { throw Failure.missing }

@@ -135,6 +135,7 @@ package enum UpdateArchive {
                     while written < bytes.count {
                         let result = write(output, bytes.baseAddress!.advanced(by: written), bytes.count - written)
                         if result < 0 && errno == EINTR { continue }
+                        if result < 0, errno == ENOSPC { throw CocoaError(.fileWriteOutOfSpace) }
                         guard result > 0 else { throw Failure.filesystem }
                         written += result
                     }

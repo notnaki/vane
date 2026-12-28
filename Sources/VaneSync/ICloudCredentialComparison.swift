@@ -72,7 +72,10 @@ import SwiftUI
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             active = false
-            clear()
+            // The system's own prompt comes to the front as an app of its own, so clearing now
+            // would take it down again. Nothing it opens is shown before Reveal, with Vane in front;
+            // what is on show already goes either way.
+            if pending == nil { clear() } else { Motion.instant { revealed.removeAll() } }
         }
         // Neither the displays sleeping nor a user switch has to resign the app.
         .onReceive(SessionLock.publisher()) { _ in clear() }
@@ -152,9 +155,9 @@ import SwiftUI
         authentication = Task { @MainActor in
             do {
                 let value = try await bridge.inspectReviewedVersion(conflict, versionID: version.id, generationIsCurrent: {
-                    admission() && active && context == request && !Task.isCancelled
+                    admission() && context == request && !Task.isCancelled
                 })
-                guard !Task.isCancelled, active, context == request, admission() else { return }
+                guard !Task.isCancelled, context == request, admission() else { return }
                 Motion.animate(Look.quick) {
                     inspections[version.id] = value
                     if case .deletion = value { reviewed.insert(version.id) }
@@ -167,7 +170,7 @@ import SwiftUI
                     forget(version.id)
                 }
             } catch {
-                guard active, context == request, !Task.isCancelled else { return }
+                guard context == request, !Task.isCancelled else { return }
                 pending = nil
                 problem = (error as? ICloudSecrets.Failure)?.localizedDescription
                     ?? "This version could not be inspected. Sync again and try the review once more."

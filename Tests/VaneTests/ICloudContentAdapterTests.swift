@@ -53,6 +53,20 @@ import VaneCore
         try await target.adapter.apply([conflict], deleted: [], enabled: [.easels])
         XCTAssertEqual(target.easel.boards.count, 3, "Journal conflict UUID must become a second board")
     }
+    func testWhatIsNewPastTheRoomForDocumentsStaysHere() async throws {
+        let source = try fixture()
+        _ = try await source.easel.createAsync(title: "Synced")
+        let synced = try await source.adapter.capture([.easels])
+        _ = try await source.easel.createAsync(title: "New")
+        try await source.queue.publish(.init(article: makeReadingArticle(text: "new"), images: [:]))
+        source.adapter.documentRoom = 0
+        let baseline = Dictionary(uniqueKeysWithValues: synced.map { ($0.key, $0) })
+        let items = try await ICloudPreferencesAdapter.$extensionBaseline.withValue(baseline) {
+            try await source.adapter.capture([.easels, .offlineArticles])
+        }
+        XCTAssertEqual(items.count, 3, "All of them are here, so none reads as deleted")
+        XCTAssertEqual(items.filter { !$0.isUnsyncable }, synced)
+    }
     func testCancelledDeletionCannotRemoveSavedBoard() async throws {
         let target = try fixture()
         let board = try await target.easel.createAsync(title: "Keep")
@@ -123,12 +137,43 @@ import VaneCore
         let board = try await source.easel.createAsync()
         _ = try await source.easel.mutateAsync(board.id) { $0.items = [.init(kind: .image, image: png)] }
         var items = try await source.adapter.capture([.easels])
-        let key = try XCTUnwrap(items[0].fields.keys.first { $0.hasPrefix("asset.") })
-        items[0].fields[key] = Data("damaged".utf8)
-        do { try await target.adapter.apply(items, deleted: [], enabled: [.easels]); XCTFail("Must reject digest mismatch") } catch {}
+        let whole = items[0]
+        for key in whole.fields.keys where key.hasPrefix("asset.") {
+            items[0].fields[key] = Data("damaged".utf8)
+            do { try await target.adapter.apply(items, deleted: [], enabled: [.easels]); XCTFail("Must reject digest mismatch") } catch {}
+            items[0] = whole
+        }
         XCTAssertTrue(target.easel.boards.isEmpty)
-        items[0].fields[key] = nil
+        let objects = try JSONDecoder().decode(String.self, from: XCTUnwrap(whole.fields["itemsDigest"]))
+        items[0].fields["asset." + objects] = nil
         do { try await target.adapter.apply(items, deleted: [], enabled: [.easels]); XCTFail("Must reject missing asset") } catch {}
+    }
+    /// One Mac added a picture and then edited, the other added one before that: Vane 0.3.1 sends
+    /// the first's objects with the second's list of pictures.
+    func testABoardAnOlderVersionMergedIsReadAndPutRightWhereItsPictureIs() async throws {
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+        let source = try fixture(), other = try fixture()
+        let board = try await source.easel.createAsync(title: "Sketch")
+        _ = try await source.easel.mutateAsync(board.id) { $0.items = [.init(kind: .note, text: "Note"), .init(kind: .image, image: png)] }
+        let captured = try await source.adapter.capture([.easels])
+        let whole = try XCTUnwrap(captured.first)
+        var mixed = whole
+        mixed.fields["imageDigests"] = Data(#"{"\#(UUID().uuidString.lowercased())":"\#(String(repeating: "a", count: 64))"}"#.utf8)
+        try await other.adapter.apply([mixed], deleted: [], enabled: [.easels])
+        XCTAssertEqual(other.easel.board(board.id)?.items.map(\.text), ["Note"], "What is whole in it is shown")
+        try await ICloudApplyContext.$baseline.withValue([whole.key: whole]) {
+            try await source.adapter.apply([mixed], deleted: [], enabled: [.easels])
+        }
+        XCTAssertEqual(source.easel.board(board.id)?.items.last?.image, png, "The picture stays where it is")
+        XCTAssertEqual(source.easel.boards.count, 1)
+        let again = try await ICloudPreferencesAdapter.$extensionBaseline.withValue([mixed.key: mixed]) {
+            try await source.adapter.capture([.easels])
+        }
+        XCTAssertEqual(again.first?.fields["imageDigests"], whole.fields["imageDigests"], "And goes back to iCloud from there")
+        let kept = try await ICloudPreferencesAdapter.$extensionBaseline.withValue([mixed.key: mixed]) {
+            try await other.adapter.capture([.easels])
+        }
+        XCTAssertEqual(kept, [mixed], "Not a change of the Mac without it")
     }
     func testIncomingBoostScriptAlwaysRequiresLocalConsent() async throws {
         let source = try fixture(), target = try fixture()
@@ -156,6 +201,16 @@ import VaneCore
         try await target.adapter.apply(try await source.adapter.capture([.boosts]), deleted: [], enabled: [.boosts])
         let saved = target.boosts.get(origin: origin, profile: profile)
         XCTAssertEqual(saved.css, boost.css); XCTAssertTrue(saved.cssEnabled, "Changed CSS applies.")
+    }
+    /// CSS cleared on one Mac, and on another its script, empty until then, written: the merged
+    /// Boost says that its CSS is empty, and has no asset for it.
+    func testABoostWhoseEmptyTextLostItsAssetIsRead() async throws {
+        let source = try fixture(), target = try fixture(), origin = "https://example.com"
+        source.boosts.set(SiteBoost(css: "", script: "x()"), origin: origin, profile: ProfileManager.defaultID)
+        var items = try await source.adapter.capture([.boosts])
+        items[0].fields["asset." + ReadingArticleCodec.digest(Data())] = nil
+        try await target.adapter.apply(items, deleted: [], enabled: [.boosts])
+        XCTAssertEqual(target.boosts.get(origin: origin, profile: ProfileManager.defaultID).script, "x()")
     }
     func testBoostLookSyncsWhileStayingReadableByOlderReleases() async throws {
         let source = try fixture(), target = try fixture()
@@ -280,6 +335,13 @@ import VaneCore
         XCTAssertEqual(Set(target.defaults.stringArray(forKey: key) ?? []), ["local.example", "remote.example"])
     }
 
+    func testBlockerOffForAnIPv6AddressDoesNotStopSync() async throws {
+        let source = try fixture()
+        source.defaults.set(["::1", "site.example"], forKey: ProfileManager.defaultsKey("blockerSiteExceptions", ProfileManager.defaultID))
+        let items = try await source.adapter.capture([.contentBlocking])
+        XCTAssertEqual(items.filter { $0.id.hasPrefix("exception/") }.count, 1)
+    }
+
     func testLateLocalEaselEditKeepsOriginalAndRemoteConflictCopy() async throws {
         let source = try fixture()
         let board = try await source.easel.createAsync(title: "Baseline")
@@ -307,6 +369,23 @@ import VaneCore
         }
         XCTAssertEqual(target.easel.boards.count, 2)
         XCTAssertNotNil(target.easel.board(conflictID), "Retry must reuse the stable conflict identity")
+    }
+    func testAnEarlierVersionsCopyLeavesListNumbersAlone() async throws {
+        let old = try fixture(), new = try fixture()
+        var article = makeReadingArticle(text: "Step"), stripped = article
+        article.nodes = [.init(e: "ol", c: [.init(e: "li", c: [.init(x: "Step")])], r: ["start": "4"])]
+        stripped.nodes = [.init(e: "ol", c: [.init(e: "li", c: [.init(x: "Step")])])]
+        try await new.queue.publish(.init(article: article, images: [:]))
+        try await old.queue.publish(.init(article: stripped, images: [:]))
+        let sent = try await old.adapter.capture([.offlineArticles])
+        let baseline = Dictionary(uniqueKeysWithValues: sent.map { ($0.key, $0) })
+        try await ICloudApplyContext.$baseline.withValue(baseline) {
+            try await new.adapter.apply(sent, deleted: [], enabled: [.offlineArticles])
+        }
+        let kept = try await new.queue.candidate(article.id)
+        XCTAssertEqual(kept.article.nodes, article.nodes)
+        let captured = try await ICloudPreferencesAdapter.$extensionBaseline.withValue(baseline) { try await new.adapter.capture([.offlineArticles]) }
+        XCTAssertEqual(captured, sent, "Sending this Mac's copy would be an edit nobody made")
     }
     func testHeldArticleImportPreservesLateReadStateAndOfflineBody() async throws {
         let source = try fixture(), target = try fixture(), article = makeReadingArticle(text: "Baseline body")

@@ -297,7 +297,8 @@ package struct BookmarkImportResult: Equatable, Sendable {
 
     /// All queued writes retain their source order. Failed writes and their suffix remain
     /// available for retry; no navigation is discarded after a rollback or disk-full error.
-    @discardableResult package func flushPendingWrites() async -> Bool {
+    /// `quietly`: by itself, so a failure says nothing it has not said already.
+    @discardableResult package func flushPendingWrites(quietly: Bool = false) async -> Bool {
         while replaying { await withCheckedContinuation { replayWaiters.append($0) } }
         let hadSaveState = !pending.isEmpty || lastHistoryError != nil
         replaying = true
@@ -326,7 +327,8 @@ package struct BookmarkImportResult: Equatable, Sendable {
                 lastHistoryError = (result.error ?? "Queued browsing changes could not be saved. Try again.")
                     + (rejected.isEmpty ? "" : " " + rejected.joined(separator: " "))
                 NSLog("Vane queued history write failed: %@", lastHistoryError!)
-                if let owner = historyFeedbackOwner {
+                retryLater()
+                if !quietly, let owner = historyFeedbackOwner {
                     Toasts.show("Changes not saved yet", kind: .error, action: ("Retry", { [weak self] in
                         Task { _ = await self?.flushPendingWrites() }
                     }), in: owner)
@@ -351,6 +353,21 @@ package struct BookmarkImportResult: Equatable, Sendable {
             }
         }
         return true
+    }
+
+    /// Nobody may see the notice, and a full disk gets room again without a word: until the queue
+    /// is saved, everything after it waits in memory, out of History and gone with a crash.
+    static var retryEvery: Duration = .seconds(60)
+    private var retry: Task<Void, Never>?
+    private func retryLater() {
+        guard retry == nil else { return }
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: Self.retryEvery)
+            guard let self else { return }
+            retry = nil
+            guard !pending.isEmpty, !discarding, !Self.admissionPaused else { return }
+            await flushPendingWrites(quietly: true)
+        }
     }
 
     package var hasPendingWrites: Bool { workerWrites > 0 || replaying || !pending.isEmpty }
@@ -448,6 +465,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
         let accepted = mutate(true, rejected: false, operation: operation, immediate: operation)
         guard !accepted else { return true }
         pending.append(StorePendingWrite(operation: operation))
+        retryLater()
         NotificationCenter.default.post(name: Self.historySaveStateChanged, object: self)
         if !navigationSaveNoticeShown, let owner = historyFeedbackOwner {
             navigationSaveNoticeShown = true
@@ -464,11 +482,11 @@ package struct BookmarkImportResult: Equatable, Sendable {
         mutate(visits.count, rejected: nil, operation: { $0.record(visits) != nil }, immediate: { $0.record(visits) })
     }
     @discardableResult package func deleteVisit(_ id: Int64) -> Bool {
-        removing(connection.urlsLeaving("v.id = ?1", [id]),
-                 mutate(true, rejected: false, operation: { $0.deleteVisit(id) }, immediate: { $0.deleteVisit(id) }))
+        removingPages(connection.urlsLeaving("v.id = ?1", [id]),
+                      mutate(true, rejected: false, operation: { $0.deleteVisit(id) }, immediate: { $0.deleteVisit(id) }))
     }
     @discardableResult package func forget(url: String) -> Bool {
-        removing([url], mutate(true, rejected: false, operation: { $0.forget(url: url) }, immediate: { $0.forget(url: url) }))
+        removingPages([url], mutate(true, rejected: false, operation: { $0.forget(url: url) }, immediate: { $0.forget(url: url) }))
     }
     @discardableResult package func clearHistory(since: Date? = nil) -> Bool {
         // Which sites sent HSTS is a list of sites visited; it goes with all of the history.
@@ -499,8 +517,17 @@ package struct BookmarkImportResult: Equatable, Sendable {
     /// `chrome.history.deleteRange`: visits from `start` up to, not including, `end`.
     @discardableResult package func deleteVisits(from start: Date, to end: Date) -> Bool {
         let (from, to) = (start.timeIntervalSince1970, end.timeIntervalSince1970)
-        return removing(connection.urlsLeaving("v.at >= ?1 AND v.at < ?2", [from, to]),
-                        mutate(true, rejected: false, operation: { $0.deleteVisits([from, to]) }, immediate: { $0.deleteVisits([from, to]) }))
+        return removingPages(connection.urlsLeaving("v.at >= ?1 AND v.at < ?2", [from, to]),
+                             mutate(true, rejected: false, operation: { $0.deleteVisits([from, to]) }, immediate: { $0.deleteVisits([from, to]) }))
+    }
+    /// The pages in `urls` went: ⌘⇧T no longer offers them, and a site left with no visit keeps no icon file.
+    private func removingPages(_ urls: [String], _ done: Bool) -> Bool {
+        guard removing(urls, done) else { return false }
+        guard !urls.isEmpty, let profileID else { return true }
+        let forget = { [self] in HistoryWindow.forgetTraces(profileID, pages: Set(urls), sites: sitesGone(from: urls)) }
+        // Queued, the visits are still there until it is written.
+        if gated { afterReplay.append(forget) } else { forget() }
+        return true
     }
     /// `urls` nil: everything went.
     private func removing(_ urls: [String]?, _ done: Bool) -> Bool {
@@ -726,7 +753,6 @@ package struct BookmarkImportResult: Equatable, Sendable {
                 && !deletedProjectedURLs.contains($0.url) && projectedURLIDs[$0.url] == nil
         }
         rows += bookmarkOverrides.values
-        let askedQuery: String = SearchMatch.fold(query.trimmingCharacters(in: .whitespaces))
         var matching: [Bookmark] = []
         matching.reserveCapacity(rows.count)
         for original in rows {
@@ -741,11 +767,7 @@ package struct BookmarkImportResult: Equatable, Sendable {
             guard matchesFolder else { continue }
             let matchesUnfiled: Bool = !unfiledOnly || row.folderID == nil
             guard matchesUnfiled else { continue }
-            if !askedQuery.isEmpty {
-                let matchesURL: Bool = SearchMatch.fold(row.url).contains(askedQuery)
-                let matchesQuery: Bool = matchesURL || SearchMatch.fold(row.title).contains(askedQuery)
-                guard matchesQuery else { continue }
-            }
+            guard SearchMatch.hasWords(of: query, in: [row.url, row.title]) else { continue }
             matching.append(row)
         }
         let ordered: [Bookmark] = matching.sorted { (left: Bookmark, right: Bookmark) -> Bool in
@@ -1371,7 +1393,10 @@ package final class StoreConnection {
         }
         var taken = false
         guard run("SELECT 1 FROM bookmark_folders WHERE id = ?", [id], { _ in taken = true }) else { return false }
-        if taken || existing.id <= id { return ensureBookmarkFolder(named: name, id: id) }
+        // Both are here, and one was given the other's name elsewhere: still two folders, each
+        // with its own bookmarks.
+        if taken { return true }
+        if existing.id <= id { return ensureBookmarkFolder(named: name, id: id) }
         guard run("UPDATE bookmark_folders SET id = ? WHERE id = ?", [id, existing.id]),
               run("UPDATE bookmarks SET folder_id = ? WHERE folder_id = ?", [id, existing.id]) else { return false }
         for (alias, owner) in folderAliases where owner == existing.id { folderAliases[alias] = id }
@@ -1743,7 +1768,15 @@ extension Store {
             _ = await flushPendingWrites()
             throw error
         }
-        if item.category == .history { NotificationCenter.default.post(name: Self.historyChanged, object: self) }
+        if item.category == .history {
+            NotificationCenter.default.post(name: Self.historyChanged, object: self)
+            // Deleted on another Mac: as after a delete on this one, no icon or closed tab keeps naming the page.
+            if deleting, let profileID,
+               let page = baseline[item.key]?.fields["url"].flatMap({ try? JSONDecoder().decode(String.self, from: $0) }),
+               connection.historyPage(page) == nil {
+                HistoryWindow.forgetTraces(profileID, pages: [page], sites: sitesGone(from: [page]))
+            }
+        }
         if item.category == .bookmarks {
             if let profileID { BookmarkManager.refresh(profileID: profileID) }
             NotificationCenter.default.post(name: Self.bookmarksChanged, object: self)

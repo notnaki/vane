@@ -38,6 +38,16 @@ import VaneCore
         XCTAssertTrue(manager.saveSpaces([Space(name: "Bad", profileID: id, tabURLs: [URL(string: "file:///secret")!])], for: id))
         XCTAssertThrowsError(try f.library.capture(reason: .manual))
     }
+    func testAWindowLeftInADeletedSpaceDoesNotStopABackup() throws {
+        let f = try fixture(), manager = f.seed(), id = manager.active.id
+        let space = Space(name: "Here", profileID: id, tabURLs: [URL(string: "https://a.example")!])
+        XCTAssertTrue(manager.saveSpaces([space], for: id))
+        let kept = [Session.Entry(id: UUID().uuidString, url: "https://a.example")]
+        let left = [Session.Entry(id: UUID().uuidString, url: "https://b.example")]
+        try XCTUnwrap(Session.encode([left, kept], spaces: [UUID().uuidString, space.id.uuidString]))
+            .write(to: ProfileManager.sessionURL(for: id, in: f.root))
+        XCTAssertEqual(try f.library.validate(f.library.capture(reason: .manual)).profiles.first?.tabs, 1)
+    }
     func testSQLiteSnapshotIncludesUncheckpointedWAL() throws {
         let f = try fixture(), manager = f.seed(), store = f.database(manager.active.id)
         _ = store.addBookmarks([(URL(string: "https://wal.example")!, "WAL")])

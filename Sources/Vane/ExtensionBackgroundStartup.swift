@@ -12,7 +12,9 @@ import WebKit
                 + ExtensionDiagnostics.describe(errors + context.errors))
         }
         do {
-            try await wait(start: { completion in
+            // As long as Chrome gives a worker to start: a big one takes more than ten seconds on a
+            // Mac that is busy, as just after login, and was then off until someone chose Retry.
+            try await wait(timeout: .seconds(60), start: { completion in
                 context.loadBackgroundContent { error in
                     Task { @MainActor in completion(error) }
                 }

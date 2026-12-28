@@ -18,7 +18,7 @@ import vane
             getDevices(filter, callback) { [filter, callback] = optional(filter, callback); return answer(Promise.resolve([]), callback); },
             restore(sessionId, callback) {
               [sessionId, callback] = optional(sessionId, callback);
-              return answer(ask('sessions.restore', sessionId === undefined ? {} : {id: String(sessionId)}).then(async session => {
+              return answer(ask('sessions.restore', sessionId == null ? {} : {id: String(sessionId)}).then(async session => {
                 // The reopened tab is the front window's current one: hand back WebKit's tab.
                 const [tab] = await api.tabs.query({active: true, lastFocusedWindow: true}).catch(() => []);
                 if (tab && (tab.url ?? tab.pendingUrl ?? session.tab.url) === session.tab.url) session.tab = {...tab, sessionId: session.tab.sessionId};

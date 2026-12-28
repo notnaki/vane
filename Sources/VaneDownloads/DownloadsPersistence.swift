@@ -20,6 +20,7 @@ extension Downloads {
             var r = r
             // "running" on disk means the process died mid-transfer. There is no WKDownload
             // to adopt, so it is interrupted: resumable if a blob survived, dead if not.
+            let dead = r.state == "running" && r.resumeFile == nil
             if r.state == "running" {
                 r.state = r.resumeFile == nil ? "failed" : "paused"
                 if r.reason.isEmpty { r.reason = r.resumeFile == nil ? "Interrupted by quitting" : "Paused" }
@@ -27,6 +28,11 @@ extension Downloads {
             // History whose file the user has since deleted or moved must not offer a
             // broken "Show in Finder".
             let item = Item(record: r)
+            // After a crash nothing had removed what arrived, and in Finder it passes for the
+            // file. Only one surely cut short goes: the index may have missed the end of a whole one.
+            if dead, let file = restoredDestination(item), let size = Self.validFileSize(file), size < r.total {
+                removePartial(item)
+            }
             if !sandboxed { return item }
             // Older indexes have no row bookmark. While the current folder's grant is
             // still available, give those rows their own copy before the user changes it.

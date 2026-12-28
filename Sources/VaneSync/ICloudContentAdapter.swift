@@ -24,6 +24,11 @@ import Darwin
     /// which it reported as `ICloudItem.unsyncable`. Apply leaves them alone: no copy from
     /// iCloud overwrites or deletes the only full version.
     private var unsyncableBoards = Set<String>()
+    /// The boards and saved articles the last capture left on this Mac, each too large or for want of `documentRoom`.
+    private(set) var keptHere = 0
+    /// What boards and saved articles may take up in iCloud together. The journal holds two copies
+    /// of each in one file, which may not pass 512 MB: past that, nothing at all would sync.
+    var documentRoom = 96 * 1024 * 1024
     /// Set by any apply step that changed what the content blocker compiles; the blocker
     /// rebuilds once, at the end of the apply, and not at all when nothing changed.
     private var blockerDirty = false
@@ -93,9 +98,11 @@ import Darwin
         return digest
     }
     private nonisolated static func asset(_ digest: String, from item: ICloudItem) throws -> Data {
+        // Empty text may have lost its asset: a Boost's CSS cleared on one Mac, and on another its
+        // script, empty until then, written.
+        let bytes = item.fields["asset." + digest] ?? Data()
         guard digest.count == 64, digest.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
-              let bytes = item.fields["asset." + digest], bytes.count <= ICloudLimits.assetBytes,
-              ReadingArticleCodec.digest(bytes) == digest else {
+              bytes.count <= ICloudLimits.assetBytes, ReadingArticleCodec.digest(bytes) == digest else {
             throw ICloudFailure.invalid("A synced saved-content asset is missing or damaged. The local copy was kept.")
         }
         return bytes
@@ -151,9 +158,13 @@ import Darwin
         guard let known, known.fields != item.fields, let mine = try? prepare(item), let shared = try? prepare(known) else { return item }
         switch (mine, shared) {
         case (.board(_, let a), .board(_, let b)) where a == b: return known
-        case (.offline(_, _, let a, let c, let e, _), .offline(_, _, let b, let d, let f, _)) where a == b && c == d && e == f: return known
+        case (.offline(_, _, let a, let c, let e, _), .offline(_, _, let b, let d, let f, _)) where plain(a) == plain(b) && c == d && e == f: return known
         default: return item
         }
+    }
+    /// An article as Vane 0.3.1 and earlier hand it on: without `r`, which they do not know.
+    private nonisolated static func plain(_ nodes: [ReadingArticle.Node]) -> [ReadingArticle.Node] {
+        nodes.map { .init(x: $0.x, e: $0.e, a: $0.a, c: $0.c.map { plain($0) }) }
     }
     private nonisolated static func boardItem(_ board: EaselBoard, profile: UUID) throws -> ICloudItem {
         try EaselStore.validate(board)
@@ -210,6 +221,17 @@ import Darwin
         func append(_ items: [ICloudItem]) throws { try Self.append(items, to: &result, bytes: &bytes) }
         let profiles = Set(profileIDs().filter { $0 != Profile.incognito.id })
         let identitiesOnly = ICloudApplyContext.identitiesOnly, shared = ICloudPreferencesAdapter.extensionBaseline
+        func size(_ item: ICloudItem) -> Int { item.fields.values.reduce(0) { $0 + $1.count } }
+        var room = documentRoom
+        for item in shared.values where item.category == .easels || item.category == .offlineArticles { room -= size(item) }
+        // What iCloud does not have yet and there is no room for stays here, as one too large does.
+        func fitting(_ item: ICloudItem) -> ICloudItem {
+            guard item.category == .easels || item.category == .offlineArticles, !item.isUnsyncable, shared[item.key] == nil else { return item }
+            let needed = size(item)
+            guard needed <= room else { return .unsyncable(category: item.category, id: item.id, profileID: item.profileID) }
+            room -= needed
+            return item
+        }
         if enabled.contains(.boosts), !identitiesOnly, !(await boosts.flush()) { throw ICloudFailure.storage("Boosts could not be saved before iCloud capture.") }
         for profile in profiles.sorted(by: { $0.uuidString < $1.uuidString }) {
             if enabled.contains(.easels), identitiesOnly {
@@ -219,23 +241,27 @@ import Darwin
             } else if enabled.contains(.easels) {
                 let store = easelStore(profile); try await store.flush()
                 let boards = store.boards
-                let (items, unsyncable) = try await Task.detached(priority: .utility) {
-                    var items: [ICloudItem] = [], unsyncable: [String] = []
+                let read = try await Task.detached(priority: .utility) {
+                    var items: [ICloudItem] = []
                     for board in boards {
                         if let item = try Self.syncableBoardItem(board, profile: profile) { items.append(Self.settled(item, as: shared[item.key])); continue }
                         // Present but too large: the journal records no change and no deletion.
-                        let placeholder = ICloudItem.unsyncable(category: .easels, id: Self.entityID(profile, board.id), profileID: profile)
-                        items.append(placeholder); unsyncable.append(placeholder.key)
+                        items.append(.unsyncable(category: .easels, id: Self.entityID(profile, board.id), profileID: profile))
                     }
-                    return (items, unsyncable)
+                    return items
                 }.value
+                let items = read.map { fitting($0) }
                 try append(items)
-                oversized.formUnion(unsyncable)
+                oversized.formUnion(items.filter { $0.isUnsyncable }.map { $0.key })
             }
             if !enabled.isDisjoint(with: [.readingQueue, .offlineArticles]) {
                 // Identities alone need no article bodies.
-                let candidates = try await readingStore(profile).iCloudSnapshot(includeOffline: enabled.contains(.offlineArticles) && !identitiesOnly)
-                try append(try await Task.detached(priority: .utility) {
+                let store = try readingStore(profile); await store.waitUntilReady()
+                let known = Set(store.articles.map { $0.id }.filter {
+                    shared[ICloudIdentity.recordKey(category: .offlineArticles, id: Self.entityID(profile, $0), profileID: profile)] != nil
+                })
+                let candidates = try await store.iCloudSnapshot(includeOffline: enabled.contains(.offlineArticles) && !identitiesOnly, known: known, room: room)
+                let articles = try await Task.detached(priority: .utility) {
                     var items: [ICloudItem] = []
                     for candidate in candidates {
                         let article = candidate.article, id = Self.entityID(profile, article.id)
@@ -247,6 +273,10 @@ import Darwin
                             guard !identitiesOnly else {
                                 items.append(ICloudItem(category: .offlineArticles, id: id, profileID: profile, parentID: nil, fields: [:])); continue
                             }
+                            // Its pictures were left out for want of room.
+                            guard candidate.images.count == article.resources.count else {
+                                items.append(.unsyncable(category: .offlineArticles, id: id, profileID: profile)); continue
+                            }
                             // Too large for one record: kept here, rather than stopping every sync.
                             let own = try Self.offlineItem(candidate), item = Self.settled(own, as: shared[own.key])
                             items.append(ICloudCloudRecordPayload.fits(item) ? item
@@ -254,7 +284,8 @@ import Darwin
                         }
                     }
                     return items
-                }.value)
+                }.value
+                try append(articles.map { fitting($0) })
             }
             if enabled.contains(.boosts) {
                 // Inspect persisted bytes too: the UI's tolerant read must not turn a
@@ -274,7 +305,8 @@ import Darwin
                 let blocking = Blocking(enabled: defaults.object(forKey: ProfileManager.defaultsKey("blockerEnabled", profile)) as? Bool ?? true)
                 try append([try Self.item(blocking, category: .contentBlocking, id: "settings/" + profile.uuidString.lowercased(), profile: profile)])
                 for host in Set(try stringList(ProfileManager.defaultsKey("blockerSiteExceptions", profile))).sorted() {
-                    guard Self.validHost(host) else { throw ICloudFailure.invalid("A blocker site exception needs recovery.") }
+                    // An IPv6 address does not pass (`http://[::1]:3000`): it stays on this Mac, rather than stop every sync.
+                    guard Self.validHost(host) else { continue }
                     try append([try Self.item(SiteException(host: host), category: .contentBlocking,
                         id: "exception/" + profile.uuidString.lowercased() + "/" + ICloudIdentity.digest(host), profile: profile)])
                 }
@@ -285,6 +317,7 @@ import Darwin
         try await Task.detached(priority: .utility) { try Self.validate(snapshot) }.value
         guard profiles == Set(profileIDs().filter { $0 != Profile.incognito.id }) else { throw ReadingQueueFailure.staleCapture }
         if enabled.contains(.easels), !identitiesOnly { unsyncableBoards = oversized }
+        if !identitiesOnly { keptHere = snapshot.filter { $0.isUnsyncable }.count }
         return snapshot
     }
 
@@ -462,16 +495,27 @@ import Darwin
         case board(UUID, EaselBoard), metadata(UUID, UUID, Metadata), offline(UUID, UUID, [ReadingArticle.Node], [ReadingArticle.Resource], Int, [String: Data])
         case boost(UUID, String, SiteBoost), settings(UUID, Blocking), exception(UUID, String), filter(UUID, Filter, String), subscription(UUID, Subscription, String)
     }
-    private nonisolated static func prepare(_ item: ICloudItem) throws -> Change {
+    /// `here`: this Mac's own copy of the board the item holds.
+    private nonisolated static func prepare(_ item: ICloudItem, beside here: EaselBoard? = nil) throws -> Change {
         switch item.category {
         case .easels:
             let (profile, id) = try identity(item), portable = try decoded(Board.self, item: item)
             var objects = try assetJSON([EaselItem].self, digest: portable.itemsDigest, item: item, limit: ICloudLimits.assetBytes)
-            guard Set(portable.imageDigests.keys).isSubset(of: Set(objects.map { $0.id.uuidString.lowercased() })) else { throw ICloudFailure.invalid("An Easel asset has no owning object.") }
             for index in objects.indices {
                 guard objects[index].image == nil else { throw ICloudFailure.invalid("Easel bytes must be immutable assets.") }
-                if let digest = portable.imageDigests[objects[index].id.uuidString.lowercased()] { objects[index].image = try asset(digest, from: item) }
+                if let digest = portable.imageDigests[objects[index].id.uuidString.lowercased()], item.fields["asset." + digest] != nil {
+                    objects[index].image = try asset(digest, from: item)
+                }
             }
+            // Vane 0.3.1 and earlier merge a board changed on two Macs part by part: one's objects
+            // with the other's list of pictures. The Mac with those pictures puts them back in, for
+            // every device; the others show the rest until then, and the other board is in its own
+            // copy (`ICloudJournal.conflictCopy`). Refused, such a board stopped all syncing for good.
+            for index in objects.indices where objects[index].kind == .image && objects[index].image == nil {
+                let id = objects[index].id
+                objects[index].image = here?.items.first { $0.id == id }?.image
+            }
+            objects.removeAll { $0.kind == .image && $0.image == nil }
             let board = EaselBoard(version: portable.version, id: id, title: portable.title, modified: portable.modified, items: objects)
             try EaselStore.validate(board)
             return .board(profile, board)
@@ -562,10 +606,15 @@ import Darwin
         let admitted = items.filter { enabled.contains($0.category) }
         let removed = deleted.filter { enabled.contains($0.category) }
         guard !admitted.isEmpty || !removed.isEmpty else { return }
+        let profiles = Set(profileIDs())
+        let here: [String: EaselBoard] = admitted.reduce(into: [:]) { boards, item in
+            guard item.category == .easels, let (profile, id) = try? Self.identity(item), profiles.contains(profile) else { return }
+            boards[item.key] = easelStore(profile).board(id)
+        }
         // Preflight the complete remote batch before the first local mutation.
         let changes = try await Task.detached(priority: .utility) {
             try Self.validate(admitted)
-            return try admitted.map(Self.prepare)
+            return try admitted.map { try Self.prepare($0, beside: here[$0.key]) }
         }.value
         let baseline = ICloudApplyContext.baseline
         for (incoming, change) in zip(admitted, changes) {
@@ -597,11 +646,14 @@ import Darwin
                     try Self.decoded(Metadata.self, item: merged).update(&candidate.article)
                     return candidate
                 }
-            case .offline(let profile, let id, _, _, _, _):
+            case .offline(let profile, let id, let sent, let files, let absent, _):
                 try ensureProfile(profile)
                 let store = try readingStore(profile)
                 try await store.mergeICloudArticle(id) { existing in
                     if baseline[incoming.key] != nil, existing == nil || existing?.article.hasOfflineContent == false { return nil }
+                    // Only `r` is gone, on the way through a Mac with an earlier version: the full copy stays.
+                    if let here = existing?.article, here.hasOfflineContent != false, files == here.resources, absent == here.missingImages,
+                       sent == Self.plain(here.nodes) { return nil }
                     var candidate = existing ?? .init(article: Self.placeholder(profile: profile, id: id), images: [:])
                     let current = Self.settled(try Self.offlineItem(candidate), as: baseline[incoming.key])
                     // The nodes and resource manifest are one validated document. Keep

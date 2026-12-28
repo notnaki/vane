@@ -125,6 +125,16 @@ import XCTest
         XCTAssertEqual(disk.splits.count, 1)
     }
 
+    func testANewSpaceHasTheTemplatesExactColours() throws {
+        let (manager, library) = try fixture()
+        var source = Space(name: "Vivid", profileID: manager.active.id)
+        Spaces.setPalette([ThemeColor(red: 0.1, green: 0.9, blue: 0.1)], on: &source)
+        XCTAssertNotEqual(Spaces.palette(of: source), [ThemeColor(hex: source.colorHex!)!], "Wider than its hex")
+        let saved = try library.save(name: "Vivid", space: source, layout: layout(), unlocked: [])
+        let copy = try library.create(saved.id, profile: manager.active.id, name: "Copy", unlocked: [])
+        XCTAssertEqual(Spaces.palette(of: copy), Spaces.palette(of: source))
+    }
+
     func testCorruptOrFutureFilesCannotBeOverwritten() throws {
         let (manager, library) = try fixture()
         let file = WorkspaceTemplates.url(profile: manager.active.id, directory: manager.directory)

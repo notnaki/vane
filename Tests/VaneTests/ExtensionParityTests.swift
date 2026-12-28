@@ -161,6 +161,23 @@ import XCTest
         XCTAssertEqual(host.userScripts.saved(path).worlds.count, 1)
     }
 
+    /// A background page never asks for "startup.restore", so its version is kept here.
+    func testAnExtensionWithABackgroundPageHearsOfAnUpdateOnce() async throws {
+        try manifest(version: "2.0")
+        let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: folder))
+        ExtensionStartup.update(owner: context.uniqueIdentifier, profileID: profile) {
+            $0.installed = true
+            $0.version = "1.0"
+            $0.menus = [ExtensionStartup.Menu(id: "old", item: "{}")]
+        }
+        func told() throws -> [String: String]? {
+            try ExtensionStartup.answer("startup.installed", ["reason": "install"], extras: ExtensionExtrasState(), for: context, profileID: profile) as? [String: String]
+        }
+        XCTAssertEqual(try told(), ["reason": "update", "previousVersion": "1.0"])
+        XCTAssertNil(try told(), "turned off and on again")
+        XCTAssertTrue(ExtensionStartup.state(owner: context.uniqueIdentifier, profileID: profile).menus.isEmpty)
+    }
+
     func testNavigationsAndMessagesAsInChrome() async throws {
         let server = try NavigationHTTPFixture()
         defer { server.stop() }
@@ -206,9 +223,27 @@ import XCTest
             out.push(await send());
             out.push(chrome.i18n.getMessage('blocked', [12, 'example.com']));
             out.push(await chrome.permissions.contains({permissions: ['notifications', 'tabs']}), (await chrome.permissions.getAll()).permissions.includes('notifications'));
+            const child = await chrome.tabs.create({url: 'about:blank', openerTabId: id, active: false});
+            out.push(await chrome.tabs.update(child.id, {muted: true}).then(tab => tab.openerTabId === id, error => error.message));
+            for (const zoom of [1.5, 0]) { await chrome.tabs.setZoom(id, zoom); out.push(await chrome.tabs.getZoom(id)); }
             return JSON.stringify(out);
             """, in: page)
-        XCTAssertEqual(answers, #"["Could not establish connection. Receiving end does not exist.","undefined","ping pong","12 trackers on example.com",true,true]"#)
+        XCTAssertEqual(answers, #"["Could not establish connection. Receiving end does not exist.","undefined","ping pong","12 trackers on example.com",true,true,true,1.5,1]"#)
+
+        // A reload takes the tab's badge with it, and says so for the extension to put it back.
+        _ = try await run("""
+            globalThis.arrivals = [];
+            chrome.webNavigation.onCommitted.addListener(details => arrivals.push(details.transitionType));
+            chrome.webNavigation.onBeforeNavigate.addListener(() => arrivals.push('before'));
+            """, in: page)
+        server.heldPaths.insert("/other")
+        tab.reload()
+        try await wait("a reload to set off") { try await self.run("return String(arrivals.length)", in: page) == "1" }
+        _ = try await run("await chrome.notifications.getPermissionLevel();", in: page)   // answered after what was asked before it
+        server.heldPaths.remove("/other")
+        try await wait("the reload") { try await self.run("return String(arrivals.length)", in: page) == "2" }
+        let arrivals = try await run("return arrivals.join()", in: page)
+        XCTAssertEqual(arrivals, "before,reload")
 
         func command(_ flags: NSEvent.ModifierFlags, _ typed: String, _ code: UInt16) throws -> String? {
             let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
@@ -221,6 +256,57 @@ import XCTest
         XCTAssertNil(try command([.option, .command], "s", 1))
     }
 
+    func testAStyleForAnEmbeddedFrameLandsInThatFrame() async throws {
+        let server = try NavigationHTTPFixture()
+        defer { server.stop() }
+        try await wait("server") { server.port != nil }
+        server.pages["/framed"] = "<!doctype html><title>Framed</title><p>Top</p><iframe src='/inner'></iframe>"
+        server.pages["/inner"] = "<!doctype html><title>Inner</title><p>Inner</p>"
+        let tab = browser().newBlankTab()
+        let host = ExtensionHost.host(for: profile)
+        _ = try await host.load(folder, installing: true) { _ in true }
+        host.sync()
+        let page = try await page(try XCTUnwrap(host.installed.first))
+        defer { page.stopLoading() }
+        tab.navigate(to: try server.url("/framed"))
+        let plain = "Innerrgb(0, 0, 0) Toprgb(0, 0, 0)"
+        try await wait("both frames") {
+            try await self.run("""
+                const [{id}] = await chrome.tabs.query({title: 'Framed'});
+                globalThis.colors = async () => (await chrome.scripting.executeScript({target: {tabId: id, allFrames: true},
+                  func: () => { const p = document.querySelector('p'); return p && p.textContent + getComputedStyle(p).color; }})).map(item => item.result).sort().join(' ');
+                const frames = await chrome.webNavigation.getAllFrames({tabId: id});
+                globalThis.style = {css: 'p { color: rgb(1, 2, 3) }', target: {tabId: id, frameIds: frames.filter(frame => frame.frameId).map(frame => frame.frameId)}};
+                return await colors();
+                """, in: page) == plain
+        }
+        let styled = try await run("await chrome.scripting.insertCSS(style); return await colors();", in: page)
+        XCTAssertEqual(styled, "Innerrgb(1, 2, 3) Toprgb(0, 0, 0)")
+        let removed = try await run("await chrome.scripting.removeCSS(style); return await colors();", in: page)
+        XCTAssertEqual(removed, plain)
+    }
+
+    func testATabOpenedFromAnExtensionsPopupWindowGoesToTheBrowserWindow() async throws {
+        let store = browser()
+        _ = store.newBlankTab()
+        let host = ExtensionHost.host(for: profile)
+        _ = try await host.load(folder, installing: true) { _ in true }
+        let context = try XCTUnwrap(host.installed.first)
+        host.sync()
+        let page = try await page(context), before = store.tabs.count
+        let shown = ExtensionWindowPresentation(web: page, context: context, parentStore: store, parentTab: nil, title: "Popup") { _ in }
+        let window = ExtensionRequestedWindow(shown)
+        host.requestedWindows[ObjectIdentifier(shown)] = window
+        defer { host.requestedWindows.removeAll(); context.didCloseWindow(window); shown.close() }
+        context.didOpenWindow(window)
+        let answer = try await run("""
+            const own = await chrome.windows.getCurrent(), tab = await chrome.tabs.create({url: 'about:blank'});
+            return [own.type, tab.windowId === own.id].join();
+            """, in: page)
+        XCTAssertEqual(answer, "popup,false")
+        XCTAssertEqual(store.tabs.count, before + 1)
+    }
+
     func testAnAlarmsNextTime() {
         var alarm = ExtensionStartup.Alarm(time: 1_000_000, exact: true, period: 1)
         XCTAssertEqual(alarm.due, 1_000_000)
@@ -230,6 +316,27 @@ import XCTest
         XCTAssertEqual(alarm.due, 1_240_000, "late, it keeps to its own times")
         alarm.period = nil
         XCTAssertNil(alarm.due, "a single alarm is over once it has fired")
+    }
+
+    func testAlarmsAreMadeAgainAfterTheMacSlept() async throws {
+        let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: folder))
+        let extras = ExtensionExtrasState()
+        func ask(_ operation: String, _ arguments: [String: Any] = [:]) throws -> [String: Any]? {
+            try ExtensionStartup.answer(operation, arguments, extras: extras, for: context, profileID: profile) as? [String: Any]
+        }
+        XCTAssertNotNil(try ask("startup.restore"))
+        _ = try ask("startup.menus", ["ops": [["create": ["id": "a"]]]])
+        _ = try ask("alarms.when", ["name": "missed", "time": 1_000, "exact": true])
+        XCTAssertNil(try ask("startup.restore"), "a worker starts many times a day")
+        extras.restored[ObjectIdentifier(context)] = ExtensionStartup.asleep - 3600
+        let before = Date.now.timeIntervalSince1970 * 1000 - 1
+        let again = try XCTUnwrap(try ask("startup.restore"))
+        XCTAssertEqual((again["menus"] as? [Any])?.count, 0, "the menus are still there")
+        let alarms = try XCTUnwrap(again["alarms"] as? [[String: Any]])
+        XCTAssertEqual(alarms.map { $0["name"] as? String ?? "" }, ["missed"])
+        XCTAssertGreaterThanOrEqual(alarms.first?["when"] as? Double ?? 0, before, "it comes now, not in the past")
+        XCTAssertNil(try ask("startup.restore"))
+        ExtensionStartup.removed(owner: context.uniqueIdentifier, profileID: profile)
     }
 
     func testAClickedMenuItemKeepsItsCheckmark() {

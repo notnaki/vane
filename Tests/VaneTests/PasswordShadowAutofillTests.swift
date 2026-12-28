@@ -281,6 +281,18 @@ import XCTest
         try await wait { attempts().count == 3 }
     }
 
+    /// "Password changed" above the form that changed it, as Bootstrap marks it.
+    func testAnAlertThatSaysItWorkedKeepsTheOffer() async throws {
+        let (web, capture) = try await fixture("<form id=login><p id=note class='alert alert-success' role=alert></p><input type=password autocomplete=new-password value=fresh></form>")
+        _ = try await js(web, "(f=>{f.addEventListener('submit',e=>e.preventDefault());f.requestSubmit()})(login)")
+        try await wait { capture.messages.contains { $0["attempt"] != nil } }
+        _ = try await js(web, "note.textContent='Password changed'")
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertFalse(capture.messages.contains { $0["rejectedAttempt"] != nil })
+        _ = try await js(web, "note.className='alert alert-danger'; note.textContent='Too short'")
+        try await wait { capture.messages.contains { $0["rejectedAttempt"] != nil } }
+    }
+
     /// A sign-in page that fades in on load changes only a style, which nothing observes.
     func testFocusedUsernameRevealedByLoadIsAnnounced() async throws {
         let form = "<form><input id=username autocomplete=username></form><script>username.focus()</script>"
@@ -462,6 +474,24 @@ import XCTest
             else { try await Task.sleep(for: .milliseconds(150)) }
             XCTAssertEqual(capture.messages.compactMap { $0["password"] as? String }, saved.map { [$0] } ?? [])
             XCTAssertEqual(capture.messages.compactMap { $0["current"] as? String }, saved == nil ? [] : ["was"])
+            XCTAssertFalse(capture.messages.contains { $0["signIn"] != nil }, "A change is no sign-in")
+        }
+    }
+
+    /// A sign-up long enough that its password is out of sight by the time its button is reached,
+    /// on the page and in a dialog that scrolls inside a rounded, clipped box.
+    func testAPasswordScrolledOutOfSightIsStillOffered() async throws {
+        let fields = "<input autocomplete=username value=ada><input id=password type=password autocomplete=new-password value=fresh><div style='height:3000px'></div><button id=join>Sign up</button>"
+        for (html, offered) in [
+            ("<form id=login>\(fields)</form>", true),
+            ("<style>html,body{height:100%} body{overflow-x:hidden}</style><form id=login>\(fields)</form>", true),
+            ("<div style='height:400px;overflow:hidden'><div style='height:400px;overflow:auto'><form id=login>\(fields)</form></div></div>", true),
+            ("<form id=login style='position:absolute;top:-5000px'>\(fields)</form>", false)] {
+            let (web, capture) = try await fixture(html)
+            _ = try await js(web, "join.scrollIntoView(); (f=>{f.addEventListener('submit',e=>e.preventDefault());f.requestSubmit()})(login)")
+            if offered { try await wait { capture.messages.contains { $0["password"] != nil } } }
+            else { try await Task.sleep(for: .milliseconds(150)) }
+            XCTAssertEqual(capture.messages.compactMap { $0["password"] as? String }, offered ? ["fresh"] : [], html)
         }
     }
 

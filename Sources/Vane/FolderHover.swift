@@ -38,7 +38,7 @@ struct FolderHoverList: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
                 TextField("Search \(folder.shownName)…", text: $query)
                     .textFieldStyle(.plain)
                     .focused($typing)

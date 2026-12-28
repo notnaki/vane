@@ -291,6 +291,7 @@ import XCTest
         }
         XCTAssertEqual(tab.web.cameraCaptureState, .active)
         XCTAssertEqual(tab.web.microphoneCaptureState, .active)
+        XCTAssertTrue(MediaState.shared.keepsRunning(tab), "A silent call or recording is in use")
     }
 
     func testAskRevokesActiveCameraAndPreservesMicrophone() async throws {
@@ -320,6 +321,19 @@ import XCTest
         XCTAssertNil(SitePermissions.activePrompt(in: window))
         XCTAssertEqual(tab.web.cameraCaptureState, .none)
         XCTAssertEqual(tab.web.microphoneCaptureState, .none)
+    }
+
+    func testAFrameOfThePagesOwnOriginAsksAsThePage() async throws {
+        server.pages["/own-child"] = "<script>\(mediaScript)</script>"
+        try await load("<iframe src='/own-child'></iframe>")
+        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("typeof frames[0].request") as? String == "function" }
+        try await evaluate("frames[0].request()")
+        try await compatibilityWait { SitePermissions.activePrompt(in: self.window) != nil }
+        try answer(.alertSecondButtonReturn)
+        try await compatibilityWait { try await self.tab.web.evaluateJavaScript("frames[0].result") as? String == "granted" }
+        XCTAssertEqual(tab.web.cameraCaptureState, .active)
+        let scope = try XCTUnwrap(SitePermissions.scope(for: tab))
+        XCTAssertEqual(SitePermissions.remembered(scope: scope, type: .cameraAndMicrophone), true)
     }
 
     private func value(_ code: String, frame: WKFrameInfo) async throws -> String? {

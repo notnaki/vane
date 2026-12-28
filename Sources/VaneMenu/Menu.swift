@@ -23,6 +23,16 @@ import VaneLinks
     }
 }
 
+/// Reload does nothing on an empty tab, an Easel or one of Vane's own pages.
+@MainActor private func canReload() -> Bool {
+    navigationTab().map { $0.currentURL != nil && Find.searchable($0) } ?? false
+}
+
+/// Find looks in a web page, or in the Library while that is open.
+@MainActor private func canFind() -> Bool {
+    Windows.current.map { $0.libraryOpen || Find.searchable($0.active) } ?? false
+}
+
 /// Greyed in a window showing no page (no tabs, or every tab closed), where it does nothing.
 @MainActor private func onPage(_ entry: NSMenuItem) -> NSMenuItem {
     validated(entry) { Windows.current?.active?.currentURL != nil }
@@ -86,6 +96,15 @@ private func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
 /// shortcuts a Mac app must honour are written down in exactly one place — see Standard.swift.
 private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     NSMenuItem(title: title, action: action, keyEquivalent: "")
+}
+
+/// Chrome's and Arc's ⇧⌘V, beside Safari's ⌥⇧⌘V, which is the one the menu shows.
+@MainActor private func pasteAndMatchStyleAsInChrome() -> NSMenuItem {
+    let twin = Standard.item("Paste and Match Style")
+    twin.keyEquivalentModifierMask = [.command, .shift]
+    twin.isHidden = true
+    twin.allowsKeyEquivalentWhenHidden = true
+    return twin
 }
 
 /// The window ⌘M would put in the Dock right now, or nil when there is none. The key window
@@ -411,6 +430,12 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     }
 }
 
+/// The window whose tab Pin and Favourite change. None over a Peek or a Little Vane: ⌘D there
+/// is meant for the page in it, and took the pin off the one behind.
+@MainActor private func pinTarget() -> TabStore? {
+    Windows.commandTarget.flatMap { $0 === Windows.current ? $0 : nil }
+}
+
 @MainActor private func tidyItems() -> [NSMenuItem] {
     // `Windows.commandTarget`, not `current`: every item here moves rows around a sidebar, and a
     // Little Arc in front of the browser window has none. See LittleArc.swift.
@@ -430,21 +455,21 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     let clear = item(.clearTabs) { clearTabs() }
     validated(clear) { Windows.commandTarget?.tabs.contains { $0.kind == .today } ?? false }
     let favourite = item(.favouriteTab) {
-        guard let s = Windows.commandTarget, let c = s.current else { return }
+        guard let s = pinTarget(), let c = s.current else { return }
         s.toggleFavourite(c)
     }
     let pin = item(.pinTab) {
-        guard let s = Windows.commandTarget, let c = s.current else { return }
+        guard let s = pinTarget(), let c = s.current else { return }
         s.togglePinned(c)
     }
     // The titles say what the item will do to *this* tab, the way Arc's do.
     validated(favourite) { [weak favourite] in
-        guard let store = Windows.commandTarget, let tab = store.active else { return false }
+        guard let store = pinTarget(), let tab = store.active else { return false }
         favourite?.title = tab.kind == .favourite ? "Unfavourite Tab" : "Favourite Tab"
         return !store.isPrivate  // no grid in a private window
     }
     validated(pin) { [weak pin] in
-        guard let tab = Windows.commandTarget?.active else { return false }
+        guard let tab = pinTarget()?.active else { return false }
         pin?.title = tab.kind == .pinned ? "Unpin Tab" : "Pin Tab"
         return true
     }
@@ -472,8 +497,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         }
     }
     let search = [
-        item(.commandPalette) { Windows.current?.openPalette(.all) },
-        item(.searchTabs) { Windows.current?.openPalette(.tabs) },
+        item(.commandPalette) { openCommandBar(.all) },
+        item(.searchTabs) { openCommandBar(.tabs) },
     ]
     // Split View. Arc keeps these in the Tabs menu, and their enabled state is what says
     // whether there is a split to act on at all. `Windows.commandTarget` throughout, never
@@ -509,8 +534,8 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 
 // MARK: - File
 
-/// ⌘T and ⌘L. With no window they open one, which already has its bar up if its Space is
-/// empty: asking for the bar again would close it.
+/// ⌘T, ⌘L, Search… and Search Tabs…. With no window they open one, which already has its bar
+/// up if its Space is empty: asking for the bar again would close it.
 @MainActor private func openCommandBar(_ mode: PaletteMode?) {
     let existing = Windows.current
     guard let store = existing ?? Windows.openIfNone(), existing != nil || store.palette == nil else { return }
@@ -541,9 +566,9 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
 /// from `NSSharingService.sharingServices(forItems:)` — that call is deprecated, and the
 /// picker is the one macOS keeps up to date with whatever the user has enabled.
 @MainActor private func sharePage() {
-    guard let url = Windows.current?.active?.currentURL,
+    guard let url = navigationTab()?.currentURL,
           let view = NSApp.keyWindow?.contentView else { return }
-    let picker = NSSharingServicePicker(items: [url])
+    let picker = NSSharingServicePicker(items: [CleanLink.shareURL(for: url)])
     picker.show(relativeTo: .zero, of: view, preferredEdge: .minY)
 }
 
@@ -694,7 +719,11 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         Standard.item("About Vane"),
         // The loud check: it answers even when there is nothing to say, and it runs however
         // recently the background one did. See Updater.swift.
-        item("Check for Updates…", "") { UpdaterHooks.check(false) },
+        // It answers with a toast, which only a browser window draws: one is opened when there is none.
+        item("Check for Updates…", "") {
+            _ = (Windows.current ?? Windows.openIfNone())?.shown
+            UpdaterHooks.check(false)
+        },
         .separator(),
         item(.settings) { SettingsWindow.show() },
         .separator(),
@@ -760,7 +789,7 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         },
         validated(item(.savePageAs) { savePageAs() }) { navigationTab()?.currentURL != nil },
         validated(item(.printPage) { printPage() }) { navigationTab()?.existingWeb != nil },
-        onPage(item(.sharePage) { sharePage() }),
+        validated(item(.sharePage) { sharePage() }) { navigationTab()?.currentURL != nil },
         validated(item(.addToDock) { AddToDock.addToDock(Windows.current?.active) }) {
             AddToDock.canAdd(Windows.current?.active)
         },
@@ -781,16 +810,17 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
         Standard.item("Copy"),
         Standard.item("Paste"),
         Standard.item("Paste and Match Style"),
+        pasteAndMatchStyleAsInChrome(),
         standard("Delete", #selector(NSText.delete(_:))),
         Standard.item("Select All"),
         .separator(),
         menu("Find", [
-            item(.find) { Windows.current?.openFind() },
+            validated(item(.find) { Windows.current?.openFind() }) { canFind() },
             // Vane's find bar is WebKit's search, not an NSTextFinder, so these run the bar's
             // own next/previous — which is also what the ⌘G the event monitor sees runs. See
             // Find.advance.
-            item(.findNext) { Find.advance(forward: true) },
-            item(.findPrevious) { Find.advance(forward: false) },
+            validated(item(.findNext) { Find.advance(forward: true) }) { canFind() },
+            validated(item(.findPrevious) { Find.advance(forward: false) }) { canFind() },
             Standard.item("Use Selection for Find"),
         ]),
         menu("Spelling and Grammar", [
@@ -826,24 +856,27 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     ]))
     root.addItem(menu("View", [
         // A website pop-up's own page: `current` is nil over it so nothing behind is touched.
-        item(.reload) { navigationTab()?.reload() },
-        item(.hardReload) { navigationTab()?.hardReload() },
+        validated(item(.reload) { navigationTab()?.reload() }) { canReload() },
+        validated(item(.hardReload) { navigationTab()?.hardReload() }) { canReload() },
         // A Little Vane or a Peek has no sidebar to show, as the command bar already knows.
         validated(item(.toggleSidebar) { Windows.current.flatMap { $0.isLittle ? nil : $0 }?.toggleSidebar() }) {
             Windows.current.map { !$0.isLittle } ?? false
         },
         toolbarItem(),
-        item(.nextFocusArea) {
+        validated(item(.nextFocusArea) {
             guard let store = Windows.current, store.window === NSApp.keyWindow else { return }
             store.focusNextArea()
-        },
+        }) { NSApp.keyWindow != nil && Windows.current?.window === NSApp.keyWindow },
         onPage(item(.copyPageURL) { copyPageURL() }),
         .separator(),
         validated(item(.actualSize) { navigationTab().map(Zoom.reset) }) { navigationTab() != nil },
         validated(item(.zoomIn) { navigationTab().map(Zoom.zoomIn) }) { navigationTab() != nil },
         validated(item(.zoomOut) { navigationTab().map(Zoom.zoomOut) }) { navigationTab() != nil },
         .separator(),
-        retitled(item(.fullScreen) { fullScreenVictim()?.toggleFullScreen(nil) }) {
+        retitled(item(.fullScreen) { fullScreenVictim()?.toggleFullScreen(nil) }, enabled: {
+            // Settings and its like have no full screen.
+            fullScreenVictim().map { $0.styleMask.contains(.resizable) && !$0.collectionBehavior.contains(.fullScreenNone) } ?? false
+        }) {
             fullScreenVictim()?.styleMask.contains(.fullScreen) == true ? "Exit Full Screen" : nil
         },
         .separator(),

@@ -10,6 +10,8 @@ struct SearchMatch: Sendable {
     private let asciiQuery: [UInt8]?
     /// What the query says about addresses, read once rather than for every candidate.
     private let typesScheme: Bool, typesWWW: Bool, typesTrailingSlash: Bool
+    /// The words of a query of several, for a page that has them all in another order.
+    private let words: [SearchMatch]
 
     init(_ query: String) {
         self.query = Self.fold(query.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -18,6 +20,14 @@ struct SearchMatch: Sendable {
         typesScheme = self.query.contains("://")
         typesWWW = self.query.hasPrefix("www.")
         typesTrailingSlash = self.query.hasSuffix("/")
+        let parts = self.query.split(whereSeparator: \.isWhitespace)
+        words = parts.count > 1 ? parts.map { SearchMatch(String($0)) } : []
+    }
+
+    /// Whether every word of `query` is in one of `fields`, ignoring case and accents: the plain
+    /// search of the Library and of bookmarks. An empty query finds everything.
+    static func hasWords(of query: String, in fields: [String]) -> Bool {
+        fold(query).split(whereSeparator: \.isWhitespace).allSatisfy { word in fields.contains { fold($0).contains(word) } }
     }
 
     static func fold(_ value: String) -> String {
@@ -85,6 +95,14 @@ struct SearchMatch: Sendable {
             from = i + 1
         }
         return literal ? 2_000_000 - length : nil
+    }
+
+    /// Every word starts one of the page's, title or address: below any page with the query as
+    /// typed, above one with only its letters. A word in a script without spaces may be anywhere.
+    private func wordsScore(length: Int, _ literal: (SearchMatch) -> Int) -> Int? {
+        guard !words.isEmpty,
+              words.allSatisfy({ literal($0) >= ($0.asciiQuery == nil ? 1 : Self.wordFloor) }) else { return nil }
+        return 1_500_000 - min(length, 999)
     }
 
     private func fuzzyScore(_ target: UnsafeBufferPointer<UInt8>, query: [UInt8]) -> Int? {
@@ -170,7 +188,14 @@ struct SearchMatch: Sendable {
             }
             // Any literal match beats every fuzzy one, so the costly alignment runs only for
             // a page with none.
-            return .some(best { literalScore($0, query: $1) } ?? (fuzzy ? best { fuzzyScore($0, query: $1) } : nil))
+            if let literal = best({ literalScore($0, query: $1) }) { return .some(literal) }
+            let inWords = wordsScore(length: title.count) { word in
+                let bytes: [UInt8] = word.asciiQuery ?? []
+                return max(literalScore(UnsafeBufferPointer(rebasing: fields[..<title.count]), query: bytes) ?? 0,
+                           literalScore(UnsafeBufferPointer(rebasing: url), query: bytes) ?? 0)
+            }
+            if let inWords { return .some(inWords) }
+            return .some(fuzzy ? best { fuzzyScore($0, query: $1) } : nil)
         }
     }
 
@@ -195,7 +220,10 @@ struct SearchMatch: Sendable {
         let normalized = address.utf8.allSatisfy { $0 < 128 } ? address : Self.fold(address)
         let urlScore = scoreFolded(normalized, fuzzy: fuzzy)
         let literalURLScore = address == foldedURL ? nil : scoreFolded(foldedURL, fuzzy: fuzzy)
-        return [titleScore, urlScore, literalURLScore].compactMap { $0 }.max()
+        let inWords = wordsScore(length: foldedTitle.count) { word in
+            max(word.scoreFolded(foldedTitle, fuzzy: false) ?? 0, word.scoreFolded(foldedURL, fuzzy: false) ?? 0)
+        }
+        return [titleScore, urlScore, literalURLScore, inWords].compactMap { $0 }.max()
     }
 
     /// Whether letters may match with others between them. One or two would match nearly
@@ -204,11 +232,15 @@ struct SearchMatch: Sendable {
 
     /// SQLite's LIKE is an inexpensive candidate pass, not the matcher. Non-ASCII
     /// fields also pass it so case/diacritic folding cannot hide a real match.
-    var candidatePattern: String {
+    var candidatePattern: String { pattern(separator: isFuzzy ? "%" : "") }
+    /// What a page with the words in another order passes: the longest of them. Nil for one word.
+    var wordPattern: String? { words.max { $0.characters.count < $1.characters.count }?.pattern(separator: "") }
+
+    private func pattern(separator: String) -> String {
         let escaped = characters.map { c -> String in
             let s = String(c)
             return ["%", "_", "\\"].contains(s) ? "\\" + s : s
         }
-        return "%" + escaped.joined(separator: isFuzzy ? "%" : "") + "%"
+        return "%" + escaped.joined(separator: separator) + "%"
     }
 }

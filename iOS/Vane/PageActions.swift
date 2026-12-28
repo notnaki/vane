@@ -137,6 +137,20 @@ enum SitePrefs {
     private var portalChain = false
     /// The site whose https load failed before the login page: it never comes back over http unasked.
     private var portalAvoid: String?
+    /// A plain http address is tried over https first, as on the Mac and in Safari: most sites an old
+    /// link leads to have it. Where the try goes, and the sites tried since a page last came.
+    struct Upgrade: Equatable { var to: URL; var hosts: Set<String> }
+    private var upgrade: Upgrade?
+    /// Nil when only asking is left: that site sends https back to http, or it is a form, which can't be sent again.
+    nonisolated static func upgrade(_ request: URLRequest, after tried: Upgrade?) -> Upgrade? {
+        guard request.httpMethod ?? "GET" == "GET", let url = request.url, let host = url.host()?.lowercased(),
+              tried?.hosts.contains(host) != true,
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.scheme = "https"
+        if parts.port == 80 { parts.port = nil }
+        guard let to = parts.url else { return nil }
+        return Upgrade(to: to, hosts: (tried?.hosts ?? []).union([host]))
+    }
     /// Main-frame loads started, so a late answer acts only on the load it was about.
     private var loads = 0
     /// The main-frame load on its way: a late end of the one before it doesn't end this one.
@@ -150,10 +164,12 @@ enum SitePrefs {
     private var declined: Set<String> = []
     /// The page load under way began with a tap (or in the address bar), so a download it turns into asks even after a Cancel.
     private(set) var tapped = false
+    /// The same for the last load in a frame: many sites download through a hidden one.
+    private(set) var frameTapped = false
     /// Another app only opens once you say so, as in Safari's "Open in …?". A tap always gets
     /// the question, even after a Cancel; a page sending itself there (a script, a redirect)
     /// asks only until you cancel once. A frame that nobody activated never does. "Tapped" is a
-    /// link or form navigation the user started (`userInitiated`), wherever the server sends it
+    /// link, form or button the user pressed (`userInitiated`), wherever the server sends it
     /// on to: a script's `a.click()` is a link navigation too, but counts as the page's own.
     nonisolated static func appLink(tapped: Bool, fromMainFrame: Bool, toMainFrame: Bool) -> AppLink {
         tapped || toMainFrame ? .ask : .cancel
@@ -180,7 +196,8 @@ enum SitePrefs {
         return a.host(percentEncoded: false)?.lowercased() == b.host(percentEncoded: false)?.lowercased() && port(a) == port(b)
     }
     static func tapped(_ action: WKNavigationAction) -> Bool {
-        [.linkActivated, .formSubmitted].contains(action.navigationType) && userInitiated(action)
+        // `.other`: a button whose script goes there (`location.href = …`). WebKit carries your tap along with it.
+        [.linkActivated, .formSubmitted, .other].contains(action.navigationType) && userInitiated(action)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
@@ -204,19 +221,43 @@ enum SitePrefs {
         // What you typed, reloaded or tapped open in a new window asks as a tap does. Spent on this
         // load: one that never commits (a cancelled download) would leave the page free to ask again.
         if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action) {
-            let vouched = [.other, .reload].contains(action.navigationType) && Self.sameSite(url, tab?.typed)
+            let vouched = [.other, .reload, .formResubmitted, .backForward].contains(action.navigationType) && Self.sameSite(url, tab?.typed)
             if vouched { tab?.typed = nil }
             tapped = vouched || Self.tapped(action)
             if tapped { declined = [] }
+        } else if action.targetFrame?.isMainFrame == false, !Self.isRedirect(action) {
+            frameTapped = Self.tapped(action)
         }
         // Only the portal check and its redirects skip the question: anything else this tab loads ends the chain.
         if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action), url.host()?.lowercased() != CaptivePortal.probe.host() {
             portalChain = false
         }
+        // Any load but that try, and where it is sent on to, ends it.
+        if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action), url != upgrade?.to { upgrade = nil }
         if action.targetFrame?.isMainFrame != false, url.scheme?.lowercased() == "http",
            let host = url.host()?.lowercased(), !insecureAllowed(host) {
-            // A plain http page asks first, rather than load without a word or fail.
             decisionHandler(.cancel, preferences)
+            // A frame's link to a new window gets a tab, as its https links do: it may not take the page it sits in along.
+            if action.targetFrame == nil, !action.sourceFrame.isMainFrame, action.request.httpMethod ?? "GET" == "GET" {
+                return PopupOpener.shared.openInNewTab(url, true)
+            }
+            // A page that takes itself from https back to http is asked about, or the two would go round for good.
+            let from = webView.backForwardList.currentItem?.url
+            let sentBack = !tapped && from?.scheme?.lowercased() == "https" && Self.related(host, from?.host())
+            // Nor on a network still waiting for its login: every https load fails there. Going back is no new page.
+            if !sentBack, action.navigationType != .backForward, !CaptivePortal.active, let next = Self.upgrade(action.request, after: upgrade) {
+                upgrade = next
+                // The load below no longer carries the tap that asked for it.
+                if tapped { tab?.typed = next.to; tab?.guessed = false }
+                var request = action.request
+                request.url = next.to
+                request.mainDocumentURL = next.to
+                // As on the Mac: a site that never answers there would take a minute to say so.
+                request.timeoutInterval = 15
+                webView.load(request)
+                return
+            }
+            // A plain http page asks first, rather than load without a word or fail.
             // A page's own navigation is hushed after a Cancel; yours always asks.
             askInsecure(host, tapped: tapped) { [weak webView] in webView?.load(action.request) }
             return
@@ -231,10 +272,36 @@ enum SitePrefs {
                 : desktop == false && UIDevice.current.userInterfaceIdiom == .pad ? Tab.padUserAgent : nil
             if webView.customUserAgent != agent { webView.customUserAgent = agent }
         }
+        if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action), Self.sendsFormAgain(action) {
+            return sendFormAgain(action, in: webView) { decisionHandler($0 ? Self.allowHere : .cancel, preferences) }
+        }
         guard action.shouldPerformDownload else { return decisionHandler(Self.allowHere, preferences) }
         // The name it saves under (the link's download attribute, the server's Content-Disposition)
         // is only known once the download starts: the question waits for it (see `didBecome`).
         decisionHandler(questions.wouldAsk(tapped: Self.tappedDownload(action)) ? .download : .cancel, preferences)
+    }
+    /// As on the Mac (`NavigationState`): iOS 27 reports a form's page loaded again as a reload.
+    private static func sendsFormAgain(_ action: WKNavigationAction) -> Bool {
+        action.navigationType == .formResubmitted
+            || action.navigationType == .reload && !["GET", "HEAD"].contains(action.request.httpMethod?.uppercased() ?? "GET")
+    }
+    /// A form's page loaded again sends the form again, an order twice: only once you say so. One iOS
+    /// ended or put away comes back by its address, with no question; so does one that may not ask now.
+    private func sendFormAgain(_ action: WKNavigationAction, in webView: WKWebView, then answer: @escaping @MainActor (Bool) -> Void) {
+        guard tab?.returning != true, webView.window != nil, questions.mayAsk(tapped: tapped) else {
+            answer(false)
+            // Not a page that reloads itself, which has not started a load yet: what it shows, a receipt say, stays.
+            if let url = action.request.url,
+               tab?.returning == true || !questions.showing && (tab?.provisional == true || url != webView.url) { webView.load(URLRequest(url: url)) }
+            return
+        }
+        let ask = UIAlertController(title: "Send this form again?",
+                                    message: "This page was created by submitting a form. Continuing will send the form again and may repeat a purchase or another action.",
+                                    preferredStyle: .alert)
+        let done = Once { [weak self] yes in self?.questions.answered(yes: yes); answer(yes) }
+        ask.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in MainActor.assumeIsolated { done(false) } })
+        ask.addAction(UIAlertAction(title: "Send Again", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
+        Self.show(ask, done)
     }
     private static func tappedDownload(_ action: WKNavigationAction) -> Bool {
         action.navigationType == .linkActivated && userInitiated(action)
@@ -322,9 +389,10 @@ enum SitePrefs {
         let attachment = ((response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased().hasPrefix("attachment")
         guard attachment || !response.canShowMIMEType else { return decisionHandler(.allow) }
         // Sites download through a hidden frame too; that one goes by where the file comes from.
-        let main = response.isForMainFrame
+        let main = response.isForMainFrame, asked = main ? tapped : frameTapped
+        if !main { frameTapped = false }   // one tap, one question: a page can hold many frames ready
         confirmDownload(Downloads.suggested(response.response.suggestedFilename),
-                        from: (main ? webView.url : response.response.url)?.host(), tapped: main && tapped) { decisionHandler($0 ? .download : .cancel) }
+                        from: (main ? webView.url : response.response.url)?.host(), tapped: asked) { decisionHandler($0 ? .download : .cancel) }
     }
     /// A link's download asks once WebKit names the file, so the question shows the name it saves under.
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -440,17 +508,17 @@ enum SitePrefs {
         ask.addAction(UIAlertAction(title: "Continue", style: .default) { _ in MainActor.assumeIsolated { done(true) } })
         Self.show(ask, done)
     }
-    /// An address typed without a scheme goes to https first. When nothing answers there (the
-    /// site has no https at all), offer its plain http version, as Safari does. Only then: a
-    /// link, a bookmark or a restored tab that fails stays failed.
+    /// An address typed without a scheme, or a plain http link, goes to https first. When nothing answers there (the
+    /// site has no https at all), offer its plain http version, as Safari does. Only then: an
+    /// https link, a bookmark or a restored tab that fails stays failed.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         if navigation === started { started = nil; tab?.provisional = false }
         // Replaced by a newer load (typed, or a policy change): the markers are that load's now.
         let e = error as NSError
         if (e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
         // Spent on the first failure, so the http load WebKit upgrades back to https (HSTS) can't fall back again.
-        let guessed = tab?.guessed == true
-        tab?.typed = nil; tab?.guessed = false
+        let guessed = tab?.guessed == true, upgraded = upgrade
+        tab?.typed = nil; tab?.guessed = false; upgrade = nil
         portalChain = false
         let tapped = tapped
         // The check takes up to 5 s: by then you may have gone elsewhere, and this tab is left alone.
@@ -480,7 +548,8 @@ enum SitePrefs {
             return true
         }, otherwise: { [weak self] in
             guard let self, let webView = still() else { return }
-            if !guessed || !self.offerHTTP(after: e, in: webView) { self.tellFailed(e, in: webView, tapped: tapped) }
+            let http = failed.map { upgraded?.hosts.contains($0) == true } ?? false
+            if !(guessed || http) || !self.offerHTTP(after: e, in: webView, linked: http, tapped: tapped) { self.tellFailed(e, in: webView, tapped: tapped) }
         })
     }
     /// The page never came: say why, rather than leave a blank or unchanged page. Hushed like a
@@ -496,18 +565,24 @@ enum SitePrefs {
         tell.addAction(UIAlertAction(title: "OK", style: .default) { _ in MainActor.assumeIsolated { done(false) } })
         Self.show(tell, done)
     }
-    /// False when http isn't worth trying.
-    private func offerHTTP(after error: NSError, in webView: WKWebView) -> Bool {
-        guard error.domain == NSURLErrorDomain, Self.httpFallbackCodes.contains(error.code),
+    /// The plain http address to go to after `error`, or nil when that isn't worth trying. `linked`: http is what
+    /// was asked for, so a certificate error leads there too, as it does for a router, whose own certificate no
+    /// phone trusts. A port that was typed answers one or the other, so not then.
+    nonisolated static func httpVersion(after error: NSError, linked: Bool) -> URL? {
+        guard error.domain == NSURLErrorDomain,
               let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL, url.scheme?.lowercased() == "https",
-              let host = url.host()?.lowercased(),
-              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+              let host = url.host(), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let anyFailure = linked || (url.port == nil && SitePrefs.isLocal(host))
+        guard anyFailure ? CaptivePortal.mayBePortal(error) : httpFallbackCodes.contains(error.code) else { return nil }
         parts.scheme = "http"
         if parts.port == 443 { parts.port = nil }
-        guard let http = parts.url else { return false }
+        return parts.url
+    }
+    private func offerHTTP(after error: NSError, in webView: WKWebView, linked: Bool, tapped: Bool) -> Bool {
+        guard let http = Self.httpVersion(after: error, linked: linked), let host = http.host()?.lowercased() else { return false }
         // Asked first, never swapped without a word.
         if SitePrefs.isLocal(host) { webView.load(URLRequest(url: http)); return true }
-        askInsecure(host, title: "Open the not secure version?", tapped: true) { [weak webView] in webView?.load(URLRequest(url: http)) }
+        askInsecure(host, title: "Open the not secure version?", tapped: tapped) { [weak webView] in webView?.load(URLRequest(url: http)) }
         return true
     }
     /// Nothing answered on https. Not a certificate error: that's someone answering, maybe not the site.
@@ -523,15 +598,18 @@ enum SitePrefs {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         started = nil; tab?.provisional = false
         questions.committed()
-        tab?.typed = nil; tab?.guessed = false
+        tab?.typed = nil; tab?.guessed = false; upgrade = nil
         portalChain = false
-        tab?.recoverWhenShown = false
+        tab?.recoverWhenShown = false; tab?.returning = false
         // A new page starts with the bar out, whatever the last one's scroll left it at.
         tab?.collapsed = false
         // Its url already names a load asked for since this one started; the list has this page,
         // also after a redirect.
         let url = webView.url == address ? webView.url : webView.backForwardList.currentItem?.url ?? webView.url
-        if let url { tab?.commit(url, title: webView.title) }
+        guard let url else { return }
+        tab?.commit(url, title: webView.title)
+        // Before the page draws, or its text changes size under your eyes once the last advert is in.
+        SitePrefs.applyZoom(tab?.zoom ?? SitePrefs.zoom(url), to: webView)
     }
     /// The page's web content process went away (memory pressure, a crash): the tab on screen
     /// reloads now; one out of view reloads when it's next shown, rather than staying blank.
@@ -550,6 +628,11 @@ enum SitePrefs {
 @MainActor @Observable final class Downloads {
     static let shared = Downloads()
     static let folder = URL.documentsDirectory.appending(path: "Downloads")
+    /// What has arrived of a file so far, each in a folder of its own: a file cut short never
+    /// looks like a whole one in the Files app.
+    static let partial = FileManager.default.temporaryDirectory.appending(path: "Downloads")
+    /// Those of a Vane that was closed meanwhile can't go on.
+    private init() { try? FileManager.default.removeItem(at: Self.partial) }
     struct Item: Identifiable {
         let id = UUID()
         var name: String
@@ -622,10 +705,25 @@ enum SitePrefs {
 
     fileprivate func finished(_ download: WKDownload) {
         // A server that won't go on answers too, and WebKit takes that answer for the file.
-        if let was = running[ObjectIdentifier(download)], Self.size(was.file) < was.had { return failed(download, resumeData: nil) }
+        let was = running[ObjectIdentifier(download)]
+        if let was, Self.size(was.file) < was.had { return failed(download, resumeData: nil) }
+        if let file = was?.file {
+            guard let saved = Self.keep(file) else { return failed(download, resumeData: nil) }
+            update(download) { $0.name = saved.lastPathComponent; $0.file = saved }
+        }
         if isCurrent(download) { UINotificationFeedbackGenerator().notificationOccurred(.success) }
         update(download) { $0.progress = 1 }
         end(download)
+    }
+    /// Whole now: into Downloads, under a name nothing there has yet.
+    private static func keep(_ file: URL) -> URL? {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (stem, ext) = FileName.parts(file.lastPathComponent)
+        var saved = folder.appending(path: stem + ext), n = 2
+        while FileManager.default.fileExists(atPath: saved.path) { saved = folder.appending(path: "\(stem) \(n)\(ext)"); n += 1 }
+        guard (try? FileManager.default.moveItem(at: file, to: saved)) != nil else { return nil }
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        return saved
     }
     fileprivate func failed(_ download: WKDownload, resumeData: Data?) {
         // Failed before there was a name to ask about: a link you tapped says so and offers
@@ -641,8 +739,8 @@ enum SitePrefs {
         let resumeData = resumeData == nil ? nil : was.data ?? resumeData
         // Only a plain request can be asked again; a page's own blob: is gone with the page.
         let again = was.request?.httpMethod ?? "GET" == "GET" && ["http", "https"].contains(was.request?.url?.scheme?.lowercased() ?? "")
-        // Can't be continued, so what arrived is no use, and a retry wants its name.
-        if resumeData == nil, let file = was.file { try? FileManager.default.removeItem(at: file) }
+        // Can't be continued, so what arrived is no use.
+        if resumeData == nil, let file = was.file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         update(download) { item in
             item.failed = true; item.file = nil
             guard resumeData != nil || again else { return }
@@ -667,8 +765,10 @@ enum SitePrefs {
         else if let request = was.request { web.startDownload(using: request, completionHandler: started) }
     }
 
-    fileprivate func destination(_ download: WKDownload, suggestedFilename: String) async -> URL? {
+    fileprivate func destination(_ download: WKDownload, response: URLResponse, suggestedFilename: String) async -> URL? {
         if let file = running[ObjectIdentifier(download)]?.file { return file }
+        // What comes with an error is the site's own page about it, not the file: as on the Mac.
+        if let status = (response as? HTTPURLResponse)?.statusCode, status >= 400 { failed(download, resumeData: nil); return nil }
         let last = Self.suggested(suggestedFilename)
         let name = running[ObjectIdentifier(download)]?.approved ?? (last.isEmpty ? "Download" : last)
         if let ask = asks.removeValue(forKey: ObjectIdentifier(download)) {
@@ -679,16 +779,15 @@ enum SitePrefs {
             // Broken off while the question was up: nothing more comes of this one, only its Retry.
             if broke { failed(download, resumeData: nil); return nil }
         }
-        try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         let (stem, ext) = FileName.parts(name)
-        var file = Self.folder.appending(path: stem + ext), n = 2
-        // One still starting has no file on disk yet: two "report.pdf" at once must not share one.
-        while FileManager.default.fileExists(atPath: file.path) || running.values.contains(where: { $0.file == file }) {
-            file = Self.folder.appending(path: "\(stem) \(n)\(ext)"); n += 1
+        let file = Self.partial.appending(path: UUID().uuidString).appending(path: stem + ext)
+        // Without its folder WebKit would drop the download and never say so.
+        guard (try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil else {
+            failed(download, resumeData: nil); return nil
         }
         running[ObjectIdentifier(download)]?.file = file
         running[ObjectIdentifier(download)]?.approved = name
-        update(download) { $0.name = file.lastPathComponent; $0.file = file }
+        update(download) { $0.name = file.lastPathComponent }
         return file
     }
     /// Finished or failed: stop watching it.
@@ -708,7 +807,7 @@ private final class DownloadDelegate: NSObject, WKDownloadDelegate {
     weak var downloads: Downloads?
     init(_ downloads: Downloads) { self.downloads = downloads }
     @MainActor func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
-        await downloads?.destination(download, suggestedFilename: suggestedFilename)
+        await downloads?.destination(download, response: response, suggestedFilename: suggestedFilename)
     }
     @MainActor func downloadDidFinish(_ download: WKDownload) {
         downloads?.finished(download)
@@ -770,7 +869,7 @@ struct DownloadPill: View {
     }
 }
 
-/// Points the camera at a QR code; a link opens, anything else is searched.
+/// Points the camera at a QR code (see `Browser.scanned`).
 struct QRScanner: UIViewControllerRepresentable {
     /// Not `isAvailable`, which is false until you have allowed the camera once: the button asks.
     static var available: Bool {

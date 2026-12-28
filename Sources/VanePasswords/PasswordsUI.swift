@@ -122,6 +122,8 @@ import VaneSettingsKit
             if unlocked, let problem = problem ?? deletion.failure ?? metadata.error {
                 Text(problem).font(Look.text).foregroundStyle(Look.warning)
                     .fixedSize(horizontal: false, vertical: true)
+                    // A list that did not load; `fail` and the deletion say theirs themselves.
+                    .onAppear { if self.problem == nil, deletion.failure == nil { axAnnounce(problem) } }
                 Button("Refresh passwords") { deletion.failure = nil; reload() }
             }
         }
@@ -346,7 +348,7 @@ import VaneSettingsKit
         } else if groups.isEmpty && neverShown.isEmpty {
             VStack(spacing: Look.inset) {
                 Image(systemName: searching ? "magnifyingglass" : "key.fill")
-                    .font(.system(size: 28)).foregroundStyle(Look.inkSecondary)
+                    .font(.system(size: 28)).foregroundStyle(Look.inkSecondary).accessibilityHidden(true)
                 Text(searching ? "No passwords found" : "Your passwords in one place")
                     .font(Look.heading)
                 quiet(searching ? "Try another website or username."
@@ -523,7 +525,7 @@ import VaneSettingsKit
         if host == nil && focusSearch { searchFocused = true }
     }
 
-    private func say(_ text: String) { feedback = text; feedbackID = UUID() }
+    private func say(_ text: String) { feedback = text; feedbackID = UUID(); axAnnounce(text) }
 
     private func fail(_ why: String) { problem = why; axAnnounce(why) }
 
@@ -574,7 +576,6 @@ import VaneSettingsKit
     private func copyPassword(_ login: Passwords.Login) {
         if let shown = secrets.revealed[login.id] {
             copy(shown, secret: true)
-            axAnnounce("Password copied.")
             return
         }
         let scope = profileID, context = secrets.secretContext
@@ -583,7 +584,6 @@ import VaneSettingsKit
             guard ok else { fail("Authentication was not completed. Try again and use your Mac login password if Touch ID is unavailable."); return }
             guard let plain = readPassword(login, profileID: scope) else { return }
             copy(plain, secret: true)
-            axAnnounce("Password copied.")
         }
     }
 
@@ -821,7 +821,7 @@ struct PasswordAddForm: View {
                                                 .lineLimit(1).truncationMode(.middle)
                                         }
                                         Spacer()
-                                        Image(systemName: "chevron.right").foregroundStyle(Look.inkTertiary)
+                                        Image(systemName: "chevron.right").foregroundStyle(Look.inkTertiary).accessibilityHidden(true)
                                     }
                                     .padding(Look.cardInset).frame(maxWidth: .infinity, alignment: .leading)
                                     .background(selected == group.host ? chromeTheme.accentSelected : .clear)
@@ -860,7 +860,9 @@ struct PasswordAddForm: View {
     private func moveSite(_ delta: Int) -> KeyPress.Result {
         let hosts = groups.map(\.host)
         guard !hosts.isEmpty else { return .ignored }
-        selected = PasswordsPane.move(selected, in: hosts, by: delta)
+        let next = PasswordsPane.move(selected, in: hosts, by: delta)
+        selected = next
+        if let next { axAnnounce(next) }
         return .handled
     }
 }

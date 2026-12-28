@@ -383,7 +383,7 @@ struct PasswordOffer: View {
 
     var body: some View {
         Group {
-            if let offer = tab.pendingSave {
+            if let offer = tab.pendingSave, !offer.refused {
                 PasswordOfferCard(offer: offer, profileID: tab.profileID,
                     problem: tab.passwordSaveProblem,
                     dismiss: { tab.pendingSave = nil }, save: { tab.confirmSaveAsync() },

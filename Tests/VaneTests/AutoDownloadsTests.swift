@@ -1,6 +1,7 @@
 import WebKit
 import XCTest
 @testable import vane
+import VaneCore
 
 @MainActor final class AutoDownloadsTests: XCTestCase {
     func testOnePerInputThenAskOnceAndTheAnswerHolds() {
@@ -22,6 +23,41 @@ import XCTest
         s?.verdict = true
         XCTAssertEqual(AutoDownloads.decide(&s, input: 3, document: s!.document), .allow)
         XCTAssertEqual(AutoDownloads.decide(&s, input: 3, document: s!.document), .allow, "allowed pages download freely")
+    }
+
+    /// WebKit drops a page's open decision when the page goes on to its next file.
+    func testFilesStartedDuringTheQuestionGoAheadAndWaitForTheAnswer() {
+        for answer in [true, false] {
+            let tab = Tab(isPrivate: true, profileID: UUID()), web = WKWebView()
+            tab.autoDownloads = AutoDownloads.State(input: AutoDownloads.lastInput, document: tab.committedDocument, count: 1, asking: true)
+            var told: [Bool] = [], later: [Bool] = []
+            for _ in 0..<3 {
+                let decision = NSObject(), download = NSObject()
+                AutoDownloads.gate(tab, web: web, decision: decision) { told.append($0) }
+                DownloadAnswer.pass(from: decision, to: download)
+                DownloadAnswer.wait(download) { later.append($0) }
+            }
+            XCTAssertEqual(told, [true, true, true])
+            XCTAssertEqual(later, [], "none has a place on disk yet")
+            AutoDownloads.settle(tab.id, answer)
+            XCTAssertEqual(later, [answer, answer, answer])
+        }
+        var plain: Bool?
+        DownloadAnswer.wait(NSObject()) { plain = $0 }
+        XCTAssertEqual(plain, true, "one that never had to wait goes on at once")
+    }
+
+    /// A page already open that a link names comes forward, but not from a click that asked to stay.
+    func testAClickForALinkOfItsOwnBringsNoOtherPageForward() throws {
+        func press(_ type: NSEvent.EventType, _ modifiers: NSEvent.ModifierFlags) throws -> Bool {
+            AutoDownloads.note(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: modifiers,
+                timestamp: AutoDownloads.lastInput, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            return AutoDownloads.lastInputOpensElsewhere
+        }
+        XCTAssertTrue(try press(.leftMouseDown, .command))
+        XCTAssertFalse(try press(.leftMouseDown, []))
+        XCTAssertTrue(try press(.otherMouseDown, []))
+        XCTAssertFalse(try press(.leftMouseDown, .capsLock))
     }
 
     func testOnlyInputToThePagesOwnWindowWhileItIsShowingCounts() {

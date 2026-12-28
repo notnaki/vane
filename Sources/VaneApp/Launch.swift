@@ -139,6 +139,8 @@ if args.first == "import" {
     FilterSubscriptions.shared.start()
     LocalFilterSources.shared.start()
 
+    let afterUpdate = Prefs.restoresAfterUpdate
+    Prefs.restoresAfterUpdate = false
     // `vane <url>` beats a restored session; otherwise pick up where the user left off. The url
     // is routed exactly as a link from any other app is, so `open -a Vane <url>` and a click in
     // Mail land in the same place — a Little Arc, or a window with the page in it.
@@ -150,7 +152,9 @@ if args.first == "import" {
     } else if backupLaunchResult == .restored {
         if !Session.restore() { Windows.open() }
     // Whoever chose to be asked after a crash is, also with reopening at launch off.
-    } else if !(Prefs.restoreSession || (Crash.crashed && Prefs.afterCrash == "ask")) || !Crash.offerRestore() {
+    } else if !(Prefs.restoreSession || afterUpdate || (Crash.crashed && Prefs.afterCrash == "ask")) || !Crash.offerRestore() {
+        // What was open before is not coming back, so an update later has only today's windows to reopen.
+        Session.closedProfiles.formUnion(ProfileManager.shared.profiles.map(\.id))
         Windows.open()
     }
 

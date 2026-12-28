@@ -33,9 +33,7 @@ extension ProfileManager {
             Suspension.SpaceState.remove(space: id, profileID: destination, in: directory)
             return nil
         }
-        for kind in [TabKind.pinned, .today] {
-            let old = TabStore.shapeKey(kind, space: id, profileID: source)
-            let new = TabStore.shapeKey(kind, space: id, profileID: destination)
+        for (old, new) in zip(TabStore.spaceKeys(id, profileID: source), TabStore.spaceKeys(id, profileID: destination)) {
             if let shape = defaults.data(forKey: old) { defaults.set(shape, forKey: new) }
             else { defaults.removeObject(forKey: new) }
             defaults.removeObject(forKey: old)
@@ -82,9 +80,7 @@ extension ProfileManager {
             await Suspension.SpaceState.removeAsync(space: id, profileID: destination, in: directory)
             return nil
         }
-        for kind in [TabKind.pinned, .today] {
-            let old = TabStore.shapeKey(kind, space: id, profileID: source)
-            let new = TabStore.shapeKey(kind, space: id, profileID: destination)
+        for (old, new) in zip(TabStore.spaceKeys(id, profileID: source), TabStore.spaceKeys(id, profileID: destination)) {
             if let shape = defaults.data(forKey: old) { defaults.set(shape, forKey: new) }
             else { defaults.removeObject(forKey: new) }
             defaults.removeObject(forKey: old)

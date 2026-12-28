@@ -190,6 +190,17 @@ import XCTest
         XCTAssertFalse(HTTPSOnly.blocksDownload(plain, profileID: profile))
     }
 
+    func testABlockedDownloadIsListedAndCanBeRetried() throws {
+        let manager = Downloads(profileID: UUID(), directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("vane-blocked-\(UUID())", isDirectory: true), sandboxed: true)
+        defer { try? FileManager.default.removeItem(at: manager.directory) }
+        let item = try XCTUnwrap(manager.block(URL(string: "http://files.example/report.pdf")!, named: ".report.pdf", from: nil))
+        XCTAssertEqual(manager.items.map(\.name), ["report.pdf"])
+        guard case .failed(let reason) = item.state else { return XCTFail("not failed") }
+        XCTAssertTrue(reason.hasPrefix("HTTPS-Only blocked this download"))
+        XCTAssertTrue(manager.canRetry(item), "Retry asks over https")
+    }
+
     func testResumeChecksTheRedirectedTransferAndKeepsItOnDisk() throws {
         let suite = "vane-download-transfer-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

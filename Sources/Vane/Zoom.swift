@@ -163,6 +163,11 @@ import WebKit
     /// this is also how a user removes an entry without opening any list.
     package static func reset(_ tab: Tab)   { move(tab) { _ in normal } }
 
+    /// An extension's `tabs.setZoom`, where 0 is the default, as in Chrome.
+    static func set(_ level: Double, on tab: Tab) {
+        move(tab) { _ in level > 0 ? min(max(level, ladder[0]), ladder[ladder.count - 1]) : normal }
+    }
+
     private static func move(_ tab: Tab, _ next: (Double) -> Double) {
         guard zoomable(tab), let web = tab.existingWeb else { return }
         let level = next(web.pageZoom)

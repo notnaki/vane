@@ -190,7 +190,7 @@ private struct BookmarkManagerView: View {
     private func locationRow(_ title: String, icon: String, value: BookmarkLocation) -> some View {
         Button { location = value } label: {
             HStack(spacing: Look.inset) {
-                Image(systemName: icon).frame(width: 16)
+                Image(systemName: icon).frame(width: 16).accessibilityHidden(true)
                 Text(title).lineLimit(1)
                 Spacer()
             }
@@ -202,12 +202,13 @@ private struct BookmarkManagerView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain).padding(.horizontal, Look.inset / 2)
+        .accessibilityAddTraits(location == value ? .isSelected : [])
     }
 
     private var header: some View {
         VStack(spacing: Look.cardInset) {
             HStack(spacing: Look.inset) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Look.inkSecondary)
+                Image(systemName: "magnifyingglass").foregroundStyle(Look.inkSecondary).accessibilityHidden(true)
                 TextField("Search bookmarks", text: $query).textFieldStyle(.plain)
                     .focused($searchFocused)
                     .accessibilityLabel("Search bookmarks")

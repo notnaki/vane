@@ -305,6 +305,16 @@ public struct ICloudRecord: Codable, Equatable, Sendable {
         let (left, right) = sinceBirth(lhs, rhs)
         guard let l = left.latest, let r = right.latest else { return left.latest != nil }
         if l != r { return ICloudVersion.preferred(l, r) == l }
+        // Both have the newest edit when one is Vane 0.3.1's mix of two boards, the newer of every
+        // field. It makes that again whenever it gets another, so with any other choice the two
+        // versions would send theirs back and forth for good.
+        func isNewest(_ side: Self, _ other: Self) -> Bool {
+            side.fields.allSatisfy { key, field in
+                other.fields[key].map { ICloudVersion.preferred(field.version, $0.version) == field.version } ?? true
+            }
+        }
+        let leads = isNewest(left, right)
+        if leads != isNewest(right, left) { return leads }
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         guard let l = try? encoder.encode(lhs), let r = try? encoder.encode(rhs) else { return true }
         return !l.lexicographicallyPrecedes(r)
@@ -366,6 +376,8 @@ public struct ICloudExchange: Sendable {
     /// False when iCloud holds more than one exchange brings in: `received` is only part of
     /// it, nothing was sent, and the caller applies it without joining and syncs again.
     public var complete = true
+    /// Why nothing was sent, though what was received is whole. The caller applies that, then reports this.
+    public var unsent: ICloudFailure?
     public init(received: [ICloudRecord] = [], acknowledged: [ICloudRecord] = [], state: Data? = nil, reset: Set<ICloudCategory> = [], epochs: [ICloudCategory: String] = [:], modified: [String: Date] = [:]) {
         self.received = received; self.acknowledged = acknowledged; self.state = state; self.reset = reset; self.epochs = epochs; self.modified = modified
     }

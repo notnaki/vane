@@ -153,7 +153,7 @@ import WebKit
         // Back where it was, with its back and forward list: a reopened tab, one put away under
         // memory pressure, or one from before a relaunch. Otherwise its address, fresh.
         // A script's window is loaded by WebKit, or by the script.
-        if let state = restoreState ?? Self.savedState(id) { web.interactionState = state }
+        if let state = restoreState ?? Self.savedState(id) { returning = true; web.interactionState = state }
         // Also when that list has no page in it, as an earlier version saved for one that never opened.
         if popup == nil, web.backForwardList.currentItem == nil { web.load(URLRequest(url: url)) }
         restoreState = nil
@@ -299,12 +299,16 @@ import WebKit
     }
 
     /// Reload, for the page on screen; a tab whose first load failed has none, so it loads its address again.
+    /// One whose process died, or that couldn't load after a relaunch, has no address left but keeps its
+    /// place in the list: going there brings its scroll position back, and doesn't list it twice.
     func reload(keepingReader: Bool = false) {
         // The article is the old copy's.
         if !keepingReader { reading = nil }
         // Asked for here, so its questions ask even after a Cancel.
         typed = webView.url ?? url; guessed = false
-        if webView.url != nil { webView.reload() } else { webView.load(URLRequest(url: url)) }
+        if webView.url != nil { webView.reload() }
+        else if let page = webView.backForwardList.currentItem { returning = true; webView.go(to: page) }
+        else { webView.load(URLRequest(url: url)) }
     }
 
     /// Find on Page searches the page itself, so Reader steps aside.
@@ -334,6 +338,8 @@ import WebKit
     var isFullscreen: Bool { view.map { $0.fullscreenState != .notInFullscreen } ?? false }
     func leaveFullscreen() { if isFullscreen { view?.closeAllMediaPresentations {} } }
 
+    /// The page is loading again because iOS ended it or put it away, not because you asked.
+    @ObservationIgnored var returning = false
     /// Set when the web content process died while the tab was out of view.
     @ObservationIgnored var recoverWhenShown = false
     @ObservationIgnored private var lastRecovery = Date.distantPast
@@ -474,20 +480,38 @@ struct Article: Hashable, Identifiable {
     /// if real articles come out wrong.
     static let script = """
     const candidates = new Map();
+    // Folded away, as Wikipedia's sections are on a phone, is still there to read; hidden is not.
+    const shown = p => p.checkVisibility() || !!p.closest('details,[hidden="until-found" i],[class*="collapsible" i]');
     for (const p of document.querySelectorAll('p')) {
-      const parent = p.parentElement; if (!parent) continue;
+      const parent = p.parentElement; if (!parent || !shown(p)) continue;
       candidates.set(parent, (candidates.get(parent) || 0) + p.innerText.trim().length);
     }
     let best = null, score = 0;
     for (const [node, length] of candidates) if (length > score) { best = node; score = length; }
     if (!best) return null;
+    // Pictures, adverts and section boxes cut many articles into pieces, each the parent of its own
+    // paragraphs: then the smallest box with nearly all of them, in <article> or, without one, <main>.
+    // Not on a front page, a list of other articles.
+    const articles = document.querySelectorAll('article'), within = best.closest('article');
+    const scope = within || (articles.length > 1 ? null : document.querySelector('main,[role=main]') || articles[0]);
+    if (scope && location.pathname !== '/') {
+      const inside = [...scope.querySelectorAll('p')].filter(p => {
+        const beside = p.closest('a,nav,aside,footer,form,[role=navigation],#comments,.comments');
+        return (!beside || beside.contains(scope)) && shown(p);
+      }).map(p => [p, p.innerText.trim().length]);
+      const text = box => inside.reduce((sum, [p, length]) => sum + (box.contains(p) ? length : 0), 0);
+      const all = text(scope);
+      if (text(best) < all * (within ? 0.8 : 0.7)) {
+        for (let box = scope; box; box = [...box.children].find(child => text(child) >= all * 0.9)) best = box;
+      }
+    }
     const blocks = [];
     let whole = null;  // the last text taken: a quote's or a list item's paragraphs are in it already
     for (const node of best.querySelectorAll('h1,h2,h3,h4,p,li,blockquote,pre')) {
       // Only inside the article: a page wrapper with a generic class like sidebar must not hide it all.
       const skip = node.closest('nav,aside,footer,form,figure figcaption,#toc,.toc,.vector-toc,[role=navigation],.navbox,.reflist,.mw-editsection,.infobox,.hatnote,.sidebar,.metadata');
       if (skip && best.contains(skip)) continue;
-      if (whole?.contains(node)) continue;
+      if (whole?.contains(node) || (node.tagName !== 'LI' && !shown(node))) continue;
       // An item with a list of its own: its words here, that list's items after it.
       const lists = node.tagName === 'LI' ? [...node.querySelectorAll('ul,ol')].filter(l => l.parentElement.closest('li') === node) : [];
       if (lists.length && [...node.querySelectorAll('p')].some(p => p.closest('li') === node)) continue;
@@ -909,6 +933,14 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         if let url, url == Self.guess(text) { selected?.guessed = true }
     }
 
+    /// A scanned code: an address opens, anything else (a Wi-Fi network, a contact) waits in the field to be read first.
+    func scanned(_ code: String) {
+        let search = destination(for: code) == engine.url(for: code.trimmingCharacters(in: .whitespacesAndNewlines))
+        if search, Self.otherApp(code) == nil { query = code; unsent = code } else { go(typed: code) }
+    }
+    /// What a code said, which goes to no search engine for its completions while it stands as it is.
+    @ObservationIgnored private(set) var unsent: String?
+
     /// Text from the address field: a URL if it looks like one, otherwise a search.
     func destination(for text: String) -> URL? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -921,18 +953,43 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return AddressText.looksLikeHost(text) ? URL(page: "https://" + text) : nil
     }
+    /// Typed text by its words. The keyboard's own suggestions leave a space after theirs.
+    static func words(_ text: String) -> [Substring] { text.split(whereSeparator: \.isWhitespace) }
+    /// Whether a page's address or title has each of the words, in any order.
+    static func has(_ words: [Substring], _ url: URL, _ title: String) -> Bool {
+        let address = url.absoluteString
+        return words.allSatisfy { address.localizedCaseInsensitiveContains($0) || title.localizedCaseInsensitiveContains($0) }
+    }
     func suggestions(for text: String, limit: Int = 8) -> [Visit] {
-        guard !text.isEmpty else { return [] }
+        let words = Self.words(text)
+        guard !words.isEmpty else { return [] }
         // Not a lazy filter: one that remembers what it saw gives another answer when it is read a second time.
         var seen = Set<URL>(), found: [Visit] = []
         // A page already listed is passed over before its texts are searched again.
-        for visit in allHistory where !seen.contains(visit.url)
-            && (visit.url.absoluteString.localizedCaseInsensitiveContains(text) || visit.title.localizedCaseInsensitiveContains(text)) {
+        for visit in allHistory where !seen.contains(visit.url) && Self.has(words, visit.url, visit.title) {
             seen.insert(visit.url)
             found.append(visit)
             if found.count == limit { break }
         }
         return found
+    }
+    /// What the search sheet lists. When newer pages have filled the list, what was typed as it stands leads:
+    /// a page with those words together, or the front page of the site you are typing. Without it, a
+    /// site you read every day was never offered itself.
+    func matches(for text: String) -> [Visit] {
+        let found = suggestions(for: text), words = Self.words(text)
+        guard found.count == 8, let name = words.first?.lowercased() else { return found }
+        let phrase = [Substring(words.joined(separator: " "))]
+        guard let first = allHistory.first(where: { visit in
+            if words.count > 1 { return Self.has(phrase, visit.url, visit.title) }
+            guard visit.url.path().count < 2, visit.url.query() == nil else { return false }
+            let host = "." + URL.shownHost(visit.url.host()?.lowercased() ?? "")
+            // Not its ending: "co" is not the name of every .com or .com.tr site.
+            guard let at = host.range(of: "." + name)?.lowerBound else { return false }
+            let ending = host.firstRange(of: /\.((com?|org|net|gov|edu|ac)\.[a-z]{2}|[^.]*)$/)!.lowerBound
+            return at == host.startIndex || at < ending
+        }) else { return found }
+        return [first] + found.filter { $0.url != first.url }.prefix(7)
     }
     /// The pages visited last, newest first, each once.
     func recentPages(_ limit: Int) -> [Visit] {
@@ -947,6 +1004,11 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
     func forget(_ visit: Visit) {
         history.removeAll { $0.url == visit.url }
         saveHistory()
+        forgetClosed([visit.url])
+    }
+    /// Closed tabs are history too (`clearHistory`): Reopen Closed Tab has none on a deleted page.
+    private func forgetClosed(_ pages: Set<URL>) {
+        closed.removeAll { pages.contains($0.saved.url.withoutSignIn ?? $0.saved.url) }
     }
 
     /// Takes out visits made here that another device deleted, or cleared with its history.
@@ -955,6 +1017,7 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         // Not to the second: a version before this one dated them when they were published, a moment later.
         history.removeAll { visit in times[visit.url]?.contains { abs($0.at.timeIntervalSince(visit.at)) < 15 } == true }
         saveHistory()
+        forgetClosed(Set(times.keys).subtracting(allHistory.map(\.url)))
     }
 
     /// The tab on screen becomes the favourite's or pin's own, so tapping that link returns to it.
@@ -1239,6 +1302,8 @@ enum SearchEngine: String, CaseIterable, Identifiable {
               // phrase. A path has spaces too: `nas:/My Files`.
               !word.dropLast().contains(":")
                 || (word.endIndex != q.endIndex && !q.contains("/") && !q.contains("\\")),
+              // A scanned Wi-Fi code: not a phrase, though the network's name may have a space in it.
+              !q.lowercased().hasPrefix("wifi:"),
               !AddressText.looksLikeHost(q), Browser.otherApp(q) == nil else { return false }
         // A single word with a dot (a host, a file name) stays here.
         return q.contains(" ") || !q.contains(".")

@@ -83,6 +83,8 @@ package enum MediaTray {
         var next = false
         var prev = false
         var video = false
+        /// Sound of a call, with no pause of the page's own: nothing on the page could start it again.
+        var live = false
 
         /// What the tray shows. Arc puts the track and the artist on one line.
         var line: String {
@@ -131,7 +133,7 @@ package enum MediaTray {
             if let text = native[key] as? NSString, text.length > limit { return nil }
         }
         var payload: [String: Any] = [:]
-        for key in ["source", "title", "artist", "playing", "hasMedia", "ended", "gone", "next", "prev", "video"] {
+        for key in ["source", "title", "artist", "playing", "hasMedia", "ended", "gone", "next", "prev", "video", "live"] {
             if let value = native[key] { payload[key] = value }
         }
         return payload
@@ -149,7 +151,8 @@ package enum MediaTray {
                     playing: playing,
                     next: d["next"] as? Bool ?? false,
                     prev: d["prev"] as? Bool ?? false,
-                    video: d["video"] as? Bool ?? false)
+                    video: d["video"] as? Bool ?? false,
+                    live: d["live"] as? Bool ?? false)
     }
 
     /// The three things the tray can ask the page to do. An enum, so the only strings that
@@ -316,6 +319,8 @@ package enum MediaTray {
         if (latest && latest.isConnected) { return latest; }
         return first;
       }
+      // A call: often one element for each person, and no player on the page to start them again.
+      function live(el) { return !!window.MediaStream && el.srcObject instanceof MediaStream; }
       function report() {
         if (!alive) { return; }
         var m = ms && ms.metadata, e = media();
@@ -330,7 +335,8 @@ package enum MediaTray {
           // A player left in a window that closed is stopped, though WebKit never calls it paused.
           playing: e ? !e.paused && !e.ended && !!e.ownerDocument.defaultView && counts(e) : !!(ms && ms.playbackState === 'playing'),
           next: !!handlers.nexttrack,
-          prev: !!handlers.previoustrack
+          prev: !!handlers.previoustrack,
+          live: !!e && !e.paused && live(e) && !handlers.pause
         });
       }
       document.addEventListener('webkitpresentationmodechanged', function (e) {
@@ -388,7 +394,7 @@ package enum MediaTray {
           for (var list of [videos, audios, popout ? popout.document.querySelectorAll('video, audio') : []]) {
             for (var i = 0; i < list.length; i++) {
               var el = list[i];
-              if (!el.paused && !(window.MediaStream && el.srcObject instanceof MediaStream)) { el.pause(); did = true; }
+              if (!el.paused && !live(el)) { el.pause(); did = true; }
             }
           }
           if (handlers.pause) { try { await handlers.pause({ action: 'pause' }); } catch (_) {} did = true; }
@@ -405,7 +411,7 @@ package enum MediaTray {
             return 'session';
           }
           if (e) {
-            if (action === 'play') { prompted.add(e); await e.play(); } else { e.pause(); }
+            if (action === 'play') { prompted.add(e); await e.play(); } else if (!live(e)) { e.pause(); }
             report();
             return 'element';
           }
@@ -537,7 +543,7 @@ package enum MediaTray {
     func keepsRunning(_ tab: Tab) -> Bool {
         // The in-memory sets first; the tab's own published flags cost a key-path read each.
         isPlaying(tab) || asking.contains(tab.id) || held.contains(tab.id) || tab.inMeetCall || tab.pictureInPicture
-            || TabShares.shared.busy(tab.id)
+            || TabShares.shared.busy(tab.id) || tab.capturing
     }
 
     func handle(_ body: Any, for tab: Tab, from frame: WKFrameInfo) {
@@ -841,6 +847,8 @@ struct MediaTrayView: View {
         let info = media.info(for: tab.id) ?? MediaTray.Info(playing: media.onTray(tab))
         let title = info.title.isEmpty ? TidyTitles.title(for: tab) : info.line
         let expanded = hovered || focused
+        // Closing the card of a call leaves the call as it is.
+        let close = info.live ? "Close player" : "Close player and pause"
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Button {
@@ -860,7 +868,7 @@ struct MediaTrayView: View {
                     glyph("rectangle.on.rectangle", "Show Picture in Picture", enabled: !tab.pictureInPicture) { media.restore(tab) }
                         .frame(width: Look.control)
                 }
-                glyph("xmark", "Close player and pause") { media.dismiss(tab) }
+                glyph("xmark", close) { media.dismiss(tab) }
                     .frame(width: Look.control)
             }
             // Arc: title 15pt in, the close glyph centred over the speaker's column.
@@ -890,7 +898,7 @@ struct MediaTrayView: View {
                 .frame(maxWidth: .infinity)
                 glyph("backward.end.fill", "Previous", enabled: info.prev) { media.send(.prev, to: tab) }
                     .frame(maxWidth: .infinity)
-                glyph(info.playing ? "pause.fill" : "play.fill", info.playing ? "Pause" : "Play") {
+                glyph(info.playing ? "pause.fill" : "play.fill", info.playing ? "Pause" : "Play", enabled: !info.live) {
                     media.send(.playpause, to: tab)
                 }
                 .frame(maxWidth: .infinity)
@@ -916,7 +924,7 @@ struct MediaTrayView: View {
             if info.video, !tab.pictureInPicture {
                 Button("Show Picture in Picture") { media.restore(tab) }
             }
-            Button("Close Player and Pause") { media.dismiss(tab) }
+            Button(info.live ? "Close Player" : "Close Player and Pause") { media.dismiss(tab) }
         }
         // Keyboard and VoiceOver users can reach the same actions without a pointer hover.
         .contextMenu {
@@ -924,7 +932,7 @@ struct MediaTrayView: View {
             if info.video {
                 Button("Show Picture in Picture") { media.restore(tab) }.disabled(tab.pictureInPicture)
             }
-            Button("Close Player and Pause") { media.dismiss(tab) }
+            Button(info.live ? "Close Player" : "Close Player and Pause") { media.dismiss(tab) }
         }
     }
 

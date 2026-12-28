@@ -127,7 +127,15 @@ import AppKit
             seek.maxValue = last
             // Do not overwrite the user's drag with periodic playback reports.
             if !seek.isScrubbing && !(NSApp.currentEvent?.type == .leftMouseDragged) { seek.doubleValue = state.position }
+            describePosition()
         }
+    }
+
+    /// VoiceOver would otherwise read the position as a bare number of seconds.
+    private func describePosition() {
+        guard NSWorkspace.shared.isVoiceOverEnabled else { return }
+        let elapsed = seek.doubleValue - seek.minValue
+        seek.setAccessibilityValueDescription(elapsed < 1e9 ? Duration.seconds(elapsed).formatted(.units(width: .wide)) : nil)
     }
 
     func updateVisibility(pointer: NSPoint) {
@@ -174,6 +182,7 @@ import AppKit
 
     @objc private func seekChanged() {
         guard let tab else { return }
+        describePosition()
         PictureInPicture.control(.seek(seek.doubleValue), tab: tab)
     }
 }

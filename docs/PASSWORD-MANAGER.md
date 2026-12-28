@@ -72,9 +72,12 @@ and origin are rechecked after any prompt, before the secret is read. **Settings
 and applies to the whole app; turning it off asks for the same authentication.
 
 Detection prefers `autocomplete=username`, `current-password`, and `new-password`, then
-conservative field names and email fields. New fields and visibility/type changes are
+conservative field names and email fields. In a form where nothing is named like an
+account, the text field before the password is taken for it, as a guess: what is already
+typed there stays when a login fills. New fields and visibility/type changes are
 rediscovered after a short coalesced delay. Username-first flows retain an account only
 within the same form replacement or one same-origin navigation, for up to two minutes.
+A first step with no form counts too, by Enter or a button labelled next, continue or sign in.
 The account remains attached to that password step for capture after submission.
 
 Visible controls in nested **open** shadow roots use the same chooser, fill, generation
@@ -153,12 +156,18 @@ A form submission can produce an unverified save/update offer. Click Review to c
 the HTTPS website, username and password, then explicitly Save or Update. Return while
 typing in the page does not accept an offer. Submission is not proof that authentication
 succeeded; the offer says so. Visible `aria-invalid` credentials or an alert inside the
-submitted form retract that attempt. Repeated unchanged submissions produce one offer.
+submitted form (unless marked as a success) retract that attempt. Repeated unchanged submissions produce one offer.
+A password scrolled out of sight by the time its button is pressed still counts. When the
+page a sign-in leads to asks for the password again, the offer to replace the saved one goes.
 A fetch-based form is captured on page exit only after a recent trusted submit-control
 activation or Enter in a credential field. A script-driven sign-in with no form (a
-type=button or role=button control) is captured by a trusted press of a control after a
-filled password, or Enter in it, and offered only if the page hides within 10 seconds or
+type=button or role=button control, or a link that runs a script and says it signs in) is
+captured by a trusted press of a control after a filled password, or Enter in it, and
+offered only if the page hides within 10 seconds or
 the password field goes away (within 30 seconds) with no other password left on screen.
+Where that page goes straight on to another site within the same 30 seconds, Vane has held
+the login in memory since the press and offers it there; typing again, or another button,
+drops it, and so does a button for another account ("Continue with Google").
 Show/hide toggles (`aria-pressed`, or labelled show, hide, reveal), Cancel, Close, Back,
 "forgot", "reset" and "use SMS instead" controls, controls before the password and
 unlabelled controls inside the field's own wrapper never capture; one labelled sign in,

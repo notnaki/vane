@@ -66,7 +66,7 @@ extension StoreConnection {
                             return result.append(.unsyncable(category: .history, id: self.text(row, 0), profileID: profile))
                         }
                         do {
-                            let fields: [String: Any] = ["url": self.text(row, 1), "title": self.text(row, 2), "at": try self.iCloudTimestamp(row, 3), "kind": "page", "folderID": sqlite3_column_type(row, 4) == SQLITE_NULL ? NSNull() : self.text(row, 4)]
+                            let fields: [String: Any] = ["url": Self.address(self.text(row, 1), of: self.text(row, 0)), "title": self.text(row, 2), "at": try self.iCloudTimestamp(row, 3), "kind": "page", "folderID": sqlite3_column_type(row, 4) == SQLITE_NULL ? NSNull() : self.text(row, 4)]
                             let encoded = try fields.mapValues { try JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed, .sortedKeys]) }
                             result.append(ICloudItem(category: category, id: self.text(row, 0), profileID: profile, parentID: nil, fields: encoded))
                         } catch { serializationError = error }
@@ -87,6 +87,11 @@ extension StoreConnection {
         return result
     }
 
+    /// A bookmark's address, also while it stands aside for another that takes it.
+    private static func address(_ stored: String, of id: String) -> String {
+        stored.hasSuffix(" " + id) ? String(stored.dropLast(id.count + 1)) : stored
+    }
+
     func applyICloudBody(_ source: ICloudItem, deleting: Bool, namespace: String) throws {
         var item = source
         let aliasTable = "icloud_bookmark_aliases" + namespace
@@ -96,14 +101,20 @@ extension StoreConnection {
             guard run("SELECT canonical,deleted FROM \(aliasTable) WHERE alias = ?", [item.id], { row in
                 canonical = self.text(row, 0); retired = sqlite3_column_int64(row, 1) != 0
             }) else { throw CocoaError(.fileReadCorruptFile) }
-            if retired && !deleting { return }
+            if retired && !deleting {
+                // In a sync the journal knows: one deleted and still live was brought back, by a
+                // backup restored elsewhere or as the page's new bookmark there.
+                guard ICloudApplyContext.baselineIsComplete else { return }
+                guard run("DELETE FROM \(aliasTable) WHERE alias=?", [item.id]) else { throw CocoaError(.fileWriteUnknown) }
+                canonical = nil
+            }
             if let canonical, deleting, canonical != item.id {
                 // A journal retires losing duplicate identities separately. Their
                 // tombstones must never delete the deterministic surviving bookmark.
                 guard run("UPDATE \(aliasTable) SET deleted=1 WHERE alias=?", [item.id]) else { throw CocoaError(.fileWriteUnknown) }
                 return
             }
-            if let canonical { item.id = canonical }
+            if let canonical, !ICloudApplyContext.deletedIDs.contains(canonical) { item.id = canonical }
         }
         if !deleting, !item.id.hasPrefix("folder:") {
             let table = item.category == .bookmarks ? "bookmarks" : "visits"
@@ -112,7 +123,7 @@ extension StoreConnection {
             var serializationError: Error?
             guard run("SELECT url,title,at,\(folder) FROM \(table) WHERE sync_id = ?", [item.id], { row in
                 do {
-                    let object: [String: Any] = ["url": self.text(row, 0), "title": self.text(row, 1), "at": try self.iCloudTimestamp(row, 2), "folderID": sqlite3_column_type(row, 3) == SQLITE_NULL ? NSNull() : self.text(row, 3)]
+                    let object: [String: Any] = ["url": Self.address(self.text(row, 0), of: item.id), "title": self.text(row, 1), "at": try self.iCloudTimestamp(row, 2), "folderID": sqlite3_column_type(row, 3) == SQLITE_NULL ? NSNull() : self.text(row, 3)]
                     previous = try object.mapValues { try JSONSerialization.data(withJSONObject: $0, options: [.fragmentsAllowed]) }
                 } catch { serializationError = error }
             }) else { throw CocoaError(.fileReadCorruptFile) }
@@ -150,6 +161,15 @@ extension StoreConnection {
                 item.fields = current.merging(ICloudApplyContext.reconcile(source, current: current).fields) { _, incoming in incoming }
                 let name = try value("name", String.self)
                 let position = try value("position", Int.self)
+                // Deleted elsewhere, and another made with or given its name: the old one steps aside
+                // until this apply deletes it. As one, the new folder would go with it, and every
+                // bookmark in it be unfiled on every Mac.
+                var namesake: String?
+                guard run("SELECT id FROM bookmark_folders WHERE name = ? COLLATE NOCASE AND id <> ?", [name, id], { namesake = self.text($0, 0) }) else { throw CocoaError(.fileReadCorruptFile) }
+                if let namesake, ICloudApplyContext.deletedIDs.contains("folder:" + namesake) {
+                    guard run("UPDATE bookmark_folders SET name = name || ' ' || id WHERE id = ?", [namesake]) else { throw CocoaError(.fileWriteUnknown) }
+                    folderAliases[id] = nil
+                }
                 // Existing same-name folders retain the deterministic surviving identity.
                 ok = run("INSERT INTO bookmark_folders(id,name,position,created_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,position=excluded.position", [id, name, position, Date.now.timeIntervalSince1970])
                     || mergeICloudBookmarkFolder(named: name, id: id)
@@ -176,13 +196,26 @@ extension StoreConnection {
             if item.category == .bookmarks {
                 var collision: String?
                 guard self.run("SELECT sync_id FROM bookmarks WHERE url = ?", [url], { collision = self.text($0, 0) }) else { return false }
+                if let old = collision, old != item.id, ICloudApplyContext.deletedIDs.contains(old) {
+                    // Deleted elsewhere and bookmarked again: not a duplicate, which would go with it.
+                    guard self.run("DELETE FROM bookmarks WHERE sync_id = ?", [old]) else { return false }
+                    collision = nil
+                }
+                if let old = collision, old != item.id, let next = ICloudApplyContext.movedBookmarks[old], next != url {
+                    // It moves on in this same apply: until its turn it stands aside, see `address`.
+                    guard self.run("UPDATE bookmarks SET url = url || ' ' || sync_id WHERE sync_id = ?", [old]) else { return false }
+                    collision = nil
+                }
                 if let collision, !collision.isEmpty {
                     let surviving = min(collision, item.id)
                     for alias in Set([collision, item.id, source.id]) {
                         guard self.run("INSERT INTO \(aliasTable)(alias,canonical,deleted) VALUES(?,?,0) ON CONFLICT(alias) DO UPDATE SET canonical=excluded.canonical", [alias,surviving]) else { return false }
                     }
                     guard self.run("UPDATE \(aliasTable) SET canonical=? WHERE canonical IN (?,?)", [surviving,collision,item.id]) else { return false }
-                    return self.run("UPDATE bookmarks SET title=?,at=?,folder_id=?,sync_id=? WHERE url=?", [title, at, folder.map { (self.folderAliases[$0] ?? $0) as Any } ?? NSNull(), min(collision, item.id), url])
+                    // Its address was changed elsewhere to one that is bookmarked here: the row with
+                    // the old address goes, or two rows have one identity and no sync works again.
+                    return self.run("DELETE FROM bookmarks WHERE sync_id=? AND url<>?", [item.id, url])
+                        && self.run("UPDATE bookmarks SET title=?,at=?,folder_id=?,sync_id=? WHERE url=?", [title, at, folder.map { (self.folderAliases[$0] ?? $0) as Any } ?? NSNull(), surviving, url])
                 }
             }
             var rowID: Int64?

@@ -56,6 +56,7 @@ import VaneCore
             manager.resumer = nil
         }
         cache[id] = nil
+        keepAwake()
         try? FileManager.default.removeItem(at: listURL(for: id, in: dir))
         SnapshotPersistence.removeUnreadableCopies(of: listURL(for: id, in: dir))
         try? FileManager.default.removeItem(at: resumeDir(for: id, in: dir))
@@ -501,6 +502,20 @@ import VaneCore
         let waiters = changeWaiters.values
         changeWaiters = [:]
         for waiter in waiters { waiter.timer.cancel(); waiter.waiter.resume() }
+        Self.keepAwake()
+    }
+
+    /// Held while anything downloads, as in Chrome: a Mac left alone would go to sleep, which
+    /// breaks the connection off, and not every server can go on from there.
+    private(set) static var awake: (any NSObjectProtocol)?
+    private static func keepAwake() {
+        let running = cache.values.contains { $0.items.contains { $0.status == .running } }
+        if running, awake == nil {
+            awake = ProcessInfo.processInfo.beginActivity(options: .idleSystemSleepDisabled, reason: "Download in progress")
+        } else if !running, let held = awake {
+            awake = nil
+            ProcessInfo.processInfo.endActivity(held)
+        }
     }
 
     /// Returns at the next save (or other change an extension can see), or after `limit`.
@@ -653,7 +668,7 @@ import VaneCore
                 from webView: WKWebView? = nil, in window: NSWindow? = nil) {
         guard !invalidated else { download.cancel { _ in }; return }
         pendingDownloads[ObjectIdentifier(download)] = download
-        if let source = webView ?? download.webView { origins[ObjectIdentifier(download)] = Origin(web: source, window: window ?? source.window) }
+        if let source = webView ?? download.webView { origins[ObjectIdentifier(download)] = Origin(web: source, window: DownloadFeedback.host(of: window ?? source.window)) }
         if profileID == Profile.incognito.id {
             privateSources[ObjectIdentifier(download)] = (webView ?? download.webView)?.configuration.websiteDataStore
         }
@@ -730,7 +745,11 @@ import VaneCore
         guard acceptsRetryOrigin(download), let url = request.url else { decisionHandler(.cancel); return }
         let policy = Self.redirectPolicy(for: url, profileID: profileID)
         if policy == .allow, let item = item(for: download) { item.transfer = url; save() }
-        if policy == .cancel { refuse(download, "HTTPS-Only blocked this download: the site sent it on to an address without HTTPS.") }
+        if policy == .cancel {
+            DownloadAnswer.wait(download) { [self] yes in
+                if yes { refuse(download, "HTTPS-Only blocked this download: the site sent it on to an address without HTTPS.") }
+            }
+        }
         decisionHandler(policy)
     }
 
@@ -755,7 +774,16 @@ import VaneCore
     package func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String,
                   completionHandler: @escaping @MainActor (URL?) -> Void) {
-        DownloadsHooks.decideDestination(self, download, response, suggestedFilename, completionHandler)
+        // One of several a page started may still wait for "Allow … to download multiple files?".
+        DownloadAnswer.wait(download) { [self] yes in
+            guard download.delegate != nil else { return completionHandler(nil) }   // failed meanwhile
+            guard yes else {
+                self.download(download, didFailWithError: URLError(.cancelled), resumeData: nil)
+                completionHandler(nil)
+                return
+            }
+            DownloadsHooks.decideDestination(self, download, response, suggestedFilename, completionHandler)
+        }
     }
 
     /// The finished file moves into place (Replace, overwrite) and is quarantined (VaneDownloads).
@@ -780,6 +808,12 @@ import VaneCore
     }
 
     package func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        download.delegate = nil
+        // One a page started tells nothing before the answer it waits for, nor after a no.
+        DownloadAnswer.wait(download) { [self] yes in ended(download, yes ? error : URLError(.cancelled), resumeData) }
+    }
+
+    private func ended(_ download: WKDownload, _ error: Error, _ resumeData: Data?) {
         if (error as? URLError)?.code != .cancelled { refuse(download, error.localizedDescription) }
         pendingDownloads.removeValue(forKey: ObjectIdentifier(download))
         saveAsDownloads.removeValue(forKey: ObjectIdentifier(download))
@@ -820,6 +854,18 @@ import VaneCore
                               destinationBookmarkIsFile: asks == nil ? nil : true, sourceMethod: request?.httpMethod))
         item.sourceWeb = web
         item.privateStore = store
+        return item
+    }
+
+    /// One HTTPS-Only stops as its answer comes, before it is a download: a frame's, where no
+    /// page can say so. The list does, as Chrome's does, and Retry asks for it over https.
+    @discardableResult
+    func block(_ url: URL, named name: String?, from web: WKWebView?) -> Item? {
+        guard !invalidated else { return nil }
+        let name = FileName.safe(name ?? url.lastPathComponent)
+        let item = add(Record(name: name.isEmpty ? url.host() ?? "Download" : name, source: url, state: "failed",
+                              reason: "HTTPS-Only blocked this download: the site sends it without HTTPS.", sourceMethod: "GET"))
+        item.sourceWeb = web
         return item
     }
 
@@ -1357,6 +1403,9 @@ extension Downloads {
     /// by that click's `mousedown`, `mouseup` and `click`, so neither a pop-up nor a download
     /// gets two goes out of one press.
     static var lastInput: TimeInterval = 0
+    /// It asked for a link behind this page, or in a tab, split or Peek of its own: a middle
+    /// click, or one with ⌘, ⇧ or ⌥ held.
+    private(set) static var lastInputOpensElsewhere = false
     /// The window `lastInput` went to.
     private static weak var lastInputWindow: NSWindow?
     /// Called from every window that hosts a page (browser, Peek, pop-up, call popout), so
@@ -1365,6 +1414,8 @@ extension Downloads {
         if [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown].contains(event.type) {
             lastInput = event.timestamp
             lastInputWindow = event.window
+            lastInputOpensElsewhere = event.type == .otherMouseDown
+                || event.type == .leftMouseDown && !event.modifierFlags.isDisjoint(with: [.command, .shift, .option])
         }
     }
 
@@ -1386,8 +1437,8 @@ extension Downloads {
     static func decide(_ state: inout State?, input: TimeInterval, document: UUID) -> Decision {
         if state == nil { state = State(input: input, document: document) }
         // A page that navigates itself without a click keeps its count. An Allow ends with the
-        // page; a Don't Allow lasts until you click or type, or a page re-loading itself
-        // (every download starts a new document) would bring the sheet straight back.
+        // page; a Don't Allow lasts until you click or type, or a page re-loading itself would
+        // bring the sheet straight back.
         if state!.document != document { state!.document = document; if state!.verdict == true { state!.verdict = nil } }
         if state!.input != input { state!.input = input; state!.count = 0; if state!.verdict == false { state!.verdict = nil } }
         state!.count += 1
@@ -1420,9 +1471,18 @@ extension Downloads {
         return opener
     }
 
+    /// The gate for a decision WebKit waits for; what has to wait does so in
+    /// `Downloads.download(_:decideDestinationUsing:…)`.
+    static func gate(_ tab: Tab, web: WKWebView, decision: AnyObject, done: (Bool) -> Void) {
+        DownloadAnswer.gate(decision, done: done) { gate(tab, web: web, done: $0) }
+    }
+
+    /// The question's answer goes to every file started while it was up.
+    static func settle(_ id: Tab.ID, _ yes: Bool) { waiting.removeValue(forKey: id)?.forEach { $0(yes) } }
+
     static func gate(_ popup: Tab, web: WKWebView, done answer: @escaping @MainActor (Bool) -> Void) {
         let done = Once(answer), tab = asker(of: popup, web: web)
-        let document = tab.readingDocumentGeneration
+        let document = tab.committedDocument
         let previous = tab.autoDownloads?.input
         // A click's one pop-up is stamped as it opens, and takes the screen from its opener.
         let stamp = tab === popup
@@ -1448,14 +1508,14 @@ extension Downloads {
             let asked = Once { [weak tab, id = tab.id] yes in
                 tab?.autoDownloads?.asking = false
                 done(yes)
-                waiting.removeValue(forKey: id)?.forEach { $0(yes) }
+                settle(id, yes)
             }
             alert.beginSheetModal(for: window) { [weak tab] response in
                 MainActor.assumeIsolated {
                     guard let tab else { return asked(false) }
                     let yes = response == .alertSecondButtonReturn
                     if tab.autoDownloads?.document == document { tab.autoDownloads?.verdict = yes }
-                    asked(yes && tab.readingDocumentGeneration == document)
+                    asked(yes && tab.committedDocument == document)
                 }
             }
         }

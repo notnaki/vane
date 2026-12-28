@@ -10,6 +10,8 @@ struct AIProviderSettings: View {
     @State private var feedback = ""
     /// Keychain-backed, so computed on appear and settings changes rather than per body.
     @State private var reasons: [AIFeature: String] = [:]
+    /// Apple Intelligence is turned on in System Settings, or finishes downloading, while this window waits.
+    @Environment(\.controlActiveState) private var activeState
     private var animation: Animation? { reduceMotion || Motion.reduced ? nil : Look.quick }
 
     var body: some View {
@@ -78,7 +80,7 @@ struct AIProviderSettings: View {
                     }
                 }
                 DisclosureGroup("Privacy and provider details") {
-                    Text("Each feature uses only its selected connection. Cloud naming sends titles, hostnames and download naming details; choosing cloud page summaries also sends extracted page text when a link preview summarizes a page, and cloud Ask on Page sends the page's text with your question. Cloud AI is never used in private windows. API keys use local Keychain originals, with optional API-key sync in Settings → iCloud. ChatGPT tokens stay on this Mac. Provider pricing and quotas apply.")
+                    Text("Each feature uses only its selected connection. Cloud naming sends titles, hostnames and download naming details; choosing cloud page summaries also sends extracted page text when a link preview summarizes a page, and cloud Ask on Page sends the page's title and text with your question and your earlier questions and answers about it. Cloud AI is never used in private windows. API keys use local Keychain originals, with optional API-key sync in Settings → iCloud. ChatGPT tokens stay on this Mac. Provider pricing and quotas apply.")
                         .font(.system(size: 12)).foregroundStyle(Look.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 6)
@@ -89,6 +91,7 @@ struct AIProviderSettings: View {
         .tint(.primary)
         .onAppear { reload() }
         .onChange(of: revision) { reload() }
+        .onChange(of: activeState) { if activeState == .key { reload() } }
         .animation(animation, value: state.connections.map(\.id))
         .animation(animation, value: selected)
     }

@@ -77,6 +77,118 @@ import VaneCore
         XCTAssertTrue(store.managedBookmarks().isEmpty, "Retired duplicate aliases cannot resurrect a deleted bookmark")
     }
 
+    /// The other Mac was off: the deletion and what replaced it arrive in one sync.
+    func testABookmarkAndAFolderMadeAgainElsewhereReplaceTheDeletedOnes() async throws {
+        let (_, _, manager, adapter) = try fixture()
+        let pid = manager.profiles[0].id, store = adapter.localStore(for: pid)
+        func page(_ id: String, _ path: String, in folder: String?) throws -> ICloudItem {
+            ICloudItem(category: .bookmarks, id: id, profileID: pid, parentID: nil, fields: [
+                "url": try JSONEncoder().encode("https://again.example/\(path)"), "title": try JSONEncoder().encode(path),
+                "at": try JSONEncoder().encode(1_700_000_000.5), "kind": try JSONEncoder().encode("page"),
+                "folderID": try JSONEncoder().encode(folder)])
+        }
+        func folder(_ id: String, _ name: String) throws -> ICloudItem {
+            ICloudItem(category: .bookmarks, id: "folder:" + id, profileID: pid, parentID: nil, fields: [
+                "name": try JSONEncoder().encode(name), "position": try JSONEncoder().encode(0), "kind": try JSONEncoder().encode("folder")])
+        }
+        func sync(_ items: [ICloudItem], deleted: [ICloudItem]) async throws -> [ICloudItem] {
+            let baseline = Dictionary(try await adapter.capture([.bookmarks]).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+            try await ICloudApplyContext.$baseline.withValue(baseline) {
+                try await ICloudApplyContext.$baselineIsComplete.withValue(true) {
+                    try await adapter.apply(items, deleted: deleted, enabled: [.bookmarks])
+                }
+            }
+            return try await adapter.capture([.bookmarks])
+        }
+        // Whichever identity is the smaller one.
+        for (old, new) in [("A", "B"), ("D", "C")] {
+            let kept = "kept" + old, loose = "loose" + old
+            let was = try [folder(old, "Work"), page(old, "page", in: old), page(kept, kept, in: old), page(loose, loose, in: old)]
+            _ = try await sync(was, deleted: [])
+            let now = try [folder(new, "Work"), page(new, "page", in: new), page(kept, kept, in: new), page(loose, loose, in: nil)]
+            let after = try await sync(now, deleted: [was[0], was[1]])
+            XCTAssertEqual(store.bookmarkFolders().map(\.id), [new])
+            XCTAssertEqual(Set(after.filter { item in now.contains { $0.key == item.key } }.map(\.key)), Set(now.map(\.key)))
+            for item in now { XCTAssertEqual(after.first { $0.key == item.key }?.fields["folderID"], item.fields["folderID"], item.id) }
+            _ = try await sync([], deleted: now)
+        }
+        // Renamed to the name of a folder deleted with it.
+        _ = try await sync([folder("E", "Work"), folder("F", "Work 2")], deleted: [])
+        _ = try await sync([folder("F", "Work")], deleted: [folder("E", "Work")])
+        XCTAssertEqual(store.bookmarkFolders().map(\.name), ["Work"])
+        XCTAssertEqual(store.bookmarkFolders().map(\.id), ["F"])
+    }
+
+    func testABookmarkDeletedHereComesBackWithTheBackupRestoredElsewhere() async throws {
+        let (_, _, manager, adapter) = try fixture()
+        let store = adapter.localStore(for: manager.profiles[0].id)
+        _ = store.addBookmarks([(URL(string: "https://restored.example")!, "Restored")])
+        let saved = try await adapter.capture([.bookmarks])
+        try await adapter.apply([], deleted: saved, enabled: [.bookmarks])
+        XCTAssertTrue(store.managedBookmarks().isEmpty)
+        try await ICloudApplyContext.$baselineIsComplete.withValue(true) {
+            try await adapter.apply(saved, deleted: [], enabled: [.bookmarks])
+        }
+        let after = try await adapter.capture([.bookmarks])
+        XCTAssertEqual(after.map(\.id), saved.map(\.id))
+    }
+
+    /// Two rows under one identity stopped every later sync of everything on that Mac.
+    func testAnAddressChangedElsewhereToOneBookmarkedHereLeavesOneRow() async throws {
+        for edited in ["A", "C"] {
+            let (_, _, manager, adapter) = try fixture()
+            let pid = manager.profiles[0].id, store = adapter.localStore(for: pid)
+            func page(_ id: String, _ path: String) throws -> ICloudItem {
+                ICloudItem(category: .bookmarks, id: id, profileID: pid, parentID: nil, fields: [
+                    "url": try JSONEncoder().encode("https://moved.example/\(path)"), "title": try JSONEncoder().encode(path),
+                    "at": try JSONEncoder().encode(1_700_000_000.5), "kind": try JSONEncoder().encode("page")])
+            }
+            try await adapter.apply([page(edited, "old"), page("B", "new")], deleted: [], enabled: [.bookmarks])
+            try await adapter.apply([page(edited, "new")], deleted: [], enabled: [.bookmarks])
+            XCTAssertEqual(store.managedBookmarks().map(\.url), ["https://moved.example/new"])
+            let after = try await adapter.capture([.bookmarks])
+            XCTAssertEqual(after.map(\.id), [min(edited, "B")])
+        }
+    }
+
+    /// Every close sent the whole list again, up to two thousand tabs.
+    func testOneMoreClosedTabIsTheOnlyOneSent() async throws {
+        let (_, defaults, manager, adapter) = try fixture("one")
+        let (_, _, _, other) = try fixture("other")
+        let pid = manager.profiles[0].id, key = ProfileManager.defaultsKey("archivedTabs", pid)
+        var closed = (0..<3).map { Archive.Entry(url: "https://closed.example/\($0)", title: "\($0)", at: Date(timeIntervalSince1970: 1_700_000_000 - Double($0) * 60)) }
+        defaults.set(try JSONEncoder().encode(closed), forKey: key)
+        let before = try await adapter.capture([.recentlyClosedTabs])
+        closed.insert(Archive.Entry(url: "https://closed.example/new", title: "new", at: Date(timeIntervalSince1970: 1_700_000_100)), at: 0)
+        defaults.set(try JSONEncoder().encode(closed), forKey: key)
+        let after = try await adapter.capture([.recentlyClosedTabs])
+        XCTAssertEqual(after.filter { !before.contains($0) }.count, 1)
+        try await other.apply(after, deleted: [], enabled: [.recentlyClosedTabs])
+        XCTAssertEqual(other.remoteRecentlyClosedTabs.map(\.url.absoluteString), closed.map(\.url))
+        try await other.apply(Array(after.dropFirst()), deleted: [after[0]], enabled: [.recentlyClosedTabs])
+        XCTAssertEqual(other.remoteRecentlyClosedTabs.map(\.url.absoluteString), closed.dropFirst().map(\.url))
+    }
+
+    /// Two bookmarks that trade addresses elsewhere, or move up one each, are still all there.
+    func testBookmarksThatTakeEachOthersAddressStayTwo() async throws {
+        for moved in [["two", "one"], ["two", "three"]] {
+            let (_, _, manager, adapter) = try fixture()
+            let pid = manager.profiles[0].id, store = adapter.localStore(for: pid)
+            func page(_ id: String, _ path: String) throws -> ICloudItem {
+                ICloudItem(category: .bookmarks, id: id, profileID: pid, parentID: nil, fields: [
+                    "url": try JSONEncoder().encode("https://moved.example/\(path)"), "title": try JSONEncoder().encode(id),
+                    "at": try JSONEncoder().encode(1_700_000_000.5), "kind": try JSONEncoder().encode("page")])
+            }
+            try await adapter.apply([page("A", "one"), page("B", "two")], deleted: [], enabled: [.bookmarks])
+            let baseline = Dictionary(uniqueKeysWithValues: try await adapter.capture([.bookmarks]).map { ($0.key, $0) })
+            try await ICloudApplyContext.$baseline.withValue(baseline) {
+                try await adapter.apply([page("A", moved[0]), page("B", moved[1])], deleted: [], enabled: [.bookmarks])
+            }
+            XCTAssertEqual(Dictionary(uniqueKeysWithValues: store.managedBookmarks().map { ($0.title, $0.url) }),
+                           ["A": "https://moved.example/\(moved[0])", "B": "https://moved.example/\(moved[1])"])
+        }
+    }
+
     func testOtherDeviceTabsNeverChangeLocalSession() async throws {
         let (dir, _, manager, adapter) = try fixture("other")
         let id = manager.profiles[0].id
@@ -292,6 +404,31 @@ import VaneCore
             XCTAssertEqual(Set(after.map(\.key)), Set(before.map(\.key)), operation)
             XCTAssertEqual(after.first?.fields, before.first?.fields, operation)
         }
+    }
+
+    func testAPageDeletedOnAnotherMacIsNoClosedTabHere() async throws {
+        let (_, _, manager, adapter) = try fixture()
+        let pid = manager.profiles[0].id
+        let store = adapter.localStore(for: pid)
+        let pages = [URL(string: "https://gone.example/")!, URL(string: "https://kept.example/")!]
+        defer { ClosedTabs.forget(profileID: pid) }
+        for page in pages {
+            XCTAssertTrue(store.record(page, title: ""))
+            let tab = Tab(url: nil, isPrivate: false, profileID: pid)
+            tab.restore(url: page, home: nil, parked: Parked())
+            ClosedTabs.push(tab)
+            tab.tearDown()
+        }
+        let visits = try await store.captureICloud([.history], profile: pid)
+        func address(_ item: ICloudItem) -> String? { item.fields["url"].flatMap { try? JSONDecoder().decode(String.self, from: $0) } }
+        let gone = try XCTUnwrap(visits.first { address($0) == pages[0].absoluteString })
+        // What the other Mac sends names the visit, not the page.
+        let deletion = ICloudItem(category: .history, id: gone.id, profileID: pid, parentID: nil, fields: [:])
+        try await ICloudApplyContext.$baseline.withValue([gone.key: gone]) {
+            try await store.applyICloud(deletion, deleting: true)
+        }
+        XCTAssertEqual(store.history().map(\.url), [pages[1].absoluteString])
+        XCTAssertEqual(ClosedTabs.stack.filter { $0.profileID == pid }.map(\.url), [pages[1]])
     }
 
     /// One Mac files a bookmark while another deletes the folder: it was in no list but All.

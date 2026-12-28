@@ -114,6 +114,35 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: icons.path))
     }
 
+    func testDeletingOnePageTakesItsClosedTabAndItsSitesIcon() async throws {
+        let (_, path, _) = try history()
+        let profile = UUID(), store = Store(path: path, profileID: profile)
+        let icons = ProfileManager.faviconDir(for: profile, in: Store.directory)
+        try FileManager.default.createDirectory(at: icons, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: icons); ClosedTabs.forget(profileID: profile) }
+        for name in ["gone.example", "gone.example@0011", "stays.example"] {
+            try Data([1]).write(to: icons.appendingPathComponent(name))
+        }
+        let pages = ["https://gone.example/", "https://stays.example/one", "https://stays.example/two"]
+        for page in pages {
+            let url = try XCTUnwrap(URL(string: page))
+            XCTAssertTrue(store.record(url, title: ""))
+            let tab = Tab(url: nil, isPrivate: false, profileID: profile)
+            tab.restore(url: url, home: nil, parked: Parked())
+            ClosedTabs.push(tab)
+            tab.tearDown()
+        }
+        func left() -> [String] { ClosedTabs.stack.filter { $0.profileID == profile }.map(\.url.absoluteString) }
+        let two = try XCTUnwrap(store.history().first { $0.url == pages[2] })
+        XCTAssertTrue(store.deleteVisit(two.id))
+        XCTAssertEqual(left(), Array(pages.prefix(2)))
+        XCTAssertTrue(store.forget(url: pages[0]))
+        XCTAssertEqual(left(), [pages[1]])
+        func files() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: icons.path)) ?? [] }
+        for _ in 0..<500 where files().count > 1 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(files(), ["stays.example"])
+    }
+
     func testProfileDeletionPurgesArchiveAndEveryShapeIncludingOrphans() async throws {
         for asynchronous in [false, true] {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

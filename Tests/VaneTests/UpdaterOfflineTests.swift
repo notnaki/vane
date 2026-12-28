@@ -109,6 +109,27 @@ import XCTest
         XCTAssertEqual(updater.phase, .failed(nil), "Only URL loading errors identify connectivity failures")
     }
 
+    func testAFullDiskSaysSoAndCanBeRetried() throws {
+        TestEnvironment.prepare()
+        _ = NSApplication.shared
+        clearToasts()
+        defer { clearToasts() }
+        let full = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+        // As a file handle, a copy or the installer service hands it over.
+        for error: Error in [full, CocoaError(.fileWriteOutOfSpace),
+                             NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError,
+                                     userInfo: [NSUnderlyingErrorKey: full])] {
+            let updater = Updater(defaults: try defaults())
+            updater.downloadFailed(error)
+            XCTAssertEqual(updater.phase, .diskFull)
+            XCTAssertFalse(Release.isPermanentInstallFailure(error))
+        }
+        XCTAssertTrue(Updater.status(for: .diskFull)?.contains("free space") == true)
+        XCTAssertEqual(Updater.action(for: .diskFull)?.title, "Retry")
+        XCTAssertTrue(Updater.mayArm(tag: "v99.0.0", over: .diskFull, working: false))
+        XCTAssertFalse(Release.isFullDisk(NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))))
+    }
+
     func testManualCheckDistinguishesConnectionLossTimeoutAndServerFailure() async throws {
         TestEnvironment.prepare()
         _ = NSApplication.shared

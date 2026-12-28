@@ -359,6 +359,21 @@ import XCTest
         }
     }
 
+    /// Vane 0.3.1 keeps the newer of every field, and sends that each time it gets anything else.
+    func testABoardAnOlderVersionMergedIsNotSentBackToIt() {
+        func field(_ value: String, _ writer: String, _ counter: UInt64) -> ICloudField {
+            ICloudField(value: Data(value.utf8), version: ICloudVersion(vector: [writer: counter], writer: writer, counter: counter))
+        }
+        // This Mac added a picture and then moved something; the other added one in between.
+        for pictures in ["p", "zz"] {
+            let mine = ICloudRecord(category: .easels, id: "b", fields: ["itemsDigest": field("mine", "a", 14), "imageDigests": field(pictures, "a", 10)])
+            var mixed = mine
+            mixed.fields["imageDigests"] = field("q", "b", 12)
+            XCTAssertEqual(ICloudRecord.merged(mine, mixed), mixed)
+            XCTAssertEqual(ICloudRecord.merged(mixed, mine), mixed)
+        }
+    }
+
     /// History off and on again: iCloud still holds this Mac's visits, so they are not all sent again.
     func testHistoryTurnedBackOnSendsOnlyWhatIsNew() async throws {
         let journal = try ICloudJournal(directory: root(), deviceID: "a"), profile = UUID()

@@ -232,12 +232,40 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
             DispatchQueue.main.async { menu.cancelTrackingWithoutAnimation() }
             return
         }
+        for item in menu.items where item.target !== self && Self.opensPage.contains(item.identifier?.rawValue ?? "") {
+            guard let action = item.action else { continue }
+            nativeOpen = (item.target, action)
+            item.target = self
+            item.action = #selector(openChosen(_:))
+            if navigationOwner?.linkOpensInFloatingWindow != true {
+                item.title = item.title.replacingOccurrences(of: "New Window", with: "New Tab")
+            }
+        }
         if activeMenu !== menu {
             originalItems = menu.items.map { ($0, $0.title) }
             pageContextMenu = nil
         }
         activeMenu = menu
         update(menu)
+    }
+
+    /// WebKit's items that open a page. It asks for that page as it does for a script's
+    /// pop-up, with no click behind it, so the item chosen vouches for the next one.
+    private static let opensPage: Set<String> = ["WKMenuItemIdentifierOpenImageInNewWindow", "WKMenuItemIdentifierOpenMediaInNewWindow",
+                                                 "WKMenuItemIdentifierOpenFrameInNewWindow", "WKMenuItemIdentifierOpenLinkInNewWindow"]
+    private var nativeOpen: (target: AnyObject?, action: Selector)?
+    private var chosenUntil: TimeInterval = 0
+
+    @objc private func openChosen(_ sender: NSMenuItem) {
+        guard let nativeOpen else { return }
+        chosenUntil = ProcessInfo.processInfo.systemUptime + 5
+        NSApp.sendAction(nativeOpen.action, to: nativeOpen.target, from: sender)
+    }
+
+    /// Whether the page WebKit is asking for was chosen in the menu. True once for each choice.
+    func takeChosenPage() -> Bool {
+        defer { chosenUntil = 0 }
+        return ProcessInfo.processInfo.systemUptime < chosenUntil
     }
 
     package override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
@@ -327,7 +355,17 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
         }
     }
 
+    /// This page's own. A view has its window's otherwise, one for every tab in it, and ⌘Z in one
+    /// page took back what had been typed in another, out of sight.
+    private let edits = UndoManager()
+    package override var undoManager: UndoManager? { edits }
+    /// `NSWindow` answers these two otherwise, and with its own.
+    @objc func undo(_ sender: Any?) { edits.undo() }
+    @objc func redo(_ sender: Any?) { edits.redo() }
+
     package func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(undo(_:)) { item.title = edits.undoMenuItemTitle; return edits.canUndo }
+        if item.action == #selector(redo(_:)) { item.title = edits.redoMenuItemTitle; return edits.canRedo }
         if item.action == #selector(saveLinkAs(_:)) {
             // `saveLinkAs` refuses file: links (a local page linking a local file).
             return saveLink != nil && ((item.representedObject as? [String: Any])?["url"] as? URL)?.isFileURL != true
@@ -338,7 +376,9 @@ package enum TabKind: Int, Codable, Comparable, Sendable, CaseIterable {
             if destination == .split { return openDestination != nil && canOpenSplit?() == true }
             return openDestination != nil
         }
-        return true
+        // WebKit's own answer, which AppKit no longer asks for with this here: it ticks Check
+        // Spelling While Typing and greys Cut with nothing selected.
+        return validateUserInterfaceItem(item)
     }
 
     @objc func openLink(_ sender: NSMenuItem) {
@@ -432,6 +472,8 @@ package struct TitleReveal: Equatable, Sendable {
     let draftProtection = DraftProtection()
     package var dialogPolicy = PageDialogPolicy()
     package var readingDocumentGeneration = UUID()
+    /// The document on screen and the one before it. A load that ends as a download changes neither.
+    var committedDocument = UUID(), previousDocument: UUID?
     var autoDownloads: AutoDownloads.State?
     /// Runs when a new main-frame document commits. Fragment links and pushState don't
     /// commit, so a page that rewrites its own address keeps its Ask on Page conversation.
@@ -706,6 +748,15 @@ package struct TitleReveal: Equatable, Sendable {
     private var passwordSubmission: (request: UUID, origin: PasswordOrigin, expires: Date)?
     /// It and its offer are followed to the page the sign-in lands on, not dropped at another origin.
     private var followedSubmission: FollowedSubmission?
+    /// A login whose sign-in button was pressed on a page that has sent nothing yet, and may never
+    /// say so: `request` is its `followedSubmission`. See `offerPressedLogin`.
+    private struct PressedLogin {
+        let request: UUID, origin: PasswordOrigin, at: Date
+        let account: String, password: String, current: String?, step: String, signIn: Bool
+    }
+    private var pressedLogin: PressedLogin?
+    /// What the page calls the password field last sent, to know it when it is asked for again.
+    private var sentPasswordField = ""
     /// A cross-origin frame that owns a login (a sign-in widget in an iframe), keyed by the
     /// isolated script's target for it. Its origin is WebKit's, from the frame's
     /// `WKFrameInfo`, and is the only origin its credentials are read, filled or saved for.
@@ -756,6 +807,15 @@ package struct TitleReveal: Equatable, Sendable {
     /// is in the background — which is exactly when a PiP video is being watched.
     @Published package var pictureInPicture = false
     @Published package var inMeetCall = false
+    /// Its page has the camera or the microphone, muted or not: a call with nobody speaking, a
+    /// recording. It makes no sound then, so nothing else says it is in use.
+    package var capturing: Bool {
+        existingWeb.map { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } ?? false
+    }
+    /// In use until now, as a tab that stopped playing.
+    private func captureChanged(in web: WKWebView) {
+        if existingWeb === web, !tornDown, !capturing { lastQuiet = .now }
+    }
     @Published var callPoppedOut = false
     var meetCallRead = UUID()
     /// The frame of this page that last said it holds a video, and so the frame ⌥⌘P and
@@ -895,7 +955,7 @@ package struct TitleReveal: Equatable, Sendable {
     /// What is written down for the next launch: the clock `Archive.idle` reads, which a tab
     /// still playing has not started.
     var lastUsed: Date {
-        max(lastActive, lastQuiet, lastMutedQuiet, inMeetCall || TabAudio.isPlaying(self) || DocumentPictureInPicture.isOpen(from: self) ? Self.usedNow : .distantPast)
+        max(lastActive, lastQuiet, lastMutedQuiet, inMeetCall || capturing || TabAudio.isPlaying(self) || DocumentPictureInPicture.isOpen(from: self) ? Self.usedNow : .distantPast)
     }
     /// Now, for a tab in use for as long as it stays there. By ten minutes, so that an autosave
     /// with nothing else to say finds the file as it is.
@@ -1272,6 +1332,12 @@ package struct TitleReveal: Equatable, Sendable {
                     }
                 }
             },
+            web.observe(\.cameraCaptureState, options: [.new]) { [weak self] w, _ in
+                MainActor.assumeIsolated { self?.captureChanged(in: w) }
+            },
+            web.observe(\.microphoneCaptureState, options: [.new]) { [weak self] w, _ in
+                MainActor.assumeIsolated { self?.captureChanged(in: w) }
+            },
             web.observe(\.hasOnlySecureContent, options: [.new]) { [weak self] w, _ in
                 MainActor.assumeIsolated {
                     guard let self, self.existingWeb === w, !self.suspended, !self.tornDown else { return }
@@ -1425,6 +1491,8 @@ package struct TitleReveal: Equatable, Sendable {
     /// Nil until the first document arrives, however long ago its address was asked for.
     var extensionURL: URL? { existingWeb != nil && committedURL == nil ? nil : currentURL }
     package private(set) var extensionMovedInDocument = false
+    /// How the page on its way, or here, came about: `webNavigation`'s `transitionType`.
+    package private(set) var extensionArrival = WKNavigationType.other
     /// Up for a moment after each: WebKit reads whether a tab is loading 25 ms after it is
     /// told so, and by then a fast page, or a move within one, is done.
     private(set) var extensionCommitting: Task<Void, Never>?
@@ -1755,7 +1823,7 @@ package struct TitleReveal: Equatable, Sendable {
         passwordReadTask?.cancel(); passwordSaveReadTask?.cancel()
         passwordReadRequest = UUID(); passwordSaveReadRequest = UUID()
         passwordSubmission = nil
-        followedSubmission = nil
+        followedSubmission = nil; pressedLogin = nil
         forgetPasswordFrames()
         viewSourceTask?.cancel(); viewSourceRequest = UUID()
         readingDocumentGeneration = UUID()
@@ -2161,7 +2229,7 @@ package struct TitleReveal: Equatable, Sendable {
               step.continuationAllowed, !step.awaitingNavigation, step.expires > .now,
               passwordContinuationFill?.id != continuation.id,
               step.origin == origin, secureOrigin == origin else { return false }
-        return account.map { $0 == step.account } ?? true
+        return account.map { $0.caseInsensitiveCompare(step.account) == .orderedSame } ?? true
     }
 
     /// Only ever on request (the menu command). One saved login fills straight in; several
@@ -2174,7 +2242,9 @@ package struct TitleReveal: Equatable, Sendable {
         // While a main-frame load is pending, WebKit's url already names the destination
         // but the outgoing document is still the one on screen.
         guard !isPrivate, !provisional, let origin = secureOrigin else {
-            if announcing { axAnnounce("No saved password for this page.") }
+            if announcing {
+                Toasts.show(isPrivate ? "Passwords don’t fill in private windows" : "No saved password for this page", kind: .info)
+            }
             return
         }
         if let continuation, !permitsPasswordContinuation(continuation, origin: origin, account: accountHint) { return }
@@ -2185,11 +2255,18 @@ package struct TitleReveal: Equatable, Sendable {
             page.evaluateJavaScript("window.__vaneAnchor && window.__vaneAnchor()",
                                     in: nil, in: Autofill.world) { [weak self, weak page] result in
                 guard let self, let page, self.existingWeb === page, page.url == pageURL,
-                      self.readingDocumentGeneration == document,
-                      case let .success(value) = result, let raw = value as? String,
+                      self.readingDocumentGeneration == document else { return }
+                guard case let .success(value) = result, let raw = value as? String,
                       let data = raw.data(using: .utf8),
                       let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let target = body["target"] as? String else { return }
+                      let target = body["target"] as? String else {
+                    // Also a sign-in inside another site's frame, which only its own field opens.
+                    if announcing {
+                        Toasts.show("No sign-in form found", kind: .info,
+                                    detail: "If this page has one, click its field to see your saved logins.")
+                    }
+                    return
+                }
                 self.fillPassword(announcing: announcing, automatic: automatic, target: target,
                                   accountHint: body["accountHint"] as? String, continuation: continuation)
             }
@@ -2200,12 +2277,13 @@ package struct TitleReveal: Equatable, Sendable {
             if let continuation, !self.permitsPasswordContinuation(continuation, origin: origin, account: accountHint) { return }
             var hits = hits
             if automatic, let hint = accountHint, !hint.isEmpty {
-                hits = hits.filter { $0.account == hint }
+                let exact = hits.filter { $0.account == hint }
+                hits = exact.isEmpty ? hits.filter { $0.account.caseInsensitiveCompare(hint) == .orderedSame } : exact
             }
             guard hits.count > 1 else {
                 if let one = hits.first {
                     self.fill(one, automatic: automatic, target: target, continuation: continuation)
-                } else if announcing { axAnnounce("No saved password for \(host).") }
+                } else if announcing { Toasts.show("No saved password for \(host)", kind: .info) }
                 return
             }
             if automatic { return }
@@ -2381,7 +2459,9 @@ package struct TitleReveal: Equatable, Sendable {
                         }
                         self.lastFilledAt = .now
                         Passwords.recordUse(origin: login.origin, account: login.account, profileID: profile)
-                    } else if !automatic { axAnnounce("No sign-in form on this page.") }
+                    } else if !automatic {
+                        Toasts.show("Couldn’t fill password", kind: .error, detail: "The sign-in form changed, or it is for another account.")
+                    }
                 }
             } catch {
                 guard let self, let page, !Task.isCancelled, !self.tornDown,
@@ -2862,6 +2942,7 @@ package struct TitleReveal: Equatable, Sendable {
         favicons.load(for: self)
         if w === existingWeb {
             touched = false; objectedAt = nil
+            previousDocument = committedDocument; committedDocument = readingDocumentGeneration
             Reader.navigationCommitted(self)
             // At commit, not provisional start: a link that turns out to be a download
             // leaves the translated page on screen, and its state with it.
@@ -2886,6 +2967,7 @@ package struct TitleReveal: Equatable, Sendable {
         validatePasswordSubmissionNavigation(to: w.url)
         forgetPasswordFrames()
         if let offer = pendingSave, offer.pageOrigin != secureOrigin { pendingSave = nil; passwordSaveProblem = nil }
+        offerPressedLogin()
         if let step = passwordStep, step.awaitingNavigation, step.origin == secureOrigin, step.expires > .now {
             passwordStep?.awaitingNavigation = false
         } else { passwordStep = nil }
@@ -3159,24 +3241,17 @@ package struct TitleReveal: Equatable, Sendable {
         if navigationAction.shouldPerformDownload, navigationAction.targetFrame != nil {
             guard let url = navigationAction.request.url, !url.isFileURL else { decisionHandler(.cancel); return }
             guard HTTPSOnly.blocksDownload(url, profileID: profileID) else {
-                AutoDownloads.gate(self, web: w) { [weak self, weak w] allowed in
+                AutoDownloads.gate(self, web: w, decision: navigationAction) { [weak self, weak w] allowed in
                     decisionHandler(allowed ? .download : .cancel)
                     if !allowed, let self, let w { dismissDownloadTabIfBlank(w) }
                 }
                 return
             }
             decisionHandler(.cancel)
-            let secure = HTTPSOnly.downloadRequest(url, profileID: profileID)
             AutoDownloads.gate(self, web: w) { [weak self, weak w] allowed in
                 guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended else { return }
                 guard allowed else { return dismissDownloadTabIfBlank(w) }
-                w.startDownload(using: secure) { [weak self, weak w] download in
-                    guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended else {
-                        download.cancel { _ in }; return
-                    }
-                    TidyHooks.rememberDownload(download, w.title)
-                    Downloads.manager(for: self.profileID).attach(download, from: w)
-                }
+                downloadSecurely(url, from: w)
             }
             return
         }
@@ -3234,6 +3309,8 @@ package struct TitleReveal: Equatable, Sendable {
                 if #available(macOS 27.0, *) { expectNavigation(navigationAction.mainFrameNavigation) }
                 #endif
                 navigationState.restoringHistory = navigationAction.navigationType == .backForward
+                // A sleeping tab's page comes back as Chrome's does: by a reload.
+                extensionArrival = stillWaking ? .reload : navigationAction.navigationType
                 allowCertificateNavigation(to: navigationAction.request.url, byUser: Popup.userInitiated(navigationAction),
                                            link: navigationAction.navigationType == .linkActivated
                                                && !Self.sameDocument(navigationAction, from: committedURL))
@@ -3305,13 +3382,18 @@ package struct TitleReveal: Equatable, Sendable {
         // otherwise hand Vane any file it can read (a database, an archive) by name.
         if save, navigationResponse.response.url?.isFileURL == true { decisionHandler(.cancel); return }
         if save, let url = navigationResponse.response.url, HTTPSOnly.blocksDownload(url, profileID: profileID) {
-            decisionHandler(.cancel); return
+            decisionHandler(.cancel)
+            let name = navigationResponse.response.suggestedFilename
+            AutoDownloads.gate(self, web: w) { [weak self, weak w] allowed in
+                if allowed, let self { Downloads.manager(for: profileID).block(url, named: name, from: w) }
+            }
+            return
         }
         if navigationResponse.isForMainFrame, !save {
             navigationState.receiveDocumentResponse(navigationResponse.response, navigation: responseNavigation)
         }
         guard save else { decisionHandler(.allow); return }
-        AutoDownloads.gate(self, web: w) { [weak self, weak w] allowed in
+        AutoDownloads.gate(self, web: w, decision: navigationResponse) { [weak self, weak w] allowed in
             decisionHandler(allowed ? .download : .cancel)
             // A pop-up opened only for the file has nothing to show without it, either.
             if !allowed, let self, let w, navigationResponse.isForMainFrame { dismissDownloadTabIfBlank(w) }
@@ -3321,17 +3403,19 @@ package struct TitleReveal: Equatable, Sendable {
     package func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         guard w === existingWeb, !tornDown, !suspended else { Task { _ = await download.cancel() }; return }
         TidyHooks.rememberDownload(download, w.title)   // the page title only exists here
+        DownloadAnswer.pass(from: navigationAction, to: download)
         Downloads.manager(for: profileID).attach(download, from: w)
         httpsUpgraded = []   // https answered, with a file
-        if navigationAction.targetFrame?.isMainFrame == true { dismissDownloadTabIfBlank(w) }
+        if navigationAction.targetFrame?.isMainFrame == true { dismissDownloadTab(w, after: download) }
     }
 
     package func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         guard w === existingWeb, !tornDown, !suspended else { Task { _ = await download.cancel() }; return }
         TidyHooks.rememberDownload(download, w.title)   // the page title only exists here
+        DownloadAnswer.pass(from: navigationResponse, to: download)
         Downloads.manager(for: profileID).attach(download, from: w)
         httpsUpgraded = []
-        if navigationResponse.isForMainFrame { TabShareHooks.responseAbandoned(self); dismissDownloadTabIfBlank(w) }
+        if navigationResponse.isForMainFrame { TabShareHooks.responseAbandoned(self); dismissDownloadTab(w, after: download) }
     }
 
     /// WebKit delivers native context-menu downloads through this delegate selector
@@ -3339,13 +3423,29 @@ package struct TitleReveal: Equatable, Sendable {
     @objc(_webView:contextMenuDidCreateDownload:)
     func contextMenuDidCreateDownload(_ w: WKWebView, download: WKDownload) {
         guard w === existingWeb, !tornDown, !suspended,
-              let url = download.originalRequest?.url, !url.isFileURL,   // never copy a local file out
-              !HTTPSOnly.blocksDownload(url, profileID: profileID) else {
+              let url = download.originalRequest?.url, !url.isFileURL else {   // never copy a local file out
             download.cancel { _ in }
+            return
+        }
+        // WebKit shows an https page's `http:` picture over https, but downloads it as it is written.
+        guard !HTTPSOnly.blocksDownload(url, profileID: profileID) else {
+            download.cancel { _ in }
+            downloadSecurely(url, from: w)
             return
         }
         TidyHooks.rememberDownload(download, w.title)
         Downloads.manager(for: profileID).attach(download, from: w)
+    }
+
+    /// A cleartext download HTTPS-Only stands in the way of, fetched over https instead.
+    private func downloadSecurely(_ url: URL, from w: WKWebView) {
+        w.startDownload(using: HTTPSOnly.downloadRequest(url, profileID: profileID)) { [weak self, weak w] download in
+            guard let self, let w, w === self.existingWeb, !self.tornDown, !self.suspended else {
+                download.cancel { _ in }; return
+            }
+            TidyHooks.rememberDownload(download, w.title)
+            Downloads.manager(for: self.profileID).attach(download, from: w)
+        }
     }
 
     /// The save button of WebKit's PDF viewer, which hands over the document and does nothing else.
@@ -3353,6 +3453,13 @@ package struct TitleReveal: Equatable, Sendable {
     func savePDF(_ w: WKWebView, data: Data, suggestedFilename: String, mimeType: String, originatingURL: URL?) {
         guard w === existingWeb, !tornDown, !suspended else { return }
         DownloadsHooks.savePDF(Downloads.manager(for: profileID), data, suggestedFilename, originatingURL, w)
+    }
+
+    /// Not while the download waits for its answer: the question may be on this pop-up's window.
+    private func dismissDownloadTab(_ w: WKWebView, after download: WKDownload) {
+        DownloadAnswer.wait(download) { [weak self, weak w] _ in
+            if let self, let w { dismissDownloadTabIfBlank(w) }
+        }
     }
 
     /// A new tab whose first navigation became a download has no document to keep.
@@ -3530,12 +3637,21 @@ package struct TitleReveal: Equatable, Sendable {
         // the chooser or the menu. The one exception is the same sign-in carrying on — the
         // password page after the username page where that account was picked.
         if body["ready"] as? Bool == true {
+            // The page a sign-in led to asks for the password again: the site refused the one sent.
+            // Not where its field goes by another name that is no password's: a masked code.
+            let field = body["field"] as? String ?? ""
+            let again = body["named"] as? Bool == true || field.isEmpty || field == sentPasswordField
+            if again, subframe == nil, !provisional, body["mainDocument"] as? Bool == true,
+               (body["target"] as? String)?.contains(":password:") == true, let offer = pendingSave, offer.update,
+               offer.signedInFrom != nil, offer.signedInFrom == previousDocument, offer.origin == secureOrigin {
+                pendingSave?.refused = true
+            }
             guard subframe == nil, let target = body["target"] as? String,
                   body["mainDocument"] as? Bool == true, body["passwordOnly"] as? Bool == true,
                   let step = passwordStep, !step.awaitingNavigation, step.continuationAllowed,
                   step.origin == secureOrigin, step.expires > .now else { return }
             let hint = body["accountHint"] as? String ?? ""
-            guard hint.isEmpty || hint == step.account else { return }
+            guard hint.isEmpty || hint.caseInsensitiveCompare(step.account) == .orderedSame else { return }
             if let claim = passwordContinuationFill, claim.id == step.id,
                claim.document == readingDocumentGeneration {
                 passwordContinuationFill?.pendingTarget = target
@@ -3606,42 +3722,77 @@ package struct TitleReveal: Equatable, Sendable {
             }
             return
         }
-        guard let password = body["password"] as? String, !password.isEmpty else { return }
+        // A press is held, and null takes it back: another try, or another button.
+        let pressed = body["pressed"] as? [String: Any], login = pressed ?? body
+        if pressed == nil, body["pressed"] != nil {
+            if let held = pressedLogin, held.request == followedSubmission?.request { followedSubmission = nil }
+            pressedLogin = nil
+            return
+        }
+        guard let password = login["password"] as? String, !password.isEmpty else { return }
         let host = credential.origin.host
         // A private window is a window that leaves nothing behind, and an offer the user
         // says yes to on autopilot leaves the most personal thing there is.
         guard !isPrivate, !Passwords.isNeverSaved(host: host, profileID: profileID) else { return }
-        var account = (body["account"] as? String) ?? ""
-        var step = ""
-        if account.isEmpty, subframe == nil, body["mainDocument"] as? Bool == true, let sent = passwordStep,
+        var account = (login["account"] as? String) ?? ""
+        var step = "", guessed = login["guess"] as? Bool == true && !account.isEmpty
+        // The one text field of a sign-in form: the name, unless the page before asked for that.
+        let lone = login["lone"] as? Bool == true
+        if account.isEmpty || guessed || lone, subframe == nil, body["mainDocument"] as? Bool == true, let sent = passwordStep,
            sent.origin == secureOrigin, sent.expires > .now {
             // Still awaiting its navigation, it came from the document on screen: the step before
             // this one on a single-page site, or an address sent for something else.
-            if sent.awaitingNavigation || sent.guess { step = sent.account } else { account = sent.account }
+            if !sent.awaitingNavigation, !sent.guess { account = sent.account; guessed = false }
+            // Both guesses: the only field of its page is the better one, unless this one holds an
+            // address, which may be another person's than the one that page was sent.
+            else if account.isEmpty || !lone && !sent.awaitingNavigation && !account.contains("@") { step = sent.account; account = ""; guessed = false }
         }
         // A field that only looks like the name, such as a phone number: a saved login with this
         // password is what the form is about, whatever else it holds.
-        if body["guess"] as? Bool == true, body["account"] as? String != "" { step = account; account = "" }
+        if guessed { step = account; account = "" }
+        // A masked field that nothing calls a password, on a page after a sign-in, is its code,
+        // unless it goes by the name the password's had or the form sets a new one.
+        let field = login["field"] as? String ?? ""
+        let code = login["signIn"] as? Bool == true && login["named"] as? Bool != true && (field.isEmpty || field != sentPasswordField)
+            && (pendingSave?.origin == credential.origin || pressedLogin == nil && followedSubmission?.origin == credential.origin)
+        guard !code else { return }
+        if pressed != nil {
+            // A second click while the first one's navigation runs changes nothing.
+            guard subframe == nil, body["mainDocument"] as? Bool == true, Passwords.offersSaving(profileID: profileID),
+                  !(pressedLogin?.password == password && followedSubmission?.bound == true) else { return }
+            let follow = FollowedSubmission(request: UUID(), origin: credential.origin)
+            followedSubmission = follow
+            sentPasswordField = field
+            pressedLogin = PressedLogin(request: follow.request, origin: credential.origin, at: .now, account: account, password: password,
+                                        current: login["current"] as? String, step: step, signIn: login["signIn"] as? Bool == true)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(30))
+                if self?.pressedLogin?.request == follow.request { self?.pressedLogin = nil }
+            }
+            return
+        }
+        sentPasswordField = field
         // Already stored and unchanged — nothing to ask about. Only the account being
         // submitted is decrypted (without a name, this site's logins), and only to answer that.
         offerSubmittedPassword(origin: credential.origin, account: account, password: password,
                                attempt: body["attempt"] as? String, page: subframe?.page,
-                               replacing: body["current"] as? String, step: step)
+                               replacing: body["current"] as? String, step: step, signIn: body["signIn"] as? Bool == true)
     }
 
     @discardableResult
     private func acceptUsernameStep(account: String, target: String?, origin: PasswordOrigin, guess: Bool) -> Bool {
-        let selectedExpiry = chosenAccount.flatMap { chosen -> Date? in
-            guard chosen.origin == origin, chosen.account == account,
-                  chosen.document == readingDocumentGeneration,
-                  chosen.target == target, chosen.expires > .now else { return nil }
-            return chosen.expires
+        let selected = chosenAccount.flatMap { chosen in
+            chosen.origin == origin && chosen.account.caseInsensitiveCompare(account) == .orderedSame
+                && chosen.document == readingDocumentGeneration
+                && chosen.target == target && chosen.expires > .now ? chosen : nil
         }
         // Typed usernames still carry into save prompts. Only a choice in this exact
-        // main-document username target authorizes the next page to read a secret.
-        let allowed = selectedExpiry != nil
+        // main-document username target authorizes the next page to read a secret: the
+        // login that was chosen, in its own spelling, whatever the page made of it.
+        let allowed = selected != nil
         passwordContinuationFill = nil
-        passwordStep = (UUID(), origin, account, selectedExpiry ?? .now.addingTimeInterval(120), true, allowed, guess)
+        passwordStep = (UUID(), origin, selected?.account ?? account,
+                        selected?.expires ?? .now.addingTimeInterval(120), true, allowed, guess)
         return allowed
     }
 
@@ -3650,9 +3801,11 @@ package struct TitleReveal: Equatable, Sendable {
     /// `page` is the top-level origin when the login was in a cross-origin frame: the offer
     /// is still for `origin`, the frame's own site, and lasts while the tab stays on `page`.
     /// `current` is the old password a change was sent with, and `step` the account a form
-    /// without a name may belong to when neither password names a saved one.
+    /// without a name may belong to when neither password names a saved one. `signIn`: the form
+    /// asked for a password, rather than for a new one.
     func offerSubmittedPassword(origin: PasswordOrigin, account: String, password: String, attempt: String?,
-                                page: PasswordOrigin? = nil, replacing current: String? = nil, step: String = "") {
+                                page: PasswordOrigin? = nil, replacing current: String? = nil, step: String = "",
+                                signIn: Bool = false) {
         let pageOrigin = page ?? origin
         guard !isPrivate, Passwords.offersSaving(profileID: profileID),
               !password.isEmpty, secureOrigin == pageOrigin,
@@ -3664,10 +3817,16 @@ package struct TitleReveal: Equatable, Sendable {
         let step = step.isEmpty && pendingSave?.origin == origin ? pendingSave?.account ?? "" : step
         passwordSaveReadTask?.cancel()
         let request = UUID()
-        let page = web, profile = profileID, reader = passwordReader
+        let page = web, profile = profileID, reader = passwordReader, document = committedDocument
         passwordSaveReadRequest = request
         passwordSubmission = (request, pageOrigin, .now.addingTimeInterval(300))
-        followedSubmission = pageOrigin == origin ? FollowedSubmission(request: request, origin: origin) : nil
+        // Held since its button was pressed, its navigation may be on the way or there already.
+        let own = pressedLogin.flatMap {
+            $0.origin == origin && $0.password == password && $0.request == followedSubmission?.request ? followedSubmission : nil
+        }
+        pressedLogin = nil
+        followedSubmission = own?.following(request)
+            ?? (pageOrigin == origin ? FollowedSubmission(request: request, origin: origin) : nil)
         passwordSaveReadTask = Task { [weak self, weak page] in
             let outcome: Result<(String, String?, Passwords.Revision?), Error>
             do { outcome = .success(try await reader.submitted(origin: origin, account: account, step: step,
@@ -3702,6 +3861,7 @@ package struct TitleReveal: Equatable, Sendable {
                 self.pendingSave = PendingSave(attempt: attempt, revision: revision, port: origin.port,
                     host: host, account: account, password: password, update: stored != nil,
                     page: pageOrigin == origin ? nil : pageOrigin)
+                if signIn { self.pendingSave?.signedInFrom = document }
             case .failure(let error):
                 self.passwordSaveProblem = error.localizedDescription
                 self.pendingSave = PendingSave(attempt: attempt, port: origin.port, host: host,
@@ -3710,6 +3870,19 @@ package struct TitleReveal: Equatable, Sendable {
             }
             if following { self.followedSubmission?.offer = self.pendingSave?.id }
         }
+    }
+
+    /// A sign-in with no form to send (accounts.example.com's own script, say) that went straight on
+    /// to another site: the page it was typed on could not say so any more. Still offered for that
+    /// one, on the page it led to.
+    private func offerPressedLogin() {
+        defer { pressedLogin = nil }
+        // Going back is no sign-in.
+        guard let login = pressedLogin, login.request == followedSubmission?.request, login.at.timeIntervalSinceNow > -30,
+              !navigationState.restoringHistory,
+              let here = secureOrigin, here != login.origin else { return }
+        offerSubmittedPassword(origin: login.origin, account: login.account, password: login.password, attempt: nil,
+                               page: here, replacing: login.current, step: login.step, signIn: login.signIn)
     }
 
     /// The submission's own navigation moved to `url`: it and its offer move
@@ -3904,6 +4077,7 @@ package struct TitleReveal: Equatable, Sendable {
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard w === existingWeb, !tornDown, !suspended,
               !AppLifecycle.shared.persistenceExitInProgress else { return nil }
+        let chosen = (w as? LinkContextWebView)?.takeChosenPage() == true
         if let ask = DocumentPictureInPicture.ask(action.request.url) {
             return DocumentPictureInPicture.answer(ask, cfg, from: action.sourceFrame, gesture: hadInput(in: w) && Popup.userInitiated(action), opener: self)
         }
@@ -3913,7 +4087,7 @@ package struct TitleReveal: Equatable, Sendable {
         // `decidePolicyFor` — a popup opened with no url and navigated afterwards arrives
         // here first — and a new tab for a scheme no tab can load is worse than no tab.
         if let url = action.request.url, ExternalApps.isExternal(url.scheme) {
-            let activated = Popup.readsGesture ? hadInput(in: w) && Popup.userInitiated(action) : nil
+            let activated = Popup.readsGesture ? chosen || hadInput(in: w) && Popup.userInitiated(action) : nil
             ExternalApps.offer(url, from: action.sourceFrame, tab: self,
                                userInitiated: action.navigationType == .linkActivated || activated == true, activated: activated)
             return nil
@@ -3924,7 +4098,7 @@ package struct TitleReveal: Equatable, Sendable {
         let spot = popupSpot(windowFeatures, from: action.sourceFrame)
         // Counts only after input to this page. One that places its window waits for the displays
         // first, when WebKit has forgotten the click.
-        var gesture = Popup.firstForInput(hadInput(in: w) && Popup.userInitiated(action) || spot != nil && hasRecentUserInput,
+        var gesture = chosen || Popup.firstForInput(hadInput(in: w) && Popup.userInitiated(action) || spot != nil && hasRecentUserInput,
                                           input: AutoDownloads.lastInput, last: &popupInput)
         let realGesture = gesture
         if !gesture {
@@ -3941,7 +4115,7 @@ package struct TitleReveal: Equatable, Sendable {
         // A site's Allow lets it open without a click, not take the keyboard: one that opens
         // while you type in the address bar or a sheet must not catch the rest of it.
         Popup.quiet = !realGesture
-        Popup.linkClick = action.navigationType == .linkActivated
+        Popup.linkClick = chosen || action.navigationType == .linkActivated
         let background = action.modifierFlags.contains(.command)
         Popup.spot = background ? nil : spot
         defer { Popup.quiet = false; Popup.linkClick = false; Popup.spot = nil }
@@ -4307,6 +4481,7 @@ package struct Stash {
             if oldValue != current { remark([oldValue, current].compactMap { $0 }) }
             if oldValue != current {
                 Habits.selected(self, tab: current)
+                Peek.followSelection(of: self)
                 cancelFolderUnlock()
                 // Ask on Page answers about the tab that asked; the bar follows the new one.
                 if findOpen { findSession.ask.reset(); findFollowsSelection(from: oldValue) }
@@ -4839,6 +5014,7 @@ package struct Stash {
             return (url: url, tab: t)
         }
         adoptTodayShape(tabs: restoredToday)
+        if let space { restoreSplits(in: space.id) }
         // Favourites and pinned rows come back parked and stay parked. An explicit URL
         // selects its matching tab; otherwise focus lands on the first Today tab.
         current = requestedURL.flatMap { requested in
@@ -5137,7 +5313,9 @@ package struct Stash {
             if kind == .today { today.append((url, tab)) }
             if kind == .pinned { pinned.append((entry.home.flatMap(URL.init(string:)) ?? url, tab)) }
         }
-        restored = savedFavourites(over: restored)
+        // Its home is a page that can't come back, which the saved list can't hold.
+        let homeless = Set(entries.filter { $0.kind == .favourite && $0.home == nil }.compactMap(\.id))
+        restored = savedFavourites(over: restored, homeless: homeless)
         // Stable section grouping matches interactive end-of-section insertion without
         // rebuilding a growing kind array and shifting rows once per entry.
         tabs = TabKind.allCases.flatMap { kind in restored.filter { $0.kind == kind } }
@@ -5153,7 +5331,7 @@ package struct Stash {
     /// The favourites are the profile's, written on every edit; this window's own row may be
     /// older. iCloud or an import can change them while no window is open, and the old grid
     /// would be written (and synced) back over the change.
-    private func savedFavourites(over restored: [Tab]) -> [Tab] {
+    private func savedFavourites(over restored: [Tab], homeless: Set<String>) -> [Tab] {
         guard !isPrivate, !isLittle,
               UserDefaults.vane.object(forKey: TabStore.defaultsKey(.favourite, profileID)) != nil else { return restored }
         var mine = restored.filter { $0.kind == .favourite }
@@ -5168,7 +5346,7 @@ package struct Stash {
             return tab
         }
         // The saved list never holds a page it can't reopen, so its absence says nothing.
-        return grid + mine.filter { !TabAddress.restorable($0.pinnedURL) } + restored.filter { $0.kind != .favourite }
+        return grid + mine.filter { !TabAddress.restorable($0.pinnedURL) || homeless.contains($0.id.uuidString) } + restored.filter { $0.kind != .favourite }
     }
 
     /// A link from a page with no strip of its own: a Little Vane's, or a pop-up's that
@@ -5318,13 +5496,7 @@ package struct Stash {
         // alive behind the one it is showing, and a day-old tab in one is a day old.
         let stashed = space(stashing: id)
         guard let tab = everyTab.first(where: { $0.id == id }) else { return }
-        if tab.kind == .today, !isPrivate, let u = tab.currentURL,
-           TabAddress.restorable(u) {
-            // The Space it was in and whether it was a Little Arc go down with it, so the
-            // Library can put it back where it came from and filter on where it came from.
-            Archive.shared(for: profileID).add(url: u, title: TidyTitles.title(for: tab),
-                                               space: stashed ?? currentSpaceID, littleArc: isLittle)
-        }
+        addToArchive(tab, space: stashed ?? currentSpaceID)
         // `close` works on the strip, and a stashed tab is not on it.
         if let stashed {
             SharedTabs.remove(id, from: self)
@@ -5332,6 +5504,13 @@ package struct Stash {
             writeStash(stashed)
         }
         else { close(id, asPane: asPane) }
+    }
+
+    /// The Space it was in and whether it was a Little Arc go down with it, so the Library can
+    /// put it back where it came from and filter on where it came from.
+    func addToArchive(_ tab: Tab, space: UUID?) {
+        guard tab.kind == .today, !isPrivate, let u = tab.currentURL, TabAddress.restorable(u) else { return }
+        Archive.shared(for: profileID).add(url: u, title: TidyTitles.title(for: tab), space: space, littleArc: isLittle)
     }
 
     /// A row in the Library's Archived Tabs list, clicked: open it again and take it out of
@@ -6349,6 +6528,7 @@ package struct Stash {
                            space: id, profileID: profileID, ownsSection: true)
         TabStore.saveShape(stash.todayShape, from: stash.tabs, kind: .today,
                            space: id, profileID: profileID, ownsSection: true)
+        TabStore.saveSplits(stash.splits, of: stash.tabs, space: id, profileID: profileID)
         let selected = stash.tabs.first { $0.id == stash.current }?.pinnedURL
         Spaces.rememberTab(selected.flatMap {
             TabAddress.restorable($0) ? $0.absoluteString : nil
@@ -6443,6 +6623,7 @@ package struct Stash {
                            space: id, profileID: profileID, ownsSection: true)
         TabStore.saveShape(stash.todayShape, from: stash.tabs, kind: .today,
                            space: id, profileID: profileID, ownsSection: true)
+        TabStore.saveSplits(stash.splits, of: stash.tabs, space: id, profileID: profileID)
         let selected = stash.tabs.first { $0.id == stash.current }?.pinnedURL
         Spaces.rememberTab(selected.flatMap {
             TabAddress.restorable($0) ? $0.absoluteString : nil
@@ -6682,7 +6863,8 @@ package struct Stash {
                 restorePins(urls: space.pinnedTabURLs ?? [], parked: parked, reusing: open)
                 let restored = restore(space.tabURLs, as: .today, parked: parked, reusing: open)
                 let ids = Set(tabs.map(\.id))
-                splits += left?.splits.filter { $0.tabs.allSatisfy(ids.contains) } ?? []
+                if let left { splits += left.splits.filter { $0.tabs.allSatisfy(ids.contains) } }
+                else { restoreSplits(in: space.id) }
                 adoptTodayShape(tabs: zip(space.tabURLs, restored).map { (url: $0, tab: $1) })
                 // Arc lands on the tab this Space was left on; `Spaces.landing` is the ladder down
                 // to the first Today tab, the first pinned row, and finally an empty pill.
@@ -6867,6 +7049,7 @@ package struct SpaceFingerprint: Equatable, Sendable {
     let tabURLs: [URL]
     let pinnedTabURLs: [URL]
     let shapes: [Data?]
+    var isEmpty: Bool { tabURLs.isEmpty && pinnedTabURLs.isEmpty && shapes.allSatisfy { $0 == nil } }
     /// By value (URL strings and shape bytes), as strictly as the joined string it replaced.
     package static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.shapes == rhs.shapes

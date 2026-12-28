@@ -202,7 +202,12 @@ extension WKContentWorld {
       async function control(command, value) {
         var v = current();
         if (!v || v.webkitPresentationMode !== 'picture-in-picture') { return false; }
-        if (command === 'pause') { presentationRequest++; v.pause(); return true; }
+        if (command === 'pause') {
+          presentationRequest++;
+          // One person in a call: nothing on the page would start them again.
+          if (!(window.MediaStream && v.srcObject instanceof MediaStream)) { v.pause(); }
+          return true;
+        }
         if (command === 'playpause') {
           presentationRequest++;
           if (v.paused || v.ended) { await v.play(); } else { v.pause(); }

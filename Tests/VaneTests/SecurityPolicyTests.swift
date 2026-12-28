@@ -292,6 +292,15 @@ import XCTest
         let created = ExtensionWindowPresentation.normalizedFrame(CGRect(x: 1e10, y: .nan, width: .nan, height: .nan),
                                                                   fallback: current, screen: nil)
         XCTAssertTrue([created.minX, created.minY, created.width, created.height].allSatisfy(\.isFinite))
+        let placed = CGRect(x: 900, y: 550, width: 300, height: 200)
+        XCTAssertEqual(ExtensionWindowPresentation.normalizedFrame(placed, fallback: current, screen: nil), placed,
+                       "WebKit has turned the extension's top edge into AppKit's coordinates")
+        let none = CGRect(x: CGFloat.nan, y: CGFloat.nan, width: CGFloat.nan, height: CGFloat.nan)
+        XCTAssertEqual(ExtensionWindowPresentation.normalizedFrame(none, fallback: current, screen: nil, keepsPlace: true), current,
+                       "a browser window no frame was asked for stays where it opened")
+        XCTAssertEqual(ExtensionWindowPresentation.normalizedFrame(
+            CGRect(x: CGFloat.nan, y: CGFloat.nan, width: 400, height: 300), fallback: current, screen: nil, keepsPlace: true),
+                       CGRect(x: 100, y: 400, width: 400, height: 300))
     }
 
     /// A server's realm can't pass for instructions: one line, 40 characters at most.

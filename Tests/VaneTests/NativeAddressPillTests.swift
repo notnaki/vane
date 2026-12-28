@@ -144,8 +144,8 @@ import XCTest
         XCTAssertEqual(pill.address, "")
         XCTAssertEqual(pill.endpoint.accessibilityLabel(), "Address and Search")
         XCTAssertEqual(pill.endpoint.accessibilityValue() as? String, "Empty")
-        XCTAssertEqual(pill.endpoint.accessibilityCustomActions()?.map(\.name),
-                       ["Copy Link", "Site Controls", "Actual Size"])
+        // Only the actions that would do something now.
+        XCTAssertEqual(pill.endpoint.accessibilityCustomActions()?.map(\.name) ?? [], [])
         XCTAssertTrue(store.mountedAddressEndpoint === pill.endpoint)
 
         // No page: the bar opens to make one.
@@ -158,6 +158,7 @@ import XCTest
         XCTAssertTrue(pill.tab === tabs[0])
         XCTAssertEqual(pill.host, "example0.com")
         XCTAssertEqual(pill.endpoint.accessibilityValue() as? String, "https://www.example0.com/page")
+        XCTAssertEqual(pill.endpoint.accessibilityCustomActions()?.map(\.name), ["Copy Link", "Site Controls"])
         store.current = tabs[1].id
         XCTAssertTrue(pill.tab === tabs[1])
         XCTAssertEqual(pill.host, "example1.com")
@@ -168,6 +169,8 @@ import XCTest
         XCTAssertEqual(pill.zoom, "125%")
         XCTAssertEqual(pill.endpoint.accessibilityValue() as? String,
                        "https://www.example1.com/page, zoomed to 125%")
+        XCTAssertEqual(pill.endpoint.accessibilityCustomActions()?.map(\.name),
+                       ["Copy Link", "Site Controls", "Actual Size"])
 
         // The label is the pill's: a click on it opens the bar on the page's address.
         XCTAssertTrue(pill.hitTest(pill.convert(NSPoint(x: 40, y: Look.pillHeight / 2), to: pill.superview)) === pill)

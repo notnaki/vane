@@ -396,7 +396,7 @@ struct OnboardingImportView: View {
                 Text("Keep Vane open while your data comes over.")
                     .font(.system(size: 12)).foregroundStyle(palette.muted)
             } else if flow.phase == .complete {
-                Image(systemName: "checkmark.circle").font(.system(size: 40, weight: .light))
+                Image(systemName: "checkmark.circle").font(.system(size: 40, weight: .light)).accessibilityHidden(true)
                 Text(flow.result).multilineTextAlignment(.center)
             } else {
                 if flow.phase == .failed {
@@ -404,7 +404,7 @@ struct OnboardingImportView: View {
                         .multilineTextAlignment(.center).accessibilityAddTraits(.updatesFrequently)
                 }
                 if flow.candidates.isEmpty {
-                    Image(systemName: "tray").font(.system(size: 32, weight: .light)).foregroundStyle(palette.muted)
+                    Image(systemName: "tray").font(.system(size: 32, weight: .light)).foregroundStyle(palette.muted).accessibilityHidden(true)
                     Text(flow.status).multilineTextAlignment(.center)
                     Text("Vane checks the browsers you allow. macOS may require access in Privacy & Security for protected browser data.")
                         .font(.system(size: 12)).foregroundStyle(palette.muted).multilineTextAlignment(.center)
@@ -414,15 +414,15 @@ struct OnboardingImportView: View {
                             Button { flow.selectedID = candidate.id } label: {
                                 HStack(spacing: 14) {
                                     if let source = WelcomeImportSource(rawValue: candidate.browser), let icon = source.icon {
-                                        Image(nsImage: icon).resizable().scaledToFit().frame(width: 34, height: 34)
-                                    } else { Image(systemName: "globe").frame(width: 34, height: 34) }
+                                        Image(nsImage: icon).resizable().scaledToFit().frame(width: 34, height: 34).accessibilityHidden(true)
+                                    } else { Image(systemName: "globe").frame(width: 34, height: 34).accessibilityHidden(true) }
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text("\(candidate.browser) · \(candidate.profile)").font(.system(size: 14, weight: .medium))
                                         Text("Found \(candidate.summary.isEmpty ? "browser data" : candidate.summary)")
                                             .font(.system(size: 12)).foregroundStyle(palette.muted)
                                     }
                                     Spacer(minLength: 10)
-                                    Image(systemName: flow.selectedID == candidate.id ? "checkmark.circle.fill" : "circle")
+                                    Image(systemName: flow.selectedID == candidate.id ? "checkmark.circle.fill" : "circle").accessibilityHidden(true)
                                 }.padding(15).contentShape(.rect)
                                     .background(palette.surface, in: .rect(cornerRadius: 14))
                                     .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(flow.selectedID == candidate.id ? palette.ink.opacity(0.5) : .clear, lineWidth: 1))
@@ -442,7 +442,7 @@ struct OnboardingImportView: View {
                             HStack(spacing: 10) {
                                 if let source = WelcomeImportSource(rawValue: browser), let icon = source.icon {
                                     Image(nsImage: icon).resizable().scaledToFit().frame(width: 18, height: 18)
-                                } else { Image(systemName: "lock").foregroundStyle(palette.muted) }
+                                } else { Image(systemName: "lock").foregroundStyle(palette.muted).accessibilityHidden(true) }
                                 Text(browser).fontWeight(.medium)
                                 Spacer()
                                 Button("Allow Access…") { Task { await flow.allowAccess(browser) } }
@@ -466,7 +466,7 @@ struct OnboardingImportView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(flow.accessBrowsers, id: \.self) { browser in
                             HStack(spacing: 10) {
-                                Image(systemName: "lock").foregroundStyle(palette.muted)
+                                Image(systemName: "lock").foregroundStyle(palette.muted).accessibilityHidden(true)
                                 Text(browser).fontWeight(.medium)
                                 Spacer()
                                 Text("Can’t check data").foregroundStyle(palette.muted)
@@ -519,6 +519,13 @@ struct OnboardingImportView: View {
                 guard waitingForSettings else { return }
                 waitingForSettings = false
                 Task { await flow.scan() }
+            }
+            .onChange(of: flow.phase) {
+                switch flow.phase {
+                case .review, .failed: axAnnounce(flow.status)
+                case .complete: axAnnounce(flow.result)
+                case .idle, .scanning, .importing: break
+                }
             }
     }
 }

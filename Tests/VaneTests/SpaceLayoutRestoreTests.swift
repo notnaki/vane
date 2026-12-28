@@ -79,6 +79,33 @@ import XCTest
         XCTAssertEqual(names(), ["read"])
     }
 
+    /// Only the Space on screen has its splits in the session file; the others keep their own.
+    func testASplitComesBackWithItsSpaceFromDisk() throws {
+        let store = store()
+        let tabs = (0..<3).map { index in
+            let tab = store.newBlankTab(focus: false)
+            tab.park(url: URL(string: "https://example.test/\(index)")!, Parked(title: "Page"))
+            return tab
+        }
+        store.splits = [try XCTUnwrap(Split(tabs: [tabs[0].id, tabs[2].id], vertical: true))]
+        store.current = tabs[0].id
+        let home = try XCTUnwrap(store.currentSpace)
+        let other = ProfileManager.shared.createSpace(name: "Other", in: store.profileID)
+        store.switchTo(space: other)
+        store.dropStashes()             // as after a relaunch
+        XCTAssertEqual(store.splits, [])
+        let saved = try XCTUnwrap(ProfileManager.shared.spaces(for: store.profileID).first { $0.id == home.id })
+        let sliding = SpacePreviewList(space: saved, liveTabs: nil)
+        XCTAssertEqual(sliding.savedPanes.values.map(\.count), [2])
+        store.switchTo(space: saved)
+        XCTAssertEqual(sliding.rows.today.count, 2, "one row for the split while it slides in, as when it has landed")
+        let split = try XCTUnwrap(store.splits.first)
+        XCTAssertTrue(split.vertical)
+        XCTAssertEqual(split.tabs.compactMap { id in
+            store.tabs.first { $0.id == id }?.currentURL?.lastPathComponent
+        }, ["0", "2"])
+    }
+
     /// What is on screen is in use until it is left, however long ago it was selected.
     func testIdleClockStartsWhenATabIsLeftNotWhenItWasSelected() throws {
         let store = store()

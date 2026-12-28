@@ -32,7 +32,7 @@ import XCTest
             sqlite3_bind_text(st, 3, page.1, -1, transient); sqlite3_bind_double(st, 4, Double(i))
             XCTAssertEqual(sqlite3_step(st), SQLITE_DONE); sqlite3_finalize(st)
         }
-        for query in ["g", "gi", "GI", "zq", "%_", "_o", "\\", "a\\", "é", "ze", "ß", "kel", "k", "cafe", "café", "the", "tzq", "gthb", "50%", "big idea", "xyzzy"] {
+        for query in ["g", "gi", "GI", "zq", "%_", "_o", "\\", "a\\", "é", "ze", "ß", "kel", "k", "cafe", "café", "the", "tzq", "gthb", "50%", "big idea", "idea big", "github g", "quiz the zebra", "back a\\b", "to go", "xyzzy"] {
             let match = SearchMatch(query)
             let expected = pages.indices.compactMap { i in
                 match.page(foldedTitle: SearchMatch.fold(pages[i].1), foldedURL: SearchMatch.fold(pages[i].0),
@@ -45,7 +45,7 @@ import XCTest
     func testPlainPagesScoreAsTheUnicodePathDoes() {
         let words = ["", "a", "The Theatre", "www.the.example", "https://", "HTTPS://WWW.the.example/", "http://the.example/a/",
                      "https://e.example/t-h-e", "tothe", "x the", "t\rhe", "caf\u{E9}", String(repeating: "the ", count: 130), "a_t%h/e/"]
-        for query in ["", "a", "the", "THE", "www.", "www.the", "https://", "https://www.the", "/", "e/", "example", "h e", "%", String(repeating: "t", count: 65)] {
+        for query in ["", "a", "the", "THE", "www.", "www.the", "https://", "https://www.the", "/", "e/", "example", "h e", "example the", "a_t the", "%", String(repeating: "t", count: 65)] {
             let match = SearchMatch(query)
             for title in words { for url in words { for fuzzy in [true, false] {
                 XCTAssertEqual(match.page(title: title, url: url, fuzzy: fuzzy),

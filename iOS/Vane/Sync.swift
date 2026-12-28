@@ -166,7 +166,7 @@ import UIKit
             // Once an hour all the same, as on the Mac.
             let revision = await journal.revision
             let idle = settled.map { $0.revision == revision && $0.enabled == enabled && abs($0.at.timeIntervalSinceNow) < 3600 } == true
-                && result.received.isEmpty && result.acknowledged.isEmpty && result.complete && joining.isEmpty && pending.isEmpty
+                && result.received.isEmpty && result.acknowledged.isEmpty && result.complete && joining.isEmpty && (pending.isEmpty || result.unsent != nil)
             if !idle {
                 let before = try await library.capture(enabled)
                 try await journal.capture(before, enabled: enabled)
@@ -191,6 +191,7 @@ import UIKit
             if !joining.isEmpty || (pending.count < waiting && !result.acknowledged.isEmpty),
                !(await journal.outgoing(enabled: enabled)).isEmpty { again = true }
             if !idle { settled = (await journal.revision, enabled, .now) }
+            if let unsent = result.unsent { throw unsent }
             lastSuccess = .now
             status = "Up to date"
         } catch ICloudFailure.accountChanged {

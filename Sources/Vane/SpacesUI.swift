@@ -418,11 +418,11 @@ struct SpaceDrop: DropDelegate {
 
     // The same, for a native dot (`NativeSpaceDotView`): nothing here reads the drop itself.
     func validate() -> Bool {
-        // A tab may not cross profiles: its page belongs to this profile's cookie jar and its
-        // history, and `Spaces.move` only ever writes into a Space this store owns. Refused
-        // here rather than in `performDrop` so the dot never lights up as somewhere to drop.
-        if let tab = Dragging.shared.tab {
-            return space.profileID == store.profileID && space.id != store.currentSpaceID && store.tabs.contains { $0.id == tab }
+        // What the Move to Space menu offers, another profile's Spaces too. Refused here rather
+        // than in `performDrop` so the dot never lights up as somewhere to drop.
+        if let id = Dragging.shared.tab {
+            guard space.id != store.currentSpaceID, let tab = store.tabs.first(where: { $0.id == id }) else { return false }
+            return Spaces.accepts(space, tab, from: store)
         }
         // The dragged dot itself accepts the drop: it already stands where it will land.
         return SpaceDragging.shared.id != nil
@@ -440,7 +440,7 @@ struct SpaceDrop: DropDelegate {
             // A split's row carries its panes, as in every other drop.
             let fromPane = Dragging.shared.fromPane
             let (tabs, _) = Dragging.shared.takeAll()
-            store.moveTabs(landTabs(tabs, fromPane: fromPane, in: store), toSpace: space.id, as: .today)
+            store.moveTabs(fromPane ? tabs : landTabs(tabs, fromPane: false, in: store), toSpace: space.id, as: .today, asPane: fromPane)
             return true
         }
         guard let dragged = SpaceDragging.shared.id else { return false }
@@ -797,6 +797,8 @@ package struct SpacePreviewList: View, Equatable {
     package let favorites: [URL]
     package let includingFavorites: Bool
     let pinnedCollapsed: Bool
+    /// The panes of a split in a Space with no live tabs, under the id of the row that stands for them.
+    let savedPanes: [String: [Row]]
     let eagerlyMountsVisibleRows: Bool
     private let tracksNativePopulation: Bool
     /// Eager rows more than a window's height below `scrollOffset` can never show in a swipe
@@ -897,7 +899,26 @@ package struct SpacePreviewList: View, Equatable {
         // experiment. Only the new medium-outline path needs preview/live parity.
         eagerlyMountsVisibleRows = Feel02SidebarRowsCache.usesBoundedEagerRows(
             tabCount: tabCount, folderCount: folderCount)
-        rows = (pinnedCollapsed ? [] : pinned.rows, today.rows)
+        // A Space not opened since launch has its splits on disk too: one row each, as they will land.
+        var panes: [String: [Row]] = [:], joined: Set<String> = []
+        if self.liveTabs == nil {
+            var left = pinned.rows + today.rows
+            for split in TabStore.savedSplits(in: space.id, profileID: space.profileID) {
+                var rest = left
+                let found = split.urls.compactMap { url in
+                    rest.firstIndex { Self.pageURL(for: $0, saved: capturedSaved, tab: nil)?.absoluteString == url }
+                        .map { rest.remove(at: $0) }
+                }
+                let ids = Set(found.map(\.id))
+                guard found.count > 1, let lead = left.first(where: { ids.contains($0.id) }) else { continue }
+                left = rest
+                panes[lead.id] = found
+                joined.formUnion(ids.subtracting([lead.id]))
+            }
+        }
+        savedPanes = panes
+        rows = (pinnedCollapsed ? [] : pinned.rows.filter { !joined.contains($0.id) },
+                today.rows.filter { !joined.contains($0.id) })
         let height = viewHeight ?? NSScreen.screens.map(\.frame.height).max() ?? 1600
         let pitch = Look.rowHeight + Look.rowGap
         coveredOffset = scrollOffset + (scrolls ? height : 0)
@@ -983,9 +1004,11 @@ package struct SpacePreviewList: View, Equatable {
                 line.pages = [page(tab, pr: row.pr)]
             }
         } else {
-            line.title = title(for: row)
-            line.address = pageURL(for: row, saved: saved, tab: nil)
-            line.developer = line.address.map { DeveloperMode.wants($0, profile: space.profileID) } ?? false
+            line.title = (savedPanes[row.id] ?? [row]).map { pane in
+                let page = Self.pageURL(for: pane, saved: saved, tab: nil)
+                let developer = page.map { DeveloperMode.wants($0, profile: space.profileID) } ?? false
+                return "\(title(for: pane)) \(page?.absoluteString ?? "") \(developer)"
+            }.joined(separator: "\n")
             line.pr = row.pr
             line.subtitle = row.pr?.subtitle
         }
@@ -1109,8 +1132,10 @@ package struct SpacePreviewList: View, Equatable {
             }
             return tab.id == selectedID
         }
-        guard case .site(_, let kind, _, _, _, let index) = row, let index else { return false }
-        return selectedSavedRow == "\(kind)-\(index)"
+        return (savedPanes[row.id] ?? [row]).contains { pane in
+            guard case .site(_, let kind, _, _, _, let index) = pane, let index else { return false }
+            return selectedSavedRow == "\(kind)-\(index)"
+        }
     }
 
     /// Use the same visible outline as the live sidebar, including nesting and collapse.
@@ -1247,6 +1272,10 @@ package struct SpacePreviewList: View, Equatable {
                     FolderDisclosure(folder: folder,
                                      locked: folder.requiresAuthentication == true && !unlocked.contains(folder.id))
                 }
+            } else if let panes = savedPanes[row.id] {
+                HStack(spacing: selected ? Look.paneGap : 0) {
+                    ForEach(panes, id: \.id) { savedRow($0, selected: selected) }
+                }
             } else {
                 savedRow(row, selected: selected)
             }
@@ -1256,7 +1285,7 @@ package struct SpacePreviewList: View, Equatable {
 
     private func savedRow(_ row: Row, selected: Bool) -> some View {
         let tab = liveTab(for: row)
-        let page = pageURL(for: row, saved: saved, tab: tab)
+        let page = Self.pageURL(for: row, saved: saved, tab: tab)
         let developer = page.map { DeveloperMode.wants($0, profile: space.profileID) } ?? false
         let pinned: Bool = { if case .site(_, .pinned, _, _, _, _) = row { true } else { false } }()
         let returning: Bool = {
@@ -1327,7 +1356,7 @@ package struct SpacePreviewList: View, Equatable {
         }
     }
 
-    private func pageURL(for row: Row, saved: [String: Parked], tab: Tab?) -> URL? {
+    private static func pageURL(for row: Row, saved: [String: Parked], tab: Tab?) -> URL? {
         if case .blank(let tab, _) = row { return tab.currentURL }
         guard case .site(let url, _, _, _, _, _) = row else { return nil }
         return tab?.currentURL ?? saved[url.absoluteString]?.page ?? url

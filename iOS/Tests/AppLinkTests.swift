@@ -87,6 +87,34 @@ final class AppLinkTests: XCTestCase {
         XCTAssertTrue(questions.mayAsk(tapped: false), "A site you just let through may offer its download")
     }
 
+    /// Old links say http for sites that have https: that is tried before anything is said about them.
+    func testAPlainHttpLinkIsTriedOverHttpsOnce() throws {
+        let get = { (url: String) in URLRequest(url: URL(string: url)!) }
+        let first = try XCTUnwrap(PageDelegate.upgrade(get("http://News.example:80/a?b=c%20d#e"), after: nil))
+        XCTAssertEqual(first.to.absoluteString.lowercased(), "https://news.example/a?b=c%20d#e")
+        XCTAssertNil(PageDelegate.upgrade(get("http://news.example/a"), after: first), "sent back to http, it asks")
+        let next = try XCTUnwrap(PageDelegate.upgrade(get("http://www.news.example/a"), after: first), "sent on to another site")
+        XCTAssertNil(PageDelegate.upgrade(get("http://news.example/a"), after: next), "round in a circle")
+        var form = get("http://news.example/a")
+        form.httpMethod = "POST"
+        XCTAssertNil(PageDelegate.upgrade(form, after: nil))
+    }
+
+    /// A router answers https with a certificate of its own, which no phone trusts. A site must not get past that.
+    func testOnlyARouterFallsBackToHttpOverItsCertificate() {
+        func http(_ url: String, _ code: Int, linked: Bool = false) -> String? {
+            let error = NSError(domain: NSURLErrorDomain, code: code, userInfo: [NSURLErrorFailingURLErrorKey: URL(string: url)!])
+            return PageDelegate.httpVersion(after: error, linked: linked)?.absoluteString
+        }
+        XCTAssertEqual(http("https://192.168.1.1/", NSURLErrorServerCertificateUntrusted), "http://192.168.1.1/")
+        XCTAssertNil(http("https://192.168.1.1:8443/", NSURLErrorServerCertificateUntrusted), "that port speaks https only")
+        XCTAssertEqual(http("https://192.168.1.1:8123/", NSURLErrorSecureConnectionFailed), "http://192.168.1.1:8123/")
+        XCTAssertNil(http("https://shop.example/", NSURLErrorServerCertificateUntrusted))
+        XCTAssertEqual(http("https://shop.example/", NSURLErrorCannotConnectToHost), "http://shop.example/")
+        XCTAssertEqual(http("https://shop.example/", NSURLErrorServerCertificateUntrusted, linked: true), "http://shop.example/", "an http link was to be http")
+        XCTAssertNil(http("https://192.168.1.1/", NSURLErrorNotConnectedToInternet))
+    }
+
     /// Cancelling a download must not leave the address bar, Reload or a new-window link dead.
     @MainActor func testWhatYouAskForCountsAsATapOnce() {
         let delegate = PageDelegate(), web = WKWebView()
@@ -155,8 +183,9 @@ final class AppLinkTests: XCTestCase {
     @MainActor func testADownloadRemembersTheTapThatLedToIt() {
         let delegate = PageDelegate(), web = WKWebView()
         let link = FakeAction(.linkActivated, user: true), script = FakeAction(.other, user: false), redirect = FakeAction(.other, user: false, redirect: true)
+        let button = FakeAction(.other, user: true)
         // WebKit's classes can't be freed when made by hand.
-        for action in [link, script, redirect] { _ = Unmanaged.passRetained(action) }
+        for action in [link, script, redirect, button] { _ = Unmanaged.passRetained(action) }
         func decide(_ action: WKNavigationAction) {
             delegate.webView(web, decidePolicyFor: action, preferences: WKWebpagePreferences()) { _, _ in }
         }
@@ -166,6 +195,34 @@ final class AppLinkTests: XCTestCase {
         XCTAssertTrue(delegate.tapped, "A redirect is still the tapped load")
         decide(script)
         XCTAssertFalse(delegate.tapped)
+        decide(button)
+        XCTAssertTrue(delegate.tapped, "A page's Download button that works by script is a tap too")
+        let frame = FakeFrame()
+        _ = Unmanaged.passRetained(frame)
+        for (user, redirect, expected) in [(true, false, true), (false, true, true), (false, false, false)] {
+            let action = FakeAction(.other, user: user, redirect: redirect, frame: frame)
+            _ = Unmanaged.passRetained(action)
+            decide(action)
+            XCTAssertEqual(delegate.frameTapped, expected, "as is one that uses a hidden frame")
+        }
+        XCTAssertTrue(delegate.tapped, "A frame's load says nothing about the page's")
+    }
+
+    /// The answer to a form, an order say, that iOS ended: the form is not sent again.
+    @MainActor func testAFormsPageComesBackByItsAddress() {
+        let delegate = PageDelegate()
+        let tab = Tab(.init(id: UUID(), spaceID: Local.space, url: URL(string: "https://example.com/file.zip")!, title: ""))
+        delegate.tab = tab
+        let again = FakeAction(.formResubmitted, user: false)
+        _ = Unmanaged.passRetained(again)
+        for returning in [true, false] {
+            let web = WKWebView()
+            tab.returning = returning
+            var answer: WKNavigationActionPolicy?
+            delegate.webView(web, decidePolicyFor: again, preferences: WKWebpagePreferences()) { policy, _ in answer = policy }
+            XCTAssertEqual(answer, .cancel)
+            XCTAssertTrue(web.isLoading, "by its address, also where it can't ask")
+        }
     }
 
     /// ⌘-click and a mouse's wheel click leave the page where it is. A script's own click doesn't count.
@@ -207,17 +264,22 @@ final class AppLinkTests: XCTestCase {
     }
 }
 
-/// A main-frame navigation as WebKit would report it.
+/// A frame inside a page.
+private final class FakeFrame: WKFrameInfo {
+    override var isMainFrame: Bool { false }
+}
+
+/// A navigation as WebKit would report it, of the main frame unless it names another.
 private final class FakeAction: WKNavigationAction {
-    private let type: WKNavigationType, user: Bool, redirected: Bool, keys: UIKeyModifierFlags, button: UIEvent.ButtonMask
-    init(_ type: WKNavigationType, user: Bool, redirect: Bool = false, keys: UIKeyModifierFlags = [], button: UIEvent.ButtonMask = []) {
-        self.type = type; self.user = user; redirected = redirect; self.keys = keys; self.button = button; super.init()
+    private let type: WKNavigationType, user: Bool, redirected: Bool, keys: UIKeyModifierFlags, button: UIEvent.ButtonMask, frame: WKFrameInfo?
+    init(_ type: WKNavigationType, user: Bool, redirect: Bool = false, keys: UIKeyModifierFlags = [], button: UIEvent.ButtonMask = [], frame: WKFrameInfo? = nil) {
+        self.type = type; self.user = user; redirected = redirect; self.keys = keys; self.button = button; self.frame = frame; super.init()
     }
     override var modifierFlags: UIKeyModifierFlags { keys }
     override var buttonNumber: UIEvent.ButtonMask { button }
     override var navigationType: WKNavigationType { type }
     override var request: URLRequest { URLRequest(url: URL(string: "https://example.com/file.zip")!) }
-    override var targetFrame: WKFrameInfo? { nil }
+    override var targetFrame: WKFrameInfo? { frame }
     override var shouldPerformDownload: Bool { false }
     @objc(_isUserInitiated) func isUserInitiated() -> Bool { user }
     @objc(_isRedirect) func isRedirect() -> Bool { redirected }

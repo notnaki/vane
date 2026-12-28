@@ -4,7 +4,7 @@ import VaneCore
 
 /// The Settings panes. Each runs when a pane is shown; never per frame.
 @MainActor package enum SettingsHooks {
-    package static var searchPane: () -> AnyView = { AnyView(EmptyView()) }
+    package static var searchPane: (SettingsSelection) -> AnyView = { _ in AnyView(EmptyView()) }
     package static var privacyPane: (SettingsSelection) -> AnyView = { _ in AnyView(EmptyView()) }
     /// Site controls' "Clear site data…": the Website Data window for one tab's store.
     package static var showWebsiteData: (_ host: String, _ tab: Tab) -> Void = { _, _ in }

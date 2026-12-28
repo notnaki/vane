@@ -364,7 +364,16 @@ import SwiftUI
         func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {
             VaneWindow.fullScreenPresentation(proposed)
         }
-        func windowShouldClose(_ sender: NSWindow) -> Bool { LeavePrompt.closes(sender) }
+        /// ⌘W, the red button and the Dock menu, so the page is archived as a tab's is. A page
+        /// that closes itself or moves to a Space closes the window without asking here.
+        func windowShouldClose(_ sender: NSWindow) -> Bool {
+            let archive: @MainActor () -> Void = { [store] in store.tabs.forEach { store.addToArchive($0, space: nil) } }
+            guard LeavePrompt.clear(LeavePrompt.pages(in: sender), { [weak sender] leave in
+                if leave { archive(); sender?.close() }
+            }) else { return false }
+            archive()
+            return true
+        }
         func windowWillClose(_ n: Notification) {
             MainActor.assumeIsolated {
                 store.clearSuggestions()

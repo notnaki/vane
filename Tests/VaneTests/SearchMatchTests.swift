@@ -44,6 +44,22 @@ final class SearchMatchTests: XCTestCase {
         XCTAssertTrue(Library.matches(["Café menu"], "cafe"))
     }
 
+    func testWordsInAnyOrderFindAPage() throws {
+        let title = "GitHub - notnaki/vane: a browser", url = "https://github.com/notnaki/vane"
+        for query in ["vane github", "browser  vane", "BROWSER git", "github.com browser"] {
+            let score = try XCTUnwrap(SearchMatch(query).page(title: title, url: url), query)
+            XCTAssertLessThan(score, try XCTUnwrap(SearchMatch("notnaki vane").page(title: "My notnaki vane notes", url: url)),
+                              "the words as typed come first")
+        }
+        XCTAssertNil(SearchMatch("vane gitlab").page(title: title, url: url))
+        XCTAssertNil(SearchMatch("ane github").page(title: title, url: url), "a word is typed from its start")
+        XCTAssertNotNil(SearchMatch("ラーメン 東京").page(title: "おいしい東京ラーメン", url: url), "but these are written without spaces")
+        XCTAssertNotNil(SearchMatch("menu cafe").page(title: "Café Menu", url: url))
+        XCTAssertTrue(Library.matches(["Invoice March.pdf", "https://bank.example"], "bank invoice"))
+        XCTAssertFalse(Library.matches(["Invoice March.pdf", "https://bank.example"], "bank receipt"))
+        XCTAssertTrue(Library.matches(["Anything"], " "))
+    }
+
     func testFuzzyScoresMatchOriginalForAllShortASCIIAlignments() {
         var targets = [""]
         var frontier = [""]

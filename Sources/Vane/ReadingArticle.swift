@@ -21,8 +21,12 @@ package enum ReadingQueueFailure: LocalizedError {
 package struct ReadingArticle: Codable, Sendable, Identifiable, Equatable {
     package struct Node: Codable, Sendable, Equatable {
         package var x: String?; package var e: String?; package var a: [String: String]?; package var c: [Node]?
-        package init(x: String? = nil, e: String? = nil, a: [String: String]? = nil, c: [Node]? = nil) {
-            self.x = x; self.e = e; self.a = a; self.c = c
+        /// How a list is numbered and cells are merged, and under "tag" the element `e` stands in
+        /// for: a formula's, a table's caption. Apart from `a` and `e`, where a version from before
+        /// them refuses the article, and with it everything else iCloud sends. Reader picks what it draws.
+        package var r: [String: String]?
+        package init(x: String? = nil, e: String? = nil, a: [String: String]? = nil, c: [Node]? = nil, r: [String: String]? = nil) {
+            self.x = x; self.e = e; self.a = a; self.c = c; self.r = r
         }
     }
     package struct Resource: Codable, Sendable, Equatable {
@@ -82,6 +86,10 @@ package enum ReadingArticleCodec {
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               url.host?.isEmpty == false, url.user == nil, url.password == nil else { return nil }
         return url
+    }
+    /// What a saved link may lead to. A copy with any other link is refused whole.
+    package static func isLink(_ value: String) -> Bool {
+        webURL(value) != nil || (value.utf8.count <= 16_384 && URL(string: value)?.scheme == "mailto" && !value.contains("\n"))
     }
     static func resourceName(_ value: String) -> Bool {
         let parts = value.split(separator: ".", omittingEmptySubsequences: false)
@@ -146,7 +154,7 @@ package enum ReadingArticleCodec {
                 if tag == "img", key == "src" { guard images.contains(value) else { throw ReadingQueueFailure.invalid("A saved image is missing.") }; referenced.insert(value) }
                 else if tag == "img", key == "alt" { continue }
                 else if tag == "a", key == "href" {
-                    guard webURL(value) != nil || (URL(string: value)?.scheme == "mailto" && !value.contains("\n")) else { throw ReadingQueueFailure.invalid("Invalid article link.") }
+                    guard isLink(value) else { throw ReadingQueueFailure.invalid("Invalid article link.") }
                 } else { throw ReadingQueueFailure.invalid("Unsupported saved article attribute.") }
             }
             if tag == "img" { guard node.a?["src"] != nil, node.c?.isEmpty != false else { throw ReadingQueueFailure.invalid("Invalid image node.") } }
@@ -186,9 +194,12 @@ package enum ReadingArticleCodec {
         return parts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
     static func matches(_ article: ReadingArticle, query: String) -> Bool {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty || [article.title, article.sourceURL, article.byline, plainText(article)].contains {
-            $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        // Each word somewhere, in any order, as `Library.matches` has it.
+        let words = query.split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return true }
+        let fields = [article.title, article.sourceURL, article.byline, plainText(article)]
+        return words.allSatisfy { word in
+            fields.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
         }
     }
 }

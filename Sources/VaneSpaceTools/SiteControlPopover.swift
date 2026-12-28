@@ -461,7 +461,7 @@ private struct ShareTile: View {
     var body: some View {
         SiteTile(glyph: "square.and.arrow.up", label: "Share", help: "Share…", on: false, inert: false, dark: true) {
             guard let url = tab.currentURL, let view = anchor.view else { return }
-            NSSharingServicePicker(items: [url]).show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+            NSSharingServicePicker(items: [CleanLink.shareURL(for: url)]).show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
         }
         .actionAnchor(anchor)
     }

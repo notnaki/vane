@@ -131,7 +131,7 @@ import AVFoundation
                 // The Space is part of the identity: deleting it retires the records of the tabs in it
                 // for good, so a tab moved out of one needs a new record.
                 return RemoteTab(id: "\(device)|\(profile)|\(space?.uuidString ?? "")|\(tab.id.uuidString)", deviceID: device, deviceName: library.deviceName,
-                                 profileID: profile, spaceID: space, url: tab.url, title: tab.title, position: index, at: nil)
+                                 profileID: profile, spaceID: space, url: tab.url.withoutSignIn ?? tab.url, title: tab.title, position: index, at: nil)
             }
         }
     }
