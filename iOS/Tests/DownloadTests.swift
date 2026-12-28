@@ -108,6 +108,25 @@ import XCTest
         return server
     }
 
+    /// A page whose process died out of view comes back to its place in the list, not as one more page after itself.
+    func testAPageWhoseProcessDiedIsNotListedTwice() async throws {
+        let server = try Server(cuts: 0, tag: false, gone: true)
+        defer { server.listener.cancel() }
+        try await wait("the server") { server.listener.port ?? 0 != 0 }
+        let site = "http://127.0.0.1:\(server.listener.port!.rawValue)/"
+        let first = try XCTUnwrap(URL(string: site + "1")), second = try XCTUnwrap(URL(string: site + "2"))
+        let tab = Tab(.init(id: UUID(), spaceID: Local.space, url: first, title: "Local"))
+        let web = tab.webView
+        try await wait("the first page") { !web.isLoading && web.backForwardList.currentItem?.url == first }
+        web.load(URLRequest(url: second))
+        try await wait("the second page") { !web.isLoading && web.backForwardList.currentItem?.url == second }
+        web.perform(NSSelectorFromString("_killWebContentProcessAndResetState"))
+        try await wait("its process is gone") { tab.recoverWhenShown && web.url == nil }
+        tab.recover()
+        try await wait("the page is back") { !web.isLoading && web.url == second }
+        XCTAssertEqual(web.backForwardList.backList.map { $0.url }, [first])
+    }
+
     func testRetryGoesOnWhereItStoppedEachTime() async throws {
         let server = try await download(cuts: 3, tag: true, kept: [true, true, true])
         XCTAssertEqual(server.continued, 3)

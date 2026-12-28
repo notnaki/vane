@@ -204,7 +204,7 @@ enum SitePrefs {
         // What you typed, reloaded or tapped open in a new window asks as a tap does. Spent on this
         // load: one that never commits (a cancelled download) would leave the page free to ask again.
         if action.targetFrame?.isMainFrame != false, !Self.isRedirect(action) {
-            let vouched = [.other, .reload].contains(action.navigationType) && Self.sameSite(url, tab?.typed)
+            let vouched = [.other, .reload, .backForward].contains(action.navigationType) && Self.sameSite(url, tab?.typed)
             if vouched { tab?.typed = nil }
             tapped = vouched || Self.tapped(action)
             if tapped { declined = [] }

@@ -299,12 +299,16 @@ import WebKit
     }
 
     /// Reload, for the page on screen; a tab whose first load failed has none, so it loads its address again.
+    /// One whose process died, or that couldn't load after a relaunch, has no address left but keeps its
+    /// place in the list: going there brings its scroll position back, and doesn't list it twice.
     func reload(keepingReader: Bool = false) {
         // The article is the old copy's.
         if !keepingReader { reading = nil }
         // Asked for here, so its questions ask even after a Cancel.
         typed = webView.url ?? url; guessed = false
-        if webView.url != nil { webView.reload() } else { webView.load(URLRequest(url: url)) }
+        if webView.url != nil { webView.reload() }
+        else if let page = webView.backForwardList.currentItem { webView.go(to: page) }
+        else { webView.load(URLRequest(url: url)) }
     }
 
     /// Find on Page searches the page itself, so Reader steps aside.
