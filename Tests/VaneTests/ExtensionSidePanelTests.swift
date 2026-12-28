@@ -83,6 +83,23 @@ import XCTest
         withExtendedLifetime(ui) {}
     }
 
+    /// A website in a frame of the popup: each page it opened was a browser window, asked for or not.
+    func testAWebsiteInAnActionPopupOpensATabAndOnlyBehindAClick() async throws {
+        var opened: [URL] = []
+        let windows = PopupWindows()
+        let (web, ui) = try await optionsPage(own: false, over: windows, openLink: { opened.append($0) })
+        // Script run from here counts as a click.
+        _ = try await web.evaluateJavaScript("window.open('https://example.test/help'); window.open('https://example.test/sign-in', '', 'width=400,height=500'); 1")
+        XCTAssertEqual(opened.map(\.absoluteString), ["https://example.test/help"])
+        XCTAssertEqual(windows.asked.map { $0?.absoluteString }, ["https://example.test/sign-in"])
+        web.loadHTMLString("<script>window.open('https://example.test/unasked'); window.open('https://example.test/unasked', '', 'width=400,height=500')</script>",
+                           baseURL: URL(string: "https://options.test/"))
+        while web.isLoading { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(opened.count, 1)
+        XCTAssertEqual(windows.asked.count, 1)
+        withExtendedLifetime(ui) {}
+    }
+
     func testAnExportedFileInAnOptionsPageIsSavedAndThePageStays() async throws {
         let saved = expectation(description: "the file reaches the downloads")
         let (web, ui) = try await optionsPage(saveFile: { download, _ in

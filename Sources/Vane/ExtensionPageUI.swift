@@ -160,16 +160,21 @@ import VaneCore
 
     /// A plain `window.open` is a tab, as in Chrome: WebKit's delegate for an action popup
     /// opens a browser window for each. One that asks for a small window stays that delegate's;
-    /// an options window has none, and WebKit drops the link.
+    /// an options window has none, and WebKit drops the link. A website in a frame of an action
+    /// popup opens either only behind a click, as it would in a tab.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         let original = originalUIDelegate.flatMap {
             $0.responds(to: NSSelectorFromString("webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:")) ? $0 : nil
         }
-        if let original, !isOwn(action) || Popup.placement(features: windowFeatures, userInitiated: true) == .window {
+        let own = isOwn(action), clicked = Popup.userInitiated(action)
+        let small = Popup.placement(features: windowFeatures, userInitiated: true) == .window
+        // A side panel's own delegate opens a website's as tabs already.
+        if let original, own ? small : original is ExtensionSidePanel || small && clicked {
             return original.webView?(webView, createWebViewWith: configuration, for: action, windowFeatures: windowFeatures)
         }
-        if isEnabled(), isOwn(action), let url = action.request.url { openLink(url) }
+        guard isEnabled(), let url = action.request.url else { return nil }
+        if own || original != nil && clicked && ["http", "https"].contains(url.scheme?.lowercased() ?? "") { openLink(url) }
         return nil
     }
 
