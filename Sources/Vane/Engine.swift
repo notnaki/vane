@@ -3735,14 +3735,16 @@ package struct TitleReveal: Equatable, Sendable {
         guard !isPrivate, !Passwords.isNeverSaved(host: host, profileID: profileID) else { return }
         var account = (login["account"] as? String) ?? ""
         var step = "", guessed = login["guess"] as? Bool == true && !account.isEmpty
-        if account.isEmpty || guessed, subframe == nil, body["mainDocument"] as? Bool == true, let sent = passwordStep,
+        // The one text field of a sign-in form: the name, unless the page before asked for that.
+        let lone = login["lone"] as? Bool == true
+        if account.isEmpty || guessed || lone, subframe == nil, body["mainDocument"] as? Bool == true, let sent = passwordStep,
            sent.origin == secureOrigin, sent.expires > .now {
             // Still awaiting its navigation, it came from the document on screen: the step before
             // this one on a single-page site, or an address sent for something else.
             if !sent.awaitingNavigation, !sent.guess { account = sent.account; guessed = false }
             // Both guesses: the only field of its page is the better one, unless this one holds an
             // address, which may be another person's than the one that page was sent.
-            else if account.isEmpty || !sent.awaitingNavigation && !account.contains("@") { step = sent.account; account = ""; guessed = false }
+            else if !lone, account.isEmpty || !sent.awaitingNavigation && !account.contains("@") { step = sent.account; account = ""; guessed = false }
         }
         // A field that only looks like the name, such as a phone number: a saved login with this
         // password is what the form is about, whatever else it holds.

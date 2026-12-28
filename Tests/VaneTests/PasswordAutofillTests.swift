@@ -1233,6 +1233,7 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
         let sent = capture.messages.last { $0["password"] != nil }
         expectEqual(sent?["account"] as? String, "ada")
         expectTrue(sent?["guess"] == nil)
+        expectEqual(sent?["lone"] as? Bool, true, "but a name asked for on the page before is a better one")
     }
 
     /// With another text field beside it, which one is the name is not guessed at.
@@ -1242,6 +1243,24 @@ private final class PasswordFixtureReadHold: @unchecked Sendable {
             expectTrue(try await fill(web), other)
             expectEqual(try await js(web, "[aid.value,other.value,pwd.value].join('|')") as? String, "|CORP|fixture-secret", other)
         }
+    }
+
+    /// After a wrong password the page puts the same form there anew: it asks for the name again.
+    func testASignInFormPutThereAgainTakesAnotherName() async throws {
+        let (web, _) = try await fixture("<div id=box><form id=loginForm action='/login'><input id=aid name=aid><input id=pwd name=pwd type=password></form></div>")
+        expectTrue(try await fill(web))
+        _ = try await js(web, "box.innerHTML = box.innerHTML")
+        expectTrue(try await fill(web, account: "bob"))
+        expectEqual(try await js(web, "aid.value + ' ' + pwd.value") as? String, "bob fixture-secret")
+    }
+
+    func testALoneFieldKnownOnlyAsAnEmailIsAGuess() async throws {
+        let (web, capture) = try await fixture("<form id=loginForm action='/login'><input id=one name=':r1:' autocomplete=email><input id=pwd name=pwd type=password></form>")
+        expectTrue(try await fill(web))
+        expectEqual(try await js(web, "one.value + ' ' + pwd.value") as? String, "ada fixture-secret")
+        _ = try await js(web, "document.forms[0].requestSubmit()")
+        try await wait { capture.messages.contains { $0["password"] != nil } }
+        expectEqual(capture.messages.last { $0["password"] != nil }?["guess"] as? Bool, true)
     }
 
     func testANewPasswordStaysNewUnlessItsFormOnlySignsIn() async throws {

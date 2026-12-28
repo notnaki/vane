@@ -122,6 +122,11 @@ import XCTest
         try await wait("the second page") { !web.isLoading && web.backForwardList.currentItem?.url == second }
         web.perform(NSSelectorFromString("_killWebContentProcessAndResetState"))
         try await wait("its process is gone") { tab.recoverWhenShown && web.url == nil }
+        // Shown again: iOS puts the new process to sleep where nobody sees its page.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 500))
+        window.isHidden = false
+        window.addSubview(web)
+        defer { web.removeFromSuperview(); window.isHidden = true }
         tab.recover()
         try await wait("the page is back") { !web.isLoading && web.url == second }
         XCTAssertEqual(web.backForwardList.backList.map { $0.url }, [first])

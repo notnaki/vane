@@ -437,20 +437,23 @@ import vane
             user = inputs.find(function (el) { return hasRole(el, 'username') && !oneTimeCode(el) &&
               (['text', 'email', 'tel'].includes(el.type) || (capture && el.type === 'hidden' && el.value)); });
           }
-          var guess = false;
+          var guess = false, lone = false;
           if (!user && pw) {
             user = shownFirst(before, usernameInput, scrolled);
             // A phone number beside a password can also be the thing being changed.
             if (!user) { user = shownFirst(before, phoneOrNumberInput, scrolled); guess = !!user; }
             // Nor where the account is known from the step before.
-            if (!user && root !== document && !carriedAccount({ pass: pw })) {
+            if (!user && root !== document && !carriedAccount({ pass: pw }, true)) {
               // In a form that only signs in, a lone text field before the password is the name.
               // Counted with read-only ones, so filling and saving agree on the same field.
               if (signInForm(pw)) {
                 var texts = inputsFor(root).filter(function (el) {
                   return ['text', 'email', 'tel'].includes(el.type) && el !== pw && composedOrder(el, pw) < 0 && shown(el, scrolled);
                 });
-                if (texts.length === 1 && before.includes(texts[0]) && plainTextInput(texts[0])) user = texts[0];
+                if (texts.length === 1 && before.includes(texts[0])) {
+                  if (plainTextInput(texts[0])) { user = texts[0]; lone = true; }
+                  else if (unnamedInput(texts[0])) { user = texts[0]; guess = true; }
+                }
               } else {
                 user = before.find(function (el) { return unnamedInput(el) && shown(el, scrolled); });
                 guess = !!user;
@@ -464,7 +467,8 @@ import vane
           }
           if (!pw && !user) return null;
           // `sets`: a sign-up or a change, whose password is chosen here and not asked for.
-          var result = { user: user, pass: pw, guess: guess, sets: capture && (!!explicit.length || passwords.length > 1) };
+          // `lone`: the name, unless a page before this one asked for it.
+          var result = { user: user, pass: pw, guess: guess, lone: lone, sets: capture && (!!explicit.length || passwords.length > 1) };
           if (!user) result.linkedUser = linkedStepUser(result);
           // The one it replaces tells which saved login a change without a name is about.
           var old = capture && pw ? passwords.filter(function (el) { return el.value && el.value !== pw.value; }) : [];
@@ -480,7 +484,7 @@ import vane
             if (usernameStep && (usernameStep.field === p.user || usernameStep.root === root)) usernameStep = null;
             return;
           }
-          usernameStep = { field: p.user, account: p.user.value, root: root,
+          usernameStep = { field: p.user, account: p.user.value, root: root, paired: !!p.pass,
             parent: root.parentNode, before: root.previousSibling, after: root.nextSibling, at: Date.now() };
           watch();
         }
@@ -497,12 +501,13 @@ import vane
           var matches = Array.from(identified).filter(function (el) { return el.id === refs[0]; });
           return matches.length === 1 && matches[0] === user ? user : null;
         }
-        function carriedAccount(p) {
+        // `asked`: a form that had both and is put anew (a wrong password) asks for the name again.
+        function carriedAccount(p, asked) {
           var linked = linkedStepUser(p);
           if (linked) return linked.value;
           if (selectedAccounts.has(p.pass)) return selectedAccounts.get(p.pass);
           var step = usernameStep, root = p.pass.form || p.pass;
-          if (!step || (step.field.isConnected && step.field !== p.pass)) return '';
+          if (!step || (asked && step.paired) || (step.field.isConnected && step.field !== p.pass)) return '';
           if (root === step.root || (!step.root.isConnected && root.parentNode === step.parent &&
               root.previousSibling === step.before && root.nextSibling === step.after)) return step.field === p.pass ? step.account : step.field.value;
           return '';
@@ -616,7 +621,7 @@ import vane
             // editable username steps and must never be overwritten.
             m.passwordOnly = !!p && !!p.pass && (!p.user || !usableInput(p.user));
             // The account may be known from the page before; Vane tells it from a guessed field here.
-            if (m.ready && p && p.pass && p.guess) { m.passwordOnly = true; m.accountHint = ''; }
+            if (m.ready && p && p.pass && (p.guess || p.lone)) { m.passwordOnly = true; m.accountHint = ''; }
           }
           if (m.focus) recentContext = context;
           if (m.focus || m.generate) listOpen = true;
@@ -706,13 +711,14 @@ import vane
             return;
           }
           if (!p.pass.value) return;
-          offerCaptured({ token: token(p), account: p.user ? p.user.value : carriedAccount(p), guess: p.guess,
+          offerCaptured({ token: token(p), account: p.user ? p.user.value : carriedAccount(p), guess: p.guess, lone: p.lone,
             password: p.pass.value, current: p.current, sets: p.sets });
         }
         function loginOf(c) {
           var m = { account: c.account, password: c.password };
           if (c.current) m.current = c.current;
           if (c.guess) m.guess = true;
+          if (c.lone) m.lone = true;
           if (!c.sets) m.signIn = true;
           return m;
         }
@@ -777,7 +783,7 @@ import vane
           if (!p || !p.pass || !p.pass.value) return;
           if (otherWay) dropFormless();
           formless = { form: p.pass.form, pass: p.pass, token: token(p), account: p.user ? p.user.value : carriedAccount(p),
-            guess: p.guess, password: p.pass.value, current: p.current, sets: p.sets, at: Date.now() };
+            guess: p.guess, lone: p.lone, password: p.pass.value, current: p.current, sets: p.sets, at: Date.now() };
           formless.held = window === topWindow && !frameCopy && !otherWay && lastOffered !== signatureOf(formless);
           if (formless.held) send({ pressed: Object.assign(loginOf(formless), { named: !!p.user || !!passwordPurpose(p.pass) || namedPassword(p.pass) }), mainDocument: true });
           watch();
@@ -902,7 +908,7 @@ import vane
           }
           if (!p.pass && !p.user) return false;
           // The page before named the account: a field only guessed to be it is something else.
-          var named = continuation && p.guess && p.pass;
+          var named = continuation && (p.guess || p.lone) && p.pass;
           // A phone number already typed stays, unless the login was picked in its own field.
           var kept = named ? p.user : p.guess && p.user && p.user.value && p.user.value !== account && p.user !== deepActive(document) ? p.user : null;
           if (kept && !named && (automatic || !p.pass)) return false;
