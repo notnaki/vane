@@ -2173,7 +2173,9 @@ package struct TitleReveal: Equatable, Sendable {
         // While a main-frame load is pending, WebKit's url already names the destination
         // but the outgoing document is still the one on screen.
         guard !isPrivate, !provisional, let origin = secureOrigin else {
-            if announcing { Toasts.show("No saved password for this page") }
+            if announcing {
+                Toasts.show(isPrivate ? "Passwords don’t fill in private windows" : "No saved password for this page", kind: .info)
+            }
             return
         }
         if let continuation, !permitsPasswordContinuation(continuation, origin: origin, account: accountHint) { return }
@@ -2184,11 +2186,18 @@ package struct TitleReveal: Equatable, Sendable {
             page.evaluateJavaScript("window.__vaneAnchor && window.__vaneAnchor()",
                                     in: nil, in: Autofill.world) { [weak self, weak page] result in
                 guard let self, let page, self.existingWeb === page, page.url == pageURL,
-                      self.readingDocumentGeneration == document,
-                      case let .success(value) = result, let raw = value as? String,
+                      self.readingDocumentGeneration == document else { return }
+                guard case let .success(value) = result, let raw = value as? String,
                       let data = raw.data(using: .utf8),
                       let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let target = body["target"] as? String else { return }
+                      let target = body["target"] as? String else {
+                    // Also a sign-in inside another site's frame, which only its own field opens.
+                    if announcing {
+                        Toasts.show("No sign-in form found", kind: .info,
+                                    detail: "If this page has one, click its field to see your saved logins.")
+                    }
+                    return
+                }
                 self.fillPassword(announcing: announcing, automatic: automatic, target: target,
                                   accountHint: body["accountHint"] as? String, continuation: continuation)
             }
@@ -2204,7 +2213,7 @@ package struct TitleReveal: Equatable, Sendable {
             guard hits.count > 1 else {
                 if let one = hits.first {
                     self.fill(one, automatic: automatic, target: target, continuation: continuation)
-                } else if announcing { Toasts.show("No saved password for \(host)") }
+                } else if announcing { Toasts.show("No saved password for \(host)", kind: .info) }
                 return
             }
             if automatic { return }
@@ -2380,7 +2389,9 @@ package struct TitleReveal: Equatable, Sendable {
                         }
                         self.lastFilledAt = .now
                         Passwords.recordUse(origin: login.origin, account: login.account, profileID: profile)
-                    } else if !automatic { axAnnounce("No sign-in form on this page.") }
+                    } else if !automatic {
+                        Toasts.show("Couldn’t fill password", kind: .error, detail: "The sign-in form changed, or it is for another account.")
+                    }
                 }
             } catch {
                 guard let self, let page, !Task.isCancelled, !self.tornDown,
