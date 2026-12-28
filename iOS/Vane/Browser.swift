@@ -939,13 +939,20 @@ struct Archived: Codable, Hashable, Identifiable { var id: UUID; var spaceID: UU
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return AddressText.looksLikeHost(text) ? URL(page: "https://" + text) : nil
     }
+    /// Typed text by its words. The keyboard's own suggestions leave a space after theirs.
+    static func words(_ text: String) -> [Substring] { text.split(whereSeparator: \.isWhitespace) }
+    /// Whether a page's address or title has each of the words, in any order.
+    static func has(_ words: [Substring], _ url: URL, _ title: String) -> Bool {
+        let address = url.absoluteString
+        return words.allSatisfy { address.localizedCaseInsensitiveContains($0) || title.localizedCaseInsensitiveContains($0) }
+    }
     func suggestions(for text: String, limit: Int = 8) -> [Visit] {
-        guard !text.isEmpty else { return [] }
+        let words = Self.words(text)
+        guard !words.isEmpty else { return [] }
         // Not a lazy filter: one that remembers what it saw gives another answer when it is read a second time.
         var seen = Set<URL>(), found: [Visit] = []
         // A page already listed is passed over before its texts are searched again.
-        for visit in allHistory where !seen.contains(visit.url)
-            && (visit.url.absoluteString.localizedCaseInsensitiveContains(text) || visit.title.localizedCaseInsensitiveContains(text)) {
+        for visit in allHistory where !seen.contains(visit.url) && Self.has(words, visit.url, visit.title) {
             seen.insert(visit.url)
             found.append(visit)
             if found.count == limit { break }

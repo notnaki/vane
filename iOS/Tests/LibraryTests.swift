@@ -576,6 +576,10 @@ import WebKit
         XCTAssertEqual(browser.suggestions(for: "harbour-").map(\.url), (0..<8).map(page))
         XCTAssertEqual(browser.suggestions(for: "tides", limit: 200).map(\.url), (0..<12).map(page))
         XCTAssertEqual(browser.suggestions(for: "harbour-11").count, 1)
+        XCTAssertEqual(browser.suggestions(for: "Tides ", limit: 200).count, 12, "the keyboard leaves a space after a word it finishes")
+        XCTAssertEqual(browser.suggestions(for: "tides harbour-11").map(\.url), [page(11)])
+        XCTAssertEqual(browser.suggestions(for: "tides quay"), [])
+        XCTAssertEqual(browser.suggestions(for: " "), [])
     }
 
     /// An address nothing answered at is not a page you visited.
