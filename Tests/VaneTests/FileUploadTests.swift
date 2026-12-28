@@ -66,6 +66,7 @@ import XCTest
         XCTAssertTrue(offers("png", []))
         XCTAssertTrue(offers("png", ["*/*"], [".csv"]))
         XCTAssertTrue(offers("png", [], [".*"]))
+        XCTAssertTrue(offers("srt", ["text/plain"]), "macOS doesn't know most text for text")
         XCTAssertTrue(offers("fig", ["application/x-figma-file"], [".pdf"]), "macOS can't tell which files these are")
     }
 
