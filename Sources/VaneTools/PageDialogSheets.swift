@@ -71,6 +71,7 @@ import vane
                 }
             }
         alert.beginSheetModal(for: window) { [weak tab] response in
+            SitePermissionPrompt.uncoveredAt = .now
             guard pending[id] === request else { return }
             pending.removeValue(forKey: id)
             request.stopObserving()
@@ -102,8 +103,7 @@ import vane
         alert.addButton(withTitle: "Stay").keyEquivalent = "\u{1b}"
         if navigating {
             // It can come up while the user is typing in the page: not Return's until seen.
-            leave.isEnabled = false
-            Task { try? await Task.sleep(for: SitePermissionPrompt.armDelay); leave.isEnabled = true }
+            SitePermissionPrompt.hold(leave)
         }
         if let site, tab.dialogPolicy.offersSuppression(site) {
             alert.showsSuppressionButton = true

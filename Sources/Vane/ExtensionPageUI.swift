@@ -121,6 +121,7 @@ import VaneCore
         }
         dialog = (alert, answer)
         alert.beginSheetModal(for: window) { [weak self] response in
+            SitePermissionPrompt.uncoveredAt = .now
             self?.dialogPolicy.dismissed(host, suppress: alert.suppressionButton?.state == .on)
             self?.endDialog(response == .alertFirstButtonReturn)
         }

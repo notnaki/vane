@@ -1204,7 +1204,7 @@ extension ExtensionHost {
             ExtensionReviewSection(title: "Requested access", rows: accessRows(what))]))
         a.accessoryText = what.sorted().joined(separator: "\n")
         a.addButton(withTitle: "Deny")
-        a.addButton(withTitle: "Allow")
+        SitePermissionPrompt.hold(a.addButton(withTitle: "Allow"))
         return a
     }
 
