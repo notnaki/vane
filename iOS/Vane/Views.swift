@@ -1340,6 +1340,7 @@ struct SearchSheet: View {
 /// Your Mac: its open tabs (and other devices'), and the bookmarks synced from it.
 struct MacView: View {
     @Environment(Library.self) private var library
+    @Environment(Sync.self) private var sync
     @Environment(Browser.self) private var browser
     @Environment(\.dismiss) private var dismiss
     var body: some View {
@@ -1369,6 +1370,9 @@ struct MacView: View {
             .navigationTitle("Your Mac").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }
+        // Vane left in front has asked for nothing since it was opened: the Mac's tabs as they are now.
+        // Not `.task`, which would stop the exchange half-way when the sheet closes.
+        .onAppear { Task { await sync.run() } }
     }
 }
 
