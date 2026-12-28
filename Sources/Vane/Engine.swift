@@ -1546,6 +1546,8 @@ package struct TitleReveal: Equatable, Sendable {
     private weak var typedUpgrade: WKNavigation?
     /// The http load tried after that one failed, and the https address it stands in for.
     private var plainTry: (load: WKNavigation?, from: URL)?
+    /// The address of the error page after both, whose Try Again asks for both again.
+    private var bothFailed: URL?
     /// What armed `provisional`: the url Vane asked for, or the main-frame action allowed.
     private var provisionalTarget: URL?
     /// Whether the main-frame action last allowed was a plain GET, safe to ask for again.
@@ -2682,6 +2684,9 @@ package struct TitleReveal: Equatable, Sendable {
         recordNavigationStage("provisional-accepted", navigation: navigation)
         #endif
         provisional = true
+        if displayingNavigationError, let bothFailed, w.url == bothFailed, navigation !== navigationState.simulated {
+            typedUpgrade = navigation
+        }
         retitleTask?.cancel()
         if var follow = followedSubmission {
             if follow.started(navigation) { followedSubmission = follow }
@@ -2841,7 +2846,7 @@ package struct TitleReveal: Equatable, Sendable {
         // An https attempt we made ourselves that never connected. The honest page is the
         // https-only interstitial, which offers a way through; "the secure connection
         // failed" offers none.
-        let http = HTTPSOnly.downgradeOffer(after: error, url: failed, typed: typed, profileID: profileID)
+        let http = first == nil ? HTTPSOnly.downgradeOffer(after: error, url: failed, typed: typed, profileID: profileID) : nil
         openPortal(after: error, in: w, shown: (http ?? failed).host)
         leaveAgreed = true   // the page let the failed navigation go already
         if let http {
@@ -2858,6 +2863,7 @@ package struct TitleReveal: Equatable, Sendable {
             expectNavigation(navigationState.simulated)
             return
         }
+        bothFailed = first
         // Exclude this exact simulated navigation, even if another load replaces it.
         navigationState.simulated = w.loadSimulatedRequest(URLRequest(url: failed),
                                responseHTML: ErrorPage.html(for: error, url: failed))

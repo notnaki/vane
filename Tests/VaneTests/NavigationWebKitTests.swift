@@ -167,7 +167,7 @@ import XCTest
     }
 
     /// A typed name whose server is down on both: Try Again asked http ever after.
-    func testATypedNameThatFailsOnHTTPAsWellIsTriedAgainOnHTTPS() async throws {
+    func testATypedNameThatFailsOnBothIsTriedAgainOnBoth() async throws {
         let suite = "vane.plain-try-tests.\(UUID())", original = HTTPSOnly.defaults
         HTTPSOnly.defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { HTTPSOnly.defaults = original; UserDefaults.dropScratchSuite(suite) }
@@ -178,6 +178,12 @@ import XCTest
         XCTAssertEqual(tab.web.url, http)
         try await compatibilityWait { self.tab.displayingNavigationError && !self.tab.loading }
         XCTAssertEqual(tab.web.url, typed)
+        var asked: [URL?] = []
+        let watch = tab.web.observe(\.url, options: [.new]) { web, _ in MainActor.assumeIsolated { asked.append(web.url) } }
+        defer { watch.invalidate() }
+        _ = try await tab.web.evaluateJavaScript("setTimeout(() => location.reload()); 0")
+        try await compatibilityWait { asked.contains(http) }
+        try await compatibilityWait { self.tab.displayingNavigationError && !self.tab.loading && self.tab.web.url == typed }
     }
 
     /// Under memory pressure WebKit stops a site's service worker as soon as its last page
