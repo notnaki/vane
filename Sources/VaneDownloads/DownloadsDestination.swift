@@ -144,10 +144,10 @@ extension Downloads {
     /// Where a download the Save panel chose over an existing `chosen` file is written until
     /// it completes: macOS's safe-save folder on that volume (a sandboxed app picked a single
     /// file may not create files beside it), under the chosen name. nil when `chosen` is not
-    /// an existing plain file, or another download is writing it.
-    package nonisolated static func panelReplacement(for chosen: URL, fm: FileManager = .default, reserved: [URL] = []) -> URL? {
-        guard !isReserved(chosen, reserved),
-              (try? fm.attributesOfItem(atPath: chosen.path)[.type] as? FileAttributeType) == .typeRegular,
+    /// an existing plain file. One another download is writing gets a stand-in too: WebKit
+    /// drops a download sent to an existing file without a word, and `keepAside` sorts it out.
+    package nonisolated static func panelReplacement(for chosen: URL, fm: FileManager = .default) -> URL? {
+        guard (try? fm.attributesOfItem(atPath: chosen.path)[.type] as? FileAttributeType) == .typeRegular,
               let holder = try? fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                        appropriateFor: chosen, create: true) else { return nil }
         return holder.appendingPathComponent(chosen.lastPathComponent)
@@ -237,7 +237,7 @@ extension Downloads {
             target = chosen
             // WebKit never writes over an existing file. Replace is honoured once the
             // transfer completes, so a failed one leaves the old file as it was.
-            if let stand = Self.panelReplacement(for: chosen, reserved: writing) {
+            if let stand = Self.panelReplacement(for: chosen) {
                 target = stand
                 replacesFile = chosen
             }
@@ -303,6 +303,13 @@ extension Downloads {
                 completionHandler(nil)
                 return
             }
+        } else if FileManager.default.fileExists(atPath: target.path) {
+            // A folder has that name, or no stand-in could be made. WebKit would drop the
+            // download and never report it, leaving a row that runs forever.
+            entry.unwatch()
+            finish(entry, error: "“\(target.lastPathComponent)” is already there and could not be replaced", resumeData: nil)
+            completionHandler(nil)
+            return
         }
         completionHandler(target)
         if let window = origin?.window {
