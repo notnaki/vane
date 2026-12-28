@@ -202,6 +202,7 @@ private struct BookmarkManagerView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain).padding(.horizontal, Look.inset / 2)
+        .accessibilityAddTraits(location == value ? .isSelected : [])
     }
 
     private var header: some View {
