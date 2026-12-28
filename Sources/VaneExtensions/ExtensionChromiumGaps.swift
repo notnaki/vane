@@ -984,12 +984,35 @@ import vane
                     Array.isArray(script.js) ? {...script, js: script.js.filter(path => path !== release)} : script)), callback);
                 }});
               }
+              // WebKit puts a style meant for an embedded frame on the page around it (webkit.org/b/262491),
+              // so a script in that frame adds or removes it.
+              // ponytail: an author style, which the frame's own inline `!important` beats, also for `origin: 'USER'`.
+              const inFrames = api.scripting?.executeScript?.bind(api.scripting);
+              const styleFrames = async (call, options, insert) => {
+                const {css, files, target} = options, frameIds = target.frameIds.filter(id => id !== 0);
+                const sheets = files ? await Promise.all(files.map(async file => (await fetch(runtime.getURL(file))).text())) : [String(css)];
+                if (frameIds.length < target.frameIds.length) await call({...options, target: {...target, frameIds: [0]}});
+                await inFrames({target: {...target, frameIds}, args: [sheets, insert], func: (sheets, insert) => {
+                  const kept = globalThis[Symbol.for('vane.frame.styles')] ??= new Map();
+                  for (const css of sheets) {
+                    const known = kept.get(css), others = [...document.adoptedStyleSheets].filter(item => item !== known);
+                    if (insert) {
+                      const sheet = known ?? new CSSStyleSheet();
+                      if (!known) { sheet.replaceSync(css); kept.set(css, sheet); }
+                      others.push(sheet);
+                    } else kept.delete(css);
+                    document.adoptedStyleSheets = others;
+                  }
+                }});
+              };
               for (const key of ['executeScript', 'insertCSS', 'removeCSS']) {
                 if (typeof api.scripting?.[key] !== 'function' || safari && key !== 'executeScript') continue;
                 const call = api.scripting[key].bind(api.scripting);
                 Object.defineProperty(api.scripting, key, {configurable: true, value: (options, ...rest) => {
                   const adjusted = safari ? options : contentFiles(options, ['files']);
-                  if (key !== 'executeScript') return call(adjusted, ...rest);
+                  if (key !== 'executeScript')
+                    return Array.isArray(adjusted?.target?.frameIds) && adjusted.target.frameIds.some(id => id !== 0)
+                      ? answer(styleFrames(call, adjusted, key === 'insertCSS'), rest[0]) : call(adjusted, ...rest);
                   const files = releasing(adjusted, 'files');
                   if (files === adjusted) return call(releasingFunction(adjusted), ...rest);
                   // WebKit answers for every file; Vane's own ends in its name.

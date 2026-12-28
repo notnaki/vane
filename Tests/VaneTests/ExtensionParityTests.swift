@@ -224,6 +224,36 @@ import XCTest
         XCTAssertNil(try command([.option, .command], "s", 1))
     }
 
+    func testAStyleForAnEmbeddedFrameLandsInThatFrame() async throws {
+        let server = try NavigationHTTPFixture()
+        defer { server.stop() }
+        try await wait("server") { server.port != nil }
+        server.pages["/framed"] = "<!doctype html><title>Framed</title><p>Top</p><iframe src='/inner'></iframe>"
+        server.pages["/inner"] = "<!doctype html><title>Inner</title><p>Inner</p>"
+        let tab = browser().newBlankTab()
+        let host = ExtensionHost.host(for: profile)
+        _ = try await host.load(folder, installing: true) { _ in true }
+        host.sync()
+        let page = try await page(try XCTUnwrap(host.installed.first))
+        defer { page.stopLoading() }
+        tab.navigate(to: try server.url("/framed"))
+        let plain = "Innerrgb(0, 0, 0) Toprgb(0, 0, 0)"
+        try await wait("both frames") {
+            try await self.run("""
+                const [{id}] = await chrome.tabs.query({title: 'Framed'});
+                globalThis.colors = async () => (await chrome.scripting.executeScript({target: {tabId: id, allFrames: true},
+                  func: () => { const p = document.querySelector('p'); return p && p.textContent + getComputedStyle(p).color; }})).map(item => item.result).sort().join(' ');
+                const frames = await chrome.webNavigation.getAllFrames({tabId: id});
+                globalThis.style = {css: 'p { color: rgb(1, 2, 3) }', target: {tabId: id, frameIds: frames.filter(frame => frame.frameId).map(frame => frame.frameId)}};
+                return await colors();
+                """, in: page) == plain
+        }
+        let styled = try await run("await chrome.scripting.insertCSS(style); return await colors();", in: page)
+        XCTAssertEqual(styled, "Innerrgb(1, 2, 3) Toprgb(0, 0, 0)")
+        let removed = try await run("await chrome.scripting.removeCSS(style); return await colors();", in: page)
+        XCTAssertEqual(removed, plain)
+    }
+
     func testATabOpenedFromAnExtensionsPopupWindowGoesToTheBrowserWindow() async throws {
         let store = browser()
         _ = store.newBlankTab()
