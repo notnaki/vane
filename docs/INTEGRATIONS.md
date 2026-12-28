@@ -364,7 +364,7 @@ Space's menu or the Pinned section's menu, then one of:
   every five minutes, when you unfold the folder, or with **Refresh Now**, and show up to
   200 rows.
 - **Feed…**: paste an RSS or Atom feed, or any page that links to one, like a blog, a
-  YouTube channel or a subreddit. The folder shows the newest 25 posts and refreshes at
+  news site or a YouTube channel. The folder shows the newest 25 posts and refreshes at
   most every 15 minutes. Feeds are fetched without cookies or sign-in.
 
 A row you take out stays out. Feed and Issues folders need this version of Vane. An older
