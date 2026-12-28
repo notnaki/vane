@@ -430,6 +430,12 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     }
 }
 
+/// The window whose tab Pin and Favourite change. None over a Peek or a Little Vane: ⌘D there
+/// is meant for the page in it, and took the pin off the one behind.
+@MainActor private func pinTarget() -> TabStore? {
+    Windows.commandTarget.flatMap { $0 === Windows.current ? $0 : nil }
+}
+
 @MainActor private func tidyItems() -> [NSMenuItem] {
     // `Windows.commandTarget`, not `current`: every item here moves rows around a sidebar, and a
     // Little Arc in front of the browser window has none. See LittleArc.swift.
@@ -449,21 +455,21 @@ private func standard(_ title: String, _ action: Selector) -> NSMenuItem {
     let clear = item(.clearTabs) { clearTabs() }
     validated(clear) { Windows.commandTarget?.tabs.contains { $0.kind == .today } ?? false }
     let favourite = item(.favouriteTab) {
-        guard let s = Windows.commandTarget, let c = s.current else { return }
+        guard let s = pinTarget(), let c = s.current else { return }
         s.toggleFavourite(c)
     }
     let pin = item(.pinTab) {
-        guard let s = Windows.commandTarget, let c = s.current else { return }
+        guard let s = pinTarget(), let c = s.current else { return }
         s.togglePinned(c)
     }
     // The titles say what the item will do to *this* tab, the way Arc's do.
     validated(favourite) { [weak favourite] in
-        guard let store = Windows.commandTarget, let tab = store.active else { return false }
+        guard let store = pinTarget(), let tab = store.active else { return false }
         favourite?.title = tab.kind == .favourite ? "Unfavourite Tab" : "Favourite Tab"
         return !store.isPrivate  // no grid in a private window
     }
     validated(pin) { [weak pin] in
-        guard let tab = Windows.commandTarget?.active else { return false }
+        guard let tab = pinTarget()?.active else { return false }
         pin?.title = tab.kind == .pinned ? "Unpin Tab" : "Pin Tab"
         return true
     }
