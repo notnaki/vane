@@ -117,6 +117,20 @@ import VaneCore
         }
     }
 
+    /// The files of `sites` (`key(for:)`) alone. Every other icon stays, in the rows too.
+    @discardableResult
+    static func forget(sites: Set<String>, of profileID: UUID) -> Task<Void, Never> {
+        guard !sites.isEmpty else { return Task {} }
+        let directory = ProfileManager.faviconDir(for: profileID, in: Store.directory), keeping = kept(for: profileID)
+        return Task.detached(priority: .utility) {
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+            // A page's own icon is its host's name, "@" and a digest.
+            for name in files where !keeping.contains(name) && sites.contains(String(name.prefix(while: { $0 != "@" }))) {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            }
+        }
+    }
+
     /// #1074 changed which declared icon wins (GitHub's bare octocat over its touch tile).
     /// A parked pinned row reads its own file and never refetches, so it kept the old pick
     /// beside loaded tabs showing the new one. Clear every profile's cache once, at launch.

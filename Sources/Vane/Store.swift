@@ -482,11 +482,11 @@ package struct BookmarkImportResult: Equatable, Sendable {
         mutate(visits.count, rejected: nil, operation: { $0.record(visits) != nil }, immediate: { $0.record(visits) })
     }
     @discardableResult package func deleteVisit(_ id: Int64) -> Bool {
-        removing(connection.urlsLeaving("v.id = ?1", [id]),
-                 mutate(true, rejected: false, operation: { $0.deleteVisit(id) }, immediate: { $0.deleteVisit(id) }))
+        removingPages(connection.urlsLeaving("v.id = ?1", [id]),
+                      mutate(true, rejected: false, operation: { $0.deleteVisit(id) }, immediate: { $0.deleteVisit(id) }))
     }
     @discardableResult package func forget(url: String) -> Bool {
-        removing([url], mutate(true, rejected: false, operation: { $0.forget(url: url) }, immediate: { $0.forget(url: url) }))
+        removingPages([url], mutate(true, rejected: false, operation: { $0.forget(url: url) }, immediate: { $0.forget(url: url) }))
     }
     @discardableResult package func clearHistory(since: Date? = nil) -> Bool {
         // Which sites sent HSTS is a list of sites visited; it goes with all of the history.
@@ -517,8 +517,17 @@ package struct BookmarkImportResult: Equatable, Sendable {
     /// `chrome.history.deleteRange`: visits from `start` up to, not including, `end`.
     @discardableResult package func deleteVisits(from start: Date, to end: Date) -> Bool {
         let (from, to) = (start.timeIntervalSince1970, end.timeIntervalSince1970)
-        return removing(connection.urlsLeaving("v.at >= ?1 AND v.at < ?2", [from, to]),
-                        mutate(true, rejected: false, operation: { $0.deleteVisits([from, to]) }, immediate: { $0.deleteVisits([from, to]) }))
+        return removingPages(connection.urlsLeaving("v.at >= ?1 AND v.at < ?2", [from, to]),
+                             mutate(true, rejected: false, operation: { $0.deleteVisits([from, to]) }, immediate: { $0.deleteVisits([from, to]) }))
+    }
+    /// The pages in `urls` went: ⌘⇧T no longer offers them, and a site left with no visit keeps no icon file.
+    private func removingPages(_ urls: [String], _ done: Bool) -> Bool {
+        guard removing(urls, done) else { return false }
+        guard !urls.isEmpty, let profileID else { return true }
+        let forget = { [self] in HistoryWindow.forgetTraces(profileID, pages: Set(urls), sites: sitesGone(from: urls)) }
+        // Queued, the visits are still there until it is written.
+        if gated { afterReplay.append(forget) } else { forget() }
+        return true
     }
     /// `urls` nil: everything went.
     private func removing(_ urls: [String]?, _ done: Bool) -> Bool {

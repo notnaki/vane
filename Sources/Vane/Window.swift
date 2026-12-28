@@ -3271,4 +3271,9 @@ extension TabStore {
     package static func forget(profileID: UUID, since: Date = .distantPast) {
         stack.removeAll { $0.profileID == profileID && $0.closed >= since }
     }
+    /// Those on one of `pages`, addresses as the history keeps them.
+    static func forget(profileID: UUID, pages: Set<String>) {
+        let left = stack.filter { $0.profileID != profileID || !pages.contains(($0.url.withoutSignIn ?? $0.url).absoluteString) }
+        if left.count < stack.count { stack = left }
+    }
 }
