@@ -444,7 +444,8 @@ import WebKit
         // form again. As in Vane's tabs (NavigationState.needsResubmissionConsent).
         if !redirected, action.navigationType == .formResubmitted
             || [.reload, .backForward].contains(action.navigationType)
-            && !["GET", "HEAD"].contains(action.request.httpMethod?.uppercased() ?? "GET") {
+            && !["GET", "HEAD"].contains(action.request.httpMethod?.uppercased() ?? "GET")
+            && action.request.cachePolicy != .returnCacheDataDontLoad {
             guard !resendRefused else { decisionHandler(.cancel); return }
             ask("Send this form again?", "This page was created by submitting a form. Continuing will send the form again and may repeat a purchase or another action.",
                 refuse: "Cancel", allow: "Send Again", in: w.window) { [self] yes in
@@ -866,10 +867,11 @@ import WebKit
             return nil
         }
         // `window.open(…, "noopener")` is how many sites follow their outgoing links: the window can
-        // tell the page nothing, so it is no sign-in, and another site's page belongs in the browser.
+        // tell the page nothing, and another site's page belongs in the browser. Not a sign-in, which needs the app's cookies.
         if action.navigationType == .other, let url = action.request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
            action.responds(to: NSSelectorFromString("_hasOpener")), !says("_hasOpener", action),
-           !WebAppRules.staysInApp(url, scope: scope, page: w === web ? shown[ObjectIdentifier(w)] : nil) {
+           !WebAppRules.staysInApp(url, scope: scope, page: w === web ? shown[ObjectIdentifier(w)] : nil),
+           !WebAppRules.signsIn(url, scope: scope, redirectedFrom: scope) {
             spentInput = lastInput
             NSWorkspace.shared.open(url)
             return nil
@@ -905,6 +907,7 @@ import WebKit
     }
 
     func webViewDidClose(_ w: WKWebView) {
+        if w === leaving, leaveWaiting != nil { return }   // WebKit's answer to `pageObjects`, not the page's own close
         if let popup = popups.first(where: { $0.value === w })?.key { popup.close() }
     }
 

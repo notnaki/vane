@@ -48,6 +48,8 @@ enum InstallerRelaunch {
             if let open = NSWorkspace.shared.runningApplications.first(where: {
                 !$0.isTerminated && $0.bundleURL?.standardizedFileURL == target.standardizedFileURL
                     && BundleReplacement.processStart($0.processIdentifier) != nil
+                    // Not an old copy still open: its file was moved aside.
+                    && BundleReplacement.executing(target.appendingPathComponent("Contents/MacOS/Vane"), pid: $0.processIdentifier)
             }) {
                 reply.finish(open, nil)
             } else {

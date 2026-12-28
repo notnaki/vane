@@ -109,6 +109,8 @@ import WebKit
         let method = action.request.httpMethod?.uppercased() ?? "GET"
         return [.reload, .backForward].contains(action.navigationType)
             && !["GET", "HEAD"].contains(method)
+            // Back looks in the cache first and sends nothing; not there, WebKit asks again as .formResubmitted.
+            && action.request.cachePolicy != .returnCacheDataDontLoad
     }
 
     /// The input a "Send this form again?" was cancelled with: a page calling `reload()` or
