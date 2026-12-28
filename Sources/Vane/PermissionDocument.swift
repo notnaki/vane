@@ -125,6 +125,31 @@ extension Tab {
         existingWeb?.setCameraCaptureState(.none, completionHandler: nil)
         existingWeb?.stopMicrophone()
     }
+
+    /// WebKit lets one page capture at a time: one given the microphone, the camera or the screen
+    /// mutes all three in every other page, for good, and a call in another tab goes silent. In
+    /// Chrome both go on, so what the page had comes back. What the page or a headset muted stays so.
+    ///
+    /// Only that mutes a page's screen capture (4) as well. Taking its microphone and camera
+    /// back must not mute the page that asked in turn, and does not: WebKit does that only once
+    /// none of a page's mutes is left, and the one of system audio is.
+    @objc(_webView:mediaCaptureStateDidChange:)
+    func mediaCaptureStateDidChange(_ w: WKWebView, state: UInt) {
+        guard existingWeb === w else { return }
+        guard w.responds(to: NSSelectorFromString("_mediaMutedState")),
+              (w.value(forKey: "_mediaMutedState") as? UInt ?? 0) & 4 != 0 else {
+            ownCapture = (w.microphoneCaptureState, w.cameraCaptureState)
+            return
+        }
+        // Another user's session is in front: WebKit muted every page, and will undo it itself.
+        guard (CGSessionCopyCurrentDictionary() as? [String: Any])?["kCGSSessionOnConsoleKey"] as? Bool != false else { return }
+        if ownCapture.microphone != .muted { w.setMicrophoneCaptureState(.active, completionHandler: nil) }
+        if ownCapture.camera != .muted { w.setCameraCaptureState(.active, completionHandler: nil) }
+        let share = NSSelectorFromString("_setDisplayCaptureState:completionHandler:")
+        guard w.responds(to: share) else { return }
+        typealias SetState = @convention(c) (AnyObject, Selector, Int, AnyObject?) -> Void
+        unsafeBitCast(w.method(for: share), to: SetState.self)(w, share, 1, nil)
+    }
 }
 
 extension WKWebView {

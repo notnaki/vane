@@ -380,8 +380,13 @@ import WebKit
         guard web.responds(to: setPageMutedSel),
               let m = class_getInstanceMethod(type(of: web), setPageMutedSel) else { return false }
         typealias Fn = @convention(c) (AnyObject, Selector, UInt) -> Void
+        let microphone = web.microphoneCaptureState, camera = web.cameraCaptureState
         unsafeBitCast(method_getImplementation(m), to: Fn.self)(web, setPageMutedSel,
                                                                on ? audioMutedBit : 0)
+        // The call replaces every mute of the page: a microphone muted from a headset, or by the
+        // call itself, would be live again.
+        if microphone == .muted { web.setMicrophoneCaptureState(.muted, completionHandler: nil) }
+        if camera == .muted { web.setCameraCaptureState(.muted, completionHandler: nil) }
         return true
     }
 
