@@ -1739,11 +1739,11 @@ struct BookmarksView: View {
         alert.addAction(UIAlertAction(title: "OK", style: .default))
         present(alert)
     }
-    /// A share sheet `present` put up: SwiftUI knows nothing of it, so a link from another app closes it here.
+    /// A share sheet, or Wallet's, that `present` put up: SwiftUI knows nothing of it, so a link from another app closes it here.
     private(set) static weak var share: UIViewController?
     /// On the topmost screen still showing; after one that is coming or going has settled.
     static func present(_ alert: UIViewController, tries: Int = 10) {
-        if alert is UIActivityViewController { share = alert }
+        if !(alert is UIAlertController) { share = alert }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         // Opened from Files on a cold launch, the window may not be key (or there) yet: wait for it.
         guard var top = (scenes.compactMap(\.keyWindow).first ?? scenes.first { $0.activationState == .foregroundActive }?.windows.first)?.rootViewController else {
