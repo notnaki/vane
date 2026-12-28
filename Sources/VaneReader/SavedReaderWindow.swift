@@ -9,12 +9,17 @@ import vane
         let resources = Dictionary(uniqueKeysWithValues: article.resources.map { ("images/" + $0.name, $0) })
         func nodes(_ input: [ReadingArticle.Node]) -> [Reader.Node] {
             input.map { node in
-                var attributes = node.a
+                var tag = node.e, attributes = node.a
+                // Never a link or a picture: those have checks of their own.
+                if let kept = node.r, tag != "a", tag != "img" {
+                    if let real = kept["tag"]?.lowercased(), !ReadingArticleCodec.tags.contains(real) { tag = real }
+                    attributes = kept
+                }
                 if node.e == "img", let source = attributes?["src"], let resource = resources[source] {
                     attributes?["width"] = String(resource.pixelWidth)
                     attributes?["height"] = String(resource.pixelHeight)
                 }
-                return .init(x: node.x, e: node.e, a: attributes, c: node.c.map(nodes))
+                return .init(x: node.x, e: tag, a: attributes, c: node.c.map(nodes))
             }
         }
         let mapping = Dictionary(uniqueKeysWithValues: article.resources.map { ("images/" + $0.name, "images/" + $0.name) })

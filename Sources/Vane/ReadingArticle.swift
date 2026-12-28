@@ -21,8 +21,12 @@ package enum ReadingQueueFailure: LocalizedError {
 package struct ReadingArticle: Codable, Sendable, Identifiable, Equatable {
     package struct Node: Codable, Sendable, Equatable {
         package var x: String?; package var e: String?; package var a: [String: String]?; package var c: [Node]?
-        package init(x: String? = nil, e: String? = nil, a: [String: String]? = nil, c: [Node]? = nil) {
-            self.x = x; self.e = e; self.a = a; self.c = c
+        /// How a list is numbered and cells are merged, and under "tag" the element `e` stands in
+        /// for: a formula's, a table's caption. Apart from `a` and `e`, where a version from before
+        /// them refuses the article, and with it everything else iCloud sends. Reader picks what it draws.
+        package var r: [String: String]?
+        package init(x: String? = nil, e: String? = nil, a: [String: String]? = nil, c: [Node]? = nil, r: [String: String]? = nil) {
+            self.x = x; self.e = e; self.a = a; self.c = c; self.r = r
         }
     }
     package struct Resource: Codable, Sendable, Equatable {

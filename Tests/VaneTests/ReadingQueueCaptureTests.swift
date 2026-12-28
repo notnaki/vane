@@ -75,6 +75,36 @@ actor CountingReadingImages: ReadingQueueImageLoading {
         let asked = await loader.asked
         XCTAssertEqual(asked.map(\.lastPathComponent), ["1.png", "2.png", "3.png", "4.png"])
     }
+    func testACopyKeepsListNumbersMergedCellsAndFormulas() async throws {
+        TestEnvironment.prepare(); NSApplication.shared.setActivationPolicy(.prohibited)
+        let server = try CompatibilityServer(); defer { server.stop() }
+        server.pages["/formula"] = "<title>Formula</title><article><p>" + String(repeating: "Readable live article words. ", count: 100) + """
+            </p><ol start=4><li>The fourth step</li></ol>
+            <table><caption>Results</caption><tr><th colspan=2>Both</th></tr><tr><td>One</td><td>Two</td></tr></table>
+            <p>Energy is <math><msup><mi>c</mi><mn>2</mn></msup></math> here.</p></article>
+            """
+        try await compatibilityWait { server.port != nil }
+        let url = try server.url("/formula"), store = TabStore(profileID: ProfileManager.defaultID)
+        store.newTab(url); let tab = try XCTUnwrap(store.active)
+        defer { store.tabs.forEach { $0.tearDown() }; TabStore.all.removeAll { $0 === store } }
+        try await compatibilityWait { !tab.web.isLoading && tab.web.url == url }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = try ReadingQueueStore(profileID: tab.profileID, directory: root)
+        let saved = try await ReadingQueueCapture.capture(tab: tab, in: store, repository: repository, images: CountingReadingImages())
+        let read = try ReadingArticleCodec.decode(ReadingArticleCodec.encode(saved), profileID: saved.profileID, articleID: saved.id)
+        let html = SavedReaderDocument.html(article: read)
+        for part in ["<ol start=\"4\">", "<th colspan=\"2\">", "<caption>Results</caption>", "<math><msup><mi>c</mi><mn>2</mn></msup></math>"] {
+            XCTAssertTrue(html.contains(part), part)
+        }
+        // What an earlier version reads of it: only elements and attributes it knows.
+        var stack = saved.nodes
+        while let node = stack.popLast() {
+            XCTAssertTrue(node.x != nil || ReadingArticleCodec.tags.contains(node.e ?? ""))
+            XCTAssertTrue(node.a == nil || node.e == "a" || node.e == "img")
+            stack += node.c ?? []
+        }
+    }
     func testSameURLDocumentChangeCancelsPublication() async throws {
         TestEnvironment.prepare()
         NSApplication.shared.setActivationPolicy(.prohibited)
