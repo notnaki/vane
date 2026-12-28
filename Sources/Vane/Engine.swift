@@ -5340,7 +5340,9 @@ package struct Stash {
             if kind == .today { today.append((url, tab)) }
             if kind == .pinned { pinned.append((entry.home.flatMap(URL.init(string:)) ?? url, tab)) }
         }
-        restored = savedFavourites(over: restored)
+        // Its home is a page that can't come back, which the saved list can't hold.
+        let homeless = Set(entries.filter { $0.kind == .favourite && $0.home == nil }.compactMap(\.id))
+        restored = savedFavourites(over: restored, homeless: homeless)
         // Stable section grouping matches interactive end-of-section insertion without
         // rebuilding a growing kind array and shifting rows once per entry.
         tabs = TabKind.allCases.flatMap { kind in restored.filter { $0.kind == kind } }
@@ -5356,7 +5358,7 @@ package struct Stash {
     /// The favourites are the profile's, written on every edit; this window's own row may be
     /// older. iCloud or an import can change them while no window is open, and the old grid
     /// would be written (and synced) back over the change.
-    private func savedFavourites(over restored: [Tab]) -> [Tab] {
+    private func savedFavourites(over restored: [Tab], homeless: Set<String>) -> [Tab] {
         guard !isPrivate, !isLittle,
               UserDefaults.vane.object(forKey: TabStore.defaultsKey(.favourite, profileID)) != nil else { return restored }
         var mine = restored.filter { $0.kind == .favourite }
@@ -5371,7 +5373,7 @@ package struct Stash {
             return tab
         }
         // The saved list never holds a page it can't reopen, so its absence says nothing.
-        return grid + mine.filter { !TabAddress.restorable($0.pinnedURL) } + restored.filter { $0.kind != .favourite }
+        return grid + mine.filter { !TabAddress.restorable($0.pinnedURL) || homeless.contains($0.id.uuidString) } + restored.filter { $0.kind != .favourite }
     }
 
     /// A link from a page with no strip of its own: a Little Vane's, or a pop-up's that

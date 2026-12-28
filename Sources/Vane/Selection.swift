@@ -349,7 +349,8 @@ extension TabStore {
         moveTabs(selectedPages.map(\.id), toSpace: space, as: kind)
     }
 
-    func moveTabs(_ ids: [UUID], toSpace space: UUID, as kind: TabKind) {
+    /// `asPane`: dragged out of its split, which stays whole if the page isn't left after all.
+    func moveTabs(_ ids: [UUID], toSpace space: UUID, as kind: TabKind, asPane: Bool = false) {
         guard !ids.isEmpty else { return }
         // `Spaces.move` closes each tab, and `close` prunes the selection — so it empties
         // itself. Counted afterwards rather than before: a blank or file tab has no url to
@@ -358,6 +359,7 @@ extension TabStore {
         Task { [weak self] in
             guard let self else { return }
             guard await leaves(reloading(ids, movedTo: space, as: kind)) else { return }
+            if asPane { ids.forEach { self.dropPane($0) } }
             await SpaceToolsHooks.moveTabsAsync(ids, space, kind, self)
             let gone = ids.filter { id in !tabs.contains { $0.id == id } }.count
             let name = strip.first { $0.id == space }?.name ?? "the space"

@@ -440,7 +440,7 @@ struct SpaceDrop: DropDelegate {
             // A split's row carries its panes, as in every other drop.
             let fromPane = Dragging.shared.fromPane
             let (tabs, _) = Dragging.shared.takeAll()
-            store.moveTabs(landTabs(tabs, fromPane: fromPane, in: store), toSpace: space.id, as: .today)
+            store.moveTabs(fromPane ? tabs : landTabs(tabs, fromPane: false, in: store), toSpace: space.id, as: .today, asPane: fromPane)
             return true
         }
         guard let dragged = SpaceDragging.shared.id else { return false }

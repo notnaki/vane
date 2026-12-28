@@ -1104,7 +1104,9 @@ extension Release {
     nonisolated static func removeLeftovers(in folder: URL = FileManager.default.temporaryDirectory, now: Date = Date()) {
         let fm = FileManager.default
         for item in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        where ["Vane-update-", "Vane-new-", "Vane-import-"].contains(where: { item.lastPathComponent.hasPrefix($0) }) {
+        where ["Vane-update-", "Vane-new-", "Vane-import-"].contains(where: { item.lastPathComponent.hasPrefix($0) })
+            // An import's, as nightlies of December 2026 named it.
+            || item.lastPathComponent.hasPrefix("import-") && UUID(uuidString: String(item.lastPathComponent.dropFirst(7))) != nil {
             guard let changed = (try? item.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
                   now.timeIntervalSince(changed) > Release.assetDownloadTimeout else { continue }
             try? fm.removeItem(at: item)

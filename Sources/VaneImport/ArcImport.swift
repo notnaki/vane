@@ -889,7 +889,7 @@ extension ArcImport {
             guard !login.value.isEmpty else { out.skipped += 1; continue }
             guard let password = SafeStorage.decrypt(login.value, key: key), !password.isEmpty
             else { out.locked += 1; continue }
-            out.logins.append((origin.imported, login.account, password))
+            out.logins.append((origin, login.account, password))
         }
         let cookies = ChromiumCookies.open(.init(version: vault.cookieVersion ?? -1, rows: vault.cookies), key: key)
         out.cookies = cookies.cookies
@@ -911,13 +911,17 @@ extension ArcImport {
     ///
     /// `update`, when given, is offered the first Arc row for each login Vane already has:
     /// nil when Vane's password is the same, else whether replacing it succeeded.
+    ///
+    /// A row Arc still has for a site's http address (`PasswordOrigin.imported`) may be years
+    /// old: it only fills a gap, after every row for the https one.
     static func importLogins(_ logins: [(origin: PasswordOrigin, account: String, password: String)],
                              existing: Set<String>, counts: inout Counts,
                              update: ((PasswordOrigin, String, String) -> Bool?)? = nil,
                              save: (PasswordOrigin, String, String) -> Bool) {
         var already = existing
         var offered: Set<String> = []
-        for login in logins {
+        let moved = logins.filter { $0.origin != $0.origin.imported }
+        for login in logins.filter({ $0.origin == $0.origin.imported }) + moved.map({ (origin: $0.origin.imported, account: $0.account, password: $0.password) }) {
             let id = login.origin.key(account: login.account)
             if existing.contains(id), let update, offered.insert(id).inserted {
                 switch update(login.origin, login.account, login.password) {

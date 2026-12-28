@@ -119,6 +119,20 @@ import CryptoKit
         XCTAssertEqual(counts.passwordsAlready, 2)
     }
 
+    /// Arc keeps the login a site had before it moved to https beside the current one.
+    func testARowForAnOldHTTPAddressOnlyFillsAGap() {
+        let old = PasswordOrigin(host: "example.com", scheme: "http"), origin = PasswordOrigin(host: "example.com")
+        var counts = ArcImport.Counts()
+        var saved: [String] = []
+        ArcImport.importLogins([(old, "ada", "years old"), (origin, "ada", "current"), (old, "bob", "only one"), (old, "existing", "stale")],
+                               existing: [origin.key(account: "existing")], counts: &counts,
+                               update: { _, _, _ in XCTFail("The password Vane has may be newer"); return true }) {
+            saved.append($0.url.absoluteString + " " + $2); return true
+        }
+        XCTAssertEqual(saved, ["https://example.com current", "https://example.com only one"])
+        XCTAssertEqual(counts.passwordsAlready, 2)
+    }
+
     func testCookieRetainsHTTPOnlySameSiteDomainPathSecureAndExpiry() throws {
         let expiry = Date(timeIntervalSinceNow: 3600)
         let micros = Int64((expiry.timeIntervalSince1970 + 11_644_473_600) * 1_000_000)
