@@ -813,6 +813,8 @@ package enum GitHubOAuth {
             needsReconnect = false
             saidSignedOut = false
             state.failing.removeAll()
+            // The folders stopped at the old sign-in: ask now, not at their next turn.
+            for folder in live().keys { refreshNow(folder) }
         }
         return ok
     }
