@@ -605,8 +605,13 @@ import Foundation
             if let library, library.remoteLost {
                 // What other devices have open, have downloaded or keep in folders in Today would
                 // count as deleted here. The journal still has it all, and this sync puts it back.
+                // That file never had this Mac's own rows, or pinned folders: missing, those were
+                // closed or deleted here, and the others have to know.
                 let theirs: Set<ICloudCategory> = [.openTabs, .recentlyClosedTabs, .downloadHistory, .sidebarFolders]
-                try await journal.noteLost(Dictionary(uniqueKeysWithValues: library.profiles.profiles.map { ($0.id, theirs) }))
+                try await journal.noteLost(Dictionary(uniqueKeysWithValues: library.profiles.profiles.map { ($0.id, theirs) })) { [deviceID] item in
+                    guard item.category == .sidebarFolders else { return item.id.hasPrefix(deviceID + "|") }
+                    return item.fields["section"].flatMap { try? JSONDecoder().decode(TabKind.self, from: $0) } == .pinned
+                }
                 library.remoteLost = false
             }
             secrets?.setAccountNamespace(account)

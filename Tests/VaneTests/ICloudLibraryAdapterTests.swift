@@ -925,6 +925,42 @@ import VaneCore
         XCTAssertTrue(kept.contains { $0.id == folder.id.uuidString })
     }
 
+    /// Nor does it hide what this Mac closed or deleted before its first sync without the file.
+    func testALostDeviceListStillTellsOfThisMacsClosedTabsAndDeletedPinnedFolders() async throws {
+        let (directory, defaults, manager, adapter) = try fixture("target")
+        defaults.set("target", forKey: "icloud.deviceID")
+        let pid = manager.profiles[0].id, session = ProfileManager.sessionURL(for: pid, in: directory)
+        let closed = Session.Entry(id: UUID().uuidString, url: "https://closed.example", title: "Closed")
+        let open = Session.Entry(id: UUID().uuidString, url: "https://open.example", title: "Open")
+        try XCTUnwrap(Session.encode([[closed, open]])).write(to: session)
+        let url = URL(string: "https://pin.example")!, folder = Folder(name: "Pinned")
+        let page = SpaceLayout.Page(id: UUID(), url: url, kind: .pinned, title: "Pin", home: url)
+        var space = manager.createSpace(name: "Work", in: pid)
+        space.pinnedTabURLs = [url]
+        space.layout = SpaceLayout(tabs: [page], pins: Pins(entries: [
+            .init(row: .folder(folder), parent: nil), .init(row: .tab(page.id.uuidString), parent: folder.id)]), today: Pins(), splits: [])
+        XCTAssertTrue(manager.updateSpace(space))
+        let (controller, transport) = folderController(directory: directory, defaults: defaults, adapter: adapter)
+        controller.setEnabled(true, for: .openTabs)
+        await controller.setMasterEnabled(true)
+        XCTAssertNil(controller.lastError)
+        let gone: Set<String> = [folder.id.uuidString, "target|\(pid)|\(closed.id ?? "")"]
+        XCTAssertTrue(gone.isSubset(of: transport.sent.map(\.id)))
+        for list in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        where list.lastPathComponent.hasPrefix("icloud-device-lists") { try FileManager.default.removeItem(at: list) }
+        try XCTUnwrap(Session.encode([[open]])).write(to: session)
+        space.layout?.pins = Pins(entries: [.init(row: .tab(page.id.uuidString), parent: nil)])
+        XCTAssertTrue(manager.updateSpace(space))
+        let relaunched = ICloudLibraryAdapter(directory: directory, defaults: defaults, deviceID: "target", profiles: manager)
+        try relaunched.setAccountNamespace("library-controller-test")
+        XCTAssertTrue(relaunched.remoteLost)
+        let cloud = LibraryCloudTransport()
+        let next = ICloudController(directory: directory, defaults: defaults, transport: cloud, adapters: [relaunched], recovery: {})
+        await next.syncNow()
+        XCTAssertNil(next.lastError)
+        XCTAssertEqual(Set(cloud.sent.filter { $0.deletion != nil }.map(\.id)), gone)
+    }
+
     func testFolderMovesFromTodayToPinnedThroughControllerReadback() async throws {
         try await assertFolderMoveThroughController(from: .today, to: .pinned)
     }
