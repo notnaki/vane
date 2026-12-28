@@ -139,6 +139,38 @@ import XCTest
         XCTAssertTrue(ExternalApps.accepts(.cancel, raisedAt: raised, now: raised))
     }
 
+    /// Both kinds of alert: macOS's own and Vane's.
+    func testTheWayThroughAnAlertWaitsWhenItAppearsAndWhenItIsUncovered() async throws {
+        let own = StyledAlert().addButton(withTitle: "Allow"), system = NSAlert(), native = system.addButton(withTitle: "Allow")
+        defer { SitePermissionPrompt.uncoveredAt = nil }
+        func waited(since start: ContinuousClock.Instant, _ step: String) async throws {
+            XCTAssertFalse(own.isEnabled || native.isEnabled, step)
+            let deadline = start + .seconds(20)
+            while !(own.isEnabled && native.isEnabled), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertTrue(own.isEnabled && native.isEnabled, step)
+            XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .milliseconds(450), step)
+        }
+        var start = ContinuousClock.now
+        SitePermissionPrompt.hold(own)
+        SitePermissionPrompt.hold(native)
+        try await waited(since: start, "just raised")
+        SitePermissionPrompt.uncoveredAt = .now
+        try await Task.sleep(for: .milliseconds(200))
+        // Another window over it closes during the wait: it starts again.
+        start = .now
+        SitePermissionPrompt.uncoveredAt = .now
+        try await waited(since: start, "uncovered")
+    }
+
+    func testAnExtensionsQuestionsWaitBeforeTheyCanBeAllowed() {
+        let review = ExtensionConsent.Review(name: "Fixture", requested: .init(permissions: ["tabs"], sites: []), previous: nil, installing: true)
+        XCTAssertEqual(ExtensionConsent.makePrompt(review).buttons.map(\.isEnabled), [false, true])
+        XCTAssertEqual(ExtensionHost.accessAlert("Fixture", ["tabs"]).buttons.map(\.isEnabled), [true, false])
+        XCTAssertEqual(ExtensionDebugger.backgroundAlert("Fixture").buttons.map(\.isEnabled), [true, false])
+    }
+
     func testClearingHistoryKeepsOnlyThePinnedRowsIconFiles() async throws {
         let profile = UUID()
         let dir = ProfileManager.faviconDir(for: profile, in: Store.directory)

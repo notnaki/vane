@@ -1271,6 +1271,7 @@ package struct TitleReveal: Equatable, Sendable {
                         FullscreenNotice.show(pageURL: self.currentURL, over: w)
                     } else { FullscreenNotice.hide(over: w) }
                     if w.fullscreenState == .notInFullscreen {
+                        SitePermissionPrompt.uncoveredAt = .now
                         self.lastQuiet = .now
                         (w.superview as? WebHost)?.fullScreenEnded(w)
                         // A call whose tab was left meanwhile has no window now. Once WebKit is done here.

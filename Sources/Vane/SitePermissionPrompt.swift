@@ -16,8 +16,10 @@ import SwiftUI
     /// Cancelled before the bubble was up (during the wait for an auto-hidden bar).
     private var aborted = false
     private var shownAt: ContinuousClock.Instant?
-    /// When a page's own window last closed: a question starts its wait again then.
-    static var uncoveredAt: ContinuousClock.Instant?
+    /// When a page's own window or dialog last closed: a question starts its wait again then.
+    package static var uncoveredAt: ContinuousClock.Instant? {
+        didSet { for case let button as any AlertButton in held.allObjects { hold(button) } }
+    }
     static func waits(from shown: ContinuousClock.Instant) -> ContinuousClock.Instant { max(shown, uncoveredAt ?? shown) }
     /// Put away while its tab is not the one on screen (`setAway`), still unanswered.
     package private(set) var isAway = false
@@ -27,6 +29,22 @@ import SwiftUI
     /// A page can open the bubble under a double-click it asked for, so a grant that lands
     /// sooner than this after it appears is ignored. Chrome waits about as long.
     package nonisolated static let armDelay: Duration = .milliseconds(500)
+    private static let held = NSHashTable<AnyObject>.weakObjects()
+    /// The same wait in an alert a page or an extension can raise, for the button that lets it
+    /// go on: off for `armDelay` now, and again whenever a page's window closes.
+    package static func hold(_ button: any AlertButton) {
+        held.add(button)
+        button.isEnabled = false
+        let from = uncoveredAt
+        // From the run loop's next turn, when the alert is up: drawing a long one can take a while.
+        // Not a task: a modal alert opened from one runs no other until it is answered.
+        RunLoop.main.perform(inModes: [.common]) { [weak button] in
+            RunLoop.main.add(Timer(timeInterval: armDelay / .seconds(1), repeats: false) { [weak button] _ in
+                // A window that closed since has started a wait of its own.
+                MainActor.assumeIsolated { if from == uncoveredAt { button?.isEnabled = true } }
+            }, forMode: .common)
+        }
+    }
     nonisolated static func accepts(_ response: NSApplication.ModalResponse, shownAt: ContinuousClock.Instant?,
                                     now: ContinuousClock.Instant = .now) -> Bool {
         let grants = response == .alertFirstButtonReturn || response == .alertSecondButtonReturn || response == .OK

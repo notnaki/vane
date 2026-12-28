@@ -33,11 +33,13 @@ import WebKit
     var watches: [NSKeyValueObservation] = []
     /// The page on screen in each web view; WebKit's `url` can be ahead of it.
     var shown: [ObjectIdentifier: URL] = [:]
-    /// The last click or key-down (event time) and its window; a download spends one, as
-    /// in the browser (see AutoDownloads).
+    /// The last click or key-down (event time) and its window; a download, or a link opened in
+    /// the browser, spends one (see AutoDownloads).
     var lastInput: TimeInterval = 0
     weak var lastInputWindow: NSWindow?
     var spentInput: TimeInterval = 0
+    /// When Open Link, Open Link in New Window or the like was last chosen in a page's menu.
+    var menuOpensAt: TimeInterval = -5
     /// Who a download question is about: a site in a page, and whether it is the page's own.
     struct DownloadSite: Hashable { let page: ObjectIdentifier, host: String, own: Bool }
     /// Allowed for as long as that page is on screen, and what waits for an open question.
@@ -61,8 +63,6 @@ import WebKit
         NSApp.mainMenu = menu()
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = true
-        // On a Mac WebKit lets any page or frame open windows with no click, unless told not to.
-        config.preferences.javaScriptCanOpenWindowsAutomatically = false
         // Without this the user agent names no browser, and sites call it unsupported.
         let safari = Bundle(path: "/Applications/Safari.app")?
             .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -104,6 +104,15 @@ import WebKit
             }
             return event
         }
+        // Open Link and Open Link in New Window: a choice in the page's own menu, however long it
+        // was open and whichever frame the link is in.
+        NotificationCenter.default.addObserver(forName: NSMenu.willSendActionNotification, object: nil, queue: nil) { note in
+            nonisolated(unsafe) let item = note.userInfo?["MenuItem"] as? NSMenuItem
+            MainActor.assumeIsolated {
+                guard let id = item?.identifier?.rawValue, id == "WKMenuItemIdentifierOpenLink" || id.hasSuffix("InNewWindow") else { return }
+                self.menuOpensAt = ProcessInfo.processInfo.systemUptime
+            }
+        }
     }
 
     /// The main window's subtitle is the page title in scope and the host outside it; a
@@ -123,6 +132,7 @@ import WebKit
             MainActor.assumeIsolated {
                 self?.limitFullscreen(w)
                 self?.noticeFullscreen(w)
+                if w.fullscreenState == .notInFullscreen { self?.uncoveredAt = .now }
             }
         })
         showOrigin(w)
@@ -264,6 +274,7 @@ import WebKit
             downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(child) }
             lastCrashReload[ObjectIdentifier(child)] = nil
             loadIsOwn[ObjectIdentifier(child)] = nil
+            uncoveredAt = .now
         }
     }
 
@@ -314,7 +325,9 @@ import WebKit
         alert.informativeText = "Changes you made may not be saved."
         alert.addButton(withTitle: "Leave")
         alert.addButton(withTitle: "Stay").keyEquivalent = "\u{1b}"
-        return alert.runModal() == .alertFirstButtonReturn
+        let leave = alert.runModal() == .alertFirstButtonReturn
+        uncoveredAt = .now
+        return leave
     }
 
     /// Whether the page has a `beforeunload` handler that objects. As in Vane's tabs (LeavePrompt):
@@ -400,7 +413,8 @@ import WebKit
                 if redirected { ownLink = WebAppRules.ownLink(link, sentTo: url, scope: scope) }
                 else if url != link || [.reload, .backForward].contains(action.navigationType) { ownLink = nil }
             }
-            if w === web, !redirected, action.navigationType == .linkActivated, WebAppRules.inScope(url, scope: scope) { ownLink = url }
+            if w === web, !redirected, action.navigationType == .linkActivated, WebAppRules.inScope(url, scope: scope),
+               isClicked(action, in: w) { ownLink = url }
         }
         // Popups are sign-in hops; they may go anywhere. The app's own window stays in scope.
         guard w === web, action.targetFrame?.isMainFrame == true,
@@ -409,8 +423,9 @@ import WebKit
         // Out of scope but a redirect or script step of an in-scope load (e.g. a sign-in
         // bounce): let it through; only a user's link click leaves the app. A redirect of
         // that click is a link too, to WebKit.
-        if action.navigationType == .linkActivated, !redirected,
+        if action.navigationType == .linkActivated, !redirected, isClicked(action, in: w),
            !WebAppRules.staysInApp(url, scope: scope, page: shown[ObjectIdentifier(w)]) {
+            spentInput = lastInput
             decisionHandler(.cancel); NSWorkspace.shared.open(url)
         } else { decisionHandler(.allow) }
     }
@@ -423,6 +438,7 @@ import WebKit
                ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                !WebAppRules.staysInApp(url, scope: scope, page: shown[ObjectIdentifier(w)]) {
                 ownLink = nil
+                spentInput = lastInput
                 decisionHandler(.cancel)
                 NSWorkspace.shared.open(url)
             } else { decisionHandler(.allow) }
@@ -456,6 +472,15 @@ import WebKit
         let selector = NSSelectorFromString(name)
         guard action.responds(to: selector), let getter = action.method(for: selector) else { return false }
         return unsafeBitCast(getter, to: Getter.self)(action, selector)
+    }
+
+    /// A page opens a window, or a link in the browser, only after a click or key. WebKit forgets
+    /// one while the page waits for its server: the page's own window has it for as long as in Chrome.
+    func isClicked(_ action: WKNavigationAction, in w: WKWebView) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - menuOpensAt < 5 { menuOpensAt = -5; return true }
+        return says("_isUserInitiated", action) || isOwn(action.sourceFrame, in: w) && lastInput != spentInput
+            && lastInputWindow != nil && lastInputWindow === w.window && now - lastInput < 5
     }
 
     /// The page itself, or a frame of its own site in it. A frame without a site (empty host) isn't.
@@ -500,11 +525,22 @@ import WebKit
         alert.addButton(withTitle: refuse)
         let allow = alert.addButton(withTitle: allowTitle)
         // Not clickable at once, as in the browser (Downloads).
-        allow.isEnabled = false
-        Task { try? await Task.sleep(for: .milliseconds(500)); allow.isEnabled = true }
+        hold(allow)
         alert.beginSheetModal(for: window) { response in
             MainActor.assumeIsolated { done(response == .alertSecondButtonReturn) }
         }
+    }
+
+    private let held = NSHashTable<NSButton>.weakObjects()
+    /// When a pop-up, a page's dialog or full screen last closed: a question starts its wait again then.
+    private var uncoveredAt: ContinuousClock.Instant? {
+        didSet { held.allObjects.forEach { hold($0) } }
+    }
+    private func hold(_ button: NSButton) {
+        held.add(button)
+        button.isEnabled = false
+        let from = uncoveredAt
+        Task { try? await Task.sleep(for: .milliseconds(500)); if from == uncoveredAt { button.isEnabled = true } }
     }
 
     /// WebKit's decision, answered exactly once: if AppKit drops the sheet (its popup closed)
@@ -518,7 +554,7 @@ import WebKit
 
     /// A new page in a window gets no click made on the one before it.
     func webView(_ w: WKWebView, didCommit navigation: WKNavigation!) {
-        if lastInputWindow === w.window { spentInput = lastInput }
+        if lastInputWindow === w.window { spentInput = lastInput; menuOpensAt = -5 }
         if w === web { touched = false; ownLink = nil }
         downloadsAllowed = downloadsAllowed.filter { $0.page != ObjectIdentifier(w) }
         if w === web, w.url.map({ WebAppRules.inScope($0, scope: scope) }) != true { NSApp.dockTile.badgeLabel = nil }
@@ -767,7 +803,7 @@ import WebKit
     func webView(_ w: WKWebView, createWebViewWith config: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // Before there is a window, or an empty one stays behind.
-        if leavesForAnotherApp(action, from: w) { return nil }
+        if leavesForAnotherApp(action, from: w) || !isClicked(action, in: w) { return nil }
         // A plain link with target=_blank: in scope it stays here, else the browser.
         // A page's own blob: or data: opens as a window: nothing else can open one.
         if action.navigationType == .linkActivated, let url = action.request.url,
@@ -778,7 +814,7 @@ import WebKit
                 web.load(action.request)
                 showWindow()   // clicked in a pop-up, it may be behind that, or closed
             }
-            else { NSWorkspace.shared.open(url) }
+            else { spentInput = lastInput; NSWorkspace.shared.open(url) }
             return nil
         }
         let child = page(config)
@@ -830,6 +866,7 @@ import WebKit
             alert.suppressionButton?.title = "Don’t let this site show more dialogs until the app quits"
         }
         let accepted = alert.runModal() == .alertFirstButtonReturn
+        uncoveredAt = .now
         dialogClosed[site] = .now
         if alert.suppressionButton?.state == .on { dialogsRefused.insert(site) }
         return accepted

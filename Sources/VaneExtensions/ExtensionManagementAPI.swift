@@ -220,7 +220,9 @@ extension ExtensionHost {
                 alert.messageText = "Remove “\(entry.name)” from this profile?"
                 alert.informativeText = selfUninstall ? "“\(entry.name)” asked to be removed."
                     : "“\(context.webExtension.displayName ?? "An extension")” wants to remove it."
-                alert.addButton(withTitle: "Remove")
+                let remove = alert.addButton(withTitle: "Remove")
+                remove.keyEquivalent = ""
+                SitePermissionPrompt.hold(remove)
                 alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
                 guard alert.runModal() == .alertFirstButtonReturn else { throw Failure("Extension \(id) uninstall canceled by user.") }
             }
