@@ -743,16 +743,17 @@ import vane
         function activateFormless(el, otherWay) {
           var p = pair(rootFor(el), true, true);
           if (!p || !p.pass || !p.pass.value) return;
+          if (otherWay) dropFormless();
           formless = { form: p.pass.form, pass: p.pass, token: token(p), account: p.user ? p.user.value : carriedAccount(p),
             guess: p.guess, password: p.pass.value, current: p.current, sets: p.sets, at: Date.now() };
           formless.held = window === topWindow && !frameCopy && !otherWay && lastOffered !== signatureOf(formless);
-          if (formless.held) send({ pressed: loginOf(formless), mainDocument: true });
+          if (formless.held) send({ pressed: Object.assign(loginOf(formless), { named: !!passwordPurpose(p.pass) || namedPassword(p.pass) }), mainDocument: true });
           watch();
         }
         function settleFormless() {
           var a = formless;
           if (!a) return;
-          if (Date.now() - a.at > 30000) { formless = null; return; }
+          if (Date.now() - a.at > 30000) { dropFormless(); return; }
           if (a.pass.isConnected && shown(a.pass, true)) return;
           // A password still on screen is a retry, an error or a re-render: not a success.
           if (passwords.some(function (el) { return el !== a.pass && el.isConnected && shown(el); })) { dropFormless(); return; }

@@ -293,7 +293,10 @@ extension ExtensionHost {
             safariSchemeIDs = safariSchemeIDs.filter { $0 != id && !$0.hasPrefix(id + ".") }
         }
         contextIdentifiers = identities
-        if let page { ExtensionTabGroups.forgetChoices(for: page) }
+        if let page {
+            ExtensionTabGroups.forgetChoices(for: page)
+            debugger.used = debugger.used.filter { $0.value.owner != page }
+        }
         folders[path] = nil
         failures[path] = nil
         limitations[path] = nil

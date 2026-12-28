@@ -130,7 +130,7 @@ import vane
         case "startup.installed":
             let known = state(owner: owner, profileID: profileID).installed
             let previous = extras.replacedVersions.removeValue(forKey: ObjectIdentifier(context)) ?? earlier()
-            let restored = extras.restored.contains(ObjectIdentifier(context))
+            let restored = extras.restored[ObjectIdentifier(context)] != nil
             change { state in
                 state.installed = true
                 // What "startup.restore" does, which only a worker with menus or alarms asks for.
@@ -288,8 +288,11 @@ import vane
               if (!early.menu.has(String(item.id))) makeMenu(item, () => void runtime.lastError);
             if (!makeAlarm || !kept?.alarms?.length) return;
             const times = new Map((await listAlarms()).map(alarm => [alarm.name, alarm.scheduledTime]));
-            for (const {name, when, period} of kept.alarms)
-              if (!(times.get(name) <= when + 1000)) makeAlarm(name, {when, ...(period ? {periodInMinutes: period} : {})});
+            for (const {name, when, period} of kept.alarms) {
+              // One that has only just begun a new round ran a moment ago: WebKit's own, late, may be what started this worker.
+              const ran = period && times.get(name) > Date.now() + period * 60000 - 5000;
+              if (!ran && !(times.get(name) <= when + 1000)) makeAlarm(name, {when, ...(period ? {periodInMinutes: period} : {})});
+            }
           }).catch(error => console.error(error)).finally(() => { restoring = false; });
           restoring = restore();
           // `performance.now` stops while the Mac sleeps, and `Date.now` does not.

@@ -3758,13 +3758,19 @@ package struct TitleReveal: Equatable, Sendable {
         // password is what the form is about, whatever else it holds.
         if guessed { step = account; account = "" }
         if pressed != nil {
-            // A second click while the first one's navigation runs changes nothing.
-            guard subframe == nil, body["mainDocument"] as? Bool == true,
-                  !(pressedLogin?.password == password && followedSubmission?.bound == true) else { return }
+            // A second click while the first one's navigation runs changes nothing. Nor does a masked field
+            // that nothing calls a password, after a sign-in whose offer still waits: that is its code.
+            guard subframe == nil, body["mainDocument"] as? Bool == true, Passwords.offersSaving(profileID: profileID),
+                  !(pressedLogin?.password == password && followedSubmission?.bound == true),
+                  login["named"] as? Bool == true || pendingSave?.origin != credential.origin else { return }
             let follow = FollowedSubmission(request: UUID(), origin: credential.origin)
             followedSubmission = follow
             pressedLogin = PressedLogin(request: follow.request, origin: credential.origin, at: .now, account: account, password: password,
                                         current: login["current"] as? String, step: step, signIn: login["signIn"] as? Bool == true)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(30))
+                if self?.pressedLogin?.request == follow.request { self?.pressedLogin = nil }
+            }
             return
         }
         // Already stored and unchanged — nothing to ask about. Only the account being
@@ -3872,7 +3878,9 @@ package struct TitleReveal: Equatable, Sendable {
     /// one, on the page it led to.
     private func offerPressedLogin() {
         defer { pressedLogin = nil }
+        // Going back is no sign-in.
         guard let login = pressedLogin, login.request == followedSubmission?.request, login.at.timeIntervalSinceNow > -30,
+              !navigationState.restoringHistory,
               let here = secureOrigin, here != login.origin else { return }
         offerSubmittedPassword(origin: login.origin, account: login.account, password: login.password, attempt: nil,
                                page: here, replacing: login.current, step: login.step, signIn: login.signIn)

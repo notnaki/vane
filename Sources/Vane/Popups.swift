@@ -207,9 +207,11 @@ extension TabStore {
 
     /// A page the `vane` tool opens in the background of a Space no window shows: it joins that
     /// Space behind this window, and what is on screen stays. Nil when no window keeps the Space
-    /// as it is on disk, unless it is empty, which takes no reading.
+    /// as it is on disk, unless it is empty, which takes no reading, or when one put away behind
+    /// another profile was left in it: that one's rows are what is written down.
     package func openHidden(_ url: URL, in space: Space) -> Tab? {
-        guard space.profileID == profileID, sharesTabs, currentSpaceID != space.id else { return nil }
+        guard space.profileID == profileID, sharesTabs,
+              !TabStore.all.contains(where: { $0.sharesTabs && $0.profileID == profileID && $0.currentSpaceID == space.id }) else { return nil }
         SharedTabs.flush()
         let saved = fingerprint(of: space.id)
         func keepers() -> [TabStore] {

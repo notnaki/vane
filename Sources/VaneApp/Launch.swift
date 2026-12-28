@@ -153,6 +153,8 @@ if args.first == "import" {
         if !Session.restore() { Windows.open() }
     // Whoever chose to be asked after a crash is, also with reopening at launch off.
     } else if !(Prefs.restoreSession || afterUpdate || (Crash.crashed && Prefs.afterCrash == "ask")) || !Crash.offerRestore() {
+        // What was open before is not coming back, so an update later has only today's windows to reopen.
+        Session.closedProfiles.formUnion(ProfileManager.shared.profiles.map(\.id))
         Windows.open()
     }
 
